@@ -1,0 +1,126 @@
+// webprobe document schema, entry document: the shared scalars, the one
+// comparison form, the profiles, and the fragment reference type.
+schema webprobe version="0" {
+    import "header.kdl"
+    import "structure.kdl"
+    import "values.kdl"
+    import "flow.kdl"
+    import "navigation.kdl"
+    import "interaction.kdl"
+    import "waits.kdl"
+    import "reads.kdl"
+    import "checks.kdl"
+    import "capture.kdl"
+    import "network.kdl"
+    import "escape.kdl"
+    import "providers.kdl"
+
+    types {
+        string Ident {
+            pattern #"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"#
+        }
+
+        // Captures, params, loop variables and matrix axes share one
+        // namespace and one spelling.
+        string VarName {
+            pattern #"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"#
+        }
+
+        string Label {
+            min-length 1
+        }
+
+        // Any string; ${name.path} interpolation is resolved by the plan.
+        string Template {
+            min-length 1
+        }
+
+        // Locator kind prefixes only; the plan parses the grammar after the
+        // prefix. A whole-string ${var} names a captured element handle
+        // list; `focused` is the active element.
+        string Locator {
+            pattern #"^((css|testid|role|label|label~|text|text~)=.+|\$\{[a-z][a-z0-9.-]*\}|focused|focused within .+)$"#
+        }
+
+        // Relative to the document root. A leading `/` and any `.` or `..`
+        // segment are refused at bind; realpath containment is checked by
+        // the plan before any lease.
+        string HostPath {
+            pattern #"^([^./][^/]*|\.[^./][^/]*|\.\.[^/]+)(/([^./][^/]*|\.[^./][^/]*|\.\.[^/]+))*$"#
+        }
+
+        // Variables never interpolate into script text: a `${` anywhere in
+        // an eval or init-script body is refused at bind.
+        string Script {
+            min-length 1
+            pattern #"^([^$]|\$[^{])*\$?$"#
+        }
+
+        string KeyChord {
+            pattern #"^((Control|Shift|Alt|Meta)\+)*[A-Za-z0-9]+$"#
+        }
+
+        enum Show {
+            member none description="Not printed in text mode; still in json and ndjson"
+            member value description="One line: label = value"
+            member json description="Pretty JSON block"
+            member table description="A list of records as a table"
+            member path description="The artifact path of a screenshot or download"
+        }
+
+        enum Op {
+            member eq
+            member ne
+            member lt
+            member le
+            member gt
+            member ge
+            member approx description="Numeric, within tol"
+            member contains
+            member not-contains
+            member starts-with
+            member ends-with
+            member matches description="Regular expression, whole-string unless anchored otherwise"
+            member not-matches
+            member in description="Actual is a member of the expected list"
+        }
+
+        // The one comparison form: expect, if, until, retry-until and
+        // wait-url all bind it, so an operator has one meaning everywhere.
+        object Comparison {
+            field actual ValueExpr
+            field op Op
+            field expected ValueExpr
+            field tol "optional<Decimal>"
+            field label "optional<Label>"
+        }
+
+        codec Name output=String {
+            match #"(?:(?<alias>[a-z][a-z0-9]*)\.)?(?<local>[a-z][a-z0-9]*(-[a-z0-9]+)*)"#
+            capture alias String
+            capture local String
+        }
+    }
+
+    // A probe document has one `probe` root; a fragment document holds
+    // `fragment` declarations that a probe imports and includes.
+    profile document default=#true {
+        roots {
+            allow ProbeRoot
+            allow FragmentDef
+        }
+    }
+
+    // The provider manifest is selected by its file name, or explicitly
+    // with `--profile providers`.
+    profile providers {
+        match {
+            file-name "webprobe-providers.kdl"
+        }
+        roots {
+            allow ProviderDecl
+        }
+    }
+
+    reference FragmentRef target=FragmentDef codec=Name lookup=fragments qualification=imported-or-context
+}

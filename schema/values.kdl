@@ -1,0 +1,139 @@
+// Values: variables, host-file reads, environment, providers.
+// Host paths resolve under the document root (see `root`).
+schema webprobe version="0" {
+    types {
+        object Let {
+            field name VarName
+            field value ValueExpr
+            field secret Bool {
+                fallback #false
+            }
+        }
+
+        object ConstFrom {
+            field label "optional<Label>"
+            field path HostPath
+            field json-path "optional<String>"
+            field pattern "optional<String>"
+            field group "optional<U64>"
+            field as VarName
+            constraints {
+                requires group pattern
+            }
+        }
+
+        enum FileFormat {
+            member text
+            member lines
+            member json
+        }
+
+        object ReadFile {
+            field label "optional<Label>"
+            field path HostPath
+            field format FileFormat {
+                fallback text
+            }
+            field as VarName
+        }
+
+        object Glob {
+            field label "optional<Label>"
+            field pattern HostPath
+            field as VarName
+        }
+
+        object EnvRead {
+            field name String
+            field as VarName
+            field optional Bool {
+                fallback #false
+            }
+        }
+
+        object ProviderInput {
+            field value ValueExpr
+        }
+
+        object ProviderCall {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field show Show {
+                fallback none
+            }
+            field provider Ident
+            field op Ident
+            field secret Bool {
+                fallback #false
+            }
+            field inputs "optional<ordered-map<String, ProviderInput>>"
+        }
+    }
+
+    node let role=record type=Let {
+        parents probe context page group if else each repeat retry-until fragment in-frame matrix
+        field name arg=0
+        field value arg=1
+        field secret property=secret
+    }
+
+    node const-from role=record type=ConstFrom {
+        parents probe context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field path arg=0
+        field json-path property=json-path
+        field pattern property=pattern
+        field group property=group
+        field as property=as
+    }
+
+    node read-file role=record type=ReadFile {
+        parents probe context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field path arg=0
+        field format property=format
+        field as property=as
+    }
+
+    node glob role=record type=Glob {
+        parents probe context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field pattern arg=0
+        field as property=as
+    }
+
+    node env role=record type=EnvRead {
+        parents probe context page group if else each repeat fragment in-frame matrix
+        field name arg=0
+        field as property=as
+        field optional property=optional
+    }
+
+    node provider role=record type=ProviderCall {
+        parents probe context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field show property=show
+        field provider arg=0
+        field op arg=1
+        field secret property=secret
+        field inputs {
+            from {
+                entries input key="arg(0)" value=ProviderInput
+            }
+            duplicate-keys reject
+        }
+        children input
+    }
+
+    node input type=ProviderInput {
+        parents provider include
+        field value arg=1
+    }
+}

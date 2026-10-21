@@ -1,0 +1,158 @@
+// Screenshots, pixel reads, downloads.
+schema webprobe version="0" {
+    types {
+        enum ShotScope {
+            member viewport
+            member full
+        }
+
+        object Rect {
+            field x ValueExpr
+            field y ValueExpr
+            field width ValueExpr
+            field height ValueExpr
+        }
+
+        object Screenshot {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field scope "optional<ShotScope>"
+            field target "optional<Locator>"
+            field rect "optional<Rect>"
+            field mask "optional<list<Locator>>"
+        }
+
+        enum PixelOp {
+            member sample
+            member contrast
+            member dominant
+        }
+
+        object Pixels {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field image ValueExpr
+            field op PixelOp
+            field fg "optional<String>"
+            field bg "optional<String>"
+            field at "optional<String>"
+        }
+
+        object Download {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+        }
+    }
+
+    node screenshot role=record type=Screenshot {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field scope property=scope
+        field target property=target
+        field rect child=rect
+        field mask {
+            from {
+                child mask {
+                    args
+                }
+            }
+        }
+        children rect max-occurs=1
+        children mask max-occurs=1
+    }
+
+    node rect type=Rect parent=screenshot {
+        field x arg=0
+        field y arg=1
+        field width arg=2
+        field height arg=3
+    }
+
+    node pixels role=record type=Pixels {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field image arg=0
+        field op arg=1
+        field fg property=fg
+        field bg property=bg
+        field at property=at
+    }
+
+    node download role=container type=Download {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+    }
+}

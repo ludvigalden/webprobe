@@ -1,0 +1,188 @@
+// Waits. Every wait is condition-bound except wait-at-least, the only
+// duration wait, which always carries a reason.
+schema webprobe version="0" {
+    types {
+        enum ElementState {
+            member visible
+            member hidden
+            member attached
+            member detached
+            member enabled
+            member disabled
+            member focused
+            member not-focused
+            member stable description="Bounding box unchanged across two animation frames"
+        }
+
+        object WaitFor {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field state ElementState {
+                fallback visible
+            }
+        }
+
+        object WaitLoad {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field state LoadState {
+                fallback load
+            }
+        }
+
+        object WaitNetworkIdle {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field quiet-ms U64 {
+                fallback 500
+            }
+            field max-inflight U64 {
+                fallback 0
+            }
+        }
+
+        object WaitAnimations {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field within "optional<Locator>"
+        }
+
+        object WaitFonts {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+        }
+
+        object WaitUrl {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field op Op
+            field expected Template
+        }
+
+        // 5000 ms is the highest cap a header can set; the plan refuses a
+        // wait above the effective cap, which is 1000 ms unless raised.
+        object WaitAtLeast {
+            field ms U64
+            field reason String
+            constraints {
+                bound ms max=5000
+            }
+        }
+
+        object RetryUntil {
+            field check Comparison
+            field every-ms U64
+            field max U64
+            field label "optional<Label>"
+        }
+    }
+
+    // visible and hidden are decided from the cascade alone, never from
+    // geometry, so a bare wait works on both browser classes.
+    node wait role=record type=WaitFor {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field state arg=1
+    }
+
+    node wait-load role=record type=WaitLoad {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field state arg=0
+    }
+
+    node wait-network-idle role=record type=WaitNetworkIdle {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field quiet-ms property=quiet-ms
+        field max-inflight property=max-inflight
+    }
+
+    node wait-animations-settled role=record type=WaitAnimations {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field within property=within
+    }
+
+    node wait-fonts role=record type=WaitFonts {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+    }
+
+    node wait-url role=record type=WaitUrl {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field op arg=0
+        field expected arg=1
+    }
+
+    node wait-at-least role=record type=WaitAtLeast {
+        parents page group if else each repeat fragment in-frame matrix
+        field ms arg=0
+        field reason property=reason
+    }
+
+    node retry-until role=container type=RetryUntil {
+        parents page group if else each repeat fragment in-frame matrix
+        field check {
+            from {
+                child until
+            }
+        }
+        field every-ms property=every-ms
+        field max property=max
+        field label property=label
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children let
+        children eval
+        children until min-occurs=1 max-occurs=1
+    }
+}

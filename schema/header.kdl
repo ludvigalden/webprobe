@@ -1,0 +1,167 @@
+// Document header: children of `probe` that configure the run.
+schema webprobe version="0" {
+    types {
+        enum BrowserClass {
+            member light description="lightpanda: DOM and JS, no layout or paint"
+            member full description="managed chromium: rendering"
+        }
+
+        object ClassDecl {
+            field class BrowserClass
+            field reason "optional<String>"
+        }
+
+        // A header may raise the fixed-wait cap above its 1000 ms default,
+        // to at most 5000 ms; a raise to 1000 or below is noise.
+        object WaitCap {
+            field ms U64
+            field reason String
+            constraints {
+                bound ms min=1001 max=5000
+            }
+        }
+
+        object Base {
+            field url Template
+        }
+
+        object Root {
+            field path String
+        }
+
+        enum GuardMode {
+            member fail
+            member warn
+            member off
+        }
+
+        enum ExternalMode {
+            member block
+            member record
+            member allow
+        }
+
+        object Guard {
+            field console GuardMode {
+                fallback fail
+            }
+            field page-error GuardMode {
+                fallback fail
+            }
+            field csp-violation GuardMode {
+                fallback warn
+            }
+            field external ExternalMode {
+                fallback record
+            }
+        }
+
+        object Timeouts {
+            field step-ms "optional<U64>"
+            field run-ms "optional<U64>"
+        }
+
+        object Param {
+            field name VarName
+            field default "optional<ValueExpr>"
+            field secret Bool {
+                fallback #false
+            }
+        }
+
+        object Serve {
+            field dir HostPath
+            field as VarName
+        }
+
+        object Reserve {
+            field memory-mib "optional<U64>"
+            field cores "optional<Decimal>"
+        }
+
+        enum Forbiddable {
+            member eval description="eval and init-script"
+            member duration-waits description="wait-at-least"
+            member optional description="optional=#true on any step"
+        }
+
+        object Forbid {
+            field items "list<Forbiddable>"
+        }
+
+        object ImportReq {
+            field path HostPath
+            field alias "optional<Ident>"
+        }
+    }
+
+    node class role=record type=ClassDecl {
+        parents probe
+        field class arg=0
+        field reason property=reason
+    }
+
+    node wait-cap role=record type=WaitCap {
+        parents probe
+        field ms arg=0
+        field reason property=reason
+    }
+
+    node base role=record type=Base {
+        parents probe
+        field url arg=0
+    }
+
+    node root role=record type=Root {
+        parents probe
+        field path arg=0
+    }
+
+    node guard role=record type=Guard {
+        parents probe
+        field console property=console
+        field page-error property=page-error
+        field csp-violation property=csp-violation
+        field external property=external
+    }
+
+    node timeout role=record type=Timeouts {
+        parents probe
+        field step-ms property=step-ms
+        field run-ms property=run-ms
+    }
+
+    node param role=record type=Param {
+        parents probe
+        field name arg=0
+        field default arg=1
+        field secret property=secret
+    }
+
+    node serve role=record type=Serve {
+        parents probe
+        field dir arg=0
+        field as property=as
+    }
+
+    node reserve role=record type=Reserve {
+        parents probe
+        field memory-mib property=memory-mib
+        field cores property=cores
+    }
+
+    node forbid role=record type=Forbid {
+        parents probe
+        field items {
+            from {
+                args
+            }
+        }
+    }
+
+    node import role=source-import type=ImportReq {
+        parents probe
+        field path arg=0
+        field alias property=as
+    }
+}

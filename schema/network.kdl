@@ -1,0 +1,116 @@
+// HTTP alongside the page (it shares the context jar) and response capture.
+schema webprobe version="0" {
+    types {
+        enum Method {
+            member GET
+            member HEAD
+            member POST
+            member PUT
+            member PATCH
+            member DELETE
+        }
+
+        object Http {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field method Method
+            field url Template
+            field body "optional<Template>"
+            field body-file "optional<HostPath>"
+            field headers "optional<ordered-map<String, Header>>"
+        }
+
+        object Response {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field pattern Template
+            field method "optional<Method>"
+        }
+    }
+
+    node http role=record type=Http {
+        parents context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field method arg=0
+        field url arg=1
+        field body property=body
+        field body-file property=body-file
+        field headers {
+            from {
+                entries header key="arg(0)" value=Header
+            }
+            duplicate-keys reject
+        }
+        children header
+    }
+
+    node header type=Header {
+        parents extra-headers http
+        field value arg=1
+    }
+
+    node response role=container type=Response {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field pattern arg=0
+        field method property=method
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+    }
+}

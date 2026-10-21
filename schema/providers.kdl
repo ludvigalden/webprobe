@@ -1,0 +1,56 @@
+// The consumer-owned provider manifest. Its root is spelled provider-spec
+// so that the document's `provider` call node keeps one meaning.
+schema webprobe version="0" {
+    types {
+        object ProviderDecl {
+            field name Ident
+            field command "list<String>"
+            field env-pass "optional<list<String>>"
+            field timeout-ms "optional<U64>"
+            field secret-ops "optional<list<Ident>>"
+            field ops "optional<list<Ident>>"
+        }
+    }
+
+    node provider-spec role=declaration type=ProviderDecl profile=providers {
+        field name arg=0
+        identity {
+            domain providers
+            compose qualified-name name
+        }
+        field command {
+            from {
+                child command {
+                    args
+                }
+            }
+        }
+        field env-pass {
+            from {
+                child env-pass {
+                    args
+                }
+            }
+        }
+        field timeout-ms child=timeout-ms
+        field secret-ops {
+            from {
+                child secret-ops {
+                    args
+                }
+            }
+        }
+        field ops {
+            from {
+                child ops {
+                    args
+                }
+            }
+        }
+        children command min-occurs=1 max-occurs=1
+        children env-pass max-occurs=1
+        children timeout-ms max-occurs=1
+        children secret-ops max-occurs=1
+        children ops max-occurs=1
+    }
+}

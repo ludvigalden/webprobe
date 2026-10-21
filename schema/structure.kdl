@@ -1,0 +1,255 @@
+// Structure: the probe root, browser contexts, pages, and fragments.
+// A context owns a cookie jar and storage; its pages share them.
+schema webprobe version="0" {
+    types {
+        object ProbeRoot {
+            field name Label
+        }
+
+        object ContextDef {
+            field name "optional<Ident>"
+        }
+
+        object ClosePage {
+            field name Ident
+        }
+
+        object PageDef {
+            field name "optional<Ident>"
+        }
+
+        object FragmentDef {
+            field name Ident
+        }
+    }
+
+    node probe role=container type=ProbeRoot {
+        field name arg=0
+        children class
+        children wait-cap
+        children base
+        children root
+        children guard
+        children timeout
+        children param
+        children serve
+        children reserve
+        children forbid
+        children import
+        children context
+        children page
+        children matrix
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children print
+    }
+
+    node context role=container type=ContextDef {
+        parents probe matrix
+        field name arg=0
+        children page
+        children matrix
+        children http
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children print
+        children viewport
+        children emulate
+        children client-cert
+        children ignore-https-errors
+        children extension
+        children persistent-profile
+        children service-workers
+        children init-script
+        children extra-headers
+        children route
+        children set-cookie
+        children clear-cookies
+        children cookies
+        children close-page
+        children expect
+        children expect-fields
+    }
+
+    node close-page role=record type=ClosePage {
+        parents context
+        field name arg=0
+    }
+
+    node page role=container type=PageDef {
+        parents probe context matrix
+        field name arg=0
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+    }
+
+    node fragment role=declaration type=FragmentDef {
+        field name arg=0
+        identity {
+            domain fragments
+            compose qualified-name name
+        }
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+    }
+}

@@ -1,0 +1,76 @@
+// Navigation. Network idle and fonts are waits, not goto properties.
+schema webprobe version="0" {
+    types {
+        enum LoadState {
+            member commit
+            member domcontentloaded
+            member load
+        }
+
+        object Goto {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field url Template
+            field wait-until LoadState {
+                fallback load
+            }
+        }
+
+        object HistoryNav {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field wait-until LoadState {
+                fallback load
+            }
+        }
+    }
+
+    node goto role=record type=Goto {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field url arg=0
+        field wait-until property=wait-until
+    }
+
+    node reload role=record type=HistoryNav {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field wait-until property=wait-until
+    }
+
+    node back role=record type=HistoryNav {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field wait-until property=wait-until
+    }
+
+    node forward role=record type=HistoryNav {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field wait-until property=wait-until
+    }
+}

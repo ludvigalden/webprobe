@@ -1,0 +1,556 @@
+// Interaction and page mutation. Pointer and keyboard dispatch per
+// browser class is decided by the plan; this document fixes spelling only.
+schema webprobe version="0" {
+    types {
+        enum Button {
+            member left
+            member right
+            member middle
+        }
+
+        object Click {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field button Button {
+                fallback left
+            }
+            field count "optional<U64>"
+            field modifiers "optional<list<KeyChord>>"
+        }
+
+        object Fill {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field value Template
+        }
+
+        object Press {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field keys "list<KeyChord>"
+            field on "optional<Locator>"
+        }
+
+        object Target {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+        }
+
+        object Blur {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+        }
+
+        enum ScrollTo {
+            member top
+            member bottom
+        }
+
+        object Scroll {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target "optional<Locator>"
+            field x "optional<Integer>"
+            field y "optional<Integer>"
+            field to "optional<ScrollTo>"
+        }
+
+        enum SelectBy {
+            member value
+            member label
+        }
+
+        object Select {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field option Template
+            field by SelectBy {
+                fallback value
+            }
+        }
+
+        object Upload {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field files "list<HostPath>"
+        }
+
+        object MousePath {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field steps U64
+        }
+
+        object Wheel {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field dx Integer
+            field dy Integer
+        }
+
+        object Viewport {
+            field label "optional<Label>"
+            field width ValueExpr
+            field height ValueExpr
+            field dpr "optional<Decimal>"
+        }
+
+        enum ColorScheme {
+            member light
+            member dark
+            member no-preference
+        }
+
+        enum ReducedMotion {
+            member reduce
+            member no-preference
+        }
+
+        enum Media {
+            member screen
+            member print
+        }
+
+        union ColorSchemeExpr {
+            variant var Template prefix="${"
+            variant literal ColorScheme
+        }
+
+        union ReducedMotionExpr {
+            variant var Template prefix="${"
+            variant literal ReducedMotion
+        }
+
+        union MediaExpr {
+            variant var Template prefix="${"
+            variant literal Media
+        }
+
+        object Emulate {
+            field label "optional<Label>"
+            field color-scheme "optional<ColorSchemeExpr>"
+            field reduced-motion "optional<ReducedMotionExpr>"
+            field media "optional<MediaExpr>"
+            field touch "optional<Bool>"
+            field javascript "optional<Bool>"
+            field locale "optional<String>"
+            field timezone "optional<String>"
+        }
+
+        object Targets {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field targets "list<Locator>"
+        }
+
+        object SetAttr {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field name String
+            field value Template
+        }
+
+        object RemoveAttr {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field name String
+        }
+
+        object ClearCookies {
+            field label "optional<Label>"
+            field name "optional<String>"
+        }
+
+        enum SameSite {
+            member Strict
+            member Lax
+            member None
+        }
+
+        object SetCookie {
+            field label "optional<Label>"
+            field name String
+            field value Template
+            field url "optional<Template>"
+            field domain "optional<String>"
+            field path "optional<String>"
+            field secure "optional<Bool>"
+            field http-only "optional<Bool>"
+            field same-site "optional<SameSite>"
+        }
+
+        object Header {
+            field value Template
+        }
+
+        object ExtraHeaders {
+            field label "optional<Label>"
+            field headers "ordered-map<String, Header>"
+        }
+
+        enum RouteAction {
+            member abort
+            member fulfill
+            member continue
+        }
+
+        object Route {
+            field label "optional<Label>"
+            field pattern Template
+            field action RouteAction
+            field status "optional<U64>"
+            field body-file "optional<HostPath>"
+            field content-type "optional<String>"
+        }
+
+        enum ServiceWorkers {
+            member allow
+            member block
+        }
+
+        // ca-file is imported into the run's own certificate store.
+        object ClientCert {
+            field origin Template
+            field cert-file HostPath
+            field key-file HostPath
+            field ca-file "optional<HostPath>"
+            field passphrase "optional<Template>"
+        }
+
+        object Flag {
+            field enabled Bool {
+                fallback #true
+            }
+        }
+
+        object PathOpt {
+            field path HostPath
+        }
+
+        object SwPolicy {
+            field policy ServiceWorkers
+        }
+    }
+
+    node click role=record type=Click {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field button property=button
+        field count property=count
+        field modifiers {
+            from {
+                child modifiers {
+                    args
+                }
+            }
+        }
+        children modifiers max-occurs=1
+    }
+
+    node fill role=record type=Fill {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field value arg=1
+    }
+
+    node press role=record type=Press {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field keys {
+            from {
+                args
+            }
+        }
+        field on property=on
+    }
+
+    node hover role=record type=Target {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+    }
+
+    node focus role=record type=Target {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+    }
+
+    node check role=record type=Target {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+    }
+
+    node uncheck role=record type=Target {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+    }
+
+    node tap role=record type=Target {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+    }
+
+    node blur role=record type=Blur {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+    }
+
+    node scroll role=record type=Scroll {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field x property=x
+        field y property=y
+        field to property=to
+    }
+
+    node select role=record type=Select {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field option arg=1
+        field by property=by
+    }
+
+    node upload role=record type=Upload {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field files {
+            from {
+                args
+            }
+        }
+    }
+
+    node mouse-path role=record type=MousePath {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field steps property=steps
+    }
+
+    node wheel role=record type=Wheel {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field dx arg=1
+        field dy arg=2
+    }
+
+    node viewport role=record type=Viewport {
+        parents context page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field width arg=0
+        field height arg=1
+        field dpr property=dpr
+    }
+
+    node emulate role=record type=Emulate {
+        parents context page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field color-scheme property=color-scheme
+        field reduced-motion property=reduced-motion
+        field media property=media
+        field touch property=touch
+        field javascript property=javascript
+        field locale property=locale
+        field timezone property=timezone
+    }
+
+    node remove role=record type=Targets {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field targets {
+            from {
+                args
+            }
+        }
+    }
+
+    node hide role=record type=Targets {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field targets {
+            from {
+                args
+            }
+        }
+    }
+
+    node set-attr role=record type=SetAttr {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field name arg=1
+        field value arg=2
+    }
+
+    node remove-attr role=record type=RemoveAttr {
+        parents page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field name arg=1
+    }
+
+    // The cookie name is positional, as on `cookies`.
+    node clear-cookies role=record type=ClearCookies {
+        parents context page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field name arg=0
+    }
+
+    node set-cookie role=record type=SetCookie {
+        parents context page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field name arg=0
+        field value arg=1
+        field url property=url
+        field domain property=domain
+        field path property=path
+        field secure property=secure
+        field http-only property=http-only
+        field same-site property=same-site
+    }
+
+    node extra-headers role=record type=ExtraHeaders {
+        parents context page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field headers {
+            from {
+                entries header key="arg(0)" value=Header
+            }
+            duplicate-keys reject
+        }
+        children header min-occurs=1
+    }
+
+    node route role=record type=Route {
+        parents context page group if else each repeat fragment in-frame matrix response download
+        field label property=label
+        field pattern arg=0
+        field action arg=1
+        field status property=status
+        field body-file property=body-file
+        field content-type property=content-type
+    }
+
+    node client-cert role=record type=ClientCert {
+        parents context
+        field origin arg=0
+        field cert-file property=cert-file
+        field key-file property=key-file
+        field ca-file property=ca-file
+        field passphrase property=passphrase
+    }
+
+    node ignore-https-errors role=record type=Flag {
+        parents context
+        field enabled arg=0
+    }
+
+    node extension role=record type=PathOpt {
+        parents context
+        field path arg=0
+    }
+
+    node persistent-profile role=record type=PathOpt {
+        parents context
+        field path arg=0
+    }
+
+    node service-workers role=record type=SwPolicy {
+        parents context
+        field policy arg=0
+    }
+}

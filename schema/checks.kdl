@@ -1,0 +1,98 @@
+// Assertions. Each check is a reporting step: ok, FAIL, or warn.
+schema webprobe version="0" {
+    types {
+        object FieldCheck {
+            field op Op
+            field expected ValueExpr
+            field tol "optional<Decimal>"
+        }
+
+        object ExpectFields {
+            field label "optional<Label>"
+            field actual ValueExpr
+            field fields "ordered-map<String, FieldCheck>"
+        }
+
+        object ExpectFocused {
+            field label "optional<Label>"
+            field target "optional<Locator>"
+            field within "optional<Locator>"
+            field none Bool {
+                fallback #false
+            }
+        }
+
+        enum Order {
+            member asc
+            member desc
+        }
+
+        object ExpectOrdered {
+            field label "optional<Label>"
+            field list ValueExpr
+            field order Order
+            field strict Bool {
+                fallback #false
+            }
+            field key "optional<String>"
+        }
+
+        object ExpectSameSet {
+            field label "optional<Label>"
+            field actual ValueExpr
+            field expected ValueExpr
+        }
+    }
+
+    node expect role=record type=Comparison {
+        parents context page group if else each repeat fragment in-frame matrix
+        field actual arg=0
+        field op arg=1
+        field expected arg=2
+        field tol property=tol
+        field label property=label
+    }
+
+    node expect-fields role=record type=ExpectFields {
+        parents context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field actual arg=0
+        field fields {
+            from {
+                entries is key="arg(0)" value=FieldCheck
+            }
+            duplicate-keys reject
+        }
+        children is min-occurs=1
+    }
+
+    node is type=FieldCheck parent=expect-fields {
+        field op arg=1
+        field expected arg=2
+        field tol property=tol
+    }
+
+    node expect-focused role=record type=ExpectFocused {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field target arg=0
+        field within property=within
+        field none property=none
+    }
+
+    node expect-ordered role=record type=ExpectOrdered {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field list arg=0
+        field order arg=1
+        field strict property=strict
+        field key property=key
+    }
+
+    node expect-same-set role=record type=ExpectSameSet {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field actual arg=0
+        field expected arg=1
+    }
+}

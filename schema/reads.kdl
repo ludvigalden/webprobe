@@ -1,0 +1,484 @@
+// Reads. A read whose target is absent is an execution error unless
+// optional=#true, which makes it a declared elision.
+schema webprobe version="0" {
+    types {
+        object PageRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+        }
+
+        object ElementRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field target Locator
+        }
+
+        object AttrRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field target Locator
+            field name String
+        }
+
+        enum FieldKind {
+            member text
+            member attr
+            member html
+            member value
+            member style
+        }
+
+        object ListField {
+            field name VarName
+            field kind FieldKind
+            field of "optional<Locator>"
+            field attr-name "optional<String>"
+            constraints {
+                requires attr-name kind
+            }
+        }
+
+        object ListRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field target Locator
+            field fields "optional<list<ListField>>"
+            field limit "optional<U64>"
+        }
+
+        object Count {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field target Locator
+        }
+
+        enum Pseudo {
+            member before
+            member after
+        }
+
+        object StyleRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field target Locator
+            field props "list<String>"
+            field pseudo "optional<Pseudo>"
+            field all Bool {
+                fallback #false
+            }
+        }
+
+        object BoxRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field target Locator
+            field all Bool {
+                fallback #false
+            }
+        }
+
+        object OverflowRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field within "optional<Locator>"
+        }
+
+        object HitTest {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field x ValueExpr
+            field y ValueExpr
+        }
+
+        enum StorageArea {
+            member local
+            member session
+        }
+
+        object StorageRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field area StorageArea
+        }
+
+        object CookiesRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field name "optional<String>"
+            field url "optional<Template>"
+        }
+
+        enum ConsoleLevel {
+            member log
+            member info
+            member warning
+            member error
+        }
+
+        object ConsoleRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field level "optional<ConsoleLevel>"
+            field pattern "optional<String>"
+        }
+
+        object ClsRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field elide "optional<list<Locator>>"
+        }
+    }
+
+    node url role=record type=PageRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+    }
+
+    node title role=record type=PageRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+    }
+
+    // Whitespace-normalised textContent on both classes; the same
+    // definition backs the text= and text~= locator kinds.
+    node text role=record type=ElementRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+    }
+
+    node html role=record type=ElementRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+    }
+
+    node value role=record type=ElementRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+    }
+
+    node attr role=record type=AttrRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+        field name arg=1
+    }
+
+    node list role=record type=ListRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+        field limit property=limit
+        field fields {
+            from {
+                children field
+            }
+        }
+        children field
+    }
+
+    node field type=ListField parent=list {
+        field name arg=0
+        field kind arg=1
+        field attr-name arg=2
+        field of property=of
+    }
+
+    node count role=record type=Count {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+    }
+
+    node style role=record type=StyleRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+        field props {
+            from {
+                child props {
+                    args
+                }
+            }
+        }
+        field pseudo property=pseudo
+        field all property=all
+        children props min-occurs=1 max-occurs=1
+    }
+
+    node box role=record type=BoxRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+        field all property=all
+    }
+
+    node overflow-x role=record type=OverflowRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field within arg=0
+    }
+
+    node natural role=record type=ElementRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field target arg=0
+    }
+
+    node hit-test role=record type=HitTest {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field x arg=0
+        field y arg=1
+    }
+
+    node storage role=record type=StorageRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field area arg=0
+    }
+
+    node cookies role=record type=CookiesRead {
+        parents context page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field name arg=0
+        field url property=url
+    }
+
+    node console role=record type=ConsoleRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field level property=level
+        field pattern property=pattern
+    }
+
+    node cls role=record type=ClsRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field elide {
+            from {
+                child elide {
+                    args
+                }
+            }
+        }
+        children elide max-occurs=1
+    }
+}

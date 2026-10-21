@@ -1,0 +1,704 @@
+// Control flow. Every loop is bounded; there is no while.
+schema webprobe version="0" {
+    types {
+        object Group {
+            field label Label
+        }
+
+        object Else {
+            field label "optional<Label>"
+        }
+
+        enum Overflow {
+            member fail description="More items than limit= fails the step"
+            member elide description="Items past limit= are skipped and declared as an elision"
+        }
+
+        object Each {
+            field list ValueExpr
+            field as VarName
+            field index "optional<VarName>"
+            field limit U64
+            field overflow Overflow {
+                fallback fail
+            }
+        }
+
+        object Repeat {
+            field times U64
+            field index "optional<VarName>"
+            field until "optional<Comparison>"
+        }
+
+        object Axis {
+            field name VarName
+            field values "list<ValueExpr>"
+        }
+
+        object Matrix {
+            field axes "list<Axis>"
+            field label "optional<Label>"
+        }
+
+        object Include {
+            field fragment FragmentRef
+            field as "optional<VarName>"
+            field inputs "optional<ordered-map<String, ProviderInput>>"
+        }
+
+        object Print {
+            field value Template
+            field label "optional<Label>"
+        }
+
+        object InFrame {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+        }
+    }
+
+    node group role=container type=Group {
+        parents page group if else each repeat fragment in-frame matrix
+        field label arg=0
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+    }
+
+    node if role=container type=Comparison {
+        parents page group if else each repeat fragment in-frame matrix
+        field actual arg=0
+        field op arg=1
+        field expected arg=2
+        field tol property=tol
+        field label property=label
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+        children else max-occurs=1
+    }
+
+    node else role=container type=Else {
+        parents if
+        field label property=label
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+    }
+
+    node each role=container type=Each {
+        parents page group if else each repeat fragment in-frame matrix
+        field list arg=0
+        field as property=as
+        field index property=index
+        field limit property=limit
+        field overflow property=overflow
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+    }
+
+    node repeat role=container type=Repeat {
+        parents page group if else each repeat fragment in-frame matrix
+        field times arg=0
+        field index property=index
+        field until child=until
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+        children until max-occurs=1
+    }
+
+    // The one loop-exit comparison, shared by repeat and retry-until.
+    node until type=Comparison {
+        parents repeat retry-until
+        field actual arg=0
+        field op arg=1
+        field expected arg=2
+        field tol property=tol
+        field label property=label
+    }
+
+    node matrix role=container type=Matrix {
+        parents probe context page group if else each repeat fragment in-frame
+        field axes {
+            from {
+                children axis
+            }
+        }
+        field label property=label
+        children axis min-occurs=1
+        children context
+        children page
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children include
+        children print
+    }
+
+    node axis type=Axis parent=matrix {
+        field name arg=0
+        field values {
+            from {
+                args
+            }
+        }
+    }
+
+    node include role=record type=Include {
+        parents page group if else each repeat fragment in-frame matrix
+        field fragment arg=0
+        field as property=as
+        field inputs {
+            from {
+                entries input key="arg(0)" value=ProviderInput
+            }
+            duplicate-keys reject
+        }
+        children input
+    }
+
+    node print role=record type=Print {
+        parents probe context page group if else each repeat fragment in-frame matrix
+        field value arg=0
+        field label property=label
+    }
+
+    node in-frame role=container type=InFrame {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children extra-headers
+        children route
+        children wait
+        children wait-load
+        children wait-network-idle
+        children wait-animations-settled
+        children wait-fonts
+        children wait-url
+        children wait-at-least
+        children retry-until
+        children url
+        children title
+        children text
+        children attr
+        children html
+        children value
+        children list
+        children count
+        children style
+        children box
+        children overflow-x
+        children natural
+        children hit-test
+        children storage
+        children cookies
+        children console
+        children cls
+        children expect
+        children expect-fields
+        children expect-focused
+        children expect-ordered
+        children expect-same-set
+        children let
+        children const-from
+        children read-file
+        children glob
+        children env
+        children provider
+        children eval
+        children screenshot
+        children pixels
+        children download
+        children http
+        children response
+        children group
+        children if
+        children each
+        children repeat
+        children in-frame
+        children matrix
+        children include
+        children print
+    }
+}
