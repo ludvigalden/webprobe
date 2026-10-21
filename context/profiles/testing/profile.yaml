@@ -3,8 +3,9 @@ extends:
 title: webprobe - Testing
 description: >-
   Writing browser work tests as webprobe documents: assertion journeys,
-  auth through consumer providers, viewport matrices, computed-style
-  checks, region screenshots, and fail-closed expectations. Draft spec.
+  sign-in through consumer-supplied providers, viewport matrices,
+  computed-style and geometry checks, region screenshots, guards and
+  waits, and fail-closed reading of results. Draft spec.
 packages:
   add:
     - work_tests

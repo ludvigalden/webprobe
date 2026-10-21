@@ -1,6 +1,7 @@
 description: >-
-  PENDING — the webprobe binary is not yet built. Execute a webprobe
-  document read from stdin against a leased browser and report per-step
-  results (draft verb `webprobe run`).
+  PENDING — the webprobe binary is not yet built. Validate, lease,
+  execute and report a webprobe document read from stdin (draft verb
+  `webprobe run`; exit 0 pass, 1 fail, 2 invalid, 3 error, 4
+  infrastructure, 5 vacuous, 6 usage, 130/143 interrupted).
 entrypoint: ["webprobe", "run"]
 read_only: true

@@ -1,20 +1,60 @@
-# Fail-closed expectations (draft)
+# Fail-closed expectations (draft spec)
 
-Write tests that cannot pass by accident, and read results the same way.
+Write tests that cannot pass by accident, and read results the same
+way. The exit table, its precedence and the vacuity rules are defined
+in the usage profile's `exit_codes.md`; this page is how a test author
+and a verifying agent apply them.
 
-- **Exit 0 means checked.** A run passes only if at least one check or
-  capture executed and none FAILed. A run where every branch was
-  skipped is vacuous (exit 5), not green.
-- **Every elision is listed.** Duration waits, `optional` misses,
-  skipped matrix cells, and script-step uses appear in the summary.
-  Read the elision list before trusting a pass.
-- **Infrastructure is not a result.** No lease, a missing browser, or an
-  unreachable provider is exit 4. Report it as "not run", never as a
-  pass or a FAIL of the behaviour.
-- **No class downgrade.** A full document never runs on light.
-- **Layout needs full.** Do not express a geometry or style check
-  through a script step on light; it reads placeholder values.
-- **Durations are evidence.** Each step records its duration; a
-  zero-second pass suggests nothing ran.
-- **Record the literal exit code** of the unpiped `webprobe run`; a
-  pipeline reports its last command's status, not webprobe's.
+## Writing
+
+- **Every document carries a check.** A document with no
+  `expect`-family step anywhere is refused at vet (exit 2). Reads,
+  screenshots, guards and `print` never make a run pass.
+- **Put checks where they will run.** If every check sits in an
+  untaken `if` branch or a loop that ran zero times, the run is vacuous
+  (exit 5), not green. Before looping over a captured list, assert
+  its size: `expect "${items.count}" gt 0`.
+- **A missing element is an error, not an empty value.** A read whose
+  locator matches nothing is exit 3. Do not write checks that "pass"
+  on an empty string; mark a genuinely optional element
+  `optional=#true` and accept the counted elision.
+- **Layout checks need full.** Never route a geometry or style read
+  through `eval` to dodge the class rule: `eval` is refused under
+  `class light`, and the light engine's layout numbers are placeholders
+  anyway.
+- **Forbid what a suite must not contain.** `forbid eval`,
+  `forbid duration-waits`, `forbid optional` make those constructs vet
+  refusals for that document.
+
+## Reading a result
+
+| Exit     | Report it as                                                          |
+| -------- | --------------------------------------------------------------------- |
+| 0        | verified — and quote the checks-executed count and the elision line   |
+| 1        | refuted — quote each FAIL line                                        |
+| 2        | not run — the document was refused; quote the vet diagnostics         |
+| 3        | not verified — a step errored, so part of the document went unchecked |
+| 4        | not run — infrastructure (no lease, no browser, provider unreachable) |
+| 5        | not verified — vacuous: no check executed                             |
+| 6        | not run — the command line was wrong                                  |
+| 130, 143 | not run — interrupted                                                 |
+
+- **Only exit 0 is a pass,** and only when the summary shows at least
+  one check executed. An error outranks a FAIL, so a run with both
+  exits 3: every FAIL is still listed and worth reading.
+- **Read the elision line before trusting a pass.** Duration waits,
+  `optional` misses, skipped matrix cells and `eval` uses are coverage
+  gaps the run declared; a pass with elisions is a pass with stated
+  limits.
+- **No class downgrade, ever.** If the full class is unavailable the
+  run exits 4; it never quietly runs on light. Check the class and its
+  source in the verdict.
+- **Durations are evidence.** Each step records how long it took; a
+  run that "passed" in no time probably did nothing.
+- **Record the literal exit code of the unpiped command.** In
+  `webprobe run < doc.kdl | tee out.txt`, `$?` is `tee`'s status, not
+  webprobe's. Run it unpiped, or read the pipeline's per-command
+  status.
+- **The run directory is the record.** `result.json` and
+  `events.ndjson` keep the full trace whatever the output level, so a
+  `--level quiet` run is still auditable afterwards.

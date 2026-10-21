@@ -1,23 +1,45 @@
-# Computed-style and geometry checks (draft)
+# Computed-style and geometry checks (draft spec)
 
-These checks read layout, so they require `browser full`. On the light
-class the values would be placeholders, and `vet` refuses a light
-document that uses them.
+These reads depend on real layout, so they need the full class. A
+document that declares `class light` and uses one is refused at vet
+(exit 2): the light engine answers layout queries with placeholder
+values, and a check on made-up numbers would pass or fail by accident
+(see the usage profile's `browser_classes.md`). A document without a
+`class` header already runs on full.
 
-| Step | Captures |
-|---|---|
-| `style <locator> <prop>…` | the computed value of each listed property, e.g. `${btn.color}` |
-| `box <locator>` | `x`, `y`, `width`, `height` of the element's box |
-| `overflow-x` | `scroll-width` and `inner-width` of the page |
+| Step                                | Captures                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------- |
+| `style <locator> { props <name>… }` | a record of the listed computed properties, e.g. `${btn.background-color}`      |
+| `box <locator>`                     | the element's box: `x`, `y`, `width`, `height` in CSS pixels                    |
+| `overflow-x [<locator>]`            | `scroll-width` and `client-width` of the page, or of the given scroll container |
+| `natural <locator>`                 | an image's natural (decoded) size                                               |
+| `cls`                               | the cumulative layout shift observed so far                                     |
 
-Patterns:
+`style` also takes `pseudo=before|after` to read a pseudo-element, and
+`style` and `box` take `all=#true` to read every match instead of
+exactly one.
 
-- **No horizontal overflow at every width:**
-  `overflow-x as=ov` then
-  `expect "${ov.scroll-width}" le "${ov.inner-width}"` inside a width matrix.
-- **Token colours:** compare computed `color` or `background-color`
-  against the exact `rgb(...)` string.
-- **Sizes with tolerance:** `expect "${b.height}" approx 40 tol=1`
-  (the tolerance property is still being defined).
-- **Fonts:** wait for fonts before reading `font-family` (a draft
-  `goto` option).
+## Patterns
+
+- **No horizontal overflow at any width.** Inside a width matrix:
+  ```kdl
+  overflow-x as=ov
+  expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+  ```
+- **Design-token colours.** Compare the computed `color` or
+  `background-color` against the exact string the browser reports,
+  such as `"rgb(31, 95, 153)"`.
+- **Sizes.** Lengths are compared as numbers with the unit stripped.
+  Use `approx` with `tol=` where sub-pixel rounding is expected:
+  ```kdl
+  box "role=button[name=\"Save\"]" as=b
+  expect "${b.height}" approx 44 tol=0.5 label="save button height"
+  ```
+- **Several properties at once.** Capture one `style` record and check
+  it with `expect-fields`, one row per property.
+- **Fonts before font reads.** Put `wait-fonts` before reading
+  `font-family` or measuring text, so the result does not depend on
+  how fast a web font arrived.
+- **Colour scheme and motion** come from `emulate color-scheme=` and
+  `emulate reduced-motion=`, which are full-class settings; drive them
+  from a matrix axis (see `viewport_matrices.md`).

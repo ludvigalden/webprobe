@@ -1,53 +1,136 @@
-# Document anatomy (draft)
+# Document anatomy (draft spec)
 
-A document has one root `run` node. Settings sit directly under it;
-steps sit inside `page` blocks.
+A document has one root `probe` node. Header items sit directly under
+it; steps sit inside `page` blocks, optionally grouped in `context`
+blocks. A second kind of document holds reusable `fragment`
+declarations that a probe imports.
 
 ```kdl
-run "name" {
-  browser full                  // light | full; see browser_classes
-  output text                   // text | ndjson | json
-  verbosity steps               // quiet | steps | trace | debug
-  base "https://app.example.test"
-  let user "member@example.test"   // parameter; --set user=… overrides
-  page {
-    goto "/sign-in"
-    // steps…
-  }
+probe "sign-in" {
+    class full
+    base "http://127.0.0.1:${port}"
+    param port 8787
+    param email "member@example.test"
+    timeout step-ms=10000 run-ms=120000
+    guard console=fail page-error=fail
+    import "fragments/auth.kdl" as=auth
+    context member {
+        page {
+            goto "/sign-in"
+            fill "label=Email" "${email}"
+            click "role=button[name=\"Send code\"]"
+            wait "label=One-time code" visible
+            text "role=status" as=notice
+            expect "${notice}" starts-with "If the address" label="no account oracle"
+            include auth.accept-terms
+        }
+    }
 }
 ```
 
-## Steps (draft vocabulary)
+```kdl
+// fragments/auth.kdl
+fragment accept-terms {
+    click "role=checkbox[name=\"I accept the terms\"]"
+    expect-focused within="css=form" label="focus stays in the form"
+}
+```
 
-| Group | Steps |
-|---|---|
-| Navigation | `goto`, `reload`, `back`, `forward`, `expect-url` |
-| Waits | `wait <locator> visible|hidden|attached|detached|focused`, `wait-at-least <ms> reason="…"` (capped at 1000 ms by default, raisable in the header to at most 5000 ms with a reason; counted as an elision) |
-| Interaction | `click`, `fill`, `press`, `hover`, `focus`, `scroll`, `select`, `check` |
-| Reads | `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `cookies` |
-| Assertions | `expect <value> <op> <expected>` with `eq ne lt le gt ge approx contains matches in` |
-| Evidence | `screenshot` (full, viewport, element, or `rect=x,y,w,h`) |
-| Control | `if`, `each … limit=`, `retry-until … every= max=`, `group`, `print` |
+## Header items
+
+| Item                                                  | Meaning                                                                                  |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `class light\|full`                                   | the browser class; absent means full (see `browser_classes.md`)                          |
+| `base "<url>"`                                        | the origin relative URLs resolve against                                                 |
+| `root "<dir>"`                                        | the document root, when `--root` is not given                                            |
+| `param <name> [<default>] [secret=#true]`             | a parameter the caller binds with `--set`                                                |
+| `import "<path>" as=<alias>`                          | a fragment file, relative to the document root                                           |
+| `timeout step-ms= run-ms=`                            | per-step and whole-run time limits                                                       |
+| `wait-cap <ms> reason="…"`                            | raises the duration-wait cap from 1000 ms, to at most 5000 ms                            |
+| `forbid eval\|duration-waits\|optional`               | turns those constructs into refusals for this document                                   |
+| `guard console= page-error= csp-violation= external=` | background tripwires (`fail`, `warn`, `off`; `external` is `block`, `record` or `allow`) |
+| `reserve memory-mib= cores=`                          | raises the lease reservation above the class default (never lowers it)                   |
+| `serve "<dir>" as=<var>`                              | serves a static directory for the run on a port webprobe chooses                         |
+
+`let`, `const-from`, `read-file`, `glob`, `env` and `provider` may also
+appear in the header; they bind values before the first page.
+
+## Contexts and pages
+
+A `context` owns the cookie jar, storage and context options. Several
+pages in one context share the jar, and `http` requests use it too. A
+bare `page` gets an implicit context. Context options include the
+client-certificate and browser-profile forms: `client-cert`,
+`persistent-profile`, `extension`, `service-workers` and
+`ignore-https-errors`. Teardown runs whatever the outcome.
+
+## Steps
+
+| Group         | Steps                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Navigation    | `goto`, `reload`, `back`, `forward`                                                                                                                                       |
+| Interaction   | `click`, `fill`, `press`, `hover`, `focus`, `blur`, `check`, `uncheck`, `select`, `upload`, `scroll`, `tap`, `wheel`, `mouse-path`                                        |
+| Page setup    | `viewport`, `emulate`, `remove`, `hide`, `set-attr`, `remove-attr`, `set-cookie`, `clear-cookies`, `extra-headers`, `route`                                               |
+| Waits         | `wait <locator> <state>`, `wait-load`, `wait-network-idle quiet-ms=`, `wait-animations-settled`, `wait-fonts`, `wait-url`, `retry-until`, `wait-at-least <ms> reason="…"` |
+| Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`             |
+| Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                          |
+| Evidence      | `screenshot`, `pixels`, `download`                                                                                                                                        |
+| Network       | `http`, `response`                                                                                                                                                        |
+| Values        | `let`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                               |
+| Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                  |
+| Opaque script | `eval`, `init-script`                                                                                                                                                     |
+
+Wait states are `visible`, `hidden`, `attached`, `detached`, `enabled`,
+`disabled`, `focused`, `not-focused` and `stable`. Every wait is bound
+by a condition except `wait-at-least`, which needs a reason, is capped
+(1000 ms unless `wait-cap` raises it) and is counted as an elision.
 
 Common properties: `as=<var>` captures a result, `label="…"` names the
-reporting line, `timeout=`, and `optional=#true` (a miss becomes `warn`
-and is counted, never silent).
+reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
+capture secret, `show=` chooses how a capture prints in text output
+(`none`, `value`, `json`, `table`, `path`), and `optional=#true` turns a
+missing target into a counted `warn` instead of an error.
+
+## Checks and comparisons
+
+One comparison form serves `expect`, `if`, `until` and `retry-until`:
+`<actual> <op> <expected>`, with the operators `eq`, `ne`, `lt`, `le`,
+`gt`, `ge`, `approx` (with `tol=`), `contains`, `not-contains`,
+`starts-with`, `ends-with`, `matches`, `not-matches` and `in`. Every
+document needs at least one check; reads alone never make a run pass
+(see `exit_codes.md`).
+
+## Locators
+
+| Form                                   | Matches                                                    |
+| -------------------------------------- | ---------------------------------------------------------- |
+| `css=<selector>`                       | a CSS selector                                             |
+| `testid=<id>`                          | `[data-testid="<id>"]`                                     |
+| `role=<role>`, `role=<role>[name="…"]` | an accessibility role, optionally with its accessible name |
+| `label="…"`                            | a form control by its accessible label                     |
+| `text="…"`                             | an element by its whitespace-normalised text               |
+| `focused`, `focused within <locator>`  | the active element                                         |
+
+Names and text match exactly by default; `~=` matches a
+case-insensitive substring (`text~="…"`, `[name~="…"]`) and `/…/` a
+regular expression. A trailing `~<n>` picks the n-th match (1-based).
+A single-element step whose locator matches nothing, or more than one
+element without `~<n>`, is an execution error — never a silent first
+match. `count` and `list` accept any number of matches, including zero.
 
 ## Variables
 
-Captures are JSON values referenced as `${name}` or `${name.field}`.
-Interpolation applies only inside string arguments; `expect` compares
-typed values. Matrix axes (for example `${width}`) are read-only
-variables. There are no unbounded loops and no user-defined functions;
-reuse comes from importing KDL fragment documents.
+Captures, params, loop variables and matrix axes share one namespace
+and are referenced as `${name}` or `${name.field}`. The probe, a
+context, a loop body, a matrix cell and a fragment each open a scope;
+`page` and `if` do not. Using a name that was never bound, or whose
+optional read missed, is an error, never an empty value. `${…}` is not
+interpolated inside `eval` or `init-script` text.
 
-## Locators (draft)
+There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
+a count. `if` takes one comparison; nest `if` blocks to combine
+conditions. Reuse comes from fragments: `include <alias>.<fragment>`,
+with `input` children supplying the fragment's values.
 
-`testid=<id>`, `slot=<id>`, `css=<selector>`, `role=<role>[name="…"]`,
-`label="…"`, `text="…"` (exact) and `text~="…"` (contains), each with
-an optional 1-based ordinal `~<n>`. An action whose locator matches
-more than one element without `~<n>` is refused as ambiguous; `count`
-and `list` accept many matches.
-
-Several steps and properties are still being defined. If `webprobe vet`
-rejects a construct shown here, the construct is not in the schema.
+Secret values never appear as literals in a document. They enter
+through `--set`, `env`, providers, or captures marked `secret=#true`.

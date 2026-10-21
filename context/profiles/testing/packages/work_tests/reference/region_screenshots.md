@@ -1,24 +1,47 @@
-# Region screenshots (draft)
+# Region screenshots (draft spec)
 
-Screenshots require `browser full`.
+Screenshots and pixel reads need the full class; under `class light`
+they are refused at vet (exit 2), because the light engine does not
+render real pixels.
 
-| Scope | Captures |
-|---|---|
-| `viewport` | the visible viewport |
-| `full` | the whole page |
-| `<locator>` | one element |
-| `rect=x,y,w,h` | a rectangle in page coordinates, often built from a `box` capture |
+Each `screenshot` names exactly one scope:
+
+| Form                                  | Captures                                                       |
+| ------------------------------------- | -------------------------------------------------------------- |
+| `screenshot scope=viewport`           | the visible viewport                                           |
+| `screenshot scope=full`               | the whole scrollable page                                      |
+| `screenshot target=<locator>`         | one element                                                    |
+| `screenshot { rect <x> <y> <w> <h> }` | a rectangle in page coordinates, often built from a `box` read |
 
 ```kdl
-box "slot=nav-pill" as=b
-screenshot rect="${b.x},${b.y},${b.width},${b.height}" as=shot show=path
+box "testid=nav-pill" as=b
+screenshot as=shot show=path {
+    rect "${b.x}" "${b.y}" "${b.width}" "${b.height}"
+}
 ```
 
-- Pre-mutations: `hide=<locator>` (visibility hidden) before the shot,
-  for example to photograph the surface beneath text; removing
-  third-party overlays is a separate step (still being defined).
-- Shots are written under the run's artifact directory; the result line
-  shows the path.
-- A failed screenshot is an execution error, never a warning; webprobe
-  does not swallow capture errors.
-- Pixel checks on a shot (sample, contrast) are proposed, not decided.
+- **Mask what changes.** A `mask <locator>…` child covers volatile
+  regions (timestamps, avatars) in the image.
+- **Prepare the surface.** `hide <locator>…` makes elements invisible
+  and `remove <locator>…` takes them out of the page before the shot —
+  for example a cookie banner, or text over the surface you want to
+  photograph. Add `optional=#true` when the element may be absent; the
+  miss is then a counted elision, not an error.
+- **Where shots go.** Every shot is written to the run directory's
+  `shots/`; `show=path` prints the path in text output.
+- **Capture errors are errors.** A screenshot that cannot be taken is
+  an execution error (exit 3), never a warning.
+- **A screenshot is evidence, not a check.** It never makes a run pass
+  on its own; pair it with at least one `expect`.
+
+## Pixel reads
+
+`pixels <image> sample|contrast|dominant` analyses a captured shot:
+`sample` reads a colour, `contrast` computes a WCAG contrast ratio,
+and `dominant` finds the most common colour; `at=`, `fg=` and `bg=`
+narrow the read (their exact forms are still being defined). Assert on
+the result with `expect`. A `pixels` step over a shot that was not
+produced is an execution error, never a no-op.
+
+Visual diffing against stored baseline images is not part of the first
+release: there is no `diff` operation and no baseline store.

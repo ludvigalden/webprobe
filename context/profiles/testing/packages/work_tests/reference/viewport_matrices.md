@@ -1,17 +1,44 @@
-# Viewport matrices (draft)
+# Viewport matrices (draft spec)
 
-A `matrix` fans the document's pages out over every combination of its
-axes; each cell runs as its own pass, and every result line carries the
-cell.
+A `matrix` runs its body once per cell of the cross product of its
+axes. Each axis binds a read-only variable inside the body, and every
+result line carries the cell, for example `[width=320 scheme=dark]`.
 
 ```kdl
-matrix { width 320 768 1280 1920; scheme light dark }
+matrix label="width x scheme" {
+    axis width 320 768 1280 1920
+    axis scheme "light" "dark"
+    page {
+        viewport "${width}" 900
+        emulate color-scheme="${scheme}"
+        goto "/"
+        overflow-x as=ov
+        expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+    }
+}
 ```
 
-- Axes are read-only variables: `${width}`, `${scheme}`.
-- Draft axes: `width`, `height`, `viewport "WxH"`, `scheme`,
-  `reduced-motion`, `dpr`.
-- All cells run, and the summary reports per cell (draft). A skipped
-  cell is an elision and is listed.
-- Matrices need `full` whenever a check depends on layout, which
-  width-dependent checks almost always do.
+- **Axes are just names and values.** The matrix sets nothing by
+  itself: steps in the body apply each axis — `viewport` for widths,
+  heights and `dpr=`, `emulate` for `color-scheme=`,
+  `reduced-motion=`, `media=`, `locale=` and `timezone=`.
+- **Every axis must be read.** An axis that no step in the body
+  references is refused at vet; it would multiply cells that test
+  nothing.
+- **Where a matrix sits.** Under `probe` or `context` its body is
+  pages; inside a page its body is steps.
+- **Cells are expanded before the lease.** The full set of cells is
+  known at vet, and `webprobe explain` lists it.
+- **All cells run.** A FAIL or an execution error ends only its own
+  cell; the remaining cells still run, and the summary reports per
+  cell. An infrastructure failure ends the whole run.
+- **`--bail` is opt-in.** With `--bail`, the first non-passing cell
+  ends the run; every cell left unrun is listed as a skipped-cell
+  elision. A bailed run already holds a FAIL or an error, so it can
+  never exit 0.
+- **Vacuity is judged per run.** A cell whose checks were all skipped
+  is shown in its cell summary, but only the run as a whole can be
+  vacuous (exit 5).
+- **Layout needs full.** Width-dependent checks read layout, and
+  `emulate color-scheme=`, `reduced-motion=` and `media=` are not
+  applied by the light engine, so most matrices run on full.

@@ -1,19 +1,29 @@
-# Politeness (draft)
+# Politeness (draft spec)
 
-Extraction runs against sites you do not own, so keep load and scope
-deliberate:
+This page is a draft spec: webprobe is not built yet, and spellings may
+change.
+
+Extraction often runs against sites you do not own, so keep load and
+scope deliberate.
 
 - Bound every loop with `limit=` and keep it as small as the task
-  needs.
-- Respect the site's terms and robots policy; extract only what the
+  needs. Use `overflow=elide` when you deliberately want only the first
+  items; the skipped remainder is declared in the output.
+- Respect the site's terms and robots policy, and extract only what the
   task requires.
-- Do not hammer: every browser is leased and queued under webprobe's
-  host-wide resource budget, so concurrent runs are already bounded.
-  Within a run, prefer one list read over many per-element page loads.
-- Avoid fixed delays as a throttle; when a delay is genuinely needed,
-  use `wait-at-least <ms> reason="…"` so it is capped (1000 ms by
-  default) and listed as an elision.
-- Block or record third-party requests with `guard external=block` or
-  `external=record` when they are not part of the content.
-- Never print credentials or tokens; mark such captures
-  `secret=#true`.
+- Prefer one `list` read over a page load per item when the list page
+  already holds the fields you need.
+- Concurrency is bounded for you: every browser, light or full, is
+  leased and queued under webprobe's host-wide resource budget.
+- Do not throttle with fixed delays. When a pause is genuinely needed,
+  use `wait-at-least <ms> reason="…"`. It is capped at 1000 ms unless
+  the header's `wait-cap` raises it (to at most 5000 ms) and is counted
+  as an elision. `forbid duration-waits` refuses it outright.
+- Keep third-party traffic out of the run when it is not part of the
+  content: the header's `guard external=block` blocks requests to
+  external origins, and `external=record` lists them. Exactly which
+  origins count as external is still being defined. A guard is not a
+  check, so the document still needs its own.
+- Never put credentials or tokens in a document. Bind them with
+  `--set`, `env` or a provider, and mark any capture that holds one
+  `secret=#true` so it is redacted from every output and artifact.

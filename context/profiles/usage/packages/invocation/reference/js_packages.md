@@ -1,31 +1,107 @@
-# JS packages (draft)
+# JavaScript packages and sessions (draft spec)
 
-For callers that prefer JavaScript, two packages drive the same
-binary. They are **not published yet**: today they are private
-workspace packages inside the webprobe repository, and the npm names
-below are reserved for the future publishing plan.
+Two TypeScript packages drive the same binary from JavaScript. They are
+**not published yet**: today they are private workspace packages inside
+the webprobe repository, and the npm names below are reserved for a
+future publishing plan.
 
-| Package | Reserved npm name | Use |
-|---|---|---|
-| `pkg/es/core` | `@ludvigalden/webprobe-core` | resolve and run the binary; one-shot runs; live sessions |
-| `pkg/es/vitest` | `@ludvigalden/webprobe-vitest` | turn a document's checks into vitest assertions and failures |
+| Package         | Reserved npm name              | Use                                                              |
+| --------------- | ------------------------------ | ---------------------------------------------------------------- |
+| `pkg/es/core`   | `@ludvigalden/webprobe-core`   | resolve the binary, one-shot runs, live sessions, typed outcomes |
+| `pkg/es/vitest` | `@ludvigalden/webprobe-vitest` | turn documents and sessions into vitest tests                    |
 
-## How they work
+## Finding the binary
 
-- The binary is found by a configured path, then `WEBPROBE_BINARY_PATH`,
-  then a PATH probe; each candidate is verified with
-  `webprobe --version`. No binary is a typed error, not a fallback.
-- One-shot calls pipe the KDL document to `webprobe run --output json`,
-  validate the result strictly, surface the exit code as a typed value,
-  and always apply a timeout.
-- A **session** opens `webprobe session`, sends NDJSON commands on
-  stdin — KDL fragments or typed operations — and streams results back.
-  One browser lease stays open for the session's lifetime and is
-  released when the JS process or the pipe ends. This is the intended
-  home for expected values computed in JS (reading host files,
-  querying a database, polling an inbox) between document segments.
+The binary is resolved from, in order: a configured path, then
+`WEBPROBE_BINARY_PATH`, then a `PATH` probe. Each candidate must answer
+`webprobe --version`. A configured path or environment value that fails
+is an error; it never falls back to the next source. No binary at all
+is a typed error, never a skipped test.
 
-The future plan (not scheduled): publish under `@ludvigalden/webprobe-*`
-with per-platform binary packages (`@ludvigalden/webprobe-linux-arm64`
-and siblings); the plain `@ludvigalden/webprobe` name is reserved for
-later use.
+## One-shot runs
+
+`run(kdl, options)` pipes the document to
+`webprobe run --format json`, validates the single JSON result
+strictly, and checks that the process exit code matches the summary.
+Every call carries a timeout; on expiry the child is interrupted so
+webprobe releases its lease, then killed. The outcome is a typed value:
+
+| `kind`        | Code     |
+| ------------- | -------- |
+| `pass`        | 0        |
+| `fail`        | 1        |
+| `invalid`     | 2        |
+| `error`       | 3        |
+| `infra`       | 4        |
+| `vacuous`     | 5        |
+| `interrupted` | 130, 143 |
+
+A usage error (6) is thrown as a programmer error instead, because no
+document was judged. Any other code is a contract error. A `kdl`
+template tag quotes interpolated values safely; secrets go through
+`set`, never into the document text.
+
+## Sessions: `webprobe session`
+
+A session holds one lease for its whole life and runs a sequence of
+document segments against the same browser, cookies and variables. It
+is the place for work that has to happen in JavaScript between segments:
+reading files that need custom parsing, querying a database, running a
+host program, polling an inbox.
+
+The wire is NDJSON: commands on stdin, events on stdout, human
+diagnostics on stderr.
+
+1. webprobe writes `hello` with its protocol versions and capabilities.
+2. The client's first command is `init`: the protocol version, the class
+   (default `full`), an optional reservation raise, the document root, a
+   label, the provider names it will serve, the level and a session
+   timeout. webprobe queues, then writes `ready` once the lease is held.
+   No browser exists before `ready`.
+3. The client sends `run` commands (a KDL segment, the body of an
+   implicit `probe`) or `op` commands (one step as JSON, lowered to the
+   same KDL node). It can also send `vars`, `provide`, `cancel` and
+   `close`.
+4. For each command webprobe streams `step` events (the same step
+   record as a one-shot run) and ends with one `result` carrying that
+   command's own outcome and exit code.
+5. On `close`, or when stdin reaches end of file, webprobe finishes or
+   cancels the running command, writes a `summary`, releases the lease
+   and exits.
+
+Captures from one segment stay bound for later segments. Each segment
+is validated before it touches the browser; a refused segment does not
+end the session, but counts as an error in the session's exit code.
+An infrastructure failure ends the session with exit 4. Otherwise the
+session exits with the same precedence as a one-shot run, computed over
+all its commands, and a session that executed no check at all exits 5.
+A protocol violation exits 6.
+
+The lease is released when the JavaScript process exits for any reason,
+because the pipe closes; no JavaScript-side cleanup is required.
+
+In `@ludvigalden/webprobe-core`, `openSession(options)` returns a
+`Session` with `run`, `op`, `vars` and `close`; `providers` handlers in
+the options answer provider calls over the session callback (see
+`providers.md`).
+
+## vitest
+
+- `probeTest(name, kdl, options)` registers one test for one document.
+  Every FAIL becomes an assertion failure naming the step, the observed
+  and the expected value. An error, refusal, infrastructure failure or
+  interrupt fails the test as an error, so a host fault never reads as
+  "your page is wrong". A vacuous run fails the test.
+- `sessionSuite(name, options, body)` opens one session for the suite,
+  and `step(name, fn)` maps each segment to a test. A step that executed
+  no check fails unless it is declared as setup.
+- Elisions are attached to each test as annotations.
+
+These suites run a real binary against real pages: they are work tests,
+not mocked unit tests.
+
+## Publishing plan (not scheduled)
+
+Publish under `@ludvigalden/webprobe-*`, with per-platform binary
+packages such as `@ludvigalden/webprobe-linux-arm64`. The plain
+`@ludvigalden/webprobe` name is reserved for later use.

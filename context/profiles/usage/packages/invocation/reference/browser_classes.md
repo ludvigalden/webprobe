@@ -1,30 +1,66 @@
-# Browser classes (draft)
+# Browser classes (draft spec)
 
-| Class | Engine | Use it for |
-|---|---|---|
-| `light` | a DOM-and-JS browser with no layout or paint | navigation, extraction, counting, state waits, response, cookie, and console inspection |
-| `full` | a rendering browser | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel analysis, layout shift |
+| Class   | Engine                                             | Use it for                                                                                                                                        |
+| ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection                     |
+| `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input |
 
-Prefer `light` when the document only reads content: it is cheaper and
-queues faster. Choose `full` whenever a result depends on layout.
+Light is cheaper to reserve, so it queues faster. Choose it on purpose
+for content-only documents; full is the default.
 
-## Why layout reads force full
+## The class rule
+
+- A document without a `class` header runs on **full**. Omission never
+  produces light.
+- Light runs only when the document declares `class light`. There is no
+  automatic choice and no `auto` value.
+- `--class full` on the command line counts as a declaration. It is the
+  supported way to run a light document on the full backend. A
+  `--class` value that conflicts with the document's own declaration is
+  refused.
+- The class is fixed for the whole run before the lease is requested,
+  and the verdict prints it together with its source (declared,
+  default, or command line).
+
+## Why layout reads need full
 
 The light engine does not refuse layout reads: `getComputedStyle`,
-element boxes, and scroll widths return placeholder values from a
-stand-in layout. A geometry check on light would therefore pass or fail
-on made-up numbers. webprobe guards against this:
+element boxes and scroll widths return placeholder values from a
+stand-in layout, and its screenshots are not real renders. A geometry
+check on light would pass or fail on made-up numbers. So:
 
-- a document declared `light` that uses a full-only step is refused by
-  `vet`;
-- any opaque script step (`eval`, a script predicate) needs `full` or an
-  explicit class declaration, because webprobe cannot see whether the
-  script reads layout;
-- pointer input on light dispatches on the DOM element, not at
-  coordinates, because coordinates come from the stand-in layout.
+- under `class light`, any step that needs layout, paint or real input
+  coordinates is a vet refusal (exit 2) that names the step. This
+  covers `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cls`,
+  `screenshot`, `pixels`, `wait-animations-settled`, `wait … stable`,
+  `hover`, `tap`, `wheel`, `mouse-path`, clicks with a button, count or
+  modifiers, coordinate scrolling, and `emulate color-scheme=`,
+  `reduced-motion=` or `media=` (light accepts these settings without
+  applying them);
+- `eval` and `init-script` run arbitrary page script whose layout reads
+  webprobe cannot see. Under `class light` both are refused;
+- `client-cert`, `extension` and `persistent-profile` are refused under
+  light, because the light engine supports none of them;
+- on light, a context holds a single page, so documents with several
+  pages in one context need full.
 
-## No silent downgrade
+What light does run: clicks, fills, checks and focus are dispatched to
+the DOM element, not to screen coordinates; keys go to the focused
+element; `wait … visible` and `wait … hidden` are judged from the
+element's connection and its `display`/`visibility` cascade, the same
+rule on both classes; `text` is whitespace-normalised `textContent` on
+both classes.
 
-If the requested class is unavailable, the run fails with an
-infrastructure exit. webprobe never falls back from full to light, or
-the other way round.
+## No substitution
+
+If the host cannot provide the resolved class, the run fails with an
+infrastructure exit (4) that names the missing backend. webprobe never
+downgrades full to light, never upgrades light to full, and never falls
+back silently.
+
+## Open
+
+Whether `eval` may run under `class light` once a guard against layout
+reads is proven, and whether several sequential pages can share a
+light context, are open. Until they are settled, both stay refused as
+above.

@@ -1,0 +1,90 @@
+# Guards and waits (draft spec)
+
+Two kinds of steps keep a test honest without being checks
+themselves: **guards**, which watch the whole run in the background,
+and **waits**, which hold a step back until the page is ready.
+
+## Guards
+
+A `guard` header sets background tripwires for the run:
+
+```kdl
+guard console=fail page-error=fail csp-violation=warn external=block
+```
+
+| Tripwire        | Values                     | Default  | Fires on                                   |
+| --------------- | -------------------------- | -------- | ------------------------------------------ |
+| `console`       | `fail`, `warn`, `off`      | `fail`   | a console error from the page              |
+| `page-error`    | `fail`, `warn`, `off`      | `fail`   | an uncaught page exception                 |
+| `csp-violation` | `fail`, `warn`, `off`      | `warn`   | a Content-Security-Policy violation report |
+| `external`      | `block`, `record`, `allow` | `record` | a request leaving the site under test      |
+
+- A fired `fail` guard is a FAIL (exit 1); a fired `warn` guard is a
+  `warn` line.
+- A guard is not a check. A run whose only "check" is a silent guard
+  is vacuous: a page with no script also has no console errors. Every
+  document still needs at least one `expect`-family check.
+- `external=block` refuses such requests, `record` lists them, `allow`
+  lets them through silently. Which origins count as external is still
+  being defined.
+- CSP violations cannot be observed on the light class: under
+  `class light`, `csp-violation=fail` is refused at vet, and the
+  default `warn` is printed in the verdict as an unobservable limit.
+- Shared guard settings belong in a consumer fragment or a document
+  template, not in each journey by hand.
+
+## Waits
+
+Wait on a condition, never on the clock:
+
+| Step                                | Holds until                                                                                                             |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable` |
+| `wait-load`                         | a page load state is reached                                                                                            |
+| `wait-url <op> <expected>`          | the URL satisfies the comparison                                                                                        |
+| `wait-network-idle quiet-ms=`       | no request has been in flight for the quiet window                                                                      |
+| `wait-animations-settled [within=]` | running animations have finished                                                                                        |
+| `wait-fonts`                        | web fonts have loaded                                                                                                   |
+| `retry-until every-ms= max= { … }`  | the reads inside satisfy the `until` comparison, at most `max` times                                                    |
+
+Every wait is bounded by the step timeout; a wait that times out is an
+execution error (exit 3), never a pass.
+
+### The one duration wait
+
+```kdl
+wait-cap 1500 reason="hover-intent delay is 1200 ms in the design system"
+// …
+hover "role=menuitem[name=\"Products\"]"
+wait-at-least 1200 reason="hover intent delay"
+```
+
+- `wait-at-least <ms> reason="…"` is the only fixed delay, for when
+  the delay _is_ the behaviour under test (a hover-intent timer, a
+  debounce). The reason is required.
+- It is capped at 1000 ms. A document can raise the cap once, in its
+  header, with `wait-cap <ms> reason="…"`, to at most 5000 ms. Anything
+  longer is a condition wait in disguise.
+- Each executed duration wait is a declared **elision**: it is listed
+  on its step and counted in the summary (`duration waits: N`).
+- `forbid duration-waits` in the header turns any `wait-at-least` into
+  a vet refusal, for suites that must have none.
+
+## Elision discipline
+
+Four things a run did not fully check are declared, never hidden:
+duration waits, `optional` misses, skipped matrix cells, and `eval` or
+`init-script` uses. They are listed per step and counted in the
+summary line; they never change the exit code by themselves. Read the
+elision line before trusting a pass, and keep it short:
+
+- prefer a condition wait to `wait-at-least`;
+- use `optional=#true` only for elements that are genuinely sometimes
+  absent (a consent banner), never to silence a flaky locator;
+- reach for `eval` only when no step expresses the read, and give it a
+  reason;
+- use `forbid eval|duration-waits|optional` to make a suite refuse
+  the elisions it must never contain.
+
+The exit codes and the full elision rules are in the usage profile's
+`exit_codes.md`.

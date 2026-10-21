@@ -1,18 +1,22 @@
-// DRAFT pattern: the vocabulary is not final and webprobe does not exist
-// yet.
-run "archive-headings" {
-  browser light
-  output json
-  let url "https://news.example.test/archive"
-
-  page {
-    goto "${url}"
-    count "css=article" as=n show=value
-    expect "${n}" ge 1 label="archive lists at least one article"
-    list "css=article a.title" { field text; field href attr=href } as=items show=table
-    each "${items}" as=item limit=10 {
-      goto "${item.href}"
-      text "css=main h1" as=heading show=value
+// Draft illustration: webprobe does not exist yet, and node, property and
+// field spellings may change during implementation.
+probe "archive-headings" {
+    class light
+    param url "https://news.example.test/archive"
+    page {
+        goto "${url}"
+        wait "css=article" attached
+        count "css=article" as=n show=value
+        expect "${n}" ge 1 label="archive lists at least one article"
+        list "css=article a.title" as=items show=table {
+            field title text
+            field href attr "href"
+        }
+        expect "${items.count}" gt 0 label="archive links were found"
+        each "${items}" as=item limit=10 overflow=elide {
+            goto "${item.href}"
+            text "css=main h1" as=heading show=value
+            expect "${heading}" ne "" label="detail page has a heading"
+        }
     }
-  }
 }

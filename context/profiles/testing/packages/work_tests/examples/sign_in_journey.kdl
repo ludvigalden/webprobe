@@ -1,29 +1,38 @@
-// DRAFT pattern: the vocabulary is not final and webprobe does not exist
-// yet. The provider mechanism is undecided; `cmd:` is one candidate form.
-// The OTP provider is supplied by the consumer.
-run "sign-in" {
-  browser full
-  base "http://127.0.0.1:${port}"      // --set port=8787
-  guard console=fail page-error=fail external=block
-  let email "member@example.test"
+// Draft illustration: webprobe is designed but not built, and the
+// spellings may still change. `inbox` is a provider the consumer
+// declares in its own provider manifest; webprobe ships none.
+probe "sign-in" {
+    class full
+    base "http://127.0.0.1:${port}"
+    param port 8787
+    param email "member@example.test"
+    guard console=fail page-error=fail external=block
+    page {
+        goto "/sign-in"
+        fill "label=Email" "${email}"
+        response "**/api/sign-in/code" as=req {
+            click "role=button[name=\"Send code\"]"
+        }
+        expect "${req.status}" eq 202 label="code requested"
+        wait "label=One-time code" visible
+        provider inbox otp secret=#true as=code {
+            input to "${email}"
+        }
 
-  page {
-    goto "/sign-in"
-    fill "label=Email" "${email}"
-    click "role=button[name=\"Send code\"]"
-    wait "label=One-time code" visible
+        // negative leg first: a wrong code leaves no session
+        fill "label=One-time code" "00000000"
+        click "role=button[name=\"Sign in\"]"
+        wait "role=alert" visible label="wrong code: alert shown"
+        cookies as=jar
+        expect "${jar.count}" eq 0 label="wrong code: no session cookie"
 
-    otp source="cmd:./scripts/read-otp --to ${email}" as=code secret=#true
-
-    // negative leg
-    fill "label=One-time code" "00000000"
-    click "role=button[name=\"Sign in\"]"
-    wait "role=alert" visible
-    cookies as=jar
-    expect "${jar.count}" eq 0 label="wrong code: no session cookie"
-
-    fill "label=One-time code" "${code}"
-    click "role=button[name=\"Sign in\"]"
-    wait "role=heading[name=\"Signed in\"]" visible label="signed-in heading shown"
-  }
+        fill "label=One-time code" "${code}"
+        click "role=button[name=\"Sign in\"]"
+        wait "role=heading[name=\"Signed in\"]" visible
+        cookies "session" as=s
+        expect-fields "${s}" label="session cookie attributes" {
+            is http-only eq #true
+            is same-site eq "Lax"
+        }
+    }
 }

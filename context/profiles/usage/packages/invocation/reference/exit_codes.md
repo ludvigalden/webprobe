@@ -1,23 +1,66 @@
-# Exit codes (draft)
+# Exit codes (draft spec)
 
-| Code | Meaning |
-|---|---|
-| 0 | every check passed (warnings allowed), and at least one check or capture actually executed |
-| 1 | at least one check FAILed |
-| 2 | the document is invalid or the plan was refused; no browser was requested |
-| 3 | execution error: navigation failed, an action's target was not found, a timeout |
-| 4 | infrastructure: no lease, browser launch failed, the requested class is unavailable, a provider is unreachable |
-| 5 | vacuous: nothing executed (for example, every branch was skipped) |
+| Code     | Name        | Meaning                                                                                                                                                                                                                                                          |
+| -------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0        | pass        | at least one check executed, every executed check passed (warnings allowed), nothing below applies                                                                                                                                                               |
+| 1        | fail        | at least one check FAILed, or a secret was found in an artifact                                                                                                                                                                                                  |
+| 2        | invalid     | the document was refused before any lease: schema errors, plan refusals, a class or capability conflict, a name used but never bound, no check anywhere in the document                                                                                          |
+| 3        | error       | a step could not be performed or evaluated: navigation failed, a locator matched nothing or too much, a timeout, use of a variable left unset, a provider returned an error                                                                                      |
+| 4        | infra       | an infrastructure failure: no lease, the requested class is unavailable, a browser install is missing or unverifiable, the browser crashed or was stopped for exceeding its reservation, artifacts could not be written, a provider was unreachable or timed out |
+| 5        | vacuous     | the document has checks, but none of them executed                                                                                                                                                                                                               |
+| 6        | usage       | the command line was wrong; no document was judged                                                                                                                                                                                                               |
+| 130, 143 | interrupted | SIGINT or SIGTERM; the lease was still released                                                                                                                                                                                                                  |
 
-Rules that hold regardless of the final table:
+`webprobe vet` exits only 0, 2, 4 or 6. `--help` and `--version` exit 0.
 
-- No degraded path exits 0. A missing backend is code 4, never a
-  silent class downgrade.
-- A run that executed nothing is not a pass.
-- Every elision is listed in the final summary: duration waits,
-  `optional` misses, skipped matrix cells, and script-step uses.
+## Precedence
 
-Still being defined: the precedence when one run produces both a FAIL
-and an execution error, and whether a read whose target is absent is a
-FAIL or an execution error. Until the tool settles them, treat any
-non-zero exit as "not verified" and read the summary.
+When several conditions hold in one run, the first that applies wins:
+
+```text
+6 usage > 2 invalid > 130/143 interrupted > 4 infra > 3 error > 1 fail > 5 vacuous > 0 pass
+```
+
+An error outranks a FAIL: when a step errors, the rest of its page is
+not run, so the run did not finish checking. Every FAIL is still listed
+in the output; only the exit code reports the error. Read the summary's
+precedence line to see which condition decided the code.
+
+## A missing target is an error
+
+A read whose locator matches nothing (`text`, `attr`, `html`, `value`,
+`style`, `box` and the like) is an execution error (3). It is never an
+empty capture and never a FAIL. `optional=#true` turns the miss into a
+counted `warn` and leaves the variable unset; using an unset variable
+later is an error too. `count` and `list` treat zero matches as a
+value.
+
+## Vacuity
+
+Every document needs at least one check (`expect`, `expect-fields`,
+`expect-focused`, `expect-ordered` or `expect-same-set`). Reads,
+captures, actions, waits, screenshots and `print` are not checks.
+
+- A document with no check anywhere, counting both branches of every
+  `if` and every included fragment, is refused at vet (exit 2). A
+  scrape therefore carries at least one check, such as
+  `expect "${count}" gt 0`.
+- A run whose checks all sat in untaken branches or empty loops exits 5.
+
+## Elisions
+
+Four kinds of coverage gap are declared on the step that caused them
+and counted in the summary:
+
+- duration waits (`wait-at-least`);
+- `optional` misses;
+- skipped matrix cells (for example after `--bail`);
+- `eval` and `init-script` uses.
+
+An elision never changes the exit code by itself. The header item
+`forbid eval|duration-waits|optional` turns the matching construct into
+a vet refusal for documents that must have none. There is no
+`--warn-as-fail` flag.
+
+No degraded path exits 0. A missing backend is code 4, never a silent
+class change, and a run that checked nothing is never a pass.

@@ -1,12 +1,11 @@
-// DRAFT example: the webprobe vocabulary is not final and the tool does
-// not exist yet. Pipe to `webprobe vet` once it does.
-run "minimal" {
-  browser light
-  base "https://example.test"
-
-  page {
-    goto "/"
-    text "css=h1" as=title label="page heading"
-    expect "${title}" contains "Example" label="heading names the site"
-  }
+// DRAFT example: the webprobe vocabulary may still change and the tool
+// does not exist yet. Pipe to `webprobe vet` once it does.
+probe "minimal" {
+    class light
+    base "https://example.test"
+    page {
+        goto "/"
+        text "css=h1" as=title label="page heading"
+        expect "${title}" contains "Example" label="heading names the site"
+    }
 }

@@ -1,9 +1,10 @@
 title: webprobe - Usage
 description: >-
-  Invoking webprobe: the CLI, the KDL document on stdin, browser classes,
-  output modes and verbosity, exit codes, and queueing and leases. A draft
-  spec until the tool exists. The testing and extraction profiles build on
-  this one.
+  Invoking webprobe: the CLI and the KDL document on stdin, the document
+  vocabulary, browser classes, queueing and leases, output and verbosity,
+  exit codes, consumer-supplied providers, and the JavaScript packages. A
+  draft spec until the tool exists. The testing and extraction profiles
+  build on this one.
 packages:
   defaults:
     - invocation

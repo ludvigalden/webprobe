@@ -1,32 +1,49 @@
-# Assertion journeys (draft)
+# Assertion journeys (draft spec)
 
-A journey drives the page through a user flow and asserts at each stage.
+A journey drives the page through a user flow and asserts at each
+stage. The vocabulary — locators, the comparison grammar, variables —
+is defined in the usage profile's `document_anatomy.md`; this page is
+about arranging it into a test.
 
 1. **Capture, then assert.** Read a value with `as=`, then compare it
-   with `expect`. Keep reads and assertions separate so the observed
-   value appears in the result line.
+   with `expect`. Keeping reads and assertions separate puts the
+   observed value in the result line, so a FAIL shows what the page
+   actually produced.
    ```kdl
    text "role=status" as=notice
    expect "${notice}" contains "code sent" label="request code: notice shown"
    ```
 2. **Label every check.** The label is the result line's name; write it
-   so that a FAIL line explains itself without the document.
-3. **Wait on state, not time.** Use `wait <locator> visible`, a response
-   expectation, or `retry-until`. Use `wait-at-least <ms> reason="…"` only
-   when a fixed delay is part of the behaviour under test (for example a
-   hover-intent delay); each use is capped and listed as an elision.
-   The cap is 1000 ms by default; a document may raise it in its header
-   to at most 5000 ms, with a reason. Anything longer is a condition
-   wait, not a fixed one.
-4. **Cover the negative leg.** Exercise the wrong input and assert the
-   error state (alert visible, colour, status code, no session cookie)
-   before the happy path.
-5. **Assert responses alongside the page.** A step that triggers a
-   request can capture it (`expect-response=` on the action; draft) and
-   assert its status.
-6. **Collect, do not bail.** By default every check in a page runs and
-   reports; an execution error (navigation failure, missing action
-   target) aborts the page. Use `--bail` only for fast local loops.
-7. **Several pages, one context.** Steps that need a shared cookie jar
-   across pages belong to one browser context; the context/page split is
-   still being defined.
+   so a FAIL line explains itself without the document beside it.
+3. **Wait on state, not time.** `wait <locator> <state>`,
+   `wait-network-idle`, `wait-animations-settled`, `wait-url` or
+   `retry-until` — see `guards_and_waits.md` for the full discipline,
+   including the only duration wait and its cap.
+4. **Cover the negative leg.** Exercise the wrong input before the
+   happy path and assert the refusal state: the alert visible, the
+   error colour, the status code — and no session cookie:
+   ```kdl
+   cookies as=jar
+   expect "${jar.count}" eq 0 label="wrong code: no session cookie"
+   ```
+5. **Assert responses alongside the page.** Wrap the action that
+   triggers a request in a `response` block and assert its status:
+   ```kdl
+   response "**/api/sign-in/code" as=req {
+       click "role=button[name=\"Send code\"]"
+   }
+   expect "${req.status}" eq 202 label="code requested"
+   ```
+6. **Use the check that fits.** `expect-fields` checks a captured
+   record field by field (cookie flags, response headers),
+   `expect-focused` asserts the active element, `expect-ordered` and
+   `expect-same-set` compare lists. All are checks; a plain capture
+   never is.
+7. **Collect, do not bail.** Inside a page, every check runs and
+   reports even after a FAIL; an execution error (navigation failure,
+   locator matching nothing) aborts the rest of that page and makes the
+   run an error. `--bail` is a matrix policy, not a page policy — see
+   `viewport_matrices.md`.
+8. **One context, several pages.** The context owns the cookie jar, so
+   pages that must share a session belong to one `context` block, and
+   `http` requests made there carry the same jar.

@@ -1,6 +1,6 @@
 description: >-
   PENDING — the webprobe binary is not yet built. Validate a webprobe
   document read from stdin without leasing a browser (draft verb
-  `webprobe vet`).
+  `webprobe vet`; exit 0 valid, 2 refused, 4 infrastructure, 6 usage).
 entrypoint: ["webprobe", "vet"]
 read_only: true

@@ -1,17 +1,28 @@
-// DRAFT pattern: the vocabulary is not final and webprobe does not exist
-// yet.
-run "nav-pill" {
-  browser full
-  base "https://app.example.test"
-  matrix { width 320 768 1280 1920; scheme light dark }
-
-  page {
-    goto "/"
-    overflow-x as=ov
-    expect "${ov.scroll-width}" le "${ov.inner-width}" label="no horizontal overflow"
-    style "slot=nav-pill" font-weight color as=pill
-    expect "${pill.font-weight}" eq "500" label="pill weight"
-    box "slot=nav-pill" as=b
-    screenshot rect="${b.x},${b.y},${b.width},${b.height}" as=shot show=path
-  }
+// Draft illustration: webprobe is designed but not built, and the
+// spellings may still change. Layout reads need the full class, which
+// is also the default when `class` is omitted.
+probe "nav-pill" {
+    class full
+    base "https://app.example.test"
+    matrix label="width x scheme" {
+        axis width 320 768 1280 1920
+        axis scheme "light" "dark"
+        page {
+            viewport "${width}" 900
+            emulate color-scheme="${scheme}"
+            goto "/"
+            wait-fonts
+            overflow-x as=ov
+            expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+            style "testid=nav-pill" as=pill {
+                props font-weight color
+            }
+            expect "${pill.font-weight}" eq "500" label="pill weight"
+            box "testid=nav-pill" as=b
+            expect "${b.height}" ge 32 label="pill tall enough to tap"
+            screenshot as=shot show=path {
+                rect "${b.x}" "${b.y}" "${b.width}" "${b.height}"
+            }
+        }
+    }
 }

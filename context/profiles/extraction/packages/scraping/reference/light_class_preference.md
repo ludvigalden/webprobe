@@ -1,20 +1,52 @@
-# Light-class preference (draft)
+# Light-class preference (draft spec)
 
-Extraction rarely needs layout, so default to `browser light`: it is
-cheaper and queues faster. Light handles navigation, DOM reads,
-counting, lists, response and cookie inspection, and console capture.
+This page is a draft spec: webprobe is not built yet, and spellings may
+change. The full class rule and the per-step list are in the usage
+profile's `browser_classes.md`.
 
-Escalate to `full` when the document needs:
+## Start with light
 
-- screenshots or pixels;
-- computed style, element boxes, or overflow;
-- a script step whose result might depend on layout.
+Extraction rarely needs layout, so start with `class light`. Light
+reserves less memory and CPU than full, so it is admitted sooner when
+the host is busy. It covers navigation, element-targeted clicks and
+fills, DOM reads (`text`, `attr`, `html`, `value`, `count`, `list`),
+condition waits, cookie and storage reads, console capture and response
+inspection.
 
-webprobe refuses a `light` document that uses a full-only step, and a
-script step needs `full` or an explicit class. It never silently
-switches class; if light is unavailable on the host, the run fails with
-an infrastructure exit (4).
+Light is never chosen for you. A document without a `class` header runs
+on full, and there is no automatic mode. Declaring light is the
+author's statement that the document needs no layout or paint.
 
-A document that both extracts and takes screenshots needs `full` for
-the whole run in the current draft; per-page classes are proposed, not
-decided.
+## Escalate to full for layout or pixels
+
+Change the declaration to `class full`, or drop it, when the document
+needs:
+
+- screenshots or pixel reads;
+- computed style, element boxes, overflow, natural image size or layout
+  shift, including a `list` field of kind `style`;
+- hover, touch, wheel or coordinate input;
+- `eval` or `init-script`, which run page script whose layout reads
+  webprobe cannot see;
+- more than one page in a context;
+- applied colour-scheme, reduced-motion or media emulation.
+
+Under `class light`, any of these is refused at vet with exit 2, and
+the refusal names the step. Light accepts layout queries without
+computing layout, so a light run would return made-up geometry; the
+refusal exists so that never reaches a capture.
+
+`webprobe run --class full` runs a light document on full without
+editing it, for example to compare the two. The class actually used is
+printed with the source of the decision.
+
+## No silent switching
+
+webprobe never downgrades full to light, never upgrades light to full,
+and never falls back. If the host cannot provide the declared class,
+for example because no working light engine is installed, the run ends
+with an infrastructure exit (4) that names the missing backend. It does
+not quietly retry on the other class.
+
+A document has one class for the whole run. One that both extracts and
+takes screenshots runs on full.
