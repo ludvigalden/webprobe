@@ -1,0 +1,17 @@
+// DRAFT pattern: the vocabulary is not final and webprobe does not exist
+// yet.
+run "nav-pill" {
+  browser full
+  base "https://app.example.test"
+  matrix { width 320 768 1280 1920; scheme light dark }
+
+  page {
+    goto "/"
+    overflow-x as=ov
+    expect "${ov.scroll-width}" le "${ov.inner-width}" label="no horizontal overflow"
+    style "slot=nav-pill" font-weight color as=pill
+    expect "${pill.font-weight}" eq "500" label="pill weight"
+    box "slot=nav-pill" as=b
+    screenshot rect="${b.x},${b.y},${b.width},${b.height}" as=shot show=path
+  }
+}

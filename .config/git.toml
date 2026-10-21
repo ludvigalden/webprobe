@@ -1,0 +1,79 @@
+schema_version = 1
+
+# Gitignore generation rules for the webprobe repository, following the
+# kdlith and ctxmod shape: a deliberately narrow committed surface under
+# a deny-by-default root. Committed classes: Rust source (library crates
+# under pkg/rs/, the CLI under tools/), the fixture harness and its
+# fixture suite (tests/), the Cargo manifests, the root TOML formatter
+# config (taplo.toml), the committed consumer context module (context/:
+# module.yaml, the usage/testing/extraction profiles, their packages),
+# README.md, and the LICENSE. The KDL schema tree (schema/) is included
+# so a future schema surface lands tracked from its first file. The repository configuration (.config/) is
+# committed too: its TOML files are hand-authored inputs (project.toml's
+# [environments] block excepted -- sync refreshes it), so the
+# managed-goes-gitignored rule never bites and the directory stays
+# classified in under the default track-config-dir behavior.
+# Everything else -- agent-internal context and work state (.ctx, .work,
+# assistant session areas), the device-local context.local overlay, and
+# generated output -- is operator-local, never repository content:
+# hidden wholesale via skip_dirs or left uncommittable under the
+# deny-by-default root /*.
+#
+# Cargo.lock is committed deliberately (workspace dependencies are
+# exact-pinned and builds must be reproducible offline): the bare-name
+# include pin rescues it from the root /*.
+
+[include]
+patterns = [
+  "Cargo.toml",
+  "Cargo.lock",
+  ".cargo/config.toml",
+  "pkg/rs/*/Cargo.toml",
+  "pkg/rs/*/src/**",
+  "tools/*/Cargo.toml",
+  "tools/*/src/**",
+  "tests/tools/*/Cargo.toml",
+  "tests/tools/*/src/**",
+  "tests/tools/*/tests/**",
+  "tests/tools/*/build.rs",
+  "tests/tools/*/testtool.flexbin.yaml",
+  "tests/fixtures/**",
+  "schema/**",
+  "context/**",
+  "taplo.toml",
+  "README.md",
+  "LICENSE",
+]
+
+[gitignore]
+# The .gitignore is itself uncommitted (the whitelist names every
+# committed class) and carries no generator branding or marker:
+# nothing in this repository's trees names private tooling.
+# Rust-only repository: the rig/js/jvm/python artifact subsets are
+# noise here.
+artifact_baseline = "rust"
+# Hide the meta and harness directories wholesale: they never appear
+# as literal patterns and their contents never reach classification.
+# Custom entries replace the built-in skip set wholesale, so the
+# built-ins are restated until the generator gains an extend mode.
+skip_dirs = [
+  ".git",
+  ".hg",
+  ".svn",
+  "_darcs",
+  ".bzr",
+  "node_modules",
+  ".venv",
+  "vendor",
+  ".ctx",
+  ".work",
+  ".claude",
+  ".codex",
+  ".gemini",
+  ".cursor",
+  ".windsurf",
+]
+
+[commit_message]
+allow_body = false
+max_subject_length = 72

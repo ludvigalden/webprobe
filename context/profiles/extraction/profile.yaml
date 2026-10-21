@@ -1,0 +1,10 @@
+extends:
+  - github.com/ludvigalden/webprobe/profiles/usage
+title: webprobe - Extraction
+description: >-
+  Scraping and content extraction with webprobe documents: extraction
+  patterns, list-to-detail loops, counting and text reads, light-class
+  preference, and politeness. Draft spec.
+packages:
+  add:
+    - scraping

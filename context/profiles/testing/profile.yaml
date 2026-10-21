@@ -1,0 +1,10 @@
+extends:
+  - github.com/ludvigalden/webprobe/profiles/usage
+title: webprobe - Testing
+description: >-
+  Writing browser work tests as webprobe documents: assertion journeys,
+  auth through consumer providers, viewport matrices, computed-style
+  checks, region screenshots, and fail-closed expectations. Draft spec.
+packages:
+  add:
+    - work_tests

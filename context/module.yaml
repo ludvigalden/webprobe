@@ -1,0 +1,6 @@
+title: webprobe
+description: Executes browser work tests and scrapes declared as one KDL document on stdin — draft spec; the tool is not yet built.
+path: github.com/ludvigalden/webprobe
+name: webprobe
+requires: []
+default_profiles: [usage]

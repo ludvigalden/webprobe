@@ -1,0 +1,12 @@
+schema_version = 1
+
+# Quality gates for the webprobe repository run exclusively through
+# repoci (scoped `repoci check` with zero findings before every
+# commit); there are no other linters, hooks, or CI runners. The
+# test-policy rule stays at its default severity (error): verification
+# is deliberate -- work tests and a fixture suite, no unit tests
+# (no #[test] / #[cfg(test)] modules in src) -- so any in-tree unit
+# test that appears is a finding, not a tolerated posture. When a
+# fixture harness lands under tests/tools/, its directory carries a
+# test-tool marker (testtool.flexbin.yaml), which scopes the exemption
+# to the harness alone, following the kdlith precedent.
