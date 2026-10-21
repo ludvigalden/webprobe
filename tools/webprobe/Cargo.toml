@@ -1,0 +1,12 @@
+[package]
+name = "webprobe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
