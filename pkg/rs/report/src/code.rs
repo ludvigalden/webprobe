@@ -1,0 +1,194 @@
+//! The runtime and infrastructure code vocabulary: one table, each code
+//! with one spelling, one exit class and one meaning.
+
+use std::fmt;
+
+use crate::exit::Exit;
+
+/// Declares every code once: its variant, spelling, exit class and
+/// meaning.
+macro_rules! codes {
+    ($($variant:ident => $spelling:literal, $class:ident, $summary:literal;)+) => {
+        /// A named runtime or infrastructure outcome. Spellings are
+        /// stable.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[non_exhaustive]
+        pub enum Code {
+            $(#[doc = $summary] $variant,)+
+        }
+
+        impl Code {
+            /// Every code, in table order.
+            pub const ALL: &'static [Code] = &[$(Code::$variant,)+];
+
+            const SPELLINGS: &'static [&'static str] = &[$($spelling,)+];
+
+            const CLASSES: &'static [Exit] = &[$(Exit::$class,)+];
+
+            const SUMMARIES: &'static [&'static str] = &[$($summary,)+];
+
+            /// The code as printed: stable across releases.
+            pub fn spelling(self) -> &'static str {
+                Self::SPELLINGS[self as usize]
+            }
+
+            /// The exit code a run raises when this code is its cause.
+            pub fn class(self) -> Exit {
+                Self::CLASSES[self as usize]
+            }
+
+            /// What the code means, in one line.
+            pub fn summary(self) -> &'static str {
+                Self::SUMMARIES[self as usize]
+            }
+        }
+    };
+}
+
+codes! {
+    LocatorZero => "locator-zero", Error,
+        "a single-element locator matched no element";
+    LocatorAmbiguous => "locator-ambiguous", Error,
+        "a single-element locator matched more than one element";
+    AttrAbsent => "attr-absent", Error,
+        "the element exists but lacks the attribute read";
+    StylePropUnknown => "style-prop-unknown", Error,
+        "the engine does not report a requested style property";
+    FieldAbsent => "field-absent", Error,
+        "a list field's sub-locator matched nothing in one item";
+    UnsetVariable => "unset-variable", Error,
+        "a variable left unset by an optional miss was used";
+    DriverCapabilityRefused => "driver-capability-refused", Error,
+        "the driver refused a step its browser class cannot perform";
+    TripwireLayoutRead => "tripwire-layout-read", Error,
+        "an `eval` under `class light` read layout";
+    ProviderOpFailed => "provider-op-failed", Error,
+        "a provider returned a well-formed error for its operation";
+    StaticVacuous => "static-vacuous", Invalid,
+        "the document has no check site after expansion";
+    DynamicVacuous => "dynamic-vacuous", Vacuous,
+        "check sites exist but no check executed";
+    Sigint => "sigint", Sigint,
+        "the run was interrupted by SIGINT";
+    Sigterm => "sigterm", Sigterm,
+        "the run was interrupted by SIGTERM";
+    LightpandaMissing => "lightpanda-missing", Infra,
+        "no working lightpanda binary for `class light`";
+    BrowserInstallMissing => "browser-install-missing", Infra,
+        "the managed browser for `class full` is not installed";
+    BrowserInstallUnverifiable => "browser-install-unverifiable", Infra,
+        "a browser binary exists but its version probe failed";
+    BrowserChecksumMismatch => "browser-checksum-mismatch", Infra,
+        "a downloaded browser does not match its pinned checksum";
+    BrowserPathSharedCache => "browser-path-shared-cache", Infra,
+        "a browser path override points into a shared cache";
+    BrowserPathMissing => "browser-path-missing", Infra,
+        "a browser path override names no file";
+    BinaryLacksExtensions => "binary-lacks-extensions", Infra,
+        "a headless-shell override was given where extensions are needed";
+    ProfileVersionNewer => "profile-version-newer", Infra,
+        "a persistent profile was written by a newer browser";
+    NssToolsMissing => "nss-tools-missing", Infra,
+        "the NSS tools needed to install a client certificate are missing";
+    PolicyWriteRefused => "policy-write-refused", Infra,
+        "the browser policy directory could not be written";
+    MtlsInstallBusy => "mtls-install-busy", Infra,
+        "another process holds the client-certificate install lock";
+    RequestWillNotFit => "request-will-not-fit", Infra,
+        "the reservation can never fit within the resource budget";
+    LeaseTimeout => "lease-timeout", Infra,
+        "no lease was granted within the queue timeout";
+    CgroupDelegationMissing => "cgroup-delegation-missing", Infra,
+        "the cgroup subtree needed for enforcement is not delegated";
+    ScopeCreateFailed => "scope-create-failed", Infra,
+        "the per-grant cgroup scope could not be created";
+    OverReservationKill => "over-reservation-kill", Infra,
+        "the browser exceeded 1.5 times its reservation and was killed";
+    ProbeUnreadable => "probe-unreadable", Infra,
+        "a host or cgroup resource probe could not be read";
+    LedgerUnusable => "ledger-unusable", Infra,
+        "the lease ledger is unwritable or on a network filesystem";
+    IdReuse => "id-reuse", Infra,
+        "a grant id was already present in the ledger";
+    LaunchWithoutGrant => "launch-without-grant", Infra,
+        "a browser launch was attempted without a grant";
+    BackendLaunchFailed => "backend-launch-failed", Infra,
+        "the browser failed to launch or its protocol connection failed";
+    BackendCrashed => "backend-crashed", Infra,
+        "the browser exited during the run";
+    PersistenceFailed => "persistence-failed", Infra,
+        "the run directory, input or a declared artifact was not persisted";
+    InputTooLarge => "input-too-large", Infra,
+        "stdin exceeded the input size limit";
+    ProviderUnreachable => "provider-unreachable", Infra,
+        "a provider timed out, was unreachable, or broke the protocol";
+}
+
+const fn is_kebab(spelling: &str) -> bool {
+    let bytes = spelling.as_bytes();
+    if bytes.is_empty() || bytes[0] == b'-' || bytes[bytes.len() - 1] == b'-' {
+        return false;
+    }
+    let mut i = 0;
+    while i < bytes.len() {
+        let byte = bytes[i];
+        let allowed = byte.is_ascii_lowercase()
+            || byte.is_ascii_digit()
+            || (byte == b'-' && bytes[i - 1] != b'-');
+        if !allowed {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn table_is_well_formed() -> bool {
+    let spellings = Code::SPELLINGS;
+    let mut i = 0;
+    while i < spellings.len() {
+        if !is_kebab(spellings[i]) {
+            return false;
+        }
+        // A code names a cause for a non-zero exit; usage has no causes
+        // beyond the command line itself.
+        if matches!(Code::CLASSES[i], Exit::Pass | Exit::Usage) {
+            return false;
+        }
+        let mut j = i + 1;
+        while j < spellings.len() {
+            if same(spellings[i], spellings[j]) {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    true
+}
+
+const _: () = assert!(
+    table_is_well_formed(),
+    "runtime codes must be unique kebab-case spellings with a non-zero class"
+);
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.spelling())
+    }
+}

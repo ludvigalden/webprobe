@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["pkg/rs/plan", "pkg/rs/webprobe-kdl", "tests/tools/webprobe-fixtures", "tools/webprobe", "tools/xtask"]
+members = ["pkg/rs/plan", "pkg/rs/report", "pkg/rs/webprobe-kdl", "tests/tools/webprobe-fixtures", "tools/webprobe", "tools/xtask"]
 
 [workspace.package]
 version = "0.1.0"

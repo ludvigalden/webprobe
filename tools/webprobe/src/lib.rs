@@ -4,36 +4,11 @@ mod document;
 mod input;
 
 use std::path::{Path, PathBuf};
-use std::process;
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use webprobe_plan::{ClassSource, LowerError};
-
-/// The process exit codes this build can produce.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Exit {
-    /// Help or version was printed, or the document was accepted.
-    Success,
-    /// The document was refused before any browser was requested.
-    Invalid,
-    /// The input could not be taken in, persisted, or read.
-    Infrastructure,
-    /// The command line was malformed; stdin was not read.
-    Usage,
-}
-
-impl From<Exit> for process::ExitCode {
-    fn from(exit: Exit) -> Self {
-        match exit {
-            Exit::Success => Self::SUCCESS,
-            Exit::Invalid => Self::from(2),
-            Exit::Infrastructure => Self::from(4),
-            Exit::Usage => Self::from(6),
-        }
-    }
-}
+use webprobe_report::{Exit, HELP_AND_VERSION};
 
 /// A verb that stopped short: the exit it maps to and what to tell the
 /// caller.
@@ -45,7 +20,7 @@ pub(crate) struct Failure {
 impl Failure {
     pub(crate) fn infra(message: String) -> Self {
         Self {
-            exit: Exit::Infrastructure,
+            exit: Exit::Infra,
             message,
         }
     }
@@ -108,7 +83,7 @@ fn usage(error: &clap::Error) -> Exit {
     // A closed stdout or stderr leaves nothing to report the failure to.
     let _ = error.print();
     if requested {
-        Exit::Success
+        HELP_AND_VERSION
     } else {
         Exit::Usage
     }
@@ -182,7 +157,7 @@ fn vet(root: Option<PathBuf>) -> Result<Exit, Failure> {
                 plan.imports(),
                 plan.wait_cap_ms()
             );
-            Ok(Exit::Success)
+            Ok(Exit::Pass)
         }
         Err(LowerError::Refused(refusals)) => {
             for refusal in &refusals {
