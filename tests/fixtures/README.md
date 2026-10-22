@@ -21,7 +21,13 @@ The options are:
   run.
 - `runs=<n>` sets how many run directories must exist afterwards.
 - `args="…"` replaces the command line.
-- `stdout=` and `stderr=` give text the stream must contain.
+- `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
+- `stdout=` and `stderr=` give text the stream must contain;
+  `stdout-lacks=` gives text stdout must not contain.
+- `levels=all` runs the case at all twelve `--format` × `--level`
+  combinations, and every run must meet the same expectation. In the
+  `ndjson` and `json` encodings, refusal codes are read from the
+  structured `step` events and `stdout=`/`stderr=` are not checked.
 - `defect=<name>` marks a case that asserts today's refusal under a
   known upstream defect listed in `defects.txt`.
 
@@ -44,7 +50,11 @@ elision eval [init-script] reason=R
 cell run|bail|infra <key=value>...      # cells are numbered from 0
 limit <limitation> | limit each-truncated <items>
 usage | refused | infra <code> | interrupted <code> | leak <hits>
+note <kind> <text...>                   # flow queue lease class net locator console cdp driver
 ```
+
+Step options `node=`, `value=`, `show=` and `report=yes` set the
+record's presentation fields; they never change the verdict.
 
 A status is `ok`, `FAIL`, `warn`, `error` or `not-run`; a not-run
 `cause` is `branch`, `aborted-page` or `bail`. Besides the verdict, the
@@ -63,7 +73,7 @@ names the contradiction on stderr and exits 125.
 
 The sets are `precedence/` (every exit row and every ordered pair of
 the eight condition classes), `absent-target/`, `example-c/`,
-`vacuity/`, `elisions/` and `cells/`. Their `expect.txt` rows read
+`vacuity/`, `elisions/`, `cells/` and `levels/`. Their `expect.txt` rows read
 `case exit cause [options]`, where `cause` is the code behind the
 winning condition or `-`. Options `sites=`, `not-run=`, `waits=`,
 `optional=`, `eval=`, `skipped=` and `limits=` must equal the text
@@ -75,6 +85,24 @@ elision class has such a pair. Every
 exit is transcribed by hand from the precedence order
 `6 > 2 > 130/143 > 4 > 3 > 1 > 5 > 0` and never taken from a run.
 Precedence rows carry `row=<code>` or `pair=<higher>><lower>`.
+
+Each `levels/` script is replayed at all twelve `--format` ×
+`--level` combinations through the report crate's emitter. The exit
+must be the same at every combination, and the event kinds each level
+writes must equal the level table, transcribed by hand into the
+harness:
+
+| level | adds |
+|---|---|
+| `quiet` | the verdict; FAIL and error steps |
+| `steps` | reporting steps (checks, captures, warns, elided or `report=yes` steps); `flow`, `queue`, `lease`, `class` |
+| `trace` | every other step; `net`, `locator` |
+| `debug` | `console`, `cdp`, `driver` |
+
+The `json` document carries no `queue` or `lease` events, and the text
+encoding writes them to stderr only. A capture's text line follows its
+`show=`, while its `ndjson` record keeps the value and `show`. A script
+must exercise every grade in the table.
 
 `report/reachability.txt` gives every exit row and every pair exactly
 one state: `binary` with the vet case that proves it through
@@ -103,6 +131,8 @@ The run fails in any of these cases:
 - a case that skips a matrix cell expects exit 0 or 5;
 - an elision pair disagrees, a `with-` case has no partner, or an
   elision class has no pair;
+- a levels script's exit moves between combinations, a level's event
+  kinds differ from the table, or the script leaves a grade unshown;
 - a run leaves files behind.
 
 Each case runs in its own scratch directory, with an empty environment

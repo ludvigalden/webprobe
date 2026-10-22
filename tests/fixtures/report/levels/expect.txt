@@ -1,0 +1,6 @@
+# The verdict is level-independent: every script here is rendered at
+# all twelve format x level combinations, and each must exit with the
+# code below, transcribed by hand from the precedence order. Each
+# level's event kinds must match the level table.
+# case          exit  cause          options
+rich.outcome     3    locator-zero

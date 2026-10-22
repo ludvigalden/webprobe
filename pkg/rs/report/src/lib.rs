@@ -5,12 +5,18 @@
 
 mod code;
 mod consistency;
+mod emitter;
+mod event;
 mod exit;
+mod json;
 mod outcome;
 mod record;
 mod summary;
+mod text;
 
 pub use code::Code;
+pub use emitter::Emitter;
+pub use event::{Event, Format, Grade, Kind, Level, NoteKind, Refusal, Value, VerdictRecord};
 pub use exit::{Exit, HELP_AND_VERSION, PRECEDENCE, Row, SUBSETS, Subset, TABLE};
 pub use outcome::{Cause, Check, Condition, Counts, Run, Status, Step, Unclassifiable, Verdict};
 pub use record::{

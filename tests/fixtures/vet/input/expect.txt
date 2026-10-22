@@ -5,7 +5,7 @@
 # case                       exit  codes          options
 at-cap                        0    -              doc=at-cap.kdl stdin-size=1048576
 over-cap                      4    -              doc=over-cap.kdl stdin-size=1048577 runs=0 stderr="exceeds the input size cap"
-state-home-is-file            4    -              doc=persist-invalid.kdl state=file runs=0
+state-home-is-file            4    -              doc=persist-invalid.kdl state=file runs=0 levels=all
 runs-dir-is-file              4    -              doc=persist-invalid.kdl state=runs-file runs=0
 no-state-location             4    -              doc=persist-invalid.kdl state=unset runs=0
 invalid-utf8                  2    KDLITH-SRC002  doc=invalid-utf8.kdl
@@ -17,3 +17,9 @@ unknown-verb                  6    -              doc=persist-invalid.kdl args="
 unknown-flag                  6    -              doc=persist-invalid.kdl args="vet --frob" runs=0
 bad-root-broken-state         6    -              doc=persist-invalid.kdl args="vet --root does-not-exist" state=file runs=0
 unknown-flag-valid-document   6    -              doc=at-cap.kdl args="vet --frob" runs=0
+bad-format                    6    -              doc=at-cap.kdl args="vet --format yaml" runs=0 stderr="expected one of text, ndjson, json"
+bad-level                     6    -              doc=at-cap.kdl args="vet --level loud" runs=0 stderr="expected one of quiet, steps, trace, debug"
+bad-level-env                 6    -              doc=at-cap.kdl root=none level-env=loud runs=0 stderr="WEBPROBE_LEVEL"
+empty-level-env               6    -              doc=at-cap.kdl root=none level-env= runs=0 stderr="WEBPROBE_LEVEL"
+level-env-quiet               0    -              doc=at-cap.kdl root=none level-env=quiet stdout-lacks="class "
+level-flag-over-env           0    -              doc=at-cap.kdl args="vet --level steps" level-env=loud stdout="class "

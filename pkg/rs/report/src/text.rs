@@ -1,0 +1,98 @@
+//! The text encoder: one line per event, with the stream placement
+//! the design fixes — queue, lease and refusal lines on stderr, the
+//! rest on stdout.
+
+use std::io::{self, Write};
+
+use crate::event::{Event, NoteKind, Refusal, VerdictRecord, shown_value};
+use crate::outcome::Status;
+use crate::record::Show;
+
+/// Write one event at text width. Queue, lease and refusal lines go to
+/// stderr; everything else goes to stdout.
+pub(crate) fn encode(event: &Event, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
+    let line = match event {
+        Event::Verdict(record) => verdict(record),
+        Event::Step(step) => step_line(step),
+        Event::Refusal(refusal) => refusal_line(refusal),
+        Event::Note(note) => format!("{} {}", note.kind.spelling(), note.text),
+    };
+    let stderr = matches!(event, Event::Refusal(_))
+        || matches!(event, Event::Note(note) if matches!(note.kind, NoteKind::Queue | NoteKind::Lease));
+    if stderr {
+        writeln!(err, "{line}")
+    } else {
+        writeln!(out, "{line}")
+    }
+}
+
+/// The verdict line, then any detail lines beneath it.
+fn verdict(record: &VerdictRecord) -> String {
+    let mut lines = vec![format!(
+        "verdict: exit {} {} — {}",
+        record.exit().code(),
+        record.exit().name(),
+        record.reason()
+    )];
+    lines.extend(record.lines().iter().cloned());
+    lines.join("\n")
+}
+
+/// A refusal is a document diagnostic: the compiler-style line.
+fn refusal_line(refusal: &Refusal) -> String {
+    format!(
+        "{}:{}:{}: {} {}",
+        refusal.source, refusal.line, refusal.column, refusal.code, refusal.message
+    )
+}
+
+/// One step at text width. The column is six wide; the closing
+/// `::`-separated segments tell what the step saw.
+fn step_line(step: &crate::outcome::Step) -> String {
+    let detail = step.detail();
+    let status = step.status();
+    let path = if detail.path.is_empty() {
+        format!("step/{}", step.seq())
+    } else {
+        detail.path.clone()
+    };
+
+    // A completed capture prints as the `·` line; `show=` is
+    // presentation of this one field in this one encoding only.
+    if let (Status::Ok, Some(capture)) = (status, &detail.capture) {
+        let value = match detail.show.unwrap_or(Show::Value) {
+            Show::None => String::new(),
+            show => format!(
+                " = {}",
+                shown_value(show, detail.observed.as_deref().unwrap_or(""))
+            ),
+        };
+        return format!("{:6} {path} {}{value}", "·", capture.name);
+    }
+
+    let subject = detail.label.clone().unwrap_or_else(|| detail.node.clone());
+    let mut segments: Vec<String> = Vec::new();
+    if let Some(code) = step.code() {
+        segments.push(code.spelling().to_owned());
+    }
+    match (&detail.observed, &detail.expected) {
+        (Some(observed), Some(expected)) => {
+            segments.push(format!("{observed} {} {}", expected.op, expected.value));
+        }
+        (Some(observed), None) => segments.push(observed.clone()),
+        (None, _) => {}
+    }
+    let elisions = step.elisions();
+    if !elisions.is_empty() {
+        let list: Vec<&str> = elisions
+            .iter()
+            .map(crate::record::Elision::spelling)
+            .collect();
+        segments.push(format!("(elided: {})", list.join(", ")));
+    }
+    let tail = segments
+        .iter()
+        .map(|segment| format!(" :: {segment}"))
+        .collect::<String>();
+    format!("{:6} {path} {subject}{tail}", status.spelling())
+}

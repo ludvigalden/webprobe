@@ -14,12 +14,12 @@ import-fragment.kdl             0    -      stdout="1 imports"
 list-to-detail.kdl              0    -
 locator-forms.kdl               0    -
 loops.kdl                       0    -
-minimal.kdl                     0    -
+minimal.kdl                     0    -      levels=all
 provider-call.kdl               0    -
 scroll-forms.kdl                0    -
 session-segment.kdl             0    -
 shared-jar-pages.kdl            0    -
-sign-in-flow.kdl                0    -      stdout="10 check sites, 1 imports"
+sign-in-flow.kdl                0    -      stdout="accepted: 10 check sites, 1 imports"
 sign-in-journey.kdl             0    -
 sign-in.kdl                     0    -
 frags/sign-in.kdl               0    -

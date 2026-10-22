@@ -1,6 +1,6 @@
 # Plan refusals: each document reads cleanly and is refused by a plan rule.
 # case                              exit  codes                                options
-capture-only.kdl                     2    static-vacuous
+capture-only.kdl                     2    static-vacuous                       levels=all
 client-cert-light.kdl                2    full-only-under-light
 context-dup.kdl                      2    context-duplicate
 context-order.kdl                    2    context-option-order

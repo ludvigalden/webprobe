@@ -182,7 +182,9 @@ pub struct Capture {
     pub secret: bool,
 }
 
-/// How the text encoding presents a capture line.
+/// How the text encoding presents a capture line. Presentation of one
+/// field in one encoding only: it never decides whether the event is
+/// written, and the structured encodings always carry the value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Show {
@@ -193,6 +195,16 @@ pub enum Show {
     None,
 }
 
+impl Show {
+    /// Every presentation, in flag order.
+    pub const ALL: [Show; 5] = [Show::Value, Show::Json, Show::Table, Show::Path, Show::None];
+
+    /// The presentation as spelled in documents and events.
+    pub fn spelling(self) -> &'static str {
+        ["value", "json", "table", "path", "none"][self as usize]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ArtifactKind {
@@ -200,6 +212,21 @@ pub enum ArtifactKind {
     Download,
     Html,
     Har,
+}
+
+impl ArtifactKind {
+    /// Every artifact kind, in table order.
+    pub const ALL: [ArtifactKind; 4] = [
+        ArtifactKind::Screenshot,
+        ArtifactKind::Download,
+        ArtifactKind::Html,
+        ArtifactKind::Har,
+    ];
+
+    /// The kind as printed.
+    pub fn spelling(self) -> &'static str {
+        ["screenshot", "download", "html", "har"][self as usize]
+    }
 }
 
 /// A file a step persisted.
@@ -244,6 +271,15 @@ const _: () = assert!(
         "branch",
         "aborted-page",
         "suspect-zero-duration",
+        "value",
+        "json",
+        "table",
+        "path",
+        "none",
+        "screenshot",
+        "download",
+        "html",
+        "har",
     ]),
     "elision, limitation, skip, not-run and flag spellings must be kebab-case"
 );

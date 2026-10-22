@@ -1,8 +1,8 @@
 //! The outcome script: one step, cell, condition or declaration per line.
 
 use webprobe_report::{
-    Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Limitation, NotRunCause,
-    Run, SkipReason, Status, Step,
+    Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event, Limitation,
+    NotRunCause, NoteKind, Run, Show, SkipReason, Status, Step,
 };
 
 /// The check kinds as scripts spell them.
@@ -17,8 +17,34 @@ const CHECKS: [(&str, Check); 8] = [
     ("fail-guard", Check::FailGuard),
 ];
 
+/// A script entry in written order: a step of the run, by index, or a
+/// note event between steps.
+pub(crate) enum Entry {
+    Step(usize),
+    Note(NoteKind, String),
+}
+
+/// The run and the order its steps and notes were written in.
+pub(crate) struct Script {
+    pub(crate) run: Run,
+    pub(crate) order: Vec<Entry>,
+}
+
+impl Script {
+    /// Every step and note as an event, in written order.
+    pub(crate) fn events(&self) -> Vec<Event> {
+        self.order
+            .iter()
+            .map(|entry| match entry {
+                Entry::Step(index) => Event::step(self.run.steps()[*index].clone()),
+                Entry::Note(kind, text) => Event::note(*kind, text.clone()),
+            })
+            .collect()
+    }
+}
+
 /// Build a run from the script; an error names the 1-based line.
-pub(crate) fn parse(text: &str) -> Result<Run, String> {
+pub(crate) fn parse(text: &str) -> Result<Script, String> {
     let mut state = State::default();
     let mut lines = 0;
     for (index, line) in text.lines().enumerate() {
@@ -44,17 +70,22 @@ pub(crate) fn parse(text: &str) -> Result<Run, String> {
 struct State {
     run: Run,
     pending: Option<Step>,
+    order: Vec<Entry>,
 }
 
 impl State {
-    fn finish(mut self) -> Run {
+    fn finish(mut self) -> Script {
         self.flush();
-        self.run
+        Script {
+            run: self.run,
+            order: self.order,
+        }
     }
 
     fn flush(&mut self) {
         if let Some(step) = self.pending.take() {
             self.run.push(step);
+            self.order.push(Entry::Step(self.run.steps().len() - 1));
         }
     }
 
@@ -92,6 +123,13 @@ impl State {
                     .find(|limit| limit.spelling() == *name)
                     .ok_or_else(|| format!("unknown limitation {name:?}"))?,
             ),
+            ["note", kind, text @ ..] if !text.is_empty() => {
+                let kind = NoteKind::ALL
+                    .into_iter()
+                    .find(|note| note.spelling() == *kind)
+                    .ok_or_else(|| format!("unknown note kind {kind:?}"))?;
+                self.order.push(Entry::Note(kind, text.join(" ")));
+            }
             ["usage"] => self.run.raise(Condition::Usage),
             ["refused"] => self.run.raise(Condition::Refused),
             ["infra", code] => self.run.raise(Condition::Infra(code_of(code)?)),
@@ -107,7 +145,7 @@ impl State {
 }
 
 /// `step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME]
-/// [path=P]`.
+/// [path=P] [node=N] [value=V] [show=S] [report=yes]`.
 fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
     let mut step = Step::new(status_of(status)?, check_of(check)?);
     let mut detail = Detail::default();
@@ -126,6 +164,17 @@ fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
             Some(("ms", ms)) => detail.duration_ms = Some(number(ms)?),
             Some(("as", name)) => detail.capture = Some(Capture::new(name, "string", false)),
             Some(("path", path)) => detail.path = path.to_owned(),
+            Some(("node", node)) => detail.node = node.to_owned(),
+            Some(("value", value)) => detail.observed = Some(value.to_owned()),
+            Some(("show", show)) => {
+                detail.show = Some(
+                    Show::ALL
+                        .into_iter()
+                        .find(|s| s.spelling() == show)
+                        .ok_or_else(|| format!("unknown show {show:?}"))?,
+                );
+            }
+            Some(("report", "yes")) => step = step.reporting(),
             Some((key, _)) => return Err(format!("unknown step option {key:?}")),
         }
     }

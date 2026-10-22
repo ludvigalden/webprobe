@@ -25,12 +25,14 @@ pub(crate) struct Observed {
 }
 
 /// Run `case` against `binary`, with the suite copied to `suite` and a
-/// fresh `scratch` directory for this case alone.
+/// fresh `scratch` directory for this case alone. `extra` is appended
+/// to the case's argv.
 pub(crate) fn run(
     binary: &Path,
     suite: &Path,
     case: &Case,
     scratch: &Path,
+    extra: &[String],
 ) -> Result<Observed, String> {
     let dir = suite.join(&case.category);
     let state = scratch.join("state");
@@ -50,7 +52,8 @@ pub(crate) fn run(
     }
 
     let stdin = stdin_bytes(case, &dir)?;
-    let (cwd, args) = arguments(case, &dir)?;
+    let (cwd, mut args) = arguments(case, &dir)?;
+    args.extend(extra.iter().cloned());
     let mut command = Command::new(binary);
     command
         .args(&args)
@@ -64,6 +67,9 @@ pub(crate) fn run(
         .stderr(Stdio::piped());
     if case.option("state") != Some("unset") {
         command.env("XDG_STATE_HOME", &state).env("HOME", &home);
+    }
+    if let Some(level) = case.option("level-env") {
+        command.env("WEBPROBE_LEVEL", level);
     }
 
     let start = Instant::now();
@@ -90,6 +96,7 @@ pub(crate) fn run(
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     let mut codes: Vec<String> = stderr.lines().filter_map(diagnostic_code).collect();
+    codes.extend(structured_codes(&stdout));
     codes.sort();
     codes.dedup();
 
@@ -187,6 +194,28 @@ fn arguments(case: &Case, dir: &Path) -> Result<(PathBuf, Vec<String>), String> 
             Ok((root, vec!["vet".to_owned(), "--root".to_owned(), flag]))
         }
     }
+}
+
+/// The codes of refusal step events in a structured stdout: one JSON
+/// object per line, or one document whose `events` list holds them.
+/// Text output yields none.
+fn structured_codes(stdout: &str) -> Vec<String> {
+    let mut objects = Vec::new();
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        match value.get("events").and_then(serde_json::Value::as_array) {
+            Some(events) => objects.extend(events.iter().cloned()),
+            None => objects.push(value),
+        }
+    }
+    objects
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some("step"))
+        .filter_map(|event| event.get("code").and_then(serde_json::Value::as_str))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// `<path>:<line>:<col>: <CODE> …` → `CODE`.

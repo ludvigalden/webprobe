@@ -1,6 +1,7 @@
 //! The vet suite runs the built `webprobe` binary black-box; the report
 //! suite replays outcome scripts through the report replay tool.
 
+mod levels;
 mod manifest;
 mod report;
 mod run;
@@ -25,7 +26,8 @@ use crate::manifest::{Case, Coverage};
         Every case runs its binary once as a child process, with an empty \
         environment apart from PATH, TMPDIR, HOME and XDG_STATE_HOME, all \
         pointing into a per-case scratch directory under the system \
-        temporary directory, which is removed afterwards. No network and \
+        temporary directory (plus WEBPROBE_LEVEL where a case sets it), \
+        which is removed afterwards. No network and \
         no browser are used. One line per case goes to stdout; the run \
         exits 1 on any mismatch, on zero selected cases, on an empty report \
         set, on a refusal code without a fixture, or on a missing or \
@@ -198,11 +200,72 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     Ok(verdict)
 }
 
-/// Run one case in `dir` and compare. `Ok` carries a short note.
+/// The encodings and levels, as the command line spells them. The
+/// harness transcribes them rather than importing the product's.
+const FORMATS: [&str; 3] = ["text", "ndjson", "json"];
+const LEVELS: [&str; 4] = ["quiet", "steps", "trace", "debug"];
+
+/// Run one case in `dir` and compare. `Ok` carries a short note. A case
+/// marked `levels=all` runs at every format and level, each in its own
+/// scratch, and every run must meet the same expectation.
 fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
+    match case.option("levels") {
+        None => one_at(binary, suite, case, dir, &[]).1,
+        Some("all") => {
+            let mut exits = Vec::new();
+            let mut problems = Vec::new();
+            for format in FORMATS {
+                for level in LEVELS {
+                    let at = dir.join(format!("{format}-{level}"));
+                    let flags = [
+                        "--format".to_owned(),
+                        format.to_owned(),
+                        "--level".to_owned(),
+                        level.to_owned(),
+                    ];
+                    let (exit, verdict) = one_at(binary, suite, case, &at, &flags);
+                    let exit = exit.map_or("signal".to_owned(), |code| code.to_string());
+                    exits.push(format!("{format}/{level}={exit}"));
+                    if let Err(why) = verdict {
+                        problems.push(format!("{format}/{level}: {why}"));
+                    }
+                }
+            }
+            if problems.is_empty() {
+                Ok(format!("  levels {}", exits.join(" ")))
+            } else {
+                Err(problems.join("; "))
+            }
+        }
+        Some(other) => Err(format!("levels={other} is not `all`")),
+    }
+}
+
+/// One run of a case with `extra` flags: the observed exit, beside the
+/// comparison against the expectation.
+fn one_at(
+    binary: &Path,
+    suite: &Path,
+    case: &Case,
+    dir: &Path,
+    extra: &[String],
+) -> (Option<i32>, Result<String, String>) {
     let copy = dir.join("suite");
-    run::copy_tree(suite, &copy)?;
-    let observed = run::run(binary, &copy, case, dir)?;
+    if let Err(why) = run::copy_tree(suite, &copy) {
+        return (None, Err(why));
+    }
+    match run::run(binary, &copy, case, dir, extra) {
+        Ok(observed) => (observed.exit, compare(case, &observed, &copy, extra)),
+        Err(why) => (None, Err(why)),
+    }
+}
+
+fn compare(
+    case: &Case,
+    observed: &run::Observed,
+    copy: &Path,
+    extra: &[String],
+) -> Result<String, String> {
     let mut problems = observed.environment.clone();
     if observed.exit != Some(case.exit) {
         problems.push(format!(
@@ -222,12 +285,20 @@ fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, S
             expected.join(",")
         ));
     }
+    // Text expectations hold only where the encoding is text.
+    let text = !extra.iter().any(|flag| flag == "ndjson" || flag == "json");
     for (key, stream) in [("stdout", &observed.stdout), ("stderr", &observed.stderr)] {
-        if let Some(needle) = case.option(key)
+        if text
+            && let Some(needle) = case.option(key)
             && !stream.contains(needle)
         {
             problems.push(format!("{key} lacks {needle:?}"));
         }
+    }
+    if let Some(needle) = case.option("stdout-lacks")
+        && observed.stdout.contains(needle)
+    {
+        problems.push(format!("stdout holds {needle:?}"));
     }
     if problems.is_empty() {
         Ok(format!(

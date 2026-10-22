@@ -1,0 +1,103 @@
+//! The emitter pipeline: every event passes redaction, then the level
+//! filter, then one encoder. The order is fixed here.
+
+use std::io::{self, Write};
+
+use crate::event::{Event, Format, Level, NoteKind};
+
+/// Writes the chosen encoding at the chosen level.
+pub struct Emitter<O: Write, E: Write> {
+    format: Format,
+    level: Level,
+    out: O,
+    err: E,
+    /// The events the json document still has to carry.
+    retained: Vec<Event>,
+    /// The verdict, held until the stream closes.
+    verdict: Option<Event>,
+}
+
+impl<O: Write, E: Write> Emitter<O, E> {
+    pub fn new(format: Format, level: Level, out: O, err: E) -> Self {
+        Self {
+            format,
+            level,
+            out,
+            err,
+            retained: Vec::new(),
+            verdict: None,
+        }
+    }
+
+    /// Run one event through the pipeline. The verdict is held back;
+    /// `finish` writes it, and nothing may follow it.
+    pub fn emit(&mut self, event: Event) -> io::Result<()> {
+        let event = redact(event);
+        if !self.level.admits(event.grade()) {
+            return Ok(());
+        }
+        if matches!(event, Event::Verdict(_)) {
+            if self.verdict.is_some() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "the stream already closed with a verdict",
+                ));
+            }
+            self.verdict = Some(event);
+            return Ok(());
+        }
+        if self.verdict.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "an event followed the verdict",
+            ));
+        }
+        match self.format {
+            Format::Text => crate::text::encode(&event, &mut self.out, &mut self.err),
+            Format::Ndjson => {
+                let object = crate::json::event_object(&event);
+                writeln!(self.out, "{object}")
+            }
+            Format::Json => {
+                // The json document is written once at the end; queue
+                // and lease events are live-only, never retained.
+                if !drops_live_only(&event) {
+                    self.retained.push(event);
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Close the stream with the held verdict. The json encoding
+    /// writes its whole document here.
+    pub fn finish(mut self) -> io::Result<()> {
+        let verdict = self.verdict.take().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the stream closed without a verdict",
+            )
+        })?;
+        if self.format == Format::Json {
+            let document = crate::json::document(&verdict, &self.retained);
+            writeln!(self.out, "{document}")?;
+        } else if self.format == Format::Ndjson {
+            let object = crate::json::event_object(&verdict);
+            writeln!(self.out, "{object}")?;
+        } else {
+            crate::text::encode(&verdict, &mut self.out, &mut self.err)?;
+        }
+        self.out.flush()
+    }
+}
+
+/// The redaction slot. Secret redaction runs here, after the value
+/// tree is built and before the level filter and any encoder, so one
+/// pass covers every encoding; until then every event passes through.
+fn redact(event: Event) -> Event {
+    event
+}
+
+fn drops_live_only(event: &Event) -> bool {
+    matches!(event, Event::Note(note) if matches!(note.kind, NoteKind::Queue | NoteKind::Lease))
+}

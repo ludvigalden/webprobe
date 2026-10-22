@@ -19,13 +19,14 @@ const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
 const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 
 /// The fixture sets the suite must hold, each non-empty.
-const SETS: [&str; 6] = [
+const SETS: [&str; 7] = [
     "precedence",
     "absent-target",
     "example-c",
     "vacuity",
     "elisions",
     "cells",
+    "levels",
 ];
 
 /// The replay tool's own failure, which is also how it refuses a run
@@ -130,6 +131,9 @@ pub(crate) fn suite(
 /// case's scratch, and compare the exit, cause and stdout.
 fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String, String> {
     let script = dir.join(&case.category).join(&case.id);
+    if case.category == "levels" {
+        return crate::levels::one(replay, &script, case, scratch);
+    }
     let state = scratch.join("state");
     let tmp = scratch.join("tmp");
     run::make_dir(&state)?;

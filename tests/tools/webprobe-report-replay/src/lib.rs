@@ -9,7 +9,9 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use webprobe_report::{Run, RunMeta, Summary, Verdict};
+use webprobe_report::{
+    Emitter, Event, Format, Level, Run, RunMeta, Summary, Verdict, VerdictRecord,
+};
 
 /// The tool's own failure: an unreadable or malformed script, or a run
 /// directory it could not write. Outside the exit table, so it is never
@@ -17,13 +19,18 @@ use webprobe_report::{Run, RunMeta, Summary, Verdict};
 const TOOL_FAILURE: u8 = 125;
 
 const HELP: &str = "\
-usage: webprobe-report-replay <SCRIPT>
+usage: webprobe-report-replay [--format F --level L] <SCRIPT>
 
 Builds one run from the outcome script, computes its verdict with the
 report crate, prints the verdict to stdout, writes it to a run
 directory under $XDG_STATE_HOME/webprobe-report-replay/runs/, and exits
 with the verdict's code. $XDG_STATE_HOME must be set; there is no
 fallback location. A script or run directory problem exits 125.
+
+With --format (text, ndjson, json) and --level (quiet, steps, trace,
+debug), stdout and stderr carry the run's events through the report
+crate's emitter instead of the verdict record; the run directory still
+receives the record.
 
 Script lines (`#` starts a comment):
   step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME] [path=P]
@@ -32,21 +39,34 @@ Script lines (`#` starts a comment):
     | elision eval [init-script] reason=R      (declared on the step above)
   cell run|bail|infra <key=value>...           (cells are numbered from 0)
   limit <limitation> | limit each-truncated <items>
+  note <kind> <text...>                         (flow queue lease class net locator console cdp driver)
   usage | refused | infra <code> | interrupted <code> | leak <hits>
+  step options for presentation: node=N value=V show=S report=yes
 ";
 
 /// Parse the arguments, replay the script and exit with its code.
 pub fn run() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let script = match args.as_slice() {
+    let (script, output) = match args.as_slice() {
         [flag] if flag == "--help" || flag == "-h" => {
             print!("{HELP}");
             return ExitCode::SUCCESS;
         }
-        [path] if !path.starts_with('-') => PathBuf::from(path),
+        [path] if !path.starts_with('-') => (PathBuf::from(path), None),
+        [f, format, l, level, path]
+            if f == "--format" && l == "--level" && !path.starts_with('-') =>
+        {
+            let Some(format) = Format::from_spelling(format) else {
+                return failure(&format!("unknown format {format:?}"));
+            };
+            let Some(level) = Level::from_spelling(level) else {
+                return failure(&format!("unknown level {level:?}"));
+            };
+            (PathBuf::from(path), Some((format, level)))
+        }
         _ => return failure(&format!("expected one script path\n\n{HELP}")),
     };
-    match replay(&script) {
+    match replay(&script, output) {
         Ok(code) => ExitCode::from(code),
         Err(why) => failure(&why),
     }
@@ -57,18 +77,39 @@ fn failure(why: &str) -> ExitCode {
     ExitCode::from(TOOL_FAILURE)
 }
 
-fn replay(path: &Path) -> Result<u8, String> {
+fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let run = script::parse(&text).map_err(|why| format!("{}:{why}", path.display()))?;
+    let script = script::parse(&text).map_err(|why| format!("{}:{why}", path.display()))?;
+    let run = &script.run;
     let (verdict, summary) = run
         .summary(RunMeta::default())
         .map_err(|error| error.to_string())?;
-    let record = render(&run, &verdict, &summary);
+    let record = render(run, &verdict, &summary);
     persist(path, &record)?;
-    print!("{record}");
-    std::io::stdout()
-        .flush()
-        .map_err(|error| format!("stdout: {error}"))?;
+    match output {
+        None => {
+            print!("{record}");
+            std::io::stdout()
+                .flush()
+                .map_err(|error| format!("stdout: {error}"))?;
+        }
+        Some((format, level)) => {
+            let mut emitter = Emitter::new(format, level, std::io::stdout(), std::io::stderr());
+            for event in script.events() {
+                emitter
+                    .emit(event)
+                    .map_err(|error| format!("output: {error}"))?;
+            }
+            emitter
+                .emit(Event::verdict(VerdictRecord::from_summary(
+                    &verdict, &summary,
+                )))
+                .map_err(|error| format!("output: {error}"))?;
+            emitter
+                .finish()
+                .map_err(|error| format!("output: {error}"))?;
+        }
+    }
     Ok(verdict.exit().code())
 }
 

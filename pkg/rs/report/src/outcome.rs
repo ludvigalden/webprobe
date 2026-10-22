@@ -103,6 +103,9 @@ pub struct Step {
     cell: Option<usize>,
     seq: u64,
     detail: Detail,
+    /// Set by the caller for reporting steps the record alone cannot
+    /// name: prints and artifact-free reads.
+    reported: bool,
 }
 
 impl Step {
@@ -116,7 +119,29 @@ impl Step {
             cell: None,
             seq: 0,
             detail: Detail::default(),
+            reported: false,
         }
+    }
+
+    /// Mark the step as a reporting step: it prints at the `steps`
+    /// level even when nothing about it failed and it carries no
+    /// check, capture, elision or artifact.
+    #[must_use]
+    pub fn reporting(mut self) -> Self {
+        self.reported = true;
+        self
+    }
+
+    /// Whether the step's record prints at the `steps` level: checks,
+    /// captures, prints, screenshots, warns, elided actions, and
+    /// anything that failed.
+    pub fn is_reporting(&self) -> bool {
+        self.reported
+            || matches!(self.status, Status::Fail | Status::Warn | Status::Error)
+            || self.check.is_some()
+            || self.detail.capture.is_some()
+            || !self.elisions.is_empty()
+            || !self.detail.artifacts.is_empty()
     }
 
     /// The named code explaining a FAIL, warn or error.

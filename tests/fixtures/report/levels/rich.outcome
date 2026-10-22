@@ -1,0 +1,26 @@
+# One rich run: every event kind, and step records of every grade the
+# levels distinguish. An error outranks the FAIL, so the run exits 3 at
+# every format and level.
+note queue position 2 of 3
+note queue granted after 840 ms
+note lease granted g-1 reservation 512MiB
+note class full (declared)
+note driver connected over the protocol socket
+note cdp Page.navigate sent
+step ok - path=page:main/1 node=goto ms=120
+note net GET https://example.test/ 200
+note console page script loaded
+step ok - path=page:main/2 node=wait-visible ms=30
+note locator css=h1 matched 1
+step ok - path=page:main/3 node=text as=title value=Example show=value ms=4
+step ok - path=page:main/4 node=text as=tagline value=quiet-hidden-value show=none ms=3
+step ok - path=page:main/5 node=attr as=href value=/about show=json ms=2
+step ok expect path=page:main/6 node=expect ms=1
+step warn - locator-zero path=page:main/7 node=remove ms=5
+elision optional-miss locator-zero
+step ok - path=page:main/8 node=print report=yes ms=0
+note flow branch taken: if banner-visible
+step FAIL expect path=page:main/9 node=expect ms=2
+step error - locator-zero path=page:main/10 node=click ms=1000
+step not-run expect cause=aborted-page path=page:main/11 node=expect
+note lease released g-1
