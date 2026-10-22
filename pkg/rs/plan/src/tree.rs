@@ -1,0 +1,203 @@
+//! The document tree behind a typed reading. Containers reach the typed
+//! stream only as scope markers, so the tree is parsed from the text;
+//! both number nodes in pre-order, and each typed item is checked
+//! against the node it claims.
+
+use std::collections::HashMap;
+
+use kdlith_parse::{Event, Locator, Parser, Value};
+use webprobe_kdl::{Item, Reading, TypedItem};
+
+use crate::refusal::Site;
+
+/// A scalar as the document wrote it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Scalar {
+    String(String),
+    Number(String),
+    Bool(bool),
+    Null,
+}
+
+impl Scalar {
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self {
+            Scalar::String(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn number(&self) -> Option<u64> {
+        match self {
+            Scalar::Number(text) => text.replace('_', "").parse().ok(),
+            _ => None,
+        }
+    }
+}
+
+/// One node of one document.
+pub(crate) struct Node<'r> {
+    pub(crate) name: String,
+    pub(crate) args: Vec<Scalar>,
+    pub(crate) props: Vec<(String, Scalar)>,
+    pub(crate) children: Vec<usize>,
+    pub(crate) site: Site,
+    /// The typed value, for a record or declaration.
+    pub(crate) item: Option<&'r Item>,
+}
+
+impl Node<'_> {
+    pub(crate) fn prop(&self, name: &str) -> Option<&Scalar> {
+        self.props
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    }
+
+    pub(crate) fn arg(&self, at: usize) -> Option<&Scalar> {
+        self.args.get(at)
+    }
+}
+
+/// One document: its path as the reading showed it and its nodes, in
+/// pre-order, with the top-level nodes listed.
+pub(crate) struct Document<'r> {
+    pub(crate) source: u32,
+    pub(crate) path: String,
+    pub(crate) nodes: Vec<Node<'r>>,
+    pub(crate) roots: Vec<usize>,
+}
+
+/// A node of the reading: its document's position and its index there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct At {
+    pub(crate) doc: usize,
+    pub(crate) node: usize,
+}
+
+/// Every document of a reading, the entry first.
+pub(crate) struct Forest<'r> {
+    pub(crate) docs: Vec<Document<'r>>,
+    by_source: HashMap<u32, usize>,
+}
+
+impl<'r> Forest<'r> {
+    pub(crate) fn node(&self, at: At) -> &Node<'r> {
+        &self.docs[at.doc].nodes[at.node]
+    }
+
+    pub(crate) fn doc_of(&self, source: u32) -> Option<usize> {
+        self.by_source.get(&source).copied()
+    }
+
+    /// Build the forest and join each typed item to its node; any item
+    /// that does not land on a node of its own name is a broken contract.
+    pub(crate) fn build(reading: &'r Reading<Item>) -> Result<Self, String> {
+        let mut docs = Vec::new();
+        let mut by_source = HashMap::new();
+        for item in reading.items() {
+            if let TypedItem::Document {
+                source, path, text, ..
+            } = item
+                && !by_source.contains_key(&source.0)
+            {
+                by_source.insert(source.0, docs.len());
+                docs.push(parse(source.0, path, text)?);
+            }
+        }
+        for item in reading.items() {
+            let (node, name, value) = match item {
+                TypedItem::Record {
+                    node,
+                    node_name,
+                    value,
+                    ..
+                }
+                | TypedItem::Declaration {
+                    node,
+                    node_name,
+                    value,
+                    ..
+                } => (node, node_name, value),
+                _ => continue,
+            };
+            let doc = by_source
+                .get(&node.source.0)
+                .ok_or_else(|| format!("a typed {name} names an unread document"))?;
+            let document = &mut docs[*doc];
+            let path = &document.path;
+            let slot = document
+                .nodes
+                .get_mut(node.index as usize)
+                .filter(|slot| slot.name == *name)
+                .ok_or_else(|| {
+                    format!(
+                        "a typed {name} does not match node {} of {path}",
+                        node.index
+                    )
+                })?;
+            slot.item = Some(value);
+        }
+        Ok(Self { docs, by_source })
+    }
+}
+
+/// Parse one document into its node table.
+fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String> {
+    let mut parser = Parser::new(text);
+    let mut locator = Locator::new(text);
+    let mut nodes: Vec<Node<'r>> = Vec::new();
+    let mut roots = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    loop {
+        let event = parser
+            .next_event()
+            .map_err(|error| format!("{path} no longer parses: {error:?}"))?;
+        let Some(event) = event else { break };
+        match event.item {
+            Event::Node { name, .. } => {
+                let at = nodes.len();
+                let span = locator.locate(event.span);
+                nodes.push(Node {
+                    name: name.into_owned(),
+                    args: Vec::new(),
+                    props: Vec::new(),
+                    children: Vec::new(),
+                    site: Site::new(path, span.start.line, span.start.column),
+                    item: None,
+                });
+                match open.last() {
+                    Some(parent) => nodes[*parent].children.push(at),
+                    None => roots.push(at),
+                }
+                open.push(at);
+            }
+            Event::Entry(entry) => {
+                let Some(current) = open.last() else {
+                    return Err(format!("{path}: an entry outside any node"));
+                };
+                let value = match entry.value {
+                    Value::String(text) => Scalar::String(text.into_owned()),
+                    Value::Number(number) => Scalar::Number(number.text().to_owned()),
+                    Value::Bool(flag) => Scalar::Bool(flag),
+                    _ => Scalar::Null,
+                };
+                match entry.name {
+                    Some(key) => nodes[*current].props.push((key.into_owned(), value)),
+                    None => nodes[*current].args.push(value),
+                }
+            }
+            Event::End => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    Ok(Document {
+        source,
+        path: path.to_owned(),
+        nodes,
+        roots,
+    })
+}

@@ -457,6 +457,11 @@ dependencies = [
 [[package]]
 name = "webprobe-plan"
 version = "0.1.0"
+dependencies = [
+ "kdlith-parse",
+ "regex",
+ "webprobe-kdl",
+]
 
 [[package]]
 name = "windows-link"

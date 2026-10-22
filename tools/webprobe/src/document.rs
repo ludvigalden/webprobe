@@ -5,7 +5,11 @@ use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-use webprobe_kdl::{CheckScope, DiagnosticRecord, Extensions, LAYERED, load, reader};
+use webprobe_kdl::{
+    CheckScope, DiagnosticRecord, Extensions, Item, LAYERED, Reading, load, reader,
+};
+
+use webprobe_plan::policy::{WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
 
 use crate::Failure;
 
@@ -40,14 +44,45 @@ const SCHEMA: [(&str, &str); 14] = [
     ),
 ];
 
-/// What the reader made of the document.
-pub(crate) struct Outcome {
-    pub(crate) failed: bool,
-    pub(crate) diagnostics: Vec<DiagnosticRecord>,
+/// The number written after the first `key` in `text`; 0 when absent.
+const fn number_after(text: &str, key: &str) -> u64 {
+    let (text, key) = (text.as_bytes(), key.as_bytes());
+    let mut at = 0;
+    while at + key.len() <= text.len() {
+        let mut same = true;
+        let mut i = 0;
+        while i < key.len() {
+            if text[at + i] != key[i] {
+                same = false;
+                break;
+            }
+            i += 1;
+        }
+        if same {
+            let mut value = 0;
+            let mut digit = at + key.len();
+            while digit < text.len() && text[digit].is_ascii_digit() {
+                value = value * 10 + (text[digit] - b'0') as u64;
+                digit += 1;
+            }
+            return value;
+        }
+        at += 1;
+    }
+    0
 }
 
+// The schema bounds the wait cap and the duration wait too; both must
+// agree with the policy table, which the plan enforces again.
+const _: () = assert!(
+    number_after(SCHEMA[1].1, "bound ms min=") == WAIT_CAP_DEFAULT_MS + 1
+        && number_after(SCHEMA[1].1, " max=") == WAIT_CAP_CEILING_MS
+        && number_after(SCHEMA[7].1, "bound ms max=") == WAIT_CAP_CEILING_MS,
+    "the schema's wait bounds must match the policy table"
+);
+
 /// Read `entry` and the documents it imports under the built-in schema.
-pub(crate) fn read(entry: &Path, run_id: &str) -> Result<Outcome, Failure> {
+pub(crate) fn read(entry: &Path, run_id: &str) -> Result<Reading<Item>, Failure> {
     let schema = SchemaDir::create(run_id)?;
     let extensions = Extensions::standard().with_resolver(LAYERED);
     let definition = load(
@@ -57,14 +92,10 @@ pub(crate) fn read(entry: &Path, run_id: &str) -> Result<Outcome, Failure> {
     )
     .map_err(|records| schema_failure(&records))?;
     let typed = reader(&definition).map_err(|records| schema_failure(&records))?;
-    let reading = typed
+    typed
         .link(CheckScope::Complete)
         .collect(&[entry])
-        .map_err(|error| Failure::infra(format!("reader: {error}")))?;
-    Ok(Outcome {
-        failed: reading.failed(),
-        diagnostics: reading.diagnostics().to_vec(),
-    })
+        .map_err(|error| Failure::infra(format!("reader: {error}")))
 }
 
 /// A schema the binary carries that does not compile is a broken build.

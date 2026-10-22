@@ -3,22 +3,22 @@
 mod document;
 mod input;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
+use webprobe_plan::{ClassSource, LowerError};
 
 /// The process exit codes this build can produce.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Exit {
-    /// Help or version was printed.
+    /// Help or version was printed, or the document was accepted.
     Success,
     /// The document was refused before any browser was requested.
     Invalid,
-    /// The input could not be taken in, persisted, or read, or the
-    /// verb cannot finish in this build.
+    /// The input could not be taken in, persisted, or read.
     Infrastructure,
     /// The command line was malformed; stdin was not read.
     Usage,
@@ -141,29 +141,64 @@ fn vet(root: Option<PathBuf>) -> Result<Exit, Failure> {
 
     let read = document::read(copy.path(), run.id());
     let shown = copy.path().to_path_buf();
+    // The reading holds its documents' text, so the copy is not needed
+    // to lower it.
     copy.remove()?;
-    let outcome = read?;
-    for record in &outcome.diagnostics {
-        let path = record.source_path.as_deref().map(PathBuf::from);
-        let path = match path {
-            Some(path) if path == shown => "<stdin>".to_owned(),
-            Some(path) => path.display().to_string(),
-            None => "<stdin>".to_owned(),
-        };
-        let line = record.line.unwrap_or(0);
-        let col = record.col.unwrap_or(0);
-        let message = record
-            .message
-            .as_deref()
-            .unwrap_or("")
-            .replace(&*shown.to_string_lossy(), "<stdin>");
-        eprintln!("{path}:{line}:{col}: {} {message}", record.code);
-    }
-    if outcome.failed {
+    let reading = read?;
+    let display = |path: &str| {
+        if Path::new(path) == shown {
+            "<stdin>".to_owned()
+        } else {
+            path.to_owned()
+        }
+    };
+    if reading.failed() {
+        for record in reading.diagnostics() {
+            let path = record
+                .source_path
+                .as_deref()
+                .map_or_else(|| "<stdin>".to_owned(), display);
+            let line = record.line.unwrap_or(0);
+            let col = record.col.unwrap_or(0);
+            let message = record
+                .message
+                .as_deref()
+                .unwrap_or("")
+                .replace(&*shown.to_string_lossy(), "<stdin>");
+            eprintln!("{path}:{line}:{col}: {} {message}", record.code);
+        }
         return Ok(Exit::Invalid);
     }
-    Err(Failure::infra(
-        "vet: the document reads cleanly, but plan checks are not available in this build"
-            .to_owned(),
-    ))
+    match webprobe_plan::lower(&reading, &root) {
+        Ok(plan) => {
+            let source = match plan.class_source() {
+                ClassSource::Declared => "declared",
+                _ => "default",
+            };
+            println!(
+                "vet: ok: class {} ({source}), {} check sites, {} imports, wait cap {} ms",
+                plan.class().name(),
+                plan.check_sites(),
+                plan.imports(),
+                plan.wait_cap_ms()
+            );
+            Ok(Exit::Success)
+        }
+        Err(LowerError::Refused(refusals)) => {
+            for refusal in &refusals {
+                let site = &refusal.site;
+                eprintln!(
+                    "{}:{}:{}: {} {}",
+                    display(&site.path),
+                    site.line,
+                    site.column,
+                    refusal.code,
+                    refusal.message
+                );
+            }
+            Ok(Exit::Invalid)
+        }
+        Err(LowerError::Inconsistent(why)) => Err(Failure::infra(format!("vet: {why}"))),
+        Err(_) => Err(Failure::infra("vet: lowering failed".to_owned())),
+    }
 }

@@ -1,3 +1,18 @@
 //! Lowering of typed document items into a validated execution plan.
+//!
+//! The plan crate reads what the generated reader produced and refuses
+//! every document the plan rules exclude; it never reaches a browser or
+//! the lease layer.
 
+mod class;
+mod locator;
+mod lower;
 pub mod policy;
+mod refusal;
+mod template;
+mod tree;
+
+pub use class::{Class, ClassSource};
+pub use locator::{Locator, Match, parse as parse_locator};
+pub use lower::{LowerError, Plan, lower};
+pub use refusal::{Code, Refusal, Site};

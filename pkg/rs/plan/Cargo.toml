@@ -7,3 +7,8 @@ autotests = false
 
 [lints]
 workspace = true
+
+[dependencies]
+kdlith-parse = { workspace = true }
+regex = { workspace = true }
+webprobe-kdl = { path = "../webprobe-kdl" }

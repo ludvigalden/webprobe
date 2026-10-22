@@ -1,0 +1,556 @@
+//! Per-step rules, and the context and page lifecycle.
+
+use std::collections::BTreeSet;
+
+use webprobe_kdl::Item;
+
+use super::{Header, Lowering};
+use crate::locator;
+use crate::policy::EVAL_TIMEOUT_MAX_MS;
+use crate::refusal::Code;
+use crate::template;
+use crate::tree::{At, Scalar};
+
+/// Context options configure the context's creation.
+const CONTEXT_OPTIONS: &[&str] = &[
+    "viewport",
+    "emulate",
+    "client-cert",
+    "ignore-https-errors",
+    "extension",
+    "persistent-profile",
+    "service-workers",
+    "init-script",
+];
+
+/// Options of the browser process itself: one run, one process.
+const PROCESS_OPTIONS: &[&str] = &["persistent-profile", "extension", "client-cert"];
+
+/// What may stand in a matrix with no page around it.
+const PAGELESS: &[&str] = &[
+    "axis",
+    "context",
+    "page",
+    "matrix",
+    "let",
+    "const-from",
+    "read-file",
+    "glob",
+    "env",
+    "provider",
+    "print",
+];
+
+/// What may also stand in such a matrix inside a context.
+const CONTEXT_BODY: &[&str] = &["expect", "expect-fields", "http", "cookies"];
+
+pub(super) fn check(lowering: &mut Lowering<'_, '_>, header: &Header) {
+    for (at, item) in lowering.items() {
+        typed(lowering, header, at, item);
+    }
+    for doc in 0..lowering.forest.docs.len() {
+        for node in 0..lowering.forest.docs[doc].nodes.len() {
+            raw(lowering, header, At { doc, node });
+        }
+    }
+}
+
+/// Rules over a record's typed value.
+fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) {
+    match item {
+        Item::WaitAtLeast(wait) if wait.ms > header.wait_cap_ms => lowering.refuse(
+            Code::WaitCapExceeded,
+            at,
+            format!(
+                "`wait-at-least {}` exceeds the effective wait cap of {} ms",
+                wait.ms, header.wait_cap_ms
+            ),
+        ),
+        Item::Eval(eval) if eval.timeout_ms.is_some_and(|ms| ms > EVAL_TIMEOUT_MAX_MS) => {
+            lowering.refuse(
+                Code::EvalTimeoutExceeded,
+                at,
+                format!("an `eval` runs for at most {EVAL_TIMEOUT_MAX_MS} ms"),
+            );
+        }
+        Item::Screenshot(shot) => {
+            let given = [shot.scope.is_some(), shot.target.is_some(), shot.rect.is_some()]
+                .iter()
+                .filter(|given| **given)
+                .count();
+            if given != 1 {
+                lowering.refuse(
+                    Code::ScreenshotOneOf,
+                    at,
+                    format!("a screenshot takes exactly one of scope=, target= and rect; this one gives {given}"),
+                );
+            }
+        }
+        Item::ListRead(read) if read.optional => not_applicable(lowering, at, "list"),
+        Item::Count(read) if read.optional => not_applicable(lowering, at, "count"),
+        Item::Url(read) | Item::Title(read) if read.optional => {
+            let name = lowering.forest.node(at).name.clone();
+            not_applicable(lowering, at, &name);
+        }
+        Item::StorageRead(read) if read.optional => not_applicable(lowering, at, "storage"),
+        Item::ConsoleRead(read) if read.optional => not_applicable(lowering, at, "console"),
+        Item::CookiesRead(read) if read.optional && read.name.is_none() => {
+            not_applicable(lowering, at, "cookies");
+        }
+        Item::Param(param) if param.secret && param.default.is_some() => lowering.refuse(
+            Code::SecretLiteral,
+            at,
+            format!("secret `{}` has a default, which would sit verbatim in the persisted input", param.name),
+        ),
+        Item::Let(binding) if binding.secret && !interpolates(&binding.value) => lowering.refuse(
+            Code::SecretLiteral,
+            at,
+            format!("secret `{}` is a literal; secrets enter through the caller, the environment or a provider", binding.name),
+        ),
+        _ => {}
+    }
+}
+
+fn not_applicable(lowering: &mut Lowering<'_, '_>, at: At, name: &str) {
+    lowering.refuse(
+        Code::OptionalNotApplicable,
+        at,
+        format!("`{name}` always yields a value, so `optional=#true` has no absence to absorb"),
+    );
+}
+
+fn interpolates(value: &webprobe_kdl::Value) -> bool {
+    matches!(value, webprobe_kdl::Value::String(text) if text.contains("${"))
+}
+
+/// Rules over a node as written: containers have no typed value.
+fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
+    let node = lowering.forest.node(at);
+    let name = node.name.clone();
+    for locator in locators(&name, node) {
+        if let Err((code, message)) = locator::parse(&locator) {
+            lowering.refuse(code, at, message);
+        }
+    }
+    match name.as_str() {
+        "repeat" if node.arg(0).and_then(Scalar::number) == Some(0) => {
+            lowering.refuse(
+                Code::LoopBoundZero,
+                at,
+                "`repeat 0` never runs its body".to_owned(),
+            );
+        }
+        "each" => {
+            if node.prop("limit").and_then(Scalar::number) == Some(0) {
+                lowering.refuse(
+                    Code::LoopBoundZero,
+                    at,
+                    "`each … limit=0` never runs its body".to_owned(),
+                );
+            }
+            if !whole_reference(node.arg(0)) {
+                lowering.refuse(
+                    Code::LiteralList,
+                    at,
+                    "`each` iterates a captured or file-sourced list, written as one `${…}` reference".to_owned(),
+                );
+            }
+        }
+        "retry-until" if node.prop("max").and_then(Scalar::number) == Some(0) => {
+            lowering.refuse(
+                Code::LoopBoundZero,
+                at,
+                "`retry-until max=0` never polls".to_owned(),
+            );
+        }
+        "expect" | "if" | "until" | "is" => comparison(lowering, at),
+        "matrix" => dead_axes(lowering, at),
+        "http" => relative_http(lowering, header, at),
+        _ => {}
+    }
+    pageless(lowering, at);
+}
+
+/// The locator-typed arguments and properties of a node, by node name.
+fn locators(name: &str, node: &crate::tree::Node<'_>) -> Vec<String> {
+    let mut found = Vec::new();
+    let text = |scalar: Option<&Scalar>| scalar.and_then(Scalar::text).map(str::to_owned);
+    let target_arg = matches!(
+        name,
+        "click"
+            | "fill"
+            | "hover"
+            | "focus"
+            | "check"
+            | "uncheck"
+            | "tap"
+            | "scroll"
+            | "select"
+            | "upload"
+            | "mouse-path"
+            | "wheel"
+            | "set-attr"
+            | "remove-attr"
+            | "wait"
+            | "text"
+            | "html"
+            | "value"
+            | "attr"
+            | "list"
+            | "count"
+            | "style"
+            | "box"
+            | "natural"
+            | "in-frame"
+            | "expect-focused"
+            | "overflow-x"
+    );
+    if target_arg && let Some(locator) = text(node.arg(0)) {
+        found.push(locator);
+    }
+    if matches!(name, "remove" | "hide" | "mask" | "elide") {
+        for arg in &node.args {
+            if let Some(locator) = arg.text() {
+                found.push(locator.to_owned());
+            }
+        }
+    }
+    for key in ["on", "within", "target", "of"] {
+        let applies = match key {
+            "on" => name == "press",
+            "within" => matches!(name, "expect-focused" | "wait-animations-settled"),
+            "target" => name == "screenshot",
+            _ => name == "field",
+        };
+        if applies && let Some(locator) = text(node.prop(key)) {
+            found.push(locator);
+        }
+    }
+    found
+}
+
+fn whole_reference(scalar: Option<&Scalar>) -> bool {
+    scalar
+        .and_then(Scalar::text)
+        .and_then(|text| template::references(text).ok())
+        .is_some_and(|refs| matches!(refs.as_slice(), [only] if only.whole))
+}
+
+/// `tol=` belongs to `approx`; `in` takes a list from a reference.
+fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
+    let node = lowering.forest.node(at);
+    let op = node.arg(1).and_then(Scalar::text).unwrap_or("").to_owned();
+    if node.prop("tol").is_some() && op != "approx" {
+        lowering.refuse(
+            Code::TolWithoutApprox,
+            at,
+            format!("`tol=` applies to `approx`, not `{op}`"),
+        );
+    }
+    if op == "in" && !whole_reference(node.arg(2)) {
+        lowering.refuse(
+            Code::LiteralList,
+            at,
+            "`in` compares against a captured or file-sourced list, written as one `${…}` reference".to_owned(),
+        );
+    }
+}
+
+/// Every axis of a matrix must be read by something inside it.
+fn dead_axes(lowering: &mut Lowering<'_, '_>, at: At) {
+    let doc = &lowering.forest.docs[at.doc];
+    let mut read = BTreeSet::new();
+    let mut pending = doc.nodes[at.node].children.clone();
+    while let Some(node) = pending.pop() {
+        let node = &doc.nodes[node];
+        let scalars = node
+            .args
+            .iter()
+            .chain(node.props.iter().map(|(_, value)| value));
+        for scalar in scalars {
+            if let Some(refs) = scalar
+                .text()
+                .and_then(|text| template::references(text).ok())
+            {
+                read.extend(refs.into_iter().map(|reference| reference.name));
+            }
+        }
+        pending.extend(node.children.iter().copied());
+    }
+    let axes: Vec<(usize, String)> = doc.nodes[at.node]
+        .children
+        .iter()
+        .filter(|child| doc.nodes[**child].name == "axis")
+        .filter_map(|child| Some((*child, doc.nodes[*child].arg(0)?.text()?.to_owned())))
+        .collect();
+    for (axis, name) in axes {
+        if !read.contains(&name) {
+            lowering.refuse(
+                Code::DeadAxis,
+                At {
+                    doc: at.doc,
+                    node: axis,
+                },
+                format!("axis `{name}` multiplies the matrix but no step reads `${{{name}}}`"),
+            );
+        }
+    }
+}
+
+/// A context-level `http` with a relative URL needs a `base`.
+fn relative_http(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
+    if header.has_base || parent_name(lowering, at).as_deref() != Some("context") {
+        return;
+    }
+    let url = lowering
+        .forest
+        .node(at)
+        .arg(1)
+        .and_then(Scalar::text)
+        .unwrap_or("");
+    let absolute =
+        url.starts_with("http://") || url.starts_with("https://") || url.starts_with("${");
+    if !absolute {
+        lowering.refuse(
+            Code::HttpRelativeWithoutBase,
+            at,
+            format!("context-level `http` to {url:?} is relative and the header has no `base`"),
+        );
+    }
+}
+
+fn parent_name(lowering: &Lowering<'_, '_>, at: At) -> Option<String> {
+    let doc = &lowering.forest.docs[at.doc];
+    doc.nodes
+        .iter()
+        .find(|node| node.children.contains(&at.node))
+        .map(|node| node.name.clone())
+}
+
+/// A page step under a matrix that has no page around it has nowhere to
+/// run.
+fn pageless(lowering: &mut Lowering<'_, '_>, at: At) {
+    let doc = &lowering.forest.docs[at.doc];
+    let node = &doc.nodes[at.node];
+    if node.name != "matrix" {
+        return;
+    }
+    let mut ancestors = Vec::new();
+    let mut child = at.node;
+    while let Some(parent) = doc
+        .nodes
+        .iter()
+        .position(|node| node.children.contains(&child))
+    {
+        ancestors.push(doc.nodes[parent].name.as_str());
+        child = parent;
+    }
+    let in_page = ancestors
+        .iter()
+        .any(|name| matches!(*name, "page" | "fragment"));
+    if in_page {
+        return;
+    }
+    let in_context = ancestors.contains(&"context");
+    let offenders: Vec<usize> = node
+        .children
+        .iter()
+        .copied()
+        .filter(|child| {
+            let name = doc.nodes[*child].name.as_str();
+            let allowed = PAGELESS.contains(&name) || (in_context && CONTEXT_BODY.contains(&name));
+            !allowed
+        })
+        .collect();
+    for offender in offenders {
+        let name = lowering.forest.docs[at.doc].nodes[offender].name.clone();
+        lowering.refuse(
+            Code::StepOutsidePage,
+            At {
+                doc: at.doc,
+                node: offender,
+            },
+            format!("`{name}` stands in a matrix with no page around it"),
+        );
+    }
+}
+
+/// Context and page lifecycle over the probe.
+pub(super) fn lifecycle(lowering: &mut Lowering<'_, '_>, probe: At) {
+    let mut contexts = Vec::new();
+    collect(lowering, probe, "context", &mut contexts);
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for context in &contexts {
+        if let Some(name) = lowering.forest.node(*context).arg(0).and_then(Scalar::text) {
+            let name = name.to_owned();
+            if !names.insert(name.clone()) {
+                lowering.refuse(
+                    Code::ContextDuplicate,
+                    *context,
+                    format!("context `{name}` is declared twice"),
+                );
+            }
+        }
+    }
+    let mut process: Vec<(At, Vec<String>)> = Vec::new();
+    for context in &contexts {
+        options(lowering, *context);
+        pages(lowering, *context);
+        process.push((*context, process_options(lowering, *context)));
+    }
+    let mut implicit = Vec::new();
+    collect_shallow_pages(lowering, probe, &mut implicit);
+    for page in implicit {
+        process.push((page, Vec::new()));
+    }
+    if let Some((_, first)) = process.first() {
+        let first = first.clone();
+        let differing: Vec<At> = process
+            .iter()
+            .filter(|(_, options)| *options != first)
+            .map(|(at, _)| *at)
+            .collect();
+        for at in differing {
+            lowering.refuse(
+                Code::ProcessOptionMismatch,
+                at,
+                "every context of a run shares one browser process, so `persistent-profile`, `extension` and `client-cert` must be identical in each".to_owned(),
+            );
+        }
+    }
+}
+
+/// Every descendant named `name`, not descending into a match.
+fn collect(lowering: &Lowering<'_, '_>, at: At, name: &str, found: &mut Vec<At>) {
+    for child in lowering.forest.node(at).children.clone() {
+        let child = At {
+            doc: at.doc,
+            node: child,
+        };
+        if lowering.forest.node(child).name == name {
+            found.push(child);
+        } else {
+            collect(lowering, child, name, found);
+        }
+    }
+}
+
+/// Pages with no context around them, each its own implicit context.
+fn collect_shallow_pages(lowering: &Lowering<'_, '_>, at: At, found: &mut Vec<At>) {
+    for child in lowering.forest.node(at).children.clone() {
+        let child = At {
+            doc: at.doc,
+            node: child,
+        };
+        match lowering.forest.node(child).name.as_str() {
+            "page" => found.push(child),
+            "matrix" => collect_shallow_pages(lowering, child, found),
+            _ => {}
+        }
+    }
+}
+
+fn options(lowering: &mut Lowering<'_, '_>, context: At) {
+    let mut opened = false;
+    let mut seen: Vec<String> = Vec::new();
+    for child in lowering.forest.node(context).children.clone() {
+        let at = At {
+            doc: context.doc,
+            node: child,
+        };
+        let name = lowering.forest.node(at).name.clone();
+        if matches!(name.as_str(), "page" | "http" | "matrix") {
+            opened = true;
+        } else if CONTEXT_OPTIONS.contains(&name.as_str()) {
+            if opened {
+                lowering.refuse(
+                    Code::ContextOptionOrder,
+                    at,
+                    format!("context option `{name}` follows the context's first page or request"),
+                );
+            }
+            if PROCESS_OPTIONS.contains(&name.as_str()) && name != "client-cert" {
+                if seen.contains(&name) {
+                    lowering.refuse(
+                        Code::ProcessOptionRepeated,
+                        at,
+                        format!("`{name}` is written twice in one context"),
+                    );
+                }
+                seen.push(name);
+            }
+        }
+    }
+}
+
+/// The process options of one context, as written, in a stable order.
+fn process_options(lowering: &Lowering<'_, '_>, context: At) -> Vec<String> {
+    let mut written: Vec<String> = lowering
+        .forest
+        .node(context)
+        .children
+        .iter()
+        .map(|child| &lowering.forest.docs[context.doc].nodes[*child])
+        .filter(|node| PROCESS_OPTIONS.contains(&node.name.as_str()))
+        .map(|node| format!("{} {:?} {:?}", node.name, node.args, node.props))
+        .collect();
+    written.sort();
+    written
+}
+
+/// Page re-entry and `close-page` within one context.
+fn pages(lowering: &mut Lowering<'_, '_>, context: At) {
+    let mut opened: Vec<String> = Vec::new();
+    let mut closed: Vec<String> = Vec::new();
+    for child in lowering.forest.node(context).children.clone() {
+        let at = At {
+            doc: context.doc,
+            node: child,
+        };
+        let node = lowering.forest.node(at);
+        let name = node.arg(0).and_then(Scalar::text).map(str::to_owned);
+        match (node.name.as_str(), name) {
+            ("page", Some(name)) => {
+                if closed.contains(&name) {
+                    lowering.refuse(Code::PageClosed, at, format!("page `{name}` was closed"));
+                }
+                opened.push(name);
+            }
+            ("close-page", Some(name)) => {
+                if closed.contains(&name) {
+                    lowering.refuse(
+                        Code::PageClosed,
+                        at,
+                        format!("page `{name}` is already closed"),
+                    );
+                } else if !opened.contains(&name) {
+                    lowering.refuse(
+                        Code::PageUnknown,
+                        at,
+                        format!("no page `{name}` is open in this context"),
+                    );
+                }
+                closed.push(name);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Under the light class a context holds one page: more than one page
+/// block in a context is refused.
+pub(super) fn light_cardinality(lowering: &mut Lowering<'_, '_>, probe: At) {
+    let mut contexts = Vec::new();
+    collect(lowering, probe, "context", &mut contexts);
+    for context in contexts {
+        let mut pages = Vec::new();
+        collect(lowering, context, "page", &mut pages);
+        for page in pages.iter().skip(1) {
+            lowering.refuse(
+                Code::LightCardinality,
+                *page,
+                "under `class light` a context holds one page".to_owned(),
+            );
+        }
+    }
+}

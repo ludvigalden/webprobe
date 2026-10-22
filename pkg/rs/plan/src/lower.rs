@@ -1,0 +1,493 @@
+//! Lowering a typed reading into a validated plan.
+
+mod paths;
+mod scope;
+mod steps;
+
+use std::path::Path;
+
+use webprobe_kdl::{Item, Reading, TypedItem};
+
+use crate::class::{self, Class, ClassSource, Mark};
+use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
+use crate::refusal::{Code, Refusal, Refusals};
+use crate::tree::{At, Forest};
+
+/// A document the plan accepted, with the facts the verdict reports.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Plan {
+    class: Class,
+    class_source: ClassSource,
+    wait_cap_ms: u64,
+    check_sites: usize,
+    imports: usize,
+}
+
+impl Plan {
+    /// The class the run uses.
+    pub fn class(&self) -> Class {
+        self.class
+    }
+
+    pub fn class_source(&self) -> ClassSource {
+        self.class_source
+    }
+
+    /// The effective cap on a `wait-at-least`.
+    pub fn wait_cap_ms(&self) -> u64 {
+        self.wait_cap_ms
+    }
+
+    /// Check sites after includes are expanded and both branches of every
+    /// `if` are counted.
+    pub fn check_sites(&self) -> usize {
+        self.check_sites
+    }
+
+    pub fn imports(&self) -> usize {
+        self.imports
+    }
+}
+
+/// Why lowering produced no plan.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum LowerError {
+    /// The document breaks plan rules; every refusal is listed.
+    Refused(Vec<Refusal>),
+    /// The reading and the document text disagree: a broken contract
+    /// underneath the document, never a verdict about it.
+    Inconsistent(String),
+}
+
+/// Lower a reading that kdlith accepted. `root` is the document root the
+/// read copy sat in; imports and host paths must stay under it.
+pub fn lower(reading: &Reading<Item>, root: &Path) -> Result<Plan, LowerError> {
+    if reading.failed() {
+        return Err(LowerError::Inconsistent(
+            "lowering needs a reading that did not fail".to_owned(),
+        ));
+    }
+    let forest = Forest::build(reading).map_err(LowerError::Inconsistent)?;
+    if forest.docs.is_empty() {
+        return Err(LowerError::Inconsistent(
+            "the reading holds no document".to_owned(),
+        ));
+    }
+    let mut lowering = Lowering {
+        forest: &forest,
+        reading,
+        refusals: Refusals::default(),
+    };
+    let header = lowering.header();
+    let imports = paths::check(&mut lowering, root);
+    lowering.structure();
+    let expanded = lowering.expand()?;
+    lowering.classes(&header, &expanded);
+    lowering.forbidden(&header, &expanded);
+    steps::check(&mut lowering, &header);
+    scope::check(&mut lowering)?;
+    let check_sites = expanded
+        .iter()
+        .filter(|at| is_check_site(&forest, **at))
+        .count();
+    if check_sites == 0 {
+        let entry = &forest.docs[0];
+        let site = match lowering.probe() {
+            Some(probe) => forest.node(probe).site.clone(),
+            None => entry.nodes.first().map_or_else(
+                || crate::refusal::Site::new(&entry.path, 1, 1),
+                |node| node.site.clone(),
+            ),
+        };
+        lowering.refusals.push(
+            Code::StaticVacuous,
+            &site,
+            "the document has no check site after expansion, so no run of it can pass".to_owned(),
+        );
+    }
+    if !lowering.refusals.is_empty() {
+        return Err(LowerError::Refused(lowering.refusals.into_sorted()));
+    }
+    Ok(Plan {
+        class: header.class,
+        class_source: header.class_source,
+        wait_cap_ms: header.wait_cap_ms,
+        check_sites,
+        imports,
+    })
+}
+
+/// The header facts later passes read.
+pub(crate) struct Header {
+    pub(crate) class: Class,
+    pub(crate) class_source: ClassSource,
+    pub(crate) wait_cap_ms: u64,
+    pub(crate) has_base: bool,
+    pub(crate) forbid_eval: bool,
+    pub(crate) forbid_duration_waits: bool,
+    pub(crate) forbid_optional: bool,
+}
+
+pub(crate) struct Lowering<'f, 'r> {
+    pub(crate) forest: &'f Forest<'r>,
+    pub(crate) reading: &'r Reading<Item>,
+    pub(crate) refusals: Refusals,
+}
+
+/// Header items a probe may write at most once.
+const SINGLE_HEADERS: &[&str] = &[
+    "class", "wait-cap", "base", "root", "guard", "timeout", "reserve",
+];
+
+impl<'r> Lowering<'_, 'r> {
+    /// The entry document's probe, when it has exactly one.
+    pub(crate) fn probe(&self) -> Option<At> {
+        let entry = &self.forest.docs[0];
+        let mut probes = entry
+            .roots
+            .iter()
+            .filter(|at| entry.nodes[**at].name == "probe");
+        let first = probes.next()?;
+        Some(At {
+            doc: 0,
+            node: *first,
+        })
+    }
+
+    pub(crate) fn refuse(&mut self, code: Code, at: At, message: String) {
+        let site = self.forest.node(at).site.clone();
+        self.refusals.push(code, &site, message);
+    }
+
+    fn header(&mut self) -> Header {
+        let mut header = Header {
+            class: Class::Full,
+            class_source: ClassSource::Default,
+            wait_cap_ms: WAIT_CAP_DEFAULT_MS,
+            has_base: false,
+            forbid_eval: false,
+            forbid_duration_waits: false,
+            forbid_optional: false,
+        };
+        let Some(probe) = self.probe() else {
+            return header;
+        };
+        let children = self.forest.node(probe).children.clone();
+        for name in SINGLE_HEADERS {
+            let written: Vec<usize> = children
+                .iter()
+                .copied()
+                .filter(|child| self.forest.docs[0].nodes[*child].name == *name)
+                .collect();
+            for again in written.iter().skip(1) {
+                self.refuse(
+                    Code::HeaderRepeated,
+                    At {
+                        doc: 0,
+                        node: *again,
+                    },
+                    format!("`{name}` is written more than once in the header"),
+                );
+            }
+        }
+        for child in children {
+            let at = At {
+                doc: 0,
+                node: child,
+            };
+            match self.forest.node(at).item {
+                Some(Item::ClassDecl(decl)) => {
+                    header.class_source = ClassSource::Declared;
+                    header.class = match decl.class {
+                        webprobe_kdl::types::BrowserClass::Light => Class::Light,
+                        _ => Class::Full,
+                    };
+                }
+                Some(Item::WaitCap(cap)) => {
+                    if cap.ms <= WAIT_CAP_DEFAULT_MS || cap.ms > WAIT_CAP_CEILING_MS {
+                        self.refuse(
+                            Code::WaitCapRange,
+                            at,
+                            format!(
+                                "`wait-cap {}` is outside {}..={} ms: the cap is {WAIT_CAP_DEFAULT_MS} ms unless raised, to at most {WAIT_CAP_CEILING_MS} ms",
+                                cap.ms,
+                                WAIT_CAP_DEFAULT_MS + 1,
+                                WAIT_CAP_CEILING_MS
+                            ),
+                        );
+                    } else {
+                        header.wait_cap_ms = cap.ms;
+                    }
+                }
+                Some(Item::Base(_)) => header.has_base = true,
+                Some(Item::Forbid(forbid)) => {
+                    use webprobe_kdl::types::Forbiddable;
+                    for item in &forbid.items {
+                        match item {
+                            Forbiddable::Eval => header.forbid_eval = true,
+                            Forbiddable::DurationWaits => header.forbid_duration_waits = true,
+                            Forbiddable::Optional => header.forbid_optional = true,
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        header
+    }
+
+    /// Document-shape rules: one probe, fragment-only imports, and the
+    /// context and page lifecycle.
+    fn structure(&mut self) {
+        let entry = &self.forest.docs[0];
+        let probes: Vec<usize> = entry
+            .roots
+            .iter()
+            .copied()
+            .filter(|at| entry.nodes[*at].name == "probe")
+            .collect();
+        for again in probes.iter().skip(1) {
+            self.refuse(
+                Code::ProbeRepeated,
+                At {
+                    doc: 0,
+                    node: *again,
+                },
+                "a document holds at most one `probe`".to_owned(),
+            );
+        }
+        for doc in 1..self.forest.docs.len() {
+            let roots = self.forest.docs[doc].roots.clone();
+            for root in roots {
+                let at = At { doc, node: root };
+                let name = self.forest.node(at).name.clone();
+                if name != "fragment" {
+                    self.refuse(
+                        Code::ImportNotFragment,
+                        at,
+                        format!("an imported document holds only fragments, not `{name}`"),
+                    );
+                }
+            }
+        }
+        if let Some(probe) = self.probe() {
+            steps::lifecycle(self, probe);
+        }
+    }
+
+    /// Every node a run of the probe can reach, with each `include`
+    /// expanded at its site; for a document without a probe, every
+    /// fragment of the entry document.
+    fn expand(&mut self) -> Result<Vec<At>, LowerError> {
+        let mut reached = Vec::new();
+        let starts: Vec<At> = match self.probe() {
+            Some(probe) => vec![probe],
+            None => self.forest.docs[0]
+                .roots
+                .iter()
+                .map(|node| At {
+                    doc: 0,
+                    node: *node,
+                })
+                .collect(),
+        };
+        for start in starts {
+            let mut stack = Vec::new();
+            if self.forest.node(start).name == "fragment" {
+                stack.push(start);
+            }
+            self.reach(start, &mut stack, &mut reached)?;
+        }
+        Ok(reached)
+    }
+
+    fn reach(
+        &mut self,
+        at: At,
+        stack: &mut Vec<At>,
+        reached: &mut Vec<At>,
+    ) -> Result<(), LowerError> {
+        reached.push(at);
+        if let Some(Item::Include(include)) = self.forest.node(at).item {
+            let fragment = self.fragment_of(&include.fragment)?;
+            if stack.contains(&fragment) {
+                self.refuse(
+                    Code::IncludeCycle,
+                    at,
+                    format!(
+                        "`include {}` re-enters a fragment it is included from",
+                        include.fragment.written()
+                    ),
+                );
+            } else if stack.len() >= INCLUDE_MAX_DEPTH {
+                self.refuse(
+                    Code::IncludeDepth,
+                    at,
+                    format!("includes nest deeper than {INCLUDE_MAX_DEPTH}"),
+                );
+            } else {
+                stack.push(fragment);
+                let children = self.forest.node(fragment).children.clone();
+                for child in children {
+                    self.reach(
+                        At {
+                            doc: fragment.doc,
+                            node: child,
+                        },
+                        stack,
+                        reached,
+                    )?;
+                }
+                stack.pop();
+            }
+        }
+        let children = self.forest.node(at).children.clone();
+        for child in children {
+            self.reach(
+                At {
+                    doc: at.doc,
+                    node: child,
+                },
+                stack,
+                reached,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The fragment declaration an include names, as the link stage
+    /// resolved it.
+    pub(crate) fn fragment_of(
+        &self,
+        reference: &webprobe_kdl::types::FragmentRef,
+    ) -> Result<At, LowerError> {
+        let link = self.reading.link_of(&reference.0).ok_or_else(|| {
+            LowerError::Inconsistent(format!("`{}` was not linked", reference.written()))
+        })?;
+        let [target] = link.candidates.as_slice() else {
+            return Err(LowerError::Inconsistent(format!(
+                "`{}` did not resolve to one fragment",
+                reference.written()
+            )));
+        };
+        let doc = self.forest.doc_of(target.node.source.0).ok_or_else(|| {
+            LowerError::Inconsistent(format!(
+                "`{}` resolved into an unread document",
+                reference.written()
+            ))
+        })?;
+        let at = At {
+            doc,
+            node: target.node.index as usize,
+        };
+        if self.forest.docs[doc]
+            .nodes
+            .get(at.node)
+            .map(|node| node.name.as_str())
+            != Some("fragment")
+        {
+            return Err(LowerError::Inconsistent(format!(
+                "`{}` resolved to a node that is not a fragment",
+                reference.written()
+            )));
+        }
+        Ok(at)
+    }
+
+    /// Under a declared light class, refuse every reached step that needs
+    /// a rendering browser or runs opaque script; a light context holds
+    /// at most one page.
+    fn classes(&mut self, header: &Header, expanded: &[At]) {
+        if header.class != Class::Light {
+            return;
+        }
+        for at in expanded {
+            let node = self.forest.node(*at);
+            let name = node.name.clone();
+            match class::requirement(&name, node.item) {
+                Some(Mark::Opaque) => self.refuse(
+                    Code::OpaqueUnderLight,
+                    *at,
+                    format!("`{name}` runs opaque script, which the declared light class does not admit"),
+                ),
+                Some(_) => self.refuse(
+                    Code::FullOnlyUnderLight,
+                    *at,
+                    format!("`{name}` in this form needs a rendering browser; the document declares `class light`"),
+                ),
+                None => {}
+            }
+        }
+        if let Some(probe) = self.probe() {
+            steps::light_cardinality(self, probe);
+        }
+    }
+
+    fn forbidden(&mut self, header: &Header, expanded: &[At]) {
+        for at in expanded {
+            let node = self.forest.node(*at);
+            let name = node.name.clone();
+            if header.forbid_eval && (name == "eval" || name == "init-script") {
+                self.refuse(
+                    Code::Forbidden,
+                    *at,
+                    format!("`{name}` is excluded by `forbid eval`"),
+                );
+            }
+            if header.forbid_duration_waits && name == "wait-at-least" {
+                self.refuse(
+                    Code::Forbidden,
+                    *at,
+                    "`wait-at-least` is excluded by `forbid duration-waits`".to_owned(),
+                );
+            }
+            let optional = matches!(node.prop("optional"), Some(crate::tree::Scalar::Bool(true)));
+            if header.forbid_optional && optional {
+                self.refuse(
+                    Code::Forbidden,
+                    *at,
+                    format!("`optional=#true` on `{name}` is excluded by `forbid optional`"),
+                );
+            }
+        }
+    }
+
+    /// Every typed item of the reading with its node.
+    pub(crate) fn items(&self) -> Vec<(At, &'r Item)> {
+        let mut found = Vec::new();
+        for item in self.reading.items() {
+            let node = match item {
+                TypedItem::Record { node, .. } | TypedItem::Declaration { node, .. } => node,
+                _ => continue,
+            };
+            let Some(doc) = self.forest.doc_of(node.source.0) else {
+                continue;
+            };
+            let at = At {
+                doc,
+                node: node.index as usize,
+            };
+            if let Some(item) = self.forest.node(at).item {
+                found.push((at, item));
+            }
+        }
+        found
+    }
+}
+
+/// A reporting assertion's site; an exhausted `repeat … until` judges too.
+fn is_check_site(forest: &Forest<'_>, at: At) -> bool {
+    let node = forest.node(at);
+    match node.name.as_str() {
+        "expect" | "expect-fields" | "expect-focused" | "expect-ordered" | "expect-same-set" => {
+            true
+        }
+        "repeat" => node
+            .children
+            .iter()
+            .any(|child| forest.docs[at.doc].nodes[*child].name == "until"),
+        _ => false,
+    }
+}

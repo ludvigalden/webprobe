@@ -1,0 +1,186 @@
+//! Plan refusals: one table of stable codes, and the refusal a document
+//! receives, placed at the source location that caused it.
+
+use std::fmt;
+
+/// Declares every refusal code once: its variant, its spelling, and
+/// what it refuses.
+macro_rules! codes {
+    ($($variant:ident => $spelling:literal, $summary:literal;)+) => {
+        /// Why the plan refused a document. Spellings are stable.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[non_exhaustive]
+        pub enum Code {
+            $(#[doc = $summary] $variant,)+
+        }
+
+        impl Code {
+            /// Every code, in table order.
+            pub const ALL: &'static [Code] = &[$(Code::$variant,)+];
+
+            /// The code as printed: stable across releases.
+            pub fn spelling(self) -> &'static str {
+                match self {
+                    $(Code::$variant => $spelling,)+
+                }
+            }
+
+            /// What the code refuses, in one line.
+            pub fn summary(self) -> &'static str {
+                match self {
+                    $(Code::$variant => $summary,)+
+                }
+            }
+        }
+    };
+}
+
+codes! {
+    FullOnlyUnderLight => "full-only-under-light",
+        "a step that needs layout, paint or a rendering browser under `class light`";
+    OpaqueUnderLight => "opaque-under-light",
+        "`eval` or `init-script` under `class light`";
+    LightCardinality => "light-cardinality",
+        "more than one page in one context under `class light`";
+    Forbidden => "forbidden",
+        "a construct the document's `forbid` header excludes";
+    WaitCapExceeded => "wait-cap-exceeded",
+        "a `wait-at-least` longer than the effective wait cap";
+    WaitCapRange => "wait-cap-range",
+        "a `wait-cap` outside the range a document may raise the cap to";
+    EvalTimeoutExceeded => "eval-timeout-exceeded",
+        "an `eval` timeout above the eval time bound";
+    UnboundVariable => "unbound-variable",
+        "a reference to a name not bound on every path before it";
+    Rebinding => "rebinding",
+        "a name bound twice in one scope, or shadowing an outer binding";
+    InterpolationMalformed => "interpolation-malformed",
+        "a `${` that does not open a well-formed reference";
+    InterpolationEscape => "interpolation-escape",
+        "`$${`, which is not an escape: no literal `${` is defined";
+    SecretLiteral => "secret-literal",
+        "a secret given as a literal in the document";
+    LiteralList => "literal-list",
+        "a literal where only a captured or file-sourced list is admitted";
+    EachHandle => "each-handle",
+        "an `each` loop variable used as a live element handle";
+    DeadAxis => "dead-axis",
+        "a matrix axis that no step in the matrix reads";
+    IncludeInputMissing => "include-input-missing",
+        "an `include` that does not supply a name the fragment reads";
+    IncludeInputExtra => "include-input-extra",
+        "an `include` input the fragment never reads";
+    IncludeCycle => "include-cycle",
+        "fragments that include each other";
+    IncludeDepth => "include-depth",
+        "a chain of includes deeper than the include depth bound";
+    ImportEscapesRoot => "import-escapes-root",
+        "an import that resolves outside the document root";
+    ImportDepth => "import-depth",
+        "an import written in an imported document";
+    ImportNotFragment => "import-not-fragment",
+        "an imported document that holds anything but fragments";
+    ImportRepeated => "import-repeated",
+        "one file imported more than once";
+    ImportCount => "import-count",
+        "more imports than the import count bound";
+    PathEscapesRoot => "path-escapes-root",
+        "a host path that resolves outside the document root";
+    ProbeRepeated => "probe-repeated",
+        "more than one `probe` in a document";
+    HeaderRepeated => "header-repeated",
+        "a header item written more than once";
+    StepOutsidePage => "step-outside-page",
+        "a page step with no page to run in";
+    ContextDuplicate => "context-duplicate",
+        "two contexts with one name";
+    ContextOptionOrder => "context-option-order",
+        "a context option after the context's first page or request";
+    ProcessOptionMismatch => "process-option-mismatch",
+        "a browser-process option that differs between the run's contexts";
+    ProcessOptionRepeated => "process-option-repeated",
+        "a browser-process option written twice in one context";
+    PageClosed => "page-closed",
+        "a page used or closed after it was closed";
+    PageUnknown => "page-unknown",
+        "`close-page` naming no page of its context";
+    HttpRelativeWithoutBase => "http-relative-without-base",
+        "a context-level `http` with a relative URL and no `base`";
+    ScreenshotOneOf => "screenshot-one-of",
+        "a screenshot without exactly one of scope, target and rect";
+    TolWithoutApprox => "tol-without-approx",
+        "`tol=` on a comparison whose operator is not `approx`";
+    OptionalNotApplicable => "optional-not-applicable",
+        "`optional=#true` on a read that has no absence to absorb";
+    LoopBoundZero => "loop-bound-zero",
+        "a loop bound of zero";
+    LocatorMalformed => "locator-malformed",
+        "a locator that does not follow the locator grammar";
+    LocatorOrdinal => "locator-ordinal",
+        "a locator ordinal that is zero or not canonical";
+    LocatorPredicate => "locator-predicate",
+        "a locator predicate the locator kind does not admit";
+    LocatorRegex => "locator-regex",
+        "a locator regular expression that does not compile";
+    StaticVacuous => "static-vacuous",
+        "a probe with no check site, so no run of it can claim anything";
+}
+
+impl fmt::Display for Code {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.spelling())
+    }
+}
+
+/// A source location: the document's path as the reading showed it and a
+/// 1-based line and column.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub struct Site {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+impl Site {
+    pub(crate) fn new(path: &str, line: u32, column: u32) -> Self {
+        Self {
+            path: path.to_owned(),
+            line,
+            column,
+        }
+    }
+}
+
+/// One reason a document was refused, at the site that caused it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[non_exhaustive]
+pub struct Refusal {
+    pub site: Site,
+    pub code: Code,
+    pub message: String,
+}
+
+/// The refusals of one lowering, deduplicated and in source order.
+#[derive(Default)]
+pub(crate) struct Refusals(Vec<Refusal>);
+
+impl Refusals {
+    pub(crate) fn push(&mut self, code: Code, site: &Site, message: String) {
+        self.0.push(Refusal {
+            site: site.clone(),
+            code,
+            message,
+        });
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn into_sorted(mut self) -> Vec<Refusal> {
+        self.0.sort();
+        self.0.dedup();
+        self.0
+    }
+}
