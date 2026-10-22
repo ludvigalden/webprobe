@@ -51,6 +51,9 @@ cell run|bail|infra <key=value>...      # cells are numbered from 0
 limit <limitation> | limit each-truncated <items>
 usage | refused | infra <code> | interrupted <code> | leak <hits>
 note <kind> <text...>                   # flow queue lease class net locator console cdp driver
+secret <name> <source> <value>          # capture param let provider env
+taint <name> <derived>                  # a value interpolated from <name>
+artifact <name> <text...>               # a text artifact in the run directory
 ```
 
 Step options `node=`, `value=`, `show=` and `report=yes` set the
@@ -71,9 +74,20 @@ optional miss on a step that missed nothing, a step code of the wrong
 class) is refused: the replay prints no verdict, persists nothing,
 names the contradiction on stderr and exits 125.
 
+A script that binds a secret exercises the funnel's contract: every
+event is redacted (a secret's whole value renders `«secret:<name>»`,
+an occurrence inside a longer string `«redacted»`; the literal,
+URL-encoded and base64 forms are scrubbed), the run declares the
+`binary-artifacts-unscanned` limitation, and the replay scans every
+persisted text artifact after the run. A hit is withheld — moved into
+`quarantine/quarantined-N`, absent at its own name, not printed — and
+the run fails 1, or exits 3 beside an error with the hit still listed.
+A redaction or scan step that cannot run is `redaction-failed`: infra,
+never a pass-through.
+
 The sets are `precedence/` (every exit row and every ordered pair of
 the eight condition classes), `absent-target/`, `example-c/`,
-`vacuity/`, `elisions/`, `cells/` and `levels/`. Their `expect.txt` rows read
+`vacuity/`, `elisions/`, `cells/`, `levels/` and `redaction/`. Their `expect.txt` rows read
 `case exit cause [options]`, where `cause` is the code behind the
 winning condition or `-`. Options `sites=`, `not-run=`, `waits=`,
 `optional=`, `eval=`, `skipped=` and `limits=` must equal the text
@@ -104,6 +118,20 @@ encoding writes them to stderr only. A capture's text line follows its
 `show=`, while its `ndjson` record keeps the value and `show`. A script
 must exercise every grade in the table.
 
+Each `redaction/` script is replayed once for its verdict record and
+then at all twelve `--format` × `--level` combinations. The oracle is
+the script's own `secret` lines: the harness computes each value's
+literal, URL-encoded and base64 forms with its own encoders and scans
+stdout, stderr and every file the run left under its scratch (the
+quarantine directory excepted) for them; any hit fails the case. A
+script must use a secret form outside its declaration, or the scan
+would prove nothing. `quarantined=N` gives how many planted artifacts
+the run must withhold: each must exist as `quarantined-N`, be absent
+at its own name, and be listed but not named on stdout. A case
+expecting 4 is a redaction failure: the replay prints nothing, persists
+no run directory and names `redaction-failed` on stderr, at every
+combination.
+
 `report/reachability.txt` gives every exit row and every pair exactly
 one state: `binary` with the vet case that proves it through
 `webprobe`, `report` with the work that will prove it through the
@@ -133,6 +161,9 @@ The run fails in any of these cases:
   elision class has no pair;
 - a levels script's exit moves between combinations, a level's event
   kinds differ from the table, or the script leaves a grade unshown;
+- a redaction script leaks a secret form into any output or scratch
+  file at any combination, binds no secret, never uses one, or a
+  planted artifact is not withheld as declared;
 - a run leaves files behind.
 
 Each case runs in its own scratch directory, with an empty environment

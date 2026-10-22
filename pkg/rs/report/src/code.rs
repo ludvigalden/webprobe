@@ -120,6 +120,8 @@ codes! {
         "stdin exceeded the input size limit";
     ProviderUnreachable => "provider-unreachable", Infra,
         "a provider timed out, was unreachable, or broke the protocol";
+    RedactionFailed => "redaction-failed", Infra,
+        "redaction or the secret leak scan failed internally";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

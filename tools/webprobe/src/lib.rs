@@ -9,7 +9,8 @@ use clap::error::ErrorKind;
 use clap::{Args, Parser, Subcommand};
 use webprobe_plan::{ClassSource, LowerError};
 use webprobe_report::{
-    Emitter, Event, Exit, Format, HELP_AND_VERSION, Level, NoteKind, Refusal, Value, VerdictRecord,
+    Emitter, Event, Exit, Format, HELP_AND_VERSION, Level, NoteKind, Refusal, Secrets, Value,
+    VerdictRecord,
 };
 
 /// The environment default below `--level`. The command line adds no
@@ -156,7 +157,15 @@ fn vet(output: Output) -> Exit {
             return Exit::Usage;
         }
     };
-    let mut emitter = Emitter::new(output.format, level, std::io::stdout(), std::io::stderr());
+    // vet binds no secrets: no run executes, so nothing secret can
+    // reach an event; the registry is empty and the funnel is inert.
+    let mut emitter = Emitter::new(
+        output.format,
+        level,
+        std::io::stdout(),
+        std::io::stderr(),
+        Secrets::new(),
+    );
     let decided = match vet_document(root) {
         Ok(vetted) => {
             let exit = vetted.verdict.exit();

@@ -1,0 +1,19 @@
+# Redaction: every script binds secrets, replays at all twelve format
+# x level combinations, and no secret byte (literal, URL-encoded or
+# base64) may appear in any output or scratch file. The harness derives
+# the scan forms from the script's own secret declarations. The two
+# negative controls plant an unredacted artifact: the scan withholds it
+# under a quarantine name, records `leak scan hit(1)`, and the run
+# fails 1 - or 3 beside an error, with the hit still listed. A secret
+# the funnel cannot clean fails closed as infra (4, redaction-failed).
+# Every exit is transcribed by hand from the precedence order, never
+# from a run.
+# case                exit  cause          options
+capture.outcome        0    -              limits="binary-artifacts-unscanned"
+env-read.outcome       0    -              limits="binary-artifacts-unscanned"
+taint.outcome          0    -              limits="binary-artifacts-unscanned"
+encoded-forms.outcome  0    -              limits="binary-artifacts-unscanned"
+read-back.outcome      0    -              limits="binary-artifacts-unscanned"
+planted-leak.outcome   1    -              quarantined=1 stdout="leak scan hit(1)"
+leak-plus-error.outcome 3    locator-zero   quarantined=1 stdout="over fail (leak scan hit 1)"
+redaction-failed.outcome 4   redaction-failed

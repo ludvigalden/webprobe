@@ -1,0 +1,7 @@
+# Negative control: the same planted leak beside an execution error.
+# The error outranks the leak, so the run exits 3, but the hit is still
+# recorded and the artifact still withheld.
+secret password param hunter2
+artifact planted.txt the password is hunter2 and must not ship
+step ok expect path=page:main/1 node=expect ms=1
+step error - locator-zero path=page:main/2 node=click ms=10

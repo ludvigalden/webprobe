@@ -1,0 +1,5 @@
+# A secret capture: the session token is read from the page and bound,
+# so every output carries it by provenance, never by value.
+secret session-token capture 8f3d!vault-t0ken
+step ok - path=page:main/1 node=text as=session-token value=8f3d!vault-t0ken show=value ms=4
+step ok expect path=page:main/2 node=expect ms=1

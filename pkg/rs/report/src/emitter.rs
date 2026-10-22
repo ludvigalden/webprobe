@@ -4,6 +4,7 @@
 use std::io::{self, Write};
 
 use crate::event::{Event, Format, Level, NoteKind};
+use crate::secrets::{self, Secrets};
 
 /// Writes the chosen encoding at the chosen level.
 pub struct Emitter<O: Write, E: Write> {
@@ -11,6 +12,9 @@ pub struct Emitter<O: Write, E: Write> {
     level: Level,
     out: O,
     err: E,
+    /// The secrets the run bound; the funnel redacts every event against
+    /// them before anything else sees it.
+    secrets: Secrets,
     /// The events the json document still has to carry.
     retained: Vec<Event>,
     /// The verdict, held until the stream closes.
@@ -18,21 +22,24 @@ pub struct Emitter<O: Write, E: Write> {
 }
 
 impl<O: Write, E: Write> Emitter<O, E> {
-    pub fn new(format: Format, level: Level, out: O, err: E) -> Self {
+    pub fn new(format: Format, level: Level, out: O, err: E, secrets: Secrets) -> Self {
         Self {
             format,
             level,
             out,
             err,
+            secrets,
             retained: Vec::new(),
             verdict: None,
         }
     }
 
     /// Run one event through the pipeline. The verdict is held back;
-    /// `finish` writes it, and nothing may follow it.
-    pub fn emit(&mut self, event: Event) -> io::Result<()> {
-        let event = redact(event);
+    /// `finish` writes it, and nothing may follow it. An event that
+    /// redaction cannot clean is never written: the error carries
+    /// [`crate::RedactionFailed`], which the caller reports as infra.
+    pub fn emit(&mut self, mut event: Event) -> io::Result<()> {
+        secrets::redact_event(&mut event, &self.secrets).map_err(io::Error::other)?;
         if !self.level.admits(event.grade()) {
             return Ok(());
         }
@@ -89,13 +96,6 @@ impl<O: Write, E: Write> Emitter<O, E> {
         }
         self.out.flush()
     }
-}
-
-/// The redaction slot. Secret redaction runs here, after the value
-/// tree is built and before the level filter and any encoder, so one
-/// pass covers every encoding; until then every event passes through.
-fn redact(event: Event) -> Event {
-    event
 }
 
 fn drops_live_only(event: &Event) -> bool {

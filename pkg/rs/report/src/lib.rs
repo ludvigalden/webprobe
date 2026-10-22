@@ -11,6 +11,7 @@ mod exit;
 mod json;
 mod outcome;
 mod record;
+mod secrets;
 mod summary;
 mod text;
 
@@ -23,6 +24,7 @@ pub use record::{
     Artifact, ArtifactKind, Capture, Cell, Detail, Elision, EvalSource, Expected, Limitation,
     NotRunCause, Show, SkipReason,
 };
+pub use secrets::{RedactionFailed, SecretSource, Secrets};
 pub use summary::{
     CellReport, Declared, ElisionCounts, Grant, LeakScan, NotRunCounts, RunMeta, Summary, Tally,
 };

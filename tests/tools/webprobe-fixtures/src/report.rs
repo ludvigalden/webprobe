@@ -19,7 +19,7 @@ const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
 const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 
 /// The fixture sets the suite must hold, each non-empty.
-const SETS: [&str; 7] = [
+const SETS: [&str; 8] = [
     "precedence",
     "absent-target",
     "example-c",
@@ -27,6 +27,7 @@ const SETS: [&str; 7] = [
     "elisions",
     "cells",
     "levels",
+    "redaction",
 ];
 
 /// The replay tool's own failure, which is also how it refuses a run
@@ -133,6 +134,9 @@ fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String,
     let script = dir.join(&case.category).join(&case.id);
     if case.category == "levels" {
         return crate::levels::one(replay, &script, case, scratch);
+    }
+    if case.category == "redaction" {
+        return crate::redaction::one(replay, &script, case, scratch);
     }
     let state = scratch.join("state");
     let tmp = scratch.join("tmp");

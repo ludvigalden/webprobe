@@ -3,6 +3,7 @@
 
 mod levels;
 mod manifest;
+mod redaction;
 mod report;
 mod run;
 

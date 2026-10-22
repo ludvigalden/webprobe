@@ -1,0 +1,6 @@
+# Taint through interpolation: a value derived from the secret is not
+# its literal, so only the taint channel renders it by provenance.
+secret otp param 5550-91
+taint otp code:5550-91:pending
+step ok - path=page:main/1 node=env as=otp-code value=code:5550-91:pending ms=2
+step ok expect path=page:main/2 node=expect ms=1

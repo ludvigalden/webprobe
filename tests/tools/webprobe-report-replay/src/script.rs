@@ -2,7 +2,7 @@
 
 use webprobe_report::{
     Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event, Limitation,
-    NotRunCause, NoteKind, Run, Show, SkipReason, Status, Step,
+    NotRunCause, NoteKind, Run, SecretSource, Secrets, Show, SkipReason, Status, Step,
 };
 
 /// The check kinds as scripts spell them.
@@ -28,6 +28,11 @@ pub(crate) enum Entry {
 pub(crate) struct Script {
     pub(crate) run: Run,
     pub(crate) order: Vec<Entry>,
+    /// The secrets the script bound; the replay feeds them to the
+    /// funnel and the leak scan.
+    pub(crate) secrets: Secrets,
+    /// Text artifacts the script declared, by name and content.
+    pub(crate) artifacts: Vec<(String, String)>,
 }
 
 impl Script {
@@ -71,6 +76,8 @@ struct State {
     run: Run,
     pending: Option<Step>,
     order: Vec<Entry>,
+    secrets: Secrets,
+    artifacts: Vec<(String, String)>,
 }
 
 impl State {
@@ -79,6 +86,8 @@ impl State {
         Script {
             run: self.run,
             order: self.order,
+            secrets: self.secrets,
+            artifacts: self.artifacts,
         }
     }
 
@@ -129,6 +138,21 @@ impl State {
                     .find(|note| note.spelling() == *kind)
                     .ok_or_else(|| format!("unknown note kind {kind:?}"))?;
                 self.order.push(Entry::Note(kind, text.join(" ")));
+            }
+            ["secret", name, source, value] => {
+                let source_of = SecretSource::ALL
+                    .into_iter()
+                    .find(|s| s.spelling() == *source)
+                    .ok_or_else(|| format!("unknown secret source {source:?}"))?;
+                self.secrets.bind(name, source_of, value);
+            }
+            ["taint", name, derived] => {
+                if !self.secrets.taint(name, derived) {
+                    return Err(format!("taint names no bound secret {name:?}"));
+                }
+            }
+            ["artifact", name, text @ ..] if !text.is_empty() => {
+                self.artifacts.push(((*name).to_owned(), text.join(" ")));
             }
             ["usage"] => self.run.raise(Condition::Usage),
             ["refused"] => self.run.raise(Condition::Refused),

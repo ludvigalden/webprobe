@@ -1,0 +1,6 @@
+# A secret read back through the page cannot be tainted: the capture
+# and the check see the same bytes, and the value layer must still
+# replace them.
+secret cookie-value provider zephyr-88
+step ok - path=page:main/1 node=cookies as=token value=zephyr-88 ms=2
+step ok expect path=page:main/2 node=expect value=zephyr-88 ms=1

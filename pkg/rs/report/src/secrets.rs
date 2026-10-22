@@ -1,0 +1,327 @@
+//! The secrets model: named secrets, the byte forms the funnel scrubs,
+//! and the scan that reads text artifacts back. No public accessor
+//! returns a value, so a secret never reaches output through this type.
+
+use crate::event::{Event, Value, VerdictRecord};
+use crate::outcome::Step;
+use crate::record::Elision;
+use crate::summary::Summary;
+
+/// Where a secret entered the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SecretSource {
+    /// A capture marked `secret=#true`.
+    Capture,
+    /// A `param secret=#true`.
+    Param,
+    /// A `let secret=` value.
+    Let,
+    /// A `provider … secret=` value.
+    Provider,
+    /// Every environment read, whatever it names.
+    Env,
+}
+
+impl SecretSource {
+    /// Every source, in table order.
+    pub const ALL: [SecretSource; 5] = [
+        SecretSource::Capture,
+        SecretSource::Param,
+        SecretSource::Let,
+        SecretSource::Provider,
+        SecretSource::Env,
+    ];
+
+    /// The source as printed.
+    pub fn spelling(self) -> &'static str {
+        ["capture", "param", "let", "provider", "env"][self as usize]
+    }
+}
+
+/// What redaction leaves behind where a secret occurred inside a longer
+/// string.
+const SCRUBBED: &str = "«redacted»";
+
+/// One byte form of one secret: its literal, URL-encoded or base64
+/// spelling, or the same of a value tainted through interpolation.
+#[derive(Clone)]
+struct Form {
+    /// The bound secret this form derives from.
+    name: String,
+    /// The form's exact bytes.
+    text: String,
+}
+
+/// The secrets bound in one run. `Debug` prints only the count.
+#[derive(Clone, Default)]
+pub struct Secrets {
+    /// Every form, longest first, so a scrub never leaves part of a
+    /// longer form behind a shorter one.
+    forms: Vec<Form>,
+    bound: usize,
+}
+
+impl std::fmt::Debug for Secrets {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Secrets({} bound)", self.bound)
+    }
+}
+
+/// Redaction could not remove every secret form from an event: the
+/// secret's name or the marker text itself contains its value. The
+/// event must not be written; the caller fails the run as infra.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RedactionFailed;
+
+impl std::fmt::Display for RedactionFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("redaction-failed: secret bytes survived redaction")
+    }
+}
+
+impl std::error::Error for RedactionFailed {}
+
+impl Secrets {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Bind a secret from one of the ratified sources. Every source is
+    /// redacted alike; the source is accepted so callers state it.
+    pub fn bind(&mut self, name: &str, source: SecretSource, value: &str) {
+        let _ = source;
+        self.push_forms(name, value);
+        self.bound += 1;
+    }
+
+    /// Record a value derived by interpolating `name`: the funnel
+    /// renders it by provenance and scrubs its forms like the literal's.
+    /// Returns `false` when no secret of that name is bound.
+    pub fn taint(&mut self, name: &str, derived: &str) -> bool {
+        if !self.forms.iter().any(|form| form.name == name) {
+            return false;
+        }
+        self.push_forms(name, derived);
+        true
+    }
+
+    /// How many secrets are bound; their names and values never leave
+    /// this type.
+    pub fn len(&self) -> usize {
+        self.bound
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bound == 0
+    }
+
+    fn push_forms(&mut self, name: &str, value: &str) {
+        for text in [value.to_owned(), url_encode(value), base64(value)] {
+            if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
+                self.forms.push(Form {
+                    name: name.to_owned(),
+                    text,
+                });
+            }
+        }
+        self.forms
+            .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
+    }
+
+    /// Whether any secret's bytes occur in `bytes`: the leak scan over
+    /// one text artifact. Exact-byte and case-sensitive.
+    pub fn found_in(&self, bytes: &[u8]) -> bool {
+        self.forms
+            .iter()
+            .any(|form| contains(bytes, form.text.as_bytes()))
+    }
+
+    /// Redact one free-text surface in place. A field whose whole value
+    /// is a secret's form renders by provenance as `«secret:<name>»`;
+    /// any occurrence inside a longer string is scrubbed. Fails when a
+    /// form survives, so the caller never writes the field.
+    pub fn redact_text(&self, text: &mut String) -> Result<(), RedactionFailed> {
+        if self.forms.is_empty() || text.is_empty() {
+            return Ok(());
+        }
+        if let Some(form) = self.forms.iter().find(|form| form.text == *text) {
+            *text = format!("«secret:{}»", form.name);
+        } else {
+            for form in &self.forms {
+                if text.contains(&form.text) {
+                    *text = text.replace(&form.text, SCRUBBED);
+                }
+            }
+        }
+        if self.found_in(text.as_bytes()) {
+            return Err(RedactionFailed);
+        }
+        Ok(())
+    }
+
+    fn redact_opt(&self, text: &mut Option<String>) -> Result<(), RedactionFailed> {
+        match text {
+            Some(text) => self.redact_text(text),
+            None => Ok(()),
+        }
+    }
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && needle.len() <= haystack.len()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+/// RFC 3986 percent-encoding: every byte outside the unreserved set,
+/// uppercase hex.
+fn url_encode(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(byte as char);
+            }
+            byte => {
+                out.push('%');
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 0xf) as usize] as char);
+            }
+        }
+    }
+    out
+}
+
+/// Standard base64, with padding.
+fn base64(value: &str) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = value.as_bytes();
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let triple = (u32::from(chunk[0]) << 16)
+            | chunk.get(1).map_or(0, |b| u32::from(*b) << 8)
+            | chunk.get(2).map_or(0, |b| u32::from(*b));
+        out.push(TABLE[(triple >> 18 & 0x3f) as usize] as char);
+        out.push(TABLE[(triple >> 12 & 0x3f) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(triple >> 6 & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(triple & 0x3f) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Redact one event's every free-text surface: the step record, refusal
+/// message, note text or verdict. Structural fields (event numbers,
+/// statuses, codes) carry no author text.
+pub(crate) fn redact_event(event: &mut Event, secrets: &Secrets) -> Result<(), RedactionFailed> {
+    if secrets.is_empty() {
+        return Ok(());
+    }
+    match event {
+        Event::Step(step) => redact_step(step, secrets),
+        Event::Refusal(refusal) => {
+            secrets.redact_text(&mut refusal.source)?;
+            secrets.redact_text(&mut refusal.message)
+        }
+        Event::Note(note) => secrets.redact_text(&mut note.text),
+        Event::Verdict(record) => redact_verdict(record, secrets),
+    }
+}
+
+fn redact_step(step: &mut Step, secrets: &Secrets) -> Result<(), RedactionFailed> {
+    let detail = step.detail_mut();
+    secrets.redact_text(&mut detail.path)?;
+    secrets.redact_text(&mut detail.node)?;
+    secrets.redact_opt(&mut detail.label)?;
+    secrets.redact_opt(&mut detail.observed)?;
+    secrets.redact_opt(&mut detail.class)?;
+    if let Some(expected) = &mut detail.expected {
+        secrets.redact_text(&mut expected.op)?;
+        secrets.redact_text(&mut expected.value)?;
+        secrets.redact_opt(&mut expected.tol)?;
+    }
+    if let Some(capture) = &mut detail.capture {
+        secrets.redact_text(&mut capture.name)?;
+        secrets.redact_text(&mut capture.kind)?;
+    }
+    for artifact in &mut detail.artifacts {
+        secrets.redact_text(&mut artifact.rel)?;
+    }
+    for elision in step.elisions_mut() {
+        redact_elision(elision, secrets)?;
+    }
+    Ok(())
+}
+
+fn redact_elision(elision: &mut Elision, secrets: &Secrets) -> Result<(), RedactionFailed> {
+    match elision {
+        Elision::DurationWait { reason, .. } | Elision::Eval { reason, .. } => {
+            secrets.redact_text(reason)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn redact_verdict(record: &mut VerdictRecord, secrets: &Secrets) -> Result<(), RedactionFailed> {
+    secrets.redact_text(record.reason_mut())?;
+    for (name, value) in record.fields_mut() {
+        secrets.redact_text(name)?;
+        redact_value(value, secrets)?;
+    }
+    for line in record.lines_mut() {
+        secrets.redact_text(line)?;
+    }
+    if let Some(summary) = record.summary_mut() {
+        redact_summary(summary, secrets)?;
+    }
+    Ok(())
+}
+
+fn redact_value(value: &mut Value, secrets: &Secrets) -> Result<(), RedactionFailed> {
+    match value {
+        Value::Str(text) => secrets.redact_text(text),
+        Value::List(items) => items
+            .iter_mut()
+            .try_for_each(|item| redact_value(item, secrets)),
+        Value::Map(pairs) => pairs.iter_mut().try_for_each(|(name, value)| {
+            secrets.redact_text(name)?;
+            redact_value(value, secrets)
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn redact_summary(summary: &mut Summary, secrets: &Secrets) -> Result<(), RedactionFailed> {
+    secrets.redact_text(&mut summary.runid)?;
+    secrets.redact_text(&mut summary.precedence_reason)?;
+    secrets.redact_opt(&mut summary.class)?;
+    secrets.redact_opt(&mut summary.class_source)?;
+    secrets.redact_opt(&mut summary.input_sha256)?;
+    for entry in &mut summary.declared {
+        secrets.redact_text(&mut entry.path)?;
+        redact_elision(&mut entry.elision, secrets)?;
+    }
+    for cell in &mut summary.cells {
+        secrets.redact_text(&mut cell.id)?;
+        if let Some(elision) = &mut cell.elision {
+            redact_elision(elision, secrets)?;
+        }
+    }
+    if let Some(grant) = &mut summary.grant {
+        secrets.redact_text(&mut grant.id)?;
+        secrets.redact_text(&mut grant.reservation)?;
+    }
+    Ok(())
+}

@@ -10,13 +10,18 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use webprobe_report::{
-    Emitter, Event, Format, Level, Run, RunMeta, Summary, Verdict, VerdictRecord,
+    Emitter, Event, Format, LeakScan, Level, Limitation, RedactionFailed, RunMeta, Secrets,
+    Summary, Verdict, VerdictRecord,
 };
 
 /// The tool's own failure: an unreadable or malformed script, or a run
 /// directory it could not write. Outside the exit table, so it is never
 /// mistaken for a computed code.
 const TOOL_FAILURE: u8 = 125;
+
+/// A redaction or leak-scan step of the run itself failed: infra, never
+/// a pass-through.
+const REDACTION_FAILED: u8 = 4;
 
 const HELP: &str = "\
 usage: webprobe-report-replay [--format F --level L] <SCRIPT>
@@ -41,6 +46,9 @@ Script lines (`#` starts a comment):
   limit <limitation> | limit each-truncated <items>
   note <kind> <text...>                         (flow queue lease class net locator console cdp driver)
   usage | refused | infra <code> | interrupted <code> | leak <hits>
+  secret <name> <source> <value>                (capture param let provider env)
+  taint <name> <derived>                        (a value interpolated from <name>)
+  artifact <name> <text...>                     (a text artifact in the run directory)
   step options for presentation: node=N value=V show=S report=yes
 ";
 
@@ -77,15 +85,62 @@ fn failure(why: &str) -> ExitCode {
     ExitCode::from(TOOL_FAILURE)
 }
 
+fn redaction_failed(why: &str) -> u8 {
+    eprintln!("webprobe-report-replay: redaction-failed: {why}");
+    REDACTION_FAILED
+}
+
 fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let script = script::parse(&text).map_err(|why| format!("{}:{why}", path.display()))?;
-    let run = &script.run;
-    let (verdict, summary) = run
-        .summary(RunMeta::default())
+    let mut script = script::parse(&text).map_err(|why| format!("{}:{why}", path.display()))?;
+    let secrets = std::mem::take(&mut script.secrets);
+    if !secrets.is_empty() {
+        // Binary artifacts cannot be scanned, so the verdict says so
+        // whenever a secret is bound.
+        script.run.declare(Limitation::BinaryArtifactsUnscanned);
+    }
+    // A run whose records contradict themselves is refused before
+    // anything is persisted.
+    script.run.verdict().map_err(|error| error.to_string())?;
+    // Every event passes the funnel once before anything is persisted,
+    // so a redaction failure is infra in every mode, never a pass.
+    if let Err(why) = dry_funnel(&script, &secrets) {
+        return Ok(redaction_failed(&why));
+    }
+    let dir = run_dir(path)?;
+    write_artifacts(&dir, &script.artifacts)?;
+    let scan_result = match leak_scan(&dir, &script.artifacts, &secrets) {
+        Ok(scan) => scan,
+        Err(code) => return Ok(code),
+    };
+    // The leak scan ran; record its hits on the run so the verdict
+    // carries them, then fill the summary's leak fields. A script's
+    // `leak` line records hits from a scan it does not replay.
+    if let Scan::Hit { hits } = scan_result {
+        script.run.leak_hits(hits);
+    }
+    let hits = script.run.leak_hit_count();
+    let mut meta = RunMeta::default();
+    meta.leak_scan = Some(if hits > 0 {
+        LeakScan::Hit(hits)
+    } else {
+        scan_result.scan()
+    });
+    meta.secrets_bound = Some(secrets.len() as u32);
+    let (verdict, summary) = script
+        .run
+        .summary(meta)
         .map_err(|error| error.to_string())?;
-    let record = render(run, &verdict, &summary);
-    persist(path, &record)?;
+    let record = render(&verdict, &summary, scan_result.count());
+    // The funnel's own record is scanned before anything is printed: a
+    // secret in it means the funnel failed, which is infra, never a
+    // pass-through.
+    if !secrets.is_empty() && secrets.found_in(record.as_bytes()) {
+        let _ = fs::remove_file(dir.join("verdict.txt"));
+        return Ok(redaction_failed("the verdict record holds secret bytes"));
+    }
+    let file = dir.join("verdict.txt");
+    fs::write(&file, &record).map_err(|error| format!("{}: {error}", file.display()))?;
     match output {
         None => {
             print!("{record}");
@@ -94,17 +149,23 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
                 .map_err(|error| format!("stdout: {error}"))?;
         }
         Some((format, level)) => {
-            let mut emitter = Emitter::new(format, level, std::io::stdout(), std::io::stderr());
-            for event in script.events() {
-                emitter
-                    .emit(event)
-                    .map_err(|error| format!("output: {error}"))?;
+            let mut emitter =
+                Emitter::new(format, level, std::io::stdout(), std::io::stderr(), secrets);
+            let mut events = script.events();
+            events.push(Event::verdict(VerdictRecord::from_summary(
+                &verdict, &summary,
+            )));
+            for event in events {
+                if let Err(error) = emitter.emit(event) {
+                    let redaction = error
+                        .get_ref()
+                        .is_some_and(|inner| inner.is::<RedactionFailed>());
+                    if redaction {
+                        return Ok(redaction_failed("an event kept secret bytes"));
+                    }
+                    return Err(format!("output: {error}"));
+                }
             }
-            emitter
-                .emit(Event::verdict(VerdictRecord::from_summary(
-                    &verdict, &summary,
-                )))
-                .map_err(|error| format!("output: {error}"))?;
             emitter
                 .finish()
                 .map_err(|error| format!("output: {error}"))?;
@@ -113,10 +174,10 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
     Ok(verdict.exit().code())
 }
 
-fn render(run: &Run, verdict: &Verdict, summary: &Summary) -> String {
+fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
     let exit = verdict.exit();
     let cause = verdict.cause();
-    let counts = run.counts();
+    let checks = &summary.counts.checks;
     let mut out = format!(
         "exit {} {}\ncause {} {}\nreason {}\ncounts executed={} ok={} fail={} warn={} error={} not-run={}\n",
         exit.code(),
@@ -124,12 +185,12 @@ fn render(run: &Run, verdict: &Verdict, summary: &Summary) -> String {
         exit.name(),
         cause.code().map_or("-", |code| code.spelling()),
         verdict.precedence_reason(),
-        counts.executed(),
-        counts.ok(),
-        counts.fail(),
-        counts.warn(),
-        counts.error(),
-        counts.not_run(),
+        checks.executed(),
+        checks.ok(),
+        checks.fail(),
+        checks.warn(),
+        checks.error(),
+        checks.not_run(),
     );
     let not_run = summary.not_run;
     let elisions = summary.elisions;
@@ -137,7 +198,7 @@ fn render(run: &Run, verdict: &Verdict, summary: &Summary) -> String {
         "sites {}\nnot-run branch={} aborted-page={} bail={} unattributed={}\n\
          duration waits: {} ({} ms)\noptional misses: {}\neval uses: {} (init-script {})\n\
          matrix cells skipped: {} of {}\n",
-        counts.sites(),
+        checks.sites(),
         not_run.branch,
         not_run.aborted_page,
         not_run.bail,
@@ -155,6 +216,22 @@ fn render(run: &Run, verdict: &Verdict, summary: &Summary) -> String {
         out.push_str("limits none\n");
     } else {
         out.push_str(&format!("limits {}\n", limits.join("; ")));
+    }
+    let leak = match summary.leak_scan {
+        Some(LeakScan::Hit(hits)) => format!("hit({hits})"),
+        Some(LeakScan::Clean) => "clean".to_owned(),
+        Some(LeakScan::NotApplicable) | Some(_) => "not-applicable".to_owned(),
+        None => "-".to_owned(),
+    };
+    out.push_str(&format!(
+        "leak scan {}\nsecrets bound {}\n",
+        leak,
+        summary.secrets_bound.unwrap_or(0),
+    ));
+    // Quarantined artifacts are withheld: their quarantine names are
+    // listed, their original names and contents are not.
+    for index in 0..quarantined {
+        out.push_str(&format!("withheld quarantined-{}\n", index + 1));
     }
     for entry in &summary.declared {
         out.push_str(&format!("elision {} {}\n", entry.seq, entry.elision));
@@ -177,9 +254,35 @@ fn render(run: &Run, verdict: &Verdict, summary: &Summary) -> String {
     out
 }
 
-/// Write the verdict to a fresh run directory under the caller's state
-/// home, never anywhere the caller did not name.
-fn persist(script: &Path, record: &str) -> Result<(), String> {
+/// Run every script event and a verdict through the funnel at the most
+/// verbose level, writing nowhere.
+fn dry_funnel(script: &script::Script, secrets: &Secrets) -> Result<(), String> {
+    let mut emitter = Emitter::new(
+        Format::Ndjson,
+        Level::Debug,
+        std::io::sink(),
+        std::io::sink(),
+        secrets.clone(),
+    );
+    let (verdict, summary) = script
+        .run
+        .summary(RunMeta::default())
+        .map_err(|error| error.to_string())?;
+    let mut events = script.events();
+    events.push(Event::verdict(VerdictRecord::from_summary(
+        &verdict, &summary,
+    )));
+    for event in events {
+        emitter
+            .emit(event)
+            .map_err(|error| format!("an event kept secret bytes: {error}"))?;
+    }
+    Ok(())
+}
+
+/// A fresh run directory under the caller's state home, never anywhere
+/// the caller did not name.
+fn run_dir(script: &Path) -> Result<PathBuf, String> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .ok_or("XDG_STATE_HOME is not set; replay run directories have no fallback location")?;
@@ -195,6 +298,82 @@ fn persist(script: &Path, record: &str) -> Result<(), String> {
         .mode(0o700)
         .create(&dir)
         .map_err(|error| format!("{}: {error}", dir.display()))?;
-    let file = dir.join("verdict.txt");
-    fs::write(&file, record).map_err(|error| format!("{}: {error}", file.display()))
+    Ok(dir)
+}
+
+/// Write the declared text artifacts into the run directory.
+fn write_artifacts(dir: &Path, artifacts: &[(String, String)]) -> Result<(), String> {
+    let artifacts_dir = dir.join("artifacts");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&artifacts_dir)
+        .map_err(|error| format!("{}: {error}", artifacts_dir.display()))?;
+    for (name, content) in artifacts {
+        let file = artifacts_dir.join(name);
+        fs::write(&file, content).map_err(|error| format!("{}: {error}", file.display()))?;
+    }
+    Ok(())
+}
+
+/// What the leak scan over the persisted artifacts found.
+enum Scan {
+    /// No secret was bound.
+    NotApplicable,
+    /// Every text artifact is free of secret bytes.
+    Clean,
+    /// This many artifacts held secret bytes.
+    Hit { hits: u32 },
+}
+
+impl Scan {
+    fn scan(&self) -> LeakScan {
+        match *self {
+            Scan::NotApplicable => LeakScan::NotApplicable,
+            Scan::Clean => LeakScan::Clean,
+            Scan::Hit { hits } => LeakScan::Hit(hits),
+        }
+    }
+
+    fn count(&self) -> usize {
+        match self {
+            Scan::Hit { hits } => *hits as usize,
+            _ => 0,
+        }
+    }
+}
+
+/// Scan every persisted text artifact against the bound secrets. A hit
+/// is withheld: moved into the quarantine directory under a quarantine
+/// name, present nowhere at its own, never printed.
+fn leak_scan(dir: &Path, artifacts: &[(String, String)], secrets: &Secrets) -> Result<Scan, u8> {
+    if secrets.is_empty() {
+        return Ok(Scan::NotApplicable);
+    }
+    let mut hits = 0u32;
+    for name in artifacts.iter().map(|(name, _)| name) {
+        let file = dir.join("artifacts").join(name);
+        let bytes = fs::read(&file)
+            .map_err(|error| redaction_failed(&format!("{}: {error}", file.display())))?;
+        if secrets.found_in(&bytes) {
+            hits += 1;
+            quarantine(&file, dir, hits).map_err(|why| redaction_failed(&why))?;
+        }
+    }
+    Ok(if hits > 0 {
+        Scan::Hit { hits }
+    } else {
+        Scan::Clean
+    })
+}
+
+fn quarantine(file: &Path, dir: &Path, index: u32) -> Result<(), String> {
+    let quarantine_dir = dir.join("quarantine");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&quarantine_dir)
+        .map_err(|error| format!("{}: {error}", quarantine_dir.display()))?;
+    fs::rename(file, quarantine_dir.join(format!("quarantined-{index}")))
+        .map_err(|error| format!("{}: {error}", file.display()))
 }

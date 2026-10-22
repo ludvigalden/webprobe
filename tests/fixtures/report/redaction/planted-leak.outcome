@@ -1,0 +1,6 @@
+# Negative control: an artifact written with the secret unredacted. The
+# leak scan catches it, withholds it under a quarantine name, and the
+# run fails with code 1.
+secret password param hunter2
+artifact planted.txt the password is hunter2 and must not ship
+step ok expect path=page:main/1 node=expect ms=1

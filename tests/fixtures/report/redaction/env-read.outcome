@@ -1,0 +1,6 @@
+# Every env read is a secret: the api key enters through env, and even
+# the debug console mirror must not carry it by value.
+secret api-key env ak-7Qm2-zebra-42
+step ok - path=page:main/1 node=env as=api-key value=ak-7Qm2-zebra-42 ms=1
+note console Authorization: Bearer ak-7Qm2-zebra-42
+step ok expect path=page:main/2 node=expect ms=1

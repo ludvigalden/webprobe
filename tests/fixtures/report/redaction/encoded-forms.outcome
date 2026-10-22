@@ -1,0 +1,8 @@
+# The URL-encoded and base64 forms of a secret are redacted too: the
+# net line carries the base64 form, the console line the literal, and
+# the check's operand the URL-encoded form.
+secret session-id let sess-9+w/x
+step ok expect path=page:main/1 node=expect value=sess-9%2Bw%2Fx ms=1
+note net response body echoes c2Vzcy05K3cveA== back
+note console session sess-9+w/x observed
+step ok expect path=page:main/2 ms=1

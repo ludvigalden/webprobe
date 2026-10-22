@@ -1,0 +1,6 @@
+# Fail closed: the secret's name holds its own value, so the provenance
+# marker would carry the secret's bytes. The funnel refuses to write the
+# event and the run is an infrastructure failure, never a pass-through.
+secret token-q9z env q9z
+step ok - path=page:main/1 node=env as=token value=q9z ms=1
+step ok expect path=page:main/2 node=expect ms=1

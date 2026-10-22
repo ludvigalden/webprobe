@@ -199,6 +199,16 @@ impl Step {
         &self.detail
     }
 
+    /// The presentation fields, mutably, for the redaction funnel.
+    pub(crate) fn detail_mut(&mut self) -> &mut Detail {
+        &mut self.detail
+    }
+
+    /// The declared elisions, mutably, for the redaction funnel.
+    pub(crate) fn elisions_mut(&mut self) -> &mut [Elision] {
+        &mut self.elisions
+    }
+
     /// An `ok` check or capture that took zero milliseconds: evidence
     /// that it may not have looked at anything. A flag, never a code.
     pub fn suspect_zero_duration(&self) -> bool {
@@ -512,12 +522,23 @@ impl Run {
     }
 
     /// The run's verdict: the highest-precedence raised cause, and the
-    /// lower-ranked classes it outranked.
+    /// lower-ranked classes it outranked. A leak-scan hit is always
+    /// listed, even when a FAIL step represents the fail class.
     pub fn verdict(&self) -> Result<Verdict, Unclassifiable> {
         let mut causes = self.causes()?;
         // Pass is always present, so the list is never empty.
         let winner = causes.remove(0);
         causes.retain(|cause| !matches!(cause, Cause::Pass | Cause::Vacuous));
+        let leak = Cause::LeakHit {
+            hits: self.leak_hits,
+        };
+        if self.leak_hits > 0 && winner != leak && !causes.contains(&leak) {
+            let at = causes
+                .iter()
+                .position(|cause| cause.exit() == Exit::Fail)
+                .map_or(causes.len(), |at| at + 1);
+            causes.insert(at, leak);
+        }
         Ok(Verdict {
             winner,
             outranked: causes,
@@ -621,11 +642,19 @@ impl Verdict {
     }
 
     /// Which condition won and over what, for example
-    /// `error (step 4 locator-zero) over fail`.
+    /// `error (step 4 locator-zero) over fail`. An outranked leak-scan
+    /// hit is named with its count.
     pub fn precedence_reason(&self) -> String {
         let mut reason = self.winner.to_string();
         if !self.outranked.is_empty() {
-            let names: Vec<&str> = self.outranked.iter().map(|c| c.exit().name()).collect();
+            let names: Vec<String> = self
+                .outranked
+                .iter()
+                .map(|cause| match cause {
+                    Cause::LeakHit { .. } => cause.to_string(),
+                    other => other.exit().name().to_owned(),
+                })
+                .collect();
             reason.push_str(" over ");
             reason.push_str(&names.join(", "));
         }

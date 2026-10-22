@@ -528,9 +528,19 @@ impl VerdictRecord {
         &self.reason
     }
 
+    /// The reason, mutably, for the redaction funnel.
+    pub(crate) fn reason_mut(&mut self) -> &mut String {
+        &mut self.reason
+    }
+
     /// The text lines after the verdict line.
     pub fn lines(&self) -> &[String] {
         &self.lines
+    }
+
+    /// The text lines, mutably, for the redaction funnel.
+    pub(crate) fn lines_mut(&mut self) -> &mut [String] {
+        &mut self.lines
     }
 
     /// The structured fields beyond the common ones.
@@ -538,9 +548,19 @@ impl VerdictRecord {
         &self.fields
     }
 
+    /// The structured fields, mutably, for the redaction funnel.
+    pub(crate) fn fields_mut(&mut self) -> &mut [(String, Value)] {
+        &mut self.fields
+    }
+
     /// The run summary, when the verdict judged a run.
     pub fn summary(&self) -> Option<&Summary> {
         self.summary.as_deref()
+    }
+
+    /// The run summary, mutably, for the redaction funnel.
+    pub(crate) fn summary_mut(&mut self) -> Option<&mut Summary> {
+        self.summary.as_deref_mut()
     }
 }
 
