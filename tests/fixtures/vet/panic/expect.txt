@@ -1,0 +1,6 @@
+# A panic inside the run is an internal failure: the read copy and the
+# staged files are removed, run.json records exit 4, and the process
+# exits 4. The trigger is a document root whose path is not valid
+# UTF-8, which the run record cannot hold.
+# case                     exit  codes  options
+non-utf8-root              4    -      doc=accepted.kdl root=none cwd-byte=ff runs=1 stderr="internal panic at" run-json="internal panic at"

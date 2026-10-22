@@ -16,6 +16,11 @@ use webprobe_report::{
 
 use crate::interrupt::{Run, Shared};
 
+// The panic boundary below needs unwinding; an abort build would leave
+// the read copy and exit outside the exit table.
+#[cfg(panic = "abort")]
+compile_error!("webprobe must be built with panic = \"unwind\"");
+
 /// The environment default below `--level`. The command line adds no
 /// other environment input, and this one can change only which events
 /// print, never the verdict.
@@ -120,6 +125,7 @@ fn level_of(word: &str) -> Result<Level, String> {
 pub fn run() -> Exit {
     // The signals are blocked before anything else runs, so no later
     // thread can take one the watcher should see.
+    interrupt::guard_panics();
     let shared = match interrupt::install() {
         Ok(shared) => shared,
         Err(message) => {
@@ -127,13 +133,38 @@ pub fn run() -> Exit {
             return Exit::Infra;
         }
     };
-    let exit = match Cli::try_parse() {
+    let dispatched = std::panic::catch_unwind(|| match Cli::try_parse() {
         Ok(cli) => match cli.command {
             Command::Vet(output) => vet(output, &shared),
         },
         Err(error) => usage(&error, &shared),
-    };
+    });
+    // A second panic while recording the first still exits infra.
+    let exit = dispatched
+        .unwrap_or_else(|_| std::panic::catch_unwind(|| unwound(&shared)).unwrap_or(Exit::Infra));
     finish(&shared, exit)
+}
+
+/// After a panic in the verb: release what the run holds and record an
+/// internal panic, in one locked step, as a signal would. The panic hook
+/// already said where it happened.
+fn unwound(shared: &Shared) -> Exit {
+    let location = interrupt::panicked().unwrap_or("an unknown location");
+    let said = {
+        let mut run = interrupt::lock(shared);
+        let mut said = interrupt::release(&mut run);
+        let mut verdict = match run.verdict.take() {
+            Some(decided) => amended(&decided, "internal panic", None, location),
+            None => Failure::infra(format!("internal panic at {location}")).verdict_record(),
+        };
+        said.extend(persist(&mut run, &mut verdict));
+        run.verdict = Some(verdict);
+        said
+    };
+    for message in said {
+        eprintln!("webprobe: {message}");
+    }
+    verdict_exit(shared)
 }
 
 /// Close the run under its lock. A signal after this changes nothing:

@@ -49,6 +49,10 @@ The options are:
   default action cannot answer for it.
 - `closed=stdout` gives the binary a stdout whose reader is closed, so
   every write to it fails before the signal.
+- `cwd-byte=<hex>` runs the binary from a fresh directory in the
+  manifest's directory whose name ends in that raw byte; with
+  `root=none` it becomes the document root, which need not be valid
+  UTF-8.
 
 After a signal no read copy may remain in the suite copy and nothing
 in the private temporary directory; the run directory, when the run

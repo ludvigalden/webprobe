@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use webprobe_report::{
     Code, Emitter, Exit, Format, Level, Limitation, RunTree, Secrets, Value, VerdictRecord,
@@ -190,16 +190,7 @@ fn interrupt(shared: &Shared, signal: Signal) {
     if run.finished {
         return;
     }
-    let mut messages = Vec::new();
-    if let Some(copy) = run.read_copy.take()
-        && let Err(error) = fs::remove_file(&copy)
-    {
-        messages.push(format!("persistence-failed: {}: {error}", copy.display()));
-    }
-    for dir in std::mem::take(&mut run.staged) {
-        // A staged directory holds only the public schema text.
-        let _ = fs::remove_dir_all(dir);
-    }
+    let mut messages = release(&mut run);
     let mut verdict = interrupted(&run, signal);
     messages.extend(crate::persist(&mut run, &mut verdict));
     messages.push(format!("interrupted by {}", signal.name()));
@@ -212,6 +203,45 @@ fn interrupt(shared: &Shared, signal: Signal) {
     unsafe { libc::_exit(i32::from(verdict.exit().code())) }
 }
 
+/// Remove what the run staged outside its run tree: the read copy and
+/// the staged directories. Returns what to tell the caller.
+pub(crate) fn release(run: &mut Run) -> Vec<String> {
+    let mut messages = Vec::new();
+    if let Some(copy) = run.read_copy.take()
+        && let Err(error) = fs::remove_file(&copy)
+    {
+        messages.push(format!("persistence-failed: {}: {error}", copy.display()));
+    }
+    for dir in std::mem::take(&mut run.staged) {
+        // A staged directory holds only the public schema text.
+        let _ = fs::remove_dir_all(dir);
+    }
+    messages
+}
+
+/// Where the first panic happened, once one has.
+static PANICKED: OnceLock<String> = OnceLock::new();
+
+/// Replace the default panic hook. The hook keeps the location and says
+/// it; the payload is withheld, since it may carry document text that
+/// never passed the redaction funnel. It takes no lock: the panicking
+/// thread may hold the run lock.
+pub(crate) fn guard_panics() {
+    std::panic::set_hook(Box::new(|info| {
+        let location = info.location().map_or_else(
+            || "an unknown location".to_owned(),
+            |at| format!("{}:{}:{}", at.file(), at.line(), at.column()),
+        );
+        say(&format!("internal panic at {location}"));
+        let _ = PANICKED.set(location);
+    }));
+}
+
+/// The first panic's location, if the process has panicked.
+pub(crate) fn panicked() -> Option<&'static str> {
+    PANICKED.get().map(String::as_str)
+}
+
 /// The verdict a signal leaves. Only a usage error or a refusal decided
 /// before it outranks it; those keep their exit and name the signal.
 /// Any other verdict decided before the signal is listed in the reason.
@@ -220,7 +250,11 @@ fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
         Signal::Sigint => Exit::Sigint,
         Signal::Sigterm => Exit::Sigterm,
     };
-    let decided = run.verdict.as_ref();
+    // A panic the boundary has not yet recorded is still observed.
+    let unrecorded = panicked()
+        .filter(|_| run.verdict.is_none())
+        .map(|at| crate::Failure::infra(format!("internal panic at {at}")).verdict_record());
+    let decided = run.verdict.as_ref().or(unrecorded.as_ref());
     if let Some(decided) = decided
         && decided.exit().rank() < exit.rank()
     {

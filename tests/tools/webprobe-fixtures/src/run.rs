@@ -1,8 +1,10 @@
 //! Running one case: a fenced scratch environment, the binary as a child
 //! process, and the observations the expectation is checked against.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -59,7 +61,10 @@ pub(crate) fn run(
     }
 
     let stdin = stdin_bytes(case, &dir)?;
-    let (cwd, mut args) = arguments(case, &dir)?;
+    let (mut cwd, mut args) = arguments(case, &dir)?;
+    if let Some(hex) = case.option("cwd-byte") {
+        cwd = byte_named(&dir, hex)?;
+    }
     args.extend(extra.iter().cloned());
     let mut command = command_for(binary, case, &args)?;
     command
@@ -234,6 +239,16 @@ fn stdin_bytes(case: &Case, dir: &Path) -> Result<Vec<u8>, String> {
         bytes.resize(size, b'\n');
     }
     Ok(bytes)
+}
+
+/// A fresh directory in `dir` whose name ends in the raw byte `hex`,
+/// which need not be valid UTF-8.
+fn byte_named(dir: &Path, hex: &str) -> Result<PathBuf, String> {
+    let byte =
+        u8::from_str_radix(hex, 16).map_err(|_| format!("cwd-byte={hex} is not a hex byte"))?;
+    let path = dir.join(OsStr::from_bytes(&[b'c', b'w', b'd', b'-', byte]));
+    make_dir(&path)?;
+    Ok(path)
 }
 
 /// The working directory and argv: `vet --root <root>` from the root
