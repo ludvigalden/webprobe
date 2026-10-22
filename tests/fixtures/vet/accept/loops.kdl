@@ -1,0 +1,26 @@
+probe "loops" {
+    class light
+    param token
+    page {
+        goto "https://site.example.test/"
+        list "css=nav a" as=links {
+            field href attr "href"
+        }
+        each "${links}" as=link index=i limit=10 overflow=elide {
+            goto "${link.href}"
+            count "css=main" as=mains
+            expect "${mains}" eq 1
+        }
+        repeat 24 index=n {
+            press "Tab"
+            text "focused" as=focused-label
+            until "${focused-label}" eq "Menu"
+        }
+        retry-until every-ms=250 max=20 {
+            count "css=.ready" as=ready
+            until "${ready}" ge 1
+        }
+        text "css=.account" as=acct secret=#true
+        expect "${acct}" contains "${token}"
+    }
+}

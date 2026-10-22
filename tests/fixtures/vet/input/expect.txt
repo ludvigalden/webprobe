@@ -1,0 +1,17 @@
+# Taking the document in: the stdin size cap, persistence of input.kdl
+# before anything reads it, the document root, and usage errors.
+# Persistence failures feed an invalid document, so exit 4 rather than
+# 2 shows the document was never read.
+# case                       exit  codes          options
+at-cap                        0    -              doc=at-cap.kdl stdin-size=1048576
+over-cap                      4    -              doc=over-cap.kdl stdin-size=1048577 runs=0 stderr="exceeds the input size cap"
+state-home-is-file            4    -              doc=persist-invalid.kdl state=file runs=0
+runs-dir-is-file              4    -              doc=persist-invalid.kdl state=runs-file runs=0
+no-state-location             4    -              doc=persist-invalid.kdl state=unset runs=0
+invalid-utf8                  2    KDLITH-SRC002  doc=invalid-utf8.kdl
+header-root                   0    -              doc=header-root.kdl root=none stdout="1 imports"
+header-root-missing           2    -              doc=header-root-missing.kdl root=none stderr="does not resolve to a directory"
+header-root-twice             2    -              doc=header-root-twice.kdl root=none stderr="more than one root"
+root-not-a-directory          6    -              doc=persist-invalid.kdl args="vet --root does-not-exist" runs=0
+unknown-verb                  6    -              doc=persist-invalid.kdl args="frobnicate" runs=0
+unknown-flag                  6    -              doc=persist-invalid.kdl args="vet --frob" runs=0

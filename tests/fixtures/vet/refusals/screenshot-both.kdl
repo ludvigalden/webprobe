@@ -1,0 +1,7 @@
+probe "b" {
+    page {
+        goto "https://a.test/"
+        screenshot scope="viewport" target="css=main" as=s
+        expect "1" eq 1
+    }
+}

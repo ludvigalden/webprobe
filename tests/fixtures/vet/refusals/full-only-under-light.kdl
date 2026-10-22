@@ -1,0 +1,1 @@
+probe "b" { class light; page { goto "https://a.test/"; hover "css=a"; style "css=a" as=s { props color }; expect "1" eq 1 } }

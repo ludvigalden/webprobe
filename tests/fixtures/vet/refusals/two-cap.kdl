@@ -1,0 +1,10 @@
+probe "b" {
+    wait-cap 2000 reason="a"
+    wait-cap 3000 reason="b"
+    context {
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

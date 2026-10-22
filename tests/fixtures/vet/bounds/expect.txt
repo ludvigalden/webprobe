@@ -1,0 +1,11 @@
+# Wait-cap and wait-duration bounds.
+# case                          exit  codes                            options
+cap-at-default.kdl               2    KDLITH-BND012
+cap-over-ceiling.kdl             2    KDLITH-BND012
+wait-hex-over-ceiling.kdl        2    KDLITH-BND012
+wait-over-ceiling.kdl            2    KDLITH-BND012
+wait-over-default-cap.kdl        2    wait-cap-exceeded,static-vacuous
+cap-at-ceiling-no-check.kdl      2    static-vacuous
+cap-at-minimum-no-check.kdl      2    static-vacuous
+cap-and-wait-at-ceiling.kdl      0    -                                stdout="wait cap 5000 ms"
+wait-at-default-cap.kdl          0    -                                stdout="wait cap 1000 ms"

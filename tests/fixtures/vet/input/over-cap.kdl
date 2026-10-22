@@ -1,0 +1,6 @@
+probe "padded" {
+    page {
+        goto "https://a.test/"
+        expect "1" eq 1
+    }
+}

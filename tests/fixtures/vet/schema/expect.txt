@@ -1,0 +1,31 @@
+# Documents the schema refuses before the plan sees them.
+# case                              exit  codes
+clear-cookies-name-prop.kdl          2    KDLITH-BND005
+click-expect-response.kdl            2    KDLITH-BND005
+client-cert-ca-prop.kdl              2    KDLITH-BND005
+close-page-in-page.kdl               2    KDLITH-BND001
+const-from-absolute.kdl              2    KDLITH-BND003
+each-no-limit.kdl                    2    KDLITH-BND004
+else-outside-if.kdl                  2    KDLITH-BND001
+emulate-bad-enum.kdl                 2    KDLITH-BND003
+emulate-dpr.kdl                      2    KDLITH-BND005
+eval-interpolated.kdl                2    KDLITH-BND003
+expect-matches-block.kdl             2    KDLITH-BND001,KDLITH-BND004
+goto-fonts.kdl                       2    KDLITH-BND005
+hostpath-dot-segment.kdl             2    KDLITH-BND003
+hover-path-steps.kdl                 2    KDLITH-BND005
+include-secret.kdl                   2    KDLITH-BND005
+init-script-interpolated.kdl         2    KDLITH-BND003
+locator-placeholder.kdl              2    KDLITH-BND003
+locator-slot.kdl                     2    KDLITH-BND003
+ms-suffix.kdl                        2    KDLITH-SYN001
+otp-node.kdl                         2    KDLITH-BND001
+pixels-baseline.kdl                  2    KDLITH-BND005
+pixels-diff.kdl                      2    KDLITH-BND008
+provider-at-top-level.kdl            2    KDLITH-BND001
+provider-spec-in-document.kdl        2    KDLITH-BND001
+provider-spec-in-probe.kdl           2    KDLITH-BND001
+quiet-prop.kdl                       2    KDLITH-BND005
+show-bad.kdl                         2    KDLITH-BND008
+unit-prop.kdl                        2    KDLITH-BND005
+wait-no-reason.kdl                   2    KDLITH-BND004

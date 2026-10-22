@@ -1,0 +1,11 @@
+probe "banner-check" {
+    class light
+    page {
+        goto "https://site.example.test/"
+        count "css=.cookie-banner" as=banners
+        if "${banners}" gt 0 {
+            text "css=.cookie-banner h2" as=title
+            expect "${title}" eq "We use cookies"
+        }
+    }
+}

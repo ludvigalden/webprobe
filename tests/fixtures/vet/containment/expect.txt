@@ -1,0 +1,14 @@
+# Imports and host paths stay under the document root `root/`;
+# `outside/` is the directory every escape case reaches for.
+# case                                    exit  codes                          options
+root/import-inside-root.kdl                0    -                              root=root stdout="1 imports"
+root/import-dot-dot.kdl                    2    KDLITH-BND003                  root=root
+root/import-absolute.kdl                   2    KDLITH-BND003                  root=root
+root/import-symlink-escape.kdl             2    KDLITH-IMP006,KDLITH-REF001    root=root
+root/host-path-symlink-escape.kdl          2    path-escapes-root              root=root
+root/import-repeated.kdl                   2    KDLITH-IMP003                  root=root
+root/import-repeated-through-symlink.kdl   2    KDLITH-IMP003                  root=root
+root/fragment-imports.kdl                  2    KDLITH-BND001                  root=root
+root/import-from-fragment-body.kdl         2    KDLITH-BND001,KDLITH-REF001    root=root
+root/import-not-fragment.kdl               2    import-not-fragment            root=root
+root/import-count.kdl                      2    import-count                   root=root

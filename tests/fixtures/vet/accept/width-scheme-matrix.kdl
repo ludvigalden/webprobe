@@ -1,0 +1,23 @@
+probe "nav-pill" {
+    class full
+    base "https://app.example.test"
+    matrix {
+        axis width 320 768 1280 1920
+        axis scheme "light" "dark"
+        page {
+            viewport "${width}" 900
+            emulate color-scheme="${scheme}"
+            goto "/"
+            overflow-x as=ov
+            expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+            style "testid=nav-pill" as=pill {
+                props font-weight color
+            }
+            expect "${pill.font-weight}" eq "500" label="pill weight"
+            box "testid=nav-pill" as=b
+            screenshot as=shot show=path {
+                rect "${b.x}" "${b.y}" "${b.width}" "${b.height}"
+            }
+        }
+    }
+}

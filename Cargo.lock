@@ -445,6 +445,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "webprobe-fixtures"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "sha2",
+]
+
+[[package]]
 name = "webprobe-kdl"
 version = "0.1.0"
 dependencies = [

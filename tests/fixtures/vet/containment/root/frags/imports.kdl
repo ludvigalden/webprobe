@@ -1,0 +1,2 @@
+import "f.kdl"
+fragment x { goto "https://a.test/" }

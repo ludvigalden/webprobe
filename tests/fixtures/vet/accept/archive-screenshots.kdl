@@ -1,0 +1,18 @@
+probe "archive-shots" {
+    class full reason="screenshots need a rendering browser"
+    param url "https://web.archive.org/web/2019/https://example.se/"
+    matrix label="viewport" {
+        axis w 1440 390
+        axis h 900 844
+        page {
+            viewport "${w}" "${h}"
+            goto "${url}" timeout-ms=90000
+            wait-network-idle quiet-ms=2000
+            remove "css=#wm-ipp-base" optional=#true
+            screenshot scope=viewport as=view show=path
+            screenshot scope=full as=whole show=path
+            count "css=body" as=bodies
+            expect "${bodies}" eq 1 label="page rendered"
+        }
+    }
+}

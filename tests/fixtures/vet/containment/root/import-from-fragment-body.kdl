@@ -1,0 +1,1 @@
+probe "b" { import "frags/nested-import.kdl" as=n; page { include n.x; expect "1" eq 1 } }

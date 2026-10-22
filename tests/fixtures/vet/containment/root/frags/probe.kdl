@@ -1,0 +1,1 @@
+probe "inner" { page { goto "https://a.test/" } }

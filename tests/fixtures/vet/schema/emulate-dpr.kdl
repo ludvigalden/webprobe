@@ -1,0 +1,1 @@
+probe "n" { page { emulate dpr=2 } }

@@ -1,0 +1,29 @@
+probe "client-cert-contexts" {
+    class full reason="client certificates need the managed full build"
+    reserve memory-mib=1024 cores=1
+    serve "dist" as=app
+    forbid duration-waits
+    timeout step-ms=10000 run-ms=120000
+    context device {
+        client-cert "https://device.example.test" cert-file="certs/client.pem" key-file="certs/client.key" ca-file="certs/ca.pem"
+        persistent-profile "profiles/device"
+        extension "extensions/device"
+        service-workers allow
+        page {
+            goto "https://device.example.test/"
+            wait-load load
+            title as=t
+            expect "${t}" contains "Device"
+            http GET "${app}/health" as=h
+            expect "${h.status}" eq 200
+        }
+    }
+    context insecure {
+        ignore-https-errors #true
+        page {
+            goto "https://self-signed.example.test/"
+            url as=u
+            expect "${u}" starts-with "https://self-signed"
+        }
+    }
+}

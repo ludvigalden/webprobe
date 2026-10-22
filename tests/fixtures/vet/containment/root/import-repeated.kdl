@@ -1,0 +1,1 @@
+probe "b" { import "frags/f.kdl" as=f; import "frags/f.kdl" as=g; page { expect "1" eq 1 } }

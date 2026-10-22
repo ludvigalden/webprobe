@@ -1,0 +1,4 @@
+probe "n" {
+    provider-spec inbox { command "x" }
+    page { goto "https://a.test/" }
+}

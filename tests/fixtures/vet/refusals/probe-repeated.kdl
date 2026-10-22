@@ -1,0 +1,2 @@
+probe "a" { page { goto "https://a.test/"; expect "1" eq 1 } }
+probe "b" { page { goto "https://a.test/"; expect "1" eq 1 } }

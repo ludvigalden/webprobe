@@ -1,0 +1,9 @@
+probe "p" {
+    page {
+        goto "https://site.example.test/"
+        scroll "css=main"
+        scroll "css=main" to=top
+        count "css=main" as=m
+        expect "${m}" eq 1
+    }
+}

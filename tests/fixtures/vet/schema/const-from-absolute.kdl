@@ -1,0 +1,1 @@
+probe "n" { const-from "/etc/passwd" pattern="(x)" group=1 as=x }

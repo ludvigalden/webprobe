@@ -1,0 +1,2 @@
+fragment a { include b }
+fragment b { include a }

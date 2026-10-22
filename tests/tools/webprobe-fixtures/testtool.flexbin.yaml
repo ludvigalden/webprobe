@@ -1,0 +1,3 @@
+name: webprobe-fixtures
+kind: rust
+entry: src/main.rs

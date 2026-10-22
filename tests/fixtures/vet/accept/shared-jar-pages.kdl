@@ -1,0 +1,20 @@
+probe "cross-app" {
+    class full
+    context shared {
+        page desk {
+            goto "https://desk.example.test/"
+        }
+        page portal {
+            goto "https://portal.example.test/"
+            cookies "session" as=s secret=#true
+        }
+        page third {
+            clear-cookies "session"
+            set-cookie "session" "${s.value}" url="https://third.example.test/"
+        }
+        http POST "https://portal.example.test/api/x" as=r {
+            header "content-type" "application/json"
+        }
+        expect "${r.status}" eq 200 label="api call shares the jar"
+    }
+}

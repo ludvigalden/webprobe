@@ -1,0 +1,8 @@
+probe "heading" {
+    class light
+    page {
+        goto "https://site.example.test/"
+        magnify "css=h1"
+        expect "1" eq 1
+    }
+}

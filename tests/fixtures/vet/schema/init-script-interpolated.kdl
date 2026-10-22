@@ -1,0 +1,1 @@
+probe "n" { context c { init-script "window.x='${y}'" reason="r" } }

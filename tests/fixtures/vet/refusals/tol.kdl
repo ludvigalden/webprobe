@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/"; expect "1" eq 1 tol=1 } }

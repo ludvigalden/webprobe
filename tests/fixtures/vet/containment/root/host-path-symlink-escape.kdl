@@ -1,0 +1,1 @@
+probe "b" { read-file "frags/link/escaped.kdl" as=t; page { goto "https://a.test/"; expect "1" eq 1 } }

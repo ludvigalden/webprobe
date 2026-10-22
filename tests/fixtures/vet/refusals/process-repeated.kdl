@@ -1,0 +1,1 @@
+probe "b" { context { extension "frags"; extension "frags"; page { goto "https://a.test/"; expect "1" eq 1 } } }

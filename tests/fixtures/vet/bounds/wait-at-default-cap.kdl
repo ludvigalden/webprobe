@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/"; wait-at-least 1000 reason="r"; expect "1" eq 1 } }

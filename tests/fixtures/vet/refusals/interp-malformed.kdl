@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/${Bad Name}"; print "${open"; expect "1" eq 1 } }

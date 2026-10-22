@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/"; repeat 3 { text "css=a" as=t }; expect "${t}" ne "" } }

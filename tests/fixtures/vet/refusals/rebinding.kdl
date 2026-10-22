@@ -1,0 +1,1 @@
+probe "b" { param x 1; page { goto "https://a.test/"; let y 1; let y 2; text "css=a" as=x; expect "1" eq 1 } }

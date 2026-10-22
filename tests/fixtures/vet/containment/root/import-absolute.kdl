@@ -1,0 +1,4 @@
+probe "b" {
+    import "/etc/hosts" as=x
+    page { goto "https://a.test/"; expect "1" eq 1 }
+}

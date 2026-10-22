@@ -1,0 +1,13 @@
+probe "provider-call" {
+    class full
+    param email "member@example.test"
+    page {
+        goto "https://portal.example.test/sign-in"
+        provider inbox otp secret=#true as=code {
+            input to "${email}"
+        }
+        fill "label=One-time code" "${code}"
+        text "role=status" as=status
+        expect "${status}" contains "Signed in"
+    }
+}

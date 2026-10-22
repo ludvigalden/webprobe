@@ -1,0 +1,1 @@
+probe "n" { page { hover "css=a" path-steps=8 } }

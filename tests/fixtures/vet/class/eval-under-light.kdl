@@ -1,0 +1,8 @@
+probe "hero-fits" {
+    class light
+    page {
+        goto "https://site.example.test/"
+        eval "document.querySelector('.hero').getBoundingClientRect().width" reason="hero width read" as=w
+        expect "${w}" le 1280
+    }
+}

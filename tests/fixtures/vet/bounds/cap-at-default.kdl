@@ -1,0 +1,4 @@
+probe "b" {
+    wait-cap 1000 reason="r"
+    page { goto "https://a.test/" }
+}

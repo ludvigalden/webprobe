@@ -1,0 +1,1 @@
+probe "n" { context c { client-cert "https://a.test" ca="ca.pem" cert-file="c.pem" key-file="k.pem" } }

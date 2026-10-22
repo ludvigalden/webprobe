@@ -1,0 +1,4 @@
+probe "never-read" {
+    page { goto "https://a.test/" unknown-property=1 }
+    not-a-node
+}

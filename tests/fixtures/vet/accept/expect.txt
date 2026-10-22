@@ -1,0 +1,27 @@
+# Documents vet accepts: exit 0, no diagnostic.
+# case                         exit  codes  options
+archive-scrape.kdl              0    -      stdout="class light (declared)"
+archive-screenshots.kdl         0    -
+axis-read.kdl                   0    -
+banner-conditional-check.kdl    0    -
+banner-explicit-check.kdl       0    -
+cross-app-shared-jar.kdl        0    -      stdout="1 imports"
+frame-box.kdl                   0    -
+host-input-snippets.kdl         2    KDLITH-GEN003  defect=scalar-union-reader
+hover-pill-matrix.kdl           2    KDLITH-GEN003  defect=scalar-union-reader
+if-else-binds.kdl               0    -
+import-fragment.kdl             0    -      stdout="1 imports"
+list-to-detail.kdl              0    -
+locator-forms.kdl               0    -
+loops.kdl                       0    -
+minimal.kdl                     0    -
+provider-call.kdl               0    -
+scroll-forms.kdl                0    -
+session-segment.kdl             0    -
+shared-jar-pages.kdl            0    -
+sign-in-flow.kdl                0    -      stdout="10 check sites, 1 imports"
+sign-in-journey.kdl             0    -
+sign-in.kdl                     0    -
+frags/sign-in.kdl               0    -
+submit-code.kdl                 0    -
+width-scheme-matrix.kdl         2    KDLITH-GEN003  defect=scalar-union-reader

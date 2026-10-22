@@ -1,0 +1,1 @@
+probe "b" { matrix { axis width 320 1280; page { viewport "${width}" 900; goto "https://a.test/"; expect "1" eq 1 } } }

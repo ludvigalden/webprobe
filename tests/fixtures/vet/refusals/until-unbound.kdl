@@ -1,0 +1,10 @@
+probe "b" {
+    context {
+        page {
+            goto "https://a.test/"
+            repeat 3 {
+                until "${never-captured}" eq 1
+            }
+        }
+    }
+}

@@ -1,0 +1,1 @@
+probe "b" { class light; guard csp-violation=fail; page { goto "https://a.test/"; expect "1" eq 1 } }

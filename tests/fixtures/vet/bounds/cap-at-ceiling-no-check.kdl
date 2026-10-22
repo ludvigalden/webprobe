@@ -1,0 +1,4 @@
+probe "b" {
+    wait-cap 5000 reason="r"
+    page { wait-at-least 5000 reason="r" }
+}

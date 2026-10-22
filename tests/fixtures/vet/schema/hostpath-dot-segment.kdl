@@ -1,0 +1,1 @@
+probe "n" { read-file "./dist/a.txt" as=a }

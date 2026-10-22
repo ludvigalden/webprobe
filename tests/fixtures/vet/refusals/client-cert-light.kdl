@@ -1,0 +1,1 @@
+probe "b" { class light; context { client-cert "https://a.test" cert-file="frags/f.kdl" key-file="frags/f.kdl"; page { goto "https://a.test/"; expect "1" eq 1 } } }

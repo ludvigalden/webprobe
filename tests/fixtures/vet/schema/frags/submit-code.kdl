@@ -1,0 +1,7 @@
+fragment submit-code {
+    fill "label=One-time code" "${code}"
+    response "**/sign-in/verify" as=ok {
+        click "role=button[name=\"Sign in\"]"
+    }
+    expect "${ok.status}" eq 204
+}

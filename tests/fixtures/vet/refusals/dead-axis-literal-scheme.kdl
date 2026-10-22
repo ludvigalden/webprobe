@@ -1,0 +1,10 @@
+probe "b" {
+    matrix {
+        axis scheme "light" "dark"
+        page {
+            emulate color-scheme="dark"
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

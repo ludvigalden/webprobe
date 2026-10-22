@@ -1,0 +1,1 @@
+probe "b" { import "frags/chain.kdl" as=c; page { include c.f0; expect "1" eq 1 } }

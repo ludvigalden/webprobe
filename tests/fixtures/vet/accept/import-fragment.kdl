@@ -1,0 +1,12 @@
+probe "p" {
+    param portal "http://portal.localhost"
+    param member "member@a.example"
+    import "frags/sign-in.kdl" as=consumer
+    page {
+        include consumer.sign-in as=si {
+            input origin "${portal}"
+            input email "${member}"
+        }
+        expect "${si.verified.status}" eq 204
+    }
+}

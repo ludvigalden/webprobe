@@ -1,0 +1,26 @@
+probe "sign-in" {
+    class full
+    base "http://127.0.0.1:${port}"
+    param port 8787
+    param email "member@example.test"
+    guard console=fail page-error=fail external=block
+    page {
+        goto "/sign-in"
+        fill "label=Email" "${email}"
+        click "role=button[name=\"Send code\"]"
+        wait "label=One-time code" visible
+        provider inbox otp secret=#true as=code {
+            input to "${email}"
+        }
+        fill "label=One-time code" "00000000"
+        click "role=button[name=\"Sign in\"]"
+        wait "role=alert" visible
+        cookies as=jar
+        expect "${jar.count}" eq 0 label="wrong code: no session cookie"
+        fill "label=One-time code" "${code}"
+        click "role=button[name=\"Sign in\"]"
+        wait "role=heading[name=\"Signed in\"]" visible label="signed-in heading shown"
+        count "role=heading[name=\"Signed in\"]" as=h
+        expect "${h}" eq 1 label="signed in"
+    }
+}

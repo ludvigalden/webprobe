@@ -1,0 +1,10 @@
+probe "frame" {
+    class full
+    page {
+        goto "http://127.0.0.1:61000/?id=hero"
+        in-frame "css=iframe#preview" {
+            box "css=img" as=img
+            expect "${img.width}" approx 640 tol=1
+        }
+    }
+}

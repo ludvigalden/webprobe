@@ -1,0 +1,1 @@
+probe "b" { import "frags/cyc.kdl" as=c; page { include c.a; expect "1" eq 1 } }

@@ -1,0 +1,41 @@
+probe "home-pill" {
+    class full
+    wait-cap 1500 reason="hover-intent delay is 1200 ms in the design system"
+    serve "dist" as=base
+    const-from "src/nav.tsx" pattern="OPEN_DELAY_MS = (\\d+)" group=1 as=open-delay
+    matrix label="width x scheme" {
+        axis width 320 768 1280 1920
+        axis scheme "light" "dark"
+        page {
+            viewport "${width}" 900 dpr=2
+            emulate color-scheme="${scheme}" reduced-motion="reduce"
+            goto "${base}/"
+            wait-network-idle quiet-ms=500
+            wait-fonts
+            overflow-x as=ov
+            expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+            style "css=[data-nav-pill]" as=pill {
+                props font-family font-weight transform
+            }
+            expect "${pill.font-family}" contains "DIN" label="pill font"
+            box "css=[data-nav-pill]" as=b
+            expect "${b.height}" approx 40 tol=1 label="pill height"
+            mouse-path "css=[data-nav-trigger]~1" steps=8
+            wait-at-least 1200 reason="hover intent delay plus settle"
+            wait "css=[data-nav-dropdown]" visible
+            expect-focused within="css=nav" label="focus stays in nav"
+            screenshot as=region show=path {
+                rect "${b.x}" "${b.y}" "${b.width}" "${b.height}"
+            }
+            screenshot target="css=[data-nav-pill]" as=shot show=path {
+                mask "css=[data-nav-pill-label]"
+            }
+            pixels "${shot}" contrast fg="dark" bg="light" as=c
+            expect "${c.ratio}" ge 4.5 label="contrast"
+            cls as=shift {
+                elide "css=[data-hero-media]"
+            }
+            expect "${shift}" le 0.01 label="CLS"
+        }
+    }
+}

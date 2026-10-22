@@ -1,0 +1,30 @@
+probe "schema-draft-snippets" {
+    class full
+    wait-cap 1500 reason="hover-intent delay is 1200 ms in the design system"
+    const-from "src/nav.tsx" pattern="OPEN_DELAY_MS = (\\d+)" group=1 as=open-delay
+    const-from "dist/meta.json" json-path="$.hero.width" as=hero-width
+    read-file "dist/sitemap.txt" format=lines as=urls
+    glob "dist/media/*.webp" as=media
+    context main {
+        init-script file="fixtures/clock.js" reason="frozen calendar today"
+        page {
+            goto "https://site.example.test/"
+            wait-at-least 1200 reason="hover intent delay plus settle"
+            wait-network-idle quiet-ms=500 max-inflight=0
+            wait-animations-settled within="css=nav"
+            retry-until every-ms=250 max=20 {
+                count "css=.ready" as=ready
+                until "${ready}" ge 1
+            }
+            eval "document.cookie" reason="cookie visibility to page script" as=visible
+            matrix label="width x scheme" {
+                axis width 320 768 1280 1920
+                axis scheme "light" "dark"
+                viewport "${width}" 900
+                emulate color-scheme="${scheme}"
+                box "css=.hero" as=hero
+                expect "${hero.width}" le "${hero-width}"
+            }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+fragment x {
+    import "f.kdl" as=f
+    goto "https://a.test/"
+}

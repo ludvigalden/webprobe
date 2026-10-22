@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/"; count "css=a" as=n; if "${n}" gt 0 { text "css=a" as=t; else { let t "none" } }; expect "${t}" ne "" } }

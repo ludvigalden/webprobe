@@ -1,0 +1,1 @@
+probe "n" { page { wait-at-least 200 } }

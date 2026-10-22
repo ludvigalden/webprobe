@@ -1,0 +1,1 @@
+probe "n" { page { expect "${s}" matches { path "/" } } }

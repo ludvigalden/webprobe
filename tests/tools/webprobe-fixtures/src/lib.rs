@@ -1,0 +1,327 @@
+//! A black-box fixture suite for `webprobe vet`: each case runs the built
+//! binary in its own scratch directory and must match the exit code and
+//! diagnostic codes its `expect.txt` row names.
+
+mod manifest;
+mod run;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use clap::Parser;
+
+use crate::manifest::{Case, Coverage};
+
+#[derive(Parser)]
+#[command(
+    name = "webprobe-fixtures",
+    about = "Run the vet fixture suite against a built webprobe binary",
+    long_about = "Run the vet fixture suite against a built webprobe binary.\n\n\
+        Every case runs the binary once as a child process, with an empty \
+        environment apart from PATH, TMPDIR, HOME and XDG_STATE_HOME, all \
+        pointing into a per-case scratch directory under the system \
+        temporary directory, which is removed afterwards. No network and \
+        no browser are used. One line per case goes to stdout; the run \
+        exits 1 on any mismatch, on zero selected cases, or on a refusal \
+        code without a fixture, and 2 when the suite cannot be read."
+)]
+struct Cli {
+    /// The webprobe binary to exercise
+    #[arg(long, value_name = "PATH")]
+    binary: PathBuf,
+    /// The fixture suite directory
+    #[arg(long, value_name = "DIR", default_value = "tests/fixtures/vet")]
+    suite: PathBuf,
+    /// The plan crate's refusal table, the list of codes that need fixtures
+    #[arg(
+        long,
+        value_name = "PATH",
+        default_value = "pkg/rs/plan/src/refusal.rs"
+    )]
+    refusals: PathBuf,
+    /// Run only cases whose name starts with this prefix
+    #[arg(long, value_name = "PREFIX")]
+    only: Option<String>,
+    /// Keep each case's scratch directory and print its path
+    #[arg(long)]
+    keep: bool,
+}
+
+/// Parse the arguments and run the suite.
+pub fn run() -> ExitCode {
+    let cli = Cli::parse();
+    match suite(&cli) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(why) => {
+            eprintln!("webprobe-fixtures: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn suite(cli: &Cli) -> Result<bool, String> {
+    let start = Instant::now();
+    let binary = cli
+        .binary
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.binary.display()))?;
+    let bytes = fs::read(&binary).map_err(|error| format!("{}: {error}", binary.display()))?;
+    let suite = cli
+        .suite
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.suite.display()))?;
+    println!("binary {} sha256 {}", binary.display(), run::sha256(&bytes));
+    println!("suite {}", suite.display());
+
+    let cases = manifest::cases(&suite)?;
+    let defects = manifest::defects(&suite)?;
+    let coverage = manifest::coverage(&suite)?;
+    let codes = manifest::refusal_codes(&cli.refusals)?;
+    let mut failures = census(&suite, &cases, &defects)?;
+    failures.extend(covered(&codes, &coverage, &cases));
+
+    let selected: Vec<&Case> = cases
+        .iter()
+        .filter(|case| cli.only.as_deref().is_none_or(|p| case.name.starts_with(p)))
+        .collect();
+    if selected.is_empty() {
+        failures.push("zero cases selected; an empty run is never a pass".to_owned());
+    }
+
+    let scratch = scratch_root()?;
+    let mut passed = 0;
+    let mut defect_cases = Vec::new();
+    let mut per_category: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for (index, case) in selected.iter().enumerate() {
+        let dir = scratch.join(format!("case-{index:03}"));
+        let outcome = one(&binary, &suite, case, &dir);
+        let tally = per_category.entry(&case.category).or_default();
+        tally.0 += 1;
+        match outcome {
+            Ok(note) => {
+                tally.1 += 1;
+                passed += 1;
+                if let Some(defect) = case.option("defect") {
+                    defect_cases.push(format!("{} [{defect}]", case.name));
+                    println!("pass  {}  KNOWN-UPSTREAM-DEFECT {defect}{note}", case.name);
+                } else {
+                    println!("pass  {}{note}", case.name);
+                }
+            }
+            Err(why) => {
+                println!("FAIL  {}  {why}", case.name);
+                failures.push(format!("{}: {why}", case.name));
+            }
+        }
+        if cli.keep {
+            println!("      scratch {}", dir.display());
+        } else {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+    if !cli.keep {
+        fs::remove_dir_all(&scratch).map_err(|error| format!("{}: {error}", scratch.display()))?;
+    }
+
+    println!();
+    for (category, (total, ok)) in &per_category {
+        println!("category {category}: {ok}/{total} passed");
+    }
+    for case in &defect_cases {
+        println!("known upstream defect, asserted as refused: {case}");
+    }
+    println!(
+        "refusal codes: {} declared, {} with a fixture ({} through an earlier stage)",
+        codes.len(),
+        coverage.len(),
+        coverage.iter().filter(|row| row.via.is_some()).count()
+    );
+    for failure in &failures {
+        println!("failure: {failure}");
+    }
+    let verdict = failures.is_empty();
+    println!(
+        "{} cases, {passed} passed, {} failed, {} known upstream defects, {:.2}s: {}",
+        selected.len(),
+        selected.len() - passed,
+        defect_cases.len(),
+        start.elapsed().as_secs_f64(),
+        if verdict { "PASS" } else { "FAIL" }
+    );
+    Ok(verdict)
+}
+
+/// Run one case in `dir` and compare. `Ok` carries a short note.
+fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
+    let copy = dir.join("suite");
+    run::copy_tree(suite, &copy)?;
+    let observed = run::run(binary, &copy, case, dir)?;
+    let mut problems = observed.environment.clone();
+    if observed.exit != Some(case.exit) {
+        problems.push(format!(
+            "exit {} (expected {})",
+            observed
+                .exit
+                .map_or("signal".to_owned(), |code| code.to_string()),
+            case.exit
+        ));
+    }
+    let mut expected = case.codes.clone();
+    expected.sort();
+    if observed.codes != expected {
+        problems.push(format!(
+            "codes [{}] (expected [{}])",
+            observed.codes.join(","),
+            expected.join(",")
+        ));
+    }
+    for (key, stream) in [("stdout", &observed.stdout), ("stderr", &observed.stderr)] {
+        if let Some(needle) = case.option(key)
+            && !stream.contains(needle)
+        {
+            problems.push(format!("{key} lacks {needle:?}"));
+        }
+    }
+    if problems.is_empty() {
+        Ok(format!(
+            "  exit {}  {}ms",
+            case.exit,
+            observed.duration.as_millis()
+        ))
+    } else {
+        let first = observed
+            .stderr
+            .lines()
+            .next()
+            .unwrap_or("")
+            .replace(&*copy.to_string_lossy(), "<suite>");
+        Err(format!("{}; stderr: {first}", problems.join("; ")))
+    }
+}
+
+/// Every document in the suite is a case, a coverage fixture or a
+/// declared support file, and every defect marker names a known defect.
+fn census(
+    suite: &Path,
+    cases: &[Case],
+    defects: &BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let mut failures = Vec::new();
+    let mut names = BTreeSet::new();
+    for case in cases {
+        if !names.insert(&case.name) {
+            failures.push(format!("{}: case listed twice", case.name));
+        }
+        if let Some(defect) = case.option("defect")
+            && !defects.contains_key(defect)
+        {
+            failures.push(format!(
+                "{}: defect {defect} is not in defects.txt",
+                case.name
+            ));
+        }
+        let doc = suite
+            .join(&case.category)
+            .join(case.option("doc").unwrap_or(&case.id));
+        if !doc.is_file() {
+            failures.push(format!(
+                "{}: document {} does not exist",
+                case.name,
+                doc.display()
+            ));
+        }
+    }
+    let used: BTreeSet<PathBuf> = cases
+        .iter()
+        .map(|case| {
+            suite
+                .join(&case.category)
+                .join(case.option("doc").unwrap_or(&case.id))
+        })
+        .collect();
+    let mut stack = vec![suite.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let entries = fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            if kind.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let support = path.components().any(|part| {
+                matches!(
+                    part.as_os_str().to_str(),
+                    Some("frags" | "many" | "sub" | "outside")
+                )
+            });
+            let is_doc = path.extension().is_some_and(|ext| ext == "kdl");
+            if is_doc && !kind.is_symlink() && !support && !used.contains(&path) {
+                failures.push(format!("{} is in no expect.txt", path.display()));
+            }
+        }
+    }
+    Ok(failures)
+}
+
+/// Every declared refusal code has a coverage row whose fixture is a
+/// case expecting that code, or the earlier-stage code it names.
+fn covered(codes: &[String], coverage: &[Coverage], cases: &[Case]) -> Vec<String> {
+    let mut failures = Vec::new();
+    let declared: BTreeSet<&str> = codes.iter().map(String::as_str).collect();
+    let mut rows: BTreeMap<&str, &Coverage> = BTreeMap::new();
+    for row in coverage {
+        if !declared.contains(row.code.as_str()) {
+            failures.push(format!(
+                "coverage: {} is not a declared refusal code",
+                row.code
+            ));
+        }
+        if rows.insert(&row.code, row).is_some() {
+            failures.push(format!("coverage: {} is listed twice", row.code));
+        }
+    }
+    for code in codes {
+        let Some(row) = rows.get(code.as_str()) else {
+            failures.push(format!("coverage: refusal code {code} has no fixture"));
+            continue;
+        };
+        let want = row.via.as_deref().unwrap_or(code);
+        let case = cases.iter().find(|case| {
+            let doc = Path::new(&case.category).join(case.option("doc").unwrap_or(&case.id));
+            doc == Path::new(&row.fixture)
+        });
+        match case {
+            None => failures.push(format!("coverage: {code}: {} is not a case", row.fixture)),
+            Some(case) if case.exit != 2 || !case.codes.iter().any(|c| c == want) => {
+                failures.push(format!(
+                    "coverage: {code}: {} does not expect exit 2 with {want}",
+                    row.fixture
+                ))
+            }
+            Some(_) => {}
+        }
+    }
+    failures
+}
+
+/// A fresh directory for this run's scratch, under the system temporary
+/// directory.
+fn scratch_root() -> Result<PathBuf, String> {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_millis();
+    let dir =
+        std::env::temp_dir().join(format!("webprobe-fixtures-{millis}-{}", std::process::id()));
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|error| format!("{}: {error}", dir.display()))?;
+    Ok(dir)
+}

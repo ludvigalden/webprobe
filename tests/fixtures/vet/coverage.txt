@@ -1,0 +1,49 @@
+# Every plan refusal code maps to the fixture that shows it. A code an
+# earlier stage always refuses first is listed with `via=<code>`: its
+# fixture shows the earlier refusal, and the plan check stays as a
+# second line of defence that the binary cannot reach.
+# code                         fixture                                             options
+full-only-under-light          refusals/full-only-under-light.kdl
+opaque-under-light             refusals/opaque-init-script.kdl
+light-cardinality              refusals/light-cardinality.kdl
+forbidden                      refusals/forbidden.kdl
+wait-cap-exceeded              refusals/wait-cap-exceeded-raised.kdl
+wait-cap-range                 bounds/cap-at-default.kdl                           via=KDLITH-BND012
+eval-timeout-exceeded          refusals/eval-timeout.kdl
+unbound-variable               refusals/unbound.kdl
+rebinding                      refusals/rebinding.kdl
+interpolation-malformed        refusals/interp-malformed.kdl
+interpolation-escape           refusals/interp-escape.kdl
+secret-literal                 refusals/secret-literal.kdl
+literal-list                   refusals/literal-list.kdl
+each-handle                    refusals/each-handle.kdl
+dead-axis                      refusals/dead-axis.kdl
+include-input-missing          refusals/include-missing.kdl
+include-input-extra            refusals/include-extra.kdl
+include-cycle                  refusals/include-cycle.kdl
+include-depth                  refusals/include-depth.kdl
+import-escapes-root            containment/root/import-symlink-escape.kdl          via=KDLITH-IMP006
+import-depth                   containment/root/fragment-imports.kdl               via=KDLITH-BND001
+import-not-fragment            containment/root/import-not-fragment.kdl
+import-repeated                containment/root/import-repeated.kdl                via=KDLITH-IMP003
+import-count                   containment/root/import-count.kdl
+path-escapes-root              containment/root/host-path-symlink-escape.kdl
+probe-repeated                 refusals/probe-repeated.kdl
+header-repeated                refusals/header-repeated.kdl
+step-outside-page              refusals/step-outside-page.kdl
+context-duplicate              refusals/context-dup.kdl
+context-option-order           refusals/context-order.kdl
+process-option-mismatch        refusals/process-mismatch.kdl
+process-option-repeated        refusals/process-repeated.kdl
+page-closed                    refusals/page-closed.kdl
+page-unknown                   refusals/page-unknown.kdl
+http-relative-without-base     refusals/http-relative.kdl
+screenshot-one-of              refusals/screenshot-none.kdl
+tol-without-approx             refusals/tol.kdl
+optional-not-applicable        refusals/optional-na.kdl
+loop-bound-zero                refusals/loop-zero.kdl
+locator-malformed              refusals/locator-malformed.kdl
+locator-ordinal                refusals/locator-ordinal.kdl
+locator-predicate              refusals/locator-predicate.kdl
+locator-regex                  refusals/locator-regex.kdl
+static-vacuous                 refusals/static-vacuous.kdl
