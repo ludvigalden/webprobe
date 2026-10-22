@@ -496,14 +496,19 @@ fn reachability(ledger: &[manifest::Reach], cases: &[Case], vet: &[Case]) -> Vec
             }
         }
     }
-    // A vet case that witnesses a pair pins the ledger: the row must be
-    // `binary` and name that case, so a constructible pair cannot be
-    // demoted to unconstructible unnoticed.
+    // A vet case that witnesses a row or pair pins the ledger: the entry
+    // must be `binary` and name that case, so a constructible entry
+    // cannot be demoted unnoticed.
     for case in vet {
-        let Some(pair) = case.option("witness") else {
+        let Some(witnessed) = case.option("witness") else {
             continue;
         };
-        let key = format!("pair={pair}");
+        let kind = if witnessed.contains('>') {
+            "pair"
+        } else {
+            "row"
+        };
+        let key = format!("{kind}={witnessed}");
         let named = ledger.iter().any(|row| {
             row.key == key
                 && row.state == "binary"

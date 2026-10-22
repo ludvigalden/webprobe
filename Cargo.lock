@@ -438,6 +438,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "kdlith-parse",
+ "libc",
  "serde_json",
  "sha2",
  "webprobe-kdl",
@@ -450,6 +451,7 @@ name = "webprobe-fixtures"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "libc",
  "serde_json",
  "sha2",
 ]

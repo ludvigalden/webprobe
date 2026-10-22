@@ -6,6 +6,7 @@ mod manifest;
 mod redaction;
 mod report;
 mod run;
+mod signal;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -250,11 +251,12 @@ fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, S
 /// so each stream is compared byte for byte with its record file. A
 /// `levels=all` case covers both within its twelve runs.
 fn records_at_trace(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<(), String> {
-    // A case that pins its run directories, its argv or its file-size
-    // limit runs no comparison: those are the case's own subject.
+    // A case that pins its run directories, its argv, its file-size
+    // limit or its signal runs no comparison: those are its subject.
     if case.option("runs").is_some()
         || case.option("args").is_some()
         || case.option("fsize").is_some()
+        || case.option("signal").is_some()
         || case.exit == 6
     {
         return Ok(());

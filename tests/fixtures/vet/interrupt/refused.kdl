@@ -1,0 +1,7 @@
+probe "b" {
+    page {
+        goto "https://a.test/"
+        title as=t
+        url as=u
+    }
+}

@@ -36,8 +36,24 @@ The options are:
 - `unpersisted=<file,…>` names run-tree record files that must be
   absent, and that `run.json` must list under `unpersisted`.
 - `run-json=` gives text `run.json` must contain.
-- `witness=<pair>` marks the vet case that constructs a precedence
-  pair; the ledger must list that pair as `binary` with this case.
+- `witness=<pair>` or `witness=<code>` marks the vet case that
+  constructs a precedence pair or reaches an exit row; the ledger must
+  list it as `binary` with this case.
+- `signal=INT|TERM` sends that signal once the binary reaches the
+  point `at=` names, observed in the process, never timed: `stdin`
+  (stdin stays open, so the read blocks), `read-copy` (the binary is
+  stopped once its read copy exists in the document root, signalled,
+  then continued), `stdout` or `stderr` (that stream is a pipe filled
+  before the binary starts, so its first write blocks). The harness
+  first checks that both signals are blocked in the binary, so the
+  default action cannot answer for it.
+- `closed=stdout` gives the binary a stdout whose reader is closed, so
+  every write to it fails before the signal.
+
+After a signal no read copy may remain in the suite copy and nothing
+in the private temporary directory; the run directory, when the run
+got far enough to create one, records the interrupted exit like any
+other.
 
 Every run directory a case leaves must hold `events.ndjson`,
 `result.json` and `run.json`, each opening with `schemaVersion` 1 (on

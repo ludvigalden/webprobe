@@ -159,7 +159,14 @@ impl Subset {
 pub const SUBSETS: [Subset; 2] = [
     Subset {
         verb: "vet",
-        exits: &[Exit::Pass, Exit::Invalid, Exit::Infra, Exit::Usage],
+        exits: &[
+            Exit::Pass,
+            Exit::Invalid,
+            Exit::Infra,
+            Exit::Usage,
+            Exit::Sigint,
+            Exit::Sigterm,
+        ],
     },
     Subset {
         verb: "browsers install",

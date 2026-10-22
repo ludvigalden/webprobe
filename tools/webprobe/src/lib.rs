@@ -2,6 +2,7 @@
 
 mod document;
 mod input;
+mod interrupt;
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,8 @@ use webprobe_report::{
     Code, Emitter, Event, Exit, Format, HELP_AND_VERSION, Level, Limitation, NoteKind, Refusal,
     RunTree, Secrets, Value, VerdictRecord,
 };
+
+use crate::interrupt::{Run, Shared};
 
 /// The environment default below `--level`. The command line adds no
 /// other environment input, and this one can change only which events
@@ -115,22 +118,47 @@ fn level_of(word: &str) -> Result<Level, String> {
 
 /// Parse the process arguments and dispatch the verb.
 pub fn run() -> Exit {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(error) => return usage(&error),
+    // The signals are blocked before anything else runs, so no later
+    // thread can take one the watcher should see.
+    let shared = match interrupt::install() {
+        Ok(shared) => shared,
+        Err(message) => {
+            eprintln!("webprobe: {message}");
+            return Exit::Infra;
+        }
     };
-    match cli.command {
-        Command::Vet(output) => vet(output),
+    let exit = match Cli::try_parse() {
+        Ok(cli) => match cli.command {
+            Command::Vet(output) => vet(output, &shared),
+        },
+        Err(error) => usage(&error, &shared),
+    };
+    finish(&shared, exit)
+}
+
+/// Close the run under its lock. A signal after this changes nothing:
+/// every record already names the exit the process returns. One that
+/// arrived before it belongs to the watcher, which ends the process.
+fn finish(shared: &Shared, exit: Exit) -> Exit {
+    let mut run = interrupt::lock(shared);
+    if interrupt::arrived() {
+        drop(run);
+        interrupt::yield_to_watcher();
     }
+    run.finished = true;
+    exit
 }
 
 /// Help and version requests print to stdout and succeed; every other
 /// parse error is a usage error.
-fn usage(error: &clap::Error) -> Exit {
+fn usage(error: &clap::Error, shared: &Shared) -> Exit {
     let requested = matches!(
         error.kind(),
         ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
     );
+    if !requested {
+        decide_usage(shared, &error.kind().to_string());
+    }
     // A closed stdout or stderr leaves nothing to report the failure to.
     let _ = error.print();
     if requested {
@@ -138,6 +166,15 @@ fn usage(error: &clap::Error) -> Exit {
     } else {
         Exit::Usage
     }
+}
+
+/// Decide usage before saying so: the message may block on a full
+/// stream, and a signal meanwhile never outranks the decided code.
+fn decide_usage(shared: &Shared, reason: &str) {
+    let verdict = VerdictRecord::new(Exit::Usage)
+        .with_reason(reason.to_owned())
+        .with_field("verb", Value::str("vet"));
+    interrupt::lock(shared).verdict = Some(verdict);
 }
 
 /// The level a verb reports at: the flag, else the environment
@@ -157,42 +194,25 @@ fn level_flag_or_env(flag: Option<Level>) -> Result<Level, String> {
     }
 }
 
-/// The run tree and its record, when the run got far enough to have
-/// them.
-struct VetState {
-    tree: Option<RunTree>,
-    provenance: Option<input::Provenance>,
-    limits: Vec<Limitation>,
-}
-
-impl VetState {
-    fn new() -> Self {
-        Self {
-            tree: None,
-            provenance: None,
-            limits: Vec::new(),
-        }
-    }
-}
-
 /// One verb's outcome: the verdict to emit and the events before it.
 struct Vetted {
     events: Vec<Event>,
     verdict: VerdictRecord,
 }
 
-/// Run one vet. The verdict is level-independent; the level only
-/// shapes what the caller's terminal sees. The run tree, when one was
-/// created, receives the same events at trace level whatever the
-/// caller's format and level say.
-fn vet(output: Output) -> Exit {
+/// Run one vet. The level shapes only the terminal; the run tree gets
+/// every event at trace level. The verdict is recorded before the
+/// terminal is written, so a blocked terminal never hides it.
+fn vet(output: Output, shared: &Shared) -> Exit {
     // Usage is judged before stdin is read and emits no event: the
     // output flags themselves may be what is wrong.
     let root = match output.root {
         Some(dir) => match dir.canonicalize() {
             Ok(dir) if dir.is_dir() => Some(dir),
             _ => {
-                eprintln!("webprobe: vet: --root {} is not a directory", dir.display());
+                let message = format!("vet: --root {} is not a directory", dir.display());
+                decide_usage(shared, &message);
+                eprintln!("webprobe: {message}");
                 return Exit::Usage;
             }
         },
@@ -201,10 +221,16 @@ fn vet(output: Output) -> Exit {
     let level = match level_flag_or_env(output.level) {
         Ok(level) => level,
         Err(message) => {
+            decide_usage(shared, &message);
             eprintln!("webprobe: {message}");
             return Exit::Usage;
         }
     };
+    let (events, mut said) = decide(vet_document(root, shared), shared);
+    for message in said.drain(..) {
+        eprintln!("webprobe: {message}");
+    }
+
     // vet binds no secrets: no run executes, so nothing secret can
     // reach an event; the registry is empty and the funnel is inert.
     let mut emitter = Emitter::new(
@@ -214,59 +240,104 @@ fn vet(output: Output) -> Exit {
         std::io::stderr(),
         Secrets::new(),
     );
-    let mut state = VetState::new();
-    let (mut verdict, events) = match vet_document(root, &mut state) {
+    let mut failed = Vec::new();
+    // A failed terminal write never shortens the record: every event
+    // already reached the tree.
+    let mut delivered = true;
+    for event in events {
+        delivered &= emitter.emit(event).is_ok();
+    }
+    if !delivered {
+        failed.push("an event never reached the terminal");
+    }
+    let verdict = interrupt::lock(shared).verdict.clone();
+    if let Some(verdict) = verdict
+        && emitter.emit(Event::verdict(verdict)).is_err()
+    {
+        failed.push("the stream failed to write");
+    }
+    if emitter.finish().is_err() {
+        failed.push("the stream failed to close");
+    }
+    if failed.is_empty() {
+        return verdict_exit(shared);
+    }
+    // The record follows the terminal: an output failure amends it
+    // before it is announced, so a signal while the announcement
+    // blocks finds the condition recorded.
+    let detail = failed.join("; ");
+    {
+        let mut run = interrupt::lock(shared);
+        if let Some(verdict) = run.verdict.take() {
+            let mut verdict = amended(&verdict, "output", None, &detail);
+            said.extend(persist(&mut run, &mut verdict));
+            run.verdict = Some(verdict);
+        }
+    }
+    eprintln!("webprobe: output: {detail}");
+    for message in said {
+        eprintln!("webprobe: {message}");
+    }
+    verdict_exit(shared)
+}
+
+/// Decide the run in one locked step, so a signal finds either nothing
+/// decided or everything recorded. Returns the terminal's events and
+/// the messages for stderr.
+fn decide(outcome: Result<Vetted, Failure>, shared: &Shared) -> (Vec<Event>, Vec<String>) {
+    let mut run = interrupt::lock(shared);
+    let mut said = Vec::new();
+    if let Some(copy) = run.read_copy.take()
+        && let Err(error) = input::remove_read_copy(&copy)
+    {
+        said.push(error.message);
+    }
+    let (mut verdict, events) = match outcome {
         Ok(vetted) => (vetted.verdict, vetted.events),
         Err(failure) => {
-            eprintln!("webprobe: {}", failure.message);
+            said.push(failure.message.clone());
             (failure.verdict_record(), Vec::new())
         }
     };
-    if state.tree.is_some() {
-        emitter = emitter.recording();
-    }
-    // A failed terminal write never shortens the record: every event
-    // reaches the tree even when the caller's stdout closed.
-    let mut delivered = true;
-    for event in events {
-        if emitter.emit(event).is_err() {
-            delivered = false;
+    if let Some(recorder) = run.recorder.as_mut() {
+        for event in &events {
+            // The recorder's terminal discards; only redaction can fail,
+            // and vet binds no secret.
+            let _ = recorder.emit(event.clone());
         }
     }
-    persist(&state, &mut emitter, &mut verdict);
-    let mut exit = verdict.exit();
-    if emitter.emit(Event::verdict(verdict)).is_err() {
-        eprintln!("webprobe: output: the stream failed to write");
-        exit = worse(exit, Exit::Infra);
-    }
-    if emitter.finish().is_err() {
-        eprintln!("webprobe: output: the stream failed to close");
-        exit = worse(exit, Exit::Infra);
-    }
-    if !delivered {
-        eprintln!("webprobe: output: an event never reached the terminal");
-        exit = worse(exit, Exit::Infra);
-    }
-    exit
+    said.extend(persist(&mut run, &mut verdict));
+    run.verdict = Some(verdict);
+    (events, said)
+}
+
+/// The decided verdict's exit; a run that decided none is infra.
+fn verdict_exit(shared: &Shared) -> Exit {
+    interrupt::lock(shared)
+        .verdict
+        .as_ref()
+        .map_or(Exit::Infra, VerdictRecord::exit)
 }
 
 /// Write the run tree's record files against the verdict. A failed
 /// write removes every record file (none may claim an exit the run did
 /// not return), amends the verdict and retries once, naming in
-/// `run.json` what did not land.
-fn persist(
-    state: &VetState,
-    emitter: &mut Emitter<std::io::Stdout, std::io::Stderr>,
-    verdict: &mut VerdictRecord,
-) {
-    let (Some(tree), Some(provenance)) = (state.tree.as_ref(), state.provenance.as_ref()) else {
-        return;
+/// `run.json` what did not land. Returns what to tell the caller; it
+/// writes nothing to the terminal, so the run lock is never held
+/// across a write that can block.
+pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String> {
+    let Run {
+        tree: Some(tree),
+        provenance: Some(provenance),
+        recorder: Some(recorder),
+        limits,
+        ..
+    } = run
+    else {
+        return Vec::new();
     };
-    let write_all = |verdict: &VerdictRecord,
-                     emitter: &mut Emitter<std::io::Stdout, std::io::Stderr>,
-                     keep_going: bool|
-     -> Result<(), String> {
-        let rendered = emitter
+    let mut write_all = |verdict: &VerdictRecord, keep_going: bool| -> Result<(), String> {
+        let rendered = recorder
             .records(Event::verdict(verdict.clone()))
             .map_err(|error| error.to_string())?;
         let mut first = None;
@@ -282,8 +353,7 @@ fn persist(
             }
         }
         let absent = tree.absent(&RUN_RECORDS[..2]);
-        let record =
-            provenance.final_record(verdict.exit(), verdict.reason(), &state.limits, &absent);
+        let record = provenance.final_record(verdict.exit(), verdict.reason(), limits, &absent);
         let mut bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
         bytes.push(b'\n');
         if let Err(error) = tree.write("run.json", &bytes) {
@@ -291,43 +361,66 @@ fn persist(
         }
         first.map_or(Ok(()), Err)
     };
-    let Err(detail) = write_all(verdict, emitter, false) else {
-        return;
+    let Err(detail) = write_all(verdict, false) else {
+        return Vec::new();
     };
     for name in RUN_RECORDS {
         // A file that cannot be removed is reported by the absent list
         // of the retry or by the exit, never silently kept.
         let _ = tree.remove(name);
     }
-    eprintln!("webprobe: persistence-failed: {detail}");
-    *verdict = amended(verdict, &detail);
-    if let Err(detail) = write_all(verdict, emitter, true) {
-        eprintln!("webprobe: persistence-failed: {detail}");
+    let mut said = vec![format!("persistence-failed: {detail}")];
+    *verdict = amended(
+        verdict,
+        "persistence-failed",
+        Some(Code::PersistenceFailed),
+        &detail,
+    );
+    if let Err(detail) = write_all(verdict, true) {
+        said.push(format!("persistence-failed: {detail}"));
     }
+    said
 }
 
-/// The verdict a persistence failure leaves: infra outranks everything
-/// except a refusal, which keeps its exit but names the failure.
-fn amended(verdict: &VerdictRecord, detail: &str) -> VerdictRecord {
+/// The verdict an infrastructure condition leaves: infra outranks
+/// everything below it, and a higher-ranked verdict keeps its exit but
+/// names the condition.
+fn amended(
+    verdict: &VerdictRecord,
+    label: &str,
+    code: Option<Code>,
+    detail: &str,
+) -> VerdictRecord {
     let exit = worse(verdict.exit(), Exit::Infra);
     let reason = if exit != verdict.exit() {
-        format!("persistence-failed: {detail}")
+        format!("{label}: {detail}")
     } else if exit == Exit::Infra {
-        format!("{}; also persistence-failed: {detail}", verdict.reason())
+        format!("{}; also {label}: {detail}", verdict.reason())
     } else {
-        format!("{}; infra persistence-failed outranked", verdict.reason())
+        format!("{}; infra {label} outranked", verdict.reason())
     };
+    rebuilt(verdict, exit, reason, code)
+}
+
+/// `from` with another exit and reason, keeping its fields and lines. A
+/// changed exit drops the old `code` field; `code` names the new one.
+pub(crate) fn rebuilt(
+    from: &VerdictRecord,
+    exit: Exit,
+    reason: String,
+    code: Option<Code>,
+) -> VerdictRecord {
+    let recoded = exit != from.exit();
     let mut record = VerdictRecord::new(exit).with_reason(reason);
-    let recoded = exit != verdict.exit();
-    for (name, value) in verdict.fields() {
+    for (name, value) in from.fields() {
         if !(recoded && name == "code") {
             record = record.with_field(name.clone(), value.clone());
         }
     }
-    if recoded {
-        record = record.with_field("code", Value::str(Code::PersistenceFailed.spelling()));
+    if recoded && let Some(code) = code {
+        record = record.with_field("code", Value::str(code.spelling()));
     }
-    for line in verdict.lines() {
+    for line in from.lines() {
         record = record.with_line(line.clone());
     }
     record
@@ -342,37 +435,68 @@ fn worse(left: Exit, right: Exit) -> Exit {
     }
 }
 
-/// Take the document in and read it. Nothing reads the document before
-/// `input.kdl` is persisted and verified.
-fn vet_document(root: Option<PathBuf>, state: &mut VetState) -> Result<Vetted, Failure> {
-    let bytes = input::read_stdin()?;
-    let tree = input::create_tree("vet")?;
-    // The record exists from the moment the tree does, so a failure
-    // persisting the input still leaves a run.json naming it.
-    state.tree = Some(tree.clone());
-    state.provenance = Some(input::Provenance::open(tree.id(), "vet"));
-    let digest = input::persist_input(&tree, &bytes)?;
-    if let Some(provenance) = state.provenance.as_mut() {
-        provenance.set_input(&tree, bytes.len(), &digest);
-        write_record(&tree, provenance)?;
+/// Record a failure as the run's verdict while the lock is held: a
+/// failing locked step records itself before the lock is released.
+/// Failures outside a locked step are recorded by [`decide`].
+fn observed(run: &mut Run, failure: Failure) -> Failure {
+    if run.verdict.is_none() {
+        run.verdict = Some(failure.verdict_record());
     }
+    failure
+}
+
+/// Take the document in and read it. Nothing reads the document before
+/// `input.kdl` is persisted and verified. Every change a signal must
+/// see happens under the run lock; the reading itself does not hold
+/// it.
+fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failure> {
+    let bytes = input::read_stdin()?;
+    let (tree, digest) = {
+        let mut run = interrupt::lock(shared);
+        let tree = input::create_tree("vet").map_err(|f| observed(&mut run, f))?;
+        // The record exists from the moment the tree does, so a failure
+        // persisting the input still leaves a run.json naming it.
+        run.tree = Some(tree.clone());
+        run.provenance = Some(input::Provenance::open(tree.id(), "vet"));
+        run.recorder = Some(interrupt::recorder());
+        let staged = input::persist_input(&tree, &bytes).and_then(|digest| {
+            if let Some(provenance) = run.provenance.as_mut() {
+                provenance.set_input(&tree, bytes.len(), &digest);
+                write_record(&tree, provenance)?;
+            }
+            Ok(digest)
+        });
+        let digest = staged.map_err(|f| observed(&mut run, f))?;
+        (tree, digest)
+    };
     let runid = tree.id().to_owned();
 
     // Invalid UTF-8 has no header to scan; the reader reports it.
     let text = std::str::from_utf8(&bytes).unwrap_or_default();
     let (root, source) = input::document_root(root, text)?;
-    let copy = input::ReadCopy::create(&root, &tree, &bytes)?;
-    if let Some(provenance) = state.provenance.as_mut() {
-        provenance.set_root(&root, source.name(), copy.path(), &digest);
-        write_record(&tree, provenance)?;
-    }
+    let copy = {
+        let mut run = interrupt::lock(shared);
+        let staged = input::read_copy(&root, &tree, &bytes, &mut run.read_copy).and_then(|copy| {
+            if let Some(provenance) = run.provenance.as_mut() {
+                provenance.set_root(&root, source.name(), &copy, &digest);
+                write_record(&tree, provenance)?;
+            }
+            Ok(copy)
+        });
+        staged.map_err(|f| observed(&mut run, f))?
+    };
 
-    let read = document::read(copy.path(), runid.as_str());
-    let shown = copy.path().to_path_buf();
+    let read = document::read(&copy, runid.as_str(), shared);
     // The reading holds its documents' text, so the copy is not needed
     // to lower it.
-    copy.remove()?;
+    {
+        let mut run = interrupt::lock(shared);
+        if let Some(path) = run.read_copy.take() {
+            input::remove_read_copy(&path).map_err(|f| observed(&mut run, f))?;
+        }
+    }
     let reading = read?;
+    let shown = copy;
     let display = |path: &str| {
         if Path::new(path) == shown {
             "<stdin>".to_owned()
@@ -402,7 +526,7 @@ fn vet_document(root: Option<PathBuf>, state: &mut VetState) -> Result<Vetted, F
         let count = events.len();
         return Ok(Vetted {
             events,
-            verdict: refused(count, runid, state),
+            verdict: refused(count, runid, &interrupt::lock(shared).limits),
         });
     }
     match webprobe_plan::lower(&reading, &root) {
@@ -411,7 +535,7 @@ fn vet_document(root: Option<PathBuf>, state: &mut VetState) -> Result<Vetted, F
                 ClassSource::Declared => ("declared", plan.class().name().to_owned()),
                 _ => ("default", plan.class().name().to_owned()),
             };
-            if let Some(provenance) = state.provenance.as_mut() {
+            if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
                 provenance.set_class(&class, source);
             }
             let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
@@ -433,17 +557,17 @@ fn vet_document(root: Option<PathBuf>, state: &mut VetState) -> Result<Vetted, F
         }
         Err(LowerError::Refused(refusals)) => {
             let mut events = Vec::new();
+            if refusals
+                .iter()
+                .any(|refusal| refusal.code.spelling() == "secret-literal")
+            {
+                // The input persists the literal verbatim by design; say
+                // so beside the refusals, once per run.
+                interrupt::lock(shared)
+                    .limits
+                    .push(Limitation::SecretLiteralRefused);
+            }
             for refusal in &refusals {
-                if refusal.code.spelling() == "secret-literal"
-                    && !state
-                        .limits
-                        .iter()
-                        .any(|limit| matches!(limit, Limitation::SecretLiteralRefused))
-                {
-                    // The input persists the literal verbatim by design;
-                    // say so beside the refusal, once per run.
-                    state.limits.push(Limitation::SecretLiteralRefused);
-                }
                 let site = &refusal.site;
                 events.push(Event::refusal(Refusal::new(
                     display(&site.path),
@@ -458,7 +582,7 @@ fn vet_document(root: Option<PathBuf>, state: &mut VetState) -> Result<Vetted, F
             let count = events.len();
             Ok(Vetted {
                 events,
-                verdict: refused(count, runid, state),
+                verdict: refused(count, runid, &interrupt::lock(shared).limits),
             })
         }
         Err(LowerError::Inconsistent(why)) => Err(Failure::infra(format!("vet: {why}"))),
@@ -482,14 +606,14 @@ fn write_record(tree: &RunTree, provenance: &input::Provenance) -> Result<(), Fa
 /// The verdict for a refused document: the count is the reason. A
 /// refused document with secret literals declares that the input
 /// persists them verbatim.
-fn refused(count: usize, runid: String, state: &VetState) -> VerdictRecord {
+fn refused(count: usize, runid: String, limits: &[Limitation]) -> VerdictRecord {
     let plural = if count == 1 { "refusal" } else { "refusals" };
     let mut record = VerdictRecord::new(Exit::Invalid)
         .with_reason(format!("{count} {plural}"))
         .with_field("verb", Value::str("vet"))
         .with_field("runid", Value::str(runid))
         .with_field("refusals", Value::int(count as i64));
-    for limit in &state.limits {
+    for limit in limits {
         record = record.with_line(limit.to_string());
     }
     record

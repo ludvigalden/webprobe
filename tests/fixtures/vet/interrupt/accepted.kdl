@@ -1,0 +1,9 @@
+probe "accepted" {
+    class light
+    base "https://example.test"
+    page {
+        goto "/"
+        text "css=h1" as=title label="page heading"
+        expect "${title}" contains "Example" label="heading names the site"
+    }
+}

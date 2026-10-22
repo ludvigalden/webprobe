@@ -4,6 +4,7 @@
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use webprobe_kdl::{
     CheckScope, DiagnosticRecord, Extensions, Item, LAYERED, Reading, load, reader,
@@ -12,6 +13,7 @@ use webprobe_kdl::{
 use webprobe_plan::policy::{WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
 
 use crate::Failure;
+use crate::interrupt::{self, Shared};
 
 /// The schema definition documents, by file name. kdlith loads
 /// definitions from disk only, so they are written out before loading.
@@ -82,8 +84,8 @@ const _: () = assert!(
 );
 
 /// Read `entry` and the documents it imports under the built-in schema.
-pub(crate) fn read(entry: &Path, run_id: &str) -> Result<Reading<Item>, Failure> {
-    let schema = SchemaDir::create(run_id)?;
+pub(crate) fn read(entry: &Path, run_id: &str, shared: &Shared) -> Result<Reading<Item>, Failure> {
+    let schema = SchemaDir::create(run_id, shared)?;
     let extensions = Extensions::standard().with_resolver(LAYERED);
     let definition = load(
         &[schema.entry().as_path()],
@@ -109,33 +111,51 @@ fn schema_failure(records: &[DiagnosticRecord]) -> Failure {
     ))
 }
 
-/// A private directory holding the schema documents for one load.
-struct SchemaDir(PathBuf);
+/// A private directory holding the schema documents for one load,
+/// listed in the run state while it exists so an interrupt removes it
+/// too.
+struct SchemaDir {
+    path: PathBuf,
+    shared: Shared,
+}
 
 impl SchemaDir {
-    fn create(run_id: &str) -> Result<Self, Failure> {
-        let dir = std::env::temp_dir().join(format!("webprobe-schema-{run_id}"));
+    fn create(run_id: &str, shared: &Shared) -> Result<Self, Failure> {
+        let path = std::env::temp_dir().join(format!("webprobe-schema-{run_id}"));
+        // Created and filled under the run lock, so an interrupt never
+        // races a half-written directory.
+        let mut run = interrupt::lock(shared);
         DirBuilder::new()
             .mode(0o700)
-            .create(&dir)
-            .map_err(|error| Failure::infra(format!("{}: {error}", dir.display())))?;
-        let staged = Self(dir);
-        for (name, text) in SCHEMA {
-            let path = staged.0.join(name);
-            fs::write(&path, text)
-                .map_err(|error| Failure::infra(format!("{}: {error}", path.display())))?;
+            .create(&path)
+            .map_err(|error| Failure::infra(format!("{}: {error}", path.display())))?;
+        let filled = SCHEMA.iter().try_for_each(|(name, text)| {
+            let file = path.join(name);
+            fs::write(&file, text)
+                .map_err(|error| Failure::infra(format!("{}: {error}", file.display())))
+        });
+        if let Err(failure) = filled {
+            // A leftover holds only the public schema text.
+            let _ = fs::remove_dir_all(&path);
+            return Err(failure);
         }
-        Ok(staged)
+        run.staged.push(path.clone());
+        Ok(Self {
+            path,
+            shared: Arc::clone(shared),
+        })
     }
 
     fn entry(&self) -> PathBuf {
-        self.0.join(SCHEMA[0].0)
+        self.path.join(SCHEMA[0].0)
     }
 }
 
 impl Drop for SchemaDir {
     fn drop(&mut self) {
+        let mut run = interrupt::lock(&self.shared);
+        run.staged.retain(|dir| *dir != self.path);
         // A leftover holds only the public schema text; never a failure.
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.path);
     }
 }

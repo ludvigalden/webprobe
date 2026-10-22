@@ -11,7 +11,13 @@
 | 6        | usage       | the command line was wrong; no document was judged                                                                                                                                                                                                               |
 | 130, 143 | interrupted | SIGINT or SIGTERM; the lease was still released                                                                                                                                                                                                                  |
 
-`webprobe vet` exits only 0, 2, 4 or 6. `--help` and `--version` exit 0.
+`webprobe vet` exits only 0, 2, 4 or 6, or 130/143 when interrupted.
+`--help` and `--version` exit 0.
+
+An interrupt removes what the run staged, including the copy of the
+input placed in the document root, and the run directory records the
+interrupted exit beside any condition observed before the signal. A
+refusal or usage error decided before the signal keeps its code.
 
 ## Precedence
 

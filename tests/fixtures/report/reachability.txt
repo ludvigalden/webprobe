@@ -21,26 +21,26 @@ row=3              report                    owner="the run verb, once documents
 row=4              binary                    vet=input/over-cap
 row=5              report                    owner="the run verb, once documents execute against a leased browser"
 row=6              binary                    vet=input/unknown-flag
-row=130            report                    owner="SIGINT and SIGTERM handling on vet"
-row=143            report                    owner="SIGINT and SIGTERM handling on vet"
+row=130            binary                    vet=interrupt/read-copy-sigint
+row=143            binary                    vet=interrupt/read-copy-sigterm
 pair=6>2           binary                    vet=input/unknown-flag
-pair=6>130/143     declared-unconstructible  reason="usage is decided and the process exits before stdin is read, before any signal is handled"
+pair=6>130/143     binary                    vet=interrupt/usage-sigint
 pair=6>4           binary                    vet=input/bad-root-broken-state
 pair=6>3           declared-unconstructible  reason="usage exits before stdin is read, so no step executes"
 pair=6>1           declared-unconstructible  reason="usage exits before stdin is read, so no check executes"
 pair=6>5           declared-unconstructible  reason="usage exits before stdin is read, so no check site is reached"
 pair=6>0           binary                    vet=input/unknown-flag-valid-document
-pair=2>130/143     declared-unconstructible  reason="the refusal is decided once the document is read, after which no signal changes the outcome"
+pair=2>130/143     binary                    vet=interrupt/refused-sigterm
 pair=2>4           binary                    vet=records/refusal-unpersisted
 pair=2>3           declared-unconstructible  reason="a refused document never leases, so no step executes"
 pair=2>1           declared-unconstructible  reason="a refused document never leases, so no check executes"
 pair=2>5           declared-unconstructible  reason="a refused document never leases, so no check site is reached"
 pair=2>0           binary                    vet=refusals/optional-na.kdl
-pair=130/143>4     report                    owner="SIGINT and SIGTERM handling on vet"
+pair=130/143>4     binary                    vet=interrupt/output-failed-sigint
 pair=130/143>3     report                    owner="the run verb, once documents execute against a leased browser"
 pair=130/143>1     report                    owner="the run verb, once documents execute against a leased browser"
 pair=130/143>5     report                    owner="the run verb, once documents execute against a leased browser"
-pair=130/143>0     report                    owner="SIGINT and SIGTERM handling on vet"
+pair=130/143>0     binary                    vet=interrupt/accepted-sigint
 pair=4>3           report                    owner="the run verb, once documents execute against a leased browser"
 pair=4>1           report                    owner="the run verb, once documents execute against a leased browser"
 pair=4>5           report                    owner="the run verb, once documents execute against a leased browser"

@@ -1,0 +1,274 @@
+//! SIGINT and SIGTERM: blocked in every thread, taken by one watcher
+//! that cleans up, records the interrupt and exits 130 or 143. The run
+//! changes shared state only under the run lock.
+
+use std::fs;
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use webprobe_report::{
+    Code, Emitter, Exit, Format, Level, Limitation, RunTree, Secrets, Value, VerdictRecord,
+};
+
+use crate::input;
+
+/// Everything a signal can interrupt.
+pub(crate) struct Run {
+    pub(crate) tree: Option<RunTree>,
+    pub(crate) provenance: Option<input::Provenance>,
+    pub(crate) limits: Vec<Limitation>,
+    /// The read copy while it exists. Whoever takes it removes it, so
+    /// the run and the watcher never both do.
+    pub(crate) read_copy: Option<PathBuf>,
+    /// Temporary directories the run staged, removed by their owner or
+    /// by the watcher.
+    pub(crate) staged: Vec<PathBuf>,
+    /// The run tree's record files are rendered from these events.
+    pub(crate) recorder: Option<Emitter<Discard, Discard>>,
+    /// The decided verdict, or its latest amendment. Every condition
+    /// the run observed is in it, so an interrupted record lists them.
+    pub(crate) verdict: Option<VerdictRecord>,
+    /// The run returned its exit; a later signal changes nothing.
+    pub(crate) finished: bool,
+}
+
+/// The run state the verb and the watcher share.
+pub(crate) type Shared = Arc<Mutex<Run>>;
+
+/// Lock the run state. A poisoned lock is still read: losing a signal
+/// to a panic elsewhere would leave the run unrecorded.
+pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, Run> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Block SIGINT and SIGTERM and start the watcher. Runs before any
+/// other thread exists, so every later thread inherits the mask.
+pub(crate) fn install() -> Result<Shared, String> {
+    let shared: Shared = Arc::new(Mutex::new(Run {
+        tree: None,
+        provenance: None,
+        limits: Vec::new(),
+        read_copy: None,
+        staged: Vec::new(),
+        recorder: None,
+        verdict: None,
+        finished: false,
+    }));
+    let mask = handled()?;
+    // SAFETY: the set is initialised and the old-mask pointer is null,
+    // so the call only reads.
+    let result = unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut()) };
+    if result != 0 {
+        return Err(format!("signals: pthread_sigmask failed with {result}"));
+    }
+    let watched = Arc::clone(&shared);
+    std::thread::Builder::new()
+        .name("webprobe-signal".to_owned())
+        .spawn(move || watch(&watched, mask))
+        .map_err(|error| format!("signals: the watcher thread: {error}"))?;
+    Ok(shared)
+}
+
+/// The recording-only emitter for the run tree's record files: its
+/// terminal is discarded, its trace-level record kept.
+pub(crate) fn recorder() -> Emitter<Discard, Discard> {
+    Emitter::new(
+        Format::Ndjson,
+        Level::Quiet,
+        Discard,
+        Discard,
+        Secrets::new(),
+    )
+    .recording()
+}
+
+/// A terminal that drops what it is given.
+pub(crate) struct Discard;
+
+impl Write for Discard {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Signal {
+    Sigint,
+    Sigterm,
+}
+
+impl Signal {
+    fn of(raw: libc::c_int) -> Option<Self> {
+        match raw {
+            libc::SIGINT => Some(Self::Sigint),
+            libc::SIGTERM => Some(Self::Sigterm),
+            _ => None,
+        }
+    }
+
+    fn code(self) -> Code {
+        match self {
+            Self::Sigint => Code::Sigint,
+            Self::Sigterm => Code::Sigterm,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Sigint => "SIGINT",
+            Self::Sigterm => "SIGTERM",
+        }
+    }
+}
+
+fn handled() -> Result<libc::sigset_t, String> {
+    // SAFETY: an all-zero sigset_t is a valid value to initialise.
+    let mut mask: libc::sigset_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `mask` is a valid set for each call.
+    let ok = unsafe {
+        libc::sigemptyset(&mut mask) == 0
+            && libc::sigaddset(&mut mask, libc::SIGINT) == 0
+            && libc::sigaddset(&mut mask, libc::SIGTERM) == 0
+    };
+    if ok {
+        Ok(mask)
+    } else {
+        Err("signals: the signal set could not be built".to_owned())
+    }
+}
+
+/// Set once the watcher has taken a signal.
+static TAKEN: AtomicBool = AtomicBool::new(false);
+
+/// Whether a handled signal reached the process: taken by the watcher,
+/// or still pending for it.
+pub(crate) fn arrived() -> bool {
+    if TAKEN.load(Ordering::SeqCst) {
+        return true;
+    }
+    // SAFETY: an all-zero sigset_t is a valid value to initialise.
+    let mut pending: libc::sigset_t = unsafe { std::mem::zeroed() };
+    // SAFETY: `pending` is a valid set for each call.
+    unsafe {
+        libc::sigpending(&mut pending) == 0
+            && (libc::sigismember(&pending, libc::SIGINT) == 1
+                || libc::sigismember(&pending, libc::SIGTERM) == 1)
+    }
+}
+
+/// Leave the process to the watcher, which records the interrupt and
+/// ends it.
+pub(crate) fn yield_to_watcher() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// Take the first handled signal. A second stays blocked: the run
+/// records only the first.
+fn watch(shared: &Shared, mask: libc::sigset_t) {
+    let mut raw: libc::c_int = 0;
+    // SAFETY: both pointers are valid, and the set is blocked in every
+    // thread, so no handler competes for it.
+    if unsafe { libc::sigwait(&mask, &mut raw) } != 0 {
+        return;
+    }
+    if let Some(signal) = Signal::of(raw) {
+        TAKEN.store(true, Ordering::SeqCst);
+        interrupt(shared, signal);
+    }
+}
+
+fn interrupt(shared: &Shared, signal: Signal) {
+    let mut run = lock(shared);
+    if run.finished {
+        return;
+    }
+    let mut messages = Vec::new();
+    if let Some(copy) = run.read_copy.take()
+        && let Err(error) = fs::remove_file(&copy)
+    {
+        messages.push(format!("persistence-failed: {}: {error}", copy.display()));
+    }
+    for dir in std::mem::take(&mut run.staged) {
+        // A staged directory holds only the public schema text.
+        let _ = fs::remove_dir_all(dir);
+    }
+    let mut verdict = interrupted(&run, signal);
+    messages.extend(crate::persist(&mut run, &mut verdict));
+    messages.push(format!("interrupted by {}", signal.name()));
+    for message in messages {
+        say(&message);
+    }
+    // SAFETY: the run tree is synced and nothing reads this process's
+    // memory afterwards; skipping exit handlers keeps a caller's full
+    // pipe from holding the exit back.
+    unsafe { libc::_exit(i32::from(verdict.exit().code())) }
+}
+
+/// The verdict a signal leaves. Only a usage error or a refusal decided
+/// before it outranks it; those keep their exit and name the signal.
+/// Any other verdict decided before the signal is listed in the reason.
+fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
+    let exit = match signal {
+        Signal::Sigint => Exit::Sigint,
+        Signal::Sigterm => Exit::Sigterm,
+    };
+    let decided = run.verdict.as_ref();
+    if let Some(decided) = decided
+        && decided.exit().rank() < exit.rank()
+    {
+        let reason = format!(
+            "{}; interrupted by {} after the decision",
+            decided.reason(),
+            signal.name()
+        );
+        return crate::rebuilt(decided, decided.exit(), reason, None);
+    }
+    let mut reason = format!("interrupted by {}", signal.name());
+    if let Some(decided) = decided {
+        reason = format!(
+            "{reason}; observed before the signal: {}: {}",
+            decided.exit(),
+            decided.reason()
+        );
+    }
+    match decided {
+        Some(decided) => crate::rebuilt(decided, exit, reason, Some(signal.code())),
+        None => {
+            let mut record = VerdictRecord::new(exit)
+                .with_reason(reason)
+                .with_field("verb", Value::str("vet"));
+            if let Some(tree) = &run.tree {
+                record = record.with_field("runid", Value::str(tree.id()));
+            }
+            record.with_field("code", Value::str(signal.code().spelling()))
+        }
+    }
+}
+
+/// Write one line to stderr without the stream's lock, which the run
+/// may hold inside a blocked write, and without blocking on a full
+/// pipe. Best effort: the run tree is the record, never this line.
+fn say(message: &str) {
+    let mut ready = libc::pollfd {
+        fd: libc::STDERR_FILENO,
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: a one-element array and a zero timeout.
+    let polled = unsafe { libc::poll(&mut ready, 1, 0) };
+    if polled < 1 || ready.revents & libc::POLLOUT == 0 {
+        return;
+    }
+    let line = format!("webprobe: {message}\n");
+    // SAFETY: the buffer outlives the call; a short write only shortens
+    // a best-effort line.
+    let _ = unsafe { libc::write(libc::STDERR_FILENO, line.as_ptr().cast(), line.len()) };
+}

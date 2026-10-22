@@ -67,10 +67,7 @@ pub(crate) fn run(
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("TMPDIR", &tmp)
-        .env("LANG", "C")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env("LANG", "C");
     if case.option("state") != Some("unset") {
         command.env("XDG_STATE_HOME", &state).env("HOME", &home);
     }
@@ -79,25 +76,12 @@ pub(crate) fn run(
     }
 
     let start = Instant::now();
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("spawn {}: {error}", binary.display()))?;
-    let mut pipe = child.stdin.take().ok_or("child stdin is not piped")?;
-    let fed = stdin.clone();
-    // The binary may stop reading early (an oversized input); a broken
-    // pipe is then the expected end of the feed, not a harness error.
-    let feeder = thread::spawn(move || match pipe.write_all(&fed) {
-        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(error.to_string()),
-        _ => Ok(()),
-    });
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("wait for {}: {error}", binary.display()))?;
+    let output = if case.option("signal").is_some() {
+        crate::signal::run(command, case, &stdin, &cwd)?
+    } else {
+        fed(command, &stdin, binary)?
+    };
     let duration = start.elapsed();
-    feeder
-        .join()
-        .map_err(|_| "the stdin feeder panicked".to_owned())?
-        .map_err(|error| format!("feed stdin: {error}"))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -107,23 +91,62 @@ pub(crate) fn run(
     codes.dedup();
 
     let mut environment = Vec::new();
-    check_runs(case, &state, &stdin, output.status.code(), &mut environment);
+    check_runs(case, &state, &stdin, output.exit, &mut environment);
     check_records(
         case,
         &state,
-        output.status.code(),
+        output.exit,
         &output.stdout,
         extra,
         &mut environment,
     );
     leftovers(suite, &tmp, &mut environment)?;
     Ok(Observed {
-        exit: output.status.code(),
+        exit: output.exit,
         codes,
         stdout,
         stderr,
         duration,
         environment,
+    })
+}
+
+/// What a child left: its exit code (none when a signal ended it) and
+/// both streams.
+pub(crate) struct Output {
+    pub(crate) exit: Option<i32>,
+    pub(crate) stdout: Vec<u8>,
+    pub(crate) stderr: Vec<u8>,
+}
+
+/// Run the child with `stdin` fed in full and closed.
+fn fed(mut command: Command, stdin: &[u8], binary: &Path) -> Result<Output, String> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("spawn {}: {error}", binary.display()))?;
+    let mut pipe = child.stdin.take().ok_or("child stdin is not piped")?;
+    let fed = stdin.to_vec();
+    // The binary may stop reading early (an oversized input); a broken
+    // pipe is then the expected end of the feed, not a harness error.
+    let feeder = thread::spawn(move || match pipe.write_all(&fed) {
+        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(error.to_string()),
+        _ => Ok(()),
+    });
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("wait for {}: {error}", binary.display()))?;
+    feeder
+        .join()
+        .map_err(|_| "the stdin feeder panicked".to_owned())?
+        .map_err(|error| format!("feed stdin: {error}"))?;
+    Ok(Output {
+        exit: output.status.code(),
+        stdout: output.stdout,
+        stderr: output.stderr,
     })
 }
 

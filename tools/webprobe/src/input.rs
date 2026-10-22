@@ -259,53 +259,34 @@ fn header_root(text: &str) -> Result<Option<Cow<'_, str>>, Failure> {
     Ok(found)
 }
 
-/// The copy of the input that kdlith reads, placed in the document root
-/// so imports resolve there. It is removed as soon as the read ends, and
-/// on every early return; its run-unique name keeps a copy left by a
-/// killed process out of every later run's resolution.
-pub(crate) struct ReadCopy {
-    path: PathBuf,
-    removed: bool,
+/// Create the copy of the input that kdlith reads, in the document
+/// root so imports resolve there. `slot` holds its path from the moment
+/// the file exists, so whoever empties the slot removes the copy: the
+/// run once the read ends or on any failure, the signal watcher on an
+/// interrupt. Its run-unique name keeps a copy left by a killed process
+/// out of every later run's resolution.
+pub(crate) fn read_copy(
+    root: &Path,
+    run: &RunTree,
+    bytes: &[u8],
+    slot: &mut Option<PathBuf>,
+) -> Result<PathBuf, Failure> {
+    let path = root.join(format!(".webprobe-input-{}.kdl", run.id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|error| persisted(&format!("{}: {error}", path.display())))?;
+    *slot = Some(path.clone());
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|error| persisted(&format!("{}: {error}", path.display())))?;
+    verify(&path, &sha256(bytes))?;
+    Ok(path)
 }
 
-impl ReadCopy {
-    pub(crate) fn create(root: &Path, run: &RunTree, bytes: &[u8]) -> Result<Self, Failure> {
-        let path = root.join(format!(".webprobe-input-{}.kdl", run.id()));
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|error| persisted(&format!("{}: {error}", path.display())))?;
-        let copy = Self {
-            path,
-            removed: false,
-        };
-        file.write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| persisted(&format!("{}: {error}", copy.path.display())))?;
-        verify(&copy.path, &sha256(bytes))?;
-        Ok(copy)
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Remove the copy; a copy that cannot be removed fails the run.
-    pub(crate) fn remove(mut self) -> Result<(), Failure> {
-        self.removed = true;
-        fs::remove_file(&self.path)
-            .map_err(|error| persisted(&format!("{}: {error}", self.path.display())))
-    }
-}
-
-impl Drop for ReadCopy {
-    fn drop(&mut self) {
-        if !self.removed {
-            // Reached only on an early return that already carries its
-            // own failure; nothing more can be reported from here.
-            let _ = fs::remove_file(&self.path);
-        }
-    }
+/// Remove the read copy; a copy that cannot be removed fails the run.
+pub(crate) fn remove_read_copy(path: &Path) -> Result<(), Failure> {
+    fs::remove_file(path).map_err(|error| persisted(&format!("{}: {error}", path.display())))
 }

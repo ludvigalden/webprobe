@@ -1,0 +1,15 @@
+# SIGINT and SIGTERM on vet. Each case holds the binary at an observed
+# point, sends the signal and checks the exit, that the read copy and
+# staged files are gone, and that run.json records the exit the process
+# returned. A refusal or a usage error decided before the signal keeps
+# its exit; every other condition yields 130 or 143 and is listed.
+# case                     exit  codes  options
+stdin-sigint              130    -      doc=accepted.kdl signal=INT at=stdin runs=0 stderr="interrupted by SIGINT"
+stdin-sigterm             143    -      doc=accepted.kdl signal=TERM at=stdin runs=0 stderr="interrupted by SIGTERM"
+read-copy-sigint          130    -      doc=accepted.kdl signal=INT at=read-copy witness=130 runs=1 stderr="interrupted by SIGINT" run-json="interrupted by SIGINT"
+read-copy-sigterm         143    -      doc=accepted.kdl signal=TERM at=read-copy witness=143 runs=1 stderr="interrupted by SIGTERM" run-json="interrupted by SIGTERM"
+accepted-sigint           130    -      doc=accepted.kdl signal=INT at=stdout witness=130/143>0 runs=1 stderr="interrupted by SIGINT" run-json="interrupted by SIGINT; observed before the signal: 0 pass: accepted"
+output-failed-sigint      130    -      doc=accepted.kdl signal=INT at=stderr closed=stdout witness=130/143>4 runs=1 run-json="interrupted by SIGINT; observed before the signal: 4 infra: output: an event never reached the terminal"
+no-state-sigterm          143    -      doc=accepted.kdl signal=TERM at=stderr state=file runs=0
+refused-sigterm             2    -      doc=refused.kdl signal=TERM at=stderr witness=2>130/143 runs=1 run-json="1 refusal; interrupted by SIGTERM after the decision"
+usage-sigint                6    -      doc=accepted.kdl signal=INT at=stderr args="vet --frob" witness=6>130/143 runs=0
