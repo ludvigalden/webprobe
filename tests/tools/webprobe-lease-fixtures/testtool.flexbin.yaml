@@ -1,0 +1,3 @@
+name: webprobe-lease-fixtures
+kind: rust
+entry: src/main.rs

@@ -1,0 +1,15 @@
+// expect-invalid: never-unlink
+// The deletion site deletes before consulting the guard.
+pub(crate) fn unlink_record(path: &Path) -> Result<bool, Error> {
+    fs::remove_file(path)?;
+    if never_unlinked(path) {
+        return Err(Error::Guard);
+    }
+    Ok(true)
+}
+
+impl Fence<'_> {
+    pub fn delete_record(&mut self, id: &str) -> Result<bool, Error> {
+        unlink_record(&self.path(id))
+    }
+}

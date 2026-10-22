@@ -218,3 +218,34 @@ The run fails in any of these cases:
 
 Each case runs in its own scratch directory, with an empty environment
 and no network or browser.
+
+`lease/` belongs to `tests/tools/webprobe-lease-fixtures`, a test tool
+that links the lease crate directly, so the `webprobe` binary carries no
+test mode. Run it from the repository root with `run` (add `--keep` to
+keep the scratch directory). Every ledger it touches lives in a fresh
+scratch directory under the system temporary directory, whether passed
+as an explicit root or as `WEBPROBE_LEDGER` to a child process; the
+default roots `/run/webprobe` and `/tmp/webprobe` are injected through
+the location chain's candidates and are never created, and the run
+fails if either appears.
+
+The suite covers the location chain (override validity, the default
+chain, no fall-through after an existing but unusable root, network
+refusal through the filesystem-probe seam, the real `statfs` on a local
+directory and `/dev/shm`, CWD independence, and, under uid 0, an
+unwritable root and the shared-root fallback as uid 65534); liveness
+across two real processes (a live holder, death by SIGKILL and by
+exit, an ancient live record against a fresh dead one, a record without
+a lock); fence exclusion; and the opt-in `WEBPROBE_FENCESTATS` timing,
+whose lines are printed as execution evidence.
+
+`lease/structural/` holds the structural contracts' meta-fixtures. The
+never-unlink scan requires every deletion in the lease crate to sit in
+one site that refuses the fence and every `.lock` path first, and finds
+no rename anywhere; the fence scan requires every `Fence` method, every
+closure passed to `fence` or `fence_within`, and every crate function
+they reach to do file I/O only (no sleep, wait, kill, spawn or network,
+no blocking flock, mutex or join, no re-entering the fence). Each file
+in `invalid/` opens with `// expect-invalid: <scan>` and must fail that
+scan and only that one; each file in `valid/` must pass both. The files
+end in `.rs.txt` so no toolchain compiles them.

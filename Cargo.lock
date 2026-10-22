@@ -467,6 +467,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "webprobe-lease"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "webprobe-lease-fixtures"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "webprobe-lease",
+]
+
+[[package]]
 name = "webprobe-plan"
 version = "0.1.0"
 dependencies = [

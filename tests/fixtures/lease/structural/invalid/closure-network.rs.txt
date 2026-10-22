@@ -1,0 +1,21 @@
+// expect-invalid: fence-io-only
+// A fence closure doing network work.
+pub(crate) fn unlink_record(path: &Path) -> Result<bool, Error> {
+    if never_unlinked(path) {
+        return Err(Error::Guard);
+    }
+    fs::remove_file(path).map(|()| true)
+}
+
+impl Fence<'_> {
+    pub fn delete_record(&mut self, id: &str) -> Result<bool, Error> {
+        unlink_record(&self.path(id))
+    }
+}
+
+fn op(ledger: &Ledger, id: &str) -> Result<(), Error> {
+    ledger.fence("op", |f| {
+        let _ = std::net::TcpStream::connect(addr);
+        f.delete_record(id).map(drop)
+    })
+}

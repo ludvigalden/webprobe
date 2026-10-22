@@ -1,0 +1,14 @@
+[package]
+name = "webprobe-lease-fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = { workspace = true }
+webprobe-lease = { path = "../../../pkg/rs/lease" }
