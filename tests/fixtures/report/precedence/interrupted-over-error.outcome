@@ -1,0 +1,4 @@
+# SIGINT and an errored step
+interrupted sigint
+step ok expect
+step error - locator-zero

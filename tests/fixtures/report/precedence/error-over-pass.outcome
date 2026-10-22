@@ -1,0 +1,4 @@
+# an errored step over a run that would otherwise pass
+step ok -
+step ok expect
+step error - locator-zero

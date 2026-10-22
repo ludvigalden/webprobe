@@ -1,0 +1,53 @@
+# How every exit row and every precedence pair is proven. Each line
+# carries exactly one state:
+#
+#   binary                    proven through the webprobe binary by the
+#                             named vet case, whose exit must match
+#   report                    proven only by replaying outcome scripts
+#                             through the report crate; owner= names the
+#                             work that will prove it through the binary
+#   declared-unconstructible  the two conditions cannot meet in one real
+#                             run; reason= says why. The replayed
+#                             precedence case still shows the order.
+#
+# The suite fails when a row or pair is missing, listed twice, or
+# carries any other state. Rows 1, 3 and 5 are claimed here only at the
+# report crate's contract: no verb reaches them until documents run.
+# row or pair      state                     detail
+row=0              binary                    vet=accept/minimal.kdl
+row=1              report                    owner="the run verb, once documents execute against a leased browser"
+row=2              binary                    vet=refusals/capture-only.kdl
+row=3              report                    owner="the run verb, once documents execute against a leased browser"
+row=4              binary                    vet=input/over-cap
+row=5              report                    owner="the run verb, once documents execute against a leased browser"
+row=6              binary                    vet=input/unknown-flag
+row=130            report                    owner="SIGINT and SIGTERM handling on vet"
+row=143            report                    owner="SIGINT and SIGTERM handling on vet"
+pair=6>2           binary                    vet=input/unknown-flag
+pair=6>130/143     declared-unconstructible  reason="usage is decided and the process exits before stdin is read, before any signal is handled"
+pair=6>4           binary                    vet=input/bad-root-broken-state
+pair=6>3           declared-unconstructible  reason="usage exits before stdin is read, so no step executes"
+pair=6>1           declared-unconstructible  reason="usage exits before stdin is read, so no check executes"
+pair=6>5           declared-unconstructible  reason="usage exits before stdin is read, so no check site is reached"
+pair=6>0           binary                    vet=input/unknown-flag-valid-document
+pair=2>130/143     declared-unconstructible  reason="the refusal is decided once the document is read, after which no signal changes the outcome"
+pair=2>4           declared-unconstructible  reason="input is persisted before the document is read, so a persistence failure stops the run before any refusal can be raised, and nothing is persisted after a refusal yet"
+pair=2>3           declared-unconstructible  reason="a refused document never leases, so no step executes"
+pair=2>1           declared-unconstructible  reason="a refused document never leases, so no check executes"
+pair=2>5           declared-unconstructible  reason="a refused document never leases, so no check site is reached"
+pair=2>0           binary                    vet=refusals/optional-na.kdl
+pair=130/143>4     report                    owner="SIGINT and SIGTERM handling on vet"
+pair=130/143>3     report                    owner="the run verb, once documents execute against a leased browser"
+pair=130/143>1     report                    owner="the run verb, once documents execute against a leased browser"
+pair=130/143>5     report                    owner="the run verb, once documents execute against a leased browser"
+pair=130/143>0     report                    owner="SIGINT and SIGTERM handling on vet"
+pair=4>3           report                    owner="the run verb, once documents execute against a leased browser"
+pair=4>1           report                    owner="the run verb, once documents execute against a leased browser"
+pair=4>5           report                    owner="the run verb, once documents execute against a leased browser"
+pair=4>0           binary                    vet=input/over-cap
+pair=3>1           report                    owner="the run verb, once documents execute against a leased browser"
+pair=3>5           report                    owner="the run verb, once documents execute against a leased browser"
+pair=3>0           report                    owner="the run verb, once documents execute against a leased browser"
+pair=1>5           report                    owner="the run verb, once documents execute against a leased browser"
+pair=1>0           report                    owner="the run verb, once documents execute against a leased browser"
+pair=5>0           report                    owner="the run verb, once documents execute against a leased browser"

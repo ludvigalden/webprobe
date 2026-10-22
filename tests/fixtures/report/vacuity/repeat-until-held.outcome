@@ -1,0 +1,3 @@
+# a repeat that exited early because its condition held counts as one check
+step ok -
+step ok repeat-until

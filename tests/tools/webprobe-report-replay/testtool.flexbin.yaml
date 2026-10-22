@@ -1,0 +1,3 @@
+name: webprobe-report-replay
+kind: rust
+entry: src/main.rs

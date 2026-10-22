@@ -1,0 +1,4 @@
+# attr whose element is absent
+step ok -
+step error - locator-zero
+step ok expect

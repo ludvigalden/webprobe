@@ -1,0 +1,3 @@
+# the only check sits in a branch that was not taken
+step ok -
+step not-run expect

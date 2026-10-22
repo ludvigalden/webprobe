@@ -1,0 +1,4 @@
+# list matching no item: the empty list is a value, and a check on it holds
+step ok -
+step ok -
+step ok expect

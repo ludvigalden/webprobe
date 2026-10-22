@@ -1,0 +1,4 @@
+# url, title, cookies without name, console and storage always yield a value
+step ok -
+step ok -
+step ok expect

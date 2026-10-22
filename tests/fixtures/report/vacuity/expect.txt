@@ -1,0 +1,18 @@
+# Vacuity: a run with check sites but no executed check exits 5, never
+# 0. Executed means ok, FAIL or warn; errored and unreached checks judged
+# nothing; tripwires (fail-guard, each overflow=fail) count only once
+# they fire. Each exit is transcribed by hand from the ratified rule and
+# precedence order. The static tier (no check site at all) is refused at
+# vet (2) and is shown through the binary by the vet suite.
+# case                           exit  cause            options
+untaken-branch.outcome            5    dynamic-vacuous  stdout="executed=0"
+zero-iterations.outcome           5    dynamic-vacuous  stdout="executed=0"
+warn-only.outcome                 0    -                stdout="executed=1"
+errored-checks.outcome            3    locator-zero     stdout="executed=0"
+silent-fail-guard.outcome         5    dynamic-vacuous  stdout="executed=0"
+silent-overflow.outcome           5    dynamic-vacuous  stdout="executed=0"
+fired-fail-guard.outcome          1    -                stdout="executed=1"
+silent-guard-beside-check.outcome 0    -                stdout="executed=1"
+repeat-until-held.outcome         0    -                stdout="executed=1"
+repeat-until-exhausted.outcome    1    -                stdout="executed=1"
+no-check-sites-run.outcome        5    dynamic-vacuous  stdout="executed=0"

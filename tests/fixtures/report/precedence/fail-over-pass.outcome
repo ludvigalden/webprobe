@@ -1,0 +1,4 @@
+# a failed check beside a passing one
+step ok -
+step ok expect
+step FAIL expect

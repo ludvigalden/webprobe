@@ -1,0 +1,4 @@
+# text, html or value whose locator matches nothing: an execution error, never a null capture
+step ok -
+step error - locator-zero
+step ok expect

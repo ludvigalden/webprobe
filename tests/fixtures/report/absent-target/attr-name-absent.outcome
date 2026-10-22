@@ -1,0 +1,4 @@
+# attr whose element exists without the attribute
+step ok -
+step error - attr-absent
+step ok expect

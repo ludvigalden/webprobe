@@ -1,0 +1,4 @@
+# list whose field sub-locator is absent in one item
+step ok -
+step error - field-absent
+step ok expect

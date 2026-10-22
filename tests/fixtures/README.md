@@ -29,19 +29,50 @@ The options are:
 it. `via=<code>` marks a code that an earlier stage always reports
 first.
 
-Run the suite against a built binary from the repository root:
+`report/` is the fixture suite for the report crate's exit computation.
+No verb reaches exits 1, 3 and 5 until documents run, so each case is
+an outcome script replayed by `tests/tools/webprobe-report-replay`, a
+test tool that never ships: it builds one run from the script, computes
+its verdict with the same functions the binary uses, and exits with
+the verdict's code. A script holds one entry per line:
+
+```
+step <status> <check|-> [<code>]     # ok FAIL warn error not-run
+usage | refused | infra <code> | interrupted <code> | leak <hits>
+```
+
+The sets are `precedence/` (every exit row and every ordered pair of
+the eight condition classes), `absent-target/`, `example-c/` and
+`vacuity/`. Their `expect.txt` rows read `case exit cause [options]`,
+where `cause` is the code behind the winning condition or `-`. Every
+exit is transcribed by hand from the precedence order
+`6 > 2 > 130/143 > 4 > 3 > 1 > 5 > 0` and never taken from a run.
+Precedence rows carry `row=<code>` or `pair=<higher>><lower>`.
+
+`report/reachability.txt` gives every exit row and every pair exactly
+one state: `binary` with the vet case that proves it through
+`webprobe`, `report` with the work that will prove it through the
+binary, or `declared-unconstructible` with the reason the two
+conditions cannot meet in one real run.
+
+Run both suites from the repository root, giving the built binaries:
 
 ```sh
-cargo build -p webprobe
-cargo run -p webprobe-fixtures -- --binary target/debug/webprobe
+cargo build -p webprobe -p webprobe-report-replay
+cargo run -p webprobe-fixtures -- \
+  --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe" \
+  --replay "${CARGO_TARGET_DIR:-target}/debug/webprobe-report-replay"
 ```
 
 The run fails in any of these cases:
 
-- a case's exit code or code set differs from its expectation;
-- the selection holds zero cases;
+- a case's exit code, code set or cause differs from its expectation;
+- the selection holds zero cases, or a report set holds none;
 - a refusal code has no fixture;
-- a document is listed in no `expect.txt`;
+- a document or outcome script is listed in no `expect.txt`;
+- a reachability row or pair is missing, listed twice or unclassified,
+  or disagrees with its precedence case or vet case;
+- an Example C variant expects exit 0;
 - a run leaves files behind.
 
 Each case runs in its own scratch directory, with an empty environment

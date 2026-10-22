@@ -1,0 +1,4 @@
+# optional=#true never absorbs ambiguity: still an execution error
+step ok -
+step error - locator-ambiguous
+step ok expect

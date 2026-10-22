@@ -1,0 +1,13 @@
+# The archive scrape walked with every target absent. The h1 read is not
+# optional, so it errors and the page aborts; nothing after it runs.
+step ok -                        # goto
+step ok -                        # wait-network-idle
+step warn - locator-zero         # remove ... optional=#true, absorbed
+step error - locator-zero        # text "css=h1" as=title
+step not-run -                   # list "css=nav a" as=links
+step not-run -                   # count "css=article" as=n
+step not-run expect              # expect "${n}" gt 0
+step not-run -                   # each "${links}"
+step not-run -                   # if "${n}" gt 5
+step not-run repeat-until        # repeat 24 { press Tab; text focused; until }
+step not-run -                   # retry-until { count .ready; until }

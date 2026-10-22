@@ -1,0 +1,4 @@
+# style asking for an unreported property, optional
+step ok -
+step warn - style-prop-unknown
+step ok expect

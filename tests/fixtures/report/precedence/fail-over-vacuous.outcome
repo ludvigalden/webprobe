@@ -1,0 +1,3 @@
+# a leak-scan hit fails a run whose checks never executed
+leak 1
+step not-run expect

@@ -1,0 +1,8 @@
+# Captures used without checks: printing the unset title is an
+# unset-variable error before any check is reached.
+step ok -                        # goto
+step ok -                        # wait-network-idle
+step warn - locator-zero         # remove, absorbed
+step warn - locator-zero         # text "css=h1" optional=#true, title unset
+step error - unset-variable      # print "${title}"
+step not-run expect              # the check after it never runs

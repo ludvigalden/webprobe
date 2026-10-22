@@ -1,0 +1,3 @@
+# SIGINT and no executed check
+interrupted sigint
+step not-run expect

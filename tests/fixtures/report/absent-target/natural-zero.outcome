@@ -1,0 +1,4 @@
+# natural or hit-test whose target matches nothing
+step ok -
+step error - locator-zero
+step ok expect

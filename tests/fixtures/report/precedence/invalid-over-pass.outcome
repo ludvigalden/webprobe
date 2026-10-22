@@ -1,0 +1,4 @@
+# refused over a run that would otherwise pass
+refused
+step ok -
+step ok expect

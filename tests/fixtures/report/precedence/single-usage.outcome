@@ -1,0 +1,3 @@
+# usage alone; one passing check keeps the run from being vacuous
+usage
+step ok expect

@@ -1,0 +1,4 @@
+# an absent-target read and a failed check in one run: error outranks fail
+step ok -
+step FAIL expect
+step error - locator-zero

@@ -1,0 +1,3 @@
+# SIGTERM alone
+interrupted sigterm
+step ok expect

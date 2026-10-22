@@ -1,8 +1,8 @@
-//! A black-box fixture suite for `webprobe vet`: each case runs the built
-//! binary in its own scratch directory and must match the exit code and
-//! diagnostic codes its `expect.txt` row names.
+//! The vet suite runs the built `webprobe` binary black-box; the report
+//! suite replays outcome scripts through the report replay tool.
 
 mod manifest;
+mod report;
 mod run;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,23 +19,31 @@ use crate::manifest::{Case, Coverage};
 #[derive(Parser)]
 #[command(
     name = "webprobe-fixtures",
-    about = "Run the vet fixture suite against a built webprobe binary",
-    long_about = "Run the vet fixture suite against a built webprobe binary.\n\n\
-        Every case runs the binary once as a child process, with an empty \
+    about = "Run the vet and report fixture suites",
+    long_about = "Run the vet fixture suite against a built webprobe binary and \
+        the report fixture suite against the built report replay tool.\n\n\
+        Every case runs its binary once as a child process, with an empty \
         environment apart from PATH, TMPDIR, HOME and XDG_STATE_HOME, all \
         pointing into a per-case scratch directory under the system \
         temporary directory, which is removed afterwards. No network and \
         no browser are used. One line per case goes to stdout; the run \
-        exits 1 on any mismatch, on zero selected cases, or on a refusal \
-        code without a fixture, and 2 when the suite cannot be read."
+        exits 1 on any mismatch, on zero selected cases, on an empty report \
+        set, on a refusal code without a fixture, or on a missing or \
+        unclassified reachability row, and 2 when a suite cannot be read."
 )]
 struct Cli {
     /// The webprobe binary to exercise
     #[arg(long, value_name = "PATH")]
     binary: PathBuf,
-    /// The fixture suite directory
+    /// The report replay tool to exercise
+    #[arg(long, value_name = "PATH")]
+    replay: PathBuf,
+    /// The vet fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/vet")]
     suite: PathBuf,
+    /// The report fixture suite directory
+    #[arg(long, value_name = "DIR", default_value = "tests/fixtures/report")]
+    report_suite: PathBuf,
     /// The plan crate's refusal table, the list of codes that need fixtures
     #[arg(
         long,
@@ -75,8 +83,24 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .suite
         .canonicalize()
         .map_err(|error| format!("{}: {error}", cli.suite.display()))?;
+    let replay = cli
+        .replay
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.replay.display()))?;
+    let replay_bytes =
+        fs::read(&replay).map_err(|error| format!("{}: {error}", replay.display()))?;
+    let report_suite = cli
+        .report_suite
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.report_suite.display()))?;
     println!("binary {} sha256 {}", binary.display(), run::sha256(&bytes));
+    println!(
+        "replay {} sha256 {}",
+        replay.display(),
+        run::sha256(&replay_bytes)
+    );
     println!("suite {}", suite.display());
+    println!("report suite {}", report_suite.display());
 
     let cases = manifest::cases(&suite)?;
     let defects = manifest::defects(&suite)?;
@@ -89,10 +113,6 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .iter()
         .filter(|case| cli.only.as_deref().is_none_or(|p| case.name.starts_with(p)))
         .collect();
-    if selected.is_empty() {
-        failures.push("zero cases selected; an empty run is never a pass".to_owned());
-    }
-
     let scratch = scratch_root()?;
     let mut passed = 0;
     let mut defect_cases = Vec::new();
@@ -124,6 +144,20 @@ fn suite(cli: &Cli) -> Result<bool, String> {
             let _ = fs::remove_dir_all(&dir);
         }
     }
+    let report = report::suite(
+        &replay,
+        &report_suite,
+        &cases,
+        cli.only.as_deref(),
+        &scratch,
+        cli.keep,
+    )?;
+    failures.extend(report.failures);
+    let total = selected.len() + report.selected;
+    let passed = passed + report.passed;
+    if total == 0 {
+        failures.push("zero cases selected; an empty run is never a pass".to_owned());
+    }
     if !cli.keep {
         fs::remove_dir_all(&scratch).map_err(|error| format!("{}: {error}", scratch.display()))?;
     }
@@ -132,6 +166,15 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     for (category, (total, ok)) in &per_category {
         println!("category {category}: {ok}/{total} passed");
     }
+    for (set, (total, ok)) in &report.per_set {
+        println!("report set {set}: {ok}/{total} passed");
+    }
+    let ledger: Vec<String> = report
+        .ledger
+        .iter()
+        .map(|(state, count)| format!("{state} {count}"))
+        .collect();
+    println!("reachability ledger: {}", ledger.join(", "));
     for case in &defect_cases {
         println!("known upstream defect, asserted as refused: {case}");
     }
@@ -146,9 +189,8 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     }
     let verdict = failures.is_empty();
     println!(
-        "{} cases, {passed} passed, {} failed, {} known upstream defects, {:.2}s: {}",
-        selected.len(),
-        selected.len() - passed,
+        "{total} cases, {passed} passed, {} failed, {} known upstream defects, {:.2}s: {}",
+        total - passed,
         defect_cases.len(),
         start.elapsed().as_secs_f64(),
         if verdict { "PASS" } else { "FAIL" }

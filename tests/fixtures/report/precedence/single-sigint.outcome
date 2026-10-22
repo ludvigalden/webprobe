@@ -1,0 +1,3 @@
+# SIGINT alone
+interrupted sigint
+step ok expect

@@ -1,0 +1,11 @@
+# As h1-optional with both loops removed: only the article check's FAIL
+# remains.
+step ok -                        # goto
+step ok -                        # wait-network-idle
+step warn - locator-zero         # remove, absorbed
+step warn - locator-zero         # text "css=h1" optional=#true
+step ok -                        # list: empty
+step ok -                        # count: zero
+step FAIL expect                 # expect "${n}" gt 0
+step ok -                        # each: no iterations
+step ok -                        # if: else branch

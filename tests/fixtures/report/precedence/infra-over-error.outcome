@@ -1,0 +1,4 @@
+# infrastructure and an errored step
+infra lease-timeout
+step ok expect
+step error - locator-zero

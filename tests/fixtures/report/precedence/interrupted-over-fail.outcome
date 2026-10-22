@@ -1,0 +1,3 @@
+# SIGINT and a failed check
+interrupted sigint
+step FAIL expect

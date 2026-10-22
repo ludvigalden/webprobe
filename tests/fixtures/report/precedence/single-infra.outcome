@@ -1,0 +1,3 @@
+# infrastructure failure alone
+infra lease-timeout
+step ok expect

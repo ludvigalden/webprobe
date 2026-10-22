@@ -1,0 +1,4 @@
+# overflow-x whose within= locator matches nothing
+step ok -
+step error - locator-zero
+step ok expect

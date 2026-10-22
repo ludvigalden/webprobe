@@ -34,6 +34,41 @@ pub(crate) struct Coverage {
     pub(crate) via: Option<String>,
 }
 
+/// One reachability ledger row: an exit row or precedence pair and how
+/// it is proven.
+pub(crate) struct Reach {
+    /// `row=<code>` or `pair=<higher>><lower>`.
+    pub(crate) key: String,
+    pub(crate) state: String,
+    pub(crate) options: BTreeMap<String, String>,
+}
+
+/// The reachability ledger, one row per line.
+pub(crate) fn ledger(path: &Path) -> Result<Vec<Reach>, String> {
+    let mut out = Vec::new();
+    for (line, fields) in rows(path)? {
+        let at = format!("{}:{line}", path.display());
+        let [key, state, rest @ ..] = fields.as_slice() else {
+            return Err(format!("{at}: expected `row-or-pair state [key=value]`"));
+        };
+        let mut options = BTreeMap::new();
+        for option in rest {
+            let (name, value) = option
+                .split_once('=')
+                .ok_or_else(|| format!("{at}: option {option:?} is not key=value"))?;
+            if options.insert(name.to_owned(), value.to_owned()).is_some() {
+                return Err(format!("{at}: option {name} is given twice"));
+            }
+        }
+        out.push(Reach {
+            key: key.clone(),
+            state: state.clone(),
+            options,
+        });
+    }
+    Ok(out)
+}
+
 /// Every `expect.txt` under `suite`, in path order.
 pub(crate) fn cases(suite: &Path) -> Result<Vec<Case>, String> {
     let mut manifests = Vec::new();

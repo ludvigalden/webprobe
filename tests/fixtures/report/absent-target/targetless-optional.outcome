@@ -1,0 +1,4 @@
+# optional=#true on a targetless read is refused at vet
+refused
+step ok -
+step ok expect

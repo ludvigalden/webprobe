@@ -15,3 +15,5 @@ header-root-twice             2    -              doc=header-root-twice.kdl root
 root-not-a-directory          6    -              doc=persist-invalid.kdl args="vet --root does-not-exist" runs=0
 unknown-verb                  6    -              doc=persist-invalid.kdl args="frobnicate" runs=0
 unknown-flag                  6    -              doc=persist-invalid.kdl args="vet --frob" runs=0
+bad-root-broken-state         6    -              doc=persist-invalid.kdl args="vet --root does-not-exist" state=file runs=0
+unknown-flag-valid-document   6    -              doc=at-cap.kdl args="vet --frob" runs=0

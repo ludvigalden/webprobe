@@ -1,0 +1,4 @@
+# every check errored: an errored check judged nothing, but the error outranks vacuity
+step ok -
+step error expect locator-zero
+step error expect-focused locator-zero

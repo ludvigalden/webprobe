@@ -1,0 +1,3 @@
+# a fail-guard that fired is a counted FAIL
+step ok -
+step FAIL fail-guard

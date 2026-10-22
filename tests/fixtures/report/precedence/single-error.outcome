@@ -1,0 +1,3 @@
+# one errored step beside one passing check
+step ok expect
+step error - locator-zero

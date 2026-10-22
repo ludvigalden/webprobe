@@ -1,0 +1,4 @@
+# an optional miss leaves the variable unset, and a later check using it errors
+step ok -
+step warn - locator-zero
+step error expect unset-variable

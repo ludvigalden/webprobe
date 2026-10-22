@@ -1,0 +1,4 @@
+# a single-element read matching more than one element
+step ok -
+step error - locator-ambiguous
+step ok expect

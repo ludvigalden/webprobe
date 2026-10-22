@@ -34,6 +34,7 @@ maybe-unbound.kdl                    2    unbound-variable
 navigation-only.kdl                  2    static-vacuous
 opaque-init-script.kdl               2    opaque-under-light
 optional-na.kdl                      2    optional-not-applicable
+optional-na-list.kdl                 2    optional-not-applicable
 page-closed.kdl                      2    page-closed
 page-unknown.kdl                     2    page-unknown
 probe-repeated.kdl                   2    probe-repeated

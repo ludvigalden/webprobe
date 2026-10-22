@@ -1,0 +1,16 @@
+# The h1 read made optional too: the walk continues. The article check
+# fails on zero articles, then the Tab walk's focused read finds no
+# active element and errors. Error outranks fail.
+step ok -                        # goto
+step ok -                        # wait-network-idle
+step warn - locator-zero         # remove, absorbed
+step warn - locator-zero         # text "css=h1" optional=#true, title unset
+step ok -                        # list: the empty list is a value
+step ok -                        # count: zero is a value
+step FAIL expect                 # expect "${n}" gt 0
+step ok -                        # each over the empty list: no iterations
+step ok -                        # if 0 gt 5: else branch, print
+step ok -                        # press "Tab"
+step error - locator-zero        # text focused: no active element
+step not-run repeat-until        # until: never reached
+step not-run -                   # retry-until

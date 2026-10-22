@@ -1,0 +1,13 @@
+[package]
+name = "webprobe-report-replay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+webprobe-report = { path = "../../../pkg/rs/report" }

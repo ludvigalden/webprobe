@@ -1,0 +1,4 @@
+# refused and SIGINT
+refused
+interrupted sigint
+step ok expect

@@ -1,0 +1,13 @@
+# Example C, the archive scrape, walked with every target absent, and
+# its five robustness variants. Each exit is transcribed by hand from
+# the absent-target rule and the ratified precedence order. No variant
+# may exit 0: the suite refuses any case here that expects 0. The
+# variant with every read optional and no check is refused at vet (2)
+# and is shown through the binary by the vet suite.
+# case                        exit  cause            options
+null-walk.outcome              3    locator-zero
+h1-optional.outcome            3    locator-zero     stdout="over fail"
+no-repeat.outcome              3    -                stdout="over fail"
+no-loops.outcome               1    -
+check-in-branch.outcome        5    dynamic-vacuous
+unset-interpolated.outcome     3    unset-variable

@@ -1,0 +1,4 @@
+# cookies name= matching several cookies
+step ok -
+step error - locator-ambiguous
+step ok expect

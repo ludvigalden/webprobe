@@ -1,0 +1,4 @@
+# the same read with optional=#true: absorbed as warn, variable left unset and never used
+step ok -
+step warn - locator-zero
+step ok expect

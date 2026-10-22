@@ -1,0 +1,13 @@
+# As h1-optional with the Tab walk removed: the readiness loop never
+# sees .ready, exhausts its bound and errors as a timeout. Error
+# outranks the article check's FAIL.
+step ok -                        # goto
+step ok -                        # wait-network-idle
+step warn - locator-zero         # remove, absorbed
+step warn - locator-zero         # text "css=h1" optional=#true
+step ok -                        # list: empty
+step ok -                        # count: zero
+step FAIL expect                 # expect "${n}" gt 0
+step ok -                        # each: no iterations
+step ok -                        # if: else branch
+step error -                     # retry-until max=20 exhausted: timeout

@@ -1,0 +1,11 @@
+# The only check moved inside the if, every read optional and the loops
+# removed: on the empty page the branch is not taken, so the run has a
+# check site but executed none.
+step ok -                        # goto
+step ok -                        # wait-network-idle
+step warn - locator-zero         # remove, absorbed
+step warn - locator-zero         # text "css=h1" optional=#true
+step ok -                        # list: empty
+step ok -                        # count: zero
+step ok -                        # each: no iterations
+step not-run expect              # if "${n}" gt 5 { expect ... }: branch not taken

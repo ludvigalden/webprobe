@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 
 const KDLITH_REPOSITORY: &str = "https://github.com/ludvigalden/kdlith";
 const FORBIDDEN: [&str; 2] = ["vista", "playwright"];
+/// The package that ships; nothing under `tests/` may reach it.
+const SHIPPED: &str = "webprobe";
 
 /// Run every assertion and report every violation found.
 pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
@@ -30,11 +32,15 @@ pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
     }
 
     let mut member_names = BTreeSet::new();
+    let mut test_tools = BTreeSet::new();
     for member in &members {
         let dir = root.join(member);
         let text = read(&dir.join("Cargo.toml"))?;
         match package_name(&text) {
             Some(name) => {
+                if member.starts_with("tests/") {
+                    test_tools.insert(name.clone());
+                }
                 member_names.insert(name);
             }
             None => findings.push(format!("lockcheck: {member}/Cargo.toml names no package")),
@@ -50,6 +56,8 @@ pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
         }
     }
 
+    shipped_closure(&lock, &test_tools, &mut findings);
+
     let lowered = lock.to_lowercase();
     for word in FORBIDDEN {
         if lowered.contains(word) {
@@ -62,6 +70,31 @@ pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
         Ok(())
     } else {
         Err(findings)
+    }
+}
+
+/// The shipped binary's dependency closure holds no test tool, so
+/// nothing a fixture suite drives can reach a release.
+fn shipped_closure(lock: &str, test_tools: &BTreeSet<String>, findings: &mut Vec<String>) {
+    let packages = packages(lock);
+    if !packages.iter().any(|package| package.name == SHIPPED) {
+        findings.push(format!("lockcheck: Cargo.lock has no `{SHIPPED}` package"));
+        return;
+    }
+    let mut reached = BTreeSet::new();
+    let mut stack = vec![SHIPPED.to_owned()];
+    while let Some(name) = stack.pop() {
+        if !reached.insert(name.clone()) {
+            continue;
+        }
+        for package in packages.iter().filter(|package| package.name == name) {
+            stack.extend(package.dependencies.iter().cloned());
+        }
+    }
+    for tool in test_tools.intersection(&reached) {
+        findings.push(format!(
+            "lockcheck: `{SHIPPED}` depends on the test tool `{tool}`"
+        ));
     }
 }
 
@@ -161,6 +194,8 @@ struct Package<'a> {
     name: String,
     version: &'a str,
     source: Option<&'a str>,
+    /// Dependency names, without any version or source qualifier.
+    dependencies: Vec<String>,
 }
 
 /// Every `[[package]]` block of the lock file.
@@ -173,8 +208,25 @@ fn packages(lock: &str) -> Vec<Package<'_>> {
                 name: field("name")?.to_owned(),
                 version: field("version").unwrap_or("?"),
                 source: field("source"),
+                dependencies: dependencies(block),
             })
         })
+        .collect()
+}
+
+/// The names in a package block's `dependencies = [ ... ]` list; an
+/// entry may carry a version after the name (`"name 1.0"`).
+fn dependencies(block: &str) -> Vec<String> {
+    let Some(start) = block.find("dependencies = [") else {
+        return Vec::new();
+    };
+    let list = &block[start..];
+    let list = &list[..list.find(']').unwrap_or(list.len())];
+    list.split('"')
+        .skip(1)
+        .step_by(2)
+        .filter_map(|entry| entry.split_whitespace().next())
+        .map(str::to_owned)
         .collect()
 }
 

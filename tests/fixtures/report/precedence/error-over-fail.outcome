@@ -1,0 +1,3 @@
+# one failed check and one errored step: part of the document went unchecked
+step FAIL expect
+step error - locator-zero

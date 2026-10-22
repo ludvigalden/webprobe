@@ -1,0 +1,4 @@
+# style asking for a property the engine does not report
+step ok -
+step error - style-prop-unknown
+step ok expect

@@ -1,0 +1,4 @@
+# count matching nothing: zero is a value, and a check on it holds
+step ok -
+step ok -
+step ok expect

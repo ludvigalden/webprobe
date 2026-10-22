@@ -1,0 +1,2 @@
+# every check errored, so none executed
+step error expect unset-variable

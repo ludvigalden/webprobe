@@ -1,0 +1,46 @@
+# The total precedence order, one case per exit row and one per ordered
+# pair of condition classes. Every exit is transcribed by hand from the
+# ratified order
+#
+#   6 usage > 2 invalid > 130/143 interrupted > 4 infra > 3 error
+#     > 1 fail > 5 vacuous > 0 pass
+#
+# and never taken from a run.
+# case                              exit  cause            options
+single-usage.outcome                 6    -                row=6
+single-invalid.outcome               2    -                row=2
+single-sigint.outcome              130    sigint           row=130
+single-sigterm.outcome             143    sigterm          row=143
+single-infra.outcome                 4    lease-timeout    row=4
+single-error.outcome                 3    locator-zero     row=3
+single-fail.outcome                  1    -                row=1
+single-vacuous.outcome               5    dynamic-vacuous  row=5
+single-pass.outcome                  0    -                row=0
+usage-over-invalid.outcome           6    -                pair=6>2
+usage-over-interrupted.outcome       6    -                pair=6>130/143
+usage-over-infra.outcome             6    -                pair=6>4
+usage-over-error.outcome             6    -                pair=6>3
+usage-over-fail.outcome              6    -                pair=6>1
+usage-over-vacuous.outcome           6    -                pair=6>5
+usage-over-pass.outcome              6    -                pair=6>0
+invalid-over-interrupted.outcome     2    -                pair=2>130/143
+invalid-over-infra.outcome           2    -                pair=2>4
+invalid-over-error.outcome           2    -                pair=2>3
+invalid-over-fail.outcome            2    -                pair=2>1
+invalid-over-vacuous.outcome         2    -                pair=2>5
+invalid-over-pass.outcome            2    -                pair=2>0
+interrupted-over-infra.outcome     130    sigint           pair=130/143>4
+interrupted-over-error.outcome     130    sigint           pair=130/143>3
+interrupted-over-fail.outcome      130    sigint           pair=130/143>1
+interrupted-over-vacuous.outcome   130    sigint           pair=130/143>5
+interrupted-over-pass.outcome      130    sigint           pair=130/143>0
+infra-over-error.outcome             4    lease-timeout    pair=4>3
+infra-over-fail.outcome              4    lease-timeout    pair=4>1
+infra-over-vacuous.outcome           4    lease-timeout    pair=4>5
+infra-over-pass.outcome              4    lease-timeout    pair=4>0
+error-over-fail.outcome              3    locator-zero     pair=3>1 stdout="reason error (step 1 locator-zero) over fail"
+error-over-vacuous.outcome           3    unset-variable   pair=3>5
+error-over-pass.outcome              3    locator-zero     pair=3>0
+fail-over-vacuous.outcome            1    -                pair=1>5 stdout="reason fail (leak scan hit 1)"
+fail-over-pass.outcome               1    -                pair=1>0
+vacuous-over-pass.outcome            5    dynamic-vacuous  pair=5>0

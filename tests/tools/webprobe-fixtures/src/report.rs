@@ -1,0 +1,316 @@
+//! The report suite: outcome scripts replayed through the report crate's
+//! replay tool, each checked against an exit transcribed by hand, plus
+//! the reachability ledger that says how every exit row and precedence
+//! pair is proven.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::manifest::{self, Case};
+use crate::run;
+
+/// The ratified total precedence order, highest first. Signals share a
+/// rank and form one class in the pair list.
+const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
+
+/// The exit rows: every code the table defines.
+const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
+
+/// The fixture sets the suite must hold, each non-empty.
+const SETS: [&str; 4] = ["precedence", "absent-target", "example-c", "vacuity"];
+
+const STATES: [&str; 3] = ["binary", "report", "declared-unconstructible"];
+
+/// What the report suite found.
+pub(crate) struct Outcome {
+    pub(crate) selected: usize,
+    pub(crate) passed: usize,
+    pub(crate) per_set: BTreeMap<String, (usize, usize)>,
+    pub(crate) failures: Vec<String>,
+    pub(crate) ledger: BTreeMap<String, usize>,
+}
+
+/// Census the suite and ledger, then replay the selected cases, each in
+/// its own scratch directory under `scratch`.
+pub(crate) fn suite(
+    replay: &Path,
+    dir: &Path,
+    vet: &[Case],
+    only: Option<&str>,
+    scratch: &Path,
+    keep: bool,
+) -> Result<Outcome, String> {
+    let cases: Vec<Case> = manifest::cases(dir)?
+        .into_iter()
+        .map(|mut case| {
+            case.name = format!("report/{}", case.name);
+            case
+        })
+        .collect();
+    let mut failures = census(dir, &cases)?;
+    let ledger = manifest::ledger(&dir.join("reachability.txt"))?;
+    failures.extend(reachability(&ledger, &cases, vet));
+    let mut states = BTreeMap::new();
+    for row in &ledger {
+        *states.entry(row.state.clone()).or_default() += 1;
+    }
+
+    let selected: Vec<&Case> = cases
+        .iter()
+        .filter(|case| only.is_none_or(|prefix| case.name.starts_with(prefix)))
+        .collect();
+    let mut passed = 0;
+    let mut per_set: BTreeMap<String, (usize, usize)> = BTreeMap::new();
+    for (index, case) in selected.iter().enumerate() {
+        let case_dir = scratch.join(format!("report-{index:03}"));
+        let outcome = one(replay, dir, case, &case_dir);
+        let tally = per_set.entry(case.category.clone()).or_default();
+        tally.0 += 1;
+        match outcome {
+            Ok(note) => {
+                tally.1 += 1;
+                passed += 1;
+                println!("pass  {}{note}", case.name);
+            }
+            Err(why) => {
+                println!("FAIL  {}  {why}", case.name);
+                failures.push(format!("{}: {why}", case.name));
+            }
+        }
+        if keep {
+            println!("      scratch {}", case_dir.display());
+        } else {
+            let _ = fs::remove_dir_all(&case_dir);
+        }
+    }
+    Ok(Outcome {
+        selected: selected.len(),
+        passed,
+        per_set,
+        failures,
+        ledger: states,
+    })
+}
+
+/// Replay one script with a fenced environment whose state home is the
+/// case's scratch, and compare the exit, cause and stdout.
+fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String, String> {
+    let script = dir.join(&case.category).join(&case.id);
+    let state = scratch.join("state");
+    let tmp = scratch.join("tmp");
+    run::make_dir(&state)?;
+    run::make_dir(&tmp)?;
+    let output = Command::new(replay)
+        .arg(&script)
+        .current_dir(scratch)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", &tmp)
+        .env("HOME", scratch)
+        .env("XDG_STATE_HOME", &state)
+        .env("LANG", "C")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("spawn {}: {error}", replay.display()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+
+    let mut problems = Vec::new();
+    let exit = output.status.code();
+    if exit != Some(case.exit) {
+        problems.push(format!(
+            "exit {} (expected {})",
+            exit.map_or("signal".to_owned(), |code| code.to_string()),
+            case.exit
+        ));
+    }
+    if !stdout.starts_with(&format!("exit {} ", case.exit)) {
+        problems.push("stdout does not report the expected exit".to_owned());
+    }
+    let cause = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("cause "))
+        .and_then(|rest| rest.split_whitespace().nth(1))
+        .unwrap_or("");
+    let expected = case.codes.first().map_or("-", String::as_str);
+    if cause != expected {
+        problems.push(format!("cause {cause:?} (expected {expected:?})"));
+    }
+    if let Some(needle) = case.option("stdout")
+        && !stdout.contains(needle)
+    {
+        problems.push(format!("stdout lacks {needle:?}"));
+    }
+    persisted(&state, &stdout, &mut problems);
+    let staged = fs::read_dir(&tmp)
+        .map_err(|error| format!("{}: {error}", tmp.display()))?
+        .count();
+    if staged != 0 {
+        problems.push(format!("{staged} temporary files left behind"));
+    }
+    if problems.is_empty() {
+        Ok(format!("  exit {}", case.exit))
+    } else {
+        let first = stderr.lines().next().unwrap_or("");
+        Err(format!("{}; stderr: {first}", problems.join("; ")))
+    }
+}
+
+/// The replay wrote exactly one run directory, inside the scratch state
+/// home, holding the verdict it printed.
+fn persisted(state: &Path, stdout: &str, problems: &mut Vec<String>) {
+    let runs = state.join("webprobe-report-replay").join("runs");
+    let dirs: Vec<PathBuf> = fs::read_dir(&runs)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .collect()
+        })
+        .unwrap_or_default();
+    let [dir] = dirs.as_slice() else {
+        problems.push(format!("expected one run directory, found {}", dirs.len()));
+        return;
+    };
+    match fs::read_to_string(dir.join("verdict.txt")) {
+        Ok(text) if text == stdout => {}
+        Ok(_) => problems.push("verdict.txt differs from stdout".to_owned()),
+        Err(error) => problems.push(format!("verdict.txt: {error}")),
+    }
+}
+
+/// Every set exists and is non-empty, every script is listed once, and
+/// no Example C variant expects a pass.
+fn census(dir: &Path, cases: &[Case]) -> Result<Vec<String>, String> {
+    let mut failures = Vec::new();
+    for set in SETS {
+        let count = cases.iter().filter(|case| case.category == set).count();
+        if count == 0 {
+            failures.push(format!(
+                "report set {set} has no cases; an empty set is never a pass"
+            ));
+        }
+    }
+    let mut listed = BTreeSet::new();
+    for case in cases {
+        if !listed.insert(dir.join(&case.category).join(&case.id)) {
+            failures.push(format!("{}: case listed twice", case.name));
+        }
+        if case.codes.len() > 1 {
+            failures.push(format!("{}: a case names at most one cause", case.name));
+        }
+        if case.category == "example-c" && case.exit == 0 {
+            failures.push(format!(
+                "{}: an Example C variant expects exit 0; no null walk may pass",
+                case.name
+            ));
+        }
+    }
+    for set in SETS {
+        let set_dir = dir.join(set);
+        let Ok(entries) = fs::read_dir(&set_dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "outcome") && !listed.contains(&path) {
+                failures.push(format!("{} is in no expect.txt", path.display()));
+            }
+        }
+    }
+    Ok(failures)
+}
+
+/// The ledger names every exit row and precedence pair exactly once
+/// with a known state, each `binary` entry points at a vet case with
+/// the right exit, and each row and pair has a precedence case whose
+/// exit agrees with the order.
+fn reachability(ledger: &[manifest::Reach], cases: &[Case], vet: &[Case]) -> Vec<String> {
+    let mut failures = Vec::new();
+    let mut wanted: BTreeMap<String, i32> = BTreeMap::new();
+    for row in ROWS {
+        wanted.insert(format!("row={row}"), row.parse().unwrap_or(-1));
+    }
+    for (high, upper) in ORDER.iter().enumerate() {
+        for lower in &ORDER[high + 1..] {
+            let winner = upper.split('/').next().unwrap_or(upper);
+            wanted.insert(
+                format!("pair={upper}>{lower}"),
+                winner.parse().unwrap_or(-1),
+            );
+        }
+    }
+
+    let mut seen = BTreeSet::new();
+    for row in ledger {
+        let Some(&exit) = wanted.get(&row.key) else {
+            failures.push(format!(
+                "reachability: {} is not an exit row or precedence pair",
+                row.key
+            ));
+            continue;
+        };
+        if !seen.insert(row.key.clone()) {
+            failures.push(format!("reachability: {} is listed twice", row.key));
+        }
+        if !STATES.contains(&row.state.as_str()) {
+            failures.push(format!(
+                "reachability: {} is unclassified (state {:?})",
+                row.key, row.state
+            ));
+            continue;
+        }
+        let detail = match row.state.as_str() {
+            "binary" => "vet",
+            "report" => "owner",
+            _ => "reason",
+        };
+        let Some(value) = row.options.get(detail).filter(|value| !value.is_empty()) else {
+            failures.push(format!(
+                "reachability: {} is {} but names no {detail}=",
+                row.key, row.state
+            ));
+            continue;
+        };
+        if row.state == "binary" {
+            match vet.iter().find(|case| &case.name == value) {
+                None => failures.push(format!(
+                    "reachability: {}: vet case {value} does not exist",
+                    row.key
+                )),
+                Some(case) if case.exit != exit => failures.push(format!(
+                    "reachability: {}: vet case {value} expects exit {}, not {exit}",
+                    row.key, case.exit
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    for (key, exit) in &wanted {
+        if !seen.contains(key) {
+            failures.push(format!(
+                "reachability: {key} is missing; every row and pair needs a state"
+            ));
+        }
+        let shown: Vec<&Case> = cases
+            .iter()
+            .filter(|case| case.category == "precedence")
+            .filter(|case| {
+                let (kind, value) = key.split_once('=').unwrap_or((key, ""));
+                case.option(kind) == Some(value)
+            })
+            .collect();
+        match shown.as_slice() {
+            [case] if case.exit == *exit => {}
+            [case] => failures.push(format!(
+                "reachability: {key}: {} expects exit {}, but the order gives {exit}",
+                case.name, case.exit
+            )),
+            [] => failures.push(format!("reachability: {key} has no precedence case")),
+            _ => failures.push(format!("reachability: {key} has several precedence cases")),
+        }
+    }
+    failures
+}

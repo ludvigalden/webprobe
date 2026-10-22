@@ -477,6 +477,13 @@ name = "webprobe-report"
 version = "0.1.0"
 
 [[package]]
+name = "webprobe-report-replay"
+version = "0.1.0"
+dependencies = [
+ "webprobe-report",
+]
+
+[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

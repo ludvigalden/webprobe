@@ -1,0 +1,3 @@
+# a silent fail-guard beside one passing check: the check makes the run judged
+step ok fail-guard
+step ok expect

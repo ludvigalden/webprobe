@@ -1,0 +1,3 @@
+# infrastructure and a failed check
+infra lease-timeout
+step FAIL expect

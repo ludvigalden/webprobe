@@ -1,0 +1,4 @@
+# SIGINT over a run that would otherwise pass
+interrupted sigint
+step ok -
+step ok expect

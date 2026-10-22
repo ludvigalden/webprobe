@@ -1,0 +1,4 @@
+# usage and an errored step
+usage
+step ok expect
+step error - locator-zero

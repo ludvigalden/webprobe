@@ -1,0 +1,4 @@
+# an optional miss whose variable is never used: warn only
+step ok -
+step warn - locator-zero
+step ok expect

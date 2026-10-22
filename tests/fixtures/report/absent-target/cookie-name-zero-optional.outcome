@@ -1,0 +1,4 @@
+# cookies name= matching no cookie, optional
+step ok -
+step warn - locator-zero
+step ok expect

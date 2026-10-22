@@ -1,0 +1,4 @@
+# style or box whose locator matches nothing, optional
+step ok -
+step warn - locator-zero
+step ok expect

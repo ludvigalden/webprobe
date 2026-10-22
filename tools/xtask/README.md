@@ -50,4 +50,7 @@ kdlith is the only first-party dependency. The check fails unless:
 2. no path dependency resolves outside the workspace root: every
    source-less package in the lock is a workspace member, and every
    `path =` in a member manifest stays under the root;
-3. `Cargo.lock` never mentions `vista` or `playwright`.
+3. `Cargo.lock` never mentions `vista` or `playwright`;
+4. the shipped `webprobe` package's dependency closure contains no
+   workspace member under `tests/`, so the fixture harness and the
+   report replay tool can never reach a release.

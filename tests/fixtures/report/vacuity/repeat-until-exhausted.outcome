@@ -1,0 +1,3 @@
+# a repeat that exhausted its bound is a FAIL
+step ok -
+step FAIL repeat-until

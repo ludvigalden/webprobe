@@ -1,0 +1,3 @@
+# a fail-guard that never fired proves nothing and is not counted
+step ok -
+step ok fail-guard

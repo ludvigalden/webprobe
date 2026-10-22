@@ -1,0 +1,4 @@
+# refused and an errored step
+refused
+step ok expect
+step error - locator-zero

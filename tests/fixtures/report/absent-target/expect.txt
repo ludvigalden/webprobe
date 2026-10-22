@@ -1,0 +1,37 @@
+# The absent-target rule: a read whose target is absent is an execution
+# error (3), never a null capture; optional=#true absorbs absence into
+# warn and leaves the variable unset, never ambiguity; optional on a read
+# with no absence to absorb is a vet refusal (2). Every exit is
+# transcribed by hand from that rule and the ratified precedence order.
+# The vet refusals are also shown through the binary by the vet suite's
+# optional-na and optional-na-list fixtures.
+# case                              exit  cause              options
+text-zero.outcome                    3    locator-zero
+text-zero-optional.outcome           0    -
+attr-element-zero.outcome            3    locator-zero
+attr-element-zero-optional.outcome   0    -
+attr-name-absent.outcome             3    attr-absent
+attr-name-absent-optional.outcome    0    -
+list-zero.outcome                    0    -
+list-field-absent.outcome            3    field-absent
+list-optional.outcome                2    -
+count-zero.outcome                   0    -
+count-optional.outcome               2    -
+style-zero.outcome                   3    locator-zero
+style-zero-optional.outcome          0    -
+style-prop-unknown.outcome           3    style-prop-unknown
+style-prop-unknown-optional.outcome  0    -
+overflow-within-zero.outcome         3    locator-zero
+overflow-within-zero-optional.outcome 0   -
+natural-zero.outcome                 3    locator-zero
+natural-zero-optional.outcome        0    -
+cookie-name-zero.outcome             3    locator-zero
+cookie-name-several.outcome          3    locator-ambiguous
+cookie-name-zero-optional.outcome    0    -
+targetless-read.outcome              0    -
+targetless-optional.outcome          2    -
+ambiguous.outcome                    3    locator-ambiguous
+ambiguous-optional.outcome           3    locator-ambiguous
+unset-variable-used.outcome          3    unset-variable
+unset-variable-unused.outcome        0    -
+absent-target-beside-fail.outcome    3    locator-zero       stdout="over fail"
