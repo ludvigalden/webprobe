@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use webprobe_report::{
-    Emitter, Event, Format, LeakScan, Level, Limitation, RedactionFailed, RunMeta, Secrets,
-    Summary, Verdict, VerdictRecord,
+    Code, Condition, Emitter, Event, Format, LeakScan, Level, Limitation, RedactionFailed, RunMeta,
+    RunTree, Secrets, Summary, Verdict, VerdictRecord,
 };
 
 /// The tool's own failure: an unreadable or malformed script, or a run
@@ -49,6 +49,7 @@ Script lines (`#` starts a comment):
   secret <name> <source> <value>                (capture param let provider env)
   taint <name> <derived>                        (a value interpolated from <name>)
   artifact <name> <text...>                     (a text artifact in the run directory)
+  artifact-bytes <name> <count>                 (a text artifact of <count> filler bytes)
   step options for presentation: node=N value=V show=S report=yes
 ";
 
@@ -107,8 +108,23 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
     if let Err(why) = dry_funnel(&script, &secrets) {
         return Ok(redaction_failed(&why));
     }
-    let dir = run_dir(path)?;
-    write_artifacts(&dir, &script.artifacts)?;
+    let tree = run_tree(path)?;
+    let dir = tree.path().to_path_buf();
+    // A declared artifact that is not in the tree after the writes is
+    // a persistence failure: the run is never green without it.
+    let names: Vec<String> = script
+        .artifacts
+        .iter()
+        .map(|(name, _)| format!("artifacts/{name}"))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let written = write_artifacts(&tree, &script.artifacts);
+    if written.is_err() || !tree.absent(&names).is_empty() {
+        if let Err(why) = written {
+            eprintln!("webprobe-report-replay: persistence-failed: {why}");
+        }
+        script.run.raise(Condition::Infra(Code::PersistenceFailed));
+    }
     let scan_result = match leak_scan(&dir, &script.artifacts, &secrets) {
         Ok(scan) => scan,
         Err(code) => return Ok(code),
@@ -280,40 +296,38 @@ fn dry_funnel(script: &script::Script, secrets: &Secrets) -> Result<(), String> 
     Ok(())
 }
 
-/// A fresh run directory under the caller's state home, never anywhere
-/// the caller did not name.
-fn run_dir(script: &Path) -> Result<PathBuf, String> {
+/// A fresh run tree under the caller's state home, never anywhere the
+/// caller did not name, created by the report crate as the binary's is.
+fn run_tree(script: &Path) -> Result<RunTree, String> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|value| !value.is_empty())
         .ok_or("XDG_STATE_HOME is not set; replay run directories have no fallback location")?;
     let stem = script
         .file_stem()
         .map_or_else(|| "script".into(), |stem| stem.to_string_lossy());
-    let dir = Path::new(&state)
+    let runs = Path::new(&state)
         .join("webprobe-report-replay")
-        .join("runs")
-        .join(format!("{stem}-{}", std::process::id()));
+        .join("runs");
+    let tree = RunTree::create(&runs, &format!("{stem}-{}", std::process::id()))
+        .map_err(|error| error.to_string())?;
+    let artifacts = tree.path().join("artifacts");
     fs::DirBuilder::new()
-        .recursive(true)
         .mode(0o700)
-        .create(&dir)
-        .map_err(|error| format!("{}: {error}", dir.display()))?;
-    Ok(dir)
+        .create(&artifacts)
+        .map_err(|error| format!("{}: {error}", artifacts.display()))?;
+    Ok(tree)
 }
 
-/// Write the declared text artifacts into the run directory.
-fn write_artifacts(dir: &Path, artifacts: &[(String, String)]) -> Result<(), String> {
-    let artifacts_dir = dir.join("artifacts");
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&artifacts_dir)
-        .map_err(|error| format!("{}: {error}", artifacts_dir.display()))?;
+/// Write every declared text artifact through the tree, each durably;
+/// one that fails does not stop the rest.
+fn write_artifacts(tree: &RunTree, artifacts: &[(String, String)]) -> Result<(), String> {
+    let mut first = None;
     for (name, content) in artifacts {
-        let file = artifacts_dir.join(name);
-        fs::write(&file, content).map_err(|error| format!("{}: {error}", file.display()))?;
+        if let Err(error) = tree.write(&format!("artifacts/{name}"), content.as_bytes()) {
+            first.get_or_insert(error.to_string());
+        }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }
 
 /// What the leak scan over the persisted artifacts found.
@@ -353,6 +367,9 @@ fn leak_scan(dir: &Path, artifacts: &[(String, String)], secrets: &Secrets) -> R
     let mut hits = 0u32;
     for name in artifacts.iter().map(|(name, _)| name) {
         let file = dir.join("artifacts").join(name);
+        if !file.is_file() {
+            continue;
+        }
         let bytes = fs::read(&file)
             .map_err(|error| redaction_failed(&format!("{}: {error}", file.display())))?;
         if secrets.found_in(&bytes) {

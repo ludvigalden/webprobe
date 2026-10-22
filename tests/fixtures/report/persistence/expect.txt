@@ -1,0 +1,7 @@
+# A persistence failure paired with each verdict it outranks, with a
+# control showing the same artifact writes when the limit is lifted.
+# case                        exit  codes              options
+fail-plus-unwritable.outcome     4    persistence-failed  fsize=8 stderr="persistence-failed" stdout="persistence-failed" tree-absent=artifacts/payload
+fail-artifact-control.outcome    1    -                   tree-present=artifacts/payload
+pass-plus-unwritable.outcome     4    persistence-failed  fsize=8 tree-absent=artifacts/payload
+vacuous-plus-unwritable.outcome  4    persistence-failed  fsize=8 tree-absent=artifacts/payload

@@ -1,0 +1,4 @@
+# a FAIL step beside a declared artifact that cannot be written:
+# the persistence failure outranks the FAIL
+step FAIL expect
+artifact-bytes payload 40960

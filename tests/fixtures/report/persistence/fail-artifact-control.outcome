@@ -1,0 +1,3 @@
+# the same FAIL and artifact with the write succeeding: the FAIL stands
+step FAIL expect
+artifact-bytes payload 40960

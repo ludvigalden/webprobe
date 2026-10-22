@@ -32,7 +32,6 @@ with 0 (valid), 2 (refused), 4 (infrastructure) or 6 (usage) only.
 | `--class light\|full`                | treated exactly like a `class` declaration; conflicting with the document's own declaration is a refusal |
 | `--format text\|ndjson\|json`        | the output encoding (default `text`)                                                                     |
 | `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                    |
-| `--artifacts DIR`                    | where the run directory is created                                                                       |
 | `--bail`                             | stop at the first FAIL instead of running every matrix cell                                              |
 | `--providers FILE`                   | the provider manifest (see `providers.md`)                                                               |
 
@@ -51,29 +50,35 @@ deep: an imported fragment file cannot import further.
 
 ## Run artifacts
 
-Each run gets one directory, by default under
+Every run gets one directory under
 `$XDG_STATE_HOME/webprobe/runs/<runid>/` (falling back to
-`~/.local/state/webprobe/runs/`). The run id is the id of the run's
-lease. The directory is the durable record of the run; there is no
-other result store.
+`~/.local/state/webprobe/runs/`); no flag chooses the location. The run
+id is the id of the run's lease; `vet`, which leases nothing, uses an
+interim id. The directory is the durable record of the run; there is no
+other result store. All three record files carry `schemaVersion`, which
+grows additively only.
 
 ```text
 runs/<runid>/
 ├── input.kdl        the stdin bytes, verbatim
-├── run.json         run record: lease, digests, class, counts, exit code
-├── events.ndjson    the per-step event stream (always at trace level)
-├── result.json      the end-of-run document
+├── run.json         provenance: run id, input digests, root, class, lease, timings, exit
+├── events.ndjson    the per-step event stream, always at trace level
+├── result.json      the end-of-run document, byte-identical to
+│                    `--format json --level trace` output
 ├── shots/           screenshots, each with a JSON sidecar
 ├── downloads/       downloaded files
 ├── net/             response captures
 └── logs/            browser, console and provider logs
 ```
 
-`webprobe run < <artifacts>/input.kdl`, from the same document root,
+`webprobe run < <runid>/input.kdl`, from the same document root,
 reproduces a run. `events.ndjson` and `result.json` are written whatever
 `--format` and `--level` say, so a `quiet` run still leaves full
-evidence. A declared artifact that could not be written fails the run
-(exit 4); a missing file never passes silently.
+evidence — `vet` writes the same three files. A declared artifact that
+could not be written fails the run (exit 4, `persistence-failed`); a
+missing file never passes silently. A refused document still exits 2:
+the refusal outranks the infrastructure failure, and `run.json` names
+what did not land.
 
 ## Browsers
 

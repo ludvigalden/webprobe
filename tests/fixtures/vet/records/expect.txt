@@ -1,0 +1,5 @@
+# The run-tree record contract: the three versioned files, and the
+# precedence of a persistence failure after the document was judged.
+# case                    exit  codes           options
+secret-literals           2    secret-literal  doc=secret-literals-many.kdl run-json="secret-literal-refused: input persisted verbatim"
+refusal-unpersisted      2    secret-literal  doc=secret-literals-many.kdl fsize=40 witness=2>4 unpersisted=events.ndjson,result.json runs=1 stdout="persistence-failed outranked" stderr="persistence-failed" run-json="240 refusals; infra persistence-failed outranked"

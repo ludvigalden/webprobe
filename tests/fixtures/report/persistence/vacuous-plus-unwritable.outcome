@@ -1,0 +1,3 @@
+# no check executes and a declared artifact cannot be written
+step ok -
+artifact-bytes payload 40960

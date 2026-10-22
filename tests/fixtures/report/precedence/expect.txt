@@ -38,7 +38,7 @@ infra-over-error.outcome             4    lease-timeout    pair=4>3
 infra-over-fail.outcome              4    lease-timeout    pair=4>1
 infra-over-vacuous.outcome           4    lease-timeout    pair=4>5
 infra-over-pass.outcome              4    lease-timeout    pair=4>0
-error-over-fail.outcome              3    locator-zero     pair=3>1 stdout="reason error (step 1 locator-zero) over fail"
+error-over-fail.outcome              3    locator-zero     pair=3>1 stdout="reason error (step 2 locator-zero) over fail"
 error-over-vacuous.outcome           3    unset-variable   pair=3>5
 error-over-pass.outcome              3    locator-zero     pair=3>0
 fail-over-vacuous.outcome            1    -                pair=1>5 stdout="reason fail (leak scan hit 1)"

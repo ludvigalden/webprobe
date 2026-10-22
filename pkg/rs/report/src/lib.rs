@@ -14,9 +14,10 @@ mod record;
 mod secrets;
 mod summary;
 mod text;
+mod tree;
 
 pub use code::Code;
-pub use emitter::Emitter;
+pub use emitter::{Emitter, Recorded};
 pub use event::{Event, Format, Grade, Kind, Level, NoteKind, Refusal, Value, VerdictRecord};
 pub use exit::{Exit, HELP_AND_VERSION, PRECEDENCE, Row, SUBSETS, Subset, TABLE};
 pub use outcome::{Cause, Check, Condition, Counts, Run, Status, Step, Unclassifiable, Verdict};
@@ -28,3 +29,4 @@ pub use secrets::{RedactionFailed, SecretSource, Secrets};
 pub use summary::{
     CellReport, Declared, ElisionCounts, Grant, LeakScan, NotRunCounts, RunMeta, Summary, Tally,
 };
+pub use tree::{RunTree, SCHEMA_VERSION};

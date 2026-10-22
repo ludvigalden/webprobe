@@ -211,7 +211,11 @@ const LEVELS: [&str; 4] = ["quiet", "steps", "trace", "debug"];
 /// scratch, and every run must meet the same expectation.
 fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
     match case.option("levels") {
-        None => one_at(binary, suite, case, dir, &[]).1,
+        None => {
+            let note = one_at(binary, suite, case, dir, &[]).1?;
+            records_at_trace(binary, suite, case, dir)?;
+            Ok(note)
+        }
         Some("all") => {
             let mut exits = Vec::new();
             let mut problems = Vec::new();
@@ -239,6 +243,39 @@ fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, S
             }
         }
         Some(other) => Err(format!("levels={other} is not `all`")),
+    }
+}
+
+/// Rerun a case that leaves a run tree at ndjson/trace and json/trace,
+/// so each stream is compared byte for byte with its record file. A
+/// `levels=all` case covers both within its twelve runs.
+fn records_at_trace(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<(), String> {
+    // A case that pins its run directories, its argv or its file-size
+    // limit runs no comparison: those are the case's own subject.
+    if case.option("runs").is_some()
+        || case.option("args").is_some()
+        || case.option("fsize").is_some()
+        || case.exit == 6
+    {
+        return Ok(());
+    }
+    let mut problems = Vec::new();
+    for format in ["ndjson", "json"] {
+        let flags = [
+            "--format".to_owned(),
+            format.to_owned(),
+            "--level".to_owned(),
+            "trace".to_owned(),
+        ];
+        let at = dir.join(format!("{format}-trace"));
+        if let Err(why) = one_at(binary, suite, case, &at, &flags).1 {
+            problems.push(format!("{format}/trace: {why}"));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("; "))
     }
 }
 

@@ -1,17 +1,18 @@
-//! The stdin document's way in: a bounded read, verbatim persistence to
-//! the run directory, the document root, and the root-anchored read copy.
+//! The stdin document's way in: a bounded read, the run record the run
+//! directory holds, the document root, and the root-anchored read copy.
 
 use std::borrow::Cow;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use kdlith_parse::{Event, Parser, Value};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use webprobe_plan::policy::INPUT_MAX_BYTES;
+use webprobe_report::{Code, Exit, RunTree, SCHEMA_VERSION};
 
 use crate::Failure;
 
@@ -24,72 +25,17 @@ pub(crate) fn read_stdin() -> Result<Vec<u8>, Failure> {
         .read_to_end(&mut bytes)
         .map_err(|error| Failure::infra(format!("stdin: {error}")))?;
     if bytes.len() as u64 > INPUT_MAX_BYTES {
-        return Err(Failure::infra(format!(
-            "stdin: the document exceeds the input size cap of {INPUT_MAX_BYTES} bytes"
-        )));
+        return Err(Failure::coded(
+            Code::InputTooLarge,
+            format!("stdin exceeds the input size cap of {INPUT_MAX_BYTES} bytes"),
+        ));
     }
     Ok(bytes)
 }
 
-/// One run's artifact directory, created exclusively.
-pub(crate) struct RunDir {
-    id: String,
-    path: PathBuf,
-}
-
-impl RunDir {
-    /// Create `<state>/webprobe/runs/<id>/`. The id stands in for the
-    /// lease grant's id until runs are leased; a collision is an error,
-    /// never a retry.
-    pub(crate) fn create(verb: &str) -> Result<Self, Failure> {
-        let runs = state_home()?.join("webprobe").join("runs");
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&runs)
-            .map_err(|error| persist_error(&runs, &error))?;
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| Failure::infra(format!("clock: {error}")))?
-            .as_millis();
-        let id = format!("{verb}-{millis}-{}", std::process::id());
-        let path = runs.join(&id);
-        DirBuilder::new()
-            .mode(0o700)
-            .create(&path)
-            .map_err(|error| persist_error(&path, &error))?;
-        sync_dir(&runs)?;
-        Ok(Self { id, path })
-    }
-
-    pub(crate) fn input_path(&self) -> PathBuf {
-        self.path.join("input.kdl")
-    }
-
-    /// Write `input.kdl` verbatim and prove it by reading it back.
-    pub(crate) fn persist_input(&self, bytes: &[u8]) -> Result<String, Failure> {
-        let digest = sha256(bytes);
-        write_durably(&self.input_path(), bytes)?;
-        verify(&self.input_path(), &digest)?;
-        Ok(digest)
-    }
-
-    /// Replace the run record. Each write is complete or absent.
-    pub(crate) fn record(&self, record: &serde_json::Value) -> Result<(), Failure> {
-        let mut text = serde_json::to_vec_pretty(record)
-            .map_err(|error| Failure::infra(format!("run record: {error}")))?;
-        text.push(b'\n');
-        write_durably(&self.path.join("run.json"), &text)
-    }
-
-    pub(crate) fn id(&self) -> &str {
-        &self.id
-    }
-}
-
 /// `$XDG_STATE_HOME`, or `$HOME/.local/state` when it is unset, empty,
 /// or relative, as the base directory specification requires.
-fn state_home() -> Result<PathBuf, Failure> {
+pub(crate) fn state_home() -> Result<PathBuf, Failure> {
     if let Some(dir) = std::env::var_os("XDG_STATE_HOME").map(PathBuf::from)
         && dir.is_absolute()
     {
@@ -97,57 +43,127 @@ fn state_home() -> Result<PathBuf, Failure> {
     }
     match std::env::var_os("HOME").map(PathBuf::from) {
         Some(home) if home.is_absolute() => Ok(home.join(".local").join("state")),
-        _ => Err(Failure::infra(
-            "state directory: neither XDG_STATE_HOME nor HOME is an absolute path".to_owned(),
+        _ => Err(persisted(
+            "state directory: neither XDG_STATE_HOME nor HOME is an absolute path",
         )),
     }
 }
 
-/// Write through a sibling temporary file, flushed to disk and renamed
-/// into place, so a reader never sees a partial file.
-fn write_durably(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
-    let staging = path.with_extension("partial");
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&staging)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&staging, path)
-    })();
-    if let Err(error) = result {
-        // The staging file is never the record; its removal only tidies.
-        let _ = fs::remove_file(&staging);
-        return Err(persist_error(path, &error));
-    }
-    match path.parent() {
-        Some(parent) => sync_dir(parent),
-        None => Ok(()),
-    }
+/// Create the run tree for one vet. The id stands in for the lease
+/// grant's id until runs are leased.
+pub(crate) fn create_tree(verb: &str) -> Result<RunTree, Failure> {
+    let runs = state_home()?.join("webprobe").join("runs");
+    let id = format!("{verb}-{}", fresh_id()?);
+    RunTree::create(&runs, &id).map_err(|error| persisted(&error.to_string()))
+}
+
+/// `<millis>-<pid>`, the interim id until the grant ULID exists.
+fn fresh_id() -> Result<String, Failure> {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| Failure::infra(format!("clock: {error}")))?
+        .as_millis();
+    Ok(format!("{millis}-{}", std::process::id()))
+}
+
+/// Write `input.kdl` verbatim through the run tree and prove it by
+/// reading it back.
+pub(crate) fn persist_input(tree: &RunTree, bytes: &[u8]) -> Result<String, Failure> {
+    let digest = sha256(bytes);
+    tree.write("input.kdl", bytes)
+        .map_err(|error| persisted(&error.to_string()))?;
+    verify(&tree.input_path(), &digest)?;
+    Ok(digest)
 }
 
 fn verify(path: &Path, digest: &str) -> Result<(), Failure> {
-    let read = fs::read(path).map_err(|error| persist_error(path, &error))?;
+    let read = fs::read(path).map_err(|error| persisted(&error.to_string()))?;
     if sha256(&read) == digest {
         Ok(())
     } else {
-        Err(Failure::infra(format!(
+        Err(persisted(&format!(
             "{}: the persisted bytes differ from the input",
             path.display()
         )))
     }
 }
 
-fn sync_dir(dir: &Path) -> Result<(), Failure> {
-    File::open(dir)
-        .and_then(|handle| handle.sync_all())
-        .map_err(|error| persist_error(dir, &error))
+fn persisted(detail: &str) -> Failure {
+    Failure::coded(Code::PersistenceFailed, detail.to_owned())
 }
 
-fn persist_error(path: &Path, error: &io::Error) -> Failure {
-    Failure::infra(format!("{}: {error}", path.display()))
+/// The provenance the run record (`run.json`) is written from. Each
+/// stage rewrites the whole record, so a killed run still holds what
+/// was known when it died.
+pub(crate) struct Provenance {
+    started: Instant,
+    value: serde_json::Value,
+}
+
+impl Provenance {
+    pub(crate) fn open(runid: &str, verb: &str) -> Self {
+        Self {
+            started: Instant::now(),
+            value: json!({
+                "schemaVersion": SCHEMA_VERSION,
+                "runid": runid,
+                "verb": verb,
+            }),
+        }
+    }
+
+    pub(crate) fn set_input(&mut self, tree: &RunTree, bytes: usize, digest: &str) {
+        self.value["input"] = json!({
+            "path": tree.input_path(),
+            "bytes": bytes,
+            "sha256": digest,
+        });
+    }
+
+    pub(crate) fn set_root(&mut self, root: &Path, source: &str, copy: &Path, digest: &str) {
+        self.value["root"] = json!({ "path": root, "source": source });
+        self.value["read_copy"] = json!({ "path": copy, "sha256": digest });
+    }
+
+    pub(crate) fn set_class(&mut self, class: &str, source: &str) {
+        self.value["class"] = json!(class);
+        self.value["class_source"] = json!(source);
+    }
+
+    /// The record as it stands, for the interim write of a stage.
+    pub(crate) fn record(&self) -> &serde_json::Value {
+        &self.value
+    }
+
+    /// The final record: the decided exit and verdict beside everything
+    /// the run knew, and the record files that failed to land.
+    pub(crate) fn final_record(
+        &self,
+        exit: Exit,
+        reason: &str,
+        limits: &[webprobe_report::Limitation],
+        unpersisted: &[String],
+    ) -> serde_json::Value {
+        let mut record = self.value.clone();
+        record["duration_ms"] = json!(self.started.elapsed().as_millis() as u64);
+        record["grant"] = serde_json::Value::Null;
+        record["elisions"] = json!([]);
+        record["limitations"] = json!(
+            limits
+                .iter()
+                .map(|limit| limit.to_string())
+                .collect::<Vec<_>>()
+        );
+        record["secrets_bound"] = json!(0);
+        // The leak scan never covers the input by design; vet binds no
+        // secret, so nothing else is scanned either.
+        record["declared_unscanned"] = json!(["input.kdl"]);
+        record["unpersisted"] = json!(unpersisted);
+        record["exit_code"] = json!(exit.code());
+        record["exit_name"] = json!(exit.name());
+        record["verdict"] = json!(reason);
+        record
+    }
 }
 
 pub(crate) fn sha256(bytes: &[u8]) -> String {
@@ -166,7 +182,7 @@ pub(crate) enum RootSource {
 }
 
 impl RootSource {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             RootSource::Flag => "flag",
             RootSource::Header => "header",
@@ -253,21 +269,21 @@ pub(crate) struct ReadCopy {
 }
 
 impl ReadCopy {
-    pub(crate) fn create(root: &Path, run: &RunDir, bytes: &[u8]) -> Result<Self, Failure> {
+    pub(crate) fn create(root: &Path, run: &RunTree, bytes: &[u8]) -> Result<Self, Failure> {
         let path = root.join(format!(".webprobe-input-{}.kdl", run.id()));
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .open(&path)
-            .map_err(|error| persist_error(&path, &error))?;
+            .map_err(|error| persisted(&format!("{}: {error}", path.display())))?;
         let copy = Self {
             path,
             removed: false,
         };
         file.write_all(bytes)
             .and_then(|()| file.sync_all())
-            .map_err(|error| persist_error(&copy.path, &error))?;
+            .map_err(|error| persisted(&format!("{}: {error}", copy.path.display())))?;
         verify(&copy.path, &sha256(bytes))?;
         Ok(copy)
     }
@@ -279,7 +295,8 @@ impl ReadCopy {
     /// Remove the copy; a copy that cannot be removed fails the run.
     pub(crate) fn remove(mut self) -> Result<(), Failure> {
         self.removed = true;
-        fs::remove_file(&self.path).map_err(|error| persist_error(&self.path, &error))
+        fs::remove_file(&self.path)
+            .map_err(|error| persisted(&format!("{}: {error}", self.path.display())))
     }
 }
 
@@ -291,29 +308,4 @@ impl Drop for ReadCopy {
             let _ = fs::remove_file(&self.path);
         }
     }
-}
-
-/// The run record for the persisted input, before its root is known.
-pub(crate) fn input_record(run: &RunDir, bytes: usize, digest: &str) -> serde_json::Value {
-    json!({
-        "run": run.id(),
-        "input": {
-            "path": run.input_path(),
-            "bytes": bytes,
-            "sha256": digest,
-        },
-    })
-}
-
-/// The run record once the root and the read copy are settled.
-pub(crate) fn rooted_record(
-    mut record: serde_json::Value,
-    root: &Path,
-    source: RootSource,
-    copy: &ReadCopy,
-    digest: &str,
-) -> serde_json::Value {
-    record["root"] = json!({ "path": root, "source": source.name() });
-    record["read-copy"] = json!({ "path": copy.path(), "sha256": digest });
-    record
 }

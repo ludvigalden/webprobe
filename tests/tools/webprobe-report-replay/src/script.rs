@@ -154,6 +154,12 @@ impl State {
             ["artifact", name, text @ ..] if !text.is_empty() => {
                 self.artifacts.push(((*name).to_owned(), text.join(" ")));
             }
+            ["artifact-bytes", name, count] => {
+                let count: usize = count
+                    .parse()
+                    .map_err(|_| format!("artifact size {count:?} is not a number"))?;
+                self.artifacts.push(((*name).to_owned(), "x".repeat(count)));
+            }
             ["usage"] => self.run.raise(Condition::Usage),
             ["refused"] => self.run.raise(Condition::Refused),
             ["infra", code] => self.run.raise(Condition::Infra(code_of(code)?)),

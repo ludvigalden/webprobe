@@ -4,7 +4,7 @@
 # 2 shows the document was never read.
 # case                       exit  codes          options
 at-cap                        0    -              doc=at-cap.kdl stdin-size=1048576
-over-cap                      4    -              doc=over-cap.kdl stdin-size=1048577 runs=0 stderr="exceeds the input size cap"
+over-cap                      4    -              doc=over-cap.kdl stdin-size=1048577 runs=0 stderr="input-too-large"
 state-home-is-file            4    -              doc=persist-invalid.kdl state=file runs=0 levels=all
 runs-dir-is-file              4    -              doc=persist-invalid.kdl state=runs-file runs=0
 no-state-location             4    -              doc=persist-invalid.kdl state=unset runs=0

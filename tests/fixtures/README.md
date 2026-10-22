@@ -30,6 +30,21 @@ The options are:
   structured `step` events and `stdout=`/`stderr=` are not checked.
 - `defect=<name>` marks a case that asserts today's refusal under a
   known upstream defect listed in `defects.txt`.
+- `fsize=<blocks>` runs the binary under a file-size limit of that many
+  512-byte blocks, with `SIGXFSZ` ignored, so a larger write fails for
+  real.
+- `unpersisted=<file,…>` names run-tree record files that must be
+  absent, and that `run.json` must list under `unpersisted`.
+- `run-json=` gives text `run.json` must contain.
+- `witness=<pair>` marks the vet case that constructs a precedence
+  pair; the ledger must list that pair as `binary` with this case.
+
+Every run directory a case leaves must hold `events.ndjson`,
+`result.json` and `run.json`, each opening with `schemaVersion` 1 (on
+every ndjson line), and `run.json` must report the exit the process
+returned. A case that leaves a run directory also runs at
+`--format ndjson --level trace` and `--format json --level trace`; the
+stream must equal `events.ndjson` and `result.json` byte for byte.
 
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
@@ -54,6 +69,7 @@ note <kind> <text...>                   # flow queue lease class net locator con
 secret <name> <source> <value>          # capture param let provider env
 taint <name> <derived>                  # a value interpolated from <name>
 artifact <name> <text...>               # a text artifact in the run directory
+artifact-bytes <name> <count>           # a text artifact of <count> filler bytes
 ```
 
 Step options `node=`, `value=`, `show=` and `report=yes` set the
@@ -87,7 +103,8 @@ never a pass-through.
 
 The sets are `precedence/` (every exit row and every ordered pair of
 the eight condition classes), `absent-target/`, `example-c/`,
-`vacuity/`, `elisions/`, `cells/`, `levels/` and `redaction/`. Their `expect.txt` rows read
+`vacuity/`, `elisions/`, `cells/`, `levels/`, `redaction/` and
+`persistence/`. Their `expect.txt` rows read
 `case exit cause [options]`, where `cause` is the code behind the
 winning condition or `-`. Options `sites=`, `not-run=`, `waits=`,
 `optional=`, `eval=`, `skipped=` and `limits=` must equal the text
@@ -132,6 +149,15 @@ expecting 4 is a redaction failure: the replay prints nothing, persists
 no run directory and names `redaction-failed` on stderr, at every
 combination.
 
+Each `persistence/` script declares an artifact the replay writes
+into a real run directory under the case's scratch. `fsize=` caps the
+replay's file size as for vet cases, so the write fails; a declared
+artifact absent after the writes is `persistence-failed`, which
+outranks a FAIL, a pass and vacuity. `tree-present=` and
+`tree-absent=` name run-directory paths that must, or must not, be
+files afterwards; each failing case has a control that writes the same
+artifact without the limit.
+
 `report/reachability.txt` gives every exit row and every pair exactly
 one state: `binary` with the vet case that proves it through
 `webprobe`, `report` with the work that will prove it through the
@@ -164,6 +190,10 @@ The run fails in any of these cases:
 - a redaction script leaks a secret form into any output or scratch
   file at any combination, binds no secret, never uses one, or a
   planted artifact is not withheld as declared;
+- a run directory lacks a record file, a record lacks `schemaVersion`
+  1, `run.json` reports another exit, or a trace stream differs from
+  its record file;
+- a witnessed pair is not `binary` with its witness case;
 - a run leaves files behind.
 
 Each case runs in its own scratch directory, with an empty environment

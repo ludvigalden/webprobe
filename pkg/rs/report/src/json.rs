@@ -2,8 +2,59 @@
 //! document at the end for json.
 
 use std::fmt::Write as _;
+use std::io::{self, Write};
 
 use crate::event::{Event, Value};
+use crate::tree::SCHEMA_VERSION;
+
+/// One event as a versioned ndjson line, with its newline. Every line
+/// carries the version itself: a truncated stream still identifies
+/// its schema.
+pub(crate) fn ndjson_line(event: &Event) -> Vec<u8> {
+    let mut line = versioned(event_object(event));
+    line.push('\n');
+    line.into_bytes()
+}
+
+/// One event as a versioned ndjson line on a writer.
+pub(crate) fn write_ndjson(event: &Event, out: &mut impl Write) -> io::Result<()> {
+    out.write_all(&ndjson_line(event))
+}
+
+/// The json document: one verdict, then every retained event, under
+/// the tree's schema version.
+pub(crate) fn document(verdict: &Event, retained: &[Event]) -> String {
+    versioned(document_bare(verdict, retained))
+}
+
+/// The json document plus its newline, the exact bytes a
+/// `--format json` stream writes.
+pub(crate) fn document_bytes(verdict: &Event, retained: &[Event]) -> Vec<u8> {
+    let mut bytes = document(verdict, retained).into_bytes();
+    bytes.push(b'\n');
+    bytes
+}
+
+/// The schema version stamped ahead of an object's own fields.
+fn versioned(object: String) -> String {
+    let fields = &object[1..object.len() - 1];
+    let separator = if fields.is_empty() { "" } else { "," };
+    format!("{{\"schemaVersion\":{SCHEMA_VERSION}{separator}{fields}}}")
+}
+
+fn document_bare(verdict: &Event, retained: &[Event]) -> String {
+    let mut doc = String::from("{\"events\":[");
+    for (index, event) in retained.iter().enumerate() {
+        if index > 0 {
+            doc.push(',');
+        }
+        doc.push_str(&event_object(event));
+    }
+    doc.push_str("],\"verdict\":");
+    doc.push_str(&event_object(verdict));
+    doc.push('}');
+    doc
+}
 
 /// One event as an ndjson object line, without the newline. Queue and
 /// lease events are inlined here; the json document drops them.
@@ -131,21 +182,6 @@ pub(crate) fn event_object(event: &Event) -> String {
         }
     }
     object.finish()
-}
-
-/// The json document: one verdict, then every retained event.
-pub(crate) fn document(verdict: &Event, retained: &[Event]) -> String {
-    let mut doc = String::from("{\"events\":[");
-    for (index, event) in retained.iter().enumerate() {
-        if index > 0 {
-            doc.push(',');
-        }
-        doc.push_str(&event_object(event));
-    }
-    doc.push_str("],\"verdict\":");
-    doc.push_str(&event_object(verdict));
-    doc.push('}');
-    doc
 }
 
 /// A JSON string, escaped.

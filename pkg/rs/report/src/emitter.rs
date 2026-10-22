@@ -6,7 +6,8 @@ use std::io::{self, Write};
 use crate::event::{Event, Format, Level, NoteKind};
 use crate::secrets::{self, Secrets};
 
-/// Writes the chosen encoding at the chosen level.
+/// Writes the chosen encoding at the chosen level, and, when recording
+/// is on, the same events at trace level for the run tree.
 pub struct Emitter<O: Write, E: Write> {
     format: Format,
     level: Level,
@@ -19,6 +20,25 @@ pub struct Emitter<O: Write, E: Write> {
     retained: Vec<Event>,
     /// The verdict, held until the stream closes.
     verdict: Option<Event>,
+    /// The same stream, encoded at trace level for the run tree.
+    record: Option<Record>,
+}
+
+/// The recorded stream's buffers: the trace-level ndjson lines and the
+/// events the result document carries. The verdict is rendered into a
+/// copy by [`Emitter::records`], never stored here, so a caller that
+/// amends its verdict can re-render.
+struct Record {
+    events: Vec<u8>,
+    retained: Vec<Event>,
+}
+
+/// One run's recorded files, each the encoding's own bytes at trace
+/// level: `events.ndjson` and `result.json`.
+#[derive(Clone, Debug)]
+pub struct Recorded {
+    pub events: Vec<u8>,
+    pub result: Vec<u8>,
 }
 
 impl<O: Write, E: Write> Emitter<O, E> {
@@ -31,7 +51,19 @@ impl<O: Write, E: Write> Emitter<O, E> {
             secrets,
             retained: Vec::new(),
             verdict: None,
+            record: None,
         }
+    }
+
+    /// Tee every event to a trace-level record the run tree persists.
+    /// The record is the emitter's own encoding, not a second one, and
+    /// it ignores the caller's format and level.
+    pub fn recording(mut self) -> Self {
+        self.record = Some(Record {
+            events: Vec::new(),
+            retained: Vec::new(),
+        });
+        self
     }
 
     /// Run one event through the pipeline. The verdict is held back;
@@ -40,9 +72,6 @@ impl<O: Write, E: Write> Emitter<O, E> {
     /// [`crate::RedactionFailed`], which the caller reports as infra.
     pub fn emit(&mut self, mut event: Event) -> io::Result<()> {
         secrets::redact_event(&mut event, &self.secrets).map_err(io::Error::other)?;
-        if !self.level.admits(event.grade()) {
-            return Ok(());
-        }
         if matches!(event, Event::Verdict(_)) {
             if self.verdict.is_some() {
                 return Err(io::Error::new(
@@ -59,12 +88,22 @@ impl<O: Write, E: Write> Emitter<O, E> {
                 "an event followed the verdict",
             ));
         }
+        if let Some(record) = &mut self.record
+            && Level::Trace.admits(event.grade())
+        {
+            record
+                .events
+                .extend_from_slice(&crate::json::ndjson_line(&event));
+            if !drops_live_only(&event) {
+                record.retained.push(event.clone());
+            }
+        }
+        if !self.level.admits(event.grade()) {
+            return Ok(());
+        }
         match self.format {
             Format::Text => crate::text::encode(&event, &mut self.out, &mut self.err),
-            Format::Ndjson => {
-                let object = crate::json::event_object(&event);
-                writeln!(self.out, "{object}")
-            }
+            Format::Ndjson => crate::json::write_ndjson(&event, &mut self.out),
             Format::Json => {
                 // The json document is written once at the end; queue
                 // and lease events are live-only, never retained.
@@ -74,6 +113,25 @@ impl<O: Write, E: Write> Emitter<O, E> {
                 Ok(())
             }
         }
+    }
+
+    /// Render the recorded files against one verdict: the trace-level
+    /// ndjson stream closed with it and the result document carrying it.
+    /// Callable again with an amended verdict; the buffers it reads hold
+    /// only the events before the verdict.
+    pub fn records(&mut self, verdict: Event) -> io::Result<Recorded> {
+        let Some(record) = &self.record else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the emitter records nothing",
+            ));
+        };
+        let mut verdict = verdict;
+        secrets::redact_event(&mut verdict, &self.secrets).map_err(io::Error::other)?;
+        let mut events = record.events.clone();
+        events.extend_from_slice(&crate::json::ndjson_line(&verdict));
+        let result = crate::json::document_bytes(&verdict, &record.retained);
+        Ok(Recorded { events, result })
     }
 
     /// Close the stream with the held verdict. The json encoding
@@ -89,8 +147,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
             let document = crate::json::document(&verdict, &self.retained);
             writeln!(self.out, "{document}")?;
         } else if self.format == Format::Ndjson {
-            let object = crate::json::event_object(&verdict);
-            writeln!(self.out, "{object}")?;
+            crate::json::write_ndjson(&verdict, &mut self.out)?;
         } else {
             crate::text::encode(&verdict, &mut self.out, &mut self.err)?;
         }

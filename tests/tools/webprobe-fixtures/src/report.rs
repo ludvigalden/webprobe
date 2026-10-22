@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use crate::manifest::{self, Case};
 use crate::run;
@@ -19,7 +19,7 @@ const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
 const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 
 /// The fixture sets the suite must hold, each non-empty.
-const SETS: [&str; 8] = [
+const SETS: [&str; 9] = [
     "precedence",
     "absent-target",
     "example-c",
@@ -28,6 +28,7 @@ const SETS: [&str; 8] = [
     "cells",
     "levels",
     "redaction",
+    "persistence",
 ];
 
 /// The replay tool's own failure, which is also how it refuses a run
@@ -142,8 +143,9 @@ fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String,
     let tmp = scratch.join("tmp");
     run::make_dir(&state)?;
     run::make_dir(&tmp)?;
-    let output = Command::new(replay)
-        .arg(&script)
+    let args = [script.to_string_lossy().into_owned()];
+    let mut command = run::command_for(replay, case, &args)?;
+    let output = command
         .current_dir(scratch)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -216,6 +218,7 @@ fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String,
         }
     }
     persisted(&state, &stdout, &mut problems);
+    tree_artifacts(case, &state, &mut problems);
     let staged = fs::read_dir(&tmp)
         .map_err(|error| format!("{}: {error}", tmp.display()))?
         .count();
@@ -282,6 +285,45 @@ fn persisted(state: &Path, stdout: &str, problems: &mut Vec<String>) {
         Ok(text) if text == stdout => {}
         Ok(_) => problems.push("verdict.txt differs from stdout".to_owned()),
         Err(error) => problems.push(format!("verdict.txt: {error}")),
+    }
+}
+
+/// The declared artifacts a persistence case pins: present ones are
+/// files with their bytes, absent ones are nowhere in the tree.
+fn tree_artifacts(case: &Case, state: &Path, problems: &mut Vec<String>) {
+    let Some(dir) = run_dir(state) else {
+        return;
+    };
+    for (key, must_exist) in [("tree-present", true), ("tree-absent", false)] {
+        let Some(rel) = case.option(key) else {
+            continue;
+        };
+        let path = dir.join(rel);
+        let exists = path.is_file();
+        if exists != must_exist {
+            problems.push(format!(
+                "{key} {rel}: {}",
+                if must_exist {
+                    "not a file in the run tree"
+                } else {
+                    "exists"
+                }
+            ));
+        }
+    }
+}
+
+/// The one run directory the replay left, if any.
+fn run_dir(state: &Path) -> Option<PathBuf> {
+    let runs = state.join("webprobe-report-replay").join("runs");
+    let mut dirs: Vec<PathBuf> = fs::read_dir(&runs)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    match dirs.len() {
+        1 => dirs.pop(),
+        _ => None,
     }
 }
 
@@ -452,6 +494,26 @@ fn reachability(ledger: &[manifest::Reach], cases: &[Case], vet: &[Case]) -> Vec
                 )),
                 Some(_) => {}
             }
+        }
+    }
+    // A vet case that witnesses a pair pins the ledger: the row must be
+    // `binary` and name that case, so a constructible pair cannot be
+    // demoted to unconstructible unnoticed.
+    for case in vet {
+        let Some(pair) = case.option("witness") else {
+            continue;
+        };
+        let key = format!("pair={pair}");
+        let named = ledger.iter().any(|row| {
+            row.key == key
+                && row.state == "binary"
+                && row.options.get("vet").map(String::as_str) == Some(case.name.as_str())
+        });
+        if !named {
+            failures.push(format!(
+                "reachability: {} witnesses {key}, which must be `binary` with vet={}",
+                case.name, case.name
+            ));
         }
     }
     for (key, exit) in &wanted {

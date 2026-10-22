@@ -1,0 +1,3 @@
+# no check fails, but a declared artifact cannot be written
+step ok expect
+artifact-bytes payload 40960

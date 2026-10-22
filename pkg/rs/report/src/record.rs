@@ -101,6 +101,9 @@ pub enum Limitation {
     MtlsNotOverQuic,
     /// `each overflow=elide` dropped this many items past its limit.
     EachTruncated { items: u64 },
+    /// The document was refused for a secret literal, and the input
+    /// persists with the literal inside it.
+    SecretLiteralRefused,
 }
 
 impl Limitation {
@@ -114,11 +117,12 @@ impl Limitation {
             Limitation::PersistentContextStartState => "persistent-context-start-state",
             Limitation::MtlsNotOverQuic => "mtls-not-over-quic",
             Limitation::EachTruncated { .. } => "each-truncated",
+            Limitation::SecretLiteralRefused => "secret-literal-refused",
         }
     }
 
     /// Every limitation kind; `EachTruncated` with no items.
-    pub const ALL: [Limitation; 7] = [
+    pub const ALL: [Limitation; 8] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::ScrollLazyLoadOnLight,
@@ -126,6 +130,7 @@ impl Limitation {
         Limitation::PersistentContextStartState,
         Limitation::MtlsNotOverQuic,
         Limitation::EachTruncated { items: 0 },
+        Limitation::SecretLiteralRefused,
     ];
 }
 
@@ -134,6 +139,9 @@ impl fmt::Display for Limitation {
         match self {
             Limitation::EachTruncated { items } => {
                 write!(f, "each truncated: {items} items past limit")
+            }
+            Limitation::SecretLiteralRefused => {
+                f.write_str("secret-literal-refused: input persisted verbatim")
             }
             other => f.write_str(other.spelling()),
         }
@@ -268,6 +276,7 @@ const _: () = assert!(
         "persistent-context-start-state",
         "mtls-not-over-quic",
         "each-truncated",
+        "secret-literal-refused",
         "branch",
         "aborted-page",
         "suspect-zero-duration",

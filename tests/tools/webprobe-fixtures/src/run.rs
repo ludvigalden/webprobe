@@ -13,6 +13,13 @@ use sha2::{Digest, Sha256};
 
 use crate::manifest::Case;
 
+/// The run-tree files every run directory declares.
+const RECORDS: [&str; 3] = ["events.ndjson", "result.json", "run.json"];
+
+/// The reserved directories every run tree holds, empty until a later
+/// verb writes into them.
+const RESERVED: [&str; 4] = ["shots", "downloads", "net", "logs"];
+
 /// What one run of the binary did.
 pub(crate) struct Observed {
     pub(crate) exit: Option<i32>,
@@ -54,9 +61,8 @@ pub(crate) fn run(
     let stdin = stdin_bytes(case, &dir)?;
     let (cwd, mut args) = arguments(case, &dir)?;
     args.extend(extra.iter().cloned());
-    let mut command = Command::new(binary);
+    let mut command = command_for(binary, case, &args)?;
     command
-        .args(&args)
         .current_dir(&cwd)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -102,6 +108,14 @@ pub(crate) fn run(
 
     let mut environment = Vec::new();
     check_runs(case, &state, &stdin, output.status.code(), &mut environment);
+    check_records(
+        case,
+        &state,
+        output.status.code(),
+        &output.stdout,
+        extra,
+        &mut environment,
+    );
     leftovers(suite, &tmp, &mut environment)?;
     Ok(Observed {
         exit: output.status.code(),
@@ -155,6 +169,32 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
 
 fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     fs::write(path, bytes).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// The command for one binary run, wrapped when the case caps the
+/// file size: a real limit on the child, with SIGXFSZ ignored so an
+/// oversized write fails with EFBIG instead of killing it.
+pub(crate) fn command_for(binary: &Path, case: &Case, args: &[String]) -> Result<Command, String> {
+    let mut command = match case.option("fsize") {
+        None => Command::new(binary),
+        // A real file-size limit on the child, with SIGXFSZ ignored so
+        // an oversized write fails with EFBIG instead of killing it.
+        Some(blocks) => {
+            let blocks: u32 = blocks
+                .parse()
+                .map_err(|_| format!("fsize={blocks} is not a number of 512-byte blocks"))?;
+            let mut shell = Command::new("/bin/sh");
+            shell
+                .arg("-c")
+                .arg(format!(
+                    "trap '' XFSZ; ulimit -f {blocks}; exec \"$0\" \"$@\""
+                ))
+                .arg(binary);
+            shell
+        }
+    };
+    command.args(args);
+    Ok(command)
 }
 
 /// The document's bytes, padded with newlines to `stdin-size=` if given.
@@ -276,6 +316,134 @@ fn check_runs(
             sha256(stdin)
         )),
         Err(error) => problems.push(format!("input.kdl: {error}")),
+    }
+}
+
+/// Every run directory holds the reserved directories and the three
+/// versioned record files, `unpersisted=` ones excepted; a trace-level
+/// ndjson or json stream equals its record file byte for byte.
+fn check_records(
+    case: &Case,
+    state: &Path,
+    exit: Option<i32>,
+    stdout: &[u8],
+    extra: &[String],
+    problems: &mut Vec<String>,
+) {
+    let runs = state.join("webprobe").join("runs");
+    let Ok(entries) = fs::read_dir(&runs) else {
+        return;
+    };
+    let unpersisted: Vec<&str> = case
+        .option("unpersisted")
+        .map_or_else(Vec::new, |list| list.split(',').collect());
+    let at_trace = |format: &str| {
+        extra.windows(2).any(|pair| pair == ["--format", format])
+            && extra.windows(2).any(|pair| pair == ["--level", "trace"])
+    };
+    for dir in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        for name in RESERVED {
+            if !dir.join(name).is_dir() {
+                problems.push(format!("run tree lacks the reserved {name}/ directory"));
+            }
+        }
+        for name in RECORDS {
+            let path = dir.join(name);
+            if unpersisted.contains(&name) {
+                if path.exists() {
+                    problems.push(format!(
+                        "{name} exists but the case declares it unpersisted"
+                    ));
+                }
+                continue;
+            }
+            let bytes = match fs::read(&path) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    problems.push(format!("run tree {name}: {error}"));
+                    continue;
+                }
+            };
+            if let Err(why) = versioned(name, &bytes) {
+                problems.push(format!("run tree {name}: {why}"));
+            }
+            let compared = match name {
+                "events.ndjson" => at_trace("ndjson"),
+                "result.json" => at_trace("json"),
+                _ => false,
+            };
+            if compared && bytes != stdout {
+                problems.push(format!(
+                    "run tree {name} ({} bytes) differs from the stream at trace ({} bytes)",
+                    bytes.len(),
+                    stdout.len()
+                ));
+            }
+            if name == "run.json" {
+                run_record(case, &bytes, exit, &unpersisted, problems);
+            }
+        }
+    }
+}
+
+/// Each JSON document, and every ndjson line, opens with
+/// `schemaVersion` 1.
+fn versioned(name: &str, bytes: &[u8]) -> Result<(), String> {
+    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+    let documents: Vec<&str> = if name.ends_with(".ndjson") {
+        text.lines().collect()
+    } else {
+        vec![text]
+    };
+    if documents.is_empty() {
+        return Err("empty".to_owned());
+    }
+    for document in documents {
+        let value: serde_json::Value =
+            serde_json::from_str(document).map_err(|error| format!("not JSON: {error}"))?;
+        if value
+            .get("schemaVersion")
+            .and_then(serde_json::Value::as_u64)
+            != Some(1)
+        {
+            return Err("lacks schemaVersion 1".to_owned());
+        }
+    }
+    Ok(())
+}
+
+/// `run.json` reports the process's exit and lists what did not land;
+/// `run-json=` pins a substring of it.
+fn run_record(
+    case: &Case,
+    bytes: &[u8],
+    exit: Option<i32>,
+    unpersisted: &[&str],
+    problems: &mut Vec<String>,
+) {
+    let Ok(record) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+        return;
+    };
+    let recorded = record.get("exit_code").and_then(serde_json::Value::as_i64);
+    if recorded != exit.map(i64::from) {
+        problems.push(format!(
+            "run.json exit_code {recorded:?}, process exit {exit:?}"
+        ));
+    }
+    let listed: Vec<&str> = record
+        .get("unpersisted")
+        .and_then(serde_json::Value::as_array)
+        .map(|list| list.iter().filter_map(serde_json::Value::as_str).collect())
+        .unwrap_or_default();
+    if listed != unpersisted {
+        problems.push(format!(
+            "run.json lists unpersisted {listed:?} (expected {unpersisted:?})"
+        ));
+    }
+    if let Some(needle) = case.option("run-json")
+        && !String::from_utf8_lossy(bytes).contains(needle)
+    {
+        problems.push(format!("run.json lacks {needle:?}"));
     }
 }
 

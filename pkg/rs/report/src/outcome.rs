@@ -273,12 +273,12 @@ pub enum Cause {
     Refused,
     Interrupted(Code),
     Infra(Code),
-    /// The first errored step, by index.
+    /// The first errored step, by its 1-based event number.
     Error {
         step: usize,
         code: Option<Code>,
     },
-    /// The first failed step, by index.
+    /// The first failed step, by its 1-based event number.
     Fail {
         step: usize,
         code: Option<Code>,
@@ -485,14 +485,14 @@ impl Run {
                 None => return Err(Unclassifiable::Condition(*condition)),
             }
         }
-        for (index, step) in self.steps.iter().enumerate() {
+        for step in &self.steps {
             match step.status {
                 Status::Error => raised.push(Cause::Error {
-                    step: index,
+                    step: step.seq as usize,
                     code: step.code,
                 }),
                 Status::Fail => raised.push(Cause::Fail {
-                    step: index,
+                    step: step.seq as usize,
                     code: step.code,
                 }),
                 Status::Ok | Status::Warn | Status::NotRun => {}

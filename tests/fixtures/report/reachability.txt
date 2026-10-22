@@ -31,7 +31,7 @@ pair=6>1           declared-unconstructible  reason="usage exits before stdin is
 pair=6>5           declared-unconstructible  reason="usage exits before stdin is read, so no check site is reached"
 pair=6>0           binary                    vet=input/unknown-flag-valid-document
 pair=2>130/143     declared-unconstructible  reason="the refusal is decided once the document is read, after which no signal changes the outcome"
-pair=2>4           declared-unconstructible  reason="input is persisted before the document is read, so a persistence failure stops the run before any refusal can be raised, and nothing is persisted after a refusal yet"
+pair=2>4           binary                    vet=records/refusal-unpersisted
 pair=2>3           declared-unconstructible  reason="a refused document never leases, so no step executes"
 pair=2>1           declared-unconstructible  reason="a refused document never leases, so no check executes"
 pair=2>5           declared-unconstructible  reason="a refused document never leases, so no check site is reached"
