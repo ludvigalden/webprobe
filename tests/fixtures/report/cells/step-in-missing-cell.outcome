@@ -1,0 +1,2 @@
+# a step naming a cell the run does not have
+step ok expect cell=3

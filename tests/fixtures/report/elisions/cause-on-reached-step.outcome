@@ -1,0 +1,2 @@
+# a not-run cause on a check that ran
+step ok expect cause=branch

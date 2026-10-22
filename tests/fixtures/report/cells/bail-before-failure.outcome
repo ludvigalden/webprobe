@@ -1,0 +1,6 @@
+# the only failure comes after the skipped cell
+cell run width=320
+cell bail width=768
+cell run width=1280
+step ok expect cell=0
+step FAIL expect cell=2

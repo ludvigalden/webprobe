@@ -1,0 +1,267 @@
+//! The run summary: emitted once, last, from the same run the verdict
+//! was computed from.
+
+use std::path::PathBuf;
+
+use crate::outcome::{Counts, Run, Status, Unclassifiable, Verdict};
+use crate::record::{Elision, EvalSource, Limitation, NotRunCause};
+
+/// The lease grant the run executed under.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Grant {
+    pub id: String,
+    pub reservation: String,
+    pub peak_mem_mib: u64,
+    /// Smoothed CPU share in thousandths of one core.
+    pub cpu_smoothed_permille: u32,
+}
+
+/// The secret leak scan's result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LeakScan {
+    Clean,
+    Hit(u32),
+    NotApplicable,
+}
+
+/// Run facts the outcome model does not hold: identity, timing, grant
+/// and evidence locations. Leak fields stay `None` until the leak scan
+/// fills them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct RunMeta {
+    /// The grant ULID.
+    pub runid: String,
+    pub class: Option<String>,
+    /// Where the class came from: declared, default or command line.
+    pub class_source: Option<String>,
+    pub duration_ms: u64,
+    pub queued_ms: u64,
+    pub grant: Option<Grant>,
+    /// Absolute path.
+    pub artifact_dir: Option<PathBuf>,
+    pub input_sha256: Option<String>,
+    pub leak_scan: Option<LeakScan>,
+    /// How many secrets were bound; never their names or values.
+    pub secrets_bound: Option<u32>,
+}
+
+/// The run-level tallies.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Tally {
+    pub checks: Counts,
+    pub steps: usize,
+    pub captures: usize,
+}
+
+/// Not-run checks by cause. `unattributed` counts those whose record
+/// named no cause, so the total always matches the not-run count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct NotRunCounts {
+    pub branch: usize,
+    pub aborted_page: usize,
+    pub bail: usize,
+    pub unattributed: usize,
+}
+
+/// The four elision counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ElisionCounts {
+    pub duration_waits: usize,
+    pub duration_wait_ms: u64,
+    pub optional_misses: usize,
+    /// Every eval use, `init-script` installations included.
+    pub eval_uses: usize,
+    pub init_scripts: usize,
+    pub cells_skipped: usize,
+    pub cells: usize,
+}
+
+/// One declared elision and the record it was declared on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Declared {
+    pub seq: u64,
+    /// The step path, or the cell id for a skipped cell.
+    pub path: String,
+    pub elision: Elision,
+}
+
+/// One matrix cell's outcome. Its vacuity is reported, never exited on:
+/// vacuity decides the code at run level only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CellReport {
+    pub seq: u64,
+    pub id: String,
+    pub status: Status,
+    pub elision: Option<Elision>,
+    pub checks: Counts,
+    pub vacuous: bool,
+}
+
+/// The run summary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Summary {
+    pub runid: String,
+    pub exit_code: u8,
+    pub exit_name: &'static str,
+    pub precedence_reason: String,
+    pub class: Option<String>,
+    pub class_source: Option<String>,
+    pub counts: Tally,
+    pub not_run: NotRunCounts,
+    pub elisions: ElisionCounts,
+    pub declared: Vec<Declared>,
+    pub cells: Vec<CellReport>,
+    pub limits: Vec<Limitation>,
+    /// Records flagged `suspect-zero-duration`, by event number.
+    pub suspect_zero_duration: Vec<u64>,
+    pub duration_ms: u64,
+    pub queued_ms: u64,
+    pub grant: Option<Grant>,
+    pub artifact_dir: Option<PathBuf>,
+    pub input_sha256: Option<String>,
+    pub leak_scan: Option<LeakScan>,
+    pub secrets_bound: Option<u32>,
+}
+
+impl Run {
+    /// The summary for this run, with the verdict computed alongside it.
+    pub fn summary(&self, meta: RunMeta) -> Result<(Verdict, Summary), Unclassifiable> {
+        let verdict = self.verdict()?;
+        if let Some(scan) = meta.leak_scan {
+            let agrees = match scan {
+                LeakScan::Hit(hits) => hits == self.leak_hit_count() && hits > 0,
+                LeakScan::Clean | LeakScan::NotApplicable => self.leak_hit_count() == 0,
+            };
+            if !agrees {
+                return Err(Unclassifiable::LeakScan);
+            }
+        }
+
+        let mut not_run = NotRunCounts::default();
+        let mut elisions = ElisionCounts {
+            cells: self.cells().len(),
+            ..ElisionCounts::default()
+        };
+        let mut declared = Vec::new();
+        let mut captures = 0;
+        let mut suspect = Vec::new();
+        for step in self.steps() {
+            if step.detail().capture.is_some() {
+                captures += 1;
+            }
+            if step.suspect_zero_duration() {
+                suspect.push(step.seq());
+            }
+            if step.check().is_some() && step.status() == Status::NotRun {
+                match step.not_run_cause() {
+                    Some(NotRunCause::Branch) => not_run.branch += 1,
+                    Some(NotRunCause::AbortedPage) => not_run.aborted_page += 1,
+                    Some(NotRunCause::Bail) => not_run.bail += 1,
+                    None => not_run.unattributed += 1,
+                }
+            }
+            for elision in step.elisions() {
+                count(&mut elisions, elision);
+                declared.push(Declared {
+                    seq: step.seq(),
+                    path: step.detail().path.clone(),
+                    elision: elision.clone(),
+                });
+            }
+        }
+
+        let mut cells = Vec::new();
+        for (index, cell) in self.cells().iter().enumerate() {
+            let elision = cell.elision();
+            if let Some(elision) = &elision {
+                count(&mut elisions, elision);
+                declared.push(Declared {
+                    seq: cell.seq(),
+                    path: cell.id(),
+                    elision: elision.clone(),
+                });
+            }
+            let inside: Vec<_> = self
+                .steps()
+                .iter()
+                .filter(|step| step.cell() == Some(index))
+                .cloned()
+                .collect();
+            let has = |status| inside.iter().any(|step| step.status() == status);
+            let ran = elision.is_none();
+            let status = if !ran {
+                Status::NotRun
+            } else if has(Status::Error) {
+                Status::Error
+            } else if has(Status::Fail) {
+                Status::Fail
+            } else {
+                Status::Ok
+            };
+            let checks = Run::from_steps(inside).counts();
+            cells.push(CellReport {
+                seq: cell.seq(),
+                id: cell.id(),
+                status,
+                elision,
+                checks,
+                vacuous: ran && checks.executed() == 0,
+            });
+        }
+        declared.sort_by_key(|entry| entry.seq);
+
+        let summary = Summary {
+            runid: meta.runid,
+            exit_code: verdict.exit().code(),
+            exit_name: verdict.exit().name(),
+            precedence_reason: verdict.precedence_reason(),
+            class: meta.class,
+            class_source: meta.class_source,
+            counts: Tally {
+                checks: self.counts(),
+                steps: self.steps().len(),
+                captures,
+            },
+            not_run,
+            elisions,
+            declared,
+            cells,
+            limits: self.limitations().to_vec(),
+            suspect_zero_duration: suspect,
+            duration_ms: meta.duration_ms,
+            queued_ms: meta.queued_ms,
+            grant: meta.grant,
+            artifact_dir: meta.artifact_dir,
+            input_sha256: meta.input_sha256,
+            leak_scan: meta.leak_scan,
+            secrets_bound: meta.secrets_bound,
+        };
+        Ok((verdict, summary))
+    }
+}
+
+fn count(counts: &mut ElisionCounts, elision: &Elision) {
+    match elision {
+        Elision::DurationWait { ms, .. } => {
+            counts.duration_waits += 1;
+            counts.duration_wait_ms = counts.duration_wait_ms.saturating_add(*ms);
+        }
+        Elision::OptionalMiss { .. } => counts.optional_misses += 1,
+        Elision::MatrixCellSkipped { .. } => counts.cells_skipped += 1,
+        Elision::Eval { source, .. } => {
+            counts.eval_uses += 1;
+            if *source == EvalSource::InitScript {
+                counts.init_scripts += 1;
+            }
+        }
+    }
+}

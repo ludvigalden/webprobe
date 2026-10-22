@@ -1,0 +1,2 @@
+# an ok step raises nothing and carries no code
+step ok expect locator-zero

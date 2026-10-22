@@ -1,0 +1,5 @@
+# a wait-at-least before the check, declared and counted
+step ok -                        # goto
+step ok -
+elision duration-wait 1200 reason=hydration
+step ok expect

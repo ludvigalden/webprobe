@@ -1,0 +1,3 @@
+# a skipped-cell elision belongs on a cell record, never a step
+step ok expect
+elision matrix-cell-skipped bail

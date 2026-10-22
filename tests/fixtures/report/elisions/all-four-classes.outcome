@@ -1,0 +1,14 @@
+# every elision class on one run, each counted
+cell run width=320
+cell bail width=1280
+step ok - cell=0
+elision duration-wait 500 reason=animation
+step ok - cell=0
+elision duration-wait 250 reason=debounce
+step warn - locator-zero cell=0
+elision optional-miss locator-zero
+step ok - cell=0
+elision eval reason=read-token
+step ok - cell=0
+elision eval init-script reason=stub-clock
+step FAIL expect cell=0

@@ -1,0 +1,8 @@
+# the browser crashed in the second cell; the third never ran
+infra backend-crashed
+cell run width=320
+cell run width=768
+cell infra width=1280
+step ok expect cell=0
+step ok expect cell=1
+step not-run expect cell=1 cause=aborted-page

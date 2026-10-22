@@ -1,0 +1,5 @@
+# an eval, then a read that errors
+step ok -
+elision eval reason=read-token
+step error - locator-zero
+step not-run expect cause=aborted-page

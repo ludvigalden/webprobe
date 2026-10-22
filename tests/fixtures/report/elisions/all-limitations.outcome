@@ -1,0 +1,9 @@
+# every declared limitation; none is counted as an elision
+step ok expect
+limit binary-artifacts-unscanned
+limit csp-unobservable-on-light
+limit scroll-lazy-load-on-light
+limit wait-fonts-trivial-on-light
+limit persistent-context-start-state
+limit mtls-not-over-quic
+limit each-truncated 3

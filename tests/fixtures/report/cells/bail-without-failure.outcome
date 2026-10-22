@@ -1,0 +1,4 @@
+# a bail skip with no cell before it that failed or errored
+cell run width=320
+cell bail width=1280
+step ok expect cell=0

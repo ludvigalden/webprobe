@@ -1,0 +1,4 @@
+# the declared miss names a code the step did not absorb
+step warn - attr-absent
+elision optional-miss locator-zero
+step ok expect

@@ -1,0 +1,6 @@
+# zero-millisecond ok checks and captures are flagged; actions and FAILs are not
+step ok - ms=0
+step ok expect ms=0
+step ok - as=title ms=0
+step ok expect ms=4
+step FAIL expect ms=0

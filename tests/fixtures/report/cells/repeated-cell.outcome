@@ -1,0 +1,4 @@
+# two cells with the same coordinates
+cell run width=320
+cell run width=320
+step ok expect cell=0

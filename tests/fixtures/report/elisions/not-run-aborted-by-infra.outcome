@@ -1,0 +1,4 @@
+# the browser crashed; the check after it did not run
+infra backend-crashed
+step ok expect
+step not-run expect cause=aborted-page

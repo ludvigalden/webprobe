@@ -1,0 +1,3 @@
+# a bail cause with nothing earlier that failed or errored
+step ok expect
+step not-run expect cause=bail

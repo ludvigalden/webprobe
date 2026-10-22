@@ -1,0 +1,5 @@
+# the same failing cell with the second cell run and passing
+cell run width=320
+cell run width=1280
+step FAIL expect cell=0
+step ok expect cell=1

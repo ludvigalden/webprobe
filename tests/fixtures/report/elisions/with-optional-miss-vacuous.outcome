@@ -1,0 +1,4 @@
+# the absorbed miss leaves the only check in an untaken branch
+step warn - locator-zero
+elision optional-miss locator-zero
+step not-run expect cause=branch

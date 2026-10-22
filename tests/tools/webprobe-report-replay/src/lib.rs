@@ -9,7 +9,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use webprobe_report::{Run, Verdict};
+use webprobe_report::{Run, RunMeta, Summary, Verdict};
 
 /// The tool's own failure: an unreadable or malformed script, or a run
 /// directory it could not write. Outside the exit table, so it is never
@@ -26,7 +26,12 @@ with the verdict's code. $XDG_STATE_HOME must be set; there is no
 fallback location. A script or run directory problem exits 125.
 
 Script lines (`#` starts a comment):
-  step <status> <check|-> [<code>]   status: ok FAIL warn error not-run
+  step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME] [path=P]
+      status: ok FAIL warn error not-run; cause: branch aborted-page bail
+  elision duration-wait <ms> reason=R | elision optional-miss <code>
+    | elision eval [init-script] reason=R      (declared on the step above)
+  cell run|bail|infra <key=value>...           (cells are numbered from 0)
+  limit <limitation> | limit each-truncated <items>
   usage | refused | infra <code> | interrupted <code> | leak <hits>
 ";
 
@@ -55,8 +60,10 @@ fn failure(why: &str) -> ExitCode {
 fn replay(path: &Path) -> Result<u8, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let run = script::parse(&text).map_err(|why| format!("{}:{why}", path.display()))?;
-    let verdict = run.verdict().map_err(|error| error.to_string())?;
-    let record = render(&run, &verdict);
+    let (verdict, summary) = run
+        .summary(RunMeta::default())
+        .map_err(|error| error.to_string())?;
+    let record = render(&run, &verdict, &summary);
     persist(path, &record)?;
     print!("{record}");
     std::io::stdout()
@@ -65,11 +72,11 @@ fn replay(path: &Path) -> Result<u8, String> {
     Ok(verdict.exit().code())
 }
 
-fn render(run: &Run, verdict: &Verdict) -> String {
+fn render(run: &Run, verdict: &Verdict, summary: &Summary) -> String {
     let exit = verdict.exit();
     let cause = verdict.cause();
     let counts = run.counts();
-    format!(
+    let mut out = format!(
         "exit {} {}\ncause {} {}\nreason {}\ncounts executed={} ok={} fail={} warn={} error={} not-run={}\n",
         exit.code(),
         exit.name(),
@@ -82,7 +89,51 @@ fn render(run: &Run, verdict: &Verdict) -> String {
         counts.warn(),
         counts.error(),
         counts.not_run(),
-    )
+    );
+    let not_run = summary.not_run;
+    let elisions = summary.elisions;
+    out.push_str(&format!(
+        "sites {}\nnot-run branch={} aborted-page={} bail={} unattributed={}\n\
+         duration waits: {} ({} ms)\noptional misses: {}\neval uses: {} (init-script {})\n\
+         matrix cells skipped: {} of {}\n",
+        counts.sites(),
+        not_run.branch,
+        not_run.aborted_page,
+        not_run.bail,
+        not_run.unattributed,
+        elisions.duration_waits,
+        elisions.duration_wait_ms,
+        elisions.optional_misses,
+        elisions.eval_uses,
+        elisions.init_scripts,
+        elisions.cells_skipped,
+        elisions.cells,
+    ));
+    let limits: Vec<String> = summary.limits.iter().map(ToString::to_string).collect();
+    if limits.is_empty() {
+        out.push_str("limits none\n");
+    } else {
+        out.push_str(&format!("limits {}\n", limits.join("; ")));
+    }
+    for entry in &summary.declared {
+        out.push_str(&format!("elision {} {}\n", entry.seq, entry.elision));
+    }
+    for cell in &summary.cells {
+        out.push_str(&format!(
+            "cell {} {} checks={} vacuous={}{}\n",
+            cell.id,
+            cell.status,
+            cell.checks.executed(),
+            if cell.vacuous { "yes" } else { "no" },
+            cell.elision
+                .as_ref()
+                .map_or_else(String::new, |e| format!(" elision {e}")),
+        ));
+    }
+    for seq in &summary.suspect_zero_duration {
+        out.push_str(&format!("suspect-zero-duration {seq}\n"));
+    }
+    out
 }
 
 /// Write the verdict to a fresh run directory under the caller's state

@@ -1,0 +1,4 @@
+# an error aborts the page; the checks after it did not run
+step error - locator-zero
+step not-run expect cause=aborted-page
+step not-run expect-ordered cause=aborted-page

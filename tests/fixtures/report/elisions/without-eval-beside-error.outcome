@@ -1,0 +1,3 @@
+# the same erroring read without the eval
+step error - locator-zero
+step not-run expect cause=aborted-page

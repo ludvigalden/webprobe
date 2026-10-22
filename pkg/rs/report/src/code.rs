@@ -64,8 +64,6 @@ codes! {
         "an `eval` under `class light` read layout";
     ProviderOpFailed => "provider-op-failed", Error,
         "a provider returned a well-formed error for its operation";
-    StaticVacuous => "static-vacuous", Invalid,
-        "the document has no check site after expansion";
     DynamicVacuous => "dynamic-vacuous", Vacuous,
         "check sites exist but no check executed";
     Sigint => "sigint", Sigint,
@@ -124,7 +122,7 @@ codes! {
         "a provider timed out, was unreachable, or broke the protocol";
 }
 
-const fn is_kebab(spelling: &str) -> bool {
+pub(crate) const fn is_kebab(spelling: &str) -> bool {
     let bytes = spelling.as_bytes();
     if bytes.is_empty() || bytes[0] == b'-' || bytes[bytes.len() - 1] == b'-' {
         return false;

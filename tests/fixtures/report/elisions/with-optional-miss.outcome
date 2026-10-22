@@ -1,0 +1,5 @@
+# an optional remove absorbed a zero match into warn
+step ok -
+step warn - locator-zero
+elision optional-miss locator-zero
+step ok expect

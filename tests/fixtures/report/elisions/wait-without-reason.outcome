@@ -1,0 +1,4 @@
+# a duration wait always carries a reason
+step ok -
+elision duration-wait 100 reason=
+step ok expect

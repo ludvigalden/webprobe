@@ -1,0 +1,5 @@
+# no cell executed a check: vacuity decides at run level
+cell run scheme=light
+cell run scheme=dark
+step not-run expect cell=0 cause=branch
+step not-run expect cell=1 cause=branch

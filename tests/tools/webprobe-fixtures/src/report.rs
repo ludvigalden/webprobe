@@ -19,7 +19,39 @@ const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
 const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 
 /// The fixture sets the suite must hold, each non-empty.
-const SETS: [&str; 4] = ["precedence", "absent-target", "example-c", "vacuity"];
+const SETS: [&str; 6] = [
+    "precedence",
+    "absent-target",
+    "example-c",
+    "vacuity",
+    "elisions",
+    "cells",
+];
+
+/// The replay tool's own failure, which is also how it refuses a run
+/// whose records contradict themselves.
+const REFUSED: i32 = 125;
+
+/// Options naming one summary line, matched exactly after its prefix.
+const LINES: [(&str, &str); 7] = [
+    ("sites", "sites "),
+    ("not-run", "not-run "),
+    ("waits", "duration waits: "),
+    ("optional", "optional misses: "),
+    ("eval", "eval uses: "),
+    ("skipped", "matrix cells skipped: "),
+    ("limits", "limits "),
+];
+
+/// Every elision class needs at least one with/without pair whose name
+/// carries it.
+const ELISION_PAIRS: [&str; 5] = [
+    "duration-wait",
+    "optional-miss",
+    "eval",
+    "init-script",
+    "matrix-cell-skipped",
+];
 
 const STATES: [&str; 3] = ["binary", "report", "declared-unconstructible"];
 
@@ -119,6 +151,14 @@ fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String,
 
     let mut problems = Vec::new();
     let exit = output.status.code();
+    if case.exit == REFUSED {
+        refused(case, exit, &stdout, &stderr, &state, &mut problems);
+        return if problems.is_empty() {
+            Ok(format!("  refused ({REFUSED})"))
+        } else {
+            Err(problems.join("; "))
+        };
+    }
     if exit != Some(case.exit) {
         problems.push(format!(
             "exit {} (expected {})",
@@ -143,6 +183,30 @@ fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String,
     {
         problems.push(format!("stdout lacks {needle:?}"));
     }
+    for (key, prefix) in LINES {
+        let Some(want) = case.option(key) else {
+            continue;
+        };
+        match stdout.lines().find_map(|line| line.strip_prefix(prefix)) {
+            Some(got) if got == want => {}
+            Some(got) => problems.push(format!("{key} {got:?} (expected {want:?})")),
+            None => problems.push(format!("stdout has no {prefix:?} line")),
+        }
+    }
+    if let Some(want) = case.option("suspect") {
+        let flagged: Vec<&str> = stdout
+            .lines()
+            .filter_map(|line| line.strip_prefix("suspect-zero-duration "))
+            .collect();
+        let got = if flagged.is_empty() {
+            "-".to_owned()
+        } else {
+            flagged.join(",")
+        };
+        if got != want {
+            problems.push(format!("suspect-zero-duration {got:?} (expected {want:?})"));
+        }
+    }
     persisted(&state, &stdout, &mut problems);
     let staged = fs::read_dir(&tmp)
         .map_err(|error| format!("{}: {error}", tmp.display()))?
@@ -155,6 +219,38 @@ fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String,
     } else {
         let first = stderr.lines().next().unwrap_or("");
         Err(format!("{}; stderr: {first}", problems.join("; ")))
+    }
+}
+
+/// A refused run computes no verdict: the replay prints nothing to
+/// stdout, persists nothing, and names the contradiction on stderr.
+fn refused(
+    case: &Case,
+    exit: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+    state: &Path,
+    problems: &mut Vec<String>,
+) {
+    if exit != Some(REFUSED) {
+        problems.push(format!(
+            "exit {} (expected the refusal {REFUSED})",
+            exit.map_or("signal".to_owned(), |code| code.to_string())
+        ));
+    }
+    if !stdout.is_empty() {
+        problems.push("a refused run printed a verdict".to_owned());
+    }
+    match case.option("stderr") {
+        Some(needle) if stderr.contains(needle) => {}
+        Some(needle) => problems.push(format!(
+            "stderr lacks {needle:?}: {}",
+            stderr.lines().next().unwrap_or("")
+        )),
+        None => problems.push("a refusal case must name its stderr= reason".to_owned()),
+    }
+    if state.join("webprobe-report-replay").exists() {
+        problems.push("a refused run persisted a run directory".to_owned());
     }
 }
 
@@ -207,7 +303,15 @@ fn census(dir: &Path, cases: &[Case]) -> Result<Vec<String>, String> {
                 case.name
             ));
         }
+        if matches!(case.exit, 0 | 5) && skips_a_cell(dir, case)? {
+            failures.push(format!(
+                "{}: a run with a skipped cell expects exit {}; a skip follows a \
+                 failure, an error or an infrastructure failure and never passes",
+                case.name, case.exit
+            ));
+        }
     }
+    failures.extend(pairs(cases));
     for set in SETS {
         let set_dir = dir.join(set);
         let Ok(entries) = fs::read_dir(&set_dir) else {
@@ -221,6 +325,60 @@ fn census(dir: &Path, cases: &[Case]) -> Result<Vec<String>, String> {
         }
     }
     Ok(failures)
+}
+
+/// Whether the case's script skips a matrix cell.
+fn skips_a_cell(dir: &Path, case: &Case) -> Result<bool, String> {
+    let path = dir.join(&case.category).join(&case.id);
+    let text = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(text.lines().any(|line| {
+        let fields: Vec<&str> = line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        matches!(fields.as_slice(), ["cell", "bail" | "infra", ..])
+    }))
+}
+
+/// Every `with-*` elision case has a `without-*` partner with the same
+/// exit and cause, and every elision class has such a pair.
+fn pairs(cases: &[Case]) -> Vec<String> {
+    let mut failures = Vec::new();
+    let elisions: Vec<&Case> = cases.iter().filter(|c| c.category == "elisions").collect();
+    let mut covered = BTreeSet::new();
+    for case in &elisions {
+        let Some(rest) = case.id.strip_prefix("with-") else {
+            continue;
+        };
+        let partner = format!("without-{rest}");
+        match elisions.iter().find(|other| other.id == partner) {
+            None => failures.push(format!("{}: no {partner} partner", case.name)),
+            Some(other) if other.exit != case.exit || other.codes != case.codes => {
+                failures.push(format!(
+                    "{}: exit {} cause {:?}, but {partner} gives exit {} cause {:?}; \
+                     an elision never changes the code",
+                    case.name, case.exit, case.codes, other.exit, other.codes
+                ));
+            }
+            Some(_) => {
+                for class in ELISION_PAIRS {
+                    if rest.contains(class) {
+                        covered.insert(class);
+                    }
+                }
+            }
+        }
+    }
+    for class in ELISION_PAIRS {
+        if !covered.contains(class) {
+            failures.push(format!(
+                "report set elisions has no with/without pair for {class}"
+            ));
+        }
+    }
+    failures
 }
 
 /// The ledger names every exit row and precedence pair exactly once

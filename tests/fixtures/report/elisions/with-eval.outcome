@@ -1,0 +1,4 @@
+# an eval before the check
+step ok -
+elision eval reason=read-token
+step ok expect

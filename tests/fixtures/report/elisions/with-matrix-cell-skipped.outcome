@@ -1,0 +1,4 @@
+# the first cell fails and the run bails: the second cell is skipped
+cell run width=320
+cell bail width=1280
+step FAIL expect cell=0

@@ -1,0 +1,4 @@
+# an init-script installation counts as an eval use
+step ok -
+elision eval init-script reason=stub-clock
+step ok expect

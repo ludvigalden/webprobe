@@ -1,0 +1,4 @@
+# each overflow=elide: a declared limitation, not an elision
+step ok -
+step ok expect
+limit each-truncated 7

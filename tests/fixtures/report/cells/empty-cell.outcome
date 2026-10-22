@@ -1,0 +1,3 @@
+# a cell with no coordinates
+cell run
+step ok expect

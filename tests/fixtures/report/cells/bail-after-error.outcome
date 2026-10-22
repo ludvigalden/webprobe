@@ -1,0 +1,5 @@
+# the first cell errors; --bail skips the cell after it
+cell run scheme=light
+cell bail scheme=dark
+step error - locator-zero cell=0
+step not-run expect cell=0 cause=aborted-page

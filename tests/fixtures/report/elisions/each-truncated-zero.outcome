@@ -1,0 +1,3 @@
+# a truncation of zero items declares nothing
+step ok expect
+limit each-truncated 0

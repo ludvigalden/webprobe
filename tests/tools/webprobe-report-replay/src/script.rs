@@ -1,6 +1,9 @@
-//! The outcome script: one step or run-level condition per line.
+//! The outcome script: one step, cell, condition or declaration per line.
 
-use webprobe_report::{Check, Code, Condition, Run, Status, Step};
+use webprobe_report::{
+    Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Limitation, NotRunCause,
+    Run, SkipReason, Status, Step,
+};
 
 /// The check kinds as scripts spell them.
 const CHECKS: [(&str, Check); 8] = [
@@ -16,7 +19,7 @@ const CHECKS: [(&str, Check); 8] = [
 
 /// Build a run from the script; an error names the 1-based line.
 pub(crate) fn parse(text: &str) -> Result<Run, String> {
-    let mut run = Run::new();
+    let mut state = State::default();
     let mut lines = 0;
     for (index, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
@@ -25,36 +28,155 @@ pub(crate) fn parse(text: &str) -> Result<Run, String> {
         }
         lines += 1;
         let fields: Vec<&str> = line.split_whitespace().collect();
-        entry(&mut run, &fields).map_err(|why| format!("{}: {why}", index + 1))?;
+        state
+            .entry(&fields)
+            .map_err(|why| format!("{}: {why}", index + 1))?;
     }
     if lines == 0 {
         return Err("0: the script names no step or condition".to_owned());
     }
-    Ok(run)
+    Ok(state.finish())
 }
 
-fn entry(run: &mut Run, fields: &[&str]) -> Result<(), String> {
-    match fields {
-        ["step", status, check, rest @ ..] => {
-            let mut step = Step::new(status_of(status)?, check_of(check)?);
-            match rest {
-                [] => {}
-                [code] => step = step.with_code(code_of(code)?),
-                _ => return Err("a step takes at most one code".to_owned()),
-            }
-            run.push(step);
-        }
-        ["usage"] => run.raise(Condition::Usage),
-        ["refused"] => run.raise(Condition::Refused),
-        ["infra", code] => run.raise(Condition::Infra(code_of(code)?)),
-        ["interrupted", code] => run.raise(Condition::Interrupted(code_of(code)?)),
-        ["leak", hits] => run.leak_hits(
-            hits.parse()
-                .map_err(|_| format!("leak hits {hits:?} is not a number"))?,
-        ),
-        _ => return Err(format!("unrecognised line `{}`", fields.join(" "))),
+/// The run so far, with the last step held back so `elision` lines can
+/// still attach to it.
+#[derive(Default)]
+struct State {
+    run: Run,
+    pending: Option<Step>,
+}
+
+impl State {
+    fn finish(mut self) -> Run {
+        self.flush();
+        self.run
     }
-    Ok(())
+
+    fn flush(&mut self) {
+        if let Some(step) = self.pending.take() {
+            self.run.push(step);
+        }
+    }
+
+    fn entry(&mut self, fields: &[&str]) -> Result<(), String> {
+        if let ["elision", rest @ ..] = fields {
+            let step = self
+                .pending
+                .take()
+                .ok_or("an elision line must follow a step")?;
+            self.pending = Some(step.with_elision(elision_of(rest)?));
+            return Ok(());
+        }
+        self.flush();
+        match fields {
+            ["step", status, check, rest @ ..] => {
+                self.pending = Some(step_of(status, check, rest)?);
+            }
+            ["cell", how, coords @ ..] => {
+                let mut cell = Cell::new(coords.iter().map(|c| pair(c)).collect::<Result<_, _>>()?);
+                match *how {
+                    "run" => {}
+                    "bail" => cell = cell.skipped(SkipReason::Bail),
+                    "infra" => cell = cell.skipped(SkipReason::Infra),
+                    other => return Err(format!("unknown cell state {other:?}")),
+                }
+                self.run.add_cell(cell);
+            }
+            ["limit", "each-truncated", items] => self.run.declare(Limitation::EachTruncated {
+                items: number(items)?,
+            }),
+            ["limit", name] => self.run.declare(
+                Limitation::ALL
+                    .into_iter()
+                    .filter(|limit| !matches!(limit, Limitation::EachTruncated { .. }))
+                    .find(|limit| limit.spelling() == *name)
+                    .ok_or_else(|| format!("unknown limitation {name:?}"))?,
+            ),
+            ["usage"] => self.run.raise(Condition::Usage),
+            ["refused"] => self.run.raise(Condition::Refused),
+            ["infra", code] => self.run.raise(Condition::Infra(code_of(code)?)),
+            ["interrupted", code] => self.run.raise(Condition::Interrupted(code_of(code)?)),
+            ["leak", hits] => self.run.leak_hits(
+                hits.parse()
+                    .map_err(|_| format!("leak hits {hits:?} is not a number"))?,
+            ),
+            _ => return Err(format!("unrecognised line `{}`", fields.join(" "))),
+        }
+        Ok(())
+    }
+}
+
+/// `step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME]
+/// [path=P]`.
+fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
+    let mut step = Step::new(status_of(status)?, check_of(check)?);
+    let mut detail = Detail::default();
+    let mut coded = false;
+    for field in rest {
+        match field.split_once('=') {
+            None if !coded => {
+                step = step.with_code(code_of(field)?);
+                coded = true;
+            }
+            None => return Err("a step takes at most one code".to_owned()),
+            Some(("cell", n)) => {
+                step = step.in_cell(usize::try_from(number(n)?).map_err(|e| e.to_string())?)
+            }
+            Some(("cause", cause)) => step = step.with_not_run_cause(cause_of(cause)?),
+            Some(("ms", ms)) => detail.duration_ms = Some(number(ms)?),
+            Some(("as", name)) => detail.capture = Some(Capture::new(name, "string", false)),
+            Some(("path", path)) => detail.path = path.to_owned(),
+            Some((key, _)) => return Err(format!("unknown step option {key:?}")),
+        }
+    }
+    Ok(step.with_detail(detail))
+}
+
+/// `duration-wait <ms> reason=R`, `optional-miss <code>`,
+/// `eval [init-script] reason=R`.
+fn elision_of(fields: &[&str]) -> Result<Elision, String> {
+    let reason = |field: &str| {
+        field
+            .strip_prefix("reason=")
+            .map(str::to_owned)
+            .ok_or_else(|| format!("expected reason=…, found {field:?}"))
+    };
+    match fields {
+        ["duration-wait", ms, why] => Ok(Elision::DurationWait {
+            ms: number(ms)?,
+            reason: reason(why)?,
+        }),
+        ["optional-miss", code] => Ok(Elision::OptionalMiss {
+            code: code_of(code)?,
+        }),
+        ["eval", "init-script", why] => Ok(Elision::Eval {
+            source: EvalSource::InitScript,
+            reason: reason(why)?,
+        }),
+        ["eval", why] => Ok(Elision::Eval {
+            source: EvalSource::Eval,
+            reason: reason(why)?,
+        }),
+        ["matrix-cell-skipped", reason] => Ok(Elision::MatrixCellSkipped {
+            reason: SkipReason::ALL
+                .into_iter()
+                .find(|r| r.spelling() == *reason)
+                .ok_or_else(|| format!("unknown skip reason {reason:?}"))?,
+        }),
+        _ => Err(format!("unrecognised elision `{}`", fields.join(" "))),
+    }
+}
+
+fn pair(field: &str) -> Result<(String, String), String> {
+    field
+        .split_once('=')
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .ok_or_else(|| format!("cell coordinate {field:?} is not key=value"))
+}
+
+fn number(word: &str) -> Result<u64, String> {
+    word.parse()
+        .map_err(|_| format!("{word:?} is not a number"))
 }
 
 fn status_of(word: &str) -> Result<Status, String> {
@@ -73,6 +195,13 @@ fn check_of(word: &str) -> Result<Option<Check>, String> {
         .find(|(name, _)| *name == word)
         .map(|(_, check)| Some(*check))
         .ok_or_else(|| format!("unknown check {word:?}"))
+}
+
+fn cause_of(word: &str) -> Result<NotRunCause, String> {
+    NotRunCause::ALL
+        .into_iter()
+        .find(|cause| cause.spelling() == word)
+        .ok_or_else(|| format!("unknown not-run cause {word:?}"))
 }
 
 fn code_of(word: &str) -> Result<Code, String> {

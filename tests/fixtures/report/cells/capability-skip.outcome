@@ -1,0 +1,3 @@
+# a class conflict is a vet refusal, never a skipped cell
+cell capability width=320
+step ok expect

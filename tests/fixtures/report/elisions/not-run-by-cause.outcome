@@ -1,0 +1,7 @@
+# not-run checks are counted by cause
+step ok -
+step not-run expect cause=branch
+step FAIL expect
+step not-run expect cause=bail
+step not-run expect-focused cause=bail
+step not-run expect

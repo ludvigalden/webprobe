@@ -1,0 +1,27 @@
+# The matrix cell side: cell records addressed by coordinates, skipped
+# cells declared as `matrix-cell-skipped` elisions and counted `N of M`,
+# and per-cell vacuity reported but never exited on. A skip names `bail`
+# (an earlier cell failed or errored) or `infra` (an infrastructure
+# failure stopped the matrix), never `capability`: a class conflict is a
+# whole-document vet refusal and a driver refusal inside a cell is an
+# error. A skip with no such cause is refused (125), so a run with a
+# skipped cell exits 1, 3 or a higher class, never 0 or 5; the suite
+# fails any case here that skips a cell and expects 0 or 5. Every exit
+# is transcribed by hand from the ratified D10 cell rules and the
+# precedence order, never from a run.
+# case                          exit  cause            options
+bail-after-fail.outcome          1    -                skipped="2 of 3" stdout="cell matrix{width=768} not-run checks=0 vacuous=no elision matrix-cell-skipped bail"
+bail-after-error.outcome         3    locator-zero     skipped="1 of 2" stdout="cell matrix{scheme=light} error"
+bail-after-interrupt.outcome   130    sigint           skipped="1 of 2"
+infra-skip.outcome               4    backend-crashed  skipped="1 of 3" stdout="cell matrix{width=1280} not-run checks=0 vacuous=no elision matrix-cell-skipped infra"
+coordinate-ids.outcome           0    -                skipped="0 of 1" stdout="cell matrix{width=320,scheme=dark} ok checks=1 vacuous=no"
+per-cell-vacuity.outcome         0    -                skipped="0 of 2" stdout="cell matrix{scheme=dark} ok checks=0 vacuous=yes"
+all-cells-vacuous.outcome        5    dynamic-vacuous  skipped="0 of 2" stdout="cell matrix{scheme=light} ok checks=0 vacuous=yes"
+bail-without-failure.outcome   125    -                stderr="skipped for bail but no earlier cell failed or errored"
+bail-before-failure.outcome    125    -                stderr="skipped for bail but no earlier cell failed or errored"
+infra-skip-without-infra.outcome 125  -                stderr="skipped for infra but the run raised no infrastructure failure"
+capability-skip.outcome        125    -                stderr="unknown cell state"
+step-in-skipped-cell.outcome   125    -                stderr="names a missing cell or one that did not run"
+step-in-missing-cell.outcome   125    -                stderr="names a missing cell or one that did not run"
+repeated-cell.outcome          125    -                stderr="empty, malformed or repeated coordinates"
+empty-cell.outcome             125    -                stderr="empty, malformed or repeated coordinates"

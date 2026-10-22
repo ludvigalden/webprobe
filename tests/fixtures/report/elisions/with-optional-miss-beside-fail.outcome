@@ -1,0 +1,4 @@
+# an absorbed optional miss beside a failing check
+step warn - attr-absent
+elision optional-miss attr-absent
+step FAIL expect

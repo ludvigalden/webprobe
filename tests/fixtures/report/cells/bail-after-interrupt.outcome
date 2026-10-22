@@ -1,0 +1,5 @@
+# a failing cell, a bail skip, then SIGINT: the interrupt outranks the fail
+interrupted sigint
+cell run width=320
+cell bail width=1280
+step FAIL expect cell=0

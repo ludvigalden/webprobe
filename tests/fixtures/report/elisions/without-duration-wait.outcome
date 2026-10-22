@@ -1,0 +1,3 @@
+# the same run with the duration wait removed
+step ok -                        # goto
+step ok expect

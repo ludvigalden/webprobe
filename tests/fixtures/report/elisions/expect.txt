@@ -1,0 +1,50 @@
+# Elisions: each of the four classes declared per step, counted in the
+# summary, and never changing the exit code or its cause. Every with-*
+# case has a without-* partner with the same exit and cause, and the
+# suite fails when a class has no such pair. The ratified knock-ons:
+# vacuity (5) arises when the counting sees no executed check, shown by
+# the *-vacuous pair; `forbid` -> 2 and an over-cap `wait-at-least` -> 2
+# are vet refusals, proven through the binary by the vet suite's
+# forbidden.kdl, wait-cap-exceeded-raised.kdl and
+# wait-over-default-cap.kdl, never by a replay. Cases expecting 125 are
+# runs whose records contradict themselves: the replay refuses them,
+# computes no verdict, and names the contradiction on stderr. Counter
+# lines are compared exactly: waits= is `N (Σ ms)`, eval= is
+# `N (init-script M)`, not-run= is `branch= aborted-page= bail=
+# unattributed=`. Every exit and counter is transcribed by hand from the
+# ratified elision rules and precedence order, never from a run.
+# case                                     exit  cause            options
+with-duration-wait.outcome                 0     -                waits="1 (1200 ms)" optional="0" eval="0 (init-script 0)" skipped="0 of 0"
+without-duration-wait.outcome              0     -                waits="0 (0 ms)" skipped="0 of 0"
+with-optional-miss.outcome                 0     -                waits="0 (0 ms)" optional="1" skipped="0 of 0"
+without-optional-miss.outcome              0     -                optional="0" skipped="0 of 0"
+with-optional-miss-beside-fail.outcome     1     -                optional="1"
+without-optional-miss-beside-fail.outcome  1     -                optional="0"
+with-eval.outcome                          0     -                eval="1 (init-script 0)" waits="0 (0 ms)" optional="0"
+without-eval.outcome                       0     -                eval="0 (init-script 0)"
+with-eval-beside-error.outcome             3     locator-zero     eval="1 (init-script 0)" not-run="branch=0 aborted-page=1 bail=0 unattributed=0"
+without-eval-beside-error.outcome          3     locator-zero     eval="0 (init-script 0)" not-run="branch=0 aborted-page=1 bail=0 unattributed=0"
+with-init-script.outcome                   0     -                eval="1 (init-script 1)" stdout="eval init-script reason="
+without-init-script.outcome                0     -                eval="0 (init-script 0)"
+with-matrix-cell-skipped.outcome           1     -                skipped="1 of 2" stdout="elision matrix-cell-skipped bail"
+without-matrix-cell-skipped.outcome        1     -                skipped="0 of 2"
+with-optional-miss-vacuous.outcome         5     dynamic-vacuous  optional="1" not-run="branch=1 aborted-page=0 bail=0 unattributed=0"
+without-optional-miss-vacuous.outcome      5     dynamic-vacuous  optional="0" not-run="branch=1 aborted-page=0 bail=0 unattributed=0"
+all-four-classes.outcome                   1     -                waits="2 (750 ms)" optional="1" eval="2 (init-script 1)" skipped="1 of 2" stdout="elision 3 duration-wait 500ms reason="
+each-truncated.outcome                     0     -                limits="each truncated: 7 items past limit" waits="0 (0 ms)" optional="0" eval="0 (init-script 0)" skipped="0 of 0"
+all-limitations.outcome                    0     -                limits="binary-artifacts-unscanned; csp-unobservable-on-light; scroll-lazy-load-on-light; wait-fonts-trivial-on-light; persistent-context-start-state; mtls-not-over-quic; each truncated: 3 items past limit" waits="0 (0 ms)" optional="0" eval="0 (init-script 0)" skipped="0 of 0"
+each-truncated-zero.outcome                125   -                stderr="a limitation declares nothing"
+not-run-by-cause.outcome                   1     -                not-run="branch=1 aborted-page=0 bail=2 unattributed=1" sites="5"
+not-run-aborted-page.outcome               3     locator-zero     not-run="branch=0 aborted-page=2 bail=0 unattributed=0"
+not-run-aborted-by-infra.outcome           4     backend-crashed  not-run="branch=0 aborted-page=1 bail=0 unattributed=0"
+bail-without-failure.outcome               125   -                stderr="not-run cause that does not hold"
+cause-on-reached-step.outcome              125   -                stderr="not-run cause that does not hold"
+optional-miss-on-ok.outcome                125   -                stderr="elision it cannot have made"
+optional-miss-code-mismatch.outcome        125   -                stderr="elision it cannot have made"
+elision-on-not-run.outcome                 125   -                stderr="elision it cannot have made"
+cell-skip-on-step.outcome                  125   -                stderr="elision it cannot have made"
+wait-without-reason.outcome                125   -                stderr="elision it cannot have made"
+fail-with-error-code.outcome               125   -                stderr="code of a class its status does not raise"
+ok-with-code.outcome                       125   -                stderr="code of a class its status does not raise"
+error-with-infra-code.outcome              125   -                stderr="code of a class its status does not raise"
+suspect-zero-duration.outcome              1     -                suspect="2,3"

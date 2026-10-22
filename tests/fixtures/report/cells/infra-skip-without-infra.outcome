@@ -1,0 +1,4 @@
+# an infra skip in a run that raised no infrastructure failure
+cell run width=320
+cell infra width=1280
+step ok expect cell=0

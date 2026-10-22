@@ -1,0 +1,2 @@
+# a FAIL carries no error-class code
+step FAIL expect locator-zero

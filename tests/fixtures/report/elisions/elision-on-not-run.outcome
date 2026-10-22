@@ -1,0 +1,4 @@
+# a step that never ran cannot have waited
+step ok expect
+step not-run - cause=branch
+elision duration-wait 100 reason=settle

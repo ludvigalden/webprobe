@@ -4,7 +4,9 @@
 use std::fmt;
 
 use crate::code::Code;
+use crate::consistency;
 use crate::exit::{Exit, PRECEDENCE};
+use crate::record::{Cell, Detail, Elision, Limitation, NotRunCause};
 
 /// A step's outcome, from a closed set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -87,12 +89,20 @@ impl Check {
     }
 }
 
-/// One step's outcome.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One step's record: its outcome, what it declared, and the
+/// presentation fields. Only the status, check kind and code feed the
+/// verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Step {
     status: Status,
     check: Option<Check>,
     code: Option<Code>,
+    elisions: Vec<Elision>,
+    not_run: Option<NotRunCause>,
+    cell: Option<usize>,
+    seq: u64,
+    detail: Detail,
 }
 
 impl Step {
@@ -101,6 +111,11 @@ impl Step {
             status,
             check,
             code: None,
+            elisions: Vec::new(),
+            not_run: None,
+            cell: None,
+            seq: 0,
+            detail: Detail::default(),
         }
     }
 
@@ -109,6 +124,62 @@ impl Step {
     pub fn with_code(mut self, code: Code) -> Self {
         self.code = Some(code);
         self
+    }
+
+    /// Declare an elision on this step's record.
+    #[must_use]
+    pub fn with_elision(mut self, elision: Elision) -> Self {
+        self.elisions.push(elision);
+        self
+    }
+
+    /// Why a not-run step was not reached.
+    #[must_use]
+    pub fn with_not_run_cause(mut self, cause: NotRunCause) -> Self {
+        self.not_run = Some(cause);
+        self
+    }
+
+    /// Place the step in the run's cell at this index.
+    #[must_use]
+    pub fn in_cell(mut self, cell: usize) -> Self {
+        self.cell = Some(cell);
+        self
+    }
+
+    #[must_use]
+    pub fn with_detail(mut self, detail: Detail) -> Self {
+        self.detail = detail;
+        self
+    }
+
+    pub fn elisions(&self) -> &[Elision] {
+        &self.elisions
+    }
+
+    pub fn not_run_cause(&self) -> Option<NotRunCause> {
+        self.not_run
+    }
+
+    pub fn cell(&self) -> Option<usize> {
+        self.cell
+    }
+
+    /// The step's event number within the run, assigned when pushed.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    pub fn detail(&self) -> &Detail {
+        &self.detail
+    }
+
+    /// An `ok` check or capture that took zero milliseconds: evidence
+    /// that it may not have looked at anything. A flag, never a code.
+    pub fn suspect_zero_duration(&self) -> bool {
+        self.status == Status::Ok
+            && (self.check.is_some() || self.detail.capture.is_some())
+            && self.detail.duration_ms == Some(0)
     }
 
     pub fn status(&self) -> Status {
@@ -231,6 +302,7 @@ impl fmt::Display for Cause {
 /// Executed-check tallies over a run's steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
+    sites: usize,
     executed: usize,
     ok: usize,
     fail: usize,
@@ -240,6 +312,11 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// Check records of any status.
+    pub fn sites(&self) -> usize {
+        self.sites
+    }
+
     /// Checks that reached evaluation; errored and unreached checks
     /// judged nothing and are excluded.
     pub fn executed(&self) -> usize {
@@ -271,8 +348,11 @@ impl Counts {
 #[derive(Clone, Debug, Default)]
 pub struct Run {
     steps: Vec<Step>,
+    cells: Vec<Cell>,
     conditions: Vec<Condition>,
+    limitations: Vec<Limitation>,
     leak_hits: u32,
+    seq: u64,
 }
 
 impl Run {
@@ -281,14 +361,43 @@ impl Run {
     }
 
     pub fn from_steps(steps: impl IntoIterator<Item = Step>) -> Self {
-        Self {
-            steps: steps.into_iter().collect(),
-            ..Self::default()
+        let mut run = Self::default();
+        for step in steps {
+            run.push(step);
         }
+        run
     }
 
-    pub fn push(&mut self, step: Step) {
+    /// Record a step, assigning its event number.
+    pub fn push(&mut self, mut step: Step) {
+        self.seq += 1;
+        step.seq = self.seq;
         self.steps.push(step);
+    }
+
+    /// Record a matrix cell and return the index its steps refer to.
+    pub fn add_cell(&mut self, mut cell: Cell) -> usize {
+        self.seq += 1;
+        cell.set_seq(self.seq);
+        self.cells.push(cell);
+        self.cells.len() - 1
+    }
+
+    /// Declare a coverage limitation beside the verdict.
+    pub fn declare(&mut self, limitation: Limitation) {
+        self.limitations.push(limitation);
+    }
+
+    pub fn cells(&self) -> &[Cell] {
+        &self.cells
+    }
+
+    pub fn limitations(&self) -> &[Limitation] {
+        &self.limitations
+    }
+
+    pub fn leak_hit_count(&self) -> u32 {
+        self.leak_hits
     }
 
     pub fn raise(&mut self, condition: Condition) {
@@ -311,6 +420,7 @@ impl Run {
     pub fn counts(&self) -> Counts {
         let mut counts = Counts::default();
         for step in self.steps.iter().filter(|step| step.check.is_some()) {
+            counts.sites += 1;
             if step.executed_check() {
                 counts.executed += 1;
             }
@@ -327,12 +437,17 @@ impl Run {
 
     /// Every cause the run raised, each exit class once with its first
     /// cause, ordered by precedence. Pass is always raised, ranked last.
+    ///
+    /// Elisions, limitations, not-run causes, cells and presentation
+    /// fields are never inputs here; a record that contradicts itself is
+    /// refused instead of computed.
     pub fn causes(&self) -> Result<Vec<Cause>, Unclassifiable> {
+        self.consistent()?;
         let mut raised = Vec::new();
         for condition in &self.conditions {
             match condition.cause() {
                 Some(cause) => raised.push(cause),
-                None => return Err(Unclassifiable(*condition)),
+                None => return Err(Unclassifiable::Condition(*condition)),
             }
         }
         for (index, step) in self.steps.iter().enumerate() {
@@ -367,6 +482,10 @@ impl Run {
         Ok(ordered)
     }
 
+    fn consistent(&self) -> Result<(), Unclassifiable> {
+        consistency::check(self)
+    }
+
     /// The run's verdict: the highest-precedence raised cause, and the
     /// lower-ranked classes it outranked.
     pub fn verdict(&self) -> Result<Verdict, Unclassifiable> {
@@ -381,18 +500,74 @@ impl Run {
     }
 }
 
-/// A condition whose code belongs to another exit class, such as an
-/// interrupt carrying a non-signal code. No verdict is computed for it.
+/// A run whose records contradict themselves. No verdict is computed
+/// for it, because any code would misreport the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unclassifiable(pub Condition);
+#[non_exhaustive]
+pub enum Unclassifiable {
+    /// A condition carries a code of another exit class, such as an
+    /// interrupt with a non-signal code.
+    Condition(Condition),
+    /// A step's code belongs to a class its status does not raise.
+    StepCode { step: usize },
+    /// A step declares an elision it cannot have made.
+    Elision { step: usize },
+    /// A not-run cause on a reached step, or one nothing earlier caused.
+    NotRunCause { step: usize },
+    /// A step names a missing cell, or a cell that did not run.
+    StepCell { step: usize },
+    /// A cell's coordinates are empty, malformed or repeated.
+    Cell { cell: usize },
+    /// A cell skipped for bail with no earlier cell that failed or
+    /// errored.
+    BailWithoutFailure { cell: usize },
+    /// A cell skipped for infrastructure in a run with no infrastructure
+    /// failure.
+    InfraSkipWithoutInfra { cell: usize },
+    /// A limitation that declares nothing, such as zero truncated items.
+    Limitation,
+    /// The leak-scan result disagrees with the recorded leak hits.
+    LeakScan,
+}
 
 impl fmt::Display for Unclassifiable {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "condition {:?} carries a code of another exit class",
-            self.0
-        )
+        match self {
+            Unclassifiable::Condition(condition) => write!(
+                f,
+                "condition {condition:?} carries a code of another exit class"
+            ),
+            Unclassifiable::StepCode { step } => write!(
+                f,
+                "step {step} carries a code of a class its status does not raise"
+            ),
+            Unclassifiable::Elision { step } => {
+                write!(f, "step {step} declares an elision it cannot have made")
+            }
+            Unclassifiable::NotRunCause { step } => {
+                write!(f, "step {step} has a not-run cause that does not hold")
+            }
+            Unclassifiable::StepCell { step } => write!(
+                f,
+                "step {step} names a missing cell or one that did not run"
+            ),
+            Unclassifiable::Cell { cell } => write!(
+                f,
+                "cell {cell} has empty, malformed or repeated coordinates"
+            ),
+            Unclassifiable::BailWithoutFailure { cell } => write!(
+                f,
+                "cell {cell} is skipped for bail but no earlier cell failed or errored"
+            ),
+            Unclassifiable::InfraSkipWithoutInfra { cell } => write!(
+                f,
+                "cell {cell} is skipped for infra but the run raised no infrastructure failure"
+            ),
+            Unclassifiable::Limitation => f.write_str("a limitation declares nothing"),
+            Unclassifiable::LeakScan => {
+                f.write_str("the leak-scan result disagrees with the recorded leak hits")
+            }
+        }
     }
 }
 

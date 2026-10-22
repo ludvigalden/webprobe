@@ -1,0 +1,4 @@
+# an optional miss declared on a step that did not miss
+step ok -
+elision optional-miss locator-zero
+step ok expect
