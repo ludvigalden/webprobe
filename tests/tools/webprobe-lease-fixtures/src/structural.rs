@@ -178,6 +178,12 @@ pub(crate) fn run(report: &mut Report) {
         }
         Err(why) => report.check("grant-seam-sources", Err(why)),
     }
+    report.check(
+        "lease-code-census",
+        lease_code_census().map(|census| {
+            println!("  lease codes: {census}");
+        }),
+    );
     planted(report);
 }
 
@@ -965,4 +971,98 @@ fn no_grant_unreachable(product: &[Source]) -> Result<String, String> {
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// The lease crate's error spellings, the binary's uncoded list, and
+/// the report code table.
+const LEASE_ERRORS: &str = "pkg/rs/lease/src/lib.rs";
+const UNCODED_LIST: &str = "tools/webprobe/src/lease.rs";
+
+/// Every lease error spelling exits 4: it is an infra row of the report
+/// code table, or it is on the binary's uncoded list, never both and
+/// never neither. A drift in either direction fails.
+fn lease_code_census() -> Result<String, String> {
+    let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
+    let errors = read(LEASE_ERRORS)?;
+    let table = read(CODE_TABLE)?;
+    let uncoded_src = read(UNCODED_LIST)?;
+    let body = |text: &str, open: &str, close: &str| -> Result<String, String> {
+        let start = text
+            .find(open)
+            .ok_or_else(|| format!("{open:?} not found"))?;
+        let rest = &text[start..];
+        let end = rest
+            .find(close)
+            .ok_or_else(|| format!("{close:?} not found after {open:?}"))?;
+        Ok(rest[..end].to_string())
+    };
+    let quoted = |text: &str| -> Vec<String> {
+        text.split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_string)
+            .collect()
+    };
+    let lease: BTreeSet<String> = quoted(&body(
+        &errors,
+        "pub fn code(&self) -> &'static str {",
+        "\n    }\n",
+    )?)
+    .into_iter()
+    .collect();
+    let uncoded_list = quoted(&body(&uncoded_src, "pub(crate) const UNCODED", "];")?);
+    let uncoded: BTreeSet<String> = uncoded_list.iter().cloned().collect();
+    let mut infra = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    for line in table.lines() {
+        let Some((_, rest)) = line.split_once("=> \"") else {
+            continue;
+        };
+        let Some((spelling, class)) = rest.split_once("\",") else {
+            continue;
+        };
+        if class.trim().trim_end_matches(',') == "Infra" {
+            infra.insert(spelling.to_string());
+        } else {
+            other.insert(spelling.to_string());
+        }
+    }
+    if lease.len() < 20 || infra.is_empty() || uncoded.is_empty() {
+        return Err(format!(
+            "the census is vacuous: {} lease, {} infra, {} uncoded",
+            lease.len(),
+            infra.len(),
+            uncoded.len()
+        ));
+    }
+    let mut problems = Vec::new();
+    if uncoded.len() != uncoded_list.len() {
+        problems.push("the uncoded list names a code twice".to_string());
+    }
+    for code in &lease {
+        match (infra.contains(code), uncoded.contains(code)) {
+            (true, true) => problems.push(format!("{code} is both coded and uncoded")),
+            (false, false) => problems.push(format!(
+                "{code} is neither an infra code nor on the uncoded list"
+            )),
+            _ => {}
+        }
+        if other.contains(code) {
+            problems.push(format!("{code} is a report code outside infra"));
+        }
+    }
+    for code in &uncoded {
+        if !lease.contains(code) {
+            problems.push(format!("{code} is on the uncoded list but no lease error"));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("; "));
+    }
+    let coded = lease.iter().filter(|c| infra.contains(*c)).count();
+    Ok(format!(
+        "{} lease spelling(s): {coded} infra-coded, {} uncoded (exit 4)",
+        lease.len(),
+        uncoded.len()
+    ))
 }

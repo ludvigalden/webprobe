@@ -282,6 +282,8 @@ pub struct Ticket<'l> {
     status: Option<Status>,
     changed: bool,
     cadence: Cadence,
+    /// The record was already removed by [`Ticket::withdraw`].
+    left: bool,
 }
 
 /// The queue state kept in the ticket counter file: the next ticket
@@ -347,6 +349,7 @@ impl Ledger {
             status: None,
             changed: true,
             cadence: Cadence::new(),
+            left: false,
         };
         ticket.round(now_ms, progress)
     }
@@ -417,21 +420,28 @@ impl<'l> Ticket<'l> {
         }
     }
 
+    /// The delay before the next round at `now_ms`: the queue cadence,
+    /// cut short at the wait timeout. A caller that must not sleep
+    /// inside the lease uses this with [`Ticket::round`].
+    pub fn next_delay_ms(&mut self, now_ms: u64) -> u64 {
+        let delay = self.cadence.delay_after(self.changed);
+        let deadline = self
+            .record
+            .created_at_ms
+            .saturating_add(self.record.wait_timeout_ms);
+        delay.min(deadline.saturating_sub(now_ms))
+    }
+
     /// Rounds at the queue cadence until the request is granted,
     /// refused or times out; never returns [`Outcome::Queued`].
     pub fn wait(self, progress: &mut dyn FnMut(&Progress)) -> Outcome<'l> {
         let mut ticket = self;
         loop {
-            let delay = ticket.cadence.delay_after(ticket.changed);
             let now = match now_ms() {
                 Ok(now) => now,
                 Err(e) => return ticket.abandon(e, progress),
             };
-            let deadline = ticket
-                .record
-                .created_at_ms
-                .saturating_add(ticket.record.wait_timeout_ms);
-            let sleep_ms = delay.min(deadline.saturating_sub(now));
+            let sleep_ms = ticket.next_delay_ms(now);
             std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
             let now = match now_ms() {
                 Ok(now) => now,
@@ -442,6 +452,17 @@ impl<'l> Ticket<'l> {
                 done => return done,
             }
         }
+    }
+
+    /// Leaves the queue and reports whether the record went. On an
+    /// error the lock is still let go, so the next peer's round
+    /// reclaims the record; the lock file stays either way.
+    pub fn withdraw(mut self) -> Result<(), Error> {
+        let id = self.record.id.to_string();
+        self.left = true;
+        self.ledger
+            .fence("leave", |f| f.delete_record(RecordKind::Ticket, &id))
+            .map(|_| ())
     }
 
     /// Emits the events a new status implies and reports whether any
@@ -490,6 +511,9 @@ impl Drop for Ticket<'_> {
     /// fence cannot be had, the freed lock lets the next peer's round
     /// reclaim the record instead.
     fn drop(&mut self) {
+        if self.left {
+            return;
+        }
         let id = self.record.id.to_string();
         let _ = self
             .ledger

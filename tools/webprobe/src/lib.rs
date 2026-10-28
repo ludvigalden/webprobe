@@ -1,9 +1,12 @@
 //! The webprobe command line: argument parsing and verb dispatch.
 
+mod cores;
 mod document;
 mod input;
 mod interrupt;
+mod lease;
 mod progress;
+mod run;
 
 use std::path::{Path, PathBuf};
 
@@ -68,11 +71,11 @@ impl Failure {
         }
     }
 
-    /// The verdict record for this failure.
-    pub(crate) fn verdict_record(&self) -> VerdictRecord {
+    /// The verdict record for this failure under `verb`.
+    pub(crate) fn verdict_record(&self, verb: &str) -> VerdictRecord {
         let mut record = VerdictRecord::new(self.exit)
             .with_reason(self.message.clone())
-            .with_field("verb", Value::str("vet"));
+            .with_field("verb", Value::str(verb));
         if let Some(code) = self.code {
             record = record.with_field("code", Value::str(code.spelling()));
         }
@@ -95,22 +98,23 @@ struct Cli {
 enum Command {
     /// Validate the document on stdin without leasing a browser
     Vet(Output),
+    /// Validate the document on stdin, lease a browser and run it
+    Run(run::RunArgs),
 }
 
-/// The output flags. `vet` takes them today; `run` takes the same
-/// shape, so the struct is shared.
+/// The output flags `vet` and `run` share.
 #[derive(Args)]
-struct Output {
+pub(crate) struct Output {
     /// The directory the document's imports and host paths resolve
     /// under; overrides the header's `root`
     #[arg(long, value_name = "DIR")]
-    root: Option<PathBuf>,
+    pub(crate) root: Option<PathBuf>,
     /// The output encoding
     #[arg(long, value_parser = format_of, default_value = Format::DEFAULT.spelling())]
-    format: Format,
+    pub(crate) format: Format,
     /// The verbosity level; defaults to `WEBPROBE_LEVEL`, then `steps`
     #[arg(long, value_parser = level_of)]
-    level: Option<Level>,
+    pub(crate) level: Option<Level>,
 }
 
 fn format_of(word: &str) -> Result<Format, String> {
@@ -136,9 +140,15 @@ pub fn run() -> Exit {
             return Exit::Infra;
         }
     };
+    // A usage error names the verb it was given under, even when the
+    // arguments never parse.
+    if std::env::args_os().nth(1).is_some_and(|verb| verb == "run") {
+        interrupt::lock(&shared).verb = "run";
+    }
     let dispatched = std::panic::catch_unwind(|| match Cli::try_parse() {
         Ok(cli) => match cli.command {
             Command::Vet(output) => vet(output, &shared),
+            Command::Run(args) => run::run(args, &shared),
         },
         Err(error) => usage(&error, &shared),
     });
@@ -156,9 +166,12 @@ fn unwound(shared: &Shared) -> Exit {
     let said = {
         let mut run = interrupt::lock(shared);
         let mut said = interrupt::release(&mut run);
+        lease::fold_fault(&mut run);
         let mut verdict = match run.verdict.take() {
             Some(decided) => amended(&decided, "internal panic", None, location),
-            None => Failure::infra(format!("internal panic at {location}")).verdict_record(),
+            None => {
+                Failure::infra(format!("internal panic at {location}")).verdict_record(run.verb)
+            }
         };
         said.extend(persist(&mut run, &mut verdict));
         run.verdict = Some(verdict);
@@ -204,11 +217,12 @@ fn usage(error: &clap::Error, shared: &Shared) -> Exit {
 
 /// Decide usage before saying so: the message may block on a full
 /// stream, and a signal meanwhile never outranks the decided code.
-fn decide_usage(shared: &Shared, reason: &str) {
+pub(crate) fn decide_usage(shared: &Shared, reason: &str) {
+    let mut run = interrupt::lock(shared);
     let verdict = VerdictRecord::new(Exit::Usage)
         .with_reason(reason.to_owned())
-        .with_field("verb", Value::str("vet"));
-    interrupt::lock(shared).verdict = Some(verdict);
+        .with_field("verb", Value::str(run.verb));
+    run.verdict = Some(verdict);
 }
 
 /// The level a verb reports at: the flag, else the environment
@@ -229,51 +243,87 @@ fn level_flag_or_env(flag: Option<Level>) -> Result<Level, String> {
 }
 
 /// One verb's outcome: the verdict to emit and the events before it.
-struct Vetted {
+pub(crate) struct Vetted {
     events: Vec<Event>,
     verdict: VerdictRecord,
+}
+
+/// What an accepted document asks the lease for.
+pub(crate) struct Accepted {
+    pub(crate) class: webprobe_lease::Class,
+    pub(crate) declared: webprobe_lease::Declared,
+    pub(crate) digest: String,
+    pub(crate) tree: RunTree,
 }
 
 /// Run one vet. The level shapes only the terminal; the run tree gets
 /// every event at trace level. The verdict is recorded before the
 /// terminal is written, so a blocked terminal never hides it.
 fn vet(output: Output, shared: &Shared) -> Exit {
-    // Usage is judged before stdin is read and emits no event: the
-    // output flags themselves may be what is wrong.
-    let root = match output.root {
+    let Some((root, level)) = output_usage("vet", &output, shared) else {
+        return Exit::Usage;
+    };
+    let outcome = vet_document(root, shared).map(|(vetted, _)| vetted);
+    let (events, mut said) = decide(outcome, shared);
+    for message in said.drain(..) {
+        eprintln!("webprobe: {message}");
+    }
+    deliver(terminal(&output, level), events, said, shared)
+}
+
+/// Judge the output flags. Usage is judged before stdin is read and
+/// emits no event: the output flags themselves may be what is wrong.
+/// `None` once usage is decided and said.
+pub(crate) fn output_usage(
+    verb: &str,
+    output: &Output,
+    shared: &Shared,
+) -> Option<(Option<PathBuf>, Level)> {
+    let root = match &output.root {
         Some(dir) => match dir.canonicalize() {
             Ok(dir) if dir.is_dir() => Some(dir),
             _ => {
-                let message = format!("vet: --root {} is not a directory", dir.display());
+                let message = format!("{verb}: --root {} is not a directory", dir.display());
                 decide_usage(shared, &message);
                 eprintln!("webprobe: {message}");
-                return Exit::Usage;
+                return None;
             }
         },
         None => None,
     };
-    let level = match level_flag_or_env(output.level) {
-        Ok(level) => level,
+    match level_flag_or_env(output.level) {
+        Ok(level) => Some((root, level)),
         Err(message) => {
             decide_usage(shared, &message);
             eprintln!("webprobe: {message}");
-            return Exit::Usage;
+            None
         }
-    };
-    let (events, mut said) = decide(vet_document(root, shared), shared);
-    for message in said.drain(..) {
-        eprintln!("webprobe: {message}");
     }
+}
 
-    // vet binds no secrets: no run executes, so nothing secret can
-    // reach an event; the registry is empty and the funnel is inert.
-    let mut emitter = Emitter::new(
+/// The terminal emitter. No secret is bound before steps run, so
+/// nothing secret can reach an event; the registry is empty and the
+/// funnel is inert.
+pub(crate) type Terminal = Emitter<std::io::Stdout, std::io::Stderr>;
+
+pub(crate) fn terminal(output: &Output, level: Level) -> Terminal {
+    Emitter::new(
         output.format,
         level,
         std::io::stdout(),
         std::io::stderr(),
         Secrets::new(),
-    );
+    )
+}
+
+/// Write the decided run to the terminal: its last events, then the
+/// recorded verdict. An output failure amends the record.
+pub(crate) fn deliver(
+    mut emitter: Terminal,
+    events: Vec<Event>,
+    mut said: Vec<String>,
+    shared: &Shared,
+) -> Exit {
     let mut failed = Vec::new();
     // A failed terminal write never shortens the record: every event
     // already reached the tree.
@@ -318,9 +368,14 @@ fn vet(output: Output, shared: &Shared) -> Exit {
 /// Decide the run in one locked step, so a signal finds either nothing
 /// decided or everything recorded. Returns the terminal's events and
 /// the messages for stderr.
-fn decide(outcome: Result<Vetted, Failure>, shared: &Shared) -> (Vec<Event>, Vec<String>) {
+pub(crate) fn decide(
+    outcome: Result<Vetted, Failure>,
+    shared: &Shared,
+) -> (Vec<Event>, Vec<String>) {
     let mut run = interrupt::lock(shared);
-    let mut said = Vec::new();
+    // The lease goes first: it ends the scope before the record names
+    // the exit.
+    let mut said = lease::release_lease(&mut run);
     if let Some(copy) = run.read_copy.take()
         && let Err(error) = input::remove_read_copy(&copy)
     {
@@ -330,9 +385,12 @@ fn decide(outcome: Result<Vetted, Failure>, shared: &Shared) -> (Vec<Event>, Vec
         Ok(vetted) => (vetted.verdict, vetted.events),
         Err(failure) => {
             said.push(failure.message.clone());
-            (failure.verdict_record(), Vec::new())
+            (failure.verdict_record(run.verb), Vec::new())
         }
     };
+    if let Some(fault) = run.fault.take() {
+        verdict = amended(&verdict, "lease", fault.code, &fault.message);
+    }
     if let Some(recorder) = run.recorder.as_mut() {
         for event in &events {
             // The recorder's terminal discards; only redaction can fail,
@@ -419,7 +477,7 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
 /// The verdict an infrastructure condition leaves: infra outranks
 /// everything below it, and a higher-ranked verdict keeps its exit but
 /// names the condition.
-fn amended(
+pub(crate) fn amended(
     verdict: &VerdictRecord,
     label: &str,
     code: Option<Code>,
@@ -472,9 +530,9 @@ fn worse(left: Exit, right: Exit) -> Exit {
 /// Record a failure as the run's verdict while the lock is held: a
 /// failing locked step records itself before the lock is released.
 /// Failures outside a locked step are recorded by [`decide`].
-fn observed(run: &mut Run, failure: Failure) -> Failure {
+pub(crate) fn observed(run: &mut Run, failure: Failure) -> Failure {
     if run.verdict.is_none() {
-        run.verdict = Some(failure.verdict_record());
+        run.verdict = Some(failure.verdict_record(run.verb));
     }
     failure
 }
@@ -482,8 +540,12 @@ fn observed(run: &mut Run, failure: Failure) -> Failure {
 /// Take the document in and read it. Nothing reads the document before
 /// `input.kdl` is persisted and verified. Every change a signal must
 /// see happens under the run lock; the reading itself does not hold
-/// it.
-fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failure> {
+/// it. An accepted document also yields what its lease asks for.
+pub(crate) fn vet_document(
+    root: Option<PathBuf>,
+    shared: &Shared,
+) -> Result<(Vetted, Option<Accepted>), Failure> {
+    let verb = interrupt::lock(shared).verb;
     let bytes = input::read_stdin()?;
     // Minted outside the run lock: the fence wait is bounded but must
     // never delay the signal watcher.
@@ -494,7 +556,7 @@ fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failur
         // The record exists from the moment the tree does, so a failure
         // persisting the input still leaves a run.json naming it.
         run.tree = Some(tree.clone());
-        run.provenance = Some(input::Provenance::open(tree.id(), "vet"));
+        run.provenance = Some(input::Provenance::open(&tree, verb));
         run.recorder = Some(interrupt::recorder());
         let staged = input::persist_input(&tree, &bytes).and_then(|digest| {
             if let Some(provenance) = run.provenance.as_mut() {
@@ -561,20 +623,17 @@ fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failur
             )));
         }
         let count = events.len();
-        return Ok(Vetted {
-            events,
-            verdict: refused(count, runid, &interrupt::lock(shared).limits),
-        });
+        let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
+        return Ok((Vetted { events, verdict }, None));
     }
     match webprobe_plan::lower(&reading, &root) {
         Ok(plan) => {
             let reserve_events = vet_reservation(&plan, &shown)?;
             if !reserve_events.is_empty() {
                 let count = reserve_events.len();
-                return Ok(Vetted {
-                    events: reserve_events,
-                    verdict: refused(count, runid, &interrupt::lock(shared).limits),
-                });
+                let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
+                let events = reserve_events;
+                return Ok((Vetted { events, verdict }, None));
             }
             let (source, class) = match plan.class_source() {
                 ClassSource::Declared => ("declared", plan.class().name().to_owned()),
@@ -591,14 +650,20 @@ fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failur
                     plan.imports(),
                     plan.wait_cap_ms()
                 ))
-                .with_field("verb", Value::str("vet"))
+                .with_field("verb", Value::str(verb))
                 .with_field("runid", Value::str(runid.clone()))
                 .with_field("class", Value::str(class))
                 .with_field("class_source", Value::str(source))
                 .with_field("check_sites", Value::int(plan.check_sites() as i64))
                 .with_field("imports", Value::int(plan.imports() as i64))
                 .with_field("wait_cap_ms", Value::int(plan.wait_cap_ms() as i64));
-            Ok(Vetted { events, verdict })
+            let accepted = Accepted {
+                class: lease_class(plan.class()),
+                declared: declared(&plan)?,
+                digest,
+                tree,
+            };
+            Ok((Vetted { events, verdict }, Some(accepted)))
         }
         Err(LowerError::Refused(refusals)) => {
             let mut events = Vec::new();
@@ -625,10 +690,8 @@ fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failur
                 )));
             }
             let count = events.len();
-            Ok(Vetted {
-                events,
-                verdict: refused(count, runid, &interrupt::lock(shared).limits),
-            })
+            let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
+            Ok((Vetted { events, verdict }, None))
         }
         Err(LowerError::Inconsistent(why)) => Err(Failure::infra(format!("vet: {why}"))),
         Err(_) => Err(Failure::infra("vet: lowering failed".to_owned())),
@@ -636,7 +699,7 @@ fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failur
 }
 
 /// The interim run record, written as far as the run got.
-fn write_record(tree: &RunTree, provenance: &input::Provenance) -> Result<(), Failure> {
+pub(crate) fn write_record(tree: &RunTree, provenance: &input::Provenance) -> Result<(), Failure> {
     let bytes = match serde_json::to_vec_pretty(provenance.record()) {
         Ok(mut bytes) => {
             bytes.push(b'\n');
@@ -651,11 +714,11 @@ fn write_record(tree: &RunTree, provenance: &input::Provenance) -> Result<(), Fa
 /// The verdict for a refused document: the count is the reason. A
 /// refused document with secret literals declares that the input
 /// persists them verbatim.
-fn refused(count: usize, runid: String, limits: &[Limitation]) -> VerdictRecord {
+fn refused(verb: &str, count: usize, runid: String, limits: &[Limitation]) -> VerdictRecord {
     let plural = if count == 1 { "refusal" } else { "refusals" };
     let mut record = VerdictRecord::new(Exit::Invalid)
         .with_reason(format!("{count} {plural}"))
-        .with_field("verb", Value::str("vet"))
+        .with_field("verb", Value::str(verb))
         .with_field("runid", Value::str(runid))
         .with_field("refusals", Value::int(count as i64));
     for limit in limits {
@@ -672,19 +735,16 @@ fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event
         return Ok(Vec::new());
     };
     let name = plan.class().name();
-    let class = match plan.class() {
-        webprobe_plan::Class::Light => webprobe_lease::Class::Light,
-        _ => webprobe_lease::Class::Full,
-    };
+    let class = lease_class(plan.class());
     let cores = match reserve.cores.as_deref() {
-        Some(spelling) => Some(millicores(spelling).ok_or_else(|| {
+        Some(spelling) => Some(cores::millicores(spelling).ok_or_else(|| {
             Failure::infra(format!(
                 "vet: `cores {spelling}` does not parse as a decimal"
             ))
         })?),
         None => None,
     };
-    let budget = webprobe_lease::locate()
+    let budget = lease::ledger()
         .and_then(|ledger| {
             ledger.fence_probed(
                 "vet-reserve",
@@ -692,12 +752,7 @@ fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event
                 |_fence, probe| Ok(probe.admission.budget),
             )
         })
-        .map_err(|error| match error {
-            webprobe_lease::Error::ProbeUnreadable { path, why } => {
-                Failure::coded(Code::ProbeUnreadable, format!("{}: {why}", path.display()))
-            }
-            other => Failure::infra(format!("ledger: {other}")),
-        })?;
+        .map_err(lease::lease_failure)?;
     let mut events = Vec::new();
     let site = &reserve.site;
     let mut push = |code: webprobe_plan::Code, message: String| {
@@ -758,166 +813,33 @@ fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event
     Ok(events)
 }
 
-/// A `cores` spelling in integer millicores, fractional millicores
-/// rounded up, saturated at u64::MAX; negative spellings stay negative.
-/// `None` for a spelling outside the schema's number grammar.
-fn millicores(spelling: &str) -> Option<i128> {
-    let (negative, rest) = match spelling.as_bytes().first() {
-        Some(b'+') => (false, &spelling[1..]),
-        Some(b'-') => (true, &spelling[1..]),
-        _ => (false, spelling),
-    };
-    let (digits, shift) = if let Some(hex) = rest.strip_prefix("0x") {
-        (digit_vec(hex, 16)?, 0)
-    } else if let Some(octal) = rest.strip_prefix("0o") {
-        (digit_vec(octal, 8)?, 0)
-    } else if let Some(binary) = rest.strip_prefix("0b") {
-        (digit_vec(binary, 2)?, 0)
-    } else {
-        decimal_digits(rest)?
-    };
-    if digits.is_empty() {
-        return Some(0);
+/// The lease's class for the plan's.
+fn lease_class(class: webprobe_plan::Class) -> webprobe_lease::Class {
+    match class {
+        webprobe_plan::Class::Light => webprobe_lease::Class::Light,
+        _ => webprobe_lease::Class::Full,
     }
-    let power = shift.checked_add(3)?;
-    let (floor_m, ceil_m) = magnitude(&digits, power);
-    Some(if negative {
-        -i128::try_from(floor_m.unwrap_or(u128::MAX)).unwrap_or(i128::MAX)
-    } else {
-        i128::try_from(ceil_m.unwrap_or(u128::MAX))
-            .unwrap_or(i128::MAX)
-            .min(i128::from(u64::MAX))
+}
+
+/// An accepted document's `reserve` header in lease units. Vet has
+/// already refused every value below its class default, so a value
+/// that does not convert is an inconsistency, never a default.
+fn declared(plan: &webprobe_plan::Plan) -> Result<webprobe_lease::Declared, Failure> {
+    let Some(reserve) = plan.reservation() else {
+        return Ok(webprobe_lease::Declared::default());
+    };
+    let millicores = match reserve.cores.as_deref() {
+        Some(spelling) => Some(
+            cores::millicores(spelling)
+                .and_then(|value| u64::try_from(value).ok())
+                .ok_or_else(|| {
+                    Failure::infra(format!("run: `cores {spelling}` is not a reservation"))
+                })?,
+        ),
+        None => None,
+    };
+    Ok(webprobe_lease::Declared {
+        mem_mib: reserve.memory_mib,
+        millicores,
     })
-}
-
-/// The floor and ceiling of `|value| · 1000` for `value` = digits ·
-/// 10^shift with no leading zero; `None` marks a magnitude at or above
-/// u128, which every caller treats as saturating.
-fn magnitude(digits: &[u8], shift: i32) -> (Option<u128>, Option<u128>) {
-    if shift >= 0 {
-        if i64::from(shift) + digits.len() as i64 > 40 {
-            return (None, None);
-        }
-        match integer(digits) {
-            None => (None, None),
-            Some(value) => {
-                let scaled = pow10(shift as u32).and_then(|p| value.checked_mul(p));
-                let exact = Some(scaled.unwrap_or(u128::MAX));
-                (exact, exact)
-            }
-        }
-    } else {
-        let cut = usize::try_from(-i64::from(shift)).unwrap_or(usize::MAX);
-        if cut >= digits.len() {
-            // |value| is in (0, 1), so a thousandth of it is too.
-            return (Some(0), Some(1));
-        }
-        if digits.len() - cut > 40 {
-            return (None, None);
-        }
-        match integer(&digits[..digits.len() - cut]) {
-            None => (None, None),
-            Some(quotient) => {
-                let rest = !digits[digits.len() - cut..].iter().all(|&d| d == 0);
-                (Some(quotient), Some(quotient + u128::from(rest)))
-            }
-        }
-    }
-}
-
-/// The digit run as an integer, `None` once it leaves u128. The run
-/// must be short enough that the loop is bounded.
-fn integer(digits: &[u8]) -> Option<u128> {
-    let mut value: u128 = 0;
-    for &digit in digits {
-        value = value.checked_mul(10)?.checked_add(u128::from(digit))?;
-    }
-    Some(value)
-}
-
-/// Ten to the `power`, `None` once it leaves u128.
-fn pow10(power: u32) -> Option<u128> {
-    let mut out: u128 = 1;
-    for _ in 0..power {
-        out = out.checked_mul(10)?;
-    }
-    Some(out)
-}
-
-/// A digit run in base `radix`, separators skipped. `None` for a run
-/// outside the grammar or an empty run.
-fn digit_vec(text: &str, radix: u8) -> Option<Vec<u8>> {
-    let mut digits = Vec::new();
-    for byte in text.bytes() {
-        let digit = match byte {
-            b'_' => continue,
-            b'0'..=b'9' => byte - b'0',
-            b'a'..=b'f' => byte - b'a' + 10,
-            _ => return None,
-        };
-        if digit >= radix {
-            return None;
-        }
-        digits.push(digit);
-    }
-    if digits.is_empty() {
-        return None;
-    }
-    Some(digits)
-}
-
-/// A decimal spelling's significant digits and decimal exponent: the
-/// value is the digits · 10^shift. `None` for a spelling outside the
-/// grammar.
-fn decimal_digits(rest: &str) -> Option<(Vec<u8>, i32)> {
-    let (mantissa, exponent) = match rest.split_once(['e', 'E']) {
-        Some((mantissa, exponent)) => (mantissa, exponent_of(exponent)?),
-        None => (rest, 0),
-    };
-    let (int_part, frac_part) = match mantissa.split_once('.') {
-        Some((int_part, frac_part)) => (int_part, frac_part),
-        None => (mantissa, ""),
-    };
-    let mut digits = digit_vec(int_part, 10)?;
-    // The fraction is optional and, when written, always non-empty;
-    // only an absent one leaves this run empty.
-    if !frac_part.is_empty() {
-        digits.extend(digit_vec(frac_part, 10)?);
-    }
-    let shift = exponent.checked_sub(i32::try_from(frac_part.len()).ok()?)?;
-    let first = digits.iter().position(|&digit| digit != 0);
-    let digits = match first {
-        Some(first) => digits.split_off(first),
-        None => Vec::new(),
-    };
-    Some((digits, shift))
-}
-
-/// An exponent's signed value, capped at ±10 000: beyond that every
-/// conversion saturates anyway.
-fn exponent_of(text: &str) -> Option<i32> {
-    let (negative, digits) = match text.as_bytes().first() {
-        Some(b'+') => (false, &text[1..]),
-        Some(b'-') => (true, &text[1..]),
-        _ => (false, text),
-    };
-    let mut value: u32 = 0;
-    let mut count = 0;
-    for byte in digits.bytes() {
-        match byte {
-            b'_' => continue,
-            b'0'..=b'9' => {
-                count += 1;
-                value = value
-                    .saturating_mul(10)
-                    .saturating_add(u32::from(byte - b'0'));
-            }
-            _ => return None,
-        }
-    }
-    if count == 0 {
-        return None;
-    }
-    let magnitude = value.min(10_000) as i32;
-    Some(if negative { -magnitude } else { magnitude })
 }

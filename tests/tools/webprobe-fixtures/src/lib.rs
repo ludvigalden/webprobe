@@ -1,6 +1,7 @@
 //! The vet suite runs the built `webprobe` binary black-box; the report
 //! suite replays outcome scripts through the report replay tool.
 
+mod lease;
 mod levels;
 mod manifest;
 mod redaction;

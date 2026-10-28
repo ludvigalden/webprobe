@@ -9,13 +9,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use webprobe_report::{
-    Code, Emitter, Exit, Format, Level, Limitation, RunTree, Secrets, Value, VerdictRecord,
+    Code, Emitter, Event, Exit, Format, Level, Limitation, RunTree, Secrets, Value, VerdictRecord,
 };
 
 use crate::input;
+use crate::lease::Slot;
 
 /// Everything a signal can interrupt.
 pub(crate) struct Run {
+    /// The verb being run, as its verdict names it.
+    pub(crate) verb: &'static str,
+    /// The lease the run holds: a queued ticket or a grant. Whoever
+    /// takes it releases it, so it is released exactly once.
+    pub(crate) lease: Slot,
+    /// Whether the run executed steps under its grant; only such a run
+    /// teaches its peaks to the learned record.
+    pub(crate) executed: bool,
+    /// A held-grant sample that failed; the run cannot be green.
+    pub(crate) fault: Option<crate::Failure>,
+    /// Lease events already recorded, still owed to the terminal.
+    pub(crate) pending: Vec<Event>,
     pub(crate) tree: Option<RunTree>,
     pub(crate) provenance: Option<input::Provenance>,
     pub(crate) limits: Vec<Limitation>,
@@ -47,6 +60,11 @@ pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, Run> {
 /// other thread exists, so every later thread inherits the mask.
 pub(crate) fn install() -> Result<Shared, String> {
     let shared: Shared = Arc::new(Mutex::new(Run {
+        verb: "vet",
+        lease: Slot::None,
+        executed: false,
+        fault: None,
+        pending: Vec::new(),
         tree: None,
         provenance: None,
         limits: Vec::new(),
@@ -191,6 +209,7 @@ fn interrupt(shared: &Shared, signal: Signal) {
         return;
     }
     let mut messages = release(&mut run);
+    crate::lease::fold_fault(&mut run);
     let mut verdict = interrupted(&run, signal);
     messages.extend(crate::persist(&mut run, &mut verdict));
     messages.push(format!("interrupted by {}", signal.name()));
@@ -203,10 +222,11 @@ fn interrupt(shared: &Shared, signal: Signal) {
     unsafe { libc::_exit(i32::from(verdict.exit().code())) }
 }
 
-/// Remove what the run staged outside its run tree: the read copy and
-/// the staged directories. Returns what to tell the caller.
+/// Release the lease, then remove what the run staged outside its run
+/// tree: the read copy and the staged directories. Returns what to tell
+/// the caller.
 pub(crate) fn release(run: &mut Run) -> Vec<String> {
-    let mut messages = Vec::new();
+    let mut messages = crate::lease::release_lease(run);
     if let Some(copy) = run.read_copy.take()
         && let Err(error) = fs::remove_file(&copy)
     {
@@ -251,9 +271,9 @@ fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
         Signal::Sigterm => Exit::Sigterm,
     };
     // A panic the boundary has not yet recorded is still observed.
-    let unrecorded = panicked()
-        .filter(|_| run.verdict.is_none())
-        .map(|at| crate::Failure::infra(format!("internal panic at {at}")).verdict_record());
+    let unrecorded = panicked().filter(|_| run.verdict.is_none()).map(|at| {
+        crate::Failure::infra(format!("internal panic at {at}")).verdict_record(run.verb)
+    });
     let decided = run.verdict.as_ref().or(unrecorded.as_ref());
     if let Some(decided) = decided
         && decided.exit().rank() < exit.rank()
@@ -278,7 +298,7 @@ fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
         None => {
             let mut record = VerdictRecord::new(exit)
                 .with_reason(reason)
-                .with_field("verb", Value::str("vet"));
+                .with_field("verb", Value::str(run.verb));
             if let Some(tree) = &run.tree {
                 record = record.with_field("runid", Value::str(tree.id()));
             }

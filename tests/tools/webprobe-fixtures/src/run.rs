@@ -102,6 +102,7 @@ pub(crate) fn run(
         command.env("WEBPROBE_LEVEL", level);
     }
 
+    let blocker = crate::lease::blocker(case, &ledger, scratch)?;
     let start = Instant::now();
     let output = if case.option("signal").is_some() {
         crate::signal::run(command, case, &stdin, &cwd)?
@@ -109,6 +110,7 @@ pub(crate) fn run(
         fed(command, &stdin, binary)?
     };
     let duration = start.elapsed();
+    drop(blocker);
 
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -128,6 +130,7 @@ pub(crate) fn run(
         &mut environment,
     );
     check_ids(&state, &ledger, &mut environment);
+    crate::lease::check(case, &state, &ledger, &mut environment);
     leftovers(suite, &tmp, &mut environment)?;
     Ok(Observed {
         exit: output.exit,
@@ -274,9 +277,9 @@ fn byte_named(dir: &Path, hex: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// The working directory and argv: `vet --root <root>` from the root
-/// directory by default; `root=none` drops the flag; `args=` replaces
-/// the argv and runs from the manifest's directory.
+/// The working directory and argv: `<verb> --root <root>` from the
+/// root directory (`verb=` defaults to vet); `root=none` drops the
+/// flag; `args=` replaces the argv and the working directory.
 fn arguments(case: &Case, dir: &Path) -> Result<(PathBuf, Vec<String>), String> {
     if let Some(args) = case.option("args") {
         return Ok((
@@ -284,15 +287,24 @@ fn arguments(case: &Case, dir: &Path) -> Result<(PathBuf, Vec<String>), String> 
             args.split_whitespace().map(str::to_owned).collect(),
         ));
     }
+    let verb = match case.option("verb") {
+        None | Some("vet") => "vet",
+        Some("run") => "run",
+        Some(other) => return Err(format!("verb={other} is not vet or run")),
+    };
+    let mut args = vec![verb.to_owned()];
+    if let Some(timeout) = case.option("lease-timeout") {
+        args.extend(["--lease-timeout".to_owned(), timeout.to_owned()]);
+    }
     match case.option("root") {
-        Some("none") => Ok((dir.to_path_buf(), vec!["vet".to_owned()])),
+        Some("none") => Ok((dir.to_path_buf(), args)),
         root => {
             let root = dir.join(root.unwrap_or("."));
             let root = root
                 .canonicalize()
                 .map_err(|error| format!("{}: {error}", root.display()))?;
-            let flag = root.to_string_lossy().into_owned();
-            Ok((root, vec!["vet".to_owned(), "--root".to_owned(), flag]))
+            args.extend(["--root".to_owned(), root.to_string_lossy().into_owned()]);
+            Ok((root, args))
         }
     }
 }

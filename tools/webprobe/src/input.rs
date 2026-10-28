@@ -58,28 +58,10 @@ pub(crate) fn create_tree(id: &str) -> Result<RunTree, Failure> {
 /// A run id minted from the ledger's `issued-ids`, the same minter a
 /// grant's id comes from. No ledger means no id: the run stops here.
 pub(crate) fn mint_id() -> Result<String, Failure> {
-    webprobe_lease::locate()
-        .and_then(|ledger| ledger.mint())
+    crate::lease::ledger()
+        .and_then(webprobe_lease::Ledger::mint)
         .map(|id| id.to_string())
-        .map_err(lease_failure)
-}
-
-fn lease_failure(error: webprobe_lease::Error) -> Failure {
-    let code = match error {
-        webprobe_lease::Error::Unusable { .. } => Some(Code::LedgerUnusable),
-        webprobe_lease::Error::IdReuse { .. } => Some(Code::IdReuse),
-        _ => None,
-    };
-    let text = error.to_string();
-    match code {
-        Some(code) => {
-            let detail = text
-                .strip_prefix(&format!("{}: ", error.code()))
-                .unwrap_or(&text);
-            Failure::coded(code, detail.to_owned())
-        }
-        None => Failure::infra(format!("ledger: {text}")),
-    }
+        .map_err(crate::lease::lease_failure)
 }
 
 /// Write `input.kdl` verbatim through the run tree and prove it by
@@ -117,15 +99,47 @@ pub(crate) struct Provenance {
 }
 
 impl Provenance {
-    pub(crate) fn open(runid: &str, verb: &str) -> Self {
+    /// The lease keys are present from the start, null or zero until
+    /// the run leases, so every record carries them.
+    pub(crate) fn open(tree: &RunTree, verb: &str) -> Self {
         Self {
             started: Instant::now(),
             value: json!({
                 "schemaVersion": SCHEMA_VERSION,
-                "runid": runid,
+                "runid": tree.id(),
                 "verb": verb,
+                "artifact_path": tree.path(),
+                "class": null,
+                "class_source": null,
+                "grant": null,
+                "queued_ms": 0,
+                "queue_outcome": null,
+                "peaks": { "memory_bytes": null, "cpu_millicores": null },
             }),
         }
+    }
+
+    pub(crate) fn set_queue(&mut self, queued_ms: u64, outcome: &str) {
+        self.value["queued_ms"] = json!(queued_ms);
+        self.value["queue_outcome"] = json!(outcome);
+    }
+
+    pub(crate) fn set_grant(&mut self, grant: &webprobe_lease::GrantRecord) {
+        self.value["grant"] = json!({
+            "id": grant.id.to_string(),
+            "class": grant.class.spelling(),
+            "reservation_mem_mib": grant.reservation_mem_mib,
+            "reservation_millicores": grant.reservation_millicores,
+            "cgroup_path": grant.cgroup_path,
+        });
+    }
+
+    pub(crate) fn set_memory_peak(&mut self, bytes: Option<u64>) {
+        self.value["peaks"]["memory_bytes"] = json!(bytes);
+    }
+
+    pub(crate) fn set_cpu_peak(&mut self, millicores: u64) {
+        self.value["peaks"]["cpu_millicores"] = json!(millicores);
     }
 
     pub(crate) fn set_input(&mut self, tree: &RunTree, bytes: usize, digest: &str) {
@@ -162,7 +176,6 @@ impl Provenance {
     ) -> serde_json::Value {
         let mut record = self.value.clone();
         record["duration_ms"] = json!(self.started.elapsed().as_millis() as u64);
-        record["grant"] = serde_json::Value::Null;
         record["elisions"] = json!([]);
         record["limitations"] = json!(
             limits

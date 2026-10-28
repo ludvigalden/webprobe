@@ -455,6 +455,7 @@ dependencies = [
  "libc",
  "serde_json",
  "sha2",
+ "webprobe-lease",
 ]
 
 [[package]]

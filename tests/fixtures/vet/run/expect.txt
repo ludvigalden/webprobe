@@ -1,0 +1,13 @@
+# The run verb: vet, lease under the run id, attach the grant's scope,
+# and stop at the launch seam. No browser is installed or launched yet,
+# so a granted run exits 4 by name; nothing past the seam exits 0.
+# Every case is checked for lease state after the run: no ticket or
+# grant record left, the grant lock present exactly when granted, no
+# revocation, the scope gone, and run.json carrying the lease keys.
+# case                 exit  codes  options
+stop-full              4     -      doc=full.kdl verb=run granted=yes outcome=granted stderr="browser-install-missing"
+stop-light             4     -      doc=light.kdl verb=run granted=yes outcome=granted stderr="lightpanda-missing"
+refused                2     opaque-under-light  doc=refused.kdl verb=run granted=no outcome=none
+lease-timeout          4     -      doc=light.kdl verb=run blocker=yes lease-timeout=1s granted=no outcome=timeout queued-min=1000 stderr="lease-timeout"
+lease-timeout-zero     6     -      doc=light.kdl args="run --lease-timeout 0" runs=0
+lease-timeout-unit     6     -      doc=light.kdl args="run --lease-timeout 5h" runs=0

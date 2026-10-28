@@ -1,0 +1,285 @@
+//! The `run` verb: vet, lease under the pre-minted run id, create the
+//! grant's scope, and stop at the launch seam. No browser exists to
+//! launch yet, so every run that reaches the seam exits 4 by name.
+
+use std::time::Duration;
+
+use clap::Args;
+use webprobe_lease::{
+    Class, LearnKey, LeaseRequest, Outcome, Probes, Refused, Request, Source, Ulid,
+};
+use webprobe_report::{Code, Event, Exit};
+
+use crate::interrupt::{self, Run, Shared};
+use crate::lease::{self, Holding, Sampler, Slot};
+use crate::{Accepted, Failure, Output, Terminal};
+
+/// The longest wait `--lease-timeout` accepts: a day.
+const LEASE_TIMEOUT_MAX_MS: u64 = 24 * 60 * 60 * 1000;
+
+#[derive(Args)]
+pub(crate) struct RunArgs {
+    #[command(flatten)]
+    output: Output,
+    /// How long to wait in the queue for a lease: a positive whole
+    /// number with a unit, `ms`, `s` or `m`
+    #[arg(long, value_name = "DURATION", value_parser = timeout_of, default_value = "10m")]
+    lease_timeout: u64,
+}
+
+/// A `--lease-timeout` spelling in milliseconds.
+fn timeout_of(word: &str) -> Result<u64, String> {
+    let split = word
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(word.len());
+    let (digits, unit) = word.split_at(split);
+    let scale = match unit {
+        "ms" => 1,
+        "s" => 1000,
+        "m" => 60_000,
+        _ => {
+            return Err(format!(
+                "invalid value `{word}`: expected a number and ms, s or m"
+            ));
+        }
+    };
+    let ms = digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(scale))
+        .filter(|ms| (1..=LEASE_TIMEOUT_MAX_MS).contains(ms));
+    ms.ok_or_else(|| format!("invalid value `{word}`: expected more than zero and at most 24h"))
+}
+
+/// Run one document up to the launch seam. The verdict is recorded
+/// before the terminal is written, as for `vet`.
+pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
+    let Some((root, level)) = crate::output_usage("run", &args.output, shared) else {
+        return Exit::Usage;
+    };
+    let mut emitter = crate::terminal(&args.output, level);
+    let outcome = match crate::vet_document(root, shared) {
+        Err(failure) => Err(failure),
+        Ok((vetted, None)) => Ok(vetted),
+        Ok((vetted, Some(accepted))) => {
+            let events = vetted.events;
+            let reached = {
+                let mut run = interrupt::lock(shared);
+                if let Some(recorder) = run.recorder.as_mut() {
+                    for event in &events {
+                        let _ = recorder.emit(event.clone());
+                    }
+                }
+                run.pending.extend(events);
+                drop(run);
+                leased(&accepted, args.lease_timeout, shared, &mut emitter)
+            };
+            Err(reached.err().unwrap_or_else(|| launch_stop(accepted.class)))
+        }
+    };
+    let (events, mut said) = crate::decide(outcome, shared);
+    for message in said.drain(..) {
+        eprintln!("webprobe: {message}");
+    }
+    let pending = std::mem::take(&mut interrupt::lock(shared).pending);
+    let mut all = pending;
+    all.extend(events);
+    crate::deliver(emitter, all, said, shared)
+}
+
+/// The launch seam. No browser is installed or launched yet; the run
+/// stops here by name and never falls back to another class or binary.
+fn launch_stop(class: Class) -> Failure {
+    match class {
+        Class::Light => Failure::coded(
+            Code::LightpandaMissing,
+            "no managed lightpanda is installed for `class light`; nothing is launched".to_owned(),
+        ),
+        _ => Failure::coded(
+            Code::BrowserInstallMissing,
+            "no managed browser is installed for `class full`; nothing is launched".to_owned(),
+        ),
+    }
+}
+
+/// Lease the accepted document's reservation and attach its scope. The
+/// lease sits in the run's slot from the moment it exists, so every
+/// exit path, a signal and a panic release it. Returns at the seam.
+fn leased(
+    accepted: &Accepted,
+    wait_timeout_ms: u64,
+    shared: &Shared,
+    emitter: &mut Terminal,
+) -> Result<(), Failure> {
+    let ledger = lease::ledger().map_err(lease::lease_failure)?;
+    let source = Source::host();
+    // Fenced and bounded, outside the run lock like the id mint.
+    let parent = ledger.parent_slice(&source).map_err(lease::lease_failure)?;
+    let key = LearnKey::new(&accepted.digest, accepted.class)
+        .ok_or_else(|| Failure::infra("run: the input digest is not a learn key".to_owned()))?;
+    let reservation = ledger
+        .reservation(&source, &key, accepted.declared)
+        .map_err(lease::lease_failure)?;
+    let request = Request::new(reservation.mem_mib, reservation.millicores)
+        .ok_or_else(|| Failure::infra("run: the reservation is not representable".to_owned()))?;
+    let id: Ulid = accepted
+        .tree
+        .id()
+        .parse()
+        .map_err(|why| Failure::infra(format!("run: the run id: {why}")))?;
+    let root = accepted.tree.path().to_string_lossy().into_owned();
+    // Peers see the label and a digest prefix, never a path or text.
+    let request = LeaseRequest::new(id, accepted.class, request, "run", root)
+        .with_purpose(&accepted.digest[..12])
+        .with_wait_timeout_ms(wait_timeout_ms);
+    let probes = Probes::new(source, parent.cpu_stat());
+    let requested_at = now()?;
+
+    // The request and every round run under the run lock, so a signal
+    // finds either no lease or the whole of it in the slot.
+    {
+        let mut run = interrupt::lock(shared);
+        let mut progress = Vec::new();
+        let outcome = ledger.request(request, probes, requested_at, &mut |p| {
+            progress.push(p.clone());
+        });
+        settle(&mut run, outcome, progress, &key, requested_at)?;
+    }
+    loop {
+        flush(shared, emitter);
+        let delay = {
+            let mut run = interrupt::lock(shared);
+            let at = now()?;
+            match &mut run.lease {
+                Slot::Queued(ticket) => ticket.next_delay_ms(at),
+                _ => break,
+            }
+        };
+        std::thread::sleep(Duration::from_millis(delay));
+        let mut run = interrupt::lock(shared);
+        let Slot::Queued(ticket) = std::mem::replace(&mut run.lease, Slot::None) else {
+            break;
+        };
+        let at = now()?;
+        let mut progress = Vec::new();
+        let outcome = (*ticket).round(at, &mut |p| progress.push(p.clone()));
+        settle(&mut run, outcome, progress, &key, requested_at)?;
+    }
+
+    {
+        let mut run = interrupt::lock(shared);
+        let Run {
+            lease: Slot::Granted(holding),
+            provenance,
+            tree,
+            ..
+        } = &mut *run
+        else {
+            return Err(Failure::infra("run: the grant left the slot".to_owned()));
+        };
+        holding
+            .grant
+            .attach_scope(&parent)
+            .map_err(lease::lease_failure)?;
+        if let (Some(provenance), Some(tree)) = (provenance.as_mut(), tree.as_ref()) {
+            provenance.set_grant(holding.grant.record());
+            crate::write_record(tree, provenance)?;
+        }
+        // The first held-grant round: the holder check and the scope's
+        // first CPU sample.
+        lease::sample(&mut run);
+    }
+    // The sampler runs while the grant is held, including while the
+    // terminal takes the grant's events.
+    let sampler = Sampler::start(shared)?;
+    flush(shared, emitter);
+    let stopped = sampler.stop();
+    let fault = interrupt::lock(shared).fault.take();
+    stopped?;
+    match fault {
+        Some(failure) => Err(failure),
+        None => Ok(()),
+    }
+}
+
+/// Put a round's outcome into the slot, or end the lease phase by name.
+fn settle(
+    run: &mut Run,
+    outcome: Outcome<'static>,
+    progress: Vec<webprobe_lease::Progress>,
+    key: &LearnKey,
+    requested_at: u64,
+) -> Result<(), Failure> {
+    lease::record(run, progress);
+    let waited = now()?.saturating_sub(requested_at);
+    let ended = match outcome {
+        Outcome::Queued(ticket) => {
+            run.lease = Slot::Queued(Box::new(ticket));
+            return Ok(());
+        }
+        Outcome::Granted(grant) => {
+            if let Some(provenance) = run.provenance.as_mut() {
+                provenance.set_queue(grant.queued_ms(), "granted");
+                provenance.set_grant(grant.record());
+            }
+            run.lease = Slot::Granted(Box::new(Holding::new(grant, key.clone())));
+            None
+        }
+        Outcome::Refused(refused) => {
+            if let Some(provenance) = run.provenance.as_mut() {
+                provenance.set_queue(waited, "refused");
+            }
+            Some(match refused {
+                Refused::WillNotFit(_) => {
+                    let text = refused.to_string();
+                    let detail = text
+                        .strip_prefix(&format!("{}: ", refused.code()))
+                        .unwrap_or(&text)
+                        .to_owned();
+                    Failure::coded(Code::RequestWillNotFit, detail)
+                }
+                Refused::Ledger(error) => lease::lease_failure(error),
+            })
+        }
+        Outcome::Timeout(timed_out) => {
+            if let Some(provenance) = run.provenance.as_mut() {
+                provenance.set_queue(timed_out.waited_ms, "timeout");
+            }
+            Some(Failure::coded(
+                Code::LeaseTimeout,
+                format!(
+                    "waited {} ms of a {} ms queue timeout",
+                    timed_out.waited_ms, timed_out.wait_timeout_ms
+                ),
+            ))
+        }
+    };
+    if let (Some(tree), Some(provenance)) = (run.tree.as_ref(), run.provenance.as_ref()) {
+        crate::write_record(tree, provenance)?;
+    }
+    match ended {
+        Some(failure) => Err(failure),
+        None => Ok(()),
+    }
+}
+
+/// Write the lease events owed to the terminal, outside the run lock:
+/// a blocked terminal never holds the lock a signal needs. A failed
+/// write is recorded at once, so the run cannot end green.
+fn flush(shared: &Shared, emitter: &mut Terminal) {
+    let pending: Vec<Event> = std::mem::take(&mut interrupt::lock(shared).pending);
+    let mut delivered = true;
+    for event in pending {
+        delivered &= emitter.emit(event).is_ok();
+    }
+    if !delivered {
+        lease::fault(
+            &mut interrupt::lock(shared),
+            Failure::infra("output: an event never reached the terminal".to_owned()),
+        );
+    }
+}
+
+fn now() -> Result<u64, Failure> {
+    webprobe_lease::now_ms().map_err(lease::lease_failure)
+}

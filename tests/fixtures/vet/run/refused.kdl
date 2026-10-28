@@ -1,0 +1,8 @@
+probe "run-refused" {
+    class light
+    page {
+        goto "https://site.example.test/"
+        eval "document.title" reason="title read" as=t
+        expect "${t}" contains "Example"
+    }
+}

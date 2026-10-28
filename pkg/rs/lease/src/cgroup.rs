@@ -475,6 +475,11 @@ impl Scope {
         memory_peak_of(&self.dir)
     }
 
+    /// The scope's cumulative CPU time, `cpu.stat` `usage_usec`.
+    pub fn cpu_usage_usec(&self) -> Result<u64, Error> {
+        crate::usage::cpu_usage_usec(&self.dir.join("cpu.stat"))
+    }
+
     /// The over-reservation rule: a scope that reached 1.5× its
     /// reservation is ended alone and named, with its peak.
     pub fn enforce(&self) -> Result<(), Error> {

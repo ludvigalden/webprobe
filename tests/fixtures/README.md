@@ -56,6 +56,24 @@ The options are:
   manifest's directory whose name ends in that raw byte; with
   `root=none` it becomes the document root, which need not be valid
   UTF-8.
+- `verb=run` runs `webprobe run` instead of `vet`, and adds the lease
+  checks below; `lease-timeout=<duration>` passes `--lease-timeout`.
+- `blocker=yes` holds a grant in the case's ledger for the length of
+  the run, reserving the budget less 32 MiB, so the run must queue. A
+  blocker not granted within 10 s fails the case.
+- `granted=yes|no`, `outcome=granted|refused|timeout|none` and
+  `queued-min=<ms>` state what a `verb=run` case's lease did.
+
+After every `verb=run` case the ledger holds no grant or ticket
+record; the run's grant lock exists exactly when it was granted; no
+revocation marker names it; the scope `run.json` names is gone; and
+`run.json` carries `grant` (its id is the run id, or null),
+`queued_ms`, `queue_outcome`, `class`, `class_source`,
+`peaks.memory_bytes` (a number exactly when granted), the exit code
+and `artifact_path`, the run directory. `run/` holds these cases: a
+granted run stops at the launch seam with exit 4 by name for each
+class, a refusal never leases, a queue timeout exits 4
+`lease-timeout`, and a bad `--lease-timeout` is usage.
 
 After a signal no read copy may remain in the suite copy and nothing
 in the private temporary directory; the run directory, when the run
@@ -396,3 +414,9 @@ code is unreachable by construction. Each file in `invalid/` opens with
 each file in `valid/` must pass the never-unlink and fence scans, or the
 one scan its `// control: <scan>` header names. The files
 end in `.rs.txt` so no toolchain compiles them.
+
+The lease-code census reads every refusal spelling the lease crate's
+`Error::code` returns and requires each to be an infra row of the
+report code table or on the binary's uncoded list in
+`tools/webprobe/src/lease.rs`, never both and never neither, so every
+lease failure exits 4.
