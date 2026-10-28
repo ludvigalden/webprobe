@@ -1,14 +1,17 @@
 //! The host-wide budget ledger: location chain, fence, liveness locks,
-//! id minter, versioned records, host probe and admission. The fence
-//! and every `.lock` file are never unlinked.
+//! id minter, versioned records, host probe, admission, reservations
+//! and learned peaks. The fence and every `.lock` file are never
+//! unlinked.
 
 mod admit;
 mod fence;
 mod id;
+mod learn;
 mod liveness;
 mod location;
 mod probe;
 mod record;
+mod reserve;
 mod usage;
 
 pub use admit::{
@@ -17,6 +20,7 @@ pub use admit::{
 };
 pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
 pub use id::{Issued, ULID_LEN, Ulid, entropy, now_ms};
+pub use learn::{Folded, Ignored, LearnKey, Learned, Sample};
 pub use liveness::{Held, Liveness, Reap, RecordKind, never_unlinked};
 pub use location::{
     Candidates, ENV_OVERRIDE, FENCE, FsKind, FsProbe, ISSUED_IDS, Layout, Ledger, NEXT_TICKET,
@@ -27,6 +31,7 @@ pub use probe::{
     ProcRoots, Reported, Source, Totals,
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
+pub use reserve::{Declared, LEARN_MIN_RUNS, Origin, Reservation, resolve};
 pub use usage::{STALE_MS, UsageEntry, WINDOW_MS};
 
 use std::io;
@@ -74,6 +79,12 @@ pub enum Error {
     /// A host or cgroup probe input is missing or does not parse; it is
     /// never read as zero.
     ProbeUnreadable { path: PathBuf, why: String },
+    /// A declared reservation is below the class default.
+    UnderReserve {
+        field: &'static str,
+        declared: u64,
+        default: u64,
+    },
 }
 
 impl Error {
@@ -97,6 +108,7 @@ impl Error {
             Error::RecordTruncated { .. } => "ledger-record-truncated",
             Error::RecordVersion { .. } => "ledger-record-version",
             Error::ProbeUnreadable { .. } => "probe-unreadable",
+            Error::UnderReserve { .. } => "under-reserve",
         }
     }
 
@@ -110,7 +122,8 @@ impl Error {
             | Error::IdNotIssued { .. }
             | Error::IdExhausted { .. }
             | Error::Entropy { .. }
-            | Error::Clock { .. } => None,
+            | Error::Clock { .. }
+            | Error::UnderReserve { .. } => None,
             Error::Unusable { path, .. }
             | Error::LockBusy { path }
             | Error::Guard { path }
@@ -188,6 +201,15 @@ impl std::fmt::Display for Error {
             Error::ProbeUnreadable { path, why } => {
                 write!(f, "{}: {}: {why}", self.code(), path.display())
             }
+            Error::UnderReserve {
+                field,
+                declared,
+                default,
+            } => write!(
+                f,
+                "{}: {field} {declared} is below the class default {default}",
+                self.code()
+            ),
         }
     }
 }

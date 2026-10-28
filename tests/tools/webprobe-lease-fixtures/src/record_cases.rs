@@ -155,8 +155,8 @@ fn one(fixture: &Path, row: &Row, root: &Path) -> Result<(), String> {
             })?
         }
         "learn" => {
-            // No ledger path holds learned peaks yet; the record type is
-            // exercised directly on the file.
+            // The ledger reader folds refusals into "ignored", so the
+            // parser's own codes are checked on the file directly.
             let got = LearnRecord::parse(fixture, &bytes).map(|r| Some(r.to_bytes()));
             (fixture.to_path_buf(), got)
         }

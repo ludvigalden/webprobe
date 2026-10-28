@@ -2,6 +2,7 @@
 //! scratch directory; the real default roots are never created.
 
 pub mod admit_cases;
+pub mod learn_cases;
 pub mod liveness_cases;
 pub mod locate_cases;
 pub mod mint_cases;
@@ -133,6 +134,7 @@ pub fn main() -> ExitCode {
         Some("__mint") => child_mint(&args[1..]),
         Some("__claim") => child_claim(&args[1..]),
         Some("__probe") => probe_cases::child_probe(&args[1..]),
+        Some("__learn") => learn_cases::child_learn(&args[1..]),
         _ => {
             eprintln!("usage: webprobe-lease-fixtures [run [--keep]]");
             ExitCode::from(TOOL_FAILURE)
@@ -154,6 +156,7 @@ fn run_suite(keep: bool) -> ExitCode {
     record_cases::roundtrip(&mut report, &scratch);
     probe_cases::run(&mut report, &scratch);
     admit_cases::run(&mut report, &scratch);
+    learn_cases::run(&mut report, &scratch);
     structural::run(&mut report);
     for (root, existed) in REAL_ROOTS.iter().zip(before) {
         let created = !existed && Path::new(root).exists();

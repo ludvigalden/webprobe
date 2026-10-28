@@ -282,6 +282,23 @@ every wait cause has a row. A fresh history must be left
 byte-identical and a sampled one must gain exactly the round's entry.
 `ewma.txt` checks the smoothing step against hand-computed values.
 
+`lease/learn/` drives reservations and learned peaks. Each row of
+`expect.txt` copies `lease/probe/base`, plants a learned record for one
+fixed key (absent, a valid record with a given run count, a file from
+`files/`, a symlink, a directory, a FIFO or an oversized file), and
+resolves the reservation in one fenced round. The class default holds
+under 3 runs; from 3 runs the learned peaks apply, clamped to memory in
+[0.5 x default, min(1.5 x learned, budget)] and CPU in [default,
+budget], each bound witnessed just under, at and just over; a declared
+`reserve` wins field by field, and one below the default refuses
+`under-reserve`. A record that cannot be read or does not validate is
+reported with its code and ignored: the default applies, the file is
+left as found, and a release over it keeps the sample out. `fold.txt`
+folds samples at release (EWMA, alpha 0.5, rounded up) and checks the
+stored record and the reservation it then resolves to. A second process
+proves the release write runs under the fence, and a flat root names
+the file with the writer's uid.
+
 `lease/structural/` holds the structural contracts' meta-fixtures. The
 never-unlink scan requires every deletion in the lease crate to sit in
 one site that refuses the fence and every `.lock` path first, and finds

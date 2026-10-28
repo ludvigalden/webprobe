@@ -25,7 +25,7 @@ pub const USAGE_HISTORY: &str = "usage-history";
 
 const TICKETS: &str = "tickets";
 pub(crate) const GRANTS: &str = "grants";
-const LEARN: &str = "learn";
+pub(crate) const LEARN: &str = "learn";
 
 const STICKY: u32 = 0o1000;
 const WORLD_WRITABLE: u32 = 0o002;
@@ -422,6 +422,10 @@ impl Ledger {
     /// How the ledger names its files.
     pub fn layout(&self) -> Layout {
         self.layout
+    }
+
+    pub(crate) fn uid(&self) -> u32 {
+        self.uid
     }
 
     /// The fence file: one exclusive flock serializes every mutation.

@@ -126,6 +126,11 @@ impl Fence<'_> {
         // In place, never via rename: a sticky root forbids renaming
         // over another user's file, so the fence is the atomicity.
         let path = self.ledger.record_path(kind, id)?;
+        self.write_record_at(&path, bytes)
+    }
+
+    pub(crate) fn write_record_at(&mut self, path: &Path, bytes: &[u8]) -> Result<(), Error> {
+        let path = path.to_path_buf();
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create(true)
