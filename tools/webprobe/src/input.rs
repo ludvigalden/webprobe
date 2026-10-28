@@ -49,21 +49,37 @@ pub(crate) fn state_home() -> Result<PathBuf, Failure> {
     }
 }
 
-/// Create the run tree for one vet. The id stands in for the lease
-/// grant's id until runs are leased.
-pub(crate) fn create_tree(verb: &str) -> Result<RunTree, Failure> {
+/// Create the run tree under the run id.
+pub(crate) fn create_tree(id: &str) -> Result<RunTree, Failure> {
     let runs = state_home()?.join("webprobe").join("runs");
-    let id = format!("{verb}-{}", fresh_id()?);
-    RunTree::create(&runs, &id).map_err(|error| persisted(&error.to_string()))
+    RunTree::create(&runs, id).map_err(|error| persisted(&error.to_string()))
 }
 
-/// `<millis>-<pid>`, the interim id until the grant ULID exists.
-fn fresh_id() -> Result<String, Failure> {
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|error| Failure::infra(format!("clock: {error}")))?
-        .as_millis();
-    Ok(format!("{millis}-{}", std::process::id()))
+/// A run id minted from the ledger's `issued-ids`, the same minter a
+/// grant's id comes from. No ledger means no id: the run stops here.
+pub(crate) fn mint_id() -> Result<String, Failure> {
+    webprobe_lease::locate()
+        .and_then(|ledger| ledger.mint())
+        .map(|id| id.to_string())
+        .map_err(lease_failure)
+}
+
+fn lease_failure(error: webprobe_lease::Error) -> Failure {
+    let code = match error {
+        webprobe_lease::Error::Unusable { .. } => Some(Code::LedgerUnusable),
+        webprobe_lease::Error::IdReuse { .. } => Some(Code::IdReuse),
+        _ => None,
+    };
+    let text = error.to_string();
+    match code {
+        Some(code) => {
+            let detail = text
+                .strip_prefix(&format!("{}: ", error.code()))
+                .unwrap_or(&text);
+            Failure::coded(code, detail.to_owned())
+        }
+        None => Failure::infra(format!("ledger: {text}")),
+    }
 }
 
 /// Write `input.kdl` verbatim through the run tree and prove it by

@@ -1,0 +1,53 @@
+# Ledger record and issued-ids fixtures. Every file is loaded through
+# the ledger exactly as a fenced reader finds it. `ok` files must parse
+# and re-render byte for byte; every other file must be refused with
+# the named code and left byte-identical, never repaired.
+# file                              kind     outcome
+grant-minimal.json                  grant    ok
+grant-observed-extended.json        grant    ok
+grant-truncated-cut.json            grant    ledger-record-truncated
+grant-truncated-no-newline.json     grant    ledger-record-truncated
+grant-empty.json                    grant    ledger-record-truncated
+grant-version-2.json                grant    ledger-record-version
+grant-version-0.json                grant    ledger-record-version
+grant-version-missing.json          grant    ledger-record-invalid
+grant-version-string.json           grant    ledger-record-invalid
+grant-field-missing.json            grant    ledger-record-invalid
+grant-field-unknown.json            grant    ledger-record-invalid
+grant-key-duplicate.json            grant    ledger-record-invalid
+grant-camel-case.json               grant    ledger-record-invalid
+grant-cores-float.json              grant    ledger-record-invalid
+grant-null-required.json            grant    ledger-record-invalid
+grant-class-unknown.json            grant    ledger-record-invalid
+grant-id-lowercase.json             grant    ledger-record-invalid
+grant-deadline-mismatch.json        grant    ledger-record-invalid
+grant-extended-no-extension.json    grant    ledger-record-invalid
+grant-observed-unsourced.json       grant    ledger-record-invalid
+grant-pid-zero.json                 grant    ledger-record-invalid
+grant-artifact-relative.json        grant    ledger-record-invalid
+grant-label-control.json            grant    ledger-record-invalid
+grant-not-object.json               grant    ledger-record-invalid
+grant-not-json.json                 grant    ledger-record-invalid
+grant-id-mismatch.json              grant    ledger-record-invalid
+grant-two-lines.json                grant    ledger-record-invalid
+ticket-minimal.json                 ticket   ok
+ticket-id-zero.json                 ticket   ledger-record-invalid
+ticket-version-3.json               ticket   ledger-record-version
+ticket-truncated.json               ticket   ledger-record-truncated
+ticket-field-missing.json           ticket   ledger-record-invalid
+learn-minimal.json                  learn    ok
+learn-sha-upper.json                learn    ledger-record-invalid
+learn-runs-zero.json                learn    ledger-record-invalid
+learn-version-2.json                learn    ledger-record-version
+learn-truncated.json                learn    ledger-record-truncated
+issued-valid.log                    issued   ok
+issued-empty.log                    issued   ok
+issued-duplicate-issue.log          issued   id-reuse
+issued-double-claim.log             issued   id-reuse
+issued-descending.log               issued   ledger-record-invalid
+issued-claim-unissued.log           issued   ledger-record-invalid
+issued-truncated.log                issued   ledger-record-truncated
+issued-version-2.log                issued   ledger-record-version
+issued-event-unknown.log            issued   ledger-record-invalid
+issued-id-lowercase.log             issued   ledger-record-invalid
+issued-blank-line.log               issued   ledger-record-invalid

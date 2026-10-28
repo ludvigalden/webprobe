@@ -60,6 +60,27 @@ pub(crate) fn run(
         Some(other) => return Err(format!("state={other} is not file, runs-file or unset")),
     }
 
+    // Every case gets its own ledger; the default roots are never used.
+    let ledger = scratch.join("ledger");
+    let ledger_env = match case.option("ledger") {
+        None => ledger.clone().into_os_string(),
+        Some("file") => {
+            write(&ledger, b"not a directory\n")?;
+            ledger.clone().into_os_string()
+        }
+        Some("relative") => "ledger".into(),
+        Some("reused") => {
+            make_dir(&ledger)?;
+            let line = "{\"schemaVersion\":1,\"event\":\"issue\",\
+                \"id\":\"01JAZ3X8Y4ZK7Q2M9V5N6P8R0T\",\"at_ms\":1}\n";
+            write(&ledger.join("issued-ids"), line.repeat(2).as_bytes())?;
+            ledger.clone().into_os_string()
+        }
+        Some(other) => {
+            return Err(format!("ledger={other} is not file, relative or reused"));
+        }
+    };
+
     let stdin = stdin_bytes(case, &dir)?;
     let (mut cwd, mut args) = arguments(case, &dir)?;
     if let Some(hex) = case.option("cwd-byte") {
@@ -72,6 +93,7 @@ pub(crate) fn run(
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("TMPDIR", &tmp)
+        .env("WEBPROBE_LEDGER", &ledger_env)
         .env("LANG", "C");
     if case.option("state") != Some("unset") {
         command.env("XDG_STATE_HOME", &state).env("HOME", &home);
@@ -105,6 +127,7 @@ pub(crate) fn run(
         extra,
         &mut environment,
     );
+    check_ids(&state, &ledger, &mut environment);
     leftovers(suite, &tmp, &mut environment)?;
     Ok(Observed {
         exit: output.exit,
@@ -482,6 +505,42 @@ fn run_record(
         && !String::from_utf8_lossy(bytes).contains(needle)
     {
         problems.push(format!("run.json lacks {needle:?}"));
+    }
+}
+
+/// Crockford base32 as a ULID spells it, upper case only.
+const ULID_DIGITS: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// Every run directory is named by a canonical ULID that the case's
+/// ledger issued, and its `run.json` carries the same id.
+fn check_ids(state: &Path, ledger: &Path, problems: &mut Vec<String>) {
+    let runs = state.join("webprobe").join("runs");
+    let Ok(entries) = fs::read_dir(&runs) else {
+        return;
+    };
+    let issued = fs::read_to_string(ledger.join("issued-ids")).unwrap_or_default();
+    for dir in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let canonical = name.len() == 26
+            && name.bytes().all(|b| ULID_DIGITS.contains(&b))
+            && name.as_bytes()[0] <= b'7';
+        if !canonical {
+            problems.push(format!("run directory {name:?} is not a canonical ULID"));
+            continue;
+        }
+        let line = format!("\"event\":\"issue\",\"id\":\"{name}\"");
+        if issued.lines().filter(|l| l.contains(&line)).count() != 1 {
+            problems.push(format!("run id {name} was not issued once by the ledger"));
+        }
+        if let Ok(bytes) = fs::read(dir.join("run.json"))
+            && let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            && record.get("runid").and_then(serde_json::Value::as_str) != Some(name.as_str())
+        {
+            problems.push(format!("run.json runid differs from the directory {name}"));
+        }
     }
 }
 

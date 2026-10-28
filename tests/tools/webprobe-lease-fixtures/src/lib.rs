@@ -3,6 +3,8 @@
 
 pub mod liveness_cases;
 pub mod locate_cases;
+pub mod mint_cases;
+pub mod record_cases;
 pub mod scan;
 pub mod structural;
 
@@ -126,6 +128,8 @@ pub fn main() -> ExitCode {
         Some("__fence-op") => child_fence_op(&args[1..]),
         Some("__chain-hold") => child_chain_hold(&args[1..]),
         Some("__fence-body") => child_fence_body(&args[1..]),
+        Some("__mint") => child_mint(&args[1..]),
+        Some("__claim") => child_claim(&args[1..]),
         _ => {
             eprintln!("usage: webprobe-lease-fixtures [run [--keep]]");
             ExitCode::from(TOOL_FAILURE)
@@ -142,6 +146,9 @@ fn run_suite(keep: bool) -> ExitCode {
     let scratch = Scratch::new("run", keep);
     locate_cases::run(&mut report, &scratch);
     liveness_cases::run(&mut report, &scratch);
+    mint_cases::run(&mut report, &scratch);
+    record_cases::run(&mut report, &scratch);
+    record_cases::roundtrip(&mut report, &scratch);
     structural::run(&mut report);
     for (root, existed) in REAL_ROOTS.iter().zip(before) {
         let created = !existed && Path::new(root).exists();
@@ -325,6 +332,53 @@ fn child_fence_body(args: &[String]) -> ExitCode {
     });
     if let Err(e) = result {
         println!("err {}: {e}", e.code());
+    }
+    ExitCode::SUCCESS
+}
+
+/// Mints `<count>` ids through `Ledger::mint`, one per line, or prints
+/// `err <code>` and stops.
+fn child_mint(args: &[String]) -> ExitCode {
+    let [root, count] = args else {
+        eprintln!("__mint <root> <count>");
+        return ExitCode::from(TOOL_FAILURE);
+    };
+    let Ok(count) = count.parse::<usize>() else {
+        eprintln!("__mint: bad count {count:?}");
+        return ExitCode::from(TOOL_FAILURE);
+    };
+    let ledger = match locate_shape(root, "nested") {
+        Ok(ledger) => ledger,
+        Err(e) => {
+            println!("err {}: {e}", e.code());
+            return ExitCode::SUCCESS;
+        }
+    };
+    for _ in 0..count {
+        match ledger.mint() {
+            Ok(id) => println!("{id}"),
+            Err(e) => {
+                println!("err {}: {e}", e.code());
+                break;
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// Claims one pre-minted id: `claimed` or `err <code>`.
+fn child_claim(args: &[String]) -> ExitCode {
+    let [root, id] = args else {
+        eprintln!("__claim <root> <ulid>");
+        return ExitCode::from(TOOL_FAILURE);
+    };
+    let Ok(id) = id.parse::<webprobe_lease::Ulid>() else {
+        eprintln!("__claim: bad id {id:?}");
+        return ExitCode::from(TOOL_FAILURE);
+    };
+    match locate_shape(root, "nested").and_then(|ledger| ledger.claim(id)) {
+        Ok(()) => println!("claimed"),
+        Err(e) => println!("err {}: {e}", e.code()),
     }
     ExitCode::SUCCESS
 }

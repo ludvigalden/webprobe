@@ -19,6 +19,9 @@ The options are:
 - `stdin-size=<n>` pads stdin to `n` bytes.
 - `state=file|runs-file|unset` breaks the state directory before the
   run.
+- `ledger=file|relative|reused` breaks the case's ledger: a file where
+  the directory belongs, a relative `WEBPROBE_LEDGER`, or an
+  `issued-ids` log that lists one id twice.
 - `runs=<n>` sets how many run directories must exist afterwards.
 - `args="…"` replaces the command line.
 - `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
@@ -58,6 +61,11 @@ After a signal no read copy may remain in the suite copy and nothing
 in the private temporary directory; the run directory, when the run
 got far enough to create one, records the interrupted exit like any
 other.
+
+Every case runs with `WEBPROBE_LEDGER` pointing at its own scratch
+ledger, and the suite fails if `/run/webprobe` or `/tmp/webprobe`
+appears. Every run directory is named by a canonical ULID that the
+case's ledger issued exactly once, and `run.json` carries the same id.
 
 Every run directory a case leaves must hold `events.ndjson`,
 `result.json` and `run.json`, each opening with `schemaVersion` 1 (on
@@ -236,8 +244,14 @@ directory and `/dev/shm`, CWD independence, and, under uid 0, an
 unwritable root and the shared-root fallback as uid 65534); liveness
 across two real processes (a live holder, death by SIGKILL and by
 exit, an ancient live record against a fresh dead one, a record without
-a lock); fence exclusion; and the opt-in `WEBPROBE_FENCESTATS` timing,
-whose lines are printed as execution evidence.
+a lock); fence exclusion; the opt-in `WEBPROBE_FENCESTATS` timing,
+whose lines are printed as execution evidence; the id minter
+(monotonic ULIDs across concurrent processes, same-millisecond
+successors, a clock stepping back, refusal past the last id of a
+millisecond, `id-reuse` from a duplicated log, and one claim per
+pre-minted id); and the versioned records (`records/`: one file per
+manifest row, parsed or refused with the named code and never
+rewritten, plus store/load round-trips through the ledger).
 
 `lease/structural/` holds the structural contracts' meta-fixtures. The
 never-unlink scan requires every deletion in the lease crate to sit in

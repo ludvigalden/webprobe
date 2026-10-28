@@ -442,6 +442,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "webprobe-kdl",
+ "webprobe-lease",
  "webprobe-plan",
  "webprobe-report",
 ]
@@ -471,6 +472,7 @@ name = "webprobe-lease"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "serde_json",
 ]
 
 [[package]]

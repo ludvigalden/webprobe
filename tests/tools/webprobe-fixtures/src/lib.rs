@@ -26,9 +26,10 @@ use crate::manifest::{Case, Coverage};
     long_about = "Run the vet fixture suite against a built webprobe binary and \
         the report fixture suite against the built report replay tool.\n\n\
         Every case runs its binary once as a child process, with an empty \
-        environment apart from PATH, TMPDIR, HOME and XDG_STATE_HOME, all \
-        pointing into a per-case scratch directory under the system \
-        temporary directory (plus WEBPROBE_LEVEL where a case sets it), \
+        environment apart from PATH, TMPDIR, HOME, XDG_STATE_HOME and \
+        WEBPROBE_LEDGER, all pointing into a per-case scratch directory \
+        under the system temporary directory (plus WEBPROBE_LEVEL where a \
+        case sets it), \
         which is removed afterwards. No network and \
         no browser are used. One line per case goes to stdout; the run \
         exits 1 on any mismatch, on zero selected cases, on an empty report \
@@ -106,6 +107,10 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     println!("suite {}", suite.display());
     println!("report suite {}", report_suite.display());
 
+    let roots_before: Vec<bool> = REAL_LEDGER_ROOTS
+        .iter()
+        .map(|root| Path::new(root).exists())
+        .collect();
     let cases = manifest::cases(&suite)?;
     let defects = manifest::defects(&suite)?;
     let coverage = manifest::coverage(&suite)?;
@@ -162,6 +167,11 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     if total == 0 {
         failures.push("zero cases selected; an empty run is never a pass".to_owned());
     }
+    for (root, existed) in REAL_LEDGER_ROOTS.iter().zip(roots_before) {
+        if !existed && Path::new(root).exists() {
+            failures.push(format!("the suite created the real ledger root {root}"));
+        }
+    }
     if !cli.keep {
         fs::remove_dir_all(&scratch).map_err(|error| format!("{}: {error}", scratch.display()))?;
     }
@@ -201,6 +211,9 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     );
     Ok(verdict)
 }
+
+/// The default ledger roots; every case points the binary elsewhere.
+const REAL_LEDGER_ROOTS: [&str; 2] = ["/run/webprobe", "/tmp/webprobe"];
 
 /// The encodings and levels, as the command line spells them. The
 /// harness transcribes them rather than importing the product's.

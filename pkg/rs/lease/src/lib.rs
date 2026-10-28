@@ -1,17 +1,22 @@
 //! The host-wide budget ledger: its location chain, the fence that
-//! serializes every mutation, and the liveness locks. The fence and
-//! every `.lock` file are never unlinked.
+//! serializes every mutation, the liveness locks, the id minter and the
+//! versioned records. The fence and every `.lock` file are never
+//! unlinked.
 
 mod fence;
+mod id;
 mod liveness;
 mod location;
+mod record;
 
 pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
+pub use id::{Issued, ULID_LEN, Ulid, entropy, now_ms};
 pub use liveness::{Held, Liveness, Reap, RecordKind, never_unlinked};
 pub use location::{
     Candidates, ENV_OVERRIDE, FENCE, FsKind, FsProbe, ISSUED_IDS, Layout, Ledger, NEXT_TICKET,
     SeamProbe, StatfsProbe, USAGE_HISTORY, locate, locate_with,
 };
+pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 
 use std::io;
 use std::path::PathBuf;
@@ -39,6 +44,22 @@ pub enum Error {
     InvalidId { id: String },
     /// File I/O on a ledger path failed.
     Io { path: PathBuf, why: io::Error },
+    /// An id was already issued or claimed.
+    IdReuse { id: String },
+    /// A claim named an id the ledger never issued.
+    IdNotIssued { id: String },
+    /// No id above the last issued one exists within its millisecond.
+    IdExhausted { last: String },
+    /// The kernel had no entropy to give without blocking.
+    Entropy { why: String },
+    /// The clock reads before the epoch or past a ULID's range.
+    Clock { why: String },
+    /// A record or log line does not validate; it is left as found.
+    RecordInvalid { path: PathBuf, why: String },
+    /// A record or log ends before its final newline.
+    RecordTruncated { path: PathBuf },
+    /// A record carries a schema version this build does not know.
+    RecordVersion { path: PathBuf, found: String },
 }
 
 impl Error {
@@ -53,6 +74,14 @@ impl Error {
             Error::LockMissing { .. } => "lock-missing",
             Error::InvalidId { .. } => "ledger-invalid-id",
             Error::Io { .. } => "ledger-io",
+            Error::IdReuse { .. } => "id-reuse",
+            Error::IdNotIssued { .. } => "ledger-id-not-issued",
+            Error::IdExhausted { .. } => "ledger-id-exhausted",
+            Error::Entropy { .. } => "ledger-entropy",
+            Error::Clock { .. } => "ledger-clock",
+            Error::RecordInvalid { .. } => "ledger-record-invalid",
+            Error::RecordTruncated { .. } => "ledger-record-truncated",
+            Error::RecordVersion { .. } => "ledger-record-version",
         }
     }
 
@@ -61,12 +90,20 @@ impl Error {
         match self {
             Error::OverrideInvalid { .. }
             | Error::FenceTimeout { .. }
-            | Error::InvalidId { .. } => None,
+            | Error::InvalidId { .. }
+            | Error::IdReuse { .. }
+            | Error::IdNotIssued { .. }
+            | Error::IdExhausted { .. }
+            | Error::Entropy { .. }
+            | Error::Clock { .. } => None,
             Error::Unusable { path, .. }
             | Error::LockBusy { path }
             | Error::Guard { path }
             | Error::LockMissing { path }
-            | Error::Io { path, .. } => Some(path),
+            | Error::Io { path, .. }
+            | Error::RecordInvalid { path, .. }
+            | Error::RecordTruncated { path }
+            | Error::RecordVersion { path, .. } => Some(path),
         }
     }
 }
@@ -104,6 +141,34 @@ impl std::fmt::Display for Error {
             ),
             Error::InvalidId { id } => write!(f, "{}: {id:?}", self.code()),
             Error::Io { path, why } => write!(f, "{}: {}: {why}", self.code(), path.display()),
+            Error::IdReuse { id } => {
+                write!(f, "{}: {id} was already issued or claimed", self.code())
+            }
+            Error::IdNotIssued { id } => {
+                write!(f, "{}: {id} was never issued by this ledger", self.code())
+            }
+            Error::IdExhausted { last } => write!(
+                f,
+                "{}: no id above {last} is left in its millisecond",
+                self.code()
+            ),
+            Error::Entropy { why } | Error::Clock { why } => write!(f, "{}: {why}", self.code()),
+            Error::RecordInvalid { path, why } => {
+                write!(f, "{}: {}: {why}", self.code(), path.display())
+            }
+            Error::RecordTruncated { path } => write!(
+                f,
+                "{}: {} ends before its final newline",
+                self.code(),
+                path.display()
+            ),
+            Error::RecordVersion { path, found } => write!(
+                f,
+                "{}: {}: schemaVersion {found} is not {}",
+                self.code(),
+                path.display(),
+                SCHEMA_VERSION
+            ),
         }
     }
 }

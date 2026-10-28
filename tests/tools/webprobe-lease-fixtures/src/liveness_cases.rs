@@ -80,6 +80,17 @@ fn spawn_ready(args: &[&str], ready: &str, env: &[(&str, &str)]) -> Result<Child
     Ok(proc)
 }
 
+/// A second process inside the API's own fence closure, returned once
+/// it is in.
+pub(crate) fn spawn_fence_body(root: &str) -> Result<Child, String> {
+    spawn_ready(&["__fence-body", root], "IN-FENCE", &[])
+}
+
+/// Closes a ready child's stdin and requires a clean exit.
+pub(crate) fn release_child(proc: Child) -> Result<(), String> {
+    release(proc)
+}
+
 fn release(mut proc: Child) -> Result<(), String> {
     drop(proc.stdin.take());
     let status = proc.wait().map_err(|e| e.to_string())?;

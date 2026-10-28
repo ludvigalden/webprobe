@@ -482,9 +482,12 @@ fn observed(run: &mut Run, failure: Failure) -> Failure {
 /// it.
 fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failure> {
     let bytes = input::read_stdin()?;
+    // Minted outside the run lock: the fence wait is bounded but must
+    // never delay the signal watcher.
+    let id = input::mint_id()?;
     let (tree, digest) = {
         let mut run = interrupt::lock(shared);
-        let tree = input::create_tree("vet").map_err(|f| observed(&mut run, f))?;
+        let tree = input::create_tree(&id).map_err(|f| observed(&mut run, f))?;
         // The record exists from the moment the tree does, so a failure
         // persisting the input still leaves a run.json naming it.
         run.tree = Some(tree.clone());
