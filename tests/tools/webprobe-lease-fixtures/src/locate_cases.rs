@@ -42,6 +42,10 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
         chain_run_not_dir(&base, &local),
     );
     report.check("chain-tmp-network", chain_tmp_network(&base));
+    report.check(
+        "chain-both-roots-unusable",
+        chain_both_unusable(&base, &local),
+    );
     report.check("chain-defaults", chain_defaults());
     report.check("statfs-local-tmpfs-pair", statfs_pair(&base));
     report.check("cwd-independent", cwd_independent(&base));
@@ -364,6 +368,42 @@ fn chain_tmp_network(base: &Path) -> Result<(), String> {
     fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
     let probe = SeamProbe::new(FsKind::Network);
     expect_code(locate_with(&chain(None, tmp), &probe), "ledger-unusable").map(drop)
+}
+
+/// Both default-root stand-ins are regular files, never a permission
+/// that uid 0 bypasses: the run root refuses where it stands, and with
+/// the run root absent the tmp root refuses. Neither file changes.
+fn chain_both_unusable(base: &Path, probe: &dyn FsProbe) -> Result<(), String> {
+    let dir = base.join("chain-both-unusable");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let run = dir.join("run-webprobe");
+    let tmp = dir.join("tmp-webprobe");
+    for path in [&run, &tmp] {
+        fs::write(path, b"not a directory\n").map_err(|e| e.to_string())?;
+    }
+    let why = expect_code(
+        locate_with(&chain(Some(run.clone()), tmp.clone()), probe),
+        "ledger-unusable",
+    )?;
+    if !why.contains(&*run.to_string_lossy()) {
+        return Err(format!("the refusal does not name the run root: {why}"));
+    }
+    let why = expect_code(
+        locate_with(
+            &chain(Some(dir.join("absent").join("webprobe")), tmp.clone()),
+            probe,
+        ),
+        "ledger-unusable",
+    )?;
+    if !why.contains(&*tmp.to_string_lossy()) {
+        return Err(format!("the refusal does not name the tmp root: {why}"));
+    }
+    for path in [&run, &tmp] {
+        if fs::read(path).map_err(|e| e.to_string())? != b"not a directory\n" {
+            return Err(format!("{} was changed", path.display()));
+        }
+    }
+    Ok(())
 }
 
 /// The default chain's shape, read without touching either root.

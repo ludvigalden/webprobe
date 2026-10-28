@@ -1,5 +1,6 @@
 //! The id minter: monotonic across real processes, appended to
-//! `issued-ids` under the fence, and guarded by `id-reuse`.
+//! `issued-ids` under the fence, and guarded by `id-reuse`; and the
+//! ledger-free mint, which touches no ledger at all.
 
 use std::fs;
 use std::process::{Child, Command, Stdio};
@@ -7,6 +8,9 @@ use std::process::{Child, Command, Stdio};
 use webprobe_lease::{FENCESTATS_ENV, ISSUED_IDS, Ledger, RecordKind, Ulid};
 
 use crate::{Report, Scratch, child, locate_shape};
+
+/// Ledger-free mints taken in one process for the distinctness case.
+const FRESH_MINTS: usize = 10_000;
 
 /// Concurrent minting processes and ids each.
 const MINTERS: usize = 4;
@@ -28,6 +32,10 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
     report.check("mint-under-fence", under_fence(&root("fenced"), &base));
     report.check("mint-refuses-reused-log", reused_log(&root("reused")));
     report.check("mint-refuses-truncated-log", truncated_log(&root("cut")));
+    report.check("fresh-canonical", fresh_canonical());
+    report.check("fresh-within-call-window", fresh_window());
+    report.check("fresh-distinct", fresh_distinct());
+    report.check("fresh-touches-no-ledger", fresh_no_ledger(&base));
     report.check("claim-once", claim_once(&root("claim")));
     report.check("claim-unissued-refused", claim_unissued(&root("unissued")));
     report.check(
@@ -330,4 +338,112 @@ fn claim_over_record(root: &str) -> Result<(), String> {
         Err(e) if e.code() == "id-reuse" => Ok(()),
         other => Err(format!("claiming over a grant record gave {other:?}")),
     }
+}
+
+/// A ledger-free id is 26 canonical Crockford digits that parse back to
+/// itself.
+fn fresh_canonical() -> Result<(), String> {
+    let id = Ulid::fresh().map_err(|e| e.to_string())?;
+    let text = id.to_string();
+    if text.len() != webprobe_lease::ULID_LEN
+        || !text
+            .bytes()
+            .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))
+    {
+        return Err(format!("{text:?} is not canonical Crockford"));
+    }
+    if text.parse::<Ulid>()? != id {
+        return Err(format!("{text} does not parse back to itself"));
+    }
+    Ok(())
+}
+
+/// The timestamp a ledger-free id carries lies within the call.
+fn fresh_window() -> Result<(), String> {
+    let before = webprobe_lease::now_ms().map_err(|e| e.to_string())?;
+    let id = Ulid::fresh().map_err(|e| e.to_string())?;
+    let after = webprobe_lease::now_ms().map_err(|e| e.to_string())?;
+    if !(before..=after).contains(&id.unix_ms()) {
+        return Err(format!(
+            "{id} carries {} ms, outside [{before}, {after}]",
+            id.unix_ms()
+        ));
+    }
+    Ok(())
+}
+
+/// Many ledger-free ids in one process are pairwise distinct, most of
+/// them sharing a millisecond with another.
+fn fresh_distinct() -> Result<(), String> {
+    let mut ids = (0..FRESH_MINTS)
+        .map(|_| Ulid::fresh().map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut ms: Vec<u64> = ids.iter().map(|id| id.unix_ms()).collect();
+    ms.sort_unstable();
+    ms.dedup();
+    ids.sort();
+    ids.dedup();
+    if ids.len() != FRESH_MINTS {
+        return Err(format!("{} of {FRESH_MINTS} ids are distinct", ids.len()));
+    }
+    println!(
+        "  {FRESH_MINTS} ledger-free ids, all distinct, over {} milliseconds",
+        ms.len()
+    );
+    Ok(())
+}
+
+/// A child process mints ledger-free with `WEBPROBE_LEDGER` naming a
+/// scratch root: the root is never created, and the child's working
+/// directory stays empty.
+fn fresh_no_ledger(base: &std::path::Path) -> Result<(), String> {
+    let dir = base.join("fresh");
+    let cwd = dir.join("cwd");
+    fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
+    let root = dir.join("ledger");
+    let out = child(
+        &["__fresh", "3"],
+        &[("WEBPROBE_LEDGER", root.to_str().unwrap_or_default())],
+        Some(&cwd),
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    let ids: Vec<Ulid> = text
+        .lines()
+        .map(|l| l.trim().parse::<Ulid>())
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("child said {text:?}: {e}"))?;
+    if !out.status.success() || ids.len() != 3 {
+        return Err(format!("child said {text:?}"));
+    }
+    if fs::symlink_metadata(&root).is_ok() {
+        return Err(format!("{} was created", root.display()));
+    }
+    let left = fs::read_dir(&cwd).map_err(|e| e.to_string())?.count();
+    if left != 0 {
+        return Err(format!("{left} entries appeared in the CWD"));
+    }
+    Ok(())
+}
+
+/// Mints `<count>` ids through `Ulid::fresh`, one per line, or prints
+/// `err <code>` and stops.
+pub(crate) fn child_fresh(args: &[String]) -> std::process::ExitCode {
+    let [count] = args else {
+        eprintln!("__fresh <count>");
+        return std::process::ExitCode::from(crate::TOOL_FAILURE);
+    };
+    let Ok(count) = count.parse::<usize>() else {
+        eprintln!("__fresh: bad count {count:?}");
+        return std::process::ExitCode::from(crate::TOOL_FAILURE);
+    };
+    for _ in 0..count {
+        match Ulid::fresh() {
+            Ok(id) => println!("{id}"),
+            Err(e) => {
+                println!("err {}: {e}", e.code());
+                break;
+            }
+        }
+    }
+    std::process::ExitCode::SUCCESS
 }

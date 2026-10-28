@@ -9,6 +9,8 @@
 # line; while granted at the queue granted line, written only once the
 # grant and its scope stand, after the pipe is filled behind the queue
 # position line.
+# Only run needs the ledger: a ledger that cannot mint the run id
+# stops it with exit 4 by name before any run directory exists.
 # case                 exit  codes  options
 stop-full              4     -      doc=full.kdl verb=run granted=yes outcome=granted stderr="browser-install-missing"
 stop-light             4     -      doc=light.kdl verb=run granted=yes outcome=granted stderr="lightpanda-missing"
@@ -20,3 +22,6 @@ queued-sigint          130   -      doc=light.kdl verb=run blocker=yes signal=IN
 queued-sigterm         143   -      doc=light.kdl verb=run blocker=yes signal=TERM at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGTERM"
 granted-sigint         130   -      doc=full.kdl verb=run signal=INT at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGINT"
 granted-sigterm        143   -      doc=light.kdl verb=run signal=TERM at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGTERM"
+ledger-is-file         4     -      doc=light.kdl verb=run ledger=file granted=no outcome=none runs=0 stderr="ledger-unusable"
+ledger-relative        4     -      doc=light.kdl verb=run ledger=relative granted=no outcome=none runs=0 stderr="ledger-override-invalid"
+ledger-id-reused       4     -      doc=light.kdl verb=run ledger=reused granted=no outcome=none runs=0 stderr="id-reuse"

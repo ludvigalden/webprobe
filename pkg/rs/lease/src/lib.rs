@@ -39,7 +39,7 @@ pub use location::{
 };
 pub use probe::{
     Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, HostProbe, Pressure,
-    ProcRoots, Reported, Source, Totals,
+    ProcRoots, Reported, Source, Totals, probe_host,
 };
 pub use progress::{
     BACKOFF_POLL_MS, Cadence, HEAD_POLL_MS, HOLDER_POLL_MS, LeaseEvent, Progress, QueueEvent,

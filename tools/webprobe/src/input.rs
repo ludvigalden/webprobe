@@ -55,13 +55,22 @@ pub(crate) fn create_tree(id: &str) -> Result<RunTree, Failure> {
     RunTree::create(&runs, id).map_err(|error| persisted(&error.to_string()))
 }
 
-/// A run id minted from the ledger's `issued-ids`, the same minter a
-/// grant's id comes from. No ledger means no id: the run stops here.
-pub(crate) fn mint_id() -> Result<String, Failure> {
-    crate::lease::ledger()
-        .and_then(webprobe_lease::Ledger::mint)
+/// The run id. `run` leases under it, so it comes from the ledger's
+/// `issued-ids`, the same minter a grant's id comes from: no ledger, no
+/// id, and the run stops here. `vet` never leases, so it consults no
+/// ledger at all and mints from kernel entropy and the clock; its id is
+/// never recorded in `issued-ids`. Missing entropy or clock still stops
+/// either verb by name.
+pub(crate) fn mint_id(verb: &str) -> Result<String, Failure> {
+    if verb == "run" {
+        return crate::lease::ledger()
+            .and_then(webprobe_lease::Ledger::mint)
+            .map(|id| id.to_string())
+            .map_err(crate::lease::lease_failure);
+    }
+    webprobe_lease::Ulid::fresh()
         .map(|id| id.to_string())
-        .map_err(crate::lease::lease_failure)
+        .map_err(|error| Failure::infra(format!("run id: {error}")))
 }
 
 /// Write `input.kdl` verbatim through the run tree and prove it by

@@ -30,7 +30,7 @@ use crate::manifest::{Case, Coverage};
         environment apart from PATH, TMPDIR, HOME, XDG_STATE_HOME and \
         WEBPROBE_LEDGER, all pointing into a per-case scratch directory \
         under the system temporary directory (plus WEBPROBE_LEVEL where a \
-        case sets it), \
+        case sets it; a vet case may leave WEBPROBE_LEDGER unset), \
         which is removed afterwards. No network and \
         no browser are used. One line per case goes to stdout; the run \
         exits 1 on any mismatch, on zero selected cases, on an empty report \

@@ -620,9 +620,9 @@ pub(crate) fn vet_document(
 ) -> Result<(Vetted, Option<Accepted>), Failure> {
     let verb = interrupt::lock(shared).verb;
     let bytes = input::read_stdin()?;
-    // Minted outside the run lock: the fence wait is bounded but must
-    // never delay the signal watcher.
-    let id = input::mint_id()?;
+    // Minted outside the run lock: a run's fence wait is bounded but
+    // must never delay the signal watcher.
+    let id = input::mint_id(verb)?;
     let (tree, digest) = {
         let mut run = interrupt::lock(shared);
         let tree = input::create_tree(&id).map_err(|f| observed(&mut run, f))?;
@@ -800,9 +800,9 @@ fn refused(verb: &str, count: usize, runid: String, limits: &[Limitation]) -> Ve
     record
 }
 
-/// A `reserve` header's violations, one refusal event per field below
-/// its class default or above the effective budget. The fenced probe
-/// runs outside the run lock, like the id mint. No header: no probe.
+/// A `reserve` header's violations, one refusal per field below its
+/// class default or above the budget. Vet decides nothing in the ledger,
+/// so its probe takes no fence; `run` re-checks under the fence.
 fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event>, Failure> {
     let Some(reserve) = plan.reservation() else {
         return Ok(Vec::new());
@@ -817,14 +817,8 @@ fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event
         })?),
         None => None,
     };
-    let budget = lease::ledger()
-        .and_then(|ledger| {
-            ledger.fence_probed(
-                "vet-reserve",
-                &webprobe_lease::Source::host(),
-                |_fence, probe| Ok(probe.admission.budget),
-            )
-        })
+    let budget = webprobe_lease::probe_host(&webprobe_lease::Source::host())
+        .map(|probe| probe.admission.budget)
         .map_err(lease::lease_failure)?;
     let mut events = Vec::new();
     let site = &reserve.site;

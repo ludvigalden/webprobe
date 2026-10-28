@@ -158,7 +158,10 @@ impl Ledger {
     }
 }
 
-fn probe_host(source: &Source) -> Result<HostProbe, Error> {
+/// One host probe taken without the fence, for a caller that only
+/// reads the budget and decides nothing in the ledger from it. An
+/// unreadable input refuses as `probe-unreadable`, never a zero.
+pub fn probe_host(source: &Source) -> Result<HostProbe, Error> {
     match source {
         Source::Proc(roots) => probe_proc(roots),
         #[cfg(target_os = "macos")]

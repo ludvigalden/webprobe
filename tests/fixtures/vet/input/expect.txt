@@ -1,17 +1,20 @@
 # Taking the document in: the stdin size cap, persistence of input.kdl
 # before anything reads it, the document root, and usage errors.
 # Persistence failures feed an invalid document, so exit 4 rather than
-# 2 shows the document was never read. The run id is minted from the
-# ledger first, so a ledger that cannot mint stops the run the same way.
+# 2 shows the document was never read. Vet consults no ledger: its run
+# id comes from kernel entropy and the clock, so a broken or absent
+# ledger changes nothing and the same document exits by its own verdict.
 # case                       exit  codes          options
 at-cap                        0    -              doc=at-cap.kdl stdin-size=1048576
 over-cap                      4    -              doc=over-cap.kdl stdin-size=1048577 runs=0 stderr="input-too-large"
 state-home-is-file            4    -              doc=persist-invalid.kdl state=file runs=0 levels=all
 runs-dir-is-file              4    -              doc=persist-invalid.kdl state=runs-file runs=0
 no-state-location             4    -              doc=persist-invalid.kdl state=unset runs=0
-ledger-is-file                4    -              doc=persist-invalid.kdl ledger=file runs=0 stderr="ledger-unusable"
-ledger-relative               4    -              doc=persist-invalid.kdl ledger=relative runs=0 stderr="ledger-override-invalid"
-ledger-id-reused              4    -              doc=persist-invalid.kdl ledger=reused runs=0 stderr="id-reuse"
+ledger-is-file                2    KDLITH-BND001,KDLITH-BND005  doc=persist-invalid.kdl ledger=file runs=1
+ledger-relative               2    KDLITH-BND001,KDLITH-BND005  doc=persist-invalid.kdl ledger=relative runs=1
+ledger-id-reused              2    KDLITH-BND001,KDLITH-BND005  doc=persist-invalid.kdl ledger=reused runs=1
+ledger-unset                  2    KDLITH-BND001,KDLITH-BND005  doc=persist-invalid.kdl ledger=unset runs=1
+ledger-unset-accepted         0    -              doc=at-cap.kdl ledger=unset runs=1
 invalid-utf8                  2    KDLITH-SRC002  doc=invalid-utf8.kdl
 header-root                   0    -              doc=header-root.kdl root=none stdout="1 imports"
 header-root-missing           2    -              doc=header-root-missing.kdl root=none stderr="does not resolve to a directory"

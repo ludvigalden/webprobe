@@ -61,25 +61,35 @@ pub(crate) fn run(
     }
 
     // Every case gets its own ledger; the default roots are never used.
+    // Only vet may run without one: it consults no ledger at all.
+    let verb = verb_of(case)?;
     let ledger = scratch.join("ledger");
     let ledger_env = match case.option("ledger") {
-        None => ledger.clone().into_os_string(),
+        None => Some(ledger.clone().into_os_string()),
+        Some("unset") if verb == "vet" => None,
+        Some("unset") => {
+            return Err("ledger=unset would let a run use a default ledger root".to_owned());
+        }
         Some("file") => {
             write(&ledger, b"not a directory\n")?;
-            ledger.clone().into_os_string()
+            Some(ledger.clone().into_os_string())
         }
-        Some("relative") => "ledger".into(),
+        Some("relative") => Some("ledger".into()),
         Some("reused") => {
             make_dir(&ledger)?;
             let line = "{\"schemaVersion\":1,\"event\":\"issue\",\
                 \"id\":\"01JAZ3X8Y4ZK7Q2M9V5N6P8R0T\",\"at_ms\":1}\n";
             write(&ledger.join("issued-ids"), line.repeat(2).as_bytes())?;
-            ledger.clone().into_os_string()
+            Some(ledger.clone().into_os_string())
         }
         Some(other) => {
-            return Err(format!("ledger={other} is not file, relative or reused"));
+            return Err(format!(
+                "ledger={other} is not file, relative, reused or unset"
+            ));
         }
     };
+    let ledger_before = snapshot(&ledger)?;
+    let defaults_before = default_roots();
 
     let stdin = stdin_bytes(case, &dir)?;
     let (mut cwd, mut args) = arguments(case, &dir)?;
@@ -93,8 +103,10 @@ pub(crate) fn run(
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("TMPDIR", &tmp)
-        .env("WEBPROBE_LEDGER", &ledger_env)
         .env("LANG", "C");
+    if let Some(value) = &ledger_env {
+        command.env("WEBPROBE_LEDGER", value);
+    }
     if case.option("state") != Some("unset") {
         command.env("XDG_STATE_HOME", &state).env("HOME", &home);
     }
@@ -129,7 +141,16 @@ pub(crate) fn run(
         extra,
         &mut environment,
     );
-    check_ids(&state, &ledger, &mut environment);
+    check_ids(verb, &state, &ledger, &mut environment);
+    check_ledger(verb, &ledger, &ledger_before, &mut environment)?;
+    if case.option("ledger") == Some("relative") && cwd.join("ledger").exists() {
+        environment.push("the relative ledger override was created under the CWD".to_owned());
+    }
+    for (root, existed) in REAL_LEDGER_ROOTS.iter().zip(defaults_before) {
+        if !existed && Path::new(root).exists() {
+            environment.push(format!("the case created the default ledger root {root}"));
+        }
+    }
     crate::lease::check(case, &state, &ledger, &mut environment);
     leftovers(suite, &tmp, &mut environment)?;
     Ok(Observed {
@@ -275,6 +296,83 @@ fn byte_named(dir: &Path, hex: &str) -> Result<PathBuf, String> {
     let path = dir.join(OsStr::from_bytes(&[b'c', b'w', b'd', b'-', byte]));
     make_dir(&path)?;
     Ok(path)
+}
+
+/// The verb a case runs: the first word of `args=`, else `verb=`
+/// (default vet).
+fn verb_of(case: &Case) -> Result<&'static str, String> {
+    let word = match case.option("args") {
+        Some(args) => args.split_whitespace().next().unwrap_or(""),
+        None => case.option("verb").unwrap_or("vet"),
+    };
+    match word {
+        "vet" => Ok("vet"),
+        "run" => Ok("run"),
+        // A usage case names no verb the binary knows; it reads no
+        // input, so it mints nothing and is held to vet's contract.
+        _ if case.option("args").is_some() => Ok("vet"),
+        other => Err(format!("verb={other} is not vet or run")),
+    }
+}
+
+/// The default ledger roots; every case points the binary elsewhere or,
+/// for vet, nowhere.
+const REAL_LEDGER_ROOTS: [&str; 2] = ["/run/webprobe", "/tmp/webprobe"];
+
+fn default_roots() -> [bool; 2] {
+    REAL_LEDGER_ROOTS.map(|root| Path::new(root).exists())
+}
+
+/// Everything at the case's ledger path: kind and bytes of every entry,
+/// in sorted order. `None` when nothing is there.
+type Snapshot = Option<Vec<(PathBuf, Option<Vec<u8>>)>>;
+
+fn snapshot(root: &Path) -> Result<Snapshot, String> {
+    let Ok(meta) = fs::symlink_metadata(root) else {
+        return Ok(None);
+    };
+    let mut entries = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), meta)];
+    while let Some((path, meta)) = stack.pop() {
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+        if meta.is_dir() {
+            entries.push((rel, None));
+            let listed =
+                fs::read_dir(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            for entry in listed.filter_map(Result::ok) {
+                let child = entry.path();
+                let meta = fs::symlink_metadata(&child)
+                    .map_err(|error| format!("{}: {error}", child.display()))?;
+                stack.push((child, meta));
+            }
+        } else {
+            let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            entries.push((rel, Some(bytes)));
+        }
+    }
+    entries.sort();
+    Ok(Some(entries))
+}
+
+/// Vet consults no ledger: whatever stood at the case's ledger path,
+/// nothing at all included, stands there byte for byte afterwards.
+fn check_ledger(
+    verb: &str,
+    ledger: &Path,
+    before: &Snapshot,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    if verb != "vet" {
+        return Ok(());
+    }
+    let after = snapshot(ledger)?;
+    if &after != before {
+        problems.push(match (before, &after) {
+            (None, Some(_)) => "vet created the case's ledger".to_owned(),
+            _ => "vet changed the case's ledger".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// The working directory and argv: `<verb> --root <root>` from the
@@ -523,9 +621,11 @@ fn run_record(
 /// Crockford base32 as a ULID spells it, upper case only.
 const ULID_DIGITS: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/// Every run directory is named by a canonical ULID that the case's
-/// ledger issued, and its `run.json` carries the same id.
-fn check_ids(state: &Path, ledger: &Path, problems: &mut Vec<String>) {
+/// Every run directory is named by a canonical ULID and its `run.json`
+/// carries the same id. A run's id was issued exactly once by the
+/// case's ledger; a vet's id was minted without one and is absent from
+/// it.
+fn check_ids(verb: &str, state: &Path, ledger: &Path, problems: &mut Vec<String>) {
     let runs = state.join("webprobe").join("runs");
     let Ok(entries) = fs::read_dir(&runs) else {
         return;
@@ -544,8 +644,12 @@ fn check_ids(state: &Path, ledger: &Path, problems: &mut Vec<String>) {
             continue;
         }
         let line = format!("\"event\":\"issue\",\"id\":\"{name}\"");
-        if issued.lines().filter(|l| l.contains(&line)).count() != 1 {
+        let times = issued.lines().filter(|l| l.contains(&line)).count();
+        if verb == "run" && times != 1 {
             problems.push(format!("run id {name} was not issued once by the ledger"));
+        }
+        if verb == "vet" && issued.contains(&name) {
+            problems.push(format!("vet id {name} appears in the ledger"));
         }
         if let Ok(bytes) = fs::read(dir.join("run.json"))
             && let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes)

@@ -19,9 +19,11 @@ The options are:
 - `stdin-size=<n>` pads stdin to `n` bytes.
 - `state=file|runs-file|unset` breaks the state directory before the
   run.
-- `ledger=file|relative|reused` breaks the case's ledger: a file where
-  the directory belongs, a relative `WEBPROBE_LEDGER`, or an
-  `issued-ids` log that lists one id twice.
+- `ledger=file|relative|reused|unset` breaks the case's ledger: a file
+  where the directory belongs, a relative `WEBPROBE_LEDGER`, an
+  `issued-ids` log that lists one id twice, or no `WEBPROBE_LEDGER` at
+  all. `unset` is refused for a `verb=run` case, which would otherwise
+  reach a default ledger root.
 - `runs=<n>` sets how many run directories must exist afterwards.
 - `args="…"` replaces the command line.
 - `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
@@ -76,7 +78,9 @@ revocation marker names it; the scope `run.json` names is gone; and
 and `artifact_path`, the run directory. `run/` holds these cases: a
 granted run stops at the launch seam with exit 4 by name for each
 class, a refusal never leases, a queue timeout exits 4
-`lease-timeout`, and a bad `--lease-timeout` is usage. SIGINT and
+`lease-timeout`, a bad `--lease-timeout` is usage, and a ledger that
+is a file, a relative override or a log with a reused id stops the run
+with exit 4 `ledger-unusable`, `ledger-override-invalid` or `id-reuse`. SIGINT and
 SIGTERM while queued exit 130 and 143 with the ticket record gone and
 its lock kept; while granted (held at the `queue granted` line, which
 is written only once the grant and its scope stand) they exit 130 and
@@ -88,9 +92,15 @@ got far enough to create one, records the interrupted exit like any
 other.
 
 Every case runs with `WEBPROBE_LEDGER` pointing at its own scratch
-ledger, and the suite fails if `/run/webprobe` or `/tmp/webprobe`
-appears. Every run directory is named by a canonical ULID that the
-case's ledger issued exactly once, and `run.json` carries the same id.
+ledger unless it sets `ledger=unset`, and a case fails if
+`/run/webprobe` or `/tmp/webprobe` appears during it; so does the
+suite. Every run directory is named by a canonical ULID, and `run.json`
+carries the same id. `vet` consults no ledger: it mints its id from
+kernel entropy and the clock, so a vet id must be absent from the
+case's `issued-ids`, and whatever stood at the case's ledger path,
+nothing included, must stand there byte for byte afterwards. A `run`
+id is minted by the ledger and must be issued there exactly once; a
+`run` whose ledger cannot mint exits 4 by name with no run directory.
 
 Every run directory a case leaves must hold `events.ndjson`,
 `result.json` and `run.json`, each opening with `schemaVersion` 1 (on
@@ -288,7 +298,8 @@ fails if either appears.
 
 The suite covers the location chain (override validity, the default
 chain, no fall-through after an existing but unusable root, network
-refusal through the filesystem-probe seam, the real `statfs` on a local
+refusal through the filesystem-probe seam, both default-root
+stand-ins unusable, the real `statfs` on a local
 directory and `/dev/shm`, CWD independence, and, under uid 0, an
 unwritable root and the shared-root fallback as uid 65534); liveness
 across two real processes (a live holder, death by SIGKILL and by
@@ -298,7 +309,10 @@ whose lines are printed as execution evidence; the id minter
 (monotonic ULIDs across concurrent processes, same-millisecond
 successors, a clock stepping back, refusal past the last id of a
 millisecond, `id-reuse` from a duplicated log, and one claim per
-pre-minted id); and the versioned records (`records/`: one file per
+pre-minted id); the ledger-free mint (canonical text, a timestamp
+inside the call, 10,000 distinct ids in one process, and no ledger or
+working-directory entry created by a child that mints with
+`WEBPROBE_LEDGER` set); and the versioned records (`records/`: one file per
 manifest row, parsed or refused with the named code and never
 rewritten, plus store/load round-trips through the ledger).
 

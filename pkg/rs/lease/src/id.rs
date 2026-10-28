@@ -1,6 +1,6 @@
-//! Monotonic ULIDs and the `issued-ids` log. Every id the ledger hands
-//! out is appended there under the fence, strictly above every id
-//! issued before it; a grant may later claim a pre-minted id once.
+//! ULIDs and the `issued-ids` log. Every id the ledger hands out is
+//! appended there under the fence, above every id issued before it; a
+//! grant may claim a pre-minted id once. `Ulid::fresh` needs no ledger.
 
 use std::fmt;
 use std::fs;
@@ -40,6 +40,19 @@ impl Ulid {
             .iter()
             .fold(0u128, |acc, byte| (acc << 8) | u128::from(*byte));
         Some(Self((u128::from(unix_ms) << RANDOM_BITS) | random))
+    }
+
+    /// A fresh id from kernel entropy and the wall clock, minted without
+    /// a ledger: no fence, no file, nothing recorded. Ids minted here
+    /// are never checked against `issued-ids`, so they suit run ids that
+    /// no grant will claim; 80 random bits per millisecond keep them
+    /// apart. An empty entropy pool or an unusable clock refuses.
+    pub fn fresh() -> Result<Self, Error> {
+        let entropy = entropy()?;
+        let now = now_ms()?;
+        Self::from_parts(now, entropy).ok_or_else(|| Error::Clock {
+            why: format!("{now} ms does not fit a ULID timestamp"),
+        })
     }
 
     /// The millisecond timestamp the id carries.

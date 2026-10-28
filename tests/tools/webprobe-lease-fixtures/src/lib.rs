@@ -137,6 +137,7 @@ pub fn main() -> ExitCode {
         Some("__fence-body") => child_fence_body(&args[1..]),
         Some("__mint") => child_mint(&args[1..]),
         Some("__claim") => child_claim(&args[1..]),
+        Some("__fresh") => mint_cases::child_fresh(&args[1..]),
         Some("__probe") => probe_cases::child_probe(&args[1..]),
         Some("__learn") => learn_cases::child_learn(&args[1..]),
         Some("__queue") => queue_cases::child_queue(&args[1..]),
