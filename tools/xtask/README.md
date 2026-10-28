@@ -7,6 +7,8 @@ from the workspace root; none is wired into a hook.
 cargo run -p xtask -- regen           # rewrite pkg/rs/webprobe-kdl
 cargo run -p xtask -- regen --check   # fail on any drift
 cargo run -p xtask -- lockcheck       # dependency-boundary check
+cargo run -p xtask -- manifest        # rebuild the browser manifest (network)
+cargo run -p xtask -- manifest --check  # check its form offline
 ```
 
 ## regen
@@ -54,3 +56,32 @@ kdlith is the only first-party dependency. The check fails unless:
 4. the shipped `webprobe` package's dependency closure contains no
    workspace member under `tests/`, so the fixture harness and the
    report replay tool can never reach a release.
+
+## manifest
+
+`tools/webprobe/browsers.manifest.json` lists every browser build
+webprobe can install, and the binary embeds it. Each entry pins one
+URL, its size and its sha256. Nothing is resolved at install time, and
+no entry names `latest`.
+
+The task downloads every artifact once and computes its sha256 itself,
+because Chrome for Testing publishes none. It then cross-checks each
+download against a second upstream source:
+
+- Chrome for Testing: the GCS `x-goog-hash` md5 of the object, and the
+  version's own download listing;
+- lightpanda: the GitHub release asset's `digest` and `size`.
+
+It also confirms that the Playwright CDN answers the linux-arm64 build
+with a redirect to the same object, as the provenance records. A
+mismatch or an unreachable source fails the task, names the artifact,
+and writes nothing. The output is canonical (keys in schema order,
+entries sorted), so a rebuild of the same versions on the same UTC date
+is byte-identical.
+
+`--check` downloads nothing. It requires every field, a sha256 of 64
+lower-case hex digits, a positive size, an https URL equal to the
+pinned artifact URL, no `latest`, no duplicate `(kind, os, arch,
+version)`, and the canonical text. `--file` checks another file; the
+fixtures under `tests/fixtures/manifest` use it. To change a pin, edit
+the version constants in `src/manifest.rs` and rerun the task.

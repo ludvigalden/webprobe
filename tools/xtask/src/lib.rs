@@ -2,6 +2,7 @@
 //! wired into a hook.
 
 mod lockcheck;
+mod manifest;
 mod regen;
 
 use std::path::{Path, PathBuf};
@@ -29,6 +30,17 @@ enum Task {
     /// no path dependency outside the workspace, and no forbidden
     /// dependency
     Lockcheck,
+    /// Build the browser manifest from upstream, computing and
+    /// cross-checking every sha256; with --check, validate its form
+    /// offline instead
+    Manifest {
+        /// Validate the manifest's form offline; nothing is downloaded
+        #[arg(long)]
+        check: bool,
+        /// The manifest to check instead of the committed one
+        #[arg(long, value_name = "PATH", requires = "check")]
+        file: Option<PathBuf>,
+    },
 }
 
 /// Parse the task and run it.
@@ -37,6 +49,10 @@ pub fn run() -> ExitCode {
     let outcome = match Cli::parse().task {
         Task::Regen { check } => regen::run(&root, check),
         Task::Lockcheck => lockcheck::run(&root),
+        Task::Manifest { check: true, file } => {
+            manifest::check(&file.unwrap_or_else(|| root.join(manifest::MANIFEST)))
+        }
+        Task::Manifest { check: false, .. } => manifest::build(&root),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

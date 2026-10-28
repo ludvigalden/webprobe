@@ -5,6 +5,7 @@ mod document;
 mod input;
 mod interrupt;
 mod lease;
+pub mod manifest;
 mod progress;
 mod run;
 

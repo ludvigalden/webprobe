@@ -447,3 +447,15 @@ deletes the record, kills and removes the scope through `cgroup.kill`
 outside the fence, kills the stand-in, and adds a `revoked` object to
 the dead run's `run.json` keeping its other keys, while a peer grant in
 the same ledger keeps its record, scope and child.
+
+`manifest/` is the fixture suite for the browser manifest's form check.
+Each `*.json` file is checked with `xtask manifest --check --file`, and
+`expect.txt` gives its exit and a text its error must contain (`-` for
+none). `base.json` is a valid two-entry manifest; every other case
+breaks it in one way. The committed manifest is checked last and must
+pass. A file listed in no row fails the run, as does a run of zero
+cases. Run it from the repository root with the built xtask binary:
+
+```sh
+tests/fixtures/manifest/run.sh "${CARGO_TARGET_DIR:-target}/debug/xtask"
+```

@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "built": "2026-10-28",
+    "chromium_source": "Chrome for Testing stable 156.0.8078.73 (revision 1706539), pinned directly from https://storage.googleapis.com/chrome-for-testing-public: the full chrome-<platform>.zip build only, never chrome-headless-shell; the revision and every URL are confirmed against the version document https://googlechromelabs.github.io/chrome-for-testing/156.0.8078.73.json",
+    "chromium_sha256": "computed by the manifest build over each downloaded artifact and cross-checked against the GCS x-goog-hash md5; Chrome for Testing publishes no sha256, and the md5 is a build-time check only, never trusted at install",
+    "chromium_linux_arm64": "re-verified present on 2026-10-28: the linux-arm64 artifact answers 200 and the version document lists it; the earlier premise that Chrome for Testing ships no linux-arm64 build is stale, so the rule to use Chrome for Testing wherever it exists applies to linux-arm64 too",
+    "chromium_playwright_cdn": "https://cdn.playwright.dev/builds/cft/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip answers 307 with the same https://storage.googleapis.com/chrome-for-testing-public object as its location; the manifest pins that object directly",
+    "lightpanda_source": "lightpanda 1.0.2 release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/1.0.2: pinned and installable, not the light-class default",
+    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size"
+  },
+  "entries": [
+    {
+      "kind": "chromium",
+      "os": "linux",
+      "arch": "arm64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip",
+      "sha256": "043ac31ba6ffea06d3c58144f9c602dd8769830de5ad6e13689fd0ce27788c34",
+      "size": 200773255,
+      "branding": "google"
+    },
+    {
+      "kind": "chromium",
+      "os": "linux",
+      "arch": "x64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux64/chrome-linux64.zip",
+      "sha256": "c51c24f0126534aaf6d21d1f85b8e243934b3951989dbb59a1f8aab8e32b20c1",
+      "size": 201336602,
+      "branding": "google"
+    },
+    {
+      "kind": "chromium",
+      "os": "macos",
+      "arch": "arm64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-arm64/chrome-mac-arm64.zip",
+      "sha256": "a46be48ee2e33b3edc1a98a39668b9f0abb8f23f031bc4df195e2388e6de28d1",
+      "size": 194963618,
+      "branding": "google"
+    },
+    {
+      "kind": "chromium",
+      "os": "macos",
+      "arch": "x64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-x64/chrome-mac-x64.zip",
+      "sha256": "06198cb668e451741be787eeefc049e57af6031e5e49f53c989c93d38896a3ac",
+      "size": 205755779,
+      "branding": "google"
+    },
+    {
+      "kind": "lightpanda",
+      "os": "linux",
+      "arch": "arm64",
+      "version": "1.0.2",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-aarch64-linux",
+      "sha256": "ac546dfc43c533430da92b75ab36f2a29da7d6324d5d38baf606ef2e0d849345",
+      "size": 73830456
+    },
+    {
+      "kind": "lightpanda",
+      "os": "linux",
+      "arch": "x64",
+      "version": "1.0.2",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-x86_64-linux",
+      "sha256": "ae7d01d261efb9e480e18ce3424533332883863bcf70b12a4321b5733f37e19e",
+      "size": 76408136
+    },
+    {
+      "kind": "lightpanda",
+      "os": "macos",
+      "arch": "arm64",
+      "version": "1.0.2",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-aarch64-macos",
+      "sha256": "9f3ee749a55d1abc5f8fdda0d9559c3b2abcec5bff5bfe902bc06c0a89538ec4",
+      "size": 93242456
+    },
+    {
+      "kind": "lightpanda",
+      "os": "macos",
+      "arch": "x64",
+      "version": "1.0.2",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-x86_64-macos",
+      "sha256": "91a775ecc67937d8d79c1b1a315748e52157804f18f629c6e1c6332a46255fc6",
+      "size": 97165009
+    }
+  ]
+}

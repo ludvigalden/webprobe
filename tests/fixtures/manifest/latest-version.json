@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "built": "2026-10-28",
+    "chromium_source": "Chrome for Testing stable 156.0.8078.73 (revision 1706539), pinned directly from https://storage.googleapis.com/chrome-for-testing-public: the full chrome-<platform>.zip build only, never chrome-headless-shell; the revision and every URL are confirmed against the version document https://googlechromelabs.github.io/chrome-for-testing/156.0.8078.73.json",
+    "chromium_sha256": "computed by the manifest build over each downloaded artifact and cross-checked against the GCS x-goog-hash md5; Chrome for Testing publishes no sha256, and the md5 is a build-time check only, never trusted at install",
+    "chromium_linux_arm64": "re-verified present on 2026-10-28: the linux-arm64 artifact answers 200 and the version document lists it; the earlier premise that Chrome for Testing ships no linux-arm64 build is stale, so the rule to use Chrome for Testing wherever it exists applies to linux-arm64 too",
+    "chromium_playwright_cdn": "https://cdn.playwright.dev/builds/cft/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip answers 307 with the same https://storage.googleapis.com/chrome-for-testing-public object as its location; the manifest pins that object directly",
+    "lightpanda_source": "lightpanda 1.0.2 release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/1.0.2: pinned and installable, not the light-class default",
+    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size"
+  },
+  "entries": [
+    {
+      "kind": "chromium",
+      "os": "linux",
+      "arch": "arm64",
+      "version": "latest",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/latest/linux-arm64/chrome-linux-arm64.zip",
+      "sha256": "043ac31ba6ffea06d3c58144f9c602dd8769830de5ad6e13689fd0ce27788c34",
+      "size": 200773255,
+      "branding": "google"
+    },
+    {
+      "kind": "chromium",
+      "os": "linux",
+      "arch": "x64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux64/chrome-linux64.zip",
+      "sha256": "c51c24f0126534aaf6d21d1f85b8e243934b3951989dbb59a1f8aab8e32b20c1",
+      "size": 201336602,
+      "branding": "google"
+    }
+  ]
+}
