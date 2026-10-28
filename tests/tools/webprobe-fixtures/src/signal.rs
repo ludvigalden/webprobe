@@ -34,7 +34,12 @@ pub(crate) fn run(
         other => return Err(format!("signal={other:?} is not INT or TERM")),
     };
     let at = case.option("at").unwrap_or("");
+    let after = case.option("after");
+    if after.is_some() && !matches!(at, "stdout" | "stderr") {
+        return Err("after= needs at=stdout or at=stderr".to_owned());
+    }
     let held = match at {
+        "stdout" | "stderr" if after.is_some() => Some(sized_pipe()?),
         "stdout" | "stderr" => Some(full_pipe()?),
         "stdin" | "read-copy" => None,
         other => {
@@ -46,12 +51,19 @@ pub(crate) fn run(
     let program = std::path::PathBuf::from(command.get_program());
     command.stdin(Stdio::piped());
     let mut held_reader = None;
+    let mut filler = None;
     match (at, held) {
         ("stdout", Some((reader, writer))) => {
+            if after.is_some() {
+                filler = Some(writer.try_clone().map_err(|e| format!("dup: {e}"))?);
+            }
             command.stdout(Stdio::from(writer)).stderr(Stdio::piped());
             held_reader = Some(reader);
         }
         ("stderr", Some((reader, writer))) => {
+            if after.is_some() {
+                filler = Some(writer.try_clone().map_err(|e| format!("dup: {e}"))?);
+            }
             command.stdout(Stdio::piped()).stderr(Stdio::from(writer));
             held_reader = Some(reader);
         }
@@ -82,10 +94,22 @@ pub(crate) fn run(
         None
     };
     // The held stream is read only after the signal: reading it earlier
-    // would unblock the child before the signal lands.
+    // would unblock the child before the signal lands. With after=, it
+    // is read up to the needle and then filled, so the child's next
+    // write on it blocks.
     let mut drains = drain(&mut child);
+    let mut prefix = None;
+    let mut fill = None;
 
     let delivered = (|| -> Result<(), String> {
+        if let Some(needle) = after {
+            let reader = held_reader.take().ok_or("no held stream to read")?;
+            let (reader, seen) = read_until(pid, reader, needle)?;
+            let writer = filler.take().ok_or("no filler for the held pipe")?;
+            fill = Some(fill_pipe(&reader, writer)?);
+            held_reader = Some(reader);
+            prefix = Some(seen);
+        }
         wait_for(pid, "the signal mask", || masked(pid, &program))?;
         match at {
             "stdin" => wait_for(pid, "a blocked stdin read", || {
@@ -117,7 +141,19 @@ pub(crate) fn run(
         drains.held(held, at == "stdout");
     }
     drop(kept_open);
-    let (stdout, stderr) = drains.join()?;
+    let (mut stdout, mut stderr) = drains.join()?;
+    if let Some(fill) = fill {
+        fill.join()
+            .map_err(|_| "the pipe filler panicked".to_owned())?;
+    }
+    // A stream held after a needle keeps only what preceded the hold.
+    if let Some(seen) = prefix {
+        if at == "stdout" {
+            stdout = seen;
+        } else {
+            stderr = seen;
+        }
+    }
     Ok(Output {
         exit: status.code(),
         stdout,
@@ -161,6 +197,67 @@ fn exited(child: &mut Child) -> Result<std::process::ExitStatus, String> {
             Err(error) => return Err(format!("wait for the child: {error}")),
         }
     }
+}
+
+/// A pipe sized to [`HELD_PIPE`] and empty, as (reader, writer).
+fn sized_pipe() -> Result<(File, OwnedFd), String> {
+    let (reader, writer) = pipe()?;
+    // SAFETY: a valid descriptor and an integer argument.
+    if unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETPIPE_SZ, HELD_PIPE as i32) } < 0 {
+        return Err(format!("F_SETPIPE_SZ: {}", std::io::Error::last_os_error()));
+    }
+    Ok((reader, writer))
+}
+
+/// Read the held stream on a thread until `needle` has appeared, and
+/// hand back the reader with everything read.
+fn read_until(pid: libc::pid_t, reader: File, needle: &str) -> Result<(File, Vec<u8>), String> {
+    let wanted = needle.as_bytes().to_vec();
+    let handle = thread::spawn(move || {
+        let mut reader = reader;
+        let mut seen = Vec::new();
+        let mut chunk = [0u8; 256];
+        loop {
+            if seen.windows(wanted.len()).any(|w| w == wanted.as_slice()) {
+                return (reader, seen, true);
+            }
+            match reader.read(&mut chunk) {
+                Ok(0) | Err(_) => return (reader, seen, false),
+                Ok(n) => seen.extend_from_slice(&chunk[..n]),
+            }
+        }
+    });
+    let start = Instant::now();
+    while !handle.is_finished() {
+        if start.elapsed() > HOLD_LIMIT {
+            return Err(format!("no {needle:?} within {}s", HOLD_LIMIT.as_secs()));
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
+    let (reader, seen, found) = handle
+        .join()
+        .map_err(|_| "the needle reader panicked".to_owned())?;
+    if !found {
+        let _ = pid;
+        return Err(format!("the held stream ended before {needle:?}"));
+    }
+    Ok((reader, seen))
+}
+
+/// Fill the held pipe to capacity from the harness's own copy of its
+/// writing end, on a thread: a racing write by the child can then only
+/// delay the filler, never the harness.
+fn fill_pipe(reader: &File, writer: OwnedFd) -> Result<JoinHandle<()>, String> {
+    let mut queued: libc::c_int = 0;
+    // SAFETY: a valid descriptor and a pointer to an int.
+    if unsafe { libc::ioctl(reader.as_raw_fd(), libc::FIONREAD, &mut queued) } != 0 {
+        return Err(format!("FIONREAD: {}", std::io::Error::last_os_error()));
+    }
+    let room = HELD_PIPE.saturating_sub(usize::try_from(queued).unwrap_or(HELD_PIPE));
+    Ok(thread::spawn(move || {
+        let mut writer = File::from(writer);
+        let _ = writer.write_all(&vec![b'.'; room]);
+    }))
 }
 
 /// A pipe sized to [`HELD_PIPE`] and already full, as (reader, writer).

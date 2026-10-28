@@ -145,8 +145,9 @@ fn leased(
         });
         settle(&mut run, outcome, progress, &key, requested_at)?;
     }
+    // A grant gets its scope before the terminal is written: a blocked
+    // terminal then never holds a grant whose scope is still missing.
     loop {
-        flush(shared, emitter);
         let delay = {
             let mut run = interrupt::lock(shared);
             let at = now()?;
@@ -155,6 +156,7 @@ fn leased(
                 _ => break,
             }
         };
+        flush(shared, emitter);
         std::thread::sleep(Duration::from_millis(delay));
         let mut run = interrupt::lock(shared);
         let Slot::Queued(ticket) = std::mem::replace(&mut run.lease, Slot::None) else {

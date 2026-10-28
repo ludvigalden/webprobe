@@ -4,10 +4,19 @@
 # Every case is checked for lease state after the run: no ticket or
 # grant record left, the grant lock present exactly when granted, no
 # revocation, the scope gone, and run.json carrying the lease keys.
+# The interrupt cases hold the run at a blocked stderr write: while
+# queued (a blocker grant holds the budget) at the first queue position
+# line; while granted at the queue granted line, written only once the
+# grant and its scope stand, after the pipe is filled behind the queue
+# position line.
 # case                 exit  codes  options
 stop-full              4     -      doc=full.kdl verb=run granted=yes outcome=granted stderr="browser-install-missing"
 stop-light             4     -      doc=light.kdl verb=run granted=yes outcome=granted stderr="lightpanda-missing"
 refused                2     opaque-under-light  doc=refused.kdl verb=run granted=no outcome=none
-lease-timeout          4     -      doc=light.kdl verb=run blocker=yes lease-timeout=1s granted=no outcome=timeout queued-min=1000 stderr="lease-timeout"
+lease-timeout          4     -      doc=light.kdl verb=run blocker=yes lease-timeout=1s granted=no outcome=timeout queued-min=1000 ticket-lock=yes stderr="lease-timeout"
 lease-timeout-zero     6     -      doc=light.kdl args="run --lease-timeout 0" runs=0
 lease-timeout-unit     6     -      doc=light.kdl args="run --lease-timeout 5h" runs=0
+queued-sigint          130   -      doc=light.kdl verb=run blocker=yes signal=INT at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGINT"
+queued-sigterm         143   -      doc=light.kdl verb=run blocker=yes signal=TERM at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGTERM"
+granted-sigint         130   -      doc=full.kdl verb=run signal=INT at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGINT"
+granted-sigterm        143   -      doc=light.kdl verb=run signal=TERM at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGTERM"

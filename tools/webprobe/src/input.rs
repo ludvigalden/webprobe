@@ -124,6 +124,11 @@ impl Provenance {
         self.value["queue_outcome"] = json!(outcome);
     }
 
+    /// How long a request waited before it left the queue unsettled.
+    pub(crate) fn set_queued_ms(&mut self, queued_ms: u64) {
+        self.value["queued_ms"] = json!(queued_ms);
+    }
+
     pub(crate) fn set_grant(&mut self, grant: &webprobe_lease::GrantRecord) {
         self.value["grant"] = json!({
             "id": grant.id.to_string(),

@@ -3,11 +3,16 @@
 //! wait or refuse.
 
 use std::fs;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
+use serde_json::Value;
+
 use crate::Error;
+use crate::cgroup::reclaim_scope;
 use crate::fence::Fence;
-use crate::id::Ulid;
+use crate::id::{Ulid, now_ms};
 use crate::liveness::{Held, Reap};
 use crate::location::{GRANTS, Layout, Ledger};
 use crate::probe::{HostProbe, Pressure, Source, Totals, digits, memory_peak_of, unreadable};
@@ -208,6 +213,8 @@ pub struct Round {
     pub paused: bool,
     /// Grants whose holders were proved dead and revoked this round.
     pub reaped: usize,
+    /// Scopes of those grants ended and removed after the fence.
+    pub reclaimed: usize,
     pub history: History,
     pub probe: HostProbe,
 }
@@ -426,7 +433,7 @@ impl Ledger {
         paused: bool,
         now_ms: u64,
     ) -> Result<Round, Error> {
-        self.fence_probed("admit", source, |f, probe| {
+        let (round, dead) = self.fence_probed("admit", source, |f, probe| {
             let (counted, reaped) = f.count_live(source)?;
             let (entry, history) = f.cpu_history(cpu_stat, now_ms)?;
             let a = &probe.admission;
@@ -440,21 +447,99 @@ impl Ledger {
                 paused,
                 now_ms,
             });
-            Ok(Round {
+            let round = Round {
                 decision,
                 paused,
                 reaped: reaped.count,
+                reclaimed: 0,
                 history,
                 probe: probe.clone(),
-            })
-        })
+            };
+            Ok((round, reaped.dead))
+        })?;
+        let reclaimed = reclaim(source, &dead)?;
+        Ok(Round { reclaimed, ..round })
     }
 }
 
-/// The locks of grants reaped in a round; the files stay on disk.
+/// A grant whose holder was proved dead in a round, as its record named
+/// it: what the round reclaims once the fence is let go.
+#[derive(Clone, Debug)]
+pub(crate) struct Dead {
+    id: Ulid,
+    cgroup_path: Option<String>,
+}
+
+/// Ends and removes the scopes of grants reaped in a round. Runs after
+/// the fence: a scope that will not empty is never waited on inside it.
+/// A failure fails the round by name; nothing is left behind silently.
+pub(crate) fn reclaim(source: &Source, dead: &[Dead]) -> Result<usize, Error> {
+    let mut reclaimed = 0;
+    for grant in dead {
+        let Some(rel) = &grant.cgroup_path else {
+            continue;
+        };
+        let dir = cgroup_dir(source, rel)?;
+        // A record that names another grant's scope is never followed.
+        let own = format!("{}.scope", grant.id);
+        if dir.file_name().and_then(|n| n.to_str()) != Some(own.as_str()) {
+            return Err(Error::ScopeTeardown {
+                path: dir,
+                why: format!("the dead grant {} names a scope not its own", grant.id),
+            });
+        }
+        if reclaim_scope(&dir)? {
+            reclaimed += 1;
+        }
+    }
+    Ok(reclaimed)
+}
+
+/// The most a dead holder's `run.json` may weigh to be amended.
+const RUN_RECORD_CAP: u64 = 1 << 20;
+
+/// Best effort, under the fence: adds a `revoked` object to a dead
+/// holder's `run.json` in place, keeping every other key. Only a
+/// regular file owned by the record's uid is touched; any failure
+/// leaves the file as it was found.
+fn amend_run(dead: &GrantRecord) -> Option<()> {
+    let path = Path::new(&dead.artifact_root).join("run.json");
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.uid() != dead.uid || meta.len() > RUN_RECORD_CAP {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    let Value::Object(mut record) = serde_json::from_slice(&bytes).ok()? else {
+        return None;
+    };
+    let mut revoked = serde_json::Map::new();
+    revoked.insert("at_ms".to_string(), Value::from(now_ms().ok()));
+    revoked.insert("by_pid".to_string(), Value::from(std::process::id()));
+    revoked.insert(
+        "reason".to_string(),
+        Value::from("the holder died holding the grant"),
+    );
+    record.insert("revoked".to_string(), Value::Object(revoked));
+    let mut out = serde_json::to_vec_pretty(&Value::Object(record)).ok()?;
+    out.push(b'\n');
+    file.set_len(0).ok()?;
+    file.seek(SeekFrom::Start(0)).ok()?;
+    file.write_all(&out).ok()
+}
+
+/// The grants reaped in a round: their locks, held until the fence is
+/// let go (the files stay on disk), and what their records named.
 pub(crate) struct Reaped {
     pub(crate) count: usize,
     pub(crate) locks: Vec<Held>,
+    pub(crate) dead: Vec<Dead>,
 }
 
 impl Fence<'_> {
@@ -551,25 +636,45 @@ impl Fence<'_> {
         let mut reaped = Reaped {
             count: 0,
             locks: Vec::new(),
+            dead: Vec::new(),
         };
         for stem in names {
             let record = dir.join(format!("{stem}.json"));
             let (uid, id) = grant_name(&record, &stem, prefix)?;
             let lock = dir.join(format!("{stem}.lock"));
             let marker = dir.join(format!("{stem}.revoked"));
+            // Read before the reap: a dead holder's record names the
+            // scope to reclaim and the run to tell.
+            let bytes = match fs::read(&record) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(why) => {
+                    return Err(Error::Io {
+                        path: record.clone(),
+                        why,
+                    });
+                }
+            };
             match self.reap_at(&record, lock, Some(&marker))? {
                 Reap::Live => {}
                 Reap::Absent => continue,
                 Reap::Reaped { lock, .. } => {
                     reaped.count += 1;
                     reaped.locks.push(lock);
+                    // An unreadable record is still reaped; its scope is
+                    // then reported by no one rather than guessed.
+                    if let Ok(dead) = GrantRecord::parse(&record, &bytes)
+                        && dead.id == id
+                    {
+                        let _ = amend_run(&dead);
+                        reaped.dead.push(Dead {
+                            id,
+                            cgroup_path: dead.cgroup_path,
+                        });
+                    }
                     continue;
                 }
             }
-            let bytes = fs::read(&record).map_err(|why| Error::Io {
-                path: record.clone(),
-                why,
-            })?;
             let grant = GrantRecord::parse(&record, &bytes)?;
             if grant.id != id || uid.is_some_and(|u| u != grant.uid) {
                 return Err(Error::RecordInvalid {
@@ -615,13 +720,19 @@ fn grant_name(path: &Path, stem: &str, prefix: &str) -> Result<(Option<u32>, Uli
 /// cgroup-v2 path below the hierarchy root, as `/proc/<pid>/cgroup`
 /// prints it.
 fn memory_peak(source: &Source, rel: &str) -> Result<u64, Error> {
+    memory_peak_of(&cgroup_dir(source, rel)?)
+}
+
+/// A grant scope's directory from its cgroup-v2 path below the
+/// hierarchy root; every component must be plain.
+fn cgroup_dir(source: &Source, rel: &str) -> Result<PathBuf, Error> {
     let root: PathBuf = match source {
         Source::Proc(roots) => roots.cgroup.clone(),
         #[cfg(target_os = "macos")]
         Source::Darwin => {
             return Err(unreadable(
                 Path::new(rel),
-                "no darwin source for a grant's memory peak",
+                "no darwin source for a grant's cgroup",
             ));
         }
     };
@@ -640,5 +751,5 @@ fn memory_peak(source: &Source, rel: &str) -> Result<u64, Error> {
         }
         dir.push(part);
     }
-    memory_peak_of(&dir)
+    Ok(dir)
 }

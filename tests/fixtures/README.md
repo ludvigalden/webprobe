@@ -49,7 +49,9 @@ The options are:
   then continued), `stdout` or `stderr` (that stream is a pipe filled
   before the binary starts, so its first write blocks). The harness
   first checks that both signals are blocked in the binary, so the
-  default action cannot answer for it.
+  default action cannot answer for it. With `after=<text>` the held
+  stream starts empty: the harness reads it until `<text>` has been
+  written, then fills it, so the next write after that text blocks.
 - `closed=stdout` gives the binary a stdout whose reader is closed, so
   every write to it fails before the signal.
 - `cwd-byte=<hex>` runs the binary from a fresh directory in the
@@ -62,7 +64,8 @@ The options are:
   the run, reserving the budget less 32 MiB, so the run must queue. A
   blocker not granted within 10 s fails the case.
 - `granted=yes|no`, `outcome=granted|refused|timeout|none` and
-  `queued-min=<ms>` state what a `verb=run` case's lease did.
+  `queued-min=<ms>` state what a `verb=run` case's lease did;
+  `ticket-lock=yes` requires the run's ticket lock file to remain.
 
 After every `verb=run` case the ledger holds no grant or ticket
 record; the run's grant lock exists exactly when it was granted; no
@@ -73,7 +76,11 @@ revocation marker names it; the scope `run.json` names is gone; and
 and `artifact_path`, the run directory. `run/` holds these cases: a
 granted run stops at the launch seam with exit 4 by name for each
 class, a refusal never leases, a queue timeout exits 4
-`lease-timeout`, and a bad `--lease-timeout` is usage.
+`lease-timeout`, and a bad `--lease-timeout` is usage. SIGINT and
+SIGTERM while queued exit 130 and 143 with the ticket record gone and
+its lock kept; while granted (held at the `queue granted` line, which
+is written only once the grant and its scope stand) they exit 130 and
+143 with the grant record deleted, its lock kept and its scope gone.
 
 After a signal no read copy may remain in the suite copy and nothing
 in the private temporary directory; the run directory, when the run
@@ -420,3 +427,23 @@ The lease-code census reads every refusal spelling the lease crate's
 report code table or on the binary's uncoded list in
 `tools/webprobe/src/lease.rs`, never both and never neither, so every
 lease failure exits 4.
+
+The release cases run holder children on this host's real hierarchy,
+each with a scope and a stand-in child in it, through the binary's own
+process boundary (`webprobe::guarded`, which `webprobe run` itself
+goes through). A body that returns 0 with the grant held exits 0 and
+the boundary releases it; a panic with a grant held exits 4 and
+releases it; a SIGINT while the stand-in ignores SIGTERM exits 130
+only after the 5 s grace, while the holder keeps taking the run lock,
+and the fenced part of that release (from `WEBPROBE_FENCESTATS`) stays
+under 500 ms, so the grace ran outside the fence. A grant held for
+2.5 s with no holder call of its own sees at least two sampler rounds
+at least 900 ms apart, and a grant whose record is taken from under it
+fails the next round and exits 4 `lease-revoked`. Each case then
+requires the record gone, the lock kept, the scope removed and the
+stand-in dead. In the kill-reclaim case a holder is SIGKILLed with its
+stand-in alive: the next admission round writes the `.revoked` marker,
+deletes the record, kills and removes the scope through `cgroup.kill`
+outside the fence, kills the stand-in, and adds a `revoked` object to
+the dead run's `run.json` keeping its other keys, while a peer grant in
+the same ledger keeps its record, scope and child.

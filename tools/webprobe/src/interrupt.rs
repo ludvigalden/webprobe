@@ -6,7 +6,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
+use std::time::Duration;
 
 use webprobe_report::{
     Code, Emitter, Event, Exit, Format, Level, Limitation, RunTree, Secrets, Value, VerdictRecord,
@@ -50,9 +51,29 @@ pub(crate) struct Run {
 /// The run state the verb and the watcher share.
 pub(crate) type Shared = Arc<Mutex<Run>>;
 
-/// Lock the run state. A poisoned lock is still read: losing a signal
-/// to a panic elsewhere would leave the run unrecorded.
+/// Lock the run state from any thread but the watcher. It never waits
+/// on a lock the watcher holds: once a signal has arrived the caller
+/// leaves the process to the watcher instead, so the watcher's kill
+/// grace never has a run thread queued behind it. A poisoned lock is
+/// still read: losing a signal to a panic elsewhere would leave the
+/// run unrecorded.
 pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, Run> {
+    loop {
+        match shared.try_lock() {
+            Ok(run) => return run,
+            Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) if arrived() => yield_to_watcher(),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(LOCK_RETRY),
+        }
+    }
+}
+
+/// How long a thread waits before it tries a busy run lock again.
+const LOCK_RETRY: Duration = Duration::from_millis(1);
+
+/// The watcher's lock: it waits, since whoever holds the lock now either
+/// finishes a bounded step or has already left the process to it.
+fn watcher_lock(shared: &Shared) -> MutexGuard<'_, Run> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -204,7 +225,7 @@ fn watch(shared: &Shared, mask: libc::sigset_t) {
 }
 
 fn interrupt(shared: &Shared, signal: Signal) {
-    let mut run = lock(shared);
+    let mut run = watcher_lock(shared);
     if run.finished {
         return;
     }

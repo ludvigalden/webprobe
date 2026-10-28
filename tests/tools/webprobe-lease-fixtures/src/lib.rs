@@ -11,6 +11,7 @@ pub mod probe_cases;
 pub mod progress_cases;
 pub mod queue_cases;
 pub mod record_cases;
+pub mod release_cases;
 pub mod scan;
 pub mod structural;
 
@@ -141,6 +142,8 @@ pub fn main() -> ExitCode {
         Some("__queue") => queue_cases::child_queue(&args[1..]),
         Some("__over") => cgroup_cases::child_over(&args[1..]),
         Some("__hog") => cgroup_cases::child_hog(&args[1..]),
+        Some("__guarded") => release_cases::child_guarded(&args[1..]),
+        Some("__holder") => release_cases::child_holder(&args[1..]),
         _ => {
             eprintln!("usage: webprobe-lease-fixtures [run [--keep]]");
             ExitCode::from(TOOL_FAILURE)
@@ -165,6 +168,7 @@ fn run_suite(keep: bool) -> ExitCode {
     learn_cases::run(&mut report, &scratch);
     queue_cases::run(&mut report, &scratch);
     cgroup_cases::run(&mut report, &scratch);
+    release_cases::run(&mut report, &scratch);
     progress_cases::run(&mut report, &scratch.dir);
     structural::run(&mut report);
     for (root, existed) in REAL_ROOTS.iter().zip(before) {

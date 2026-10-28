@@ -528,27 +528,7 @@ impl Scope {
     }
 
     fn emptied_within(&self, ms: u64) -> Result<bool, Error> {
-        let until = Instant::now() + Duration::from_millis(ms);
-        loop {
-            if !self.populated()? {
-                return Ok(true);
-            }
-            if Instant::now() >= until {
-                return Ok(false);
-            }
-            std::thread::sleep(Duration::from_millis(POLL_MS));
-        }
-    }
-
-    fn populated(&self) -> Result<bool, Error> {
-        let path = self.dir.join("cgroup.events");
-        let text = read_capped(&path)?;
-        let mut found = text.lines().filter_map(|l| l.strip_prefix("populated "));
-        match (found.next(), found.next()) {
-            (Some("0"), None) => Ok(false),
-            (Some("1"), None) => Ok(true),
-            _ => Err(unreadable(&path, "expected one populated 0|1 line")),
-        }
+        emptied_within(&self.dir, ms)
     }
 
     /// Removes the emptied scope. Its peak is gone afterwards.
@@ -558,6 +538,59 @@ impl Scope {
             why: e.to_string(),
         })
     }
+}
+
+fn emptied_within(dir: &Path, ms: u64) -> Result<bool, Error> {
+    let until = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if !populated(dir)? {
+            return Ok(true);
+        }
+        if Instant::now() >= until {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(POLL_MS));
+    }
+}
+
+fn populated(dir: &Path) -> Result<bool, Error> {
+    let path = dir.join("cgroup.events");
+    let text = read_capped(&path)?;
+    let mut found = text.lines().filter_map(|l| l.strip_prefix("populated "));
+    match (found.next(), found.next()) {
+        (Some("0"), None) => Ok(false),
+        (Some("1"), None) => Ok(true),
+        _ => Err(unreadable(&path, "expected one populated 0|1 line")),
+    }
+}
+
+/// Ends a dead holder's scope through `cgroup.kill` with no SIGTERM
+/// grace, since no owner is left to flush anything, then removes it.
+/// `false` when the scope was already gone. Never call it while
+/// holding the fence.
+pub(crate) fn reclaim_scope(dir: &Path) -> Result<bool, Error> {
+    if not_a_grant_scope(dir) {
+        return Err(Error::Guard {
+            path: dir.to_path_buf(),
+        });
+    }
+    let failed = |why: String| Error::ScopeTeardown {
+        path: dir.to_path_buf(),
+        why,
+    };
+    match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(failed("not a cgroup directory".to_string())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(failed(e.to_string())),
+    }
+    fs::write(dir.join("cgroup.kill"), "1")
+        .map_err(|e| failed(format!("writing cgroup.kill: {e}")))?;
+    if !emptied_within(dir, KILL_SETTLE_MS)? {
+        return Err(failed("processes outlived SIGKILL".to_string()));
+    }
+    remove_cgroup(dir).map_err(|e| failed(e.to_string()))?;
+    Ok(true)
 }
 
 /// True for every path that is not a grant scope directly under a

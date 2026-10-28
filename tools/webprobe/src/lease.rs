@@ -143,7 +143,16 @@ pub(crate) fn release_lease(run: &mut Run) -> Vec<String> {
     let failed =
         match std::mem::replace(&mut run.lease, Slot::None) {
             Slot::None => None,
-            Slot::Queued(ticket) => (*ticket).withdraw().err(),
+            Slot::Queued(ticket) => {
+                // Interrupted while waiting: the wait is recorded, with
+                // no queue outcome, since none was reached.
+                if let (Ok(now), Some(provenance)) =
+                    (webprobe_lease::now_ms(), run.provenance.as_mut())
+                {
+                    provenance.set_queued_ms(now.saturating_sub(ticket.requested_at_ms()));
+                }
+                (*ticket).withdraw().err()
+            }
             Slot::Granted(holding) => {
                 let Holding {
                     grant,

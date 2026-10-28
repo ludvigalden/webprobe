@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::Error;
-use crate::admit::{BudgetLine, Cause, Choice, Input, Refusal, Request, Wait, choose};
+use crate::admit::{
+    BudgetLine, Cause, Choice, Dead, Input, Refusal, Request, Wait, choose, reclaim,
+};
 use crate::fence::Fence;
 use crate::grant::Grant;
 use crate::id::{Ulid, now_ms};
@@ -369,6 +371,11 @@ impl<'l> Ticket<'l> {
         self.record.id
     }
 
+    /// When the request entered the queue.
+    pub fn requested_at_ms(&self) -> u64 {
+        self.record.created_at_ms
+    }
+
     /// The place found by the latest round.
     pub fn status(&self) -> Option<&Status> {
         self.status.as_ref()
@@ -378,7 +385,7 @@ impl<'l> Ticket<'l> {
     /// probe once, decide, and emit whatever changed.
     pub fn round(mut self, now_ms: u64, progress: &mut dyn FnMut(&Progress)) -> Outcome<'l> {
         let ledger = self.ledger;
-        let step = ledger.fence_probed("queue", &self.probes.source, |f, probe| {
+        let fenced = ledger.fence_probed("queue", &self.probes.source, |f, probe| {
             queue_round(
                 f,
                 probe,
@@ -389,19 +396,28 @@ impl<'l> Ticket<'l> {
                 now_ms,
             )
         });
+        // Dead holders' scopes are ended after the fence. A round that
+        // cannot end them fails by name, and a grant it made is let go.
+        let (step, unreclaimed) = match fenced {
+            Ok((step, dead)) => match (step, reclaim(&self.probes.source, &dead)) {
+                (step @ Step::Granted(..), reclaimed) => (Ok(step), reclaimed.err()),
+                (_, Err(e)) => (Err(e), None),
+                (step, Ok(_)) => (Ok(step), None),
+            },
+            Err(e) => (Err(e), None),
+        };
         match step {
             Ok(Step::Granted(record, lock)) => {
                 let queued_ms = now_ms.saturating_sub(self.record.created_at_ms);
                 let id = record.id;
+                let grant = Grant::new(ledger, record, lock, queued_ms, self.probes.clone());
+                if let Some(e) = unreclaimed {
+                    drop(grant);
+                    return refuse(Refused::Ledger(e), progress);
+                }
                 progress(&Progress::Queue(QueueEvent::Granted { id, queued_ms }));
                 progress(&Progress::Lease(LeaseEvent::Granted { id }));
-                Outcome::Granted(Grant::new(
-                    ledger,
-                    record,
-                    lock,
-                    queued_ms,
-                    self.probes.clone(),
-                ))
+                Outcome::Granted(grant)
             }
             Ok(Step::Queued(status, paused)) => {
                 self.paused = paused;
@@ -538,7 +554,7 @@ fn queue_round(
     ticket: &TicketRecord,
     paused: bool,
     now_ms: u64,
-) -> Result<Step, Error> {
+) -> Result<(Step, Vec<Dead>), Error> {
     // Reclaimed and reaped locks are let go as the body returns, still
     // inside the fence.
     let (tickets, _reclaimed) = f.live_tickets()?;
@@ -564,7 +580,7 @@ fn queue_round(
             path: f.ledger.root().join(TICKETS),
             why: format!("ticket {} reserves an unrepresentable amount", head.id),
         })?;
-    let (counted, _reaped) = f.count_live(&probes.source)?;
+    let (counted, reaped) = f.count_live(&probes.source)?;
     let (entry, _) = f.cpu_history(&probes.cpu_stat, now_ms)?;
     let a = &probe.admission;
     let input = Input {
@@ -667,7 +683,7 @@ fn queue_round(
             }
         }
     };
-    Ok(step)
+    Ok((step, reaped.dead))
 }
 
 impl Fence<'_> {

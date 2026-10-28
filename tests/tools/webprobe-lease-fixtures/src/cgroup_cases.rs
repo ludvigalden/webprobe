@@ -358,13 +358,13 @@ impl Created {
     }
 }
 
-fn populated(dir: &Path) -> bool {
+pub(crate) fn populated(dir: &Path) -> bool {
     fs::read_to_string(dir.join("cgroup.events"))
         .map(|t| t.lines().any(|l| l == "populated 1"))
         .unwrap_or(false)
 }
 
-fn host_live() -> Result<(), String> {
+pub(crate) fn host_live() -> Result<(), String> {
     let line = fs::read_to_string("/proc/self/cgroup").map_err(|e| e.to_string())?;
     if !line.lines().any(|l| l.starts_with("0::")) {
         return Err("no cgroup v2 hierarchy".to_string());
@@ -460,7 +460,7 @@ fn live_walk() -> Result<(), String> {
     Ok(())
 }
 
-fn ledger_at(dir: &Path) -> Result<Ledger, String> {
+pub(crate) fn ledger_at(dir: &Path) -> Result<Ledger, String> {
     fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     locate_shape(&dir.join("ledger").to_string_lossy(), "nested").map_err(|e| e.to_string())
 }
@@ -535,6 +535,18 @@ fn granted<'l>(
     mib: u64,
     millicores: u64,
 ) -> Result<webprobe_lease::Grant<'l>, String> {
+    granted_at(ledger, parent, label, mib, millicores, "/nonexistent/run")
+}
+
+/// [`granted`] for a run whose directory is `artifact`.
+pub(crate) fn granted_at<'l>(
+    ledger: &'l Ledger,
+    parent: &Parent,
+    label: &str,
+    mib: u64,
+    millicores: u64,
+    artifact: &str,
+) -> Result<webprobe_lease::Grant<'l>, String> {
     let usage = fs::read_to_string(parent.cpu_stat()).map_err(|e| e.to_string())?;
     let usage = usage
         .lines()
@@ -551,7 +563,7 @@ fn granted<'l>(
     .map_err(|e| e.to_string())?;
     let id = ledger.mint().map_err(|e| e.to_string())?;
     let request = Request::new(mib, millicores).ok_or("a zero request")?;
-    let req = LeaseRequest::new(id, Class::Light, request, label, "/nonexistent/run")
+    let req = LeaseRequest::new(id, Class::Light, request, label, artifact)
         .with_wait_timeout_ms(WAIT_TIMEOUT_MS);
     let probes = Probes::new(Source::host(), parent.cpu_stat());
     let mut sink = |_: &webprobe_lease::Progress| {};
@@ -566,7 +578,7 @@ fn granted<'l>(
 }
 
 /// Starts `argv` through the grant's launch, with no standard streams.
-fn launched(grant: &Grant<'_>, argv: &[&str]) -> Result<Child, String> {
+pub(crate) fn launched(grant: &Grant<'_>, argv: &[&str]) -> Result<Child, String> {
     let mut command = Command::new(argv[0]);
     command
         .args(&argv[1..])

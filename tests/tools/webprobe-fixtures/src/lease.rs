@@ -111,6 +111,21 @@ pub(crate) fn check(case: &Case, state: &Path, ledger: &Path, problems: &mut Vec
             problems.push(format!("ledger {dir}/ still holds {}", records.join(", ")));
         }
     }
+    // A run interrupted or timed out while queued leaves its ticket's
+    // lock file: lock files are never unlinked.
+    if case.option("ticket-lock") == Some("yes") {
+        let locks = fs::read_dir(ledger.join("tickets"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.file_name().to_string_lossy().ends_with(".lock"))
+                    .count()
+            })
+            .unwrap_or(0);
+        if locks == 0 {
+            problems.push("ledger tickets/ kept no lock file".to_owned());
+        }
+    }
     let granted = match case.option("granted") {
         Some("yes") => true,
         Some("no") => false,

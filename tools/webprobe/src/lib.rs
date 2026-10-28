@@ -130,6 +130,60 @@ fn level_of(word: &str) -> Result<Level, String> {
 
 /// Parse the process arguments and dispatch the verb.
 pub fn run() -> Exit {
+    guarded(|boundary| {
+        let shared = boundary.shared;
+        // A usage error names the verb it was given under, even when the
+        // arguments never parse.
+        if std::env::args_os().nth(1).is_some_and(|verb| verb == "run") {
+            interrupt::lock(shared).verb = "run";
+        }
+        match Cli::try_parse() {
+            Ok(cli) => match cli.command {
+                Command::Vet(output) => vet(output, shared),
+                Command::Run(args) => run::run(args, shared),
+            },
+            Err(error) => usage(&error, shared),
+        }
+    })
+}
+
+/// The process boundary a verb runs inside: SIGINT and SIGTERM are
+/// taken by the watcher, a panic is caught and recorded as infra, and a
+/// lease handed to it is released on every way out, including a body
+/// that returns without releasing it.
+pub struct Boundary<'a> {
+    shared: &'a Shared,
+}
+
+impl Boundary<'_> {
+    /// Hand a held grant to the boundary and start its held-grant
+    /// sampler. From here on a signal, a panic and the body's return
+    /// each release it, through the release the `run` verb uses.
+    pub fn hold(
+        &self,
+        grant: webprobe_lease::Grant<'static>,
+        learn: webprobe_lease::LearnKey,
+    ) -> Result<(), String> {
+        {
+            let mut run = interrupt::lock(self.shared);
+            run.lease = lease::Slot::Granted(Box::new(lease::Holding::new(grant, learn)));
+        }
+        // Left running: it ends at its first round after the release.
+        drop(lease::Sampler::start(self.shared).map_err(|failure| failure.message)?);
+        Ok(())
+    }
+
+    /// One held-grant round under the run lock, as the sampler runs it:
+    /// `false` once no grant is held or a round failed.
+    pub fn checkpoint(&self) -> bool {
+        lease::sample(&mut interrupt::lock(self.shared))
+    }
+}
+
+/// Run `body` inside the process boundary and return the process exit.
+/// Call it once per process, before any other thread starts: it blocks
+/// the signals every later thread inherits.
+pub fn guarded(body: impl FnOnce(&Boundary<'_>) -> Exit) -> Exit {
     // The signals are blocked before anything else runs, so no later
     // thread can take one the watcher should see.
     interrupt::guard_panics();
@@ -140,22 +194,40 @@ pub fn run() -> Exit {
             return Exit::Infra;
         }
     };
-    // A usage error names the verb it was given under, even when the
-    // arguments never parse.
-    if std::env::args_os().nth(1).is_some_and(|verb| verb == "run") {
-        interrupt::lock(&shared).verb = "run";
-    }
-    let dispatched = std::panic::catch_unwind(|| match Cli::try_parse() {
-        Ok(cli) => match cli.command {
-            Command::Vet(output) => vet(output, &shared),
-            Command::Run(args) => run::run(args, &shared),
-        },
-        Err(error) => usage(&error, &shared),
-    });
+    let boundary = Boundary { shared: &shared };
+    let dispatched = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(&boundary)));
     // A second panic while recording the first still exits infra.
     let exit = dispatched
         .unwrap_or_else(|_| std::panic::catch_unwind(|| unwound(&shared)).unwrap_or(Exit::Infra));
+    let exit = released(&shared, exit);
     finish(&shared, exit)
+}
+
+/// A lease still held when the body returned is released here; a
+/// failed release turns any lower exit into infra.
+fn released(shared: &Shared, exit: Exit) -> Exit {
+    let mut run = interrupt::lock(shared);
+    if matches!(run.lease, lease::Slot::None) {
+        return exit;
+    }
+    let mut said = lease::release_lease(&mut run);
+    // A held-grant round's fault was never said; a release fault was.
+    let fault = run.fault.take();
+    let failed = fault.is_some();
+    if let Some(fault) = fault
+        && !said.contains(&fault.message)
+    {
+        said.push(fault.message);
+    }
+    drop(run);
+    for message in said {
+        eprintln!("webprobe: {message}");
+    }
+    if failed {
+        worse(exit, Exit::Infra)
+    } else {
+        exit
+    }
 }
 
 /// After a panic in the verb: release what the run holds and record an
