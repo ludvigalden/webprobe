@@ -362,8 +362,18 @@ ignores SIGTERM is killed through `cgroup.kill` after the 5 s grace while
 a peer grant's child lives; an existing scope directory is never adopted;
 and a child process whose scope reaches 1.5x its 4 MiB reservation exits
 4 `over-reservation-kill` naming the peak and the reservation, while a
-peer grant's child lives. The live cases remove every cgroup they
-created and no other.
+peer grant's child lives. Every child is started through the lease
+crate's `launch`, which takes a grant: a grant without a scope refuses
+`launch-failed`, and a stand-in launched with one reads its own cgroup
+as the scope before its program does anything else, and its pid is the
+only one in the scope's `cgroup.procs`. The live cases remove every
+cgroup they created and no other.
+
+The liveness cases also cover the read-only probe: across one fence
+hold, a held lock reads `live`, a free one `dead`, and a missing lock,
+an invalid id and a lock whose open fails (a symlinked lock, `ELOOP`)
+read `unknown`, which is never free; the probe creates, reaps and writes
+nothing.
 
 `lease/structural/` holds the structural contracts' meta-fixtures. The
 never-unlink scan requires every file deletion in the lease crate to sit
@@ -372,7 +382,17 @@ cgroup removal to be an `rmdir` in one site that refuses anything but a
 grant scope under `webprobe.slice`, and finds no rename anywhere; the fence scan requires every `Fence` method, every
 closure passed to `fence`, `fence_within` or `fence_probed`, and every crate function
 they reach to do file I/O only (no sleep, wait, kill, spawn or network,
-no blocking flock, mutex or join, no re-entering the fence). Each file
-in `invalid/` opens with `// expect-invalid: <scan>` and must fail that
-scan and only that one; each file in `valid/` must pass both. The files
+no blocking flock, mutex or join, no re-entering the fence). The
+grant-seam scan requires one `Grant` with private fields and no
+`Clone`, `Copy` or `Default`, built only by a crate-private
+`Grant::new` called once, in the file of the one public `request`; one
+public `launch` taking `&Grant`; and every process start in the sources
+the binary links (`pkg/rs/{lease,plan,report,webprobe-kdl}`,
+`tools/webprobe`) inside that `launch`. The report code
+`launch-without-grant` stays in the code table and must be named by no
+other product source: a launch without a grant does not compile, so the
+code is unreachable by construction. Each file in `invalid/` opens with
+`// expect-invalid: <scan>` and must fail that scan and only that one;
+each file in `valid/` must pass the never-unlink and fence scans, or the
+one scan its `// control: <scan>` header names. The files
 end in `.rs.txt` so no toolchain compiles them.

@@ -1,0 +1,40 @@
+// expect-invalid: grant-seam
+// A defaulted grant was never requested.
+#[derive(Debug)]
+pub struct Grant<'l> {
+    ledger: &'l Ledger,
+    id: Ulid,
+}
+
+impl<'l> Grant<'l> {
+    pub(crate) fn new(ledger: &'l Ledger, id: Ulid) -> Self {
+        Self { ledger, id }
+    }
+
+    pub fn id(&self) -> Ulid {
+        self.id
+    }
+}
+
+impl Default for Grant<'_> {
+    fn default() -> Self {
+        unreachable!()
+    }
+}
+
+impl Ledger {
+    pub fn request<'l>(&'l self, id: Ulid) -> Outcome<'l> {
+        Outcome::Granted(Grant::new(self, id))
+    }
+}
+
+pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<Child, Error> {
+    unsafe {
+        command.pre_exec(move || join(grant.id()));
+    }
+    command.spawn().map_err(Error::from)
+}
+
+fn watcher() {
+    std::thread::Builder::new().spawn(move || watch());
+}

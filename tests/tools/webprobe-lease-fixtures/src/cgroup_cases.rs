@@ -3,17 +3,15 @@
 //! case removes the cgroups it created and touches no other.
 
 use std::collections::BTreeSet;
-use std::ffi::CString;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use webprobe_lease::{
-    CPU_PERIOD_US, Class, Error, LeaseRequest, Ledger, Outcome, Parent, Probes, ProcRoots, REMEDY,
-    Request, SLICE, Source, TERM_GRACE_MS, delegation, now_ms,
+    CPU_PERIOD_US, Class, Error, Grant, LeaseRequest, Ledger, Outcome, Parent, Probes, ProcRoots,
+    REMEDY, Request, SLICE, Source, TERM_GRACE_MS, delegation, launch, now_ms,
 };
 
 use crate::probe_cases::copy_tree;
@@ -407,6 +405,10 @@ fn live(report: &mut Report, dir: &Path) {
             live_scope(&dir.join("scope"), &parent, &mut created),
         );
         report.check(
+            "cgroup-live-launch-placement",
+            live_placement(&dir.join("placement"), &parent, &mut created),
+        );
+        report.check(
             "cgroup-live-scope-exists",
             live_scope_exists(&dir.join("exists"), &parent, &mut created),
         );
@@ -563,32 +565,15 @@ fn granted<'l>(
     }
 }
 
-/// Spawns `argv` with the child moved into `procs` before it execs.
-fn spawn_in(procs: &Path, argv: &[&str]) -> Result<Child, String> {
-    let path = CString::new(procs.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+/// Starts `argv` through the grant's launch, with no standard streams.
+fn launched(grant: &Grant<'_>, argv: &[&str]) -> Result<Child, String> {
     let mut command = Command::new(argv[0]);
     command
         .args(&argv[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    // SAFETY: only async-signal-safe calls (open, write, close) run
-    // between fork and exec.
-    unsafe {
-        command.pre_exec(move || {
-            let fd = libc::open(path.as_ptr(), libc::O_WRONLY);
-            if fd < 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            let n = libc::write(fd, b"0".as_ptr().cast(), 1);
-            libc::close(fd);
-            if n != 1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    command.spawn().map_err(|e| format!("{argv:?}: {e}"))
+    launch(grant, command).map_err(|e| format!("{argv:?}: {e}"))
 }
 
 fn read_trim(path: &Path) -> Result<String, String> {
@@ -637,10 +622,7 @@ fn live_scope(dir: &Path, parent: &Parent, created: &mut Created) -> Result<(), 
     if grant.attach_scope(parent).is_ok() {
         return Err("a second scope was attached".to_string());
     }
-    let mut child = spawn_in(
-        &grant.scope().ok_or("no scope")?.procs_file(),
-        &["sleep", "30"],
-    )?;
+    let mut child = launched(&grant, &["sleep", "30"])?;
     let pid = child.id() as i32;
     let pids = grant
         .scope()
@@ -675,6 +657,75 @@ fn live_scope(dir: &Path, parent: &Parent, created: &mut Created) -> Result<(), 
         took.as_millis()
     );
     Ok(())
+}
+
+/// A stand-in launched through the grant is in the scope before its
+/// program runs: the program's first act reads its own cgroup, and its
+/// pid is in the scope's `cgroup.procs`. A grant with no scope refuses
+/// to launch at all.
+fn live_placement(dir: &Path, parent: &Parent, created: &mut Created) -> Result<(), String> {
+    let ledger = ledger_at(dir)?;
+    let mut grant = granted(&ledger, parent, "placement", 96, 250)?;
+    let mut sink = |_: &webprobe_lease::Progress| {};
+    let refused = match launch(&grant, Command::new("true")) {
+        Err(e) if e.code() == "launch-failed" => Ok(e.to_string()),
+        Err(e) => Err(format!("an unscoped launch gave {e}, want launch-failed")),
+        Ok(mut c) => {
+            let _ = c.wait();
+            Err("a grant without a scope launched a child".to_string())
+        }
+    };
+    let refused = match refused {
+        Ok(why) => why,
+        Err(why) => {
+            let _ = grant.release(&mut sink);
+            return Err(why);
+        }
+    };
+    created
+        .scopes
+        .push(parent.dir.join(format!("{}.scope", grant.id())));
+    let rel = grant
+        .attach_scope(parent)
+        .map_err(|e| e.to_string())?
+        .rel()
+        .to_string();
+    let result = (|| {
+        let mut command = Command::new("cat");
+        command
+            .arg("/proc/self/cgroup")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let first = launch(&grant, command)
+            .map_err(|e| e.to_string())?
+            .wait_with_output()
+            .map_err(|e| e.to_string())?;
+        let own = String::from_utf8_lossy(&first.stdout).trim().to_string();
+        if own != format!("0::{rel}") {
+            return Err(format!("the program started in {own:?}, want 0::{rel}"));
+        }
+        let mut child = launched(&grant, &["sleep", "30"])?;
+        let pid = child.id() as i32;
+        let procs = read_trim(
+            &parent
+                .dir
+                .join(format!("{}.scope", grant.id()))
+                .join("cgroup.procs"),
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        let procs = procs?;
+        if procs.lines().map(str::trim).collect::<Vec<_>>() != [pid.to_string()] {
+            return Err(format!("cgroup.procs reads {procs:?}, want only {pid}"));
+        }
+        println!(
+            "  placement: unscoped refused ({refused}); program read 0::{rel}; pid {pid} in cgroup.procs"
+        );
+        Ok(())
+    })();
+    let released = grant.release(&mut sink).map_err(|e| e.to_string());
+    result.and(released.map(drop))
 }
 
 /// A scope directory that already exists is never adopted.
@@ -717,12 +768,8 @@ fn live_term_grace(dir: &Path, parent: &Parent, created: &mut Created) -> Result
         .scopes
         .push(parent.dir.join(format!("{}.scope", peer.id())));
     peer.attach_scope(parent).map_err(|e| e.to_string())?;
-    let procs = stubborn.scope().ok_or("no scope")?.procs_file();
-    let mut child = spawn_in(&procs, &["sh", "-c", "trap '' TERM; sleep 30 & wait"])?;
-    let mut peer_child = spawn_in(
-        &peer.scope().ok_or("no scope")?.procs_file(),
-        &["sleep", "30"],
-    )?;
+    let mut child = launched(&stubborn, &["sh", "-c", "trap '' TERM; sleep 30 & wait"])?;
+    let mut peer_child = launched(&peer, &["sleep", "30"])?;
     // Let the shell install its trap and start its sleep.
     let until = Instant::now() + Duration::from_secs(5);
     while stubborn
@@ -772,10 +819,7 @@ fn live_over_reservation(dir: &Path, parent: &Parent, created: &mut Created) -> 
         .scopes
         .push(parent.dir.join(format!("{}.scope", peer.id())));
     peer.attach_scope(parent).map_err(|e| e.to_string())?;
-    let mut peer_child = spawn_in(
-        &peer.scope().ok_or("no scope")?.procs_file(),
-        &["sleep", "60"],
-    )?;
+    let mut peer_child = launched(&peer, &["sleep", "60"])?;
     let tree = dir.to_string_lossy().into_owned();
     let path = std::env::var("PATH").unwrap_or_default();
     let out = child(&["__over", &tree], &[("PATH", &path)], None);
@@ -851,7 +895,7 @@ pub(crate) fn child_over(args: &[String]) -> ExitCode {
             why,
         })?;
         let exe = exe.to_string_lossy().into_owned();
-        let mut hog = spawn_in(&scope.procs_file(), &[&exe, "__hog", &HOG_MIB.to_string()])
+        let mut hog = launched(&grant, &[&exe, "__hog", &HOG_MIB.to_string()])
             .map_err(|why| Error::RequestInvalid { why })?;
         let until = Instant::now() + Duration::from_millis(HOG_TIMEOUT_MS);
         let status = loop {

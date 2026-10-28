@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use webprobe_lease::{Error, FENCESTATS_ENV, Ledger, Reap, RecordKind};
+use webprobe_lease::{Error, FENCESTATS_ENV, Ledger, Probed, Reap, RecordKind};
 
 use crate::{Report, Scratch, child, locate_shape};
 
@@ -38,6 +38,7 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
     report.check("age-is-not-liveness", age_is_not_liveness(&root));
     report.check("lock-missing-refused", lock_missing(&root));
     report.check("reap-absent", reap_absent(&root));
+    report.check("probe-api-three-valued", probe_api(&base.join("probe-api")));
     report.check("fence-excludes-other-process", fence_excludes(&root));
     report.check("fence-excludes-api-holder", fence_excludes_api(&root));
     report.check("fencestats-off-by-default", fencestats_off(&root, &base));
@@ -424,5 +425,64 @@ fn fencestats_on(root: &str, base: &Path) -> Result<(), String> {
         println!("  fencestats {line}");
     }
     let _ = std::io::stdout().flush();
+    Ok(())
+}
+
+/// The read-only probe: a held lock is live, a free one dead, and
+/// anything it cannot prove, an I/O error above all, is unknown and
+/// never free. It reaps, writes and creates nothing.
+fn probe_api(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::symlink;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let root = dir.to_str().unwrap_or_default().to_string();
+    let ledger = ledger(&root, "nested")?;
+    let kind = RecordKind::Grant;
+    let holder = spawn_holder(&root, "nested", "grant", "alive")?;
+    ledger
+        .fence("fixture-free", |f| f.hold(kind, "gone").map(drop))
+        .map_err(|e| e.to_string())?;
+    let lock = |id: &str| ledger.lock_path(kind, id).map_err(|e| e.to_string());
+    let target = dir.join("elsewhere.lock");
+    fs::write(&target, b"").map_err(|e| e.to_string())?;
+    // O_NOFOLLOW makes opening a symlinked lock fail with ELOOP: a real
+    // I/O error on the probe path.
+    symlink(&target, lock("looped")?).map_err(|e| e.to_string())?;
+    let ids = ["alive", "gone", "never", "looped", "../escape"];
+    let got = ledger.probe(kind, &ids);
+    let alive_record = ledger
+        .record_path(kind, "alive")
+        .map_err(|e| e.to_string())?
+        .exists();
+    release(holder)?;
+    let spelled: Vec<&str> = got.iter().map(Probed::spelling).collect();
+    let want = ["live", "dead", "unknown", "unknown", "unknown"];
+    if spelled != want {
+        return Err(format!("probed {ids:?} as {spelled:?}, want {want:?}"));
+    }
+    let free: Vec<bool> = got.iter().map(Probed::is_free).collect();
+    if free != [false, true, false, false, false] {
+        return Err(format!("free {free:?}: only dead may be free"));
+    }
+    match &got[3] {
+        Probed::Unknown { why }
+            if why.contains("symbolic links") || why.contains("os error 40") =>
+        {
+            println!("  probe: looped lock unknown: {why}");
+        }
+        other => return Err(format!("the ELOOP probe gave {other:?}")),
+    }
+    if lock("never")?.exists() {
+        return Err("probing created a lock file".to_string());
+    }
+    if !alive_record {
+        return Err("probing touched a live holder's record".to_string());
+    }
+    if ledger
+        .revoked_path("gone")
+        .map_err(|e| e.to_string())?
+        .exists()
+    {
+        return Err("probing reaped a free lock".to_string());
+    }
     Ok(())
 }

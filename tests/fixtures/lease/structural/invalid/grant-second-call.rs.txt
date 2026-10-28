@@ -1,0 +1,38 @@
+// expect-invalid: grant-seam
+// A second constructor call is a second way to be granted.
+#[derive(Debug)]
+pub struct Grant<'l> {
+    ledger: &'l Ledger,
+    id: Ulid,
+}
+
+impl<'l> Grant<'l> {
+    pub(crate) fn new(ledger: &'l Ledger, id: Ulid) -> Self {
+        Self { ledger, id }
+    }
+
+    pub fn id(&self) -> Ulid {
+        self.id
+    }
+
+    pub(crate) fn again(&self) -> Grant<'l> {
+        Grant::new(self.ledger, self.id)
+    }
+}
+
+impl Ledger {
+    pub fn request<'l>(&'l self, id: Ulid) -> Outcome<'l> {
+        Outcome::Granted(Grant::new(self, id))
+    }
+}
+
+pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<Child, Error> {
+    unsafe {
+        command.pre_exec(move || join(grant.id()));
+    }
+    command.spawn().map_err(Error::from)
+}
+
+fn watcher() {
+    std::thread::Builder::new().spawn(move || watch());
+}

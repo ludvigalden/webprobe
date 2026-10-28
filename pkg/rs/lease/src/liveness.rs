@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Error;
 use crate::fence::Fence;
-use crate::location::FENCE;
+use crate::location::{FENCE, Ledger};
 
 /// Which kind of ledger record a lock guards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,6 +59,52 @@ pub enum Liveness {
     Live,
     /// The lock was free: the holder is dead.
     Dead,
+}
+
+/// What the read-only probe could prove about one holder. Only
+/// [`Probed::Dead`] means free; [`Probed::Unknown`] never does.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Probed {
+    /// The lock is held: the holder lives.
+    Live,
+    /// The lock was free: no process holds it.
+    Dead,
+    /// The lock could not be probed; why names the failure.
+    Unknown { why: String },
+}
+
+impl Probed {
+    /// Whether the holder is proved gone. Unknown is not free.
+    pub fn is_free(&self) -> bool {
+        matches!(self, Probed::Dead)
+    }
+
+    /// `live`, `dead` or `unknown`.
+    pub fn spelling(&self) -> &'static str {
+        match self {
+            Probed::Live => "live",
+            Probed::Dead => "dead",
+            Probed::Unknown { .. } => "unknown",
+        }
+    }
+}
+
+impl Ledger {
+    /// Probes the liveness locks of `ids` in one fence hold without
+    /// reaping, writing or creating anything: one answer per id, in
+    /// order. Any failure, including the fence itself, is unknown for
+    /// the ids it touches and never dead.
+    pub fn probe(&self, kind: RecordKind, ids: &[&str]) -> Vec<Probed> {
+        let probed = self.fence("probe", |f| {
+            Ok(ids.iter().map(|id| f.probe_lock(kind, id)).collect())
+        });
+        probed.unwrap_or_else(|e| {
+            ids.iter()
+                .map(|_| Probed::Unknown { why: e.to_string() })
+                .collect()
+        })
+    }
 }
 
 /// The outcome of reaping one record under the fence.
@@ -111,6 +157,40 @@ impl Fence<'_> {
             RecordKind::Ticket => None,
         };
         self.reap_at(&record, lock, revoked.as_deref())
+    }
+
+    /// One read-only probe: the lock is opened without creating it and
+    /// released at once when it was free.
+    pub(crate) fn probe_lock(&mut self, kind: RecordKind, id: &str) -> Probed {
+        let unknown = |why: String| Probed::Unknown { why };
+        let path = match self.ledger.lock_path(kind, id) {
+            Ok(path) => path,
+            Err(e) => return unknown(e.to_string()),
+        };
+        let file = match fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                return unknown(format!(
+                    "{}: no lock file; liveness is unprovable",
+                    path.display()
+                ));
+            }
+            Err(e) => return unknown(format!("{}: {e}", path.display())),
+        };
+        match file.metadata() {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return unknown(format!("{}: not a regular file", path.display())),
+            Err(e) => return unknown(format!("{}: {e}", path.display())),
+        }
+        match try_lock(&file) {
+            Ok(Liveness::Live) => Probed::Live,
+            Ok(Liveness::Dead) => Probed::Dead,
+            Err(e) => unknown(format!("{}: {e}", path.display())),
+        }
     }
 
     /// [`Fence::reap`] over explicit paths; `revoked` is the marker a

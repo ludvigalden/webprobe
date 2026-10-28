@@ -1,7 +1,6 @@
-//! The host-wide budget ledger: location chain, fence, liveness locks,
-//! id minter, versioned records, host probe, admission, reservations,
-//! learned peaks and Linux cgroup enforcement. The fence and every
-//! `.lock` file are never unlinked.
+//! The host-wide budget ledger: locks, records, admission, queue,
+//! cgroup enforcement and the one launch under a grant. The fence and
+//! every `.lock` file are never unlinked.
 
 mod admit;
 mod cgroup;
@@ -16,6 +15,7 @@ mod progress;
 mod queue;
 mod record;
 mod reserve;
+mod spawn;
 mod usage;
 
 pub use admit::{
@@ -32,7 +32,7 @@ pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
 pub use grant::{Grant, Released, Standing};
 pub use id::{Issued, ULID_LEN, Ulid, entropy, now_ms};
 pub use learn::{Folded, Ignored, LearnKey, Learned, Sample};
-pub use liveness::{Held, Liveness, Reap, RecordKind, never_unlinked};
+pub use liveness::{Held, Liveness, Probed, Reap, RecordKind, never_unlinked};
 pub use location::{
     Candidates, ENV_OVERRIDE, FENCE, FsKind, FsProbe, ISSUED_IDS, Layout, Ledger, NEXT_TICKET,
     SeamProbe, StatfsProbe, USAGE_HISTORY, locate, locate_with,
@@ -51,6 +51,7 @@ pub use queue::{
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 pub use reserve::{Declared, LEARN_MIN_RUNS, Origin, Reservation, resolve};
+pub use spawn::launch;
 pub use usage::{STALE_MS, UsageEntry, WINDOW_MS};
 
 use std::io;
@@ -123,6 +124,9 @@ pub enum Error {
         reservation_bytes: u64,
         limit_bytes: u64,
     },
+    /// A child could not be started inside its grant's bounds; it is
+    /// never started outside them instead.
+    Launch { program: PathBuf, why: String },
 }
 
 impl Error {
@@ -153,6 +157,7 @@ impl Error {
             Error::ScopeCreate { .. } => "scope-create-failed",
             Error::ScopeTeardown { .. } => "scope-teardown-failed",
             Error::OverReservation { .. } => "over-reservation-kill",
+            Error::Launch { .. } => "launch-failed",
         }
     }
 
@@ -170,7 +175,8 @@ impl Error {
             | Error::UnderReserve { .. }
             | Error::RequestInvalid { .. }
             | Error::TicketLost { .. }
-            | Error::DelegationMissing { .. } => None,
+            | Error::DelegationMissing { .. }
+            | Error::Launch { .. } => None,
             Error::Unusable { path, .. }
             | Error::LockBusy { path }
             | Error::Guard { path }
@@ -283,6 +289,9 @@ impl std::fmt::Display for Error {
                 self.code(),
                 path.display()
             ),
+            Error::Launch { program, why } => {
+                write!(f, "{}: {}: {why}", self.code(), program.display())
+            }
         }
     }
 }

@@ -1,6 +1,6 @@
-//! Structural contracts over the lease crate's sources: one guarded
-//! deletion site and no rename (never-unlink); file I/O only inside the
-//! fence. Planted files prove each scan fires.
+//! Structural contracts over the sources: never-unlink, file I/O only
+//! inside the fence, and the grant seam (one grant constructor, one
+//! launch). Planted files prove each scan fires.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,6 +11,49 @@ use crate::scan::{Func, Source, call_args, called, functions, impl_blocks, words
 
 /// The crate sources the contracts run over.
 const LEASE_SOURCES: &str = "pkg/rs/lease/src";
+/// Everything the webprobe binary links: no process starts here except
+/// through the lease crate's launch. Release tooling is not the product.
+const PRODUCT_SOURCES: &[&str] = &[
+    "pkg/rs/lease/src",
+    "pkg/rs/plan/src",
+    "pkg/rs/report/src",
+    "pkg/rs/webprobe-kdl/src",
+    "tools/webprobe/src",
+];
+/// The report code table, the only place the unreachable code may be
+/// named.
+const CODE_TABLE: &str = "pkg/rs/report/src/code.rs";
+/// The code a launch without a grant would raise; unreachable because
+/// launching takes a grant.
+const NO_GRANT_CODE: &str = "launch-without-grant";
+const NO_GRANT_VARIANT: &str = "LaunchWithoutGrant";
+
+/// The token, its one constructor, the one request that calls it and
+/// the one launch that consumes it.
+const GRANT: &str = "Grant";
+const GRANT_CTOR: &str = "new";
+const REQUEST: &str = "request";
+const LAUNCH: &str = "launch";
+/// Traits that would let a grant be copied or conjured.
+const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
+/// Ways to start a process or replace the process image.
+const LAUNCHERS: &[&str] = &[
+    "pre_exec",
+    "fork",
+    "vfork",
+    "posix_spawn",
+    "posix_spawnp",
+    "execv",
+    "execve",
+    "execvp",
+    "execvpe",
+    "execl",
+    "execlp",
+    "fexecve",
+    "clone3",
+    "CLONE_INTO_CGROUP",
+];
+
 /// The planted-violation and control files.
 const STRUCTURAL: &str = "tests/fixtures/lease/structural";
 
@@ -118,6 +161,23 @@ pub(crate) fn run(report: &mut Report) {
         }),
     );
     report.check("fence-stats-outside-fence", stats_outside(&sources));
+    match load_product() {
+        Ok(product) => {
+            report.check(
+                "grant-seam-scan",
+                grant_seam(&sources, &product).map(|census| {
+                    println!("  grant-seam: {census}");
+                }),
+            );
+            report.check(
+                "launch-without-grant-unreachable",
+                no_grant_unreachable(&product).map(|note| {
+                    println!("  census note: {note}");
+                }),
+            );
+        }
+        Err(why) => report.check("grant-seam-sources", Err(why)),
+    }
     planted(report);
 }
 
@@ -498,6 +558,8 @@ fn planted(report: &mut Report) {
         let result = match declared.as_deref() {
             Some("never-unlink") => expect_fail(never_unlink(one), fence_io_only(one)),
             Some("fence-io-only") => expect_fail(fence_io_only(one), never_unlink(one)),
+            Some("grant-seam") => expect_fail(grant_seam(one, one), never_unlink(one))
+                .and_then(|()| expect_fail_quiet(fence_io_only(one))),
             other => Err(format!("no or unknown expect-invalid header: {other:?}")),
         };
         report.check(&format!("planted-{name}"), result);
@@ -505,9 +567,19 @@ fn planted(report: &mut Report) {
     for src in &valid {
         let name = stem(&src.name);
         let one = std::slice::from_ref(src);
-        let result = match (never_unlink(one), fence_io_only(one)) {
-            (Ok(_), Ok(_)) => Ok(()),
-            (a, b) => Err(format!("a control file failed: {a:?} {b:?}")),
+        let declared = src
+            .raw
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("// control:"))
+            .map(|s| s.trim().to_string());
+        let result = match declared.as_deref() {
+            Some("grant-seam") => grant_seam(one, one)
+                .map(drop)
+                .map_err(|e| format!("a control file failed: {e}")),
+            _ => match (never_unlink(one), fence_io_only(one)) {
+                (Ok(_), Ok(_)) => Ok(()),
+                (a, b) => Err(format!("a control file failed: {a:?} {b:?}")),
+            },
         };
         report.check(&format!("control-{name}"), result);
     }
@@ -542,5 +614,355 @@ fn expect_fail(
                 _ => Ok(()),
             }
         }
+    }
+}
+
+/// A scan that must not fire for a reason the file was not planted
+/// with; vacuity is expected of a file planted for another scan.
+fn expect_fail_quiet(other: Result<String, String>) -> Result<(), String> {
+    match other {
+        Err(o) if !o.contains("vacuous") => Err(format!("another scan also fired: {o}")),
+        _ => Ok(()),
+    }
+}
+
+fn load_product() -> Result<Vec<Source>, String> {
+    let mut all = Vec::new();
+    for dir in PRODUCT_SOURCES {
+        let found = load_dir(Path::new(dir), ".rs")?;
+        if found.is_empty() {
+            return Err(format!("no sources under {dir}"));
+        }
+        all.extend(found);
+    }
+    Ok(all)
+}
+
+/// The byte span from a function's `fn` keyword to the end of its body.
+fn whole_fn(src: &Source, f: &Func) -> (usize, usize) {
+    let head = src.code[..f.body.0].rfind("fn").unwrap_or(f.body.0);
+    (head, f.body.1)
+}
+
+/// The visibility written before a function's `fn` keyword.
+fn visibility(src: &Source, f: &Func) -> String {
+    let head = whole_fn(src, f).0;
+    let line_start = src.code[..head].rfind('\n').map_or(0, |p| p + 1);
+    src.code[line_start..head].trim().to_string()
+}
+
+/// The grant-seam contract: a `Grant` that only the crate can make, in
+/// one place reached from the one request, and every process launch in
+/// the product inside the one `launch` that takes `&Grant`. Returns a
+/// census line on success.
+fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
+    let mut problems = Vec::new();
+    // The struct: fields private, no copying or defaulting derive.
+    let mut structs = Vec::new();
+    for src in lease {
+        for at in words(&src.code, GRANT, 0, src.code.len()) {
+            if src.code[..at].trim_end().ends_with("struct") {
+                structs.push((src, at));
+            }
+        }
+    }
+    let [(gsrc, gat)] = structs.as_slice() else {
+        if structs.is_empty() {
+            return Err(format!("no struct {GRANT}: the scan is vacuous"));
+        }
+        return Err(format!(
+            "expected one struct {GRANT}, found {}",
+            structs.len()
+        ));
+    };
+    let item_start = gsrc.code[..*gat].rfind(['}', ';']).map_or(0, |p| p + 1);
+    let attrs = &gsrc.code[item_start..*gat];
+    for t in FORBIDDEN_TRAITS {
+        if !words(attrs, t, 0, attrs.len()).is_empty() {
+            problems.push(format!(
+                "{}:{}: {GRANT} derives {t}",
+                gsrc.name,
+                gsrc.line(*gat)
+            ));
+        }
+    }
+    if let Some(open) = gsrc.code[*gat..].find(['{', ';']).map(|p| gat + p) {
+        if gsrc.code.as_bytes()[open] == b'{' {
+            let end = crate::scan::matching(&gsrc.code, open).unwrap_or(open);
+            if !words(&gsrc.code, "pub", open, end).is_empty() {
+                problems.push(format!(
+                    "{}:{}: {GRANT} has a visible field",
+                    gsrc.name,
+                    gsrc.line(open)
+                ));
+            }
+        } else {
+            problems.push(format!(
+                "{}: {GRANT} is not a struct with fields",
+                gsrc.name
+            ));
+        }
+    }
+    // No hand-written copying or defaulting impl.
+    for src in lease {
+        for at in words(&src.code, "impl", 0, src.code.len()) {
+            let Some(open) = src.code[at..].find(['{', ';']).map(|p| at + p) else {
+                continue;
+            };
+            let header = &src.code[at..open];
+            let names_grant = !words(header, GRANT, 0, header.len()).is_empty();
+            if !names_grant || words(header, "for", 0, header.len()).is_empty() {
+                continue;
+            }
+            for t in FORBIDDEN_TRAITS {
+                if !words(header, t, 0, header.len()).is_empty() {
+                    problems.push(format!(
+                        "{}:{}: {GRANT} implements {t}",
+                        src.name,
+                        src.line(at)
+                    ));
+                }
+            }
+        }
+    }
+    // Constructors: the only fn that builds `Self` is a crate-private
+    // `new`, and nothing public returns a fresh grant.
+    let mut builders = Vec::new();
+    for src in lease {
+        for block in impl_blocks(src, GRANT) {
+            let header_start = src.code[..block.0].rfind("impl").unwrap_or(block.0);
+            let header = &src.code[header_start..block.0];
+            if !words(header, "for", 0, header.len()).is_empty() {
+                continue;
+            }
+            for f in functions(src)
+                .into_iter()
+                .filter(|f| inside(block, f.body.0))
+            {
+                let vis = visibility(src, &f);
+                let (head, _) = whole_fn(src, &f);
+                let sig = &src.code[head..f.body.0];
+                let returns = sig.split("->").nth(1).unwrap_or("");
+                let builds = !words(&src.code, "Self", f.body.0, f.body.1)
+                    .into_iter()
+                    .filter(|&p| src.code[p + 4..].trim_start().starts_with('{'))
+                    .collect::<Vec<_>>()
+                    .is_empty();
+                let yields_self = !words(returns, "Self", 0, returns.len()).is_empty()
+                    || !words(returns, GRANT, 0, returns.len()).is_empty();
+                let public = vis.split_whitespace().any(|w| w == "pub");
+                if builds {
+                    builders.push((src, f.clone(), public));
+                }
+                if public && (builds || yields_self) {
+                    problems.push(format!(
+                        "{}:{}: public {} yields a {GRANT}",
+                        src.name,
+                        src.line(f.body.0),
+                        f.name
+                    ));
+                }
+            }
+        }
+        // A struct literal anywhere else would conjure one; a variant
+        // of the same name declared inside an enum is not one.
+        let enums: Vec<(usize, usize)> = words(&src.code, "enum", 0, src.code.len())
+            .into_iter()
+            .filter_map(|at| {
+                let open = src.code[at..].find('{').map(|p| at + p)?;
+                crate::scan::matching(&src.code, open).map(|end| (open, end))
+            })
+            .collect();
+        for at in words(&src.code, GRANT, 0, src.code.len()) {
+            if enums.iter().any(|span| inside(*span, at)) {
+                continue;
+            }
+            let rest = src.code[at + GRANT.len()..].trim_start();
+            let before = src.code[..at].trim_end();
+            if rest.starts_with('{') && !before.ends_with("struct") && !before.ends_with("::") {
+                problems.push(format!("{}:{}: a {GRANT} literal", src.name, src.line(at)));
+            }
+        }
+    }
+    match builders.as_slice() {
+        [(_, f, false)] if f.name == GRANT_CTOR => {}
+        found => problems.push(format!(
+            "expected one crate-private {GRANT}::{GRANT_CTOR} building it, found {:?}",
+            found
+                .iter()
+                .map(|(_, f, p)| (f.name.clone(), *p))
+                .collect::<Vec<_>>()
+        )),
+    }
+    // One request entry point, and the one constructor call beside it.
+    let requests: Vec<&Source> = lease
+        .iter()
+        .filter(|src| {
+            functions(src)
+                .iter()
+                .any(|f| f.name == REQUEST && visibility(src, f).starts_with("pub"))
+        })
+        .collect();
+    let ctor = format!("{GRANT}::{GRANT_CTOR}");
+    let mut ctor_calls = Vec::new();
+    for src in lease {
+        let mut from = 0;
+        while let Some(p) = src.code[from..].find(&ctor) {
+            let at = from + p;
+            let after = src.code[at + ctor.len()..].trim_start();
+            if after.starts_with('(') {
+                ctor_calls.push((src, at));
+            }
+            from = at + ctor.len();
+        }
+    }
+    match (requests.as_slice(), ctor_calls.as_slice()) {
+        ([req], [(src, _)]) if std::ptr::eq(*req, *src) => {}
+        (r, c) => problems.push(format!(
+            "expected one public {REQUEST} and one {ctor}( call in its file, found {} and {}",
+            r.len(),
+            c.iter()
+                .map(|(s, at)| format!("{}:{}", s.name, s.line(*at)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+    // The one launch: public, taking `&Grant`.
+    let mut launches = Vec::new();
+    for src in lease {
+        for f in functions(src).into_iter().filter(|f| f.name == LAUNCH) {
+            let (head, _) = whole_fn(src, &f);
+            let sig = &src.code[head..f.body.0];
+            let takes = sig.replace(char::is_whitespace, "").contains("&Grant");
+            if !visibility(src, &f).starts_with("pub") || !takes {
+                problems.push(format!(
+                    "{}:{}: {LAUNCH} is not a public function taking &{GRANT}",
+                    src.name,
+                    src.line(f.body.0)
+                ));
+            }
+            launches.push((src.name.clone(), whole_fn(src, &f)));
+        }
+    }
+    if launches.len() != 1 {
+        problems.push(format!(
+            "expected exactly one {LAUNCH}, found {}",
+            launches.len()
+        ));
+    }
+    let in_launch = |src: &Source, at: usize| {
+        launches
+            .iter()
+            .any(|(name, span)| *name == src.name && inside(*span, at))
+    };
+    // Every way to start a process sits inside the launch.
+    let mut sited = 0usize;
+    let mut threads = 0usize;
+    for src in product {
+        let mut hits: Vec<(usize, String)> = Vec::new();
+        for word in LAUNCHERS {
+            hits.extend(
+                words(&src.code, word, 0, src.code.len())
+                    .into_iter()
+                    .map(|at| (at, (*word).to_string())),
+            );
+        }
+        let commands = process_commands(src);
+        hits.extend(
+            commands
+                .iter()
+                .map(|&at| (at, "process::Command".to_string())),
+        );
+        for at in words(&src.code, "spawn", 0, src.code.len()) {
+            let Some(args) = src.code[at + 5..].trim_start().strip_prefix('(') else {
+                continue;
+            };
+            // A thread takes a closure; a process spawn takes nothing.
+            let args = args.trim_start();
+            if args.starts_with("move") || args.starts_with('|') {
+                threads += 1;
+            } else {
+                hits.push((at, "spawn".to_string()));
+            }
+        }
+        for (at, word) in hits {
+            if is_definition(&src.code, at) {
+                continue;
+            }
+            if in_launch(src, at) {
+                sited += 1;
+            } else {
+                problems.push(format!(
+                    "{}:{}: {word} outside {LAUNCH}",
+                    src.name,
+                    src.line(at)
+                ));
+            }
+        }
+    }
+    if sited == 0 && problems.is_empty() {
+        problems.push(format!("{LAUNCH} starts nothing: the scan is vacuous"));
+    }
+    if problems.is_empty() {
+        Ok(format!(
+            "one {GRANT} (private, no {}), one crate-private {ctor} called beside the one {REQUEST}, \
+             one {LAUNCH}(&{GRANT}) holding all {sited} launch primitive(s) in {} product file(s); \
+             {threads} thread spawn(s) elsewhere",
+            FORBIDDEN_TRAITS.join("/"),
+            product.len()
+        ))
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
+/// Offsets where a source names `std::process::Command`: a path to it,
+/// an import of it, or a `Command::new` in a file that imports it.
+fn process_commands(src: &Source) -> Vec<usize> {
+    let code = &src.code;
+    let mut out = Vec::new();
+    for at in words(code, "Command", 0, code.len()) {
+        let before = code[..at].trim_end();
+        if before.ends_with("process::") {
+            out.push(at);
+            continue;
+        }
+        // `use std::process::{.., Command, ..}`.
+        let stmt_start = code[..at].rfind(';').map_or(0, |p| p + 1);
+        let stmt = &code[stmt_start..at];
+        if stmt.trim_start().starts_with("use") && stmt.contains("process::") {
+            out.push(at);
+        }
+    }
+    out
+}
+
+/// The unreachable code stays in the vocabulary and is raised nowhere:
+/// no product source outside the code table names it.
+fn no_grant_unreachable(product: &[Source]) -> Result<String, String> {
+    let defined = webprobe_report::Code::ALL
+        .iter()
+        .any(|c| c.spelling() == NO_GRANT_CODE);
+    if !defined {
+        return Err(format!("{NO_GRANT_CODE} is not in the code table"));
+    }
+    let mut problems = Vec::new();
+    for src in product {
+        if Path::new(&src.name) == Path::new(CODE_TABLE) {
+            continue;
+        }
+        for needle in [NO_GRANT_CODE, NO_GRANT_VARIANT] {
+            if let Some(p) = src.raw.find(needle) {
+                problems.push(format!("{}:{}: names {needle}", src.name, src.line(p)));
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(format!(
+            "{NO_GRANT_CODE} is defined and raised nowhere: {LAUNCH} takes &{GRANT}, \
+             so a launch without one does not compile"
+        ))
+    } else {
+        Err(problems.join("; "))
     }
 }
