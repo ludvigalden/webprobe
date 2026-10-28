@@ -2,6 +2,7 @@
 //! scratch directory; the real default roots are never created.
 
 pub mod admit_cases;
+pub mod cgroup_cases;
 pub mod learn_cases;
 pub mod liveness_cases;
 pub mod locate_cases;
@@ -138,6 +139,8 @@ pub fn main() -> ExitCode {
         Some("__probe") => probe_cases::child_probe(&args[1..]),
         Some("__learn") => learn_cases::child_learn(&args[1..]),
         Some("__queue") => queue_cases::child_queue(&args[1..]),
+        Some("__over") => cgroup_cases::child_over(&args[1..]),
+        Some("__hog") => cgroup_cases::child_hog(&args[1..]),
         _ => {
             eprintln!("usage: webprobe-lease-fixtures [run [--keep]]");
             ExitCode::from(TOOL_FAILURE)
@@ -161,6 +164,7 @@ fn run_suite(keep: bool) -> ExitCode {
     admit_cases::run(&mut report, &scratch);
     learn_cases::run(&mut report, &scratch);
     queue_cases::run(&mut report, &scratch);
+    cgroup_cases::run(&mut report, &scratch);
     progress_cases::run(&mut report, &scratch.dir);
     structural::run(&mut report);
     for (root, existed) in REAL_ROOTS.iter().zip(before) {

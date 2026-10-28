@@ -1000,7 +1000,7 @@ pub(crate) fn child_queue(args: &[String]) -> ExitCode {
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
             match g.release(&mut sink) {
-                Ok(()) => finish("granted", "-"),
+                Ok(_) => finish("granted", "-"),
                 Err(e) => finish("refused", e.code()),
             }
         }

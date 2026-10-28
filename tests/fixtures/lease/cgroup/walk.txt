@@ -1,0 +1,29 @@
+# Delegation-walk fixtures. Each row builds a synthetic cgroup-v2 tree:
+# `self=` is the process's cgroup (the `0::` line of proc/self/cgroup);
+# each `cg=<rel>,<controllers>,<type>,<procs>` writes that cgroup's
+# cgroup.controllers (`+`-joined, `-` for none), cgroup.type (`-` for
+# none, as on the root), cgroup.subtree_control and a cgroup.procs with
+# <procs> lines. `ro=<rel>` makes that cgroup's subtree_control
+# read-only (only meaningful without uid 0; elided under it).
+# The walk goes from self to the root and must select the nearest
+# cgroup with cpu and memory, type domain, a writable subtree_control
+# and no processes of its own (the root is exempt from the last two
+# type and procs terms). Expectations were derived by hand from that
+# rule, never from the implementation.
+#
+# case                   outcome                     pairs
+busy-leaf                ok                          self=/u/svc/run.scope cg=/,cpu+memory+pids,-,90 cg=/u,cpu+memory,domain,0 cg=/u/svc,cpu+memory+pids,domain,0 cg=/u/svc/run.scope,cpu+memory+pids,domain,6 selects=/u/svc
+empty-leaf               ok                          self=/u/svc/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/svc,cpu+memory,domain,0 cg=/u/svc/run.scope,cpu+memory,domain,0 selects=/u/svc/run.scope
+parent-no-memory         ok                          self=/u/svc/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/svc,cpu+pids,domain,0 cg=/u/svc/run.scope,cpu+memory,domain,3 selects=/u
+parent-no-cpu            ok                          self=/u/svc/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/svc,memory+pids,domain,0 cg=/u/svc/run.scope,cpu+memory,domain,3 selects=/u
+parent-threaded          ok                          self=/u/svc/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/svc,cpu+memory,threaded,0 cg=/u/svc/run.scope,cpu+memory,domain,3 selects=/u
+parent-busy              ok                          self=/u/svc/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/svc,cpu+memory,domain,1 cg=/u/svc/run.scope,cpu+memory,domain,3 selects=/u
+all-busy-root            ok                          self=/u/svc/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,2 cg=/u/svc,cpu+memory,domain,1 cg=/u/svc/run.scope,cpu+memory,domain,3 selects=/
+self-is-root             ok                          self=/ cg=/,cpu+memory,-,90 selects=/
+root-lacks-memory        cgroup-delegation-missing   self=/u/run.scope cg=/,cpu+pids,-,90 cg=/u,cpu+memory,domain,4 cg=/u/run.scope,cpu+memory,domain,3
+no-controllers           cgroup-delegation-missing   self=/u/run.scope cg=/,-,-,90 cg=/u,-,domain,0 cg=/u/run.scope,-,domain,0
+read-only-parent         ok                          self=/u/svc/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/svc,cpu+memory,domain,0 cg=/u/svc/run.scope,cpu+memory,domain,3 ro=/u/svc selects=/u
+controllers-missing      probe-unreadable            self=/u/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/run.scope,cpu+memory,domain,3 remove=u/cgroup.controllers file=u/cgroup.controllers
+procs-missing            probe-unreadable            self=/u/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/run.scope,cpu+memory,domain,3 remove=u/run.scope/cgroup.procs file=u/run.scope/cgroup.procs
+type-missing             probe-unreadable            self=/u/run.scope cg=/,cpu+memory,-,90 cg=/u,cpu+memory,domain,0 cg=/u/run.scope,cpu+memory,domain,3 remove=u/cgroup.type file=u/cgroup.type
+v1-only                  probe-unreadable            self=v1 cg=/,cpu+memory,-,90 file=proc/self/cgroup

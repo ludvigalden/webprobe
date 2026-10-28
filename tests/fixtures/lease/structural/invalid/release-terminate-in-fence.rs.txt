@@ -1,0 +1,32 @@
+// expect-invalid: fence-io-only
+// A release that ends the grant's scope while holding the fence: the
+// kill and its grace must run outside it.
+pub(crate) fn unlink_record(path: &Path) -> Result<bool, Error> {
+    if never_unlinked(path) {
+        return Err(Error::Guard);
+    }
+    fs::remove_file(path).map(|()| true)
+}
+
+impl Fence<'_> {
+    pub fn delete_record(&mut self, id: &str) -> Result<bool, Error> {
+        unlink_record(&self.path(id))
+    }
+}
+
+impl Scope {
+    pub fn terminate(&self) -> Result<(), Error> {
+        for pid in self.pids()? {
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+        std::thread::sleep(GRACE);
+        Ok(())
+    }
+}
+
+fn release(ledger: &Ledger, scope: &Scope, id: &str) -> Result<(), Error> {
+    ledger.fence("release", |f| {
+        scope.terminate()?;
+        f.delete_record(id).map(drop)
+    })
+}

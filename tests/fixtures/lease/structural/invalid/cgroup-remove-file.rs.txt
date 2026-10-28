@@ -1,0 +1,22 @@
+// expect-invalid: never-unlink
+// The cgroup removal unlinks a file: only rmdir, which refuses a
+// populated cgroup, is sanctioned there.
+pub(crate) fn unlink_record(path: &Path) -> Result<bool, Error> {
+    if never_unlinked(path) {
+        return Err(Error::Guard);
+    }
+    fs::remove_file(path).map(|()| true)
+}
+
+impl Fence<'_> {
+    pub fn delete_record(&mut self, id: &str) -> Result<bool, Error> {
+        unlink_record(&self.path(id))
+    }
+}
+
+pub(crate) fn remove_cgroup(dir: &Path) -> Result<(), Error> {
+    if not_a_grant_scope(dir) {
+        return Err(Error::Guard);
+    }
+    fs::remove_file(dir.join("cgroup.procs")).map_err(Error::from)
+}

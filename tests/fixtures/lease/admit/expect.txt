@@ -9,7 +9,8 @@
 # a pause (2621440000 B, 2560 mc). Settle: 3000 ms after the newest grant.
 # Every value below was computed by hand from those numbers.
 #
-# Inputs: req=<mib>,<millicores>; grant=<mib>,<mc>[,peak=<bytes>]
+# Inputs: req=<mib>,<millicores>; grant=<mib>,<mc>[,peak=<bytes>|
+# ,fallback=<memory.current>:<inactive_file>|,gone]
 # [,obs-mem=<mib>][,obs-cpu=<mc>][,age=<ms>][,dead|,nolock] (repeatable;
 # age defaults to 60000); avail=<kB>; psi=<full avg10>; paused=yes;
 # history=empty|garbage|truncated|<age-ms>,<usage_usec>,<ewma|-> (a
@@ -87,6 +88,11 @@ obs-mem-lends-nothing        wait                     grant=2600,1000,obs-mem=50
 obs-mem-fits                 admit                    grant=1000,1000,obs-mem=2000 req=600,1000
 obs-cpu-raises               wait                     grant=1000,1000,obs-cpu=2500 req=768,701 causes=budget-cpu used=1048576000/2500
 peak-over-recorded           wait                     grant=1000,1000,obs-mem=1000,peak=2726297600 req=600,1000 causes=budget-memory used=2726297600/1000
+# A kernel without memory.peak: memory.current - inactive_file counts
+# (2727346176 - 1048576 = 2726297600, over with the 600 MiB request;
+# 2727346176 - 600000000 = 2127346176, under it and under 90%).
+fallback-over                wait                     grant=1000,1000,fallback=2727346176:1048576 req=600,1000 causes=budget-memory used=2726297600/1000
+fallback-under               admit                    grant=1000,1000,fallback=2727346176:600000000 req=600,1000 paused-after=no
 grants-sum                   wait                     grant=1000,1000 grant=1000,1000 grant=500,500 req=626,701 causes=budget-memory,budget-cpu used=2621440000/2500 display=mem_80%_cpu_79%_psi-mem_0.35%
 grants-sum-fits              admit                    grant=1000,1000 grant=1000,1000 grant=500,500 req=625,700
 
@@ -110,7 +116,9 @@ will-not-fit-keeps-pause     request-will-not-fit     paused=yes req=3126,1000 p
 cpu-stat-missing             probe-unreadable         history=empty remove=cgroup/webprobe.slice/cpu.stat req=768,1000 file=cgroup/webprobe.slice/cpu.stat
 cpu-stat-garbage             probe-unreadable         history=empty cpustat=lots req=768,1000 file=cgroup/webprobe.slice/cpu.stat
 cpu-stat-unread-when-fresh   admit                    remove=cgroup/webprobe.slice/cpu.stat req=768,1000 cpu=fresh:0
-peak-missing                 probe-unreadable         grant=1000,1000,peak=1 remove=cgroup/webprobe.slice/@0.scope/memory.peak req=768,1000 file=cgroup/webprobe.slice/@0.scope/memory.peak
+peak-missing                 probe-unreadable         grant=1000,1000,peak=1 remove=cgroup/webprobe.slice/@0.scope/memory.peak req=768,1000 file=cgroup/webprobe.slice/@0.scope/memory.current
+fallback-no-stat             probe-unreadable         grant=1000,1000,fallback=2727346176:1048576 remove=cgroup/webprobe.slice/@0.scope/memory.stat req=768,1000 file=cgroup/webprobe.slice/@0.scope/memory.stat
+scope-gone                   probe-unreadable         grant=1000,1000,gone req=768,1000 file=cgroup/webprobe.slice/@0.scope/memory.peak
 grant-without-lock           lock-missing             grant=1000,1000,nolock req=768,1000 file=ledger/grants/@0.lock
 history-garbage              ledger-record-invalid    history=garbage req=768,1000 file=ledger/usage-history
 history-truncated            ledger-record-truncated  history=truncated req=768,1000 file=ledger/usage-history

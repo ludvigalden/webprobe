@@ -22,6 +22,11 @@ const PLANTED: &str = ".rs.txt";
 const DELETION_SITE: &str = "unlink_record";
 /// The guard that must run before any deletion.
 const GUARD: &str = "never_unlinked";
+/// The single sanctioned cgroup removal, its guard, and the one
+/// primitive it may call: `rmdir` cannot discard a populated cgroup.
+const CGROUP_SITE: &str = "remove_cgroup";
+const CGROUP_GUARD: &str = "not_a_grant_scope";
+const CGROUP_DELETER: &str = "remove_dir";
 
 /// Deletion and replacement primitives: a rename onto a lock path
 /// swaps its inode exactly like an unlink does.
@@ -151,6 +156,10 @@ fn never_unlink(sources: &[Source]) -> Result<String, String> {
             .into_iter()
             .filter(|f| f.name == DELETION_SITE)
             .collect();
+        let cgroup_site: Vec<Func> = functions(src)
+            .into_iter()
+            .filter(|f| f.name == CGROUP_SITE)
+            .collect();
         for word in DELETERS {
             for at in words(&src.code, word, 0, src.code.len()) {
                 // A declaration of the guard or site is not a call.
@@ -165,12 +174,22 @@ fn never_unlink(sources: &[Source]) -> Result<String, String> {
                     ));
                     continue;
                 }
-                match site.iter().find(|f| inside(f.body, at)) {
-                    Some(f) => sites.push((src, f.clone(), at)),
-                    None => problems.push(format!(
-                        "{}:{line}: {word} outside the single deletion site {DELETION_SITE}",
+                if let Some(f) = site.iter().find(|f| inside(f.body, at)) {
+                    sites.push((src, f.clone(), at, GUARD));
+                } else if let Some(f) = cgroup_site.iter().find(|f| inside(f.body, at)) {
+                    if *word == CGROUP_DELETER {
+                        sites.push((src, f.clone(), at, CGROUP_GUARD));
+                    } else {
+                        problems.push(format!(
+                            "{}:{line}: {word} inside {CGROUP_SITE}, which may only {CGROUP_DELETER}",
+                            src.name
+                        ));
+                    }
+                } else {
+                    problems.push(format!(
+                        "{}:{line}: {word} outside the deletion sites {DELETION_SITE} and {CGROUP_SITE}",
                         src.name
-                    )),
+                    ));
                 }
             }
         }
@@ -190,28 +209,42 @@ fn never_unlink(sources: &[Source]) -> Result<String, String> {
             site_fns.len()
         ));
     }
+    let cgroup_sites = sources
+        .iter()
+        .map(|src| {
+            functions(src)
+                .into_iter()
+                .filter(|f| f.name == CGROUP_SITE)
+                .count()
+        })
+        .sum::<usize>();
+    if cgroup_sites > 1 {
+        problems.push(format!(
+            "expected at most one {CGROUP_SITE}, found {cgroup_sites}"
+        ));
+    }
     if sites.is_empty() && problems.is_empty() {
         problems.push(format!(
             "{DELETION_SITE} deletes nothing: the scan is vacuous"
         ));
     }
-    for (src, f, at) in &sites {
-        let guard = words(&src.code, GUARD, f.body.0, *at);
+    for (src, f, at, guard_name) in &sites {
+        let guard = words(&src.code, guard_name, f.body.0, *at);
         let Some(&g) = guard.first() else {
             problems.push(format!(
-                "{}:{}: deletion before the {GUARD} guard",
+                "{}:{}: deletion before the {guard_name} guard",
                 src.name,
                 src.line(*at)
             ));
             continue;
         };
-        // The guard's branch must refuse: `if never_unlinked(..) { return Err`.
+        // The guard's branch must refuse: `if <guard>(..) { return Err`.
         let guarded = &src.code[f.body.0..g];
         let branch_end = src.code[g..*at].find('}').map(|p| g + p).unwrap_or(*at);
         let branch = &src.code[g..branch_end];
         if !guarded.trim_end().ends_with("if") || !branch.contains("return Err") {
             problems.push(format!(
-                "{}:{}: the {GUARD} guard does not refuse before the deletion",
+                "{}:{}: the {guard_name} guard does not refuse before the deletion",
                 src.name,
                 src.line(g)
             ));
@@ -219,7 +252,7 @@ fn never_unlink(sources: &[Source]) -> Result<String, String> {
     }
     if problems.is_empty() {
         Ok(format!(
-            "{} deletion call(s), all inside one guarded {DELETION_SITE}",
+            "{} deletion call(s), all inside one guarded {DELETION_SITE} or {CGROUP_SITE}",
             sites.len()
         ))
     } else {
@@ -258,6 +291,34 @@ fn guard_behaviour() -> Result<(), String> {
         if never_unlinked(Path::new(path)) {
             return Err(format!("{path} is wrongly guarded"));
         }
+    }
+    cgroup_guard_behaviour()
+}
+
+/// The cgroup guard admits only `<ulid>.scope` directly under a
+/// `webprobe.slice`: never the slice, a peer manager's cgroup, or a
+/// ledger path.
+fn cgroup_guard_behaviour() -> Result<(), String> {
+    use webprobe_lease::not_a_grant_scope;
+    let ulid = "01JC0000000000000000000000";
+    let refused = [
+        "/sys/fs/cgroup/u/webprobe.slice".to_string(),
+        "/sys/fs/cgroup/u".to_string(),
+        "/sys/fs/cgroup/u/webprobe.slice/notes.scope".to_string(),
+        format!("/sys/fs/cgroup/u/app.slice/{ulid}.scope"),
+        format!("/sys/fs/cgroup/u/webprobe.slice/{ulid}"),
+        format!("/sys/fs/cgroup/u/webprobe.slice/{ulid}.scope/child"),
+        "/l/fence".to_string(),
+        "/l/grants/g.lock".to_string(),
+    ];
+    for path in &refused {
+        if !not_a_grant_scope(Path::new(path)) {
+            return Err(format!("{path} is not guarded"));
+        }
+    }
+    let admitted = format!("/sys/fs/cgroup/u/webprobe.slice/{ulid}.scope");
+    if not_a_grant_scope(Path::new(&admitted)) {
+        return Err(format!("{admitted} is wrongly guarded"));
     }
     Ok(())
 }

@@ -10,7 +10,7 @@ use crate::fence::Fence;
 use crate::id::Ulid;
 use crate::liveness::{Held, Reap};
 use crate::location::{GRANTS, Layout, Ledger};
-use crate::probe::{HostProbe, Pressure, Source, Totals, digits, single_line, unreadable};
+use crate::probe::{HostProbe, Pressure, Source, Totals, digits, memory_peak_of, unreadable};
 use crate::queue::{BYPASS_CAP, Blocked};
 use crate::record::GrantRecord;
 use crate::usage::{UsageEntry, cpu_usage_usec};
@@ -640,6 +640,5 @@ fn memory_peak(source: &Source, rel: &str) -> Result<u64, Error> {
         }
         dir.push(part);
     }
-    let path = dir.join("memory.peak");
-    digits(&path, &single_line(&path)?)
+    memory_peak_of(&dir)
 }

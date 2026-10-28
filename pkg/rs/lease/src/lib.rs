@@ -1,9 +1,10 @@
 //! The host-wide budget ledger: location chain, fence, liveness locks,
-//! id minter, versioned records, host probe, admission, reservations
-//! and learned peaks. The fence and every `.lock` file are never
-//! unlinked.
+//! id minter, versioned records, host probe, admission, reservations,
+//! learned peaks and Linux cgroup enforcement. The fence and every
+//! `.lock` file are never unlinked.
 
 mod admit;
+mod cgroup;
 mod fence;
 mod grant;
 mod id;
@@ -21,8 +22,14 @@ pub use admit::{
     ADMIT_PERCENT, BudgetLine, Cause, Decision, GUARD_HEADROOM_BYTES, History,
     PSI_LIMIT_HUNDREDTHS, RESUME_PERCENT, Refusal, Request, Round, SETTLE_MS, Wait,
 };
+#[cfg(target_os = "macos")]
+pub use cgroup::background_qos;
+pub use cgroup::{
+    CPU_PERIOD_US, Candidate, Delegated, Parent, REMEDY, SLICE, Scope, TERM_GRACE_MS, delegation,
+    not_a_grant_scope,
+};
 pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
-pub use grant::{Grant, Standing};
+pub use grant::{Grant, Released, Standing};
 pub use id::{Issued, ULID_LEN, Ulid, entropy, now_ms};
 pub use learn::{Folded, Ignored, LearnKey, Learned, Sample};
 pub use liveness::{Held, Liveness, Reap, RecordKind, never_unlinked};
@@ -102,6 +109,20 @@ pub enum Error {
     /// A waiter's own ticket is gone from the queue while it still
     /// holds the lock: the queue was altered outside the fence.
     TicketLost { id: u64 },
+    /// No cgroup can host the parent slice, or the slice's limits do
+    /// not hold; enforcement is never skipped.
+    DelegationMissing { why: String },
+    /// A grant's scope could not be created with its limits.
+    ScopeCreate { path: PathBuf, why: String },
+    /// A grant's scope could not be emptied or removed.
+    ScopeTeardown { path: PathBuf, why: String },
+    /// A grant reached its hard memory limit and was ended alone.
+    OverReservation {
+        path: PathBuf,
+        peak_bytes: u64,
+        reservation_bytes: u64,
+        limit_bytes: u64,
+    },
 }
 
 impl Error {
@@ -128,6 +149,10 @@ impl Error {
             Error::UnderReserve { .. } => "under-reserve",
             Error::RequestInvalid { .. } => "lease-request-invalid",
             Error::TicketLost { .. } => "ledger-ticket-lost",
+            Error::DelegationMissing { .. } => "cgroup-delegation-missing",
+            Error::ScopeCreate { .. } => "scope-create-failed",
+            Error::ScopeTeardown { .. } => "scope-teardown-failed",
+            Error::OverReservation { .. } => "over-reservation-kill",
         }
     }
 
@@ -144,7 +169,8 @@ impl Error {
             | Error::Clock { .. }
             | Error::UnderReserve { .. }
             | Error::RequestInvalid { .. }
-            | Error::TicketLost { .. } => None,
+            | Error::TicketLost { .. }
+            | Error::DelegationMissing { .. } => None,
             Error::Unusable { path, .. }
             | Error::LockBusy { path }
             | Error::Guard { path }
@@ -153,7 +179,10 @@ impl Error {
             | Error::RecordInvalid { path, .. }
             | Error::RecordTruncated { path }
             | Error::RecordVersion { path, .. }
-            | Error::ProbeUnreadable { path, .. } => Some(path),
+            | Error::ProbeUnreadable { path, .. }
+            | Error::ScopeCreate { path, .. }
+            | Error::ScopeTeardown { path, .. }
+            | Error::OverReservation { path, .. } => Some(path),
         }
     }
 }
@@ -236,6 +265,23 @@ impl std::fmt::Display for Error {
                 f,
                 "{}: ticket {id} left the queue while its waiter held it",
                 self.code()
+            ),
+            Error::DelegationMissing { why } => {
+                write!(f, "{}: {why}; {REMEDY}", self.code())
+            }
+            Error::ScopeCreate { path, why } | Error::ScopeTeardown { path, why } => {
+                write!(f, "{}: {}: {why}", self.code(), path.display())
+            }
+            Error::OverReservation {
+                path,
+                peak_bytes,
+                reservation_bytes,
+                limit_bytes,
+            } => write!(
+                f,
+                "{}: {} peaked at {peak_bytes} B of memory against a {reservation_bytes} B reservation (limit {limit_bytes} B) and was killed",
+                self.code(),
+                path.display()
             ),
         }
     }

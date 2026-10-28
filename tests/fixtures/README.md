@@ -293,7 +293,8 @@ values are printed.
 
 `lease/admit/` drives admission. Each row of `expect.txt` copies
 `lease/probe/base`, adjusts it (`MemAvailable`, memory pressure, the
-parent cgroup's `cpu.stat`, a grant scope's `memory.peak`), seeds a
+parent cgroup's `cpu.stat`, a grant scope's `memory.peak`, or on a
+kernel without it `memory.current` and `memory.stat`), seeds a
 scratch ledger with live, dead or lockless grants and a CPU history,
 and runs one admission round at a fixed clock. The outcome is one of
 admit, wait or `request-will-not-fit`, or a named refusal for an
@@ -340,10 +341,35 @@ emitted only when the position, the waiters ahead or the budget cause
 change; the cadence is 250 ms, 2 s after 8 unchanged rounds, and 1 s
 for a holder.
 
+`lease/cgroup/` drives enforcement. Each row of `walk.txt` builds a
+synthetic cgroup-v2 tree and checks which cgroup the delegation walk
+selects: the nearest one from the process's own cgroup up with `cpu`
+and `memory`, type `domain`, a writable `cgroup.subtree_control` and no
+processes of its own (the root exempt from the last terms), or
+`cgroup-delegation-missing` with the remedy, or `probe-unreadable`
+naming the file. A read-only row is elided under uid 0, which writes
+through mode bits. Each row of `slice.txt` pre-creates `webprobe.slice`
+with given limits and checks that limits matching the budget are reused,
+that any others are rewritten, and that a slice removed or altered after
+creation refuses `cgroup-delegation-missing`. The live cases run on this
+host's real hierarchy with stand-in children only: the walk passes over
+the suite's own busy cgroup; the slice is created or reused with the
+budget as its limits and survives a transient `systemd-run --user
+--scope` unit started beside it; a grant's scope carries its limits and
+its path in the grant record; release ends the scope's child by SIGTERM,
+reads its peak, deletes the record and removes the scope; a child that
+ignores SIGTERM is killed through `cgroup.kill` after the 5 s grace while
+a peer grant's child lives; an existing scope directory is never adopted;
+and a child process whose scope reaches 1.5x its 4 MiB reservation exits
+4 `over-reservation-kill` naming the peak and the reservation, while a
+peer grant's child lives. The live cases remove every cgroup they
+created and no other.
+
 `lease/structural/` holds the structural contracts' meta-fixtures. The
-never-unlink scan requires every deletion in the lease crate to sit in
-one site that refuses the fence and every `.lock` path first, and finds
-no rename anywhere; the fence scan requires every `Fence` method, every
+never-unlink scan requires every file deletion in the lease crate to sit
+in one site that refuses the fence and every `.lock` path first, every
+cgroup removal to be an `rmdir` in one site that refuses anything but a
+grant scope under `webprobe.slice`, and finds no rename anywhere; the fence scan requires every `Fence` method, every
 closure passed to `fence`, `fence_within` or `fence_probed`, and every crate function
 they reach to do file I/O only (no sleep, wait, kill, spawn or network,
 no blocking flock, mutex or join, no re-entering the fence). Each file

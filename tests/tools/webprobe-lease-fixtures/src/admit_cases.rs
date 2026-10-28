@@ -173,11 +173,17 @@ fn num(row: &Row, word: &str) -> Result<u64, String> {
         .map_err(|_| format!("{}: {word:?} is not a number", row.case))
 }
 
-/// `<mib>,<millicores>[,peak=<bytes>][,obs-mem=<mib>][,obs-cpu=<mc>][,age=<ms>][,dead|,nolock]`
+/// `<mib>,<millicores>[,peak=<bytes>|,fallback=<current>:<inactive_file>|,gone]`
+/// `[,obs-mem=<mib>][,obs-cpu=<mc>][,age=<ms>][,dead|,nolock]`
 struct GrantSpec {
     mem_mib: u64,
     millicores: u64,
     peak_bytes: Option<u64>,
+    /// A scope without `memory.peak`: `memory.current` and the
+    /// `inactive_file` of `memory.stat`.
+    fallback: Option<(u64, u64)>,
+    /// A recorded scope whose directory does not exist.
+    gone: bool,
     obs_mem_mib: Option<u64>,
     obs_cpu: Option<u64>,
     age_ms: u64,
@@ -200,6 +206,8 @@ fn grant_spec(row: &Row, text: &str) -> Result<GrantSpec, String> {
         mem_mib: num(row, mem)?,
         millicores: num(row, cpu)?,
         peak_bytes: None,
+        fallback: None,
+        gone: false,
         obs_mem_mib: None,
         obs_cpu: None,
         age_ms: DEFAULT_AGE_MS,
@@ -208,6 +216,16 @@ fn grant_spec(row: &Row, text: &str) -> Result<GrantSpec, String> {
     for part in parts {
         match part.split_once('=') {
             Some(("peak", v)) => spec.peak_bytes = Some(num(row, v)?),
+            Some(("fallback", v)) => {
+                let Some((current, inactive)) = v.split_once(':') else {
+                    return Err(format!(
+                        "{}: fallback={v} needs <current>:<inactive>",
+                        row.case
+                    ));
+                };
+                spec.fallback = Some((num(row, current)?, num(row, inactive)?));
+            }
+            None if part == "gone" => spec.gone = true,
             Some(("obs-mem", v)) => spec.obs_mem_mib = Some(num(row, v)?),
             Some(("obs-cpu", v)) => spec.obs_cpu = Some(num(row, v)?),
             Some(("age", v)) => spec.age_ms = num(row, v)?,
@@ -307,11 +325,20 @@ fn seed(row: &Row, tree: &Path) -> Result<Seeded, String> {
         let created = NOW_MS - spec.age_ms;
         let id = Ulid::from_parts(created, [n as u8 + 1; 10]).ok_or("a fixture ulid")?;
         ids.push(id.to_string());
-        let cgroup = spec
-            .peak_bytes
-            .map(|_| format!("/webprobe.slice/{id}.scope"));
+        let scoped = spec.peak_bytes.is_some() || spec.fallback.is_some() || spec.gone;
+        let cgroup = scoped.then(|| format!("/webprobe.slice/{id}.scope"));
         if let (Some(rel), Some(peak)) = (&cgroup, spec.peak_bytes) {
             write(&format!("cgroup{rel}/memory.peak"), &format!("{peak}\n"))?;
+        }
+        if let (Some(rel), Some((current, inactive))) = (&cgroup, spec.fallback) {
+            write(
+                &format!("cgroup{rel}/memory.current"),
+                &format!("{current}\n"),
+            )?;
+            write(
+                &format!("cgroup{rel}/memory.stat"),
+                &format!("anon {current}\nactive_file 0\ninactive_file {inactive}\n"),
+            )?;
         }
         let observed = spec.obs_mem_mib.is_some() || spec.obs_cpu.is_some();
         let record = GrantRecord {

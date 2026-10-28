@@ -51,7 +51,7 @@ impl Source {
 /// synthetic trees.
 #[derive(Clone, Debug)]
 pub struct ProcRoots {
-    proc: PathBuf,
+    pub(crate) proc: PathBuf,
     pub(crate) cgroup: PathBuf,
 }
 
@@ -386,7 +386,7 @@ fn pressure_field(path: &Path, line: &str, key: &str) -> Result<Pressure, Error>
 
 /// The probing process's cgroup-v2 path, as normal components below
 /// the hierarchy root. A host without the unified `0::` line is refused.
-fn cgroup_path(path: &Path) -> Result<Vec<String>, Error> {
+pub(crate) fn cgroup_path(path: &Path) -> Result<Vec<String>, Error> {
     let text = read_capped(path)?;
     let mut unified = text.lines().filter_map(|l| l.strip_prefix("0::"));
     let (Some(rel), None) = (unified.next(), unified.next()) else {
@@ -439,7 +439,7 @@ fn ancestor_limits(root: &Path, leaf: &[String]) -> Result<Vec<CgroupLimit>, Err
     Ok(out)
 }
 
-fn memory_max(path: &Path) -> Result<Option<u64>, Error> {
+pub(crate) fn memory_max(path: &Path) -> Result<Option<u64>, Error> {
     let value = single_line(path)?;
     if value == "max" {
         return Ok(None);
@@ -448,7 +448,7 @@ fn memory_max(path: &Path) -> Result<Option<u64>, Error> {
 }
 
 /// `cpu.max` as millicores, rounded down: `<quota|max> <period>`.
-fn cpu_max(path: &Path) -> Result<Option<u64>, Error> {
+pub(crate) fn cpu_max(path: &Path) -> Result<Option<u64>, Error> {
     let value = single_line(path)?;
     let [quota, period] = value.split(' ').collect::<Vec<_>>()[..] else {
         return Err(unreadable(
@@ -467,4 +467,30 @@ fn cpu_max(path: &Path) -> Result<Option<u64>, Error> {
     Ok(Some(
         (u128::from(quota) * 1000 / u128::from(period)).min(u128::from(u64::MAX)) as u64,
     ))
+}
+
+/// A cgroup's peak memory in bytes: `memory.peak`, or on a kernel
+/// without it `memory.current − inactive_file`. A cgroup that is gone,
+/// or a `memory.peak` that exists but cannot be read, refuses.
+pub(crate) fn memory_peak_of(dir: &Path) -> Result<u64, Error> {
+    let peak = dir.join("memory.peak");
+    if !dir.is_dir() {
+        return Err(unreadable(&peak, "the cgroup does not exist"));
+    }
+    match std::fs::symlink_metadata(&peak) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return digits(&peak, &single_line(&peak)?),
+    }
+    let current_path = dir.join("memory.current");
+    let current = digits(&current_path, &single_line(&current_path)?)?;
+    let stat = dir.join("memory.stat");
+    let text = read_capped(&stat)?;
+    let mut found = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("inactive_file "));
+    let (Some(inactive), None) = (found.next(), found.next()) else {
+        return Err(unreadable(&stat, "expected exactly one inactive_file line"));
+    };
+    let inactive = digits(&stat, inactive)?;
+    Ok(current.saturating_sub(inactive))
 }

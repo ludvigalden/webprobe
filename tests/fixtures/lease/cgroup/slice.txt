@@ -1,0 +1,27 @@
+# Parent-slice fixtures over a synthetic tree: the probe base (budget
+# 20% of 16384000000 B = 3276800000 B, 40% of 8000 mc = 3200 mc, so
+# cpu.max `320000 100000`) with run.scope busy and user.slice delegated.
+# `webprobe.slice` is pre-created in user.slice with the given
+# memory.max (`mem=`), cpu.max (`cpu=`, `_` for a space) and
+# subtree_control (`sub=`, `+`-joined). `drift=` alters the tree after
+# a first successful call, then verify() runs:
+#   mem    the slice's memory.max becomes `max`
+#   cpu    the slice's cpu.max becomes `max_100000`
+#   gone   the slice directory is removed
+#   above  user.slice's subtree_control drops memory
+#   sub    the slice's subtree_control drops cpu
+# Expectations: reused=, and the limits read back afterwards.
+#
+# case               outcome                     pairs
+reuse              ok                          mem=3276800000 cpu=320000_100000 sub=cpu+memory reused=yes mem-after=3276800000 cpu-after=320000_100000
+reuse-page-round   ok                          mem=3276799999 cpu=320000_100000 sub=cpu+memory reused=yes mem-after=3276799999 cpu-after=320000_100000
+rewrite-unlimited  ok                          mem=max cpu=max_100000 sub=cpu+memory reused=no mem-after=3276800000 cpu-after=320000_100000
+rewrite-tighter    ok                          mem=1073741824 cpu=100000_100000 sub=cpu+memory reused=no mem-after=3276800000 cpu-after=320000_100000
+rewrite-looser     ok                          mem=4294967296 cpu=640000_100000 sub=cpu+memory reused=no mem-after=3276800000 cpu-after=320000_100000
+rewrite-period     ok                          mem=3276800000 cpu=32000_10000 sub=cpu+memory reused=no mem-after=3276800000 cpu-after=320000_100000
+drift-memory       cgroup-delegation-missing   mem=3276800000 cpu=320000_100000 sub=cpu+memory drift=mem
+drift-cpu          cgroup-delegation-missing   mem=3276800000 cpu=320000_100000 sub=cpu+memory drift=cpu
+drift-gone         cgroup-delegation-missing   mem=3276800000 cpu=320000_100000 sub=cpu+memory drift=gone
+drift-above        cgroup-delegation-missing   mem=3276800000 cpu=320000_100000 sub=cpu+memory drift=above
+drift-sub          cgroup-delegation-missing   mem=3276800000 cpu=320000_100000 sub=cpu+memory drift=sub
+garbage-memory     probe-unreadable            mem=lots cpu=320000_100000 sub=cpu+memory file=cgroup/host.slice/user.slice/webprobe.slice/memory.max
