@@ -46,4 +46,6 @@ locator-malformed              refusals/locator-malformed.kdl
 locator-ordinal                refusals/locator-ordinal.kdl
 locator-predicate              refusals/locator-predicate.kdl
 locator-regex                  refusals/locator-regex.kdl
+reserve-exceeds-budget         refusals/reserve-exceeds.kdl
+under-reserve                  refusals/reserve-under.kdl
 static-vacuous                 refusals/static-vacuous.kdl

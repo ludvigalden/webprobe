@@ -1,0 +1,1 @@
+probe "b" { reserve memory-mib=1000000000; page { goto "https://a.test/"; expect "1" eq 1 } }

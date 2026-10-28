@@ -565,6 +565,14 @@ fn vet_document(root: Option<PathBuf>, shared: &Shared) -> Result<Vetted, Failur
     }
     match webprobe_plan::lower(&reading, &root) {
         Ok(plan) => {
+            let reserve_events = vet_reservation(&plan, &shown)?;
+            if !reserve_events.is_empty() {
+                let count = reserve_events.len();
+                return Ok(Vetted {
+                    events: reserve_events,
+                    verdict: refused(count, runid, &interrupt::lock(shared).limits),
+                });
+            }
             let (source, class) = match plan.class_source() {
                 ClassSource::Declared => ("declared", plan.class().name().to_owned()),
                 _ => ("default", plan.class().name().to_owned()),
@@ -651,4 +659,262 @@ fn refused(count: usize, runid: String, limits: &[Limitation]) -> VerdictRecord 
         record = record.with_line(limit.to_string());
     }
     record
+}
+
+/// A `reserve` header's violations, one refusal event per field below
+/// its class default or above the effective budget. The fenced probe
+/// runs outside the run lock, like the id mint. No header: no probe.
+fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event>, Failure> {
+    let Some(reserve) = plan.reservation() else {
+        return Ok(Vec::new());
+    };
+    let name = plan.class().name();
+    let class = match plan.class() {
+        webprobe_plan::Class::Light => webprobe_lease::Class::Light,
+        _ => webprobe_lease::Class::Full,
+    };
+    let cores = match reserve.cores.as_deref() {
+        Some(spelling) => Some(millicores(spelling).ok_or_else(|| {
+            Failure::infra(format!(
+                "vet: `cores {spelling}` does not parse as a decimal"
+            ))
+        })?),
+        None => None,
+    };
+    let budget = webprobe_lease::locate()
+        .and_then(|ledger| {
+            ledger.fence_probed(
+                "vet-reserve",
+                &webprobe_lease::Source::host(),
+                |_fence, probe| Ok(probe.admission.budget),
+            )
+        })
+        .map_err(|error| match error {
+            webprobe_lease::Error::ProbeUnreadable { path, why } => {
+                Failure::coded(Code::ProbeUnreadable, format!("{}: {why}", path.display()))
+            }
+            other => Failure::infra(format!("ledger: {other}")),
+        })?;
+    let mut events = Vec::new();
+    let site = &reserve.site;
+    let mut push = |code: webprobe_plan::Code, message: String| {
+        events.push(Event::refusal(Refusal::new(
+            if Path::new(&site.path) == shown {
+                "<stdin>".to_owned()
+            } else {
+                site.path.clone()
+            },
+            site.line,
+            site.column,
+            code.spelling(),
+            message.replace(&*shown.to_string_lossy(), "<stdin>"),
+        )));
+    };
+    if let Some(v) = reserve.memory_mib.filter(|v| *v < class.default_mem_mib()) {
+        push(
+            webprobe_plan::Code::UnderReserve,
+            format!(
+                "`reserve memory-mib={v}` is below the {name} class default of {} MiB",
+                class.default_mem_mib()
+            ),
+        );
+    }
+    if let Some(v) = reserve.memory_mib
+        && u128::from(v) << 20 > u128::from(budget.memory_bytes)
+    {
+        push(
+            webprobe_plan::Code::ReserveExceedsBudget,
+            format!(
+                "`reserve memory-mib={v}` is above the effective budget of {} bytes",
+                budget.memory_bytes
+            ),
+        );
+    }
+    if let Some(cores) = cores {
+        if cores < i128::from(class.default_millicores()) {
+            push(
+                webprobe_plan::Code::UnderReserve,
+                format!(
+                    "`reserve cores={}` is below the {name} class default of {} millicores",
+                    reserve.cores.as_deref().unwrap_or(""),
+                    class.default_millicores()
+                ),
+            );
+        }
+        if cores > i128::from(budget.millicores) {
+            push(
+                webprobe_plan::Code::ReserveExceedsBudget,
+                format!(
+                    "`reserve cores={}` is above the effective budget of {} millicores",
+                    reserve.cores.as_deref().unwrap_or(""),
+                    budget.millicores
+                ),
+            );
+        }
+    }
+    Ok(events)
+}
+
+/// A `cores` spelling in integer millicores, fractional millicores
+/// rounded up, saturated at u64::MAX; negative spellings stay negative.
+/// `None` for a spelling outside the schema's number grammar.
+fn millicores(spelling: &str) -> Option<i128> {
+    let (negative, rest) = match spelling.as_bytes().first() {
+        Some(b'+') => (false, &spelling[1..]),
+        Some(b'-') => (true, &spelling[1..]),
+        _ => (false, spelling),
+    };
+    let (digits, shift) = if let Some(hex) = rest.strip_prefix("0x") {
+        (digit_vec(hex, 16)?, 0)
+    } else if let Some(octal) = rest.strip_prefix("0o") {
+        (digit_vec(octal, 8)?, 0)
+    } else if let Some(binary) = rest.strip_prefix("0b") {
+        (digit_vec(binary, 2)?, 0)
+    } else {
+        decimal_digits(rest)?
+    };
+    if digits.is_empty() {
+        return Some(0);
+    }
+    let power = shift.checked_add(3)?;
+    let (floor_m, ceil_m) = magnitude(&digits, power);
+    Some(if negative {
+        -i128::try_from(floor_m.unwrap_or(u128::MAX)).unwrap_or(i128::MAX)
+    } else {
+        i128::try_from(ceil_m.unwrap_or(u128::MAX))
+            .unwrap_or(i128::MAX)
+            .min(i128::from(u64::MAX))
+    })
+}
+
+/// The floor and ceiling of `|value| · 1000` for `value` = digits ·
+/// 10^shift with no leading zero; `None` marks a magnitude at or above
+/// u128, which every caller treats as saturating.
+fn magnitude(digits: &[u8], shift: i32) -> (Option<u128>, Option<u128>) {
+    if shift >= 0 {
+        if i64::from(shift) + digits.len() as i64 > 40 {
+            return (None, None);
+        }
+        match integer(digits) {
+            None => (None, None),
+            Some(value) => {
+                let scaled = pow10(shift as u32).and_then(|p| value.checked_mul(p));
+                let exact = Some(scaled.unwrap_or(u128::MAX));
+                (exact, exact)
+            }
+        }
+    } else {
+        let cut = usize::try_from(-i64::from(shift)).unwrap_or(usize::MAX);
+        if cut >= digits.len() {
+            // |value| is in (0, 1), so a thousandth of it is too.
+            return (Some(0), Some(1));
+        }
+        if digits.len() - cut > 40 {
+            return (None, None);
+        }
+        match integer(&digits[..digits.len() - cut]) {
+            None => (None, None),
+            Some(quotient) => {
+                let rest = !digits[digits.len() - cut..].iter().all(|&d| d == 0);
+                (Some(quotient), Some(quotient + u128::from(rest)))
+            }
+        }
+    }
+}
+
+/// The digit run as an integer, `None` once it leaves u128. The run
+/// must be short enough that the loop is bounded.
+fn integer(digits: &[u8]) -> Option<u128> {
+    let mut value: u128 = 0;
+    for &digit in digits {
+        value = value.checked_mul(10)?.checked_add(u128::from(digit))?;
+    }
+    Some(value)
+}
+
+/// Ten to the `power`, `None` once it leaves u128.
+fn pow10(power: u32) -> Option<u128> {
+    let mut out: u128 = 1;
+    for _ in 0..power {
+        out = out.checked_mul(10)?;
+    }
+    Some(out)
+}
+
+/// A digit run in base `radix`, separators skipped. `None` for a run
+/// outside the grammar or an empty run.
+fn digit_vec(text: &str, radix: u8) -> Option<Vec<u8>> {
+    let mut digits = Vec::new();
+    for byte in text.bytes() {
+        let digit = match byte {
+            b'_' => continue,
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => return None,
+        };
+        if digit >= radix {
+            return None;
+        }
+        digits.push(digit);
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    Some(digits)
+}
+
+/// A decimal spelling's significant digits and decimal exponent: the
+/// value is the digits · 10^shift. `None` for a spelling outside the
+/// grammar.
+fn decimal_digits(rest: &str) -> Option<(Vec<u8>, i32)> {
+    let (mantissa, exponent) = match rest.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent_of(exponent)?),
+        None => (rest, 0),
+    };
+    let (int_part, frac_part) = match mantissa.split_once('.') {
+        Some((int_part, frac_part)) => (int_part, frac_part),
+        None => (mantissa, ""),
+    };
+    let mut digits = digit_vec(int_part, 10)?;
+    // The fraction is optional and, when written, always non-empty;
+    // only an absent one leaves this run empty.
+    if !frac_part.is_empty() {
+        digits.extend(digit_vec(frac_part, 10)?);
+    }
+    let shift = exponent.checked_sub(i32::try_from(frac_part.len()).ok()?)?;
+    let first = digits.iter().position(|&digit| digit != 0);
+    let digits = match first {
+        Some(first) => digits.split_off(first),
+        None => Vec::new(),
+    };
+    Some((digits, shift))
+}
+
+/// An exponent's signed value, capped at ±10 000: beyond that every
+/// conversion saturates anyway.
+fn exponent_of(text: &str) -> Option<i32> {
+    let (negative, digits) = match text.as_bytes().first() {
+        Some(b'+') => (false, &text[1..]),
+        Some(b'-') => (true, &text[1..]),
+        _ => (false, text),
+    };
+    let mut value: u32 = 0;
+    let mut count = 0;
+    for byte in digits.bytes() {
+        match byte {
+            b'_' => continue,
+            b'0'..=b'9' => {
+                count += 1;
+                value = value
+                    .saturating_mul(10)
+                    .saturating_add(u32::from(byte - b'0'));
+            }
+            _ => return None,
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let magnitude = value.min(10_000) as i32;
+    Some(if negative { -magnitude } else { magnitude })
 }

@@ -42,6 +42,8 @@ process-mismatch.kdl                 2    process-option-mismatch
 process-options-differ.kdl           2    process-option-mismatch
 process-repeated.kdl                 2    process-option-repeated
 rebinding.kdl                        2    rebinding
+reserve-exceeds.kdl                  2    reserve-exceeds-budget
+reserve-under.kdl                    2    under-reserve
 scrape-unbound-name.kdl              2    unbound-variable
 screenshot-both.kdl                  2    screenshot-one-of
 screenshot-none.kdl                  2    screenshot-one-of

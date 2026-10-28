@@ -124,6 +124,10 @@ codes! {
         "a locator regular expression that does not compile";
     StaticVacuous => "static-vacuous",
         "a probe with no check site, so no run of it can claim anything";
+    UnderReserve => "under-reserve",
+        "a `reserve` field below the class default";
+    ReserveExceedsBudget => "reserve-exceeds-budget",
+        "a `reserve` field above the effective resource budget";
 }
 
 impl fmt::Display for Code {

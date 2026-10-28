@@ -10,7 +10,7 @@ use webprobe_kdl::{Item, Reading, TypedItem};
 
 use crate::class::{self, Class, ClassSource, Mark};
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
-use crate::refusal::{Code, Refusal, Refusals};
+use crate::refusal::{Code, Refusal, Refusals, Site};
 use crate::tree::{At, Forest};
 
 /// A document the plan accepted, with the facts the verdict reports.
@@ -22,6 +22,19 @@ pub struct Plan {
     wait_cap_ms: u64,
     check_sites: usize,
     imports: usize,
+    reserve: Option<ReserveDecl>,
+}
+
+/// A document's declared `reserve` header, exactly as the document
+/// wrote it. Unit conversion (a `cores` spelling to millicores) stays
+/// with the caller; the plan never converts units.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReserveDecl {
+    /// The header item's site.
+    pub site: Site,
+    pub memory_mib: Option<u64>,
+    /// The `cores` value as the document spelled it.
+    pub cores: Option<String>,
 }
 
 impl Plan {
@@ -47,6 +60,11 @@ impl Plan {
 
     pub fn imports(&self) -> usize {
         self.imports
+    }
+
+    /// The declared `reserve` header, or none.
+    pub fn reservation(&self) -> Option<&ReserveDecl> {
+        self.reserve.as_ref()
     }
 }
 
@@ -116,6 +134,7 @@ pub fn lower(reading: &Reading<Item>, root: &Path) -> Result<Plan, LowerError> {
         wait_cap_ms: header.wait_cap_ms,
         check_sites,
         imports,
+        reserve: header.reserve,
     })
 }
 
@@ -124,6 +143,7 @@ pub(crate) struct Header {
     pub(crate) class: Class,
     pub(crate) class_source: ClassSource,
     pub(crate) wait_cap_ms: u64,
+    pub(crate) reserve: Option<ReserveDecl>,
     pub(crate) has_base: bool,
     pub(crate) forbid_eval: bool,
     pub(crate) forbid_duration_waits: bool,
@@ -166,6 +186,7 @@ impl<'r> Lowering<'_, 'r> {
             class: Class::Full,
             class_source: ClassSource::Default,
             wait_cap_ms: WAIT_CAP_DEFAULT_MS,
+            reserve: None,
             has_base: false,
             forbid_eval: false,
             forbid_duration_waits: false,
@@ -219,6 +240,15 @@ impl<'r> Lowering<'_, 'r> {
                         );
                     } else {
                         header.wait_cap_ms = cap.ms;
+                    }
+                }
+                Some(Item::Reserve(decl)) => {
+                    if header.reserve.is_none() {
+                        header.reserve = Some(ReserveDecl {
+                            site: self.forest.node(at).site.clone(),
+                            memory_mib: decl.memory_mib,
+                            cores: decl.cores.clone().map(|cores| cores.as_str().to_owned()),
+                        });
                     }
                 }
                 Some(Item::Base(_)) => header.has_base = true,

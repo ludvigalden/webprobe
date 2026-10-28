@@ -78,6 +78,13 @@ stream must equal `events.ndjson` and `result.json` byte for byte.
 it. `via=<code>` marks a code that an earlier stage always reports
 first.
 
+The `reserve` refusals compare the declared values against the lease
+crate's class defaults and the host budget from one fenced probe, so
+`reserve-under.kdl` (class light, 95 MiB under the 96 MiB light
+default) is decided by the default alone, and `reserve-exceeds.kdl`
+declares 1000000000 MiB, above any budget this side of a petabyte of
+RAM; both stay host-independent.
+
 `report/` is the fixture suite for the report crate's exit computation.
 No verb reaches exits 1, 3 and 5 until documents run, so each case is
 an outcome script replayed by `tests/tools/webprobe-report-replay`, a

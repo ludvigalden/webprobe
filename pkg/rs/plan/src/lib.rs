@@ -14,5 +14,5 @@ mod tree;
 
 pub use class::{Class, ClassSource};
 pub use locator::{Locator, Match, parse as parse_locator};
-pub use lower::{LowerError, Plan, lower};
+pub use lower::{LowerError, Plan, ReserveDecl, lower};
 pub use refusal::{Code, Refusal, Site};
