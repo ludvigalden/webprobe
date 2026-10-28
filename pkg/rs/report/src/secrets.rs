@@ -236,6 +236,10 @@ pub(crate) fn redact_event(event: &mut Event, secrets: &Secrets) -> Result<(), R
             secrets.redact_text(&mut refusal.message)
         }
         Event::Note(note) => secrets.redact_text(&mut note.text),
+        Event::Progress(progress) => progress
+            .texts_mut()
+            .into_iter()
+            .try_for_each(|text| secrets.redact_text(text)),
         Event::Verdict(record) => redact_verdict(record, secrets),
     }
 }

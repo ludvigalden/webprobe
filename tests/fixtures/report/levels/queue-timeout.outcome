@@ -1,0 +1,19 @@
+# A wait that times out: the timeout is the infrastructure verdict, so
+# quiet still shows it through the exit and cause while the progress
+# lines themselves are suppressed. The steps are the report crate's
+# contract shape only, here so every grade appears; infra outranks them.
+progress queue position 1 budget=mem_96%_cpu_32%_psi-mem_0.35%
+progress queue timeout 700
+queued 700 timeout
+infra lease-timeout
+note class full (declared)
+note driver connected over the protocol socket
+note cdp Page.navigate sent
+note net GET https://example.test/ 200
+note console page script loaded
+note locator css=h1 matched 1
+note flow branch taken: if banner-visible
+note lease ledger read
+step ok - path=page:main/1 node=goto ms=120
+step ok - path=page:main/2 node=text as=title value=Example show=value ms=4
+step error - locator-zero path=page:main/3 node=click ms=1000

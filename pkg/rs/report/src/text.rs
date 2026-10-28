@@ -16,8 +16,9 @@ pub(crate) fn encode(event: &Event, out: &mut impl Write, err: &mut impl Write) 
         Event::Step(step) => step_line(step),
         Event::Refusal(refusal) => refusal_line(refusal),
         Event::Note(note) => format!("{} {}", note.kind.spelling(), note.text),
+        Event::Progress(progress) => format!("{} {}", progress.kind().spelling(), progress.text()),
     };
-    let stderr = matches!(event, Event::Refusal(_))
+    let stderr = matches!(event, Event::Refusal(_) | Event::Progress(_))
         || matches!(event, Event::Note(note) if matches!(note.kind, NoteKind::Queue | NoteKind::Lease));
     if stderr {
         writeln!(err, "{line}")

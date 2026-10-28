@@ -1,8 +1,9 @@
 //! The outcome script: one step, cell, condition or declaration per line.
 
 use webprobe_report::{
-    Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event, Limitation,
-    NotRunCause, NoteKind, Run, SecretSource, Secrets, Show, SkipReason, Status, Step,
+    Ahead, Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event,
+    LeaseProgress, Limitation, NotRunCause, NoteKind, Progress, QueueOutcome, QueueProgress, Run,
+    SecretSource, Secrets, Show, SkipReason, Status, Step,
 };
 
 /// The check kinds as scripts spell them.
@@ -22,6 +23,7 @@ const CHECKS: [(&str, Check); 8] = [
 pub(crate) enum Entry {
     Step(usize),
     Note(NoteKind, String),
+    Progress(Progress),
 }
 
 /// The run and the order its steps and notes were written in.
@@ -33,6 +35,8 @@ pub(crate) struct Script {
     pub(crate) secrets: Secrets,
     /// Text artifacts the script declared, by name and content.
     pub(crate) artifacts: Vec<(String, String)>,
+    /// The `queued` line: milliseconds queued and how the queue ended.
+    pub(crate) queued: Option<(u64, QueueOutcome)>,
 }
 
 impl Script {
@@ -43,6 +47,7 @@ impl Script {
             .map(|entry| match entry {
                 Entry::Step(index) => Event::step(self.run.steps()[*index].clone()),
                 Entry::Note(kind, text) => Event::note(*kind, text.clone()),
+                Entry::Progress(progress) => Event::progress(progress.clone()),
             })
             .collect()
     }
@@ -78,6 +83,7 @@ struct State {
     order: Vec<Entry>,
     secrets: Secrets,
     artifacts: Vec<(String, String)>,
+    queued: Option<(u64, QueueOutcome)>,
 }
 
 impl State {
@@ -88,6 +94,7 @@ impl State {
             order: self.order,
             secrets: self.secrets,
             artifacts: self.artifacts,
+            queued: self.queued,
         }
     }
 
@@ -138,6 +145,17 @@ impl State {
                     .find(|note| note.spelling() == *kind)
                     .ok_or_else(|| format!("unknown note kind {kind:?}"))?;
                 self.order.push(Entry::Note(kind, text.join(" ")));
+            }
+            ["progress", rest @ ..] => self.order.push(Entry::Progress(progress_of(rest)?)),
+            ["queued", ms, outcome] => {
+                if self.queued.is_some() {
+                    return Err("a script has at most one queued line".to_owned());
+                }
+                let outcome = QueueOutcome::ALL
+                    .into_iter()
+                    .find(|o| o.spelling() == *outcome)
+                    .ok_or_else(|| format!("unknown queue outcome {outcome:?}"))?;
+                self.queued = Some((number(ms)?, outcome));
             }
             ["secret", name, source, value] => {
                 let source_of = SecretSource::ALL
@@ -209,6 +227,64 @@ fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
         }
     }
     Ok(step.with_detail(detail))
+}
+
+/// A `progress` line's payload; the grammar is in the tool's help.
+/// In `budget=` an underscore stands for a space.
+fn progress_of(fields: &[&str]) -> Result<Progress, String> {
+    Ok(match fields {
+        ["queue", "position", n, rest @ ..] => {
+            let mut ahead_of = Vec::new();
+            let mut budget = None;
+            for field in rest {
+                match field.split_once('=') {
+                    Some(("ahead", list)) => {
+                        for waiter in list.split(',') {
+                            let [label, purpose, class] = waiter.split('/').collect::<Vec<_>>()[..]
+                            else {
+                                return Err(format!("ahead entry {waiter:?} is not L/P/C"));
+                            };
+                            ahead_of.push(Ahead::new(label, purpose, class));
+                        }
+                    }
+                    Some(("budget", line)) => budget = Some(line.replace('_', " ")),
+                    _ => return Err(format!("unknown position option {field:?}")),
+                }
+            }
+            Progress::Queue(QueueProgress::Position {
+                position: number(n)?,
+                ahead_of,
+                budget,
+            })
+        }
+        ["queue", "backfilled", by, count] => Progress::Queue(QueueProgress::Backfilled {
+            by: (*by).to_owned(),
+            count: number(count)?,
+        }),
+        ["queue", "granted", id, ms] => Progress::Queue(QueueProgress::Granted {
+            id: (*id).to_owned(),
+            queued_ms: number(ms)?,
+        }),
+        ["queue", "refused", code, message @ ..] if !message.is_empty() => {
+            Progress::Queue(QueueProgress::Refused {
+                code: (*code).to_owned(),
+                message: message.join(" "),
+            })
+        }
+        ["queue", "timeout", ms] => Progress::Queue(QueueProgress::Timeout {
+            waited_ms: number(ms)?,
+        }),
+        ["lease", "granted", id] => Progress::Lease(LeaseProgress::Granted {
+            id: (*id).to_owned(),
+        }),
+        ["lease", "released", id] => Progress::Lease(LeaseProgress::Released {
+            id: (*id).to_owned(),
+        }),
+        ["lease", "revoked", id] => Progress::Lease(LeaseProgress::Revoked {
+            id: (*id).to_owned(),
+        }),
+        _ => return Err(format!("unrecognised progress `{}`", fields.join(" "))),
+    })
 }
 
 /// `duration-wait <ms> reason=R`, `optional-miss <code>`,

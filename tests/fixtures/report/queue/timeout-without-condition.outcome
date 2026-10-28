@@ -1,0 +1,3 @@
+# a timeout with no lease-timeout condition: contradictory
+queued 700 timeout
+step ok expect

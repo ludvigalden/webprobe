@@ -1,0 +1,43 @@
+# Queue backfill fixtures. Each row copies ../probe/base (budget 3125 MiB
+# and 3200 millicores; MemAvailable 8000000 kB; memory PSI 0.35), seeds
+# live grants, queues a head request at the fixed clock, optionally
+# seeds the head's consecutive-bypass count, then requests a candidate.
+#
+# EASY-backfill: the head's shadow time is the earliest of now and each
+# live grant's deadline at which the budget left by the grants still
+# running then fits the head (CPU the parent uses beyond the grants
+# never ends). A candidate admitted now may go ahead of the head when it
+# ends by the shadow time, or when head and candidate both fit at it,
+# and never once the head has been bypassed 3 times in a row.
+#
+# Inputs: grant=<mib>,<mc>,<ms to deadline> (repeatable; created 60000 ms
+# ago); head=<mib>,<mc>; cand=<mib>,<mc>,<max duration ms>;
+# bypassed=<n> (seeded for the head, by "seed"); parent=<smoothed mc>
+# (default 0).
+# Outputs: outcome granted|queued; blocked=<codes> (queued only);
+# bypassed-after=<n> (the head's count in the ticket counter file);
+# head-event=<by>:<count>|none (the backfilled event the head's next
+# round emits).
+#
+# Every value was computed by hand from the numbers above.
+#
+# case                 outcome  pairs
+
+# Shadow at the grant's deadline (+100000): 3125 free fits the 2500 head.
+# The candidate ends exactly at the shadow time.
+ends-by-shadow         granted  grant=2000,1000,100000 head=2500,1000 cand=1000,250,100000 bypassed-after=1 head-event=cand:1
+# One millisecond past the shadow, and 2500 + 1000 > 3125 at it.
+overruns-shadow        queued   grant=2000,1000,100000 head=2500,1000 cand=1000,250,100001 blocked=head-first bypassed-after=0 head-event=none
+# Past the shadow, but 1500 + 1000 <= 3125 at it.
+overruns-both-fit      granted  grant=2000,1000,100000 head=1500,1000 cand=1000,250,100001 bypassed-after=1 head-event=cand:1
+# 1500 mc of parent CPU is unattributed and never ends: 3200 - 1500 =
+# 1700 < 1800 at every instant, so the head never fits.
+head-never-fits        queued   grant=1000,1000,100000 parent=2500 head=1000,1800 cand=100,100,1000 blocked=head-first bypassed-after=0 head-event=none
+# The candidate does not fit now: 2000 + 1200 > 3125.
+cand-must-wait         queued   grant=2000,1000,100000 head=2500,1000 cand=1200,250,1000 blocked=budget-memory bypassed-after=0 head-event=none
+
+# K = 3 consecutive bypasses per head, then only the head.
+k-after-0              granted  grant=2000,1000,100000 head=2500,1000 cand=1000,250,100000 bypassed=0 bypassed-after=1 head-event=cand:1
+k-after-1              granted  grant=2000,1000,100000 head=2500,1000 cand=1000,250,100000 bypassed=1 bypassed-after=2 head-event=cand:2
+k-after-2              granted  grant=2000,1000,100000 head=2500,1000 cand=1000,250,100000 bypassed=2 bypassed-after=3 head-event=cand:3
+k-after-3              queued   grant=2000,1000,100000 head=2500,1000 cand=1000,250,100000 bypassed=3 blocked=bypass-cap bypassed-after=3 head-event=seed:3

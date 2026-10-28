@@ -1,0 +1,17 @@
+# A request the budget can never hold is refused by name, never queued:
+# the refusal is the infrastructure verdict at every level. The steps
+# are the contract shape only, so every grade appears.
+progress queue refused request-will-not-fit the reservation can never fit within the resource budget
+queued 0 refused
+infra request-will-not-fit
+note class full (declared)
+note driver connected over the protocol socket
+note cdp Page.navigate sent
+note net GET https://example.test/ 200
+note console page script loaded
+note locator css=h1 matched 1
+note flow branch taken: if banner-visible
+note lease ledger read
+step ok - path=page:main/1 node=goto ms=120
+step ok - path=page:main/2 node=text as=title value=Example show=value ms=4
+step FAIL expect path=page:main/3 node=expect ms=2

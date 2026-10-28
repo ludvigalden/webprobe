@@ -101,6 +101,11 @@ cell run|bail|infra <key=value>...      # cells are numbered from 0
 limit <limitation> | limit each-truncated <items>
 usage | refused | infra <code> | interrupted <code> | leak <hits>
 note <kind> <text...>                   # flow queue lease class net locator console cdp driver
+progress queue position <n> [ahead=L/P/C,...] [budget=B]   # `_` in B is a space
+progress queue backfilled <by> <count> | progress queue granted <id> <ms>
+progress queue refused <code> <message...> | progress queue timeout <ms>
+progress lease granted|released|revoked <id>
+queued <ms> granted|refused|timeout     # the summary's queue time and outcome
 secret <name> <source> <value>          # capture param let provider env
 taint <name> <derived>                  # a value interpolated from <name>
 artifact <name> <text...>               # a text artifact in the run directory
@@ -138,8 +143,8 @@ never a pass-through.
 
 The sets are `precedence/` (every exit row and every ordered pair of
 the eight condition classes), `absent-target/`, `example-c/`,
-`vacuity/`, `elisions/`, `cells/`, `levels/`, `redaction/` and
-`persistence/`. Their `expect.txt` rows read
+`vacuity/`, `elisions/`, `cells/`, `levels/`, `redaction/`,
+`persistence/` and `queue/`. Their `expect.txt` rows read
 `case exit cause [options]`, where `cause` is the code behind the
 winning condition or `-`. Options `sites=`, `not-run=`, `waits=`,
 `optional=`, `eval=`, `skipped=` and `limits=` must equal the text
@@ -166,7 +171,19 @@ harness:
 | `debug` | `console`, `cdp`, `driver` |
 
 The `json` document carries no `queue` or `lease` events, and the text
-encoding writes them to stderr only. A capture's text line follows its
+encoding writes them to stderr only. A `progress` line is the
+structured queue or lease payload: in `ndjson` its object carries
+`type`, `event` and exactly the fields the line gives (`position`,
+`aheadOf[{label, purpose, class}]` and `budget`, null unless the budget
+blocks; `by` and `count`; `id` and `queued_ms`; `code` and `message`;
+`waited_ms`; or `id`), and its text line opens with `<kind> <event>`
+and ends in `; budget <line>` exactly when a budget is given. The json
+summary carries `queued_ms` and `queue_outcome` at every level.
+
+In `queue/`, a refused or timed-out queue must sit beside an
+infrastructure condition (a timeout beside `lease-timeout`) and a grant
+never beside `lease-timeout`; a script that breaks this is refused
+with 125. The replay prints `queue <outcome> queued_ms=<n>`. A capture's text line follows its
 `show=`, while its `ndjson` record keeps the value and `show`. A script
 must exercise every grade in the table.
 
@@ -305,6 +322,23 @@ folds samples at release (EWMA, alpha 0.5, rounded up) and checks the
 stored record and the reservation it then resolves to. A second process
 proves the release write runs under the fence, and a flat root names
 the file with the writer's uid.
+
+`lease/queue/` drives the queue. A lease request ends in exactly one of
+granted, queued, refused (named) or timeout; the suite reaches all four
+through the one entry point, checks the progress events each emits,
+and requires the list of outcomes that proceed without a grant to be
+empty. Each row of `backfill.txt` seeds live grants with deadlines,
+queues a head and requests a later candidate: the candidate may go
+first only when it fits now and either ends by the head's shadow time
+or fits beside the head at it, and never once the head has been
+bypassed 3 times in a row; the row checks the stored bypass count and
+the `backfilled` event the head's next round emits. Real child
+processes witness ticket order across processes, a SIGKILLed waiter's
+ticket reclaimed on the next round with its lock file kept, and a wait
+that expires ending `lease-timeout` with exit 4. Position events are
+emitted only when the position, the waiters ahead or the budget cause
+change; the cadence is 250 ms, 2 s after 8 unchanged rounds, and 1 s
+for a holder.
 
 `lease/structural/` holds the structural contracts' meta-fixtures. The
 never-unlink scan requires every deletion in the lease crate to sit in

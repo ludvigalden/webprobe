@@ -5,11 +5,14 @@
 
 mod admit;
 mod fence;
+mod grant;
 mod id;
 mod learn;
 mod liveness;
 mod location;
 mod probe;
+mod progress;
+mod queue;
 mod record;
 mod reserve;
 mod usage;
@@ -19,6 +22,7 @@ pub use admit::{
     PSI_LIMIT_HUNDREDTHS, RESUME_PERCENT, Refusal, Request, Round, SETTLE_MS, Wait,
 };
 pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
+pub use grant::{Grant, Standing};
 pub use id::{Issued, ULID_LEN, Ulid, entropy, now_ms};
 pub use learn::{Folded, Ignored, LearnKey, Learned, Sample};
 pub use liveness::{Held, Liveness, Reap, RecordKind, never_unlinked};
@@ -29,6 +33,14 @@ pub use location::{
 pub use probe::{
     Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, HostProbe, Pressure,
     ProcRoots, Reported, Source, Totals,
+};
+pub use progress::{
+    BACKOFF_POLL_MS, Cadence, HEAD_POLL_MS, HOLDER_POLL_MS, LeaseEvent, Progress, QueueEvent,
+    STABLE_POLLS, Waiter,
+};
+pub use queue::{
+    BYPASS_CAP, Blocked, DEFAULT_MAX_DURATION_MS, DEFAULT_WAIT_TIMEOUT_MS, LeaseRequest, Outcome,
+    Probes, Refused, SILENT_PROCEED, Status, Ticket, TimedOut,
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 pub use reserve::{Declared, LEARN_MIN_RUNS, Origin, Reservation, resolve};
@@ -85,6 +97,11 @@ pub enum Error {
         declared: u64,
         default: u64,
     },
+    /// A lease request carries a value peers could not read back.
+    RequestInvalid { why: String },
+    /// A waiter's own ticket is gone from the queue while it still
+    /// holds the lock: the queue was altered outside the fence.
+    TicketLost { id: u64 },
 }
 
 impl Error {
@@ -109,6 +126,8 @@ impl Error {
             Error::RecordVersion { .. } => "ledger-record-version",
             Error::ProbeUnreadable { .. } => "probe-unreadable",
             Error::UnderReserve { .. } => "under-reserve",
+            Error::RequestInvalid { .. } => "lease-request-invalid",
+            Error::TicketLost { .. } => "ledger-ticket-lost",
         }
     }
 
@@ -123,7 +142,9 @@ impl Error {
             | Error::IdExhausted { .. }
             | Error::Entropy { .. }
             | Error::Clock { .. }
-            | Error::UnderReserve { .. } => None,
+            | Error::UnderReserve { .. }
+            | Error::RequestInvalid { .. }
+            | Error::TicketLost { .. } => None,
             Error::Unusable { path, .. }
             | Error::LockBusy { path }
             | Error::Guard { path }
@@ -208,6 +229,12 @@ impl std::fmt::Display for Error {
             } => write!(
                 f,
                 "{}: {field} {declared} is below the class default {default}",
+                self.code()
+            ),
+            Error::RequestInvalid { why } => write!(f, "{}: {why}", self.code()),
+            Error::TicketLost { id } => write!(
+                f,
+                "{}: ticket {id} left the queue while its waiter held it",
                 self.code()
             ),
         }

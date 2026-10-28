@@ -78,7 +78,7 @@ fn expected(script: &str) -> Result<Vec<Expected>, String> {
             .split_whitespace()
             .collect();
         match fields.as_slice() {
-            ["note", kind, ..] => out.push(Expected {
+            ["note", kind, ..] | ["progress", kind, ..] => out.push(Expected {
                 kind: (*kind).to_owned(),
                 grade: (*kind).to_owned(),
                 capture: None,
@@ -137,6 +137,8 @@ pub(crate) fn one(
     let text =
         fs::read_to_string(script).map_err(|error| format!("{}: {error}", script.display()))?;
     let events = expected(&text)?;
+    let progress = progress_lines(&text)?;
+    let queued = queued_line(&text)?;
     let mut problems = Vec::new();
     let mut census = Vec::new();
     for level in LEVELS {
@@ -194,6 +196,8 @@ pub(crate) fn one(
         }
         let (text_out, text_err) = &per_format["text"];
         text_streams(level, &admitted, text_out, text_err, ndjson, &mut problems);
+        progress_payloads(level, &progress, ndjson, text_err, &mut problems);
+        queue_summary(level, queued.as_ref(), json, &mut problems);
     }
     for grade in GRADES {
         if !events.iter().any(|e| e.grade == grade) {
@@ -293,6 +297,216 @@ fn text_streams(
                 "ndjson/{level}: the {name} record does not carry its value and show={show}"
             ));
         }
+    }
+}
+
+/// One structured progress event as the script writes it, read without
+/// the product's help: its kind, event name, the fields the ndjson
+/// object must carry, and the budget line when one is given.
+struct ProgressLine {
+    kind: String,
+    event: String,
+    fields: Vec<(String, serde_json::Value)>,
+}
+
+/// The `progress` lines in written order.
+fn progress_lines(script: &str) -> Result<Vec<ProgressLine>, String> {
+    use serde_json::{Value, json};
+    let mut out = Vec::new();
+    for line in script.lines() {
+        let fields: Vec<&str> = line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        let ["progress", kind, event, rest @ ..] = fields.as_slice() else {
+            continue;
+        };
+        let number = |word: &str| -> Result<Value, String> {
+            word.parse::<u64>()
+                .map(|n| json!(n))
+                .map_err(|_| format!("progress number {word:?}"))
+        };
+        let pairs: Vec<(&str, Value)> = match (*kind, *event, rest) {
+            ("queue", "position", [n, options @ ..]) => {
+                let mut ahead = Vec::new();
+                let mut budget = Value::Null;
+                for option in options {
+                    if let Some(list) = option.strip_prefix("ahead=") {
+                        for waiter in list.split(',') {
+                            let parts: Vec<&str> = waiter.split('/').collect();
+                            let [label, purpose, class] = parts.as_slice() else {
+                                return Err(format!("ahead entry {waiter:?}"));
+                            };
+                            ahead.push(json!({"label": label, "purpose": purpose, "class": class}));
+                        }
+                    } else if let Some(line) = option.strip_prefix("budget=") {
+                        budget = json!(line.replace('_', " "));
+                    }
+                }
+                vec![
+                    ("position", number(n)?),
+                    ("aheadOf", Value::Array(ahead)),
+                    ("budget", budget),
+                ]
+            }
+            ("queue", "backfilled", [by, count]) => {
+                vec![("by", json!(by)), ("count", number(count)?)]
+            }
+            ("queue", "granted", [id, ms]) => vec![("id", json!(id)), ("queued_ms", number(ms)?)],
+            ("queue", "refused", [code, message @ ..]) => {
+                vec![("code", json!(code)), ("message", json!(message.join(" ")))]
+            }
+            ("queue", "timeout", [ms]) => vec![("waited_ms", number(ms)?)],
+            ("lease", "granted" | "released" | "revoked", [id]) => vec![("id", json!(id))],
+            _ => return Err(format!("unrecognised progress line {line:?}")),
+        };
+        out.push(ProgressLine {
+            kind: (*kind).to_owned(),
+            event: (*event).to_owned(),
+            fields: pairs
+                .into_iter()
+                .map(|(name, value)| (name.to_owned(), value))
+                .collect(),
+        });
+    }
+    Ok(out)
+}
+
+/// The `queued <ms> <outcome>` line, if the script has one.
+fn queued_line(script: &str) -> Result<Option<(u64, String)>, String> {
+    let mut found = None;
+    for line in script.lines() {
+        let fields: Vec<&str> = line
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .split_whitespace()
+            .collect();
+        if let ["queued", ms, outcome] = fields.as_slice() {
+            let ms = ms.parse().map_err(|_| format!("queued {ms:?}"))?;
+            found = Some((ms, (*outcome).to_owned()));
+        }
+    }
+    Ok(found)
+}
+
+/// Every admitted progress event: the ndjson object holds exactly the
+/// script's fields; the stderr text line opens `<kind> <event>` and
+/// shows the budget only when it blocks.
+fn progress_payloads(
+    level: &str,
+    progress: &[ProgressLine],
+    ndjson: &str,
+    text_err: &str,
+    problems: &mut Vec<String>,
+) {
+    if progress.is_empty() {
+        return;
+    }
+    let admitted = admits(level, "queue");
+    let objects: Vec<serde_json::Value> = ndjson
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|value| value.get("event").is_some())
+        .collect();
+    if !admitted {
+        if !objects.is_empty() {
+            problems.push(format!("ndjson/{level}: progress was emitted"));
+        }
+        return;
+    }
+    if objects.len() != progress.len() {
+        problems.push(format!(
+            "ndjson/{level}: {} progress objects, the script has {}",
+            objects.len(),
+            progress.len()
+        ));
+        return;
+    }
+    for (want, got) in progress.iter().zip(&objects) {
+        let mut want_object = serde_json::Map::new();
+        want_object.insert("schemaVersion".to_owned(), serde_json::json!(1));
+        want_object.insert("type".to_owned(), serde_json::json!(want.kind));
+        want_object.insert("event".to_owned(), serde_json::json!(want.event));
+        for (name, value) in &want.fields {
+            want_object.insert(name.clone(), value.clone());
+        }
+        let got_keys: Vec<&String> = got
+            .as_object()
+            .map(|o| o.keys().collect())
+            .unwrap_or_default();
+        let want_keys: Vec<&String> = want_object.keys().collect();
+        if serde_json::Value::Object(want_object.clone()) != *got
+            || got_keys.len() != want_keys.len()
+        {
+            problems.push(format!(
+                "ndjson/{level}: progress {got} (the script gives {})",
+                serde_json::Value::Object(want_object)
+            ));
+        }
+    }
+    let err_progress: Vec<&str> = text_err
+        .lines()
+        .filter(|line| {
+            progress
+                .iter()
+                .any(|p| line.starts_with(&format!("{} {} ", p.kind, p.event)))
+        })
+        .collect();
+    if err_progress.len() != progress.len() {
+        problems.push(format!(
+            "text/{level}: {} progress lines on stderr, the script has {}",
+            err_progress.len(),
+            progress.len()
+        ));
+    }
+    for (want, line) in progress.iter().zip(&err_progress) {
+        if !line.starts_with(&format!("{} {} ", want.kind, want.event)) {
+            problems.push(format!(
+                "text/{level}: {line:?} is not {} {}",
+                want.kind, want.event
+            ));
+        }
+        let budget = want
+            .fields
+            .iter()
+            .find(|(name, _)| name == "budget")
+            .and_then(|(_, value)| value.as_str());
+        match budget {
+            Some(budget) if !line.ends_with(&format!("; budget {budget}")) => problems.push(
+                format!("text/{level}: {line:?} lacks the budget line {budget:?}"),
+            ),
+            None if line.contains("; budget ") => problems.push(format!(
+                "text/{level}: {line:?} shows a budget that does not block"
+            )),
+            _ => {}
+        }
+    }
+}
+
+/// The json summary carries `queued_ms` and the queue outcome at every
+/// level, or null when the script never queued.
+fn queue_summary(
+    level: &str,
+    queued: Option<&(u64, String)>,
+    json: &str,
+    problems: &mut Vec<String>,
+) {
+    let Ok(document) = serde_json::from_str::<serde_json::Value>(json.trim()) else {
+        return;
+    };
+    let summary = &document["verdict"]["summary"];
+    let (want_ms, want_outcome) = match queued {
+        Some((ms, outcome)) => (serde_json::json!(ms), serde_json::json!(outcome)),
+        None => (serde_json::json!(0), serde_json::Value::Null),
+    };
+    if summary["queued_ms"] != want_ms || summary["queue_outcome"] != want_outcome {
+        problems.push(format!(
+            "json/{level}: summary queued_ms {} queue_outcome {} (the script gives {want_ms} {want_outcome})",
+            summary["queued_ms"], summary["queue_outcome"]
+        ));
     }
 }
 

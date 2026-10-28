@@ -11,6 +11,7 @@ use crate::id::Ulid;
 use crate::liveness::{Held, Reap};
 use crate::location::{GRANTS, Layout, Ledger};
 use crate::probe::{HostProbe, Pressure, Source, Totals, digits, single_line, unreadable};
+use crate::queue::{BYPASS_CAP, Blocked};
 use crate::record::GrantRecord;
 use crate::usage::{UsageEntry, cpu_usage_usec};
 
@@ -129,7 +130,7 @@ impl Cause {
 
     /// Whether this cause pauses admission, so that resuming needs the
     /// lower threshold. Settling and warming up are not about load.
-    fn pauses(self) -> bool {
+    pub(crate) fn pauses(self) -> bool {
         !matches!(self, Cause::Settle | Cause::CpuWarmup)
     }
 }
@@ -218,19 +219,40 @@ pub(crate) struct Counted {
     observed_memory_bytes: Option<u64>,
     observed_millicores: Option<u64>,
     created_at_ms: u64,
+    deadline_ms: u64,
+}
+
+impl Counted {
+    /// What the grant counts as: `max(reservation, observed)` per
+    /// resource.
+    pub(crate) fn memory_bytes(&self) -> u64 {
+        self.reserved
+            .memory_bytes
+            .max(self.observed_memory_bytes.unwrap_or(0))
+    }
+
+    pub(crate) fn millicores(&self) -> u64 {
+        self.reserved
+            .millicores
+            .max(self.observed_millicores.unwrap_or(0))
+    }
+
+    pub(crate) fn deadline_ms(&self) -> u64 {
+        self.deadline_ms
+    }
 }
 
 /// Everything the decision reads; it reads nothing else.
 pub(crate) struct Input<'a> {
-    budget: Totals,
-    mem_available_bytes: u64,
-    mem_full_avg10: Pressure,
-    grants: &'a [Counted],
+    pub(crate) budget: Totals,
+    pub(crate) mem_available_bytes: u64,
+    pub(crate) mem_full_avg10: Pressure,
+    pub(crate) grants: &'a [Counted],
     /// The parent cgroup's smoothed CPU; `None` while warming up.
-    parent_millicores: Option<u64>,
-    request: Request,
-    paused: bool,
-    now_ms: u64,
+    pub(crate) parent_millicores: Option<u64>,
+    pub(crate) request: Request,
+    pub(crate) paused: bool,
+    pub(crate) now_ms: u64,
 }
 
 /// The pure admission decision and the pause state after it.
@@ -244,28 +266,8 @@ pub(crate) fn decide(i: &Input<'_>) -> (Decision, bool) {
         };
         return (Decision::Refuse(refusal), i.paused);
     }
-    let memory: u128 = i
-        .grants
-        .iter()
-        .map(|g| {
-            u128::from(
-                g.reserved
-                    .memory_bytes
-                    .max(g.observed_memory_bytes.unwrap_or(0)),
-            )
-        })
-        .sum();
-    let grant_cpu: u128 = i
-        .grants
-        .iter()
-        .map(|g| {
-            u128::from(
-                g.reserved
-                    .millicores
-                    .max(g.observed_millicores.unwrap_or(0)),
-            )
-        })
-        .sum();
+    let memory: u128 = i.grants.iter().map(|g| u128::from(g.memory_bytes())).sum();
+    let grant_cpu: u128 = i.grants.iter().map(|g| u128::from(g.millicores())).sum();
     // The parent's smoothed rate covers everything in the slice,
     // including unreserved work, so it can only raise the total.
     let cpu = grant_cpu.max(u128::from(i.parent_millicores.unwrap_or(0)));
@@ -330,6 +332,87 @@ pub(crate) fn decide(i: &Input<'_>) -> (Decision, bool) {
     (Decision::Wait(pending), paused)
 }
 
+/// What the queue does with a request this round.
+pub(crate) enum Choice {
+    Grant { bypass: bool },
+    Hold { blocked: Blocked, paused: bool },
+    Refuse(Refusal),
+}
+
+/// The queue's decision for the request at index `at` of the live
+/// tickets: the head is granted whenever admission admits it; a later
+/// request only by EASY-backfill, and never once the head has been
+/// bypassed [`BYPASS_CAP`] times in a row.
+pub(crate) fn choose(
+    i: &Input<'_>,
+    at: usize,
+    head: Request,
+    head_bypassed: u64,
+    max_duration_ms: u64,
+) -> Choice {
+    let (decision, paused) = decide(i);
+    match decision {
+        Decision::Refuse(r) => Choice::Refuse(r),
+        Decision::Wait(w) => Choice::Hold {
+            blocked: Blocked::Admission(w),
+            paused,
+        },
+        Decision::Admit if at == 0 => Choice::Grant { bypass: false },
+        Decision::Admit if head_bypassed >= BYPASS_CAP => Choice::Hold {
+            blocked: Blocked::BypassCap,
+            paused,
+        },
+        Decision::Admit if backfill_spares_head(i, head, max_duration_ms) => {
+            Choice::Grant { bypass: true }
+        }
+        Decision::Admit => Choice::Hold {
+            blocked: Blocked::HeadFirst,
+            paused,
+        },
+    }
+}
+
+/// EASY-backfill: the candidate may go first when it ends by the head's
+/// shadow time, or when both fit at it. Unattributed parent CPU never
+/// ends, so a head that never fits is never bypassed.
+fn backfill_spares_head(i: &Input<'_>, head: Request, max_duration_ms: u64) -> bool {
+    let b = i.budget;
+    let grant_cpu: u128 = i.grants.iter().map(|g| u128::from(g.millicores())).sum();
+    let unattributed = u128::from(i.parent_millicores.unwrap_or(0)).saturating_sub(grant_cpu);
+    let mut instants: Vec<u64> = i
+        .grants
+        .iter()
+        .map(Counted::deadline_ms)
+        .filter(|d| *d > i.now_ms)
+        .collect();
+    instants.push(i.now_ms);
+    instants.sort_unstable();
+    instants.dedup();
+    let free_at = |t: u64| {
+        let (mut mem, mut cpu) = (0u128, unattributed);
+        for g in i.grants.iter().filter(|g| g.deadline_ms() > t) {
+            mem += u128::from(g.memory_bytes());
+            cpu += u128::from(g.millicores());
+        }
+        (
+            u128::from(b.memory_bytes).saturating_sub(mem),
+            u128::from(b.millicores).saturating_sub(cpu),
+        )
+    };
+    let fits = |(mem, cpu): (u128, u128), r: Request, extra: Option<Request>| {
+        let (em, ec) = extra.map_or((0, 0), |e| (e.memory_bytes(), e.millicores()));
+        u128::from(r.memory_bytes()) + u128::from(em) <= mem
+            && u128::from(r.millicores()) + u128::from(ec) <= cpu
+    };
+    // The shadow time: the first of now and the live deadlines at which
+    // the grants still running leave room for the head.
+    let Some(shadow) = instants.into_iter().find(|t| fits(free_at(*t), head, None)) else {
+        return false;
+    };
+    let ends_by = u128::from(i.now_ms) + u128::from(max_duration_ms) <= u128::from(shadow);
+    ends_by || fits(free_at(shadow), head, Some(i.request))
+}
+
 impl Ledger {
     /// One admission round for `request` at `now_ms`, under the fence
     /// with one host probe. `cpu_stat` is the parent cgroup's
@@ -344,36 +427,8 @@ impl Ledger {
         now_ms: u64,
     ) -> Result<Round, Error> {
         self.fence_probed("admit", source, |f, probe| {
-            let (live, reaped) = f.live_grants()?;
-            let mut counted = Vec::with_capacity(live.len());
-            for g in &live {
-                let peak = match &g.cgroup_path {
-                    Some(rel) => Some(memory_peak(source, rel)?),
-                    None => None,
-                };
-                let recorded = g.observed_mem_peak_mib.map(|m| m.saturating_mul(MIB));
-                counted.push(Counted {
-                    reserved: Totals {
-                        memory_bytes: g.reservation_mem_mib.saturating_mul(MIB),
-                        millicores: g.reservation_millicores,
-                    },
-                    observed_memory_bytes: peak.max(recorded),
-                    observed_millicores: g.observed_cpu_millicores_smoothed,
-                    created_at_ms: g.created_at_ms,
-                });
-            }
-            let (entry, history) = match f.usage_latest()? {
-                Some(entry) if entry.usable(now_ms) => (entry, History::Fresh(entry)),
-                previous => {
-                    let usage = cpu_usage_usec(cpu_stat)?;
-                    let entry = match previous {
-                        Some(prev) => prev.next(now_ms, usage),
-                        None => UsageEntry::first(now_ms, usage),
-                    };
-                    f.append_usage(&entry)?;
-                    (entry, History::Appended(entry))
-                }
-            };
+            let (counted, reaped) = f.count_live(source)?;
+            let (entry, history) = f.cpu_history(cpu_stat, now_ms)?;
             let a = &probe.admission;
             let (decision, paused) = decide(&Input {
                 budget: a.budget,
@@ -385,7 +440,6 @@ impl Ledger {
                 paused,
                 now_ms,
             });
-            drop(reaped.locks);
             Ok(Round {
                 decision,
                 paused,
@@ -399,11 +453,68 @@ impl Ledger {
 
 /// The locks of grants reaped in a round; the files stay on disk.
 pub(crate) struct Reaped {
-    count: usize,
-    locks: Vec<Held>,
+    pub(crate) count: usize,
+    pub(crate) locks: Vec<Held>,
 }
 
 impl Fence<'_> {
+    /// Every live grant as admission counts it, after revoking the
+    /// grants whose holders are proved dead.
+    pub(crate) fn count_live(&mut self, source: &Source) -> Result<(Vec<Counted>, Reaped), Error> {
+        let (live, reaped) = self.live_grants()?;
+        let mut counted = Vec::with_capacity(live.len());
+        for g in &live {
+            let peak = match &g.cgroup_path {
+                Some(rel) => Some(memory_peak(source, rel)?),
+                None => None,
+            };
+            let recorded = g.observed_mem_peak_mib.map(|m| m.saturating_mul(MIB));
+            counted.push(Counted {
+                reserved: Totals {
+                    memory_bytes: g.reservation_mem_mib.saturating_mul(MIB),
+                    millicores: g.reservation_millicores,
+                },
+                observed_memory_bytes: peak.max(recorded),
+                observed_millicores: g.observed_cpu_millicores_smoothed,
+                created_at_ms: g.created_at_ms,
+                deadline_ms: g.deadline_ms,
+            });
+        }
+        Ok((counted, reaped))
+    }
+
+    /// The CPU sample a round uses: the latest history entry when it is
+    /// usable, otherwise a fresh sample of `cpu_stat`, appended.
+    pub(crate) fn cpu_history(
+        &mut self,
+        cpu_stat: &Path,
+        now_ms: u64,
+    ) -> Result<(UsageEntry, History), Error> {
+        Ok(match self.usage_latest()? {
+            Some(entry) if entry.usable(now_ms) => (entry, History::Fresh(entry)),
+            previous => {
+                let entry = self.sample_usage(previous, cpu_stat, now_ms)?;
+                (entry, History::Appended(entry))
+            }
+        })
+    }
+
+    /// Samples `cpu_stat`, folds it into `previous` and appends it.
+    pub(crate) fn sample_usage(
+        &mut self,
+        previous: Option<UsageEntry>,
+        cpu_stat: &Path,
+        now_ms: u64,
+    ) -> Result<UsageEntry, Error> {
+        let usage = cpu_usage_usec(cpu_stat)?;
+        let entry = match previous {
+            Some(prev) => prev.next(now_ms, usage),
+            None => UsageEntry::first(now_ms, usage),
+        };
+        self.append_usage(&entry)?;
+        Ok(entry)
+    }
+
     /// Every live grant record, of every user, in file-name order. A
     /// grant whose holder is proved dead is revoked and left out; any
     /// entry that is not a grant file, lock or marker is refused.

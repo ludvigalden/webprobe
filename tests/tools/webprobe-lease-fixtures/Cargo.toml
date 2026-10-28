@@ -11,4 +11,7 @@ workspace = true
 
 [dependencies]
 libc = { workspace = true }
+serde_json = { workspace = true }
+webprobe = { path = "../../../tools/webprobe" }
 webprobe-lease = { path = "../../../pkg/rs/lease" }
+webprobe-report = { path = "../../../pkg/rs/report" }

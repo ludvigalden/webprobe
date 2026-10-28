@@ -3,7 +3,9 @@
 
 use std::path::PathBuf;
 
-use crate::outcome::{Counts, Run, Status, Unclassifiable, Verdict};
+use crate::code::Code;
+use crate::outcome::{Condition, Counts, Run, Status, Unclassifiable, Verdict};
+use crate::progress::QueueOutcome;
 use crate::record::{Elision, EvalSource, Limitation, NotRunCause};
 
 /// The lease grant the run executed under.
@@ -39,6 +41,8 @@ pub struct RunMeta {
     pub class_source: Option<String>,
     pub duration_ms: u64,
     pub queued_ms: u64,
+    /// How the queue ended; `None` when the verb never queued.
+    pub queue_outcome: Option<QueueOutcome>,
     pub grant: Option<Grant>,
     /// Absolute path.
     pub artifact_dir: Option<PathBuf>,
@@ -125,6 +129,7 @@ pub struct Summary {
     pub suspect_zero_duration: Vec<u64>,
     pub duration_ms: u64,
     pub queued_ms: u64,
+    pub queue_outcome: Option<QueueOutcome>,
     pub grant: Option<Grant>,
     pub artifact_dir: Option<PathBuf>,
     pub input_sha256: Option<String>,
@@ -144,6 +149,12 @@ impl Run {
             if !agrees {
                 return Err(Unclassifiable::LeakScan);
             }
+        }
+
+        if let Some(outcome) = meta.queue_outcome
+            && !self.queue_outcome_agrees(outcome)
+        {
+            return Err(Unclassifiable::QueueOutcome);
         }
 
         let mut not_run = NotRunCounts::default();
@@ -239,6 +250,7 @@ impl Run {
             suspect_zero_duration: suspect,
             duration_ms: meta.duration_ms,
             queued_ms: meta.queued_ms,
+            queue_outcome: meta.queue_outcome,
             grant: meta.grant,
             artifact_dir: meta.artifact_dir,
             input_sha256: meta.input_sha256,
@@ -246,6 +258,28 @@ impl Run {
             secrets_bound: meta.secrets_bound,
         };
         Ok((verdict, summary))
+    }
+}
+
+impl Run {
+    /// A refused or timed-out queue is an infra verdict, so the run must
+    /// carry the matching condition; a grant never sits beside a lease
+    /// timeout.
+    fn queue_outcome_agrees(&self, outcome: QueueOutcome) -> bool {
+        let timeout = self
+            .conditions()
+            .contains(&Condition::Infra(Code::LeaseTimeout));
+        match outcome {
+            QueueOutcome::Granted => !timeout,
+            QueueOutcome::Timeout => timeout,
+            QueueOutcome::Refused => {
+                !timeout
+                    && self
+                        .conditions()
+                        .iter()
+                        .any(|condition| matches!(condition, Condition::Infra(_)))
+            }
+        }
     }
 }
 

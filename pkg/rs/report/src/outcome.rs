@@ -574,6 +574,10 @@ pub enum Unclassifiable {
     Limitation,
     /// The leak-scan result disagrees with the recorded leak hits.
     LeakScan,
+    /// The queue outcome disagrees with the run's conditions: a timeout
+    /// without `lease-timeout`, a refusal without an infra condition,
+    /// or a grant beside `lease-timeout`.
+    QueueOutcome,
 }
 
 impl fmt::Display for Unclassifiable {
@@ -612,6 +616,9 @@ impl fmt::Display for Unclassifiable {
             Unclassifiable::Limitation => f.write_str("a limitation declares nothing"),
             Unclassifiable::LeakScan => {
                 f.write_str("the leak-scan result disagrees with the recorded leak hits")
+            }
+            Unclassifiable::QueueOutcome => {
+                f.write_str("the queue outcome disagrees with the run's conditions")
             }
         }
     }

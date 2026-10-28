@@ -3,6 +3,7 @@
 mod document;
 mod input;
 mod interrupt;
+mod progress;
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,8 @@ use webprobe_report::{
 };
 
 use crate::interrupt::{Run, Shared};
+
+pub use crate::progress::{ProgressRouter, Unmapped, progress_event, queue_outcome};
 
 // The panic boundary below needs unwinding; an abort build would leave
 // the read copy and exit outside the exit table.

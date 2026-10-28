@@ -5,6 +5,7 @@ use std::fmt;
 
 use crate::exit::Exit;
 use crate::outcome::{Status, Step, Verdict};
+use crate::progress::Progress;
 use crate::record::Show;
 use crate::summary::Summary;
 
@@ -291,6 +292,8 @@ pub enum Event {
     Refusal(Box<Refusal>),
     /// A structured line for the kinds that carry a message.
     Note(Note),
+    /// Structured queue or lease progress, live only.
+    Progress(Box<Progress>),
 }
 
 impl Event {
@@ -306,6 +309,10 @@ impl Event {
         Event::Refusal(Box::new(refusal))
     }
 
+    pub fn progress(progress: Progress) -> Event {
+        Event::Progress(Box::new(progress))
+    }
+
     pub fn note(kind: NoteKind, text: impl Into<String>) -> Event {
         Event::Note(Note {
             kind,
@@ -319,6 +326,7 @@ impl Event {
             Event::Verdict(_) => Kind::Verdict,
             Event::Step(_) | Event::Refusal(_) => Kind::Step,
             Event::Note(note) => note.kind.kind(),
+            Event::Progress(progress) => progress.kind(),
         }
     }
 
@@ -331,6 +339,10 @@ impl Event {
             Event::Step(step) => step_grade(step),
             Event::Refusal(_) => Grade::StepFailing,
             Event::Note(note) => note.kind.grade(),
+            Event::Progress(progress) => match progress.kind() {
+                Kind::Lease => Grade::Lease,
+                _ => Grade::Queue,
+            },
         }
     }
 }

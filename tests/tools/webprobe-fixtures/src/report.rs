@@ -19,7 +19,7 @@ const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
 const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 
 /// The fixture sets the suite must hold, each non-empty.
-const SETS: [&str; 9] = [
+const SETS: [&str; 10] = [
     "precedence",
     "absent-target",
     "example-c",
@@ -29,6 +29,7 @@ const SETS: [&str; 9] = [
     "levels",
     "redaction",
     "persistence",
+    "queue",
 ];
 
 /// The replay tool's own failure, which is also how it refuses a run

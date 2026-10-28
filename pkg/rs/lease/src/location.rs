@@ -23,7 +23,7 @@ pub const ISSUED_IDS: &str = "issued-ids";
 /// The shared smoothed-CPU history.
 pub const USAGE_HISTORY: &str = "usage-history";
 
-const TICKETS: &str = "tickets";
+pub(crate) const TICKETS: &str = "tickets";
 pub(crate) const GRANTS: &str = "grants";
 pub(crate) const LEARN: &str = "learn";
 
@@ -399,6 +399,7 @@ pub enum Layout {
 }
 
 /// A located, laid-out ledger.
+#[derive(Debug)]
 pub struct Ledger {
     root: PathBuf,
     layout: Layout,

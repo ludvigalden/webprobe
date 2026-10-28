@@ -438,7 +438,7 @@ impl<'p> Fields<'p> {
             .ok_or_else(|| self.wrong(key, "a non-negative integer", &v))
     }
 
-    fn positive(&mut self, key: &str) -> Result<u64, Error> {
+    pub(crate) fn positive(&mut self, key: &str) -> Result<u64, Error> {
         let v = self.take(key)?;
         v.as_u64()
             .filter(|n| *n > 0)
@@ -496,7 +496,7 @@ impl<'p> Fields<'p> {
         Ok(s)
     }
 
-    fn opt_text(&mut self, key: &str) -> Result<Option<String>, Error> {
+    pub(crate) fn opt_text(&mut self, key: &str) -> Result<Option<String>, Error> {
         if self.map.get(key).is_some_and(Value::is_null) {
             self.map.remove(key);
             return Ok(None);

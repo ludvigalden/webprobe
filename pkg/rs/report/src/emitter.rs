@@ -156,5 +156,6 @@ impl<O: Write, E: Write> Emitter<O, E> {
 }
 
 fn drops_live_only(event: &Event) -> bool {
-    matches!(event, Event::Note(note) if matches!(note.kind, NoteKind::Queue | NoteKind::Lease))
+    matches!(event, Event::Progress(_))
+        || matches!(event, Event::Note(note) if matches!(note.kind, NoteKind::Queue | NoteKind::Lease))
 }

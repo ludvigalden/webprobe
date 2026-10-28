@@ -4,3 +4,6 @@
 # level's event kinds must match the level table.
 # case          exit  cause          options
 rich.outcome     3    locator-zero
+queue-granted.outcome     1    -
+queue-timeout.outcome     4    lease-timeout
+queue-refused.outcome     4    request-will-not-fit

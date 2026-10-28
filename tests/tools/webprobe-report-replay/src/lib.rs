@@ -45,6 +45,11 @@ Script lines (`#` starts a comment):
   cell run|bail|infra <key=value>...           (cells are numbered from 0)
   limit <limitation> | limit each-truncated <items>
   note <kind> <text...>                         (flow queue lease class net locator console cdp driver)
+  progress queue position <n> [ahead=L/P/C,...] [budget=B]   (structured progress;
+    | progress queue backfilled <by> <count>                 `_` in B is a space)
+    | progress queue granted <id> <ms> | progress queue refused <code> <message...>
+    | progress queue timeout <ms> | progress lease granted|released|revoked <id>
+  queued <ms> granted|refused|timeout           (the summary's queue time and outcome)
   usage | refused | infra <code> | interrupted <code> | leak <hits>
   secret <name> <source> <value>                (capture param let provider env)
   taint <name> <derived>                        (a value interpolated from <name>)
@@ -103,6 +108,10 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
     // A run whose records contradict themselves is refused before
     // anything is persisted.
     script.run.verdict().map_err(|error| error.to_string())?;
+    script
+        .run
+        .summary(queue_meta(&script))
+        .map_err(|error| error.to_string())?;
     // Every event passes the funnel once before anything is persisted,
     // so a redaction failure is infra in every mode, never a pass.
     if let Err(why) = dry_funnel(&script, &secrets) {
@@ -136,7 +145,7 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
         script.run.leak_hits(hits);
     }
     let hits = script.run.leak_hit_count();
-    let mut meta = RunMeta::default();
+    let mut meta = queue_meta(&script);
     meta.leak_scan = Some(if hits > 0 {
         LeakScan::Hit(hits)
     } else {
@@ -188,6 +197,16 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
         }
     }
     Ok(verdict.exit().code())
+}
+
+/// The run facts a `queued` line declares; the rest stay default.
+fn queue_meta(script: &script::Script) -> RunMeta {
+    let mut meta = RunMeta::default();
+    if let Some((ms, outcome)) = script.queued {
+        meta.queued_ms = ms;
+        meta.queue_outcome = Some(outcome);
+    }
+    meta
 }
 
 fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
@@ -246,6 +265,13 @@ fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
     ));
     // Quarantined artifacts are withheld: their quarantine names are
     // listed, their original names and contents are not.
+    if let Some(outcome) = summary.queue_outcome {
+        out.push_str(&format!(
+            "queue {} queued_ms={}\n",
+            outcome.spelling(),
+            summary.queued_ms
+        ));
+    }
     for index in 0..quarantined {
         out.push_str(&format!("withheld quarantined-{}\n", index + 1));
     }
@@ -282,7 +308,7 @@ fn dry_funnel(script: &script::Script, secrets: &Secrets) -> Result<(), String> 
     );
     let (verdict, summary) = script
         .run
-        .summary(RunMeta::default())
+        .summary(queue_meta(script))
         .map_err(|error| error.to_string())?;
     let mut events = script.events();
     events.push(Event::verdict(VerdictRecord::from_summary(

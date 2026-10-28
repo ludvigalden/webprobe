@@ -1,0 +1,11 @@
+# The run summary's queue fields. A refused or timed-out queue is an
+# infrastructure verdict, so its condition must be on the run; a grant
+# never sits beside a lease timeout. A script whose queue outcome
+# contradicts its conditions is refused (125) before anything persists.
+# case                              exit  cause                 options
+granted.outcome                      0    -                     stdout="queue granted queued_ms=840"
+timeout.outcome                      4    lease-timeout         stdout="queue timeout queued_ms=600000"
+refused.outcome                      4    request-will-not-fit  stdout="queue refused queued_ms=0"
+timeout-without-condition.outcome  125    -                     stderr="the queue outcome disagrees with the run's conditions"
+refused-without-condition.outcome  125    -                     stderr="the queue outcome disagrees with the run's conditions"
+granted-beside-timeout.outcome     125    -                     stderr="the queue outcome disagrees with the run's conditions"

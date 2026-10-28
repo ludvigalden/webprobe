@@ -180,8 +180,64 @@ pub(crate) fn event_object(event: &Event) -> String {
             object.raw_field("type", &quoted(note.kind.spelling()));
             object.field("message", Value::str(note.text.clone()));
         }
+        Event::Progress(progress) => progress_fields(progress, &mut object),
     }
     object.finish()
+}
+
+/// The progress payload: `type` and `event`, then the event's own
+/// fields. Counters are numbers; ids and names are strings.
+fn progress_fields(progress: &crate::progress::Progress, object: &mut Object) {
+    use crate::progress::{LeaseProgress, Progress, QueueProgress};
+
+    object.raw_field("type", &quoted(progress.kind().spelling()));
+    object.field("event", Value::str(progress.event_name()));
+    let count = |n: u64| Value::int(i64::try_from(n).unwrap_or(i64::MAX));
+    match progress {
+        Progress::Queue(QueueProgress::Position {
+            position,
+            ahead_of,
+            budget,
+        }) => {
+            object.field("position", count(*position));
+            object.field(
+                "aheadOf",
+                Value::List(
+                    ahead_of
+                        .iter()
+                        .map(|waiter| {
+                            Value::Map(vec![
+                                ("label".to_owned(), Value::str(waiter.label.clone())),
+                                ("purpose".to_owned(), Value::str(waiter.purpose.clone())),
+                                ("class".to_owned(), Value::str(waiter.class.clone())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            );
+            object.field("budget", Value::opt_str(budget.as_deref()));
+        }
+        Progress::Queue(QueueProgress::Backfilled { by, count: n }) => {
+            object.field("by", Value::str(by.clone()));
+            object.field("count", count(*n));
+        }
+        Progress::Queue(QueueProgress::Granted { id, queued_ms }) => {
+            object.field("id", Value::str(id.clone()));
+            object.field("queued_ms", count(*queued_ms));
+        }
+        Progress::Queue(QueueProgress::Refused { code, message }) => {
+            object.field("code", Value::str(code.clone()));
+            object.field("message", Value::str(message.clone()));
+        }
+        Progress::Queue(QueueProgress::Timeout { waited_ms }) => {
+            object.field("waited_ms", count(*waited_ms));
+        }
+        Progress::Lease(
+            LeaseProgress::Granted { id }
+            | LeaseProgress::Released { id }
+            | LeaseProgress::Revoked { id },
+        ) => object.field("id", Value::str(id.clone())),
+    }
 }
 
 /// A JSON string, escaped.
@@ -421,6 +477,12 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
             Value::int(summary.duration_ms as i64),
         ),
         ("queued_ms".to_owned(), Value::int(summary.queued_ms as i64)),
+        (
+            "queue_outcome".to_owned(),
+            summary
+                .queue_outcome
+                .map_or(Value::Null, |outcome| Value::str(outcome.spelling())),
+        ),
         (
             "grant".to_owned(),
             summary.grant.as_ref().map_or(Value::Null, grant_value),

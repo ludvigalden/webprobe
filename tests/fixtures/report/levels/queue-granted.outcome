@@ -1,0 +1,22 @@
+# Structured queue and lease progress beside every other event kind: the
+# request waits behind one peer while the budget blocks, is bypassed
+# once, then granted and released. The FAIL decides the exit; progress
+# never moves it.
+progress queue position 2 ahead=first/smoke/full budget=mem_96%_cpu_32%_psi-mem_0.35%
+progress queue position 1 budget=mem_96%_cpu_32%_psi-mem_0.35%
+progress queue backfilled cand 1
+progress queue position 1
+progress queue granted 01JQ0000000000000000000001 1250
+progress lease granted 01JQ0000000000000000000001
+queued 1250 granted
+note class full (declared)
+note driver connected over the protocol socket
+note cdp Page.navigate sent
+step ok - path=page:main/1 node=goto ms=120
+note net GET https://example.test/ 200
+note console page script loaded
+note locator css=h1 matched 1
+step ok - path=page:main/2 node=text as=title value=Example show=value ms=4
+note flow branch taken: if banner-visible
+step FAIL expect path=page:main/3 node=expect ms=2
+progress lease released 01JQ0000000000000000000001
