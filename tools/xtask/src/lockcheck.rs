@@ -167,20 +167,23 @@ fn path_dependencies(
     }
 }
 
-/// The workspace member directories the root manifest lists.
+/// The workspace member directories the root manifest lists, on one
+/// line or spread over lines up to the closing bracket.
 fn members(manifest: &str) -> Result<Vec<String>, Vec<String>> {
-    let line = manifest
+    let start = manifest
         .lines()
-        .find(|line| line.starts_with("members = ["))
-        .ok_or_else(|| {
-            vec!["lockcheck: Cargo.toml lists no one-line workspace members".to_owned()]
-        })?;
-    Ok(line
-        .split('"')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect())
+        .position(|line| line.starts_with("members = ["))
+        .ok_or_else(|| vec!["lockcheck: Cargo.toml lists no workspace members".to_owned()])?;
+    let mut names = Vec::new();
+    for line in manifest.lines().skip(start) {
+        names.extend(line.split('"').skip(1).step_by(2).map(str::to_owned));
+        if line.contains(']') {
+            return Ok(names);
+        }
+    }
+    Err(vec![
+        "lockcheck: the workspace members list never closes".to_owned(),
+    ])
 }
 
 fn package_name(manifest: &str) -> Option<String> {
