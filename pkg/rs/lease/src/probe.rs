@@ -1,0 +1,470 @@
+//! The host probe: totals, enclosing cgroup limits, memory availability
+//! and pressure, taken once per fence round. An input it cannot read or
+//! parse refuses as `probe-unreadable`, naming the file; never a zero.
+
+#[cfg(target_os = "macos")]
+mod darwin;
+
+use std::fs::File;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+use crate::Error;
+use crate::fence::Fence;
+use crate::location::Ledger;
+
+/// The budget's share of effective RAM, in percent (decision 12).
+pub const BUDGET_MEMORY_PERCENT: u64 = 20;
+/// The budget's share of effective CPU, in percent (decision 12).
+pub const BUDGET_CPU_PERCENT: u64 = 40;
+
+/// Larger than any real proc or cgroup file the probe reads; a bigger
+/// one is refused before it is buffered.
+const READ_CAP: u64 = 64 * 1024;
+
+/// Where a probe reads from.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum Source {
+    /// A `/proc`- and cgroup-v2-shaped pair of trees.
+    Proc(ProcRoots),
+    /// The darwin host, through sysctl.
+    #[cfg(target_os = "macos")]
+    Darwin,
+}
+
+impl Source {
+    /// This host's real source.
+    pub fn host() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Source::Darwin
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Source::Proc(ProcRoots::host())
+        }
+    }
+}
+
+/// The two roots a Linux-shaped probe reads; fixtures point them at
+/// synthetic trees.
+#[derive(Clone, Debug)]
+pub struct ProcRoots {
+    proc: PathBuf,
+    cgroup: PathBuf,
+}
+
+impl ProcRoots {
+    /// `/proc` and `/sys/fs/cgroup`.
+    pub fn host() -> Self {
+        Self::at("/proc", "/sys/fs/cgroup")
+    }
+
+    /// Explicit roots.
+    pub fn at(proc: impl Into<PathBuf>, cgroup: impl Into<PathBuf>) -> Self {
+        Self {
+            proc: proc.into(),
+            cgroup: cgroup.into(),
+        }
+    }
+}
+
+/// A pressure reading in hundredths of a percent, exactly as the kernel
+/// prints it (`0.35` is 35).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Pressure(u32);
+
+impl Pressure {
+    /// The reading in hundredths of a percent.
+    pub fn hundredths(self) -> u32 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for Pressure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{:02}", self.0 / 100, self.0 % 100)
+    }
+}
+
+/// A memory and CPU quantity pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Totals {
+    pub memory_bytes: u64,
+    pub millicores: u64,
+}
+
+/// One cgroup on the path from the hierarchy root to the probing
+/// cgroup, with its limits; `None` is the literal `max`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CgroupLimit {
+    /// The cgroup's path below the hierarchy root, without a leading `/`.
+    pub path: String,
+    pub memory_max: Option<u64>,
+    pub millicores_max: Option<u64>,
+}
+
+/// Everything admission may use.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Admission {
+    /// `MemTotal` and the affinity CPU count.
+    pub host: Totals,
+    /// The host totals capped by the tightest enclosing cgroup limits.
+    pub effective: Totals,
+    /// 20% of effective RAM and 40% of effective CPU.
+    pub budget: Totals,
+    pub mem_available_bytes: u64,
+    /// Memory PSI `full avg10`.
+    pub mem_full_avg10: Pressure,
+}
+
+/// Readings carried for reporting only; none feeds admission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Reported {
+    /// CPU PSI `some avg60`.
+    pub cpu_some_avg60: Pressure,
+}
+
+/// One complete probe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct HostProbe {
+    pub admission: Admission,
+    pub reported: Reported,
+    /// Every cgroup from the hierarchy root's child down to the probing
+    /// cgroup itself, outermost first.
+    pub cgroups: Vec<CgroupLimit>,
+}
+
+impl Ledger {
+    /// Runs `body` under the fence with exactly one host probe taken
+    /// after the fence is held. An unreadable probe refuses and `body`
+    /// never runs.
+    pub fn fence_probed<T>(
+        &self,
+        label: &'static str,
+        source: &Source,
+        body: impl FnOnce(&mut Fence<'_>, &HostProbe) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        self.fence(label, |f| {
+            let probe = probe_host(source)?;
+            body(f, &probe)
+        })
+    }
+}
+
+fn probe_host(source: &Source) -> Result<HostProbe, Error> {
+    match source {
+        Source::Proc(roots) => probe_proc(roots),
+        #[cfg(target_os = "macos")]
+        Source::Darwin => darwin::probe_darwin(),
+    }
+}
+
+fn probe_proc(roots: &ProcRoots) -> Result<HostProbe, Error> {
+    let meminfo = roots.proc.join("meminfo");
+    let (mem_total_kib, mem_available_kib) = meminfo_fields(&meminfo)?;
+    let status = roots.proc.join("self/status");
+    let cpus = affinity_count(&status)?;
+    let memory_psi = roots.proc.join("pressure/memory");
+    let mem_full_avg10 = pressure_field(&memory_psi, "full", "avg10")?;
+    let cpu_psi = roots.proc.join("pressure/cpu");
+    let cpu_some_avg60 = pressure_field(&cpu_psi, "some", "avg60")?;
+    let self_cgroup = roots.proc.join("self/cgroup");
+    let leaf = cgroup_path(&self_cgroup)?;
+    let cgroups = ancestor_limits(&roots.cgroup, &leaf)?;
+
+    let host = Totals {
+        memory_bytes: kib_to_bytes(&meminfo, mem_total_kib)?,
+        millicores: cpus.checked_mul(1000).ok_or_else(|| {
+            unreadable(&status, format!("{cpus} cpus overflow a millicore count"))
+        })?,
+    };
+    let mem_available_bytes = kib_to_bytes(&meminfo, mem_available_kib)?;
+    let effective = Totals {
+        memory_bytes: cgroups
+            .iter()
+            .filter_map(|c| c.memory_max)
+            .fold(host.memory_bytes, u64::min),
+        millicores: cgroups
+            .iter()
+            .filter_map(|c| c.millicores_max)
+            .fold(host.millicores, u64::min),
+    };
+    let budget = Totals {
+        memory_bytes: percent(effective.memory_bytes, BUDGET_MEMORY_PERCENT),
+        millicores: percent(effective.millicores, BUDGET_CPU_PERCENT),
+    };
+    Ok(HostProbe {
+        admission: Admission {
+            host,
+            effective,
+            budget,
+            mem_available_bytes,
+            mem_full_avg10,
+        },
+        reported: Reported { cpu_some_avg60 },
+        cgroups,
+    })
+}
+
+/// Integer share, rounded down so a budget is never overstated.
+fn percent(value: u64, pct: u64) -> u64 {
+    (u128::from(value) * u128::from(pct) / 100) as u64
+}
+
+fn kib_to_bytes(path: &Path, kib: u64) -> Result<u64, Error> {
+    kib.checked_mul(1024)
+        .ok_or_else(|| unreadable(path, format!("{kib} kB overflows a byte count")))
+}
+
+fn unreadable(path: &Path, why: impl Into<String>) -> Error {
+    Error::ProbeUnreadable {
+        path: path.to_path_buf(),
+        why: why.into(),
+    }
+}
+
+/// Reads a whole small file as UTF-8, refusing one past [`READ_CAP`].
+fn read_capped(path: &Path) -> Result<String, Error> {
+    let file = File::open(path).map_err(|e| unreadable(path, e.to_string()))?;
+    let mut bytes = Vec::new();
+    file.take(READ_CAP + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| unreadable(path, e.to_string()))?;
+    if bytes.len() as u64 > READ_CAP {
+        return Err(unreadable(path, format!("larger than {READ_CAP} bytes")));
+    }
+    String::from_utf8(bytes).map_err(|_| unreadable(path, "not UTF-8"))
+}
+
+/// The one value of a single-line file, with at most a final newline.
+fn single_line(path: &Path) -> Result<String, Error> {
+    let text = read_capped(path)?;
+    let line = text.strip_suffix('\n').unwrap_or(&text);
+    if line.is_empty() || line.contains(['\n', '\r']) || line.trim() != line {
+        return Err(unreadable(
+            path,
+            format!("expected one value, got {text:?}"),
+        ));
+    }
+    Ok(line.to_string())
+}
+
+fn digits(path: &Path, word: &str) -> Result<u64, Error> {
+    if word.is_empty() || !word.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(unreadable(
+            path,
+            format!("{word:?} is not a decimal integer"),
+        ));
+    }
+    word.parse::<u64>()
+        .map_err(|_| unreadable(path, format!("{word:?} overflows")))
+}
+
+/// `MemTotal` and `MemAvailable` in kB. Every line must be
+/// `Name: <digits>[ kB]`, each name at most once: a file that does not
+/// look like meminfo is refused whole rather than half-trusted.
+fn meminfo_fields(path: &Path) -> Result<(u64, u64), Error> {
+    let text = read_capped(path)?;
+    let mut total = None;
+    let mut available = None;
+    let mut names = std::collections::BTreeSet::new();
+    for (n, line) in text.lines().enumerate() {
+        let at = |why: String| unreadable(path, format!("line {}: {why}", n + 1));
+        let Some((name, rest)) = line.split_once(':') else {
+            return Err(at(format!("no `:` in {line:?}")));
+        };
+        let name_ok = !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'(' || b == b')');
+        if !name_ok {
+            return Err(at(format!("bad field name {name:?}")));
+        }
+        if !names.insert(name) {
+            return Err(at(format!("{name} appears twice")));
+        }
+        let mut words = rest.split_whitespace();
+        let value = digits(path, words.next().unwrap_or(""))?;
+        let unit = words.next();
+        if words.next().is_some() || unit.is_some_and(|u| u != "kB") {
+            return Err(at(format!("bad value {rest:?}")));
+        }
+        let slot = match name {
+            "MemTotal" => &mut total,
+            "MemAvailable" => &mut available,
+            _ => continue,
+        };
+        if unit != Some("kB") {
+            return Err(at(format!("{name} carries no kB unit")));
+        }
+        *slot = Some(value);
+    }
+    match (total, available) {
+        (Some(t), Some(a)) if t > 0 => Ok((t, a)),
+        (Some(_), Some(_)) => Err(unreadable(path, "MemTotal is zero")),
+        (None, _) => Err(unreadable(path, "no MemTotal line")),
+        (_, None) => Err(unreadable(path, "no MemAvailable line")),
+    }
+}
+
+/// The CPU count of the `Cpus_allowed_list` affinity line.
+fn affinity_count(path: &Path) -> Result<u64, Error> {
+    let text = read_capped(path)?;
+    let mut lists = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("Cpus_allowed_list:"));
+    let (Some(list), None) = (lists.next(), lists.next()) else {
+        return Err(unreadable(
+            path,
+            "expected exactly one Cpus_allowed_list line",
+        ));
+    };
+    let list = list.trim();
+    let mut count = 0u64;
+    let mut last: Option<u64> = None;
+    for range in list.split(',') {
+        let (lo, hi) = match range.split_once('-') {
+            Some((lo, hi)) => (digits(path, lo)?, digits(path, hi)?),
+            None => {
+                let one = digits(path, range)?;
+                (one, one)
+            }
+        };
+        // Ascending and disjoint, as the kernel prints it; anything
+        // else could double-count.
+        if hi < lo || last.is_some_and(|l| lo <= l) {
+            return Err(unreadable(path, format!("malformed cpu list {list:?}")));
+        }
+        last = Some(hi);
+        count += hi - lo + 1;
+    }
+    Ok(count)
+}
+
+/// One `key=value` of one PSI line, parsed as exact hundredths.
+fn pressure_field(path: &Path, line: &str, key: &str) -> Result<Pressure, Error> {
+    let text = read_capped(path)?;
+    let mut lines = text
+        .lines()
+        .filter(|l| l.split_whitespace().next() == Some(line));
+    let (Some(found), None) = (lines.next(), lines.next()) else {
+        return Err(unreadable(
+            path,
+            format!("expected exactly one `{line}` line"),
+        ));
+    };
+    let mut values = found
+        .split_whitespace()
+        .skip(1)
+        .filter_map(|w| w.strip_prefix(key).and_then(|r| r.strip_prefix('=')));
+    let (Some(value), None) = (values.next(), values.next()) else {
+        return Err(unreadable(
+            path,
+            format!("expected exactly one `{key}=` in `{line}`"),
+        ));
+    };
+    let bad = || unreadable(path, format!("`{line} {key}={value}` is not a percentage"));
+    let (whole, frac) = value.split_once('.').ok_or_else(bad)?;
+    if frac.len() != 2 || !frac.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(bad());
+    }
+    let whole = digits(path, whole)?;
+    let hundredths = whole
+        .checked_mul(100)
+        .and_then(|w| w.checked_add(digits(path, frac).ok()?))
+        .filter(|h| *h <= 10_000)
+        .ok_or_else(bad)?;
+    Ok(Pressure(hundredths as u32))
+}
+
+/// The probing process's cgroup-v2 path, as normal components below
+/// the hierarchy root. A host without the unified `0::` line is refused.
+fn cgroup_path(path: &Path) -> Result<Vec<String>, Error> {
+    let text = read_capped(path)?;
+    let mut unified = text.lines().filter_map(|l| l.strip_prefix("0::"));
+    let (Some(rel), None) = (unified.next(), unified.next()) else {
+        return Err(unreadable(
+            path,
+            "expected exactly one cgroup v2 `0::` line",
+        ));
+    };
+    let Some(below) = rel.strip_prefix('/') else {
+        return Err(unreadable(path, format!("{rel:?} is not absolute")));
+    };
+    if below.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut parts = Vec::new();
+    for part in below.split('/') {
+        // Only plain names: `..` or an empty segment could walk the
+        // probe outside the cgroup tree.
+        let plain = matches!(
+            Path::new(part).components().collect::<Vec<_>>()[..],
+            [Component::Normal(_)]
+        );
+        if !plain || part.contains(['\\', '\0']) {
+            return Err(unreadable(
+                path,
+                format!("{rel:?} has a non-plain component"),
+            ));
+        }
+        parts.push(part.to_string());
+    }
+    Ok(parts)
+}
+
+/// `memory.max` and `cpu.max` of every cgroup from the root's child to
+/// the leaf. Each file is required: a limit that cannot be read is not
+/// an absent limit.
+fn ancestor_limits(root: &Path, leaf: &[String]) -> Result<Vec<CgroupLimit>, Error> {
+    let mut out = Vec::with_capacity(leaf.len());
+    let mut dir = root.to_path_buf();
+    for (depth, part) in leaf.iter().enumerate() {
+        dir.push(part);
+        let memory = dir.join("memory.max");
+        let cpu = dir.join("cpu.max");
+        out.push(CgroupLimit {
+            path: leaf[..=depth].join("/"),
+            memory_max: memory_max(&memory)?,
+            millicores_max: cpu_max(&cpu)?,
+        });
+    }
+    Ok(out)
+}
+
+fn memory_max(path: &Path) -> Result<Option<u64>, Error> {
+    let value = single_line(path)?;
+    if value == "max" {
+        return Ok(None);
+    }
+    digits(path, &value).map(Some)
+}
+
+/// `cpu.max` as millicores, rounded down: `<quota|max> <period>`.
+fn cpu_max(path: &Path) -> Result<Option<u64>, Error> {
+    let value = single_line(path)?;
+    let [quota, period] = value.split(' ').collect::<Vec<_>>()[..] else {
+        return Err(unreadable(
+            path,
+            format!("{value:?} is not `<quota> <period>`"),
+        ));
+    };
+    let period = digits(path, period)?;
+    if period == 0 {
+        return Err(unreadable(path, "the period is zero"));
+    }
+    if quota == "max" {
+        return Ok(None);
+    }
+    let quota = digits(path, quota)?;
+    Ok(Some(
+        (u128::from(quota) * 1000 / u128::from(period)).min(u128::from(u64::MAX)) as u64,
+    ))
+}

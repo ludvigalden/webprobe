@@ -1,12 +1,12 @@
-//! The host-wide budget ledger: its location chain, the fence that
-//! serializes every mutation, the liveness locks, the id minter and the
-//! versioned records. The fence and every `.lock` file are never
-//! unlinked.
+//! The host-wide budget ledger: location chain, fence, liveness locks,
+//! id minter, versioned records and the host probe. The fence and every
+//! `.lock` file are never unlinked.
 
 mod fence;
 mod id;
 mod liveness;
 mod location;
+mod probe;
 mod record;
 
 pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
@@ -15,6 +15,10 @@ pub use liveness::{Held, Liveness, Reap, RecordKind, never_unlinked};
 pub use location::{
     Candidates, ENV_OVERRIDE, FENCE, FsKind, FsProbe, ISSUED_IDS, Layout, Ledger, NEXT_TICKET,
     SeamProbe, StatfsProbe, USAGE_HISTORY, locate, locate_with,
+};
+pub use probe::{
+    Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, HostProbe, Pressure,
+    ProcRoots, Reported, Source, Totals,
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 
@@ -60,6 +64,9 @@ pub enum Error {
     RecordTruncated { path: PathBuf },
     /// A record carries a schema version this build does not know.
     RecordVersion { path: PathBuf, found: String },
+    /// A host or cgroup probe input is missing or does not parse; it is
+    /// never read as zero.
+    ProbeUnreadable { path: PathBuf, why: String },
 }
 
 impl Error {
@@ -82,6 +89,7 @@ impl Error {
             Error::RecordInvalid { .. } => "ledger-record-invalid",
             Error::RecordTruncated { .. } => "ledger-record-truncated",
             Error::RecordVersion { .. } => "ledger-record-version",
+            Error::ProbeUnreadable { .. } => "probe-unreadable",
         }
     }
 
@@ -103,7 +111,8 @@ impl Error {
             | Error::Io { path, .. }
             | Error::RecordInvalid { path, .. }
             | Error::RecordTruncated { path }
-            | Error::RecordVersion { path, .. } => Some(path),
+            | Error::RecordVersion { path, .. }
+            | Error::ProbeUnreadable { path, .. } => Some(path),
         }
     }
 }
@@ -169,6 +178,9 @@ impl std::fmt::Display for Error {
                 path.display(),
                 SCHEMA_VERSION
             ),
+            Error::ProbeUnreadable { path, why } => {
+                write!(f, "{}: {}: {why}", self.code(), path.display())
+            }
         }
     }
 }

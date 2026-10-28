@@ -253,6 +253,20 @@ pre-minted id); and the versioned records (`records/`: one file per
 manifest row, parsed or refused with the named code and never
 rewritten, plus store/load round-trips through the ledger).
 
+`lease/probe/` drives the host probe. `base/` is a `/proc`-shaped tree
+and a cgroup-v2-shaped tree; each manifest row in `expect.txt` copies
+it, lays `cases/<case>/` over it, removes any `remove=` path, and
+probes once under a scratch ledger's fence. An `ok` row lists the
+hand-computed host, effective and budget totals, `MemAvailable`, both
+pressure readings and the cgroup count; every other row must refuse
+with `probe-unreadable` naming its `file=`, and the fenced body must
+not run. Three relations ride along: saturating CPU pressure changes
+only the reported reading, never an admission input; one fenced round
+from a second process takes exactly one probe (one fencestats line,
+also when the probe refuses); and one probe of the live host is checked
+against an independent `MemTotal` read and `sched_getaffinity`, and its
+values are printed.
+
 `lease/structural/` holds the structural contracts' meta-fixtures. The
 never-unlink scan requires every deletion in the lease crate to sit in
 one site that refuses the fence and every `.lock` path first, and finds

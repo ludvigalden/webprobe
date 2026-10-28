@@ -4,6 +4,7 @@
 pub mod liveness_cases;
 pub mod locate_cases;
 pub mod mint_cases;
+pub mod probe_cases;
 pub mod record_cases;
 pub mod scan;
 pub mod structural;
@@ -130,6 +131,7 @@ pub fn main() -> ExitCode {
         Some("__fence-body") => child_fence_body(&args[1..]),
         Some("__mint") => child_mint(&args[1..]),
         Some("__claim") => child_claim(&args[1..]),
+        Some("__probe") => probe_cases::child_probe(&args[1..]),
         _ => {
             eprintln!("usage: webprobe-lease-fixtures [run [--keep]]");
             ExitCode::from(TOOL_FAILURE)
@@ -149,6 +151,7 @@ fn run_suite(keep: bool) -> ExitCode {
     mint_cases::run(&mut report, &scratch);
     record_cases::run(&mut report, &scratch);
     record_cases::roundtrip(&mut report, &scratch);
+    probe_cases::run(&mut report, &scratch);
     structural::run(&mut report);
     for (root, existed) in REAL_ROOTS.iter().zip(before) {
         let created = !existed && Path::new(root).exists();

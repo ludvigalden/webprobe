@@ -1,0 +1,40 @@
+# Host-probe fixtures. Each case copies `base/` (a /proc-shaped tree and
+# a cgroup-v2-shaped tree), lays `cases/<case>/` over it when that
+# directory exists, removes the `remove=` paths, then probes once under
+# a scratch ledger's fence. Values were computed by hand from the input
+# files: bytes are kB x 1024, millicores are cpus x 1000 or
+# quota x 1000 / period, the budget is 20% of memory and 40% of CPU,
+# rounded down. Pressures are hundredths of a percent.
+#
+# case                     outcome           expectations
+base                       ok                host=16384000000/8000 effective=16384000000/8000 budget=3276800000/3200 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
+host-limited               ok                host=16384000000/8000 effective=16384000000/8000 budget=3276800000/3200 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
+memory-ancestor-limited    ok                host=16384000000/8000 effective=4294967296/8000 budget=858993459/3200 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
+cpu-ancestor-limited       ok                host=16384000000/8000 effective=16384000000/2500 budget=3276800000/1000 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
+root-cgroup                ok                host=16384000000/8000 effective=16384000000/8000 budget=3276800000/3200 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=0
+affinity-sparse            ok                host=16384000000/5000 effective=16384000000/5000 budget=3276800000/2000 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
+missing-memory-psi         probe-unreadable  file=proc/pressure/memory remove=proc/pressure/memory
+missing-cpu-psi            probe-unreadable  file=proc/pressure/cpu remove=proc/pressure/cpu
+missing-pressure-dir       probe-unreadable  file=proc/pressure/memory remove=proc/pressure
+psi-memory-no-full         probe-unreadable  file=proc/pressure/memory
+psi-memory-garbage         probe-unreadable  file=proc/pressure/memory
+psi-memory-over-100        probe-unreadable  file=proc/pressure/memory
+psi-cpu-one-decimal        probe-unreadable  file=proc/pressure/cpu
+meminfo-missing            probe-unreadable  file=proc/meminfo remove=proc/meminfo
+meminfo-garbage            probe-unreadable  file=proc/meminfo
+meminfo-no-available       probe-unreadable  file=proc/meminfo
+meminfo-duplicate          probe-unreadable  file=proc/meminfo
+meminfo-no-unit            probe-unreadable  file=proc/meminfo
+meminfo-zero-total         probe-unreadable  file=proc/meminfo
+meminfo-not-meminfo        probe-unreadable  file=proc/meminfo
+meminfo-not-utf8           probe-unreadable  file=proc/meminfo
+affinity-missing           probe-unreadable  file=proc/self/status
+affinity-overlap           probe-unreadable  file=proc/self/status
+self-cgroup-missing        probe-unreadable  file=proc/self/cgroup remove=proc/self/cgroup
+cgroup-v1-only             probe-unreadable  file=proc/self/cgroup
+cgroup-escape              probe-unreadable  file=proc/self/cgroup
+memory-max-missing         probe-unreadable  file=cgroup/host.slice/user.slice/memory.max remove=cgroup/host.slice/user.slice/memory.max
+cpu-max-missing            probe-unreadable  file=cgroup/host.slice/user.slice/run.scope/cpu.max remove=cgroup/host.slice/user.slice/run.scope/cpu.max
+memory-max-garbage         probe-unreadable  file=cgroup/host.slice/user.slice/memory.max
+cpu-max-no-period          probe-unreadable  file=cgroup/host.slice/user.slice/run.scope/cpu.max
+cpu-max-zero-period        probe-unreadable  file=cgroup/host.slice/cpu.max
