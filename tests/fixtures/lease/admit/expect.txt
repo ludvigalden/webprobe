@@ -1,0 +1,118 @@
+# Admission fixtures. Each row copies ../probe/base (16000000 kB RAM,
+# MemAvailable 8000000 kB, 8 cpus, memory PSI full avg10 0.35), seeds a
+# scratch ledger and runs one admission round at a fixed clock.
+#
+# Budget: 20% of 16384000000 B = 3276800000 B = 3125 MiB exactly; 40% of
+# 8000 millicores = 3200. Guard: MemAvailable >= request + 1073741824 B;
+# memory PSI <= 5.00. Hysteresis: ledger total (live grants, without the
+# request) <= 90% of the budget (2949120000 B, 2880 mc), or <= 80% after
+# a pause (2621440000 B, 2560 mc). Settle: 3000 ms after the newest grant.
+# Every value below was computed by hand from those numbers.
+#
+# Inputs: req=<mib>,<millicores>; grant=<mib>,<mc>[,peak=<bytes>]
+# [,obs-mem=<mib>][,obs-cpu=<mc>][,age=<ms>][,dead|,nolock] (repeatable;
+# age defaults to 60000); avail=<kB>; psi=<full avg10>; paused=yes;
+# history=empty|garbage|truncated|<age-ms>,<usage_usec>,<ewma|-> (a
+# leading - on the age puts the entry in the future; the default is a
+# fresh entry with ewma 0); cpustat=<usage_usec> (default 1000000);
+# remove=<path>; stray=<name in grants/>. `@<n>` names grant n's id.
+# Outputs: causes, used=<bytes>/<mc>, display (the budget line, spaces
+# as _), settle, paused-after, reaped, cpu=fresh|appended:<ewma|->,
+# file (a refusal's path).
+#
+# case                       outcome                  pairs
+
+# RAM share: 2500 MiB live + request against 3125 MiB.
+mem-budget-under             admit                    grant=2500,1000 req=624,1000 paused-after=no
+mem-budget-equal             admit                    grant=2500,1000 req=625,1000 paused-after=no
+mem-budget-over              wait                     grant=2500,1000 req=626,1000 causes=budget-memory used=2621440000/1000 display=mem_80%_cpu_32%_psi-mem_0.35% paused-after=yes
+
+# CPU share: 2000 mc live + request against 3200 mc.
+cpu-budget-under             admit                    grant=1000,2000 req=768,1199
+cpu-budget-equal             admit                    grant=1000,2000 req=768,1200
+cpu-budget-over              wait                     grant=1000,2000 req=768,1201 causes=budget-cpu used=1048576000/2000 display=mem_32%_cpu_63%_psi-mem_0.35% paused-after=yes
+
+# MemAvailable: 768 MiB + 1 GiB = 1879048192 B = 1835008 kB.
+avail-under                  wait                     avail=1835007 req=768,1000 causes=mem-available used=0/0 display=mem_0%_cpu_0%_psi-mem_0.35% paused-after=yes
+avail-equal                  admit                    avail=1835008 req=768,1000
+avail-over                   admit                    avail=1835009 req=768,1000
+
+# Memory PSI full avg10 against 5.00.
+psi-under                    admit                    psi=4.99 req=768,1000
+psi-equal                    admit                    psi=5.00 req=768,1000
+psi-over                     wait                     psi=5.01 req=768,1000 causes=mem-pressure display=mem_0%_cpu_0%_psi-mem_5.01% paused-after=yes
+
+# Hysteresis at 90% (not paused). Memory through a scope's memory.peak,
+# byte-exact around 2949120000; the 312 MiB request fits the budget.
+hyst-mem-under               admit                    grant=2000,1000,peak=2949119999 req=312,1000
+hyst-mem-equal               admit                    grant=2000,1000,peak=2949120000 req=312,1000
+hyst-mem-over                wait                     grant=2000,1000,peak=2949120001 req=312,1000 causes=hysteresis used=2949120001/1000 display=mem_91%_cpu_32%_psi-mem_0.35% paused-after=yes
+hyst-cpu-under               admit                    grant=1000,2879 req=768,300
+hyst-cpu-equal               admit                    grant=1000,2880 req=768,300
+hyst-cpu-over                wait                     grant=1000,2881 req=768,300 causes=hysteresis used=1048576000/2881 display=mem_32%_cpu_91%_psi-mem_0.35% paused-after=yes
+
+# Resuming after a pause needs 80%: 2621440000 B.
+resume-under                 admit                    paused=yes grant=2000,1000,peak=2621439999 req=100,1000 paused-after=no
+resume-equal                 admit                    paused=yes grant=2000,1000,peak=2621440000 req=100,1000 paused-after=no
+resume-over                  wait                     paused=yes grant=2000,1000,peak=2621440001 req=100,1000 causes=hysteresis used=2621440001/1000 display=mem_81%_cpu_32%_psi-mem_0.35% paused-after=yes
+resume-cpu-over              wait                     paused=yes grant=1000,2561 req=768,300 causes=hysteresis used=1048576000/2561 paused-after=yes
+resume-cpu-equal             admit                    paused=yes grant=1000,2560 req=768,300 paused-after=no
+# The band: 2600 MiB (83.2%) admits until a pause, then holds.
+band-running                 admit                    grant=2600,1000 req=100,1000 paused-after=no
+band-paused                  wait                     paused=yes grant=2600,1000 req=100,1000 causes=hysteresis used=2726297600/1000 display=mem_84%_cpu_32%_psi-mem_0.35% paused-after=yes
+
+# Settle: 3000 ms after the newest grant; settling does not pause.
+settle-under                 wait                     grant=768,1000,age=2999 req=768,1000 causes=settle settle=1 paused-after=no
+settle-equal                 admit                    grant=768,1000,age=3000 req=768,1000
+settle-over                  admit                    grant=768,1000,age=3001 req=768,1000
+settle-newest                wait                     grant=768,1000,age=50000 grant=768,1000,age=1000 req=768,1000 causes=settle settle=2000 paused-after=no
+settle-keeps-pause           wait                     paused=yes grant=768,1000,age=10 req=768,1000 causes=settle settle=2990 paused-after=yes
+
+# CPU smoothing: a usable entry is used as is; past 30000 ms it is
+# stale and the round samples the parent's cpu.stat itself.
+warmup-empty-history         wait                     history=empty req=768,1000 causes=cpu-warmup cpu=appended:- paused-after=no
+stale-under                  admit                    history=29999,1000000,500 req=768,1000 cpu=fresh:500
+stale-equal                  admit                    history=30000,1000000,500 req=768,1000 cpu=fresh:500
+stale-over                   admit                    history=30001,1000000,500 cpustat=22000700 req=768,1000 cpu=appended:700
+history-in-future            wait                     history=-5000,1000000,500 req=768,1000 causes=cpu-warmup cpu=appended:- paused-after=no
+counter-went-back            wait                     history=40000,99000000,500 cpustat=1000000 req=768,1000 causes=cpu-warmup cpu=appended:-
+# The parent's smoothed rate covers unreserved work and raises the CPU
+# total above the grants' 1000 mc.
+parent-cpu-counts            wait                     grant=1000,1000 history=0,1000000,2500 req=768,701 causes=budget-cpu used=1048576000/2500 display=mem_32%_cpu_79%_psi-mem_0.35% cpu=fresh:2500
+parent-cpu-fits              admit                    grant=1000,1000 history=0,1000000,2500 req=768,700 cpu=fresh:2500
+
+# max(reservation, observed) per live grant.
+obs-mem-raises               wait                     grant=1000,1000,obs-mem=2600 req=600,1000 causes=budget-memory used=2726297600/1000
+obs-mem-lends-nothing        wait                     grant=2600,1000,obs-mem=500 req=600,1000 causes=budget-memory used=2726297600/1000
+obs-mem-fits                 admit                    grant=1000,1000,obs-mem=2000 req=600,1000
+obs-cpu-raises               wait                     grant=1000,1000,obs-cpu=2500 req=768,701 causes=budget-cpu used=1048576000/2500
+peak-over-recorded           wait                     grant=1000,1000,obs-mem=1000,peak=2726297600 req=600,1000 causes=budget-memory used=2726297600/1000
+grants-sum                   wait                     grant=1000,1000 grant=1000,1000 grant=500,500 req=626,701 causes=budget-memory,budget-cpu used=2621440000/2500 display=mem_80%_cpu_79%_psi-mem_0.35%
+grants-sum-fits              admit                    grant=1000,1000 grant=1000,1000 grant=500,500 req=625,700
+
+# Dead holders are revoked under the same fence and stop counting.
+dead-grant-reaped            admit                    grant=2500,2000,dead req=1000,1500 reaped=1
+live-grant-counts            wait                     grant=2500,2000 req=1000,1500 causes=budget-memory,budget-cpu used=2621440000/2000 display=mem_80%_cpu_63%_psi-mem_0.35% reaped=0
+
+# Every cause at once, in declaration order.
+all-causes                   wait                     grant=2600,2900,age=1000 history=empty psi=6.00 avail=1000000 req=600,400 causes=budget-memory,budget-cpu,mem-available,mem-pressure,hysteresis,settle,cpu-warmup used=2726297600/2900 display=mem_84%_cpu_91%_psi-mem_6.00% settle=2000 cpu=appended:- paused-after=yes
+
+# A reservation over the budget can never fit: refused, never queued,
+# whatever the load, and the pause state is carried unchanged.
+fits-alone-mem               admit                    req=3125,1000
+will-not-fit-mem             request-will-not-fit     req=3126,1000 paused-after=no
+fits-alone-cpu               admit                    req=768,3200
+will-not-fit-cpu             request-will-not-fit     req=768,3201 paused-after=no
+will-not-fit-under-load      request-will-not-fit     grant=2500,1000 req=3126,1
+will-not-fit-keeps-pause     request-will-not-fit     paused=yes req=3126,1000 paused-after=yes
+
+# Unreadable inputs refuse by name; nothing is read as zero.
+cpu-stat-missing             probe-unreadable         history=empty remove=cgroup/webprobe.slice/cpu.stat req=768,1000 file=cgroup/webprobe.slice/cpu.stat
+cpu-stat-garbage             probe-unreadable         history=empty cpustat=lots req=768,1000 file=cgroup/webprobe.slice/cpu.stat
+cpu-stat-unread-when-fresh   admit                    remove=cgroup/webprobe.slice/cpu.stat req=768,1000 cpu=fresh:0
+peak-missing                 probe-unreadable         grant=1000,1000,peak=1 remove=cgroup/webprobe.slice/@0.scope/memory.peak req=768,1000 file=cgroup/webprobe.slice/@0.scope/memory.peak
+grant-without-lock           lock-missing             grant=1000,1000,nolock req=768,1000 file=ledger/grants/@0.lock
+history-garbage              ledger-record-invalid    history=garbage req=768,1000 file=ledger/usage-history
+history-truncated            ledger-record-truncated  history=truncated req=768,1000 file=ledger/usage-history
+stray-in-grants              ledger-record-invalid    stray=notes.txt req=768,1000 file=ledger/grants/notes.txt
+meminfo-missing              probe-unreadable         remove=proc/meminfo req=768,1000 file=proc/meminfo

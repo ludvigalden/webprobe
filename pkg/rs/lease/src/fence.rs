@@ -150,12 +150,16 @@ impl Fence<'_> {
     /// live nor explained.
     pub fn write_revoked(&mut self, id: &str) -> Result<(), Error> {
         let path = self.ledger.revoked_path(id)?;
+        self.write_revoked_at(&path)
+    }
+
+    pub(crate) fn write_revoked_at(&mut self, path: &Path) -> Result<(), Error> {
         let line = format!(
             "{{\"schemaVersion\":1,\"reason\":\"dead-holder\",\"revokedAt\":{}}}\n",
             unix_millis()
         );
-        fs::write(&path, line.as_bytes()).map_err(|e| Error::Io {
-            path: path.clone(),
+        fs::write(path, line.as_bytes()).map_err(|e| Error::Io {
+            path: path.to_path_buf(),
             why: e,
         })
     }

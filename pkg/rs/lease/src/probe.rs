@@ -52,7 +52,7 @@ impl Source {
 #[derive(Clone, Debug)]
 pub struct ProcRoots {
     proc: PathBuf,
-    cgroup: PathBuf,
+    pub(crate) cgroup: PathBuf,
 }
 
 impl ProcRoots {
@@ -223,7 +223,7 @@ fn kib_to_bytes(path: &Path, kib: u64) -> Result<u64, Error> {
         .ok_or_else(|| unreadable(path, format!("{kib} kB overflows a byte count")))
 }
 
-fn unreadable(path: &Path, why: impl Into<String>) -> Error {
+pub(crate) fn unreadable(path: &Path, why: impl Into<String>) -> Error {
     Error::ProbeUnreadable {
         path: path.to_path_buf(),
         why: why.into(),
@@ -231,7 +231,7 @@ fn unreadable(path: &Path, why: impl Into<String>) -> Error {
 }
 
 /// Reads a whole small file as UTF-8, refusing one past [`READ_CAP`].
-fn read_capped(path: &Path) -> Result<String, Error> {
+pub(crate) fn read_capped(path: &Path) -> Result<String, Error> {
     let file = File::open(path).map_err(|e| unreadable(path, e.to_string()))?;
     let mut bytes = Vec::new();
     file.take(READ_CAP + 1)
@@ -244,7 +244,7 @@ fn read_capped(path: &Path) -> Result<String, Error> {
 }
 
 /// The one value of a single-line file, with at most a final newline.
-fn single_line(path: &Path) -> Result<String, Error> {
+pub(crate) fn single_line(path: &Path) -> Result<String, Error> {
     let text = read_capped(path)?;
     let line = text.strip_suffix('\n').unwrap_or(&text);
     if line.is_empty() || line.contains(['\n', '\r']) || line.trim() != line {
@@ -256,7 +256,7 @@ fn single_line(path: &Path) -> Result<String, Error> {
     Ok(line.to_string())
 }
 
-fn digits(path: &Path, word: &str) -> Result<u64, Error> {
+pub(crate) fn digits(path: &Path, word: &str) -> Result<u64, Error> {
     if word.is_empty() || !word.bytes().all(|b| b.is_ascii_digit()) {
         return Err(unreadable(
             path,

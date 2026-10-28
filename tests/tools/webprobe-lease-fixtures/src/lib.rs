@@ -1,6 +1,7 @@
 //! The lease fixture suite. Every ledger it touches lives in a per-run
 //! scratch directory; the real default roots are never created.
 
+pub mod admit_cases;
 pub mod liveness_cases;
 pub mod locate_cases;
 pub mod mint_cases;
@@ -152,6 +153,7 @@ fn run_suite(keep: bool) -> ExitCode {
     record_cases::run(&mut report, &scratch);
     record_cases::roundtrip(&mut report, &scratch);
     probe_cases::run(&mut report, &scratch);
+    admit_cases::run(&mut report, &scratch);
     structural::run(&mut report);
     for (root, existed) in REAL_ROOTS.iter().zip(before) {
         let created = !existed && Path::new(root).exists();

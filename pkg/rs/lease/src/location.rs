@@ -24,7 +24,7 @@ pub const ISSUED_IDS: &str = "issued-ids";
 pub const USAGE_HISTORY: &str = "usage-history";
 
 const TICKETS: &str = "tickets";
-const GRANTS: &str = "grants";
+pub(crate) const GRANTS: &str = "grants";
 const LEARN: &str = "learn";
 
 const STICKY: u32 = 0o1000;

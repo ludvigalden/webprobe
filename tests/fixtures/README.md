@@ -267,11 +267,26 @@ also when the probe refuses); and one probe of the live host is checked
 against an independent `MemTotal` read and `sched_getaffinity`, and its
 values are printed.
 
+`lease/admit/` drives admission. Each row of `expect.txt` copies
+`lease/probe/base`, adjusts it (`MemAvailable`, memory pressure, the
+parent cgroup's `cpu.stat`, a grant scope's `memory.peak`), seeds a
+scratch ledger with live, dead or lockless grants and a CPU history,
+and runs one admission round at a fixed clock. The outcome is one of
+admit, wait or `request-will-not-fit`, or a named refusal for an
+unreadable input; a wait row lists its causes and the budget line. The
+RAM share, CPU share, `MemAvailable` guard and memory-pressure guard
+are each witnessed just under, at and just over their threshold, as
+are the 90% and 80% hysteresis marks, the 3 s settle window and the
+30 s history staleness; the census fails unless every outcome and
+every wait cause has a row. A fresh history must be left
+byte-identical and a sampled one must gain exactly the round's entry.
+`ewma.txt` checks the smoothing step against hand-computed values.
+
 `lease/structural/` holds the structural contracts' meta-fixtures. The
 never-unlink scan requires every deletion in the lease crate to sit in
 one site that refuses the fence and every `.lock` path first, and finds
 no rename anywhere; the fence scan requires every `Fence` method, every
-closure passed to `fence` or `fence_within`, and every crate function
+closure passed to `fence`, `fence_within` or `fence_probed`, and every crate function
 they reach to do file I/O only (no sleep, wait, kill, spawn or network,
 no blocking flock, mutex or join, no re-entering the fence). Each file
 in `invalid/` opens with `// expect-invalid: <scan>` and must fail that

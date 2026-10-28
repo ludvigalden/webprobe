@@ -38,6 +38,9 @@ const DELETERS: &[&str] = &[
 ];
 const RENAMERS: &[&str] = &["rename", "renameat", "renameat2"];
 
+/// The fence entry points: closures passed to them run under the fence.
+const FENCE_ENTRIES: &[&str] = &["fence", "fence_within", "fence_probed"];
+
 /// Blocking or non-file work that must never run inside the fence.
 const FORBIDDEN: &[(&str, &str)] = &[
     ("sleep", "sleep"),
@@ -272,7 +275,7 @@ fn fence_io_only(sources: &[Source]) -> Result<String, String> {
                 roots.push((k, f.body, format!("Fence::{}", f.name)));
             }
         }
-        for method in ["fence", "fence_within"] {
+        for method in FENCE_ENTRIES {
             for span in call_args(src, method) {
                 roots.push((
                     k,
@@ -299,7 +302,7 @@ fn fence_io_only(sources: &[Source]) -> Result<String, String> {
         for name in called(&src.code, span.0, span.1) {
             // Never descend into the fence entry points themselves: a
             // fenced body calling them would be caught as re-entrance.
-            if name == "fence" || name == "fence_within" {
+            if FENCE_ENTRIES.contains(&name.as_str()) {
                 problems.push(format!("{label}: re-enters the fence via {name}"));
                 continue;
             }

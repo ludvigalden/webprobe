@@ -452,7 +452,7 @@ impl<'p> Fields<'p> {
             .ok_or_else(|| self.wrong(key, "a 32-bit unsigned integer", &v))
     }
 
-    fn opt_uint(&mut self, key: &str) -> Result<Option<u64>, Error> {
+    pub(crate) fn opt_uint(&mut self, key: &str) -> Result<Option<u64>, Error> {
         let v = self.take(key)?;
         if v.is_null() {
             return Ok(None);

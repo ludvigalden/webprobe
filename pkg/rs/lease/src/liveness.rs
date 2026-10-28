@@ -105,35 +105,57 @@ impl Fence<'_> {
     /// holder is proved dead.
     pub fn reap(&mut self, kind: RecordKind, id: &str) -> Result<Reap, Error> {
         let record = self.ledger.record_path(kind, id)?;
-        match fs::symlink_metadata(&record) {
+        let lock = self.ledger.lock_path(kind, id)?;
+        let revoked = match kind {
+            RecordKind::Grant => Some(self.ledger.revoked_path(id)?),
+            RecordKind::Ticket => None,
+        };
+        self.reap_at(&record, lock, revoked.as_deref())
+    }
+
+    /// [`Fence::reap`] over explicit paths; `revoked` is the marker a
+    /// grant gets before its record is deleted, `None` for a ticket.
+    pub(crate) fn reap_at(
+        &mut self,
+        record: &Path,
+        lock: PathBuf,
+        revoked: Option<&Path>,
+    ) -> Result<Reap, Error> {
+        match fs::symlink_metadata(record) {
             Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Reap::Absent),
-            Err(why) => return Err(Error::Io { path: record, why }),
+            Err(why) => {
+                return Err(Error::Io {
+                    path: record.to_path_buf(),
+                    why,
+                });
+            }
         }
-        let path = self.ledger.lock_path(kind, id)?;
         // A record whose lock file is gone was never legitimately held
         // or had its lock unlinked: death is unprovable, so refuse.
-        let file = match open_lock(&path, false) {
+        let file = match open_lock(&lock, false) {
             Ok(file) => file,
             Err(Error::Io { why, .. }) if why.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::LockMissing { path });
+                return Err(Error::LockMissing { path: lock });
             }
             Err(e) => return Err(e),
         };
         match try_lock(&file) {
             Ok(Liveness::Live) => Ok(Reap::Live),
             Ok(Liveness::Dead) => {
-                let revoked = kind == RecordKind::Grant;
-                if revoked {
-                    self.write_revoked(id)?;
+                if let Some(marker) = revoked {
+                    self.write_revoked_at(marker)?;
                 }
-                self.delete_record(kind, id)?;
+                unlink_record(record)?;
                 Ok(Reap::Reaped {
-                    lock: Held { path, _file: file },
-                    revoked,
+                    lock: Held {
+                        path: lock,
+                        _file: file,
+                    },
+                    revoked: revoked.is_some(),
                 })
             }
-            Err(why) => Err(Error::Io { path, why }),
+            Err(why) => Err(Error::Io { path: lock, why }),
         }
     }
 }

@@ -1,14 +1,20 @@
 //! The host-wide budget ledger: location chain, fence, liveness locks,
-//! id minter, versioned records and the host probe. The fence and every
-//! `.lock` file are never unlinked.
+//! id minter, versioned records, host probe and admission. The fence
+//! and every `.lock` file are never unlinked.
 
+mod admit;
 mod fence;
 mod id;
 mod liveness;
 mod location;
 mod probe;
 mod record;
+mod usage;
 
+pub use admit::{
+    ADMIT_PERCENT, BudgetLine, Cause, Decision, GUARD_HEADROOM_BYTES, History,
+    PSI_LIMIT_HUNDREDTHS, RESUME_PERCENT, Refusal, Request, Round, SETTLE_MS, Wait,
+};
 pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
 pub use id::{Issued, ULID_LEN, Ulid, entropy, now_ms};
 pub use liveness::{Held, Liveness, Reap, RecordKind, never_unlinked};
@@ -21,6 +27,7 @@ pub use probe::{
     ProcRoots, Reported, Source, Totals,
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
+pub use usage::{STALE_MS, UsageEntry, WINDOW_MS};
 
 use std::io;
 use std::path::PathBuf;
