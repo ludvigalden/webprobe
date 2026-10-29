@@ -20,7 +20,9 @@
 #                   installed binary), tamper-info:<kind>/<v> (rewrite
 #                   the recorded artifact sha256), current:<kind>/<target>
 #                   (point current anywhere), version-dir:<kind>/<v> (an
-#                   empty directory where a version would go)
+#                   empty directory where a version would go),
+#                   inuse:<kind>/<v> (the in-use lock a run leaves
+#                   beside a version)
 # hold=lock         the harness holds install.lock during the run
 # signal=TERM|INT   sent once a fifo download holds its first bytes
 # code=...          the named code the stderr verdict must carry
@@ -91,6 +93,7 @@ local-refuses-https    6  manifest=production stderr="is not a file:// URL"
 # Listing.
 list-empty             0  args="browsers list" stdout="0 installed versions"
 list-installed         0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:1.0.2 args="browsers list" stdout="chromium 2.0.0.1 " stdout="chromium 2.0.0.2 (current)" stdout="lightpanda 1.0.2 (current)" stdout="3 installed versions"
+list-ignores-inuse     0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=inuse:chromium/2.0.0.1 args="browsers list" stdout="chromium 2.0.0.1 (current)" stdout="1 installed version " present=chromium/2.0.0.1.inuse.lock
 list-broken-current    4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=current:chromium/9.9.9.9 args="browsers list" code=browser-install-missing stderr="which is no installed version"
 list-escaping-current  4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=current:chromium/../../elsewhere args="browsers list" code=browser-install-missing
 list-unrecorded        4  pre=version-dir:chromium/2.0.0.1 args="browsers list" code=browser-install-unverifiable

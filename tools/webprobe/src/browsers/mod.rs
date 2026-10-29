@@ -5,6 +5,7 @@
 mod extract;
 mod info;
 mod probe;
+pub(crate) mod resolve;
 mod root;
 
 use std::fs::{self, File, OpenOptions};
@@ -616,7 +617,8 @@ fn list() -> Result<VerdictRecord, Failure> {
         for item in entries {
             let item = item.map_err(|error| io_failure(&kind_dir, &error))?;
             let name = item.file_name().to_string_lossy().into_owned();
-            if name == CURRENT || name.starts_with('.') {
+            // A version's in-use lock sits beside it, never inside it.
+            if name == CURRENT || name.starts_with('.') || name.ends_with(resolve::INUSE_SUFFIX) {
                 continue;
             }
             versions.push(name);

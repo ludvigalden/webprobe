@@ -1,0 +1,10 @@
+#!/bin/sh
+# A stand-in chromium: its version form answers only from inside a
+# grant scope, so a launch outside one fails the case.
+case "$(cat /proc/self/cgroup)" in
+*webprobe.slice/*.scope) ;;
+*) echo unscoped >&2; exit 9 ;;
+esac
+# A managed install names its version by its directory.
+if [ "$1" = --version ]; then echo "Fixture Chromium $(basename "$(dirname "$0")")"; exit 0; fi
+exit 3

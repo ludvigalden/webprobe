@@ -1,6 +1,7 @@
 //! The vet suite runs the built `webprobe` binary black-box; the report
 //! suite replays outcome scripts through the report replay tool.
 
+mod browser;
 mod lease;
 mod levels;
 mod manifest;
@@ -348,6 +349,16 @@ fn compare(
         {
             problems.push(format!("{key} lacks {needle:?}"));
         }
+    }
+    if let Some(min) = case.option("min-ms")
+        && min
+            .parse::<u128>()
+            .is_ok_and(|min| observed.duration.as_millis() < min)
+    {
+        problems.push(format!(
+            "took {} ms, expected at least {min}",
+            observed.duration.as_millis()
+        ));
     }
     if let Some(needle) = case.option("stdout-lacks")
         && observed.stdout.contains(needle)

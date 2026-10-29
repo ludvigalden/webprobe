@@ -26,6 +26,12 @@ const SAMPLE_HOLD_MS: u64 = 2_500;
 /// A fenced release whose hold reaches this did its grace inside the
 /// fence.
 const RELEASE_HELD_LIMIT_MS: u64 = 500;
+/// The nightly lightpanda, always by its absolute path: an older build
+/// shadows it on PATH.
+const LIGHTPANDA: &str = "/mnt/devbox/bin/lightpanda";
+/// How long `lightpanda serve` may take to accept a connection.
+const SERVE_LIMIT: Duration = Duration::from_secs(10);
+
 /// A digest that is only a learned-peaks key: nothing folds into it,
 /// since no holder here executes a document.
 const DIGEST: &str = "0000000000000000000000000000000000000000000000000000000000000000";
@@ -61,6 +67,13 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
         "kill-reclaim-standin",
         kill_reclaim(&dir.join("reclaim"), &mut scopes),
     );
+    match lightpanda() {
+        Ok(()) => report.check(
+            "kill-reclaim-lightpanda",
+            kill_reclaim_lightpanda(&dir.join("reclaim-lightpanda"), &mut scopes),
+        ),
+        Err(why) => report.elide("kill-reclaim-lightpanda", &why),
+    }
     report.check("release-cleanup", cleanup(&scopes));
 }
 
@@ -476,6 +489,99 @@ fn kill_reclaim(dir: &Path, scopes: &mut Vec<PathBuf>) -> Result<(), String> {
     released(&dir.join("ledger"), &live, false)
 }
 
+/// Whether the nightly lightpanda is present and executable here.
+fn lightpanda() -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    match fs::metadata(LIGHTPANDA) {
+        Ok(meta) if meta.is_file() && meta.permissions().mode() & 0o111 != 0 => Ok(()),
+        Ok(_) => Err(format!("{LIGHTPANDA} is not an executable file")),
+        Err(e) => Err(format!("{LIGHTPANDA}: {e}")),
+    }
+}
+
+/// Whether something accepts connections on the loopback `port`.
+fn accepting(port: u16) -> bool {
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_ok()
+}
+
+/// Kill-reclaim with a real browser as the stand-in: the holder runs
+/// `lightpanda serve` in its scope and is SIGKILLed once it accepts;
+/// the next round reclaims the grant and the port stops answering.
+fn kill_reclaim_lightpanda(dir: &Path, scopes: &mut Vec<PathBuf>) -> Result<(), String> {
+    let tree = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .map_err(|e| format!("a loopback port: {e}"))?;
+    let port_text = port.to_string();
+    let mut victim = Holder::spawn(&["__holder-serve", &tree, &port_text], None)?;
+    let dead = victim.ready(scopes)?;
+    let result = (|| {
+        let until = Instant::now() + SERVE_LIMIT;
+        while !accepting(port) {
+            if Instant::now() > until {
+                return Err(format!("lightpanda never accepted on port {port}"));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let cgroup = fs::read_to_string(format!("/proc/{}/cgroup", dead.standin))
+            .map_err(|e| format!("the server's cgroup: {e}"))?;
+        let scope_name = format!("/{}.scope", dead.id);
+        if !cgroup
+            .lines()
+            .any(|l| l.starts_with("0::") && l.ends_with(&scope_name))
+        {
+            return Err(format!("the server runs in {cgroup:?}, not {scope_name}"));
+        }
+        victim.child.kill().map_err(|e| e.to_string())?;
+        victim.child.wait().map_err(|e| e.to_string())?;
+        drop(victim.stdin.take());
+        if gone(dead.standin) || !accepting(port) {
+            return Err("the server died with its holder; nothing to reclaim".to_string());
+        }
+        let ledger = ledger_at(dir)?;
+        let parent = ledger
+            .parent_slice(&Source::host())
+            .map_err(|e| e.to_string())?;
+        let request = Request::new(64, 100).ok_or("a zero request")?;
+        let now = now_ms().map_err(|e| e.to_string())?;
+        let round = ledger
+            .admit_round(&Source::host(), &parent.cpu_stat(), request, false, now)
+            .map_err(|e| e.to_string())?;
+        if round.reaped != 1 || round.reclaimed != 1 {
+            return Err(format!(
+                "reaped {} and reclaimed {}, want 1 and 1",
+                round.reaped, round.reclaimed
+            ));
+        }
+        if !dir
+            .join("ledger/grants")
+            .join(format!("{}.revoked", dead.id))
+            .exists()
+        {
+            return Err("no .revoked marker".to_string());
+        }
+        released(&dir.join("ledger"), &dead, true)?;
+        if accepting(port) {
+            return Err(format!("port {port} still answers after the reclaim"));
+        }
+        println!(
+            "  reclaim-lightpanda: holder killed with {LIGHTPANDA} serve on port {port} in {}; \
+             marker written, record deleted, scope removed, server {} dead, port closed",
+            dead.scope.display(),
+            dead.standin
+        );
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = victim.child.kill();
+        let _ = victim.child.wait();
+    }
+    result
+}
+
 /// Kill and remove every scope a case named that still exists; any
 /// left behind fails the suite.
 fn cleanup(scopes: &[PathBuf]) -> Result<(), String> {
@@ -614,6 +720,24 @@ pub(crate) fn child_guarded(args: &[String]) -> ExitCode {
     exit.into()
 }
 
+/// `__holder-serve <tree> <port>`: as `__holder`, with the nightly
+/// lightpanda serving CDP on the loopback `port` as the stand-in.
+pub(crate) fn child_holder_serve(args: &[String]) -> ExitCode {
+    let [tree, port] = args else {
+        eprintln!("__holder-serve <tree> <port>");
+        return ExitCode::from(TOOL_FAILURE);
+    };
+    let argv = [
+        LIGHTPANDA,
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        port.as_str(),
+    ];
+    hold_until_stdin_closes(Path::new(tree), "/nonexistent/serve", &argv)
+}
+
 /// `__holder <tree> <artifact>`: takes a grant with a `sleep` stand-in,
 /// reports it, holds it until stdin closes, then releases it.
 pub(crate) fn child_holder(args: &[String]) -> ExitCode {
@@ -621,7 +745,11 @@ pub(crate) fn child_holder(args: &[String]) -> ExitCode {
         eprintln!("__holder <tree> <artifact>");
         return ExitCode::from(TOOL_FAILURE);
     };
-    let (grant, ready) = match hold_with_standin(Path::new(tree), artifact, &["sleep", "600"], 1) {
+    hold_until_stdin_closes(Path::new(tree), artifact, &["sleep", "600"])
+}
+
+fn hold_until_stdin_closes(tree: &Path, artifact: &str, argv: &[&str]) -> ExitCode {
+    let (grant, ready) = match hold_with_standin(tree, artifact, argv, 1) {
         Ok(held) => held,
         Err(why) => {
             eprintln!("holder: {why}");

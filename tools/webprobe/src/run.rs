@@ -1,15 +1,15 @@
-//! The `run` verb: vet, lease under the pre-minted run id, create the
-//! grant's scope, and stop at the launch seam. No browser exists to
-//! launch yet, so every run that reaches the seam exits 4 by name.
+//! The `run` verb: vet, resolve the class's one binary, lease under the
+//! run id, launch the binary once in the grant's scope, and stop. No
+//! driver exists yet, so a run that gets this far exits 4 by name.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Args;
-use webprobe_lease::{
-    Class, LearnKey, LeaseRequest, Outcome, Probes, Refused, Request, Source, Ulid,
-};
+use webprobe_lease::{LearnKey, LeaseRequest, Outcome, Probes, Refused, Request, Source, Ulid};
 use webprobe_report::{Code, Event, Exit};
 
+use crate::browsers::resolve::{self, Overrides, Resolved};
 use crate::interrupt::{self, Run, Shared};
 use crate::lease::{self, Holding, Sampler, Slot};
 use crate::{Accepted, Failure, Output, Terminal};
@@ -25,6 +25,15 @@ pub(crate) struct RunArgs {
     /// number with a unit, `ms`, `s` or `m`
     #[arg(long, value_name = "DURATION", value_parser = timeout_of, default_value = "10m")]
     lease_timeout: u64,
+    /// Launch this chromium for `class full` instead of the managed
+    /// install; an absolute path, never inside a shared browser cache.
+    /// Defaults to `WEBPROBE_BROWSER_PATH`
+    #[arg(long, value_name = "PATH")]
+    browser_path: Option<PathBuf>,
+    /// Launch this lightpanda for `class light` instead of the managed
+    /// install; an absolute path. Defaults to `WEBPROBE_LIGHT_BINARY`
+    #[arg(long, value_name = "PATH")]
+    light_binary: Option<PathBuf>,
 }
 
 /// A `--lease-timeout` spelling in milliseconds.
@@ -58,12 +67,19 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
         return Exit::Usage;
     };
     let mut emitter = crate::terminal(&args.output, level);
+    let overrides = Overrides {
+        browser_path: args.browser_path,
+        light_binary: args.light_binary,
+    };
+    // A managed version's in-use lock outlives the grant: it is dropped
+    // only after the decision below has released the lease.
+    let mut inuse = None;
     let outcome = match crate::vet_document(root, shared) {
         Err(failure) => Err(failure),
         Ok((vetted, None)) => Ok(vetted),
         Ok((vetted, Some(accepted))) => {
             let events = vetted.events;
-            let reached = {
+            {
                 let mut run = interrupt::lock(shared);
                 if let Some(recorder) = run.recorder.as_mut() {
                     for event in &events {
@@ -71,13 +87,19 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                     }
                 }
                 run.pending.extend(events);
-                drop(run);
-                leased(&accepted, args.lease_timeout, shared, &mut emitter)
-            };
-            Err(reached.err().unwrap_or_else(|| launch_stop(accepted.class)))
+            }
+            Err(launched(
+                &accepted,
+                &overrides,
+                args.lease_timeout,
+                &mut inuse,
+                shared,
+                &mut emitter,
+            ))
         }
     };
     let (events, mut said) = crate::decide(outcome, shared);
+    drop(inuse);
     for message in said.drain(..) {
         eprintln!("webprobe: {message}");
     }
@@ -87,19 +109,67 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     crate::deliver(emitter, all, said, shared)
 }
 
-/// The launch seam. No browser is installed or launched yet; the run
-/// stops here by name and never falls back to another class or binary.
-fn launch_stop(class: Class) -> Failure {
-    match class {
-        Class::Light => Failure::coded(
-            Code::LightpandaMissing,
-            "no managed lightpanda is installed for `class light`; nothing is launched".to_owned(),
-        ),
-        _ => Failure::coded(
-            Code::BrowserInstallMissing,
-            "no managed browser is installed for `class full`; nothing is launched".to_owned(),
-        ),
+/// Resolve, lease, launch once under the grant and stop by name. An
+/// unresolvable binary is refused before the queue, so no grant is
+/// held for a run that cannot launch.
+fn launched(
+    accepted: &Accepted,
+    overrides: &Overrides,
+    wait_timeout_ms: u64,
+    inuse: &mut Option<resolve::InUse>,
+    shared: &Shared,
+    emitter: &mut Terminal,
+) -> Failure {
+    let resolved = match resolve::resolve(accepted.class, overrides) {
+        Ok((resolved, lock)) => {
+            *inuse = lock;
+            resolved
+        }
+        Err(failure) => return failure,
+    };
+    if let Err(failure) = record(shared, |provenance| {
+        provenance.set_browser(resolved.record());
+    }) {
+        return failure;
     }
+    if let Err(failure) = leased(accepted, wait_timeout_ms, shared, emitter) {
+        return failure;
+    }
+    proved(&resolved, accepted, shared, emitter)
+        .err()
+        .unwrap_or_else(|| {
+            let grant = accepted.tree.id().to_owned();
+            crate::launch::stop_at_seam(&resolved, &grant)
+        })
+}
+
+/// The launch proof, recorded into the run record when it holds.
+fn proved(
+    resolved: &Resolved,
+    accepted: &Accepted,
+    shared: &Shared,
+    emitter: &mut Terminal,
+) -> Result<(), Failure> {
+    let launch = crate::launch::prove(resolved, accepted.tree.id(), shared, emitter)?;
+    record(shared, |provenance| provenance.set_launch(launch))
+}
+
+/// Amend the run record and write it.
+fn record(
+    shared: &Shared,
+    amend: impl FnOnce(&mut crate::input::Provenance),
+) -> Result<(), Failure> {
+    let mut run = interrupt::lock(shared);
+    let Run {
+        provenance: Some(provenance),
+        tree: Some(tree),
+        ..
+    } = &mut *run
+    else {
+        return Ok(());
+    };
+    amend(provenance);
+    crate::write_record(tree, provenance)
 }
 
 /// Lease the accepted document's reservation and attach its scope. The

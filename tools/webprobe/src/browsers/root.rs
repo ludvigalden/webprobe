@@ -106,6 +106,29 @@ pub(crate) fn refuse_shared(root: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Refuse a binary override whose realpath `real` lies at or under a
+/// shared cache: launching it would reintroduce the cache webprobe
+/// never launches from.
+pub(crate) fn refuse_shared_binary(given: &Path, real: &Path) -> Result<(), Failure> {
+    for cache in shared_caches() {
+        let theirs = resolved(&cache);
+        if real.starts_with(&theirs) {
+            return Err(Failure::coded(
+                Code::BrowserPathSharedCache,
+                format!(
+                    "the override {} resolves to {}, inside the shared cache {} ({}); it is \
+                     never launched",
+                    given.display(),
+                    real.display(),
+                    cache.display(),
+                    theirs.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `path` with its deepest existing ancestor canonicalized and the rest
 /// appended, so a root that does not exist yet still compares by where
 /// it would land.

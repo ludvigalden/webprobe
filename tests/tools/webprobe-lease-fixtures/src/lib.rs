@@ -145,6 +145,7 @@ pub fn main() -> ExitCode {
         Some("__hog") => cgroup_cases::child_hog(&args[1..]),
         Some("__guarded") => release_cases::child_guarded(&args[1..]),
         Some("__holder") => release_cases::child_holder(&args[1..]),
+        Some("__holder-serve") => release_cases::child_holder_serve(&args[1..]),
         _ => {
             eprintln!("usage: webprobe-lease-fixtures [run [--keep]]");
             ExitCode::from(TOOL_FAILURE)

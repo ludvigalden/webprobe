@@ -589,7 +589,8 @@ fn signalled(
 }
 
 /// Setup before the case's own run: `install`, `tamper-binary`,
-/// `tamper-info`, `current` or `version-dir`, each with its value.
+/// `tamper-info`, `current`, `version-dir` or `inuse`, each with its
+/// value.
 fn pre(
     step: &str,
     case: &Case,
@@ -651,6 +652,11 @@ fn pre(
         }
         "version-dir" => {
             fs::create_dir_all(scratch.root.join(value)).map_err(|e| e.to_string())?;
+        }
+        // The in-use lock a run leaves beside a version it launched.
+        "inuse" => {
+            let lock = scratch.root.join(format!("{value}.inuse.lock"));
+            fs::write(&lock, b"").map_err(|e| format!("{}: {e}", lock.display()))?;
         }
         other => return Err(format!("pre action {other}")),
     }

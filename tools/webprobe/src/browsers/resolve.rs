@@ -1,0 +1,335 @@
+//! Which binary a run launches: exactly one per class, trusted by
+//! name, or a named refusal. An explicit override wins over the
+//! managed install; PATH is never consulted for either class.
+
+use std::ffi::OsString;
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use webprobe_lease::Class;
+use webprobe_report::Code;
+
+use super::info::{self, Info};
+use super::{CURRENT, root};
+use crate::Failure;
+use crate::manifest::{self, Kind};
+
+/// The full-class override; the `--browser-path` flag wins over it.
+pub(crate) const BROWSER_PATH_ENV: &str = "WEBPROBE_BROWSER_PATH";
+/// The light-class override; the `--light-binary` flag wins over it.
+pub(crate) const LIGHT_BINARY_ENV: &str = "WEBPROBE_LIGHT_BINARY";
+
+/// A version's in-use lock is `<version>` plus this, beside the
+/// version directory, so removing a version never unlinks its lock.
+pub(crate) const INUSE_SUFFIX: &str = ".inuse.lock";
+
+/// How long a run waits for a version's in-use lock while a prune holds
+/// it exclusively.
+const INUSE_WAIT_MS: u64 = 10_000;
+const INUSE_POLL_MS: u64 = 100;
+
+/// Where a resolved binary came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Override,
+    Managed,
+}
+
+impl Source {
+    pub(crate) fn spelling(self) -> &'static str {
+        match self {
+            Source::Override => "override",
+            Source::Managed => "managed",
+        }
+    }
+}
+
+/// The one binary a run may launch.
+pub(crate) struct Resolved {
+    pub(crate) class: Class,
+    pub(crate) source: Source,
+    /// The canonical path launched.
+    pub(crate) path: PathBuf,
+    /// The override as given, before symlinks resolved.
+    given: Option<PathBuf>,
+    pub(crate) sha256: String,
+    /// The managed install's kind and version.
+    installed: Option<(Kind, String)>,
+    inuse_path: Option<PathBuf>,
+}
+
+impl Resolved {
+    /// The managed install's version; an override's is unknown.
+    pub(crate) fn version(&self) -> Option<&str> {
+        self.installed.as_ref().map(|(_, version)| version.as_str())
+    }
+
+    /// The run record's `browser` object; `launch` stays null until the
+    /// leased launch proof fills it.
+    pub(crate) fn record(&self) -> Value {
+        json!({
+            "class": self.class.spelling(),
+            "source": self.source.spelling(),
+            "path": self.path,
+            "given": self.given,
+            "sha256": self.sha256,
+            "kind": self.installed.as_ref().map(|(kind, _)| kind.spelling()),
+            "version": self.installed.as_ref().map(|(_, version)| version.as_str()),
+            "inuse_lock": self.inuse_path,
+            "launch": null,
+        })
+    }
+}
+
+/// A version's in-use lock, held shared while a run uses the version;
+/// dropping it releases it. The file is never unlinked.
+pub(crate) struct InUse {
+    _file: File,
+}
+
+/// The overrides a run was given on its command line.
+pub(crate) struct Overrides {
+    pub(crate) browser_path: Option<PathBuf>,
+    pub(crate) light_binary: Option<PathBuf>,
+}
+
+/// Resolve `class` to one binary. A managed binary's in-use lock is
+/// taken before it is verified, so a prune cannot remove it between the
+/// check and the launch.
+pub(crate) fn resolve(
+    class: Class,
+    overrides: &Overrides,
+) -> Result<(Resolved, Option<InUse>), Failure> {
+    let (flag, env, kind) = match class {
+        Class::Light => (&overrides.light_binary, LIGHT_BINARY_ENV, Kind::Lightpanda),
+        _ => (&overrides.browser_path, BROWSER_PATH_ENV, Kind::Chromium),
+    };
+    let given = flag
+        .clone()
+        .map(OsString::from)
+        .or_else(|| std::env::var_os(env));
+    if let Some(given) = given {
+        // An override is the caller's explicit choice: an invalid one is
+        // refused by name, never replaced by the managed install.
+        return overridden(class, &PathBuf::from(given)).map(|resolved| (resolved, None));
+    }
+    managed(class, kind).map(|(resolved, inuse)| (resolved, Some(inuse)))
+}
+
+/// The code an unusable binary for `class` is refused with.
+fn missing_code(class: Class) -> Code {
+    match class {
+        Class::Light => Code::LightpandaMissing,
+        _ => Code::BrowserPathMissing,
+    }
+}
+
+fn overridden(class: Class, given: &Path) -> Result<Resolved, Failure> {
+    let missing = |why: &str| {
+        Failure::coded(
+            missing_code(class),
+            format!("the override {} {why}", given.display()),
+        )
+    };
+    if !given.is_absolute() {
+        return Err(missing(
+            "is not an absolute path; it is never resolved against the working directory",
+        ));
+    }
+    let real = given
+        .canonicalize()
+        .map_err(|error| missing(&format!("does not resolve: {error}")))?;
+    root::refuse_shared_binary(given, &real)?;
+    if !info::is_executable(&real) {
+        return Err(missing(&format!(
+            "resolves to {}, which is not an executable regular file",
+            real.display()
+        )));
+    }
+    let sha256 =
+        info::sha256_file(&real).map_err(|error| missing(&format!("cannot be read: {error}")))?;
+    Ok(Resolved {
+        class,
+        source: Source::Override,
+        path: real,
+        given: Some(given.to_path_buf()),
+        sha256,
+        installed: None,
+        inuse_path: None,
+    })
+}
+
+fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Failure> {
+    let absent = |why: String| match class {
+        Class::Light => Failure::coded(Code::LightpandaMissing, why),
+        _ => Failure::coded(Code::BrowserInstallMissing, why),
+    };
+    let root = root::install_root()?;
+    root::refuse_shared(&root)?;
+    let kind_dir = root.join(kind.spelling());
+    let link = kind_dir.join(CURRENT);
+    let target = match fs::read_link(&link) {
+        Ok(target) => target,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(absent(format!(
+                "no managed {} is installed under {} and no override is given; nothing is \
+                 launched",
+                kind.spelling(),
+                root.display()
+            )));
+        }
+        Err(error) => {
+            return Err(absent(format!("{}: {error}", link.display())));
+        }
+    };
+    let version = target
+        .to_str()
+        .filter(|name| !name.is_empty() && !name.contains('/') && !name.starts_with('.'))
+        .ok_or_else(|| {
+            absent(format!(
+                "{} points at `{}`, which is no installed version",
+                link.display(),
+                target.display()
+            ))
+        })?
+        .to_owned();
+    let version_dir = kind_dir.join(&version);
+    match fs::symlink_metadata(&version_dir) {
+        Ok(meta) if meta.is_dir() => {}
+        _ => {
+            return Err(absent(format!(
+                "{} points at `{version}`, which is no installed version",
+                link.display()
+            )));
+        }
+    }
+    let inuse_path = kind_dir.join(format!("{version}{INUSE_SUFFIX}"));
+    let inuse = take_inuse(&inuse_path)?;
+    let info = Info::read(&version_dir)?;
+    verify(&info, kind, &version, &version_dir)?;
+    let binary = version_dir.join(&info.binary);
+    if !info::is_executable(&binary) {
+        return Err(absent(format!(
+            "{} is missing or not executable",
+            binary.display()
+        )));
+    }
+    // The binary itself is no symlink (checked above); this resolves
+    // only aliases of the install root, so the record names where the
+    // bytes really are, as it does for an override.
+    let binary = binary
+        .canonicalize()
+        .map_err(|error| Failure::infra(format!("browsers: {}: {error}", binary.display())))?;
+    let sha256 = info::sha256_file(&binary)
+        .map_err(|error| Failure::infra(format!("browsers: {}: {error}", binary.display())))?;
+    if sha256 != info.binary_sha256 {
+        return Err(Failure::coded(
+            Code::BrowserChecksumMismatch,
+            format!(
+                "{} hashes to {sha256}, its install recorded {}; nothing is launched",
+                binary.display(),
+                info.binary_sha256
+            ),
+        ));
+    }
+    Ok((
+        Resolved {
+            class,
+            source: Source::Managed,
+            path: binary,
+            given: None,
+            sha256,
+            installed: Some((kind, version)),
+            inuse_path: Some(inuse_path),
+        },
+        inuse,
+    ))
+}
+
+/// The record names `current`'s version and a pinned artifact (sha256
+/// and size, never the URL, so any installer resolves alike). A local
+/// unpinned artifact is trusted only under an explicit install root.
+fn verify(info: &Info, kind: Kind, version: &str, dir: &Path) -> Result<(), Failure> {
+    let mismatch = |why: String| {
+        Failure::coded(
+            Code::BrowserChecksumMismatch,
+            format!("{}: {why}; nothing is launched", dir.display()),
+        )
+    };
+    if info.kind != kind.spelling() || info.version != version {
+        return Err(mismatch(format!(
+            "the install records {} {}",
+            info.kind, info.version
+        )));
+    }
+    let pins = manifest::embedded()
+        .map_err(|error| Failure::infra(format!("browsers: the built-in manifest: {error}")))?;
+    let pinned = pins.entries().iter().any(|entry| {
+        entry.kind() == kind
+            && entry.version() == version
+            && entry.sha256() == info.sha256
+            && entry.size() == info.size
+    });
+    if pinned {
+        return Ok(());
+    }
+    if manifest::local_path(&info.url).is_some() {
+        if std::env::var_os(root::HOME_ENV).is_some() {
+            return Ok(());
+        }
+        return Err(mismatch(format!(
+            "a local install from {} is trusted only under {}",
+            info.url,
+            root::HOME_ENV
+        )));
+    }
+    Err(mismatch(format!(
+        "the recorded artifact (sha256 {}, {} bytes) is not pinned by this build",
+        info.sha256, info.size
+    )))
+}
+
+/// Take `path` shared, waiting a bounded time while a prune holds it
+/// exclusively. Created if absent, never unlinked.
+fn take_inuse(path: &Path) -> Result<InUse, Failure> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|error| Failure::infra(format!("browsers: {}: {error}", path.display())))?;
+    let started = Instant::now();
+    loop {
+        // SAFETY: a valid open descriptor and a constant operation.
+        let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) };
+        if taken == 0 {
+            return Ok(InUse { _file: file });
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EWOULDBLOCK) {
+            return Err(Failure::infra(format!(
+                "browsers: locking {}: {error}",
+                path.display()
+            )));
+        }
+        if started.elapsed() >= Duration::from_millis(INUSE_WAIT_MS) {
+            return Err(Failure::coded(
+                Code::BrowserInstallBusy,
+                format!(
+                    "{} is still held exclusively after {INUSE_WAIT_MS} ms; a prune is removing \
+                     the version",
+                    path.display()
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(INUSE_POLL_MS));
+    }
+}

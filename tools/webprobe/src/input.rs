@@ -124,6 +124,7 @@ impl Provenance {
                 "queued_ms": 0,
                 "queue_outcome": null,
                 "peaks": { "memory_bytes": null, "cpu_millicores": null },
+                "browser": null,
             }),
         }
     }
@@ -146,6 +147,16 @@ impl Provenance {
             "reservation_millicores": grant.reservation_millicores,
             "cgroup_path": grant.cgroup_path,
         });
+    }
+
+    /// The resolved binary: path, sha256, source and, once launched,
+    /// the launch proof.
+    pub(crate) fn set_browser(&mut self, browser: serde_json::Value) {
+        self.value["browser"] = browser;
+    }
+
+    pub(crate) fn set_launch(&mut self, launch: serde_json::Value) {
+        self.value["browser"]["launch"] = launch;
     }
 
     pub(crate) fn set_memory_peak(&mut self, bytes: Option<u64>) {

@@ -113,6 +113,15 @@ pub(crate) fn run(
     if let Some(level) = case.option("level-env") {
         command.env("WEBPROBE_LEVEL", level);
     }
+    let arranged = if verb == "run" {
+        let mut added = Vec::new();
+        let arranged =
+            crate::browser::arrange(case, suite, scratch, &home, &mut command, &mut added)?;
+        command.args(added);
+        Some(arranged)
+    } else {
+        None
+    };
 
     let blocker = crate::lease::blocker(case, &ledger, scratch)?;
     let start = Instant::now();
@@ -152,6 +161,9 @@ pub(crate) fn run(
         }
     }
     crate::lease::check(case, &state, &ledger, &mut environment);
+    if let Some(arranged) = &arranged {
+        crate::browser::check(case, arranged, &state, &mut environment);
+    }
     leftovers(suite, &tmp, &mut environment)?;
     Ok(Observed {
         exit: output.exit,

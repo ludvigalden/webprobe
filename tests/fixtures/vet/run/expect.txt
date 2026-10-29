@@ -1,6 +1,10 @@
-# The run verb: vet, lease under the run id, attach the grant's scope,
-# and stop at the launch seam. No browser is installed or launched yet,
-# so a granted run exits 4 by name; nothing past the seam exits 0.
+# The run verb: vet, resolve the one binary the class may launch,
+# lease under the run id, attach the grant's scope, launch the binary
+# once under the grant and stop. No driver exists yet, so a run that
+# launches exits 4 `driver-unavailable`; nothing past the seam exits 0.
+# A binary that cannot be resolved is refused by name before the queue,
+# so such a run never leases. The binaries are the stand-ins in bin/,
+# which answer only from inside a grant scope.
 # Every case is checked for lease state after the run: no ticket or
 # grant record left, the grant lock present exactly when granted, no
 # revocation, the scope gone, and run.json carrying the lease keys.
@@ -12,16 +16,54 @@
 # Only run needs the ledger: a ledger that cannot mint the run id
 # stops it with exit 4 by name before any run directory exists.
 # case                 exit  codes  options
-stop-full              4     -      doc=full.kdl verb=run granted=yes outcome=granted stderr="browser-install-missing"
-stop-light             4     -      doc=light.kdl verb=run granted=yes outcome=granted stderr="lightpanda-missing"
+stop-full              4     -      doc=full.kdl verb=run full=stub granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
+stop-light             4     -      doc=light.kdl verb=run light=stub granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
 refused                2     opaque-under-light  doc=refused.kdl verb=run granted=no outcome=none
-lease-timeout          4     -      doc=light.kdl verb=run blocker=yes lease-timeout=1s granted=no outcome=timeout queued-min=1000 ticket-lock=yes stderr="lease-timeout"
+lease-timeout          4     -      doc=light.kdl verb=run light=stub blocker=yes lease-timeout=1s granted=no outcome=timeout queued-min=1000 ticket-lock=yes stderr="lease-timeout"
 lease-timeout-zero     6     -      doc=light.kdl args="run --lease-timeout 0" runs=0
 lease-timeout-unit     6     -      doc=light.kdl args="run --lease-timeout 5h" runs=0
-queued-sigint          130   -      doc=light.kdl verb=run blocker=yes signal=INT at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGINT"
-queued-sigterm         143   -      doc=light.kdl verb=run blocker=yes signal=TERM at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGTERM"
-granted-sigint         130   -      doc=full.kdl verb=run signal=INT at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGINT"
-granted-sigterm        143   -      doc=light.kdl verb=run signal=TERM at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGTERM"
+queued-sigint          130   -      doc=light.kdl verb=run light=stub blocker=yes signal=INT at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGINT"
+queued-sigterm         143   -      doc=light.kdl verb=run light=stub blocker=yes signal=TERM at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGTERM"
+granted-sigint         130   -      doc=full.kdl verb=run full=stub signal=INT at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGINT"
+granted-sigterm        143   -      doc=light.kdl verb=run light=stub signal=TERM at=stderr after="queue position" granted=yes outcome=granted run-json="interrupted by SIGTERM"
 ledger-is-file         4     -      doc=light.kdl verb=run ledger=file granted=no outcome=none runs=0 stderr="ledger-unusable"
 ledger-relative        4     -      doc=light.kdl verb=run ledger=relative granted=no outcome=none runs=0 stderr="ledger-override-invalid"
 ledger-id-reused       4     -      doc=light.kdl verb=run ledger=reused granted=no outcome=none runs=0 stderr="id-reuse"
+
+# Resolution. Order per class: an override (the flag, else the
+# environment) wins and is never replaced by the managed install when
+# it is invalid; else the managed `current`, re-hashed against its
+# record, with its version's in-use lock held for the run; else a named
+# refusal. PATH is never consulted.
+override-flag-full     4     -      doc=full.kdl verb=run full=stub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
+override-flag-light    4     -      doc=light.kdl verb=run light=stub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
+flag-beats-env         4     -      doc=full.kdl verb=run full=stub via=flag env-also=WEBPROBE_BROWSER_PATH:missing granted=yes outcome=granted source=override launched=yes stderr="driver-unavailable"
+managed-full           4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free stderr="driver-unavailable"
+managed-light          4     -      doc=light.kdl verb=run install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free stderr="driver-unavailable"
+override-beats-managed 4     -      doc=full.kdl verb=run install=chromium full=stub granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
+launch-fails-full      4     -      doc=full.kdl verb=run full=broken granted=yes outcome=granted source=override launched=no stderr="backend-launch-failed"
+launch-fails-light     4     -      doc=light.kdl verb=run light=broken granted=yes outcome=granted source=override launched=no stderr="backend-launch-failed"
+invalid-override-no-fallback 4  -   doc=full.kdl verb=run install=chromium full=missing granted=no outcome=none source=none stderr="browser-path-missing"
+managed-inuse-held     4     -      doc=full.kdl verb=run install=chromium hold-inuse=yes granted=no outcome=none source=none min-ms=10000 stderr="browser-install-busy"
+managed-tampered       4     -      doc=full.kdl verb=run install=chromium tamper=yes granted=no outcome=none source=none stderr="browser-checksum-mismatch"
+managed-light-tampered 4     -      doc=light.kdl verb=run install=lightpanda tamper=yes granted=no outcome=none source=none stderr="browser-checksum-mismatch"
+managed-external       4     -      doc=full.kdl verb=run install=chromium install-root=default artifact=pinned-foreign granted=yes outcome=granted source=managed launched=yes inuse=free stderr="driver-unavailable"
+managed-local-untrusted 4    -      doc=full.kdl verb=run install=chromium install-root=default granted=no outcome=none source=none stderr="browser-checksum-mismatch"
+full-none              4     -      doc=full.kdl verb=run granted=no outcome=none source=none stderr="browser-install-missing"
+light-none             4     -      doc=light.kdl verb=run granted=no outcome=none source=none stderr="lightpanda-missing"
+light-path-only        4     -      doc=light.kdl verb=run light=path-only granted=no outcome=none source=none stderr="lightpanda-missing"
+full-relative          4     -      doc=full.kdl verb=run full=relative granted=no outcome=none source=none stderr="browser-path-missing"
+full-missing           4     -      doc=full.kdl verb=run full=missing granted=no outcome=none source=none stderr="browser-path-missing"
+full-noexec            4     -      doc=full.kdl verb=run full=noexec granted=no outcome=none source=none stderr="browser-path-missing"
+full-directory         4     -      doc=full.kdl verb=run full=directory granted=no outcome=none source=none stderr="browser-path-missing"
+light-relative         4     -      doc=light.kdl verb=run light=relative granted=no outcome=none source=none stderr="lightpanda-missing"
+light-missing          4     -      doc=light.kdl verb=run light=missing granted=no outcome=none source=none stderr="lightpanda-missing"
+light-noexec           4     -      doc=light.kdl verb=run light=noexec granted=no outcome=none source=none stderr="lightpanda-missing"
+
+# Shared-cache refusal: the override's realpath at or under the
+# realpath of PLAYWRIGHT_BROWSERS_PATH, XDG_CACHE_HOME/ms-playwright or
+# HOME/.cache/ms-playwright.
+cache-link-into-playwright 4 -      doc=full.kdl verb=run full=link-into-playwright granted=no outcome=none source=none stderr="browser-path-shared-cache"
+cache-xdg              4     -      doc=full.kdl verb=run full=in-xdg-cache granted=no outcome=none source=none stderr="browser-path-shared-cache"
+cache-aliased-home     4     -      doc=full.kdl verb=run full=aliased-home-cache granted=no outcome=none source=none stderr="browser-path-shared-cache"
+cache-light-xdg        4     -      doc=light.kdl verb=run light=in-xdg-cache granted=no outcome=none source=none stderr="browser-path-shared-cache"

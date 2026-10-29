@@ -1,0 +1,470 @@
+//! The binary a `run` case resolves: overrides, shared caches they may
+//! hide in, a lightpanda only on PATH, and fake managed installs, all
+//! built in the case's scratch from the stand-ins in `run/bin/`.
+
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::manifest::Case;
+
+/// The managed version every fake install records.
+const VERSION: &str = "1.0.0.0";
+/// A version's in-use lock sits beside its directory.
+const INUSE_SUFFIX: &str = ".inuse.lock";
+
+/// What the case arranged, for the checks after the run.
+pub(crate) struct Arranged {
+    /// The install root of a fake managed install.
+    pub(crate) install: Option<PathBuf>,
+    /// The binary the run should resolve, when it resolves one.
+    pub(crate) expected: Option<PathBuf>,
+    /// The version's in-use lock, held exclusively for the run as a
+    /// prune removing the version would hold it.
+    _held: Option<fs::File>,
+}
+
+/// Arrange the case's binaries and add the environment and flags that
+/// name them. `full=` and `light=` give an override; `install=` a
+/// managed install. Returns nothing to check for a case naming none.
+pub(crate) fn arrange(
+    case: &Case,
+    suite: &Path,
+    scratch: &Path,
+    home: &Path,
+    command: &mut Command,
+    args: &mut Vec<String>,
+) -> Result<Arranged, String> {
+    let stubs = suite.join("run").join("bin");
+    let mut arranged = Arranged {
+        install: None,
+        expected: None,
+        _held: None,
+    };
+    let mut path = "/usr/bin:/bin".to_owned();
+    for (key, stub, flag, env) in [
+        ("full", "chrome", "--browser-path", "WEBPROBE_BROWSER_PATH"),
+        (
+            "light",
+            "lightpanda",
+            "--light-binary",
+            "WEBPROBE_LIGHT_BINARY",
+        ),
+    ] {
+        let Some(spec) = case.option(key) else {
+            continue;
+        };
+        if spec == "path-only" {
+            // Reachable on PATH alone: the run must never find it there.
+            let dir = scratch.join("pathbin");
+            make_dir(&dir)?;
+            copy_exec(&stubs.join(stub), &dir.join(stub), true)?;
+            path = format!("{}:{path}", dir.display());
+            continue;
+        }
+        let (given, expected) = override_path(spec, stub, &stubs, scratch, home, command)?;
+        arranged.expected = expected;
+        match case.option("via") {
+            Some("flag") => args.extend([flag.to_owned(), given]),
+            None | Some("env") => {
+                command.env(env, given);
+            }
+            Some(other) => return Err(format!("via={other} is not flag or env")),
+        }
+    }
+    if let Some(also) = case.option("env-also") {
+        // An environment override beside the flag: the flag must win.
+        let (key, value) = also
+            .split_once(':')
+            .ok_or_else(|| format!("env-also={also} is not KEY:missing"))?;
+        if value != "missing" {
+            return Err(format!("env-also={also}: only `missing` is supported"));
+        }
+        command.env(key, scratch.join("nowhere").join("binary"));
+    }
+    if let Some(kind) = case.option("install") {
+        let root = match case.option("install-root") {
+            None => {
+                let root = scratch.join("browsers");
+                command.env("WEBPROBE_BROWSERS_HOME", &root);
+                root
+            }
+            // The default root under HOME, with no explicit root named.
+            Some("default") => home.join(".local/share/webprobe/browsers"),
+            Some(other) => return Err(format!("install-root={other} is not default")),
+        };
+        let stub = match kind {
+            "chromium" => "chrome",
+            "lightpanda" => "lightpanda",
+            other => return Err(format!("install={other} is not chromium or lightpanda")),
+        };
+        let artifact = match case.option("artifact") {
+            None => None,
+            // The record of an installer other than webprobe: a pinned
+            // artifact's sha256 and size, fetched from another URL.
+            Some("pinned-foreign") => Some(pinned_artifact(kind)?),
+            Some(other) => return Err(format!("artifact={other} is not pinned-foreign")),
+        };
+        let binary = install(&root, kind, &stubs.join(stub), stub, artifact)?;
+        if case.option("tamper") == Some("yes") {
+            let mut bytes = fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
+            bytes.extend_from_slice(b"# altered after install\n");
+            fs::write(&binary, bytes).map_err(|e| format!("{}: {e}", binary.display()))?;
+        }
+        if case.option("hold-inuse") == Some("yes") {
+            let lock = root.join(kind).join(format!("{VERSION}{INUSE_SUFFIX}"));
+            arranged._held = Some(hold_exclusive(&lock)?);
+        }
+        if arranged.expected.is_none() {
+            arranged.expected = Some(binary);
+        }
+        arranged.install = Some(root);
+    }
+    command.env("PATH", path);
+    Ok(arranged)
+}
+
+/// The override as given and the realpath the run should launch. The
+/// shapes are the suite header's `full=`/`light=` values.
+fn override_path(
+    spec: &str,
+    stub: &str,
+    stubs: &Path,
+    scratch: &Path,
+    home: &Path,
+    command: &mut Command,
+) -> Result<(String, Option<PathBuf>), String> {
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    match spec {
+        "stub" => {
+            let real = stubs.join(stub);
+            Ok((s(&real), Some(real)))
+        }
+        "relative" => Ok((format!("bin/{stub}"), None)),
+        // Resolves, but fails every launch form.
+        "broken" => {
+            let path = scratch.join("broken").join(stub);
+            make_dir(path.parent().ok_or("no parent")?)?;
+            fs::write(&path, b"#!/bin/sh\nexit 7\n")
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok((s(&path), Some(path)))
+        }
+        "missing" => Ok((s(&scratch.join("nowhere").join(stub)), None)),
+        "noexec" => {
+            let dir = scratch.join("noexec");
+            make_dir(&dir)?;
+            copy_exec(&stubs.join(stub), &dir.join(stub), false)?;
+            Ok((s(&dir.join(stub)), None))
+        }
+        "directory" => {
+            let dir = scratch.join("a-directory");
+            make_dir(&dir)?;
+            Ok((s(&dir), None))
+        }
+        // A symlink outside every cache whose target is a copy inside
+        // PLAYWRIGHT_BROWSERS_PATH.
+        "link-into-playwright" => {
+            let cache = scratch.join("pw");
+            let inside = cache.join("chromium-1").join(stub);
+            make_dir(inside.parent().ok_or("no parent")?)?;
+            copy_exec(&stubs.join(stub), &inside, true)?;
+            command.env("PLAYWRIGHT_BROWSERS_PATH", &cache);
+            let link = scratch.join("innocent").join(stub);
+            make_dir(link.parent().ok_or("no parent")?)?;
+            symlink(&inside, &link).map_err(|e| format!("{}: {e}", link.display()))?;
+            Ok((s(&link), None))
+        }
+        // A copy inside XDG_CACHE_HOME's ms-playwright, named directly.
+        "in-xdg-cache" => {
+            let cache = scratch.join("xdg-cache");
+            let inside = cache.join("ms-playwright").join("chromium-1").join(stub);
+            make_dir(inside.parent().ok_or("no parent")?)?;
+            copy_exec(&stubs.join(stub), &inside, true)?;
+            command.env("XDG_CACHE_HOME", &cache);
+            Ok((s(&inside), None))
+        }
+        // HOME/.cache is a symlink to a cache on another mount, and the
+        // override names the cache by its real path, so only a realpath
+        // comparison sees that it is HOME's ms-playwright.
+        "aliased-home-cache" => {
+            let tether = scratch.join("tether").join("cache");
+            let inside = tether.join("ms-playwright").join("chromium-1").join(stub);
+            make_dir(inside.parent().ok_or("no parent")?)?;
+            copy_exec(&stubs.join(stub), &inside, true)?;
+            symlink(&tether, home.join(".cache"))
+                .map_err(|e| format!("{}/.cache: {e}", home.display()))?;
+            Ok((s(&inside), None))
+        }
+        other => Err(format!(
+            "override shape {other} is not stub, broken, relative, missing, noexec, directory, \
+             link-into-playwright, in-xdg-cache, aliased-home-cache or path-only"
+        )),
+    }
+}
+
+/// A fake managed install of `kind` at the fixture version: the stub as
+/// its binary, an INSTALL_INFO recording the binary's sha256 and a
+/// local artifact, and `current` pointing at it. Returns the binary.
+fn install(
+    root: &Path,
+    kind: &str,
+    stub: &Path,
+    name: &str,
+    artifact: Option<Pin>,
+) -> Result<PathBuf, String> {
+    let version = artifact
+        .as_ref()
+        .map_or(VERSION, |pin| pin.version.as_str());
+    let kind_dir = root.join(kind);
+    let dir = kind_dir.join(version);
+    make_dir(&dir)?;
+    let binary = dir.join(name);
+    copy_exec(stub, &binary, true)?;
+    let bytes = fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
+    let chromium = kind == "chromium";
+    let info = serde_json::json!({
+        "schemaVersion": 1,
+        "kind": kind,
+        "variant": if chromium { Some("full") } else { None },
+        "version": version,
+        "revision": if chromium { Some("1") } else { None },
+        "platform": "linux-fixture",
+        "url": artifact.as_ref().map_or_else(
+            || format!("file://{}/artifact", root.display()),
+            |_| "https://mirror.example.test/browser.zip".to_owned(),
+        ),
+        "sha256": artifact.as_ref().map_or_else(|| "0".repeat(64), |pin| pin.sha256.clone()),
+        "size": artifact.as_ref().map_or(bytes.len() as u64, |pin| pin.size),
+        "binary": name,
+        "binary_sha256": crate::run::sha256(&bytes),
+        "installed_at_ms": 1,
+        "branding": if chromium { Some("google") } else { None },
+        "policy_path": if chromium { Some("/etc/opt/chrome/policies/managed") } else { None },
+        "probe_output": format!("fixture {version}"),
+        "probe_grant": "01JAZ3X8Y4ZK7Q2M9V5N6P8R0T",
+    });
+    fs::write(dir.join("INSTALL_INFO"), format!("{info:#}\n"))
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    symlink(version, kind_dir.join("current"))
+        .map_err(|e| format!("{}: {e}", kind_dir.display()))?;
+    Ok(binary)
+}
+
+/// One entry of the committed browser manifest.
+struct Pin {
+    version: String,
+    sha256: String,
+    size: u64,
+}
+
+/// The committed manifest the binary embeds, relative to the
+/// repository root the suite runs from.
+const MANIFEST: &str = "tools/webprobe/browsers.manifest.json";
+
+/// The newest pinned `kind` artifact for this host in the committed
+/// manifest.
+fn pinned_artifact(kind: &str) -> Result<Pin, String> {
+    let path = Path::new(MANIFEST);
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "x64",
+        other => return Err(format!("no manifest arch for {other}")),
+    };
+    let entry = value["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rfind(|e| e["kind"] == kind && e["os"] == "linux" && e["arch"] == arch)
+        .ok_or_else(|| format!("the manifest pins no {kind} for linux-{arch}"))?;
+    Ok(Pin {
+        version: entry["version"].as_str().unwrap_or_default().to_owned(),
+        sha256: entry["sha256"].as_str().unwrap_or_default().to_owned(),
+        size: entry["size"].as_u64().unwrap_or_default(),
+    })
+}
+
+/// After the run: the binary the run record names, its source and its
+/// launch, and the managed version's in-use lock.
+pub(crate) fn check(case: &Case, arranged: &Arranged, state: &Path, problems: &mut Vec<String>) {
+    let source = case.option("source");
+    let launched = case.option("launched");
+    let inuse = case.option("inuse");
+    if source.is_none() && launched.is_none() && inuse.is_none() {
+        return;
+    }
+    let runs = state.join("webprobe").join("runs");
+    let records: Vec<serde_json::Value> = fs::read_dir(&runs)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| fs::read(entry.path().join("run.json")).ok())
+                .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    let [record] = records.as_slice() else {
+        problems.push(format!("expected one run.json, found {}", records.len()));
+        return;
+    };
+    let browser = &record["browser"];
+    match source {
+        Some("none") if browser.is_null() => {}
+        Some("none") => problems.push(format!("run.json names a browser {browser}")),
+        Some(want) => browser_named(browser, want, arranged, problems),
+        None => {}
+    }
+    match launched {
+        Some("yes") => launch_witnessed(record, problems),
+        Some("no") if browser.is_null() || browser["launch"].is_null() => {}
+        Some("no") => problems.push(format!("run.json records a launch {}", browser["launch"])),
+        Some(other) => problems.push(format!("launched={other} is not yes or no")),
+        None => {}
+    }
+    if let Some(want) = inuse {
+        inuse_lock(want, arranged, browser, problems);
+    }
+}
+
+fn browser_named(
+    browser: &serde_json::Value,
+    want: &str,
+    arranged: &Arranged,
+    problems: &mut Vec<String>,
+) {
+    if browser["source"].as_str() != Some(want) {
+        problems.push(format!(
+            "run.json browser.source {} (expected {want})",
+            browser["source"]
+        ));
+    }
+    let Some(expected) = &arranged.expected else {
+        problems.push("the case arranged no binary to resolve".to_owned());
+        return;
+    };
+    let real = expected.canonicalize().unwrap_or_else(|_| expected.clone());
+    if browser["path"].as_str() != real.to_str() {
+        problems.push(format!(
+            "run.json browser.path {} (expected {})",
+            browser["path"],
+            real.display()
+        ));
+    }
+    match fs::read(&real) {
+        Ok(bytes) if browser["sha256"].as_str() == Some(crate::run::sha256(&bytes).as_str()) => {}
+        Ok(_) => problems.push(format!(
+            "run.json browser.sha256 {} is not the binary's",
+            browser["sha256"]
+        )),
+        Err(error) => problems.push(format!("{}: {error}", real.display())),
+    }
+}
+
+/// The launch ran inside the run's own grant scope.
+fn launch_witnessed(record: &serde_json::Value, problems: &mut Vec<String>) {
+    let launch = &record["browser"]["launch"];
+    let scope = record["grant"]["cgroup_path"].as_str();
+    if launch["witnessed"].as_bool() != Some(true) {
+        problems.push(format!("run.json launch {launch} is not witnessed"));
+    }
+    if scope.is_none() || launch["cgroup"].as_str() != scope {
+        problems.push(format!(
+            "run.json launch cgroup {} is not the grant scope {scope:?}",
+            launch["cgroup"]
+        ));
+    }
+    if !launch["pid"].is_u64() {
+        problems.push(format!("run.json launch pid {}", launch["pid"]));
+    }
+}
+
+/// `inuse=free`: the managed version's lock exists beside it and no
+/// one holds it once the run is over. `inuse=none`: an override takes
+/// no lock, so none exists.
+fn inuse_lock(
+    want: &str,
+    arranged: &Arranged,
+    browser: &serde_json::Value,
+    problems: &mut Vec<String>,
+) {
+    let existing: Vec<PathBuf> = arranged
+        .install
+        .iter()
+        .flat_map(|root| ["chromium", "lightpanda"].map(|kind| root.join(kind)))
+        .filter_map(|dir| fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.filter_map(Result::ok).map(|entry| entry.path()))
+        .filter(|path| path.to_string_lossy().ends_with(INUSE_SUFFIX))
+        .collect();
+    match want {
+        "none" => {
+            if !existing.is_empty() || !browser["inuse_lock"].is_null() {
+                problems.push(format!("an in-use lock was taken: {existing:?}"));
+            }
+        }
+        "free" => {
+            let [path] = existing.as_slice() else {
+                problems.push(format!("expected one in-use lock, found {existing:?}"));
+                return;
+            };
+            if browser["inuse_lock"].as_str() != path.to_str() {
+                problems.push(format!(
+                    "run.json browser.inuse_lock {} is not {}",
+                    browser["inuse_lock"],
+                    path.display()
+                ));
+            }
+            match exclusive(path) {
+                Ok(true) => {}
+                Ok(false) => problems.push(format!("{} is still held", path.display())),
+                Err(why) => problems.push(why),
+            }
+        }
+        other => problems.push(format!("inuse={other} is not free or none")),
+    }
+}
+
+/// Create and hold `path` exclusively.
+fn hold_exclusive(path: &Path) -> Result<fs::File, String> {
+    use std::os::unix::io::AsRawFd;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // SAFETY: a valid open descriptor and constant operations.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(format!(
+            "flock {}: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(file)
+}
+
+/// Whether `path` can be taken exclusively now.
+fn exclusive(path: &Path) -> Result<bool, String> {
+    use std::os::unix::io::AsRawFd;
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // SAFETY: a valid open descriptor and constant operations.
+    let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    Ok(taken)
+}
+
+fn make_dir(path: &Path) -> Result<(), String> {
+    crate::run::make_dir(path)
+}
+
+fn copy_exec(from: &Path, to: &Path, executable: bool) -> Result<(), String> {
+    fs::copy(from, to).map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))?;
+    let mode = if executable { 0o755 } else { 0o644 };
+    fs::set_permissions(to, fs::Permissions::from_mode(mode))
+        .map_err(|e| format!("{}: {e}", to.display()))
+}

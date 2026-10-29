@@ -114,6 +114,8 @@ codes! {
         "a browser launch was attempted without a grant";
     BackendLaunchFailed => "backend-launch-failed", Infra,
         "the browser failed to launch or its protocol connection failed";
+    DriverUnavailable => "driver-unavailable", Infra,
+        "a browser was resolved and launched under its grant, but no driver exists to run steps";
     BackendCrashed => "backend-crashed", Infra,
         "the browser exited during the run";
     PersistenceFailed => "persistence-failed", Infra,

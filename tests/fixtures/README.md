@@ -75,9 +75,60 @@ revocation marker names it; the scope `run.json` names is gone; and
 `run.json` carries `grant` (its id is the run id, or null),
 `queued_ms`, `queue_outcome`, `class`, `class_source`,
 `peaks.memory_bytes` (a number exactly when granted), the exit code
-and `artifact_path`, the run directory. `run/` holds these cases: a
-granted run stops at the launch seam with exit 4 by name for each
-class, a refusal never leases, a queue timeout exits 4
+and `artifact_path`, the run directory.
+
+A `verb=run` case names the binary its run resolves. The stand-ins in
+`run/bin/` (`chrome`, `lightpanda`) answer only from inside a
+`webprobe.slice` grant scope; `serve` accepts one loopback connection.
+
+- `full=<shape>` and `light=<shape>` give the class's override:
+  `stub` (the stand-in), `broken` (resolves, then fails to launch),
+  `relative`, `missing`, `noexec` (a copy
+  without execute bits), `directory`, `link-into-playwright` (a
+  symlink whose target lies in `PLAYWRIGHT_BROWSERS_PATH`),
+  `in-xdg-cache` (a copy in `$XDG_CACHE_HOME/ms-playwright`),
+  `aliased-home-cache` (`~/.cache` is a symlink to a cache elsewhere
+  and the override names that cache's `ms-playwright` by its real
+  path), or `path-only` (no override; the stand-in is reachable on
+  `PATH` alone). `via=flag|env` passes it as `--browser-path` /
+  `--light-binary` or as `WEBPROBE_BROWSER_PATH` /
+  `WEBPROBE_LIGHT_BINARY` (the default); `env-also=KEY:missing` adds
+  an environment override naming no file beside the flag.
+- `install=chromium|lightpanda` builds a managed install of the
+  stand-in under a scratch `WEBPROBE_BROWSERS_HOME`, with `current`
+  pointing at it and an `INSTALL_INFO` recording its sha256 and a local
+  artifact; `install-root=default` puts it under `HOME` without naming
+  the root; `artifact=pinned-foreign` records the newest artifact the
+  committed manifest pins for the host (its sha256 and size, at that
+  version) fetched from another URL, as an installer other than
+  webprobe would; `tamper=yes` alters the binary afterwards;
+  `hold-inuse=yes` holds the version's in-use lock exclusively for the
+  run, as a prune would.
+- `source=override|managed|none` is what `run.json`'s `browser` names
+  (`none`: null); for a resolved binary its `path` must be the
+  binary's realpath and its `sha256` the binary's.
+  `launched=yes|no` requires a witnessed launch whose cgroup is the
+  run's grant scope, or none. `inuse=free` requires the version's
+  `<version>.inuse.lock` beside its directory, named in `run.json`
+  and free once the run is over; `inuse=none` requires that none was
+  taken. `min-ms=` is a lower bound on the run's duration.
+
+`run/` holds these cases: a run whose binary resolves leases, launches
+it once under its grant and stops with exit 4 `driver-unavailable` for
+each class and each source; one that resolves but fails its launch
+exits 4 `backend-launch-failed` with the grant released; an override wins over the environment and
+over a managed install, and an invalid override is refused rather than
+replaced by the managed one; a managed binary that no longer hashes as
+recorded, or a local install outside an explicit install root, exits 4
+`browser-checksum-mismatch`, while a record of a pinned artifact
+resolves wherever it was fetched from; an in-use lock held exclusively exits 4
+`browser-install-busy` after the bounded wait; no override and no
+install exits 4 `browser-install-missing` or `lightpanda-missing`, as
+does a lightpanda reachable only on `PATH`; a relative, missing,
+non-executable or directory override exits 4 `browser-path-missing`
+(full) or `lightpanda-missing` (light); an override resolving into a
+shared cache exits 4 `browser-path-shared-cache`; none of these
+leases. A refusal never leases, a queue timeout exits 4
 `lease-timeout`, a bad `--lease-timeout` is usage, and a ledger that
 is a file, a relative override or a log with a reused id stops the run
 with exit 4 `ledger-unusable`, `ledger-override-invalid` or `id-reuse`. SIGINT and
@@ -460,7 +511,13 @@ stand-in alive: the next admission round writes the `.revoked` marker,
 deletes the record, kills and removes the scope through `cgroup.kill`
 outside the fence, kills the stand-in, and adds a `revoked` object to
 the dead run's `run.json` keeping its other keys, while a peer grant in
-the same ledger keeps its record, scope and child.
+the same ledger keeps its record, scope and child. A second kill-reclaim
+case uses a real browser as the stand-in: the holder runs the nightly
+lightpanda (by its absolute path, `/mnt/devbox/bin/lightpanda`) as
+`serve` on a free loopback port, the server's `/proc/<pid>/cgroup`
+must name the grant's scope, and after the holder is SIGKILLed and the
+next round reclaims it the server must be dead and its port closed. A
+host without that binary elides the case by name.
 
 `manifest/` is the fixture suite for the browser manifest's form check.
 Each `*.json` file is checked with `xtask manifest --check --file`, and
@@ -506,8 +563,9 @@ through a pipe the harness feeds, signalled once the first bytes are
 on disk), a relative, `..` and shared-cache install root (under
 `$XDG_CACHE_HOME/ms-playwright`, `$PLAYWRIGHT_BROWSERS_PATH`, or the
 `~/.cache/ms-playwright` of a symlinked `~/.cache` reached through a
-second alias), and listings that are empty, populated, or broken by a
-`current` naming no installed version or a version without a record.
+second alias), and listings that are empty, populated (an in-use lock
+beside a version is not a version), or broken by a `current` naming no
+installed version or a version without a record.
 The version probe runs under a real grant from the case's ledger, so
 the host needs a delegated cgroup v2 hierarchy; one case's stand-in
 browser refuses to report a version unless it runs inside a
