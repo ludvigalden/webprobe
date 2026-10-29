@@ -242,11 +242,15 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         .one("args")
         .unwrap_or("browsers install")
         .split_whitespace()
-        .map(|w| w.replace("@MANIFEST@", &scratch.manifest.to_string_lossy()))
+        .map(|w| {
+            w.replace("@MANIFEST@", &scratch.manifest.to_string_lossy())
+                .replace("@SCRATCH@", &scratch.dir.to_string_lossy())
+        })
         .collect::<Vec<_>>();
     let mut args = args;
+    let doctor = args.first().is_some_and(|w| w == "doctor");
     let local = case.one("manifest") != Some("none")
-        && args.get(1).is_some_and(|w| w == "install")
+        && (doctor || args.get(1).is_some_and(|w| w == "install"))
         && scratch.manifest.exists();
     if local {
         args.push("--manifest-file".to_owned());
@@ -261,7 +265,10 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         holders.push(hold(value, scratch)?);
     }
     let prunes = args.get(1).is_some_and(|word| word == "prune");
-    let before = prunes.then(|| snapshot(&scratch.dir));
+    // A plain doctor changes nothing at all; `--launch` leases, so only
+    // its ledger and in-use locks may change.
+    let launches = doctor && args.iter().any(|word| word == "--launch");
+    let before = (prunes || doctor).then(|| snapshot(&scratch.dir));
     let started = Instant::now();
     let output = match case.one("signal") {
         Some(signal) => signalled(binary, &args, &env, signal, scratch, &pins)?,
@@ -313,6 +320,12 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
     }
     if prunes {
         pruned(case, &args, before.as_deref(), scratch, &mut problems)?;
+    }
+    if doctor && let Some(before) = &before {
+        unchanged(before, &snapshot(&scratch.dir), launches, &mut problems);
+    }
+    if fs::symlink_metadata(scratch.dir.join("executed")).is_ok() {
+        problems.push("the PATH lightpanda was executed".to_owned());
     }
     // A plan refusal a passing prune case printed counts as witnessed.
     for refusal in REFUSALS {
@@ -449,47 +462,78 @@ fn pruned(
             }
             || apply && name.ends_with(".inuse.lock")
     };
+    // Snapshot entries are relative to the scratch directory.
+    let root_rel = scratch
+        .root
+        .strip_prefix(&scratch.dir)
+        .unwrap_or(&scratch.root)
+        .to_path_buf();
     let gone: Vec<PathBuf> = case
         .all("gone")
         .iter()
-        .map(|value| scratch.root.join(value))
+        .map(|value| root_rel.join(value))
         .collect();
     let partial: Vec<PathBuf> = case
         .all("partial")
         .iter()
-        .map(|value| scratch.root.join(value))
+        .map(|value| root_rel.join(value))
         .collect();
     let vanished = |path: &Path| -> bool {
         gone.iter().any(|gone| path.starts_with(gone))
             || partial.iter().any(|partial| path.starts_with(partial))
     };
-    let after = snapshot(&scratch.dir);
-    let mut expected = Vec::new();
-    for (rel, what) in before {
-        if !vanished(rel) {
-            expected.push((rel.clone(), what.clone()));
+    // What an apply may add or touch is left out on both sides; every
+    // other entry must be identical in kind and bytes.
+    let kept = |list: &[(PathBuf, String)]| -> Vec<(PathBuf, String)> {
+        list.iter()
+            .filter(|(rel, _)| !allowed(rel) && !vanished(rel))
+            .cloned()
+            .collect()
+    };
+    let expected = kept(before);
+    let found = kept(&snapshot(&scratch.dir));
+    for entry in &expected {
+        if !found.contains(entry) {
+            problems.push(format!("{} changed or disappeared", entry.0.display()));
         }
     }
-    let mut found = Vec::new();
-    for (rel, what) in &after {
-        if !allowed(rel) && !vanished(rel) {
-            found.push((rel.clone(), what.clone()));
+    for entry in &found {
+        if !expected.contains(entry) {
+            problems.push(format!("{} appeared or changed", entry.0.display()));
         }
-    }
-    expected.sort();
-    found.sort();
-    for ((was, _), (is, _)) in expected.iter().zip(&found) {
-        if was != is {
-            problems.push(format!("{} changed to {}", was.display(), is.display()));
-        }
-    }
-    for (was, _) in expected.iter().skip(found.len()) {
-        problems.push(format!("{} disappeared", was.display()));
-    }
-    for (is, _) in found.iter().skip(expected.len()) {
-        problems.push(format!("{} appeared", is.display()));
     }
     Ok(())
+}
+
+/// A doctor case's listing-plus-sha256 diff: the scratch tree, install
+/// root and ledger included, is byte-identical after the run. Under
+/// `--launch` the ledger and the in-use locks may change, nothing else.
+fn unchanged(
+    before: &[(PathBuf, String)],
+    after: &[(PathBuf, String)],
+    launches: bool,
+    problems: &mut Vec<String>,
+) {
+    let exempt = |rel: &Path| {
+        launches && (rel.starts_with("ledger") || rel.to_string_lossy().ends_with(".inuse.lock"))
+    };
+    let keep = |list: &[(PathBuf, String)]| -> Vec<(PathBuf, String)> {
+        list.iter()
+            .filter(|(rel, _)| !exempt(rel))
+            .cloned()
+            .collect()
+    };
+    let (was, is) = (keep(before), keep(after));
+    for entry in &was {
+        if !is.contains(entry) {
+            problems.push(format!("{} changed or disappeared", entry.0.display()));
+        }
+    }
+    for entry in &is {
+        if !was.contains(entry) {
+            problems.push(format!("{} appeared or changed", entry.0.display()));
+        }
+    }
 }
 
 /// Every path under `dir` with its kind and bytes (or link target), in
@@ -503,7 +547,10 @@ fn snapshot(dir: &Path) -> Vec<(PathBuf, String)> {
         };
         let rel = at.strip_prefix(dir).unwrap_or(&at).to_path_buf();
         if rel.as_os_str().is_empty() {
-            // The scratch root itself is not an entry.
+            // The scratch root itself is not an entry, but its contents are.
+            if let Ok(entries) = fs::read_dir(&at) {
+                stack.extend(entries.filter_map(Result::ok).map(|e| e.path()));
+            }
         } else if meta.file_type().is_symlink() {
             let target = fs::read_link(&at)
                 .map(|t| t.display().to_string())
@@ -766,12 +813,43 @@ fn manifest(pins: &[Pinned]) -> Result<String, String> {
 /// The child's environment: empty apart from what the case names.
 fn environment(case: &Case, scratch: &Scratch) -> Result<Vec<(String, String)>, String> {
     let s = |p: &Path| p.to_string_lossy().into_owned();
+    let path = match case.one("path-lightpanda") {
+        // A lightpanda on PATH that leaves a mark if anything runs it.
+        Some("yes") => {
+            let bin = scratch.dir.join("pathbin");
+            fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+            let trap = bin.join("lightpanda");
+            fs::write(
+                &trap,
+                format!(
+                    "#!/bin/sh\ntouch {}\n",
+                    scratch.dir.join("executed").display()
+                ),
+            )
+            .map_err(|e| e.to_string())?;
+            fs::set_permissions(&trap, fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+            format!("{}:/usr/bin:/bin", bin.display())
+        }
+        Some(other) => return Err(format!("path-lightpanda={other}")),
+        None => "/usr/bin:/bin".to_owned(),
+    };
+    let ledger = match case.one("ledger") {
+        // A regular file where the ledger root would be.
+        Some("file") => {
+            let file = scratch.dir.join("ledger-file");
+            fs::write(&file, b"not a ledger\n").map_err(|e| e.to_string())?;
+            file
+        }
+        Some(other) => return Err(format!("ledger={other}")),
+        None => scratch.ledger.clone(),
+    };
     let mut env = vec![
-        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("PATH".to_owned(), path),
         ("HOME".to_owned(), s(&scratch.home)),
         ("TMPDIR".to_owned(), s(&scratch.tmp)),
         ("XDG_DATA_HOME".to_owned(), s(&scratch.data)),
-        ("WEBPROBE_LEDGER".to_owned(), s(&scratch.ledger)),
+        ("WEBPROBE_LEDGER".to_owned(), s(&ledger)),
         ("LANG".to_owned(), "C".to_owned()),
     ];
     let root = match case.one("root") {
@@ -806,6 +884,13 @@ fn environment(case: &Case, scratch: &Scratch) -> Result<Vec<(String, String)>, 
     };
     if let Some(root) = root {
         env.push(("WEBPROBE_BROWSERS_HOME".to_owned(), root));
+    }
+    // A shared cache elsewhere, the install root left in place.
+    if case.one("cache") == Some("playwright") {
+        env.push((
+            "PLAYWRIGHT_BROWSERS_PATH".to_owned(),
+            s(&scratch.dir.join("pw")),
+        ));
     }
     Ok(env)
 }
@@ -1031,6 +1116,16 @@ fn pre(
             let mut text = fs::read_to_string(&list).unwrap_or_default();
             text.push_str(&format!("{}\n", path.display()));
             fs::write(&list, text).map_err(|e| e.to_string())?;
+        }
+        // An executable stand-in binary.
+        "exe" => {
+            let path = seed_path(scratch, value);
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir).map_err(|e| format!("pre={step}: {e}"))?;
+            }
+            fs::write(&path, b"#!/bin/sh\nexit 0\n").map_err(|e| format!("pre={step}: {e}"))?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("pre={step}: {e}"))?;
         }
         // The in-use lock a run leaves beside a version it launched.
         "inuse" => {

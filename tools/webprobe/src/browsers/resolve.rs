@@ -2,7 +2,6 @@
 //! name, or a named refusal. An explicit override wins over the
 //! managed install; PATH is never consulted for either class.
 
-use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
@@ -109,20 +108,29 @@ pub(crate) fn resolve(
     class: Class,
     overrides: &Overrides,
 ) -> Result<(Resolved, Option<InUse>), Failure> {
-    let (flag, env, kind) = match class {
-        Class::Light => (&overrides.light_binary, LIGHT_BINARY_ENV, Kind::Lightpanda),
-        _ => (&overrides.browser_path, BROWSER_PATH_ENV, Kind::Chromium),
+    let kind = match class {
+        Class::Light => Kind::Lightpanda,
+        _ => Kind::Chromium,
     };
-    let given = flag
-        .clone()
-        .map(OsString::from)
-        .or_else(|| std::env::var_os(env));
-    if let Some(given) = given {
+    if let Some((given, _)) = given(class, overrides) {
         // An override is the caller's explicit choice: an invalid one is
         // refused by name, never replaced by the managed install.
-        return overridden(class, &PathBuf::from(given)).map(|resolved| (resolved, None));
+        return overridden(class, &given).map(|resolved| (resolved, None));
     }
     managed(class, kind).map(|(resolved, inuse)| (resolved, Some(inuse)))
+}
+
+/// The override `class` is given, flag before environment, and the
+/// spelling it came from.
+pub(crate) fn given(class: Class, overrides: &Overrides) -> Option<(PathBuf, &'static str)> {
+    let (flag, flag_name, env) = match class {
+        Class::Light => (&overrides.light_binary, "--light-binary", LIGHT_BINARY_ENV),
+        _ => (&overrides.browser_path, "--browser-path", BROWSER_PATH_ENV),
+    };
+    match flag {
+        Some(path) => Some((path.clone(), flag_name)),
+        None => std::env::var_os(env).map(|value| (PathBuf::from(value), env)),
+    }
 }
 
 /// The code an unusable binary for `class` is refused with.
@@ -133,7 +141,7 @@ fn missing_code(class: Class) -> Code {
     }
 }
 
-fn overridden(class: Class, given: &Path) -> Result<Resolved, Failure> {
+pub(crate) fn overridden(class: Class, given: &Path) -> Result<Resolved, Failure> {
     let missing = |why: &str| {
         Failure::coded(
             missing_code(class),
@@ -170,7 +178,7 @@ fn overridden(class: Class, given: &Path) -> Result<Resolved, Failure> {
     })
 }
 
-fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Failure> {
+pub(crate) fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Failure> {
     let absent = |why: String| match class {
         Class::Light => Failure::coded(Code::LightpandaMissing, why),
         _ => Failure::coded(Code::BrowserInstallMissing, why),
@@ -216,14 +224,52 @@ fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Failure> {
     }
     let inuse_path = kind_dir.join(format!("{version}{INUSE_SUFFIX}"));
     let inuse = take_inuse(&inuse_path)?;
-    let info = Info::read(&version_dir)?;
-    verify(&info, kind, &version, &version_dir)?;
+    let missing = match class {
+        Class::Light => Code::LightpandaMissing,
+        _ => Code::BrowserInstallMissing,
+    };
+    let checked = checked(kind, &version, &version_dir, missing)?;
+    Ok((
+        Resolved {
+            class,
+            source: Source::Managed,
+            path: checked.binary,
+            given: None,
+            sha256: checked.sha256,
+            installed: Some((kind, version)),
+            inuse_path: Some(inuse_path),
+            version_dir: Some(version_dir),
+            policy_path: checked.info.policy_path,
+        },
+        inuse,
+    ))
+}
+
+/// An installed version that passed every check a launch makes.
+pub(crate) struct Checked {
+    pub(crate) info: Info,
+    /// The canonical binary path.
+    pub(crate) binary: PathBuf,
+    pub(crate) sha256: String,
+}
+
+/// The checks a managed version passes before it may launch: its record
+/// reads and names a pinned artifact, and its binary is an executable
+/// that still hashes as recorded. Reads only; takes no lock.
+pub(crate) fn checked(
+    kind: Kind,
+    version: &str,
+    version_dir: &Path,
+    missing: Code,
+) -> Result<Checked, Failure> {
+    let info = Info::read(version_dir)?;
+    verify(&info, kind, version, version_dir)?;
     let binary = version_dir.join(&info.binary);
     if !info::is_executable(&binary) {
-        return Err(absent(format!(
-            "{} is missing or not executable",
-            binary.display()
-        )));
+        return Err(Failure::coded(
+            missing,
+            format!("{} is missing or not executable", binary.display()),
+        ));
     }
     // The binary itself is no symlink (checked above); this resolves
     // only aliases of the install root, so the record names where the
@@ -243,20 +289,11 @@ fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Failure> {
             ),
         ));
     }
-    Ok((
-        Resolved {
-            class,
-            source: Source::Managed,
-            path: binary,
-            given: None,
-            sha256,
-            installed: Some((kind, version)),
-            inuse_path: Some(inuse_path),
-            version_dir: Some(version_dir),
-            policy_path: info.policy_path,
-        },
-        inuse,
-    ))
+    Ok(Checked {
+        info,
+        binary,
+        sha256,
+    })
 }
 
 /// The record names `current`'s version and a pinned artifact (sha256

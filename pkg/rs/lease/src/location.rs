@@ -247,6 +247,189 @@ pub fn locate_with(candidates: &Candidates, probe: &dyn FsProbe) -> Result<Ledge
     }
 }
 
+/// What a non-creating look at the ledger chain found: the root
+/// [`locate`] would use, and whether it stands there already.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Inspected {
+    /// The root the chain settles on.
+    pub root: PathBuf,
+    /// `false` when the root is absent and [`locate`] would create it.
+    pub present: bool,
+}
+
+/// Walks the same chain as [`locate`] and judges each root the same
+/// way, but creates, widens and writes nothing: a missing root, layout
+/// directory or shared file only has to be creatable. The answer is the
+/// root a leasing verb would use, or the refusal it would raise.
+pub fn inspect() -> Result<Inspected, Error> {
+    inspect_with(&Candidates::from_env(), &StatfsProbe)
+}
+
+/// [`inspect`] through explicit candidates and a probe seam.
+pub fn inspect_with(candidates: &Candidates, probe: &dyn FsProbe) -> Result<Inspected, Error> {
+    if let Some(value) = &candidates.override_env {
+        let path = Path::new(value);
+        if !path.is_absolute() {
+            return Err(Error::OverrideInvalid {
+                value: value.clone(),
+            });
+        }
+        return look(path, Shape::Override, probe).map_err(RootFail::into_error);
+    }
+    if let Some(run) = &candidates.run_root {
+        match look(run, Shape::Nested, probe) {
+            Ok(found) => return Ok(found),
+            Err(RootFail::Refused(e)) => return Err(e),
+            Err(RootFail::CannotExist(_)) => {}
+        }
+    }
+    match look(&candidates.tmp_root, Shape::Flat, probe) {
+        Ok(found) => Ok(found),
+        Err(RootFail::Refused(e)) | Err(RootFail::CannotExist(e)) => Err(e),
+    }
+}
+
+/// [`open_root`]'s judgement without its effects.
+fn look(path: &Path, shape: Shape, probe: &dyn FsProbe) -> Result<Inspected, RootFail> {
+    match fs::symlink_metadata(path) {
+        Ok(md) => {
+            let ft = md.file_type();
+            if ft.is_symlink() {
+                return Err(RootFail::Refused(Error::Unusable {
+                    path: path.to_path_buf(),
+                    why: "the root is a symlink; the ledger must be a real directory".to_string(),
+                }));
+            }
+            if !ft.is_dir() {
+                return Err(RootFail::Refused(Error::Unusable {
+                    path: path.to_path_buf(),
+                    why: "the root is not a directory".to_string(),
+                }));
+            }
+            verify_trusted(path, &md)?;
+            verify_not_network(path, probe)?;
+            look_layout(path, shape.layout(&md))?;
+            Ok(Inspected {
+                root: path.to_path_buf(),
+                present: true,
+            })
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let parent = path.parent().unwrap_or(path);
+            let creatable = fs::symlink_metadata(parent).is_ok_and(|md| md.is_dir())
+                && may_write(parent).is_ok();
+            if !creatable {
+                return Err(RootFail::CannotExist(Error::Unusable {
+                    path: path.to_path_buf(),
+                    why: format!(
+                        "cannot create the root: {} is no writable directory",
+                        parent.display()
+                    ),
+                }));
+            }
+            verify_not_network(parent, probe)?;
+            Ok(Inspected {
+                root: path.to_path_buf(),
+                present: false,
+            })
+        }
+        Err(e) => Err(RootFail::Refused(Error::Unusable {
+            path: path.to_path_buf(),
+            why: format!("cannot inspect the root: {e}"),
+        })),
+    }
+}
+
+/// [`Ledger::ensure_layout`]'s checks on an existing root, read-only:
+/// anything missing must be creatable, anything present must be what
+/// the layout puts there.
+fn look_layout(root: &Path, layout: Layout) -> Result<(), Error> {
+    let unusable = |path: PathBuf, why: String| Error::Unusable { path, why };
+    let mut missing = false;
+    for name in [TICKETS, GRANTS, LEARN] {
+        let dir = root.join(name);
+        match (layout, fs::symlink_metadata(&dir)) {
+            (Layout::Nested, Ok(md)) => {
+                if !md.file_type().is_dir() || md.file_type().is_symlink() {
+                    return Err(unusable(dir, "not a real directory".to_string()));
+                }
+                verify_trusted(&dir, &md)?;
+            }
+            (Layout::Nested, Err(e)) if e.kind() == io::ErrorKind::NotFound => missing = true,
+            (Layout::Nested, Err(e)) => {
+                return Err(unusable(dir, format!("cannot inspect the directory: {e}")));
+            }
+            (Layout::Flat, Ok(_)) => {
+                return Err(unusable(
+                    dir,
+                    "a flat ledger root must not hold subdirectories".to_string(),
+                ));
+            }
+            (Layout::Flat, Err(_)) => {}
+        }
+    }
+    for name in [FENCE, NEXT_TICKET, ISSUED_IDS, USAGE_HISTORY] {
+        let path = root.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(md) if md.file_type().is_file() => {
+                may_write(&path).map_err(|e| {
+                    unusable(path.clone(), format!("cannot open the shared file: {e}"))
+                })?;
+            }
+            Ok(_) => {
+                return Err(unusable(
+                    path,
+                    "the shared file is not a regular file".to_string(),
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => missing = true,
+            Err(e) => {
+                return Err(unusable(
+                    path,
+                    format!("cannot inspect the shared file: {e}"),
+                ));
+            }
+        }
+    }
+    if missing {
+        may_write(root).map_err(|e| {
+            unusable(
+                root.to_path_buf(),
+                format!("its missing files cannot be created: {e}"),
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// Whether the effective user may write `path` (and search it, for a
+/// directory), asked of the kernel without opening anything.
+fn may_write(path: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut c = path.as_os_str().as_bytes().to_vec();
+    c.push(0);
+    let mode = if fs::symlink_metadata(path).is_ok_and(|md| md.is_dir()) {
+        libc::W_OK | libc::X_OK
+    } else {
+        libc::W_OK
+    };
+    // SAFETY: `c` is NUL-terminated; faccessat only reads it.
+    let rc = unsafe {
+        libc::faccessat(
+            libc::AT_FDCWD,
+            c.as_ptr().cast::<libc::c_char>(),
+            mode,
+            libc::AT_EACCESS,
+        )
+    };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 enum RootFail {
     /// The root exists (or was created) and something about it is
     /// wrong: refuse, name it, never fall through.

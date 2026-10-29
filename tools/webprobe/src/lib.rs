@@ -2,6 +2,7 @@
 
 mod browsers;
 mod cores;
+mod doctor;
 mod document;
 mod input;
 mod interrupt;
@@ -120,6 +121,9 @@ enum Command {
     Prune(prune::PruneArgs),
     /// Keep a finished run as evidence, outside what prune reclaims
     Runs(prune::RunsArgs),
+    /// Check, read-only, the installs, overrides, policy state, ledger
+    /// and runs root a run depends on; any failing check exits 4
+    Doctor(doctor::DoctorArgs),
 }
 
 /// The output flags `vet` and `run` share.
@@ -159,6 +163,7 @@ pub fn run() -> Exit {
             Some(verb) if verb == "run" => interrupt::lock(shared).verb = "run",
             Some(verb) if verb == "prune" => interrupt::lock(shared).verb = "prune",
             Some(verb) if verb == "runs" => interrupt::lock(shared).verb = "runs pin",
+            Some(verb) if verb == "doctor" => interrupt::lock(shared).verb = "doctor",
             Some(verb) if verb == "browsers" => {
                 interrupt::lock(shared).verb = browsers::verb_label(words.next().as_deref());
             }
@@ -171,6 +176,7 @@ pub fn run() -> Exit {
                 Command::Browsers(args) => browsers::browsers(args, shared),
                 Command::Prune(args) => prune::prune(args, shared),
                 Command::Runs(args) => prune::runs(args, shared),
+                Command::Doctor(args) => doctor::doctor(args, shared),
             },
             Err(error) => usage(&error, shared),
         }

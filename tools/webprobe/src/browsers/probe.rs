@@ -14,6 +14,30 @@ use crate::lease::{self, Sampler, Slot};
 use crate::manifest::{Entry, Kind};
 use crate::{Failure, Terminal};
 
+/// What a version probe checks a binary against, and which verb leases
+/// for it.
+pub(crate) struct Target<'a> {
+    pub(crate) kind: Kind,
+    pub(crate) version: &'a str,
+    /// The pinned artifact sha256: the learned-peaks key.
+    pub(crate) sha256: &'a str,
+    pub(crate) label: String,
+    pub(crate) verb: &'static str,
+}
+
+impl<'a> Target<'a> {
+    /// An install's probe of the build `entry` pins.
+    pub(crate) fn installing(entry: &'a Entry) -> Self {
+        Self {
+            kind: entry.kind(),
+            version: entry.version(),
+            sha256: entry.sha256(),
+            label: entry.label(),
+            verb: "browsers install",
+        }
+    }
+}
+
 /// How long the probe may take before it is killed and refused.
 const PROBE_TIMEOUT_MS: u64 = 30_000;
 const PROBE_POLL_MS: u64 = 50;
@@ -32,13 +56,13 @@ pub(crate) struct Probed {
 /// failure keeps its own code; a probe that fails or says anything else
 /// is `browser-install-unverifiable`.
 pub(crate) fn version(
-    entry: &Entry,
+    entry: &Target<'_>,
     binary: &Path,
     staging: &Path,
     shared: &Shared,
     emitter: &mut Terminal,
 ) -> Result<Probed, Failure> {
-    let class = match entry.kind() {
+    let class = match entry.kind {
         Kind::Lightpanda => Class::Light,
         _ => Class::Full,
     };
@@ -46,7 +70,7 @@ pub(crate) fn version(
     let ran = grant.and_then(|grant| {
         let home = staging.join("home");
         crate::browsers::root::make_dirs(&home)?;
-        let argument = match entry.kind() {
+        let argument = match entry.kind {
             Kind::Lightpanda => "version",
             _ => "--version",
         };
@@ -74,24 +98,22 @@ pub(crate) fn version(
     if let Some(fault) = fault {
         return Err(fault);
     }
-    let expected_prefix = match entry.kind() {
+    let expected_prefix = match entry.kind {
         Kind::Chromium => Some("Google Chrome for Testing "),
         _ => None,
     };
     let line = output.trim();
-    let named = line
-        .split_whitespace()
-        .any(|token| token == entry.version());
+    let named = line.split_whitespace().any(|token| token == entry.version);
     let branded = expected_prefix.is_none_or(|prefix| line.starts_with(prefix));
     if line.lines().count() != 1 || !named || !branded {
         return Err(unverifiable(format!(
             "`{} {}` printed {line:?}, which does not name {}",
             binary.display(),
-            match entry.kind() {
+            match entry.kind {
                 Kind::Lightpanda => "version",
                 _ => "--version",
             },
-            entry.label()
+            entry.label
         )));
     }
     Ok(Probed {
@@ -103,7 +125,7 @@ pub(crate) fn version(
 /// Request a grant with the class reservation and attach its scope; the
 /// grant sits in the run's slot, so a signal or panic releases it.
 fn granted(
-    entry: &Entry,
+    entry: &Target<'_>,
     class: Class,
     staging: &Path,
     shared: &Shared,
@@ -115,15 +137,15 @@ fn granted(
     let id = ledger.mint().map_err(lease::lease_failure)?;
     let source = Source::host();
     let parent = ledger.parent_slice(&source).map_err(lease::lease_failure)?;
-    let key = LearnKey::new(entry.sha256(), class)
+    let key = LearnKey::new(entry.sha256, class)
         .ok_or_else(|| Failure::infra("browsers: the pin is not a learn key".to_owned()))?;
     let request =
         Request::new(class.default_mem_mib(), class.default_millicores()).ok_or_else(|| {
             Failure::infra("browsers: the reservation is not representable".to_owned())
         })?;
     let artifact = staging.to_string_lossy().into_owned();
-    let request = LeaseRequest::new(id, class, request, "browsers install", artifact)
-        .with_purpose(entry.label())
+    let request = LeaseRequest::new(id, class, request, entry.verb, artifact)
+        .with_purpose(entry.label.clone())
         .with_max_duration_ms(GRANT_MAX_MS);
     let probes = Probes::new(source, parent.cpu_stat());
     let requested_at = webprobe_lease::now_ms().map_err(lease::lease_failure)?;

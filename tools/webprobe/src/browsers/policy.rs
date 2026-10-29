@@ -16,15 +16,15 @@ use crate::interrupt::{self, Shared};
 
 /// The per-install lock that serializes client-certificate runs of one
 /// version; never unlinked.
-const LOCK: &str = "mtls.lock";
+pub(crate) const LOCK: &str = "mtls.lock";
 /// Where each run's policy directory lives inside the version.
-const RUNS: &str = "policy-runs";
+pub(crate) const RUNS: &str = "policy-runs";
 /// The directory a browser reads managed policy from.
 const MANAGED: &str = "managed";
 
 /// The kernel switch that keeps a non-root process from creating the
 /// private mount namespace a per-run policy view needs.
-const USERNS_SYSCTL: &str = "kernel.apparmor_restrict_unprivileged_userns";
+pub(crate) const USERNS_SYSCTL: &str = "kernel.apparmor_restrict_unprivileged_userns";
 const USERNS_SYSCTL_PATH: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
 /// Prepare the per-run policy for `resolved` and stop by name. The
@@ -186,7 +186,7 @@ fn unprivileged() -> bool {
 }
 
 /// The switch's value as the kernel reports it, or why it cannot be read.
-fn userns_setting() -> String {
+pub(crate) fn userns_setting() -> String {
     match fs::read_to_string(USERNS_SYSCTL_PATH) {
         Ok(value) => value.trim().to_owned(),
         Err(error) => format!("unreadable: {error}"),

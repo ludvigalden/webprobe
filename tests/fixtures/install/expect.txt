@@ -41,6 +41,13 @@
 # stderr= stdout=   substrings the streams must contain
 # installed= absent= present= current= nofile= min-ms=   end checks
 # recorded-url=kind/version   INSTALL_INFO records the manifest pin's url
+# path-lightpanda=yes  PATH starts with a directory holding a lightpanda
+#                      that leaves a mark if anything executes it
+# ledger=file       WEBPROBE_LEDGER names a regular file
+# cache=playwright  PLAYWRIGHT_BROWSERS_PATH names a cache in the scratch
+#                   directory; the install root stays where it was
+# pre=exe:<path>    an executable stand-in at the path
+# @SCRATCH@ in args is the case's scratch directory
 # gone=kind/version    a `browsers prune` case: this version is deleted
 # partial=kind/version a failed delete may have removed part of it
 # log=yes|no log-has=  whether a prune log was written, and a text it
@@ -51,6 +58,12 @@
 # byte-identical to its state before the run, apart from `gone=` and
 # `partial=` trees and what an apply may add: its log, install.lock and
 # in-use locks. Every prune refusal must be witnessed by a passing case.
+#
+# A `doctor` case is passed the case's local manifest and ends with the
+# whole scratch directory, install root and ledger included, identical
+# in listing and sha256 to its state before the run; under --launch only
+# the ledger and in-use locks may change. No case may execute the PATH
+# lightpanda.
 #
 # Every case also ends with: no .staging or .current.tmp left, nothing
 # under XDG_DATA_HOME (the default root), TMPDIR empty, and no ticket
@@ -161,3 +174,21 @@ bp-install-busy          4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.
 bp-bad-kind              6  args="browsers prune --kind firefox" stderr="expected chromium or lightpanda"
 bp-relative-root         6  root=relative args="browsers prune" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
 bp-shared-cache          4  root=in-playwright args="browsers prune" code=browser-path-shared-cache
+
+# Doctor: every check printed, any fail exits 4 by name, nothing changed.
+doctor-healthy           0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 args="doctor" stdout="ok install:chromium/2.0.0.1: verified" stdout="ok current:chromium: points at 2.0.0.1" stdout="limited client-cert: client-cert on class full refuses with policy-write-refused" stdout="ok ledger: run would use" stdout="vet needs no ledger" stdout="ok runs-root:" stdout="ok mtls-lock:chromium/2.0.0.1" stdout="ok policy-runs:chromium/2.0.0.1" stdout="reads managed policy from /etc/opt/chrome_for_testing/policies/managed" stdout="0 fail"
+doctor-healthy-ndjson    0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 args="doctor --format ndjson" stdout=exit_code stdout=client-cert stdout=limited stdout=doctor
+doctor-tampered-binary   4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=tamper-binary:chromium/2.0.0.1 args="doctor" code=browser-checksum-mismatch stdout="fail install:chromium/2.0.0.1 browser-checksum-mismatch" stdout="fail current:chromium" stdout="limited client-cert"
+doctor-info-unpinned     4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=tamper-info:chromium/2.0.0.1 args="doctor" code=browser-checksum-mismatch stdout="the manifest pins" stdout="limited client-cert"
+doctor-broken-current    4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=current:chromium/9.9.9.9 args="doctor" code=browser-install-missing stdout="fail current:chromium browser-install-missing" stdout="ok install:chromium/2.0.0.1"
+doctor-escaping-current  4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=current:chromium/../../elsewhere args="doctor" code=browser-install-missing stdout="no version inside the install root"
+doctor-policy-debris     4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=makedirs:chromium/2.0.0.1/policy-runs/01ARZ3NDEKTSV4RRFFQ69G5FAV/managed args="doctor" stderr="webprobe: policy-runs:chromium/2.0.0.1: " stdout="fail policy-runs:chromium/2.0.0.1" stdout="01ARZ3NDEKTSV4RRFFQ69G5FAV"
+doctor-root-shared-cache 4  root=in-playwright args="doctor" code=browser-path-shared-cache stdout="fail install-root browser-path-shared-cache" stdout="limited client-cert"
+doctor-override-shared   4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 cache=playwright pre=exe:@SCRATCH@/pw/chromium/chrome pre=link:@SCRATCH@/override=@SCRATCH@/pw/chromium/chrome args="doctor --browser-path @SCRATCH@/override" code=browser-path-shared-cache stdout="fail override:full browser-path-shared-cache"
+doctor-light-relative    4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 args="doctor --light-binary lightpanda" code=lightpanda-missing stdout="fail override:light lightpanda-missing" stdout="not an absolute path"
+doctor-path-lightpanda   0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 path-lightpanda=yes args="doctor" stdout="PATH is never consulted" stdout="pathbin/lightpanda is ignored and was not executed" stdout="ok current:lightpanda: absent"
+doctor-ledger-file       4  ledger=file args="doctor" code=ledger-unusable stdout="fail ledger ledger-unusable" stdout="the root is not a directory" stdout="vet needs no ledger"
+doctor-override-ok       0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=exe:@SCRATCH@/bin/lightpanda args="doctor --light-binary @SCRATCH@/bin/lightpanda" stdout="ok override:light: --light-binary" stdout="with sha256 "
+doctor-launch            0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:1.0.2 args="doctor --launch" stdout="ok launch:chromium/2.0.0.1: probe grant " stdout="ok launch:lightpanda/1.0.2: probe grant " stdout="Google Chrome for Testing 2.0.0.1"
+doctor-bad-root          6  root=relative args="doctor" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
+doctor-bad-flag          6  args="doctor --frobnicate"

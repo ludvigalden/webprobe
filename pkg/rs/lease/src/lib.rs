@@ -34,8 +34,8 @@ pub use id::{Issued, ULID_LEN, Ulid, entropy, now_ms};
 pub use learn::{Folded, Ignored, LearnKey, Learned, Sample};
 pub use liveness::{Held, Liveness, Probed, Reap, RecordKind, never_unlinked};
 pub use location::{
-    Candidates, ENV_OVERRIDE, FENCE, FsKind, FsProbe, ISSUED_IDS, Layout, Ledger, NEXT_TICKET,
-    SeamProbe, StatfsProbe, USAGE_HISTORY, locate, locate_with,
+    Candidates, ENV_OVERRIDE, FENCE, FsKind, FsProbe, ISSUED_IDS, Inspected, Layout, Ledger,
+    NEXT_TICKET, SeamProbe, StatfsProbe, USAGE_HISTORY, inspect, inspect_with, locate, locate_with,
 };
 pub use probe::{
     Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, HostProbe, Pressure,

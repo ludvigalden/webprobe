@@ -3,12 +3,12 @@
 //! `list` shows what is installed; `prune` reclaims old versions.
 
 mod extract;
-mod info;
+pub(crate) mod info;
 pub(crate) mod policy;
-mod probe;
+pub(crate) mod probe;
 mod prune;
 pub(crate) mod resolve;
-mod root;
+pub(crate) mod root;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -30,9 +30,9 @@ use info::Info;
 const FULL: &str = "full";
 
 /// Where Google-branded builds read managed policy on Linux.
-const GOOGLE_LINUX_POLICY: &str = "/etc/opt/chrome/policies/managed";
+pub(crate) const GOOGLE_LINUX_POLICY: &str = "/etc/opt/chrome/policies/managed";
 
-const CURRENT: &str = "current";
+pub(crate) const CURRENT: &str = "current";
 const CURRENT_STAGED: &str = ".current.tmp";
 
 #[derive(Args)]
@@ -136,7 +136,7 @@ fn present(
 
 /// The host's manifest platform, or `browser-install-missing` naming a
 /// platform no build is pinned for.
-fn host_platform() -> Result<(Os, Arch), Failure> {
+pub(crate) fn host_platform() -> Result<(Os, Arch), Failure> {
     let os = match std::env::consts::OS {
         "linux" => Some(Os::Linux),
         "macos" => Some(Os::Macos),
@@ -162,7 +162,13 @@ fn host_platform() -> Result<(Os, Arch), Failure> {
 /// The manifest an install reads: the embedded one, or a caller's local
 /// one, which only an explicit install root may receive.
 fn load_manifest(args: &InstallArgs) -> Result<Manifest, Failure> {
-    let Some(path) = &args.manifest_file else {
+    manifest_from(args.manifest_file.as_deref())
+}
+
+/// The embedded manifest, or the local one at `path`, which only an
+/// explicit install root may use.
+pub(crate) fn manifest_from(path: Option<&Path>) -> Result<Manifest, Failure> {
+    let Some(path) = path else {
         return manifest::embedded()
             .map_err(|error| Failure::infra(format!("browsers: the built-in manifest: {error}")));
     };
@@ -343,7 +349,13 @@ fn stage_and_publish(
             ));
         }
     };
-    let probed = probe::version(entry, &binary_path, staging, shared, emitter)?;
+    let probed = probe::version(
+        &probe::Target::installing(entry),
+        &binary_path,
+        staging,
+        shared,
+        emitter,
+    )?;
     let binary_sha256 =
         info::sha256_file(&binary_path).map_err(|error| io_failure(&binary_path, &error))?;
     let info = Info {

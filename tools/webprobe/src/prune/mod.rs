@@ -24,8 +24,8 @@ use tier::{Policy, Tier};
 pub(crate) use pin::{RunsArgs, runs};
 
 /// Above either ceiling a plan says so; nothing is removed for it.
-const SOFT_CEILING_BYTES: u64 = 2 << 30;
-const SOFT_CEILING_RUNS: usize = 1000;
+pub(crate) const SOFT_CEILING_BYTES: u64 = 2 << 30;
+pub(crate) const SOFT_CEILING_RUNS: usize = 1000;
 
 #[derive(Args)]
 pub(crate) struct PruneArgs {

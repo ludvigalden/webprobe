@@ -156,7 +156,7 @@ impl Subset {
 
 /// Verbs that never execute a check cannot produce fail, error or
 /// vacuous; every other verb uses the whole table.
-pub const SUBSETS: [Subset; 6] = [
+pub const SUBSETS: [Subset; 7] = [
     Subset {
         verb: "vet",
         exits: &[
@@ -200,6 +200,16 @@ pub const SUBSETS: [Subset; 6] = [
     },
     Subset {
         verb: "prune",
+        exits: &[
+            Exit::Pass,
+            Exit::Infra,
+            Exit::Usage,
+            Exit::Sigint,
+            Exit::Sigterm,
+        ],
+    },
+    Subset {
+        verb: "doctor",
         exits: &[
             Exit::Pass,
             Exit::Infra,
