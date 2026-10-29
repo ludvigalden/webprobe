@@ -1,11 +1,12 @@
 //! The `browsers` verbs: `install` puts one manifest-pinned build under
-//! webprobe's own install root, verified before extraction and probed
-//! under a lease; `list` shows what is installed and which is current.
+//! webprobe's own install root, verified and probed under a lease;
+//! `list` shows what is installed; `prune` reclaims old versions.
 
 mod extract;
 mod info;
 pub(crate) mod policy;
 mod probe;
+mod prune;
 pub(crate) mod resolve;
 mod root;
 
@@ -46,6 +47,9 @@ enum BrowsersCommand {
     Install(InstallArgs),
     /// List installed browser builds and mark the current one
     List,
+    /// Plan, and with --apply delete, installed browser builds; never
+    /// the current one or one in use
+    Prune(prune::PruneArgs),
 }
 
 #[derive(Args)]
@@ -87,11 +91,29 @@ enum Source<'a> {
 pub(crate) fn verb_label(second: Option<&std::ffi::OsStr>) -> &'static str {
     match second.and_then(|word| word.to_str()) {
         Some("list") => "browsers list",
+        Some("prune") => "browsers prune",
         _ => "browsers install",
     }
 }
 
 pub(crate) fn browsers(args: BrowsersArgs, shared: &Shared) -> Exit {
+    match args.command {
+        BrowsersCommand::Install(install_args) => present(
+            "browsers install",
+            |emitter| install(&install_args, shared, emitter),
+            shared,
+        ),
+        BrowsersCommand::List => present("browsers list", |_| list(), shared),
+        // Prune presents its own plan in the caller's format.
+        BrowsersCommand::Prune(prune_args) => prune::prune(&prune_args, shared),
+    }
+}
+
+fn present(
+    verb: &'static str,
+    body: impl FnOnce(&mut crate::Terminal) -> Result<VerdictRecord, Failure>,
+    shared: &Shared,
+) -> Exit {
     // One terminal for the whole verb: lease events written during the
     // install and the verdict at the end share it.
     let mut emitter = webprobe_report::Emitter::new(
@@ -101,14 +123,7 @@ pub(crate) fn browsers(args: BrowsersArgs, shared: &Shared) -> Exit {
         std::io::stderr(),
         webprobe_report::Secrets::new(),
     );
-    let (verb, outcome) = match args.command {
-        BrowsersCommand::Install(install_args) => (
-            "browsers install",
-            install(&install_args, shared, &mut emitter),
-        ),
-        BrowsersCommand::List => ("browsers list", list()),
-    };
-    let outcome = outcome.map(|verdict| crate::Vetted {
+    let outcome = body(&mut emitter).map(|verdict| crate::Vetted {
         events: Vec::new(),
         verdict: verdict.with_field("verb", Value::str(verb)),
     });

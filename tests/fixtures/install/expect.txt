@@ -22,19 +22,35 @@
 #                   (point current anywhere), version-dir:<kind>/<v> (an
 #                   empty directory where a version would go),
 #                   inuse:<kind>/<v> (the in-use lock a run leaves
-#                   beside a version)
+#                   beside a version), makedirs:<path> (a directory),
+#                   link:<path>=<target> (a symlink), remove:<path>,
+#                   immutable:<path> (chattr +i, undone afterwards);
+#                   paths are under the install root, or under the
+#                   case's scratch directory with an @SCRATCH@/ prefix
 # artifact=...      hand an artifact with --artifact, made from the
 #                   case's last entry: pinned (an exact copy), short
 #                   (half of it), missing (no file), symlink (a link to
 #                   an exact copy), dir (a directory), foreign (8 bytes
 #                   no pin names); every entry's url then names a path
 #                   that does not exist, so nothing is fetched
-# hold=lock         the harness holds install.lock during the run
+# hold=lock         the harness holds install.lock during the run;
+#                   hold=inuse:<kind>/<v> holds a version's in-use lock
+#                   shared, as a run would (repeatable)
 # signal=TERM|INT   sent once a fifo download holds its first bytes
 # code=...          the named code the stderr verdict must carry
 # stderr= stdout=   substrings the streams must contain
 # installed= absent= present= current= nofile= min-ms=   end checks
 # recorded-url=kind/version   INSTALL_INFO records the manifest pin's url
+# gone=kind/version    a `browsers prune` case: this version is deleted
+# partial=kind/version a failed delete may have removed part of it
+# log=yes|no log-has=  whether a prune log was written, and a text it
+#                      carries; log-has=event:<name> needs a line whose
+#                      event is <name>. Every log must be whole ndjson
+#
+# A `browsers prune` case also ends with the whole scratch directory
+# byte-identical to its state before the run, apart from `gone=` and
+# `partial=` trees and what an apply may add: its log, install.lock and
+# in-use locks. Every prune refusal must be witnessed by a passing case.
 #
 # Every case also ends with: no .staging or .current.tmp left, nothing
 # under XDG_DATA_HOME (the default root), TMPDIR empty, and no ticket
@@ -118,3 +134,30 @@ artifact-missing        4  entry=chromium/2.0.0.1/chrome-good artifact=missing c
 artifact-symlink        4  entry=chromium/2.0.0.1/chrome-good artifact=symlink code=browser-install-unverifiable stderr="is a symlink" absent=chromium/2.0.0.1 nofile=@ROOT@
 artifact-not-a-file     4  entry=chromium/2.0.0.1/chrome-good artifact=dir code=browser-install-unverifiable absent=chromium/2.0.0.1 nofile=@ROOT@
 artifact-embedded-pin   4  root=unset manifest=none artifact=foreign code=browser-checksum-mismatch stderr="the manifest pins"
+
+# Pruning installed versions: dry run by default, only `--keep-last`
+# selects, never `current`, never a version a run holds, and any escape
+# or broken `current` refuses the whole plan.
+bp-empty-root            0  args="browsers prune" stdout="no selector" stdout="0 versions" log=no
+bp-no-selector           0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 args="browsers prune" stdout="chromium/2.0.0.2 version-current" stdout="chromium/2.0.0.1 keep" stdout="no selector" log=no
+bp-dry-run-selects       0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=chromium/2.0.0.3/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:2.0.0.3 args="browsers prune --keep-last 0" stdout="chromium/2.0.0.1 would-delete" stdout="chromium/2.0.0.2 would-delete" stdout="chromium/2.0.0.3 version-current" stdout="would delete 2 of 3" present=chromium/2.0.0.1 present=chromium/2.0.0.2 nofile=@ROOT@/chromium/2.0.0.1.inuse.lock log=no
+bp-apply-keep-last       0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=chromium/2.0.0.3/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:2.0.0.3 args="browsers prune --apply --keep-last 1" gone=chromium/2.0.0.1 installed=chromium/2.0.0.2 installed=chromium/2.0.0.3 current=chromium/2.0.0.3 present=chromium/2.0.0.1.inuse.lock stdout="deleted 1 of 3" log=yes log-has=event:deleted log-has=2.0.0.1
+bp-apply-no-selector     0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 args="browsers prune --apply" stdout="no selector" installed=chromium/2.0.0.1 log=yes log-has=event:plan
+bp-in-use                0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=chromium/2.0.0.3/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:2.0.0.3 hold=inuse:chromium/2.0.0.1 args="browsers prune --apply --keep-last 0" stdout="chromium/2.0.0.1 version-in-use" stdout="a run holds" gone=chromium/2.0.0.2 installed=chromium/2.0.0.1 log=yes log-has="version-in-use"
+bp-in-use-dry-run        0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 hold=inuse:chromium/2.0.0.1 args="browsers prune --keep-last 0" stdout="chromium/2.0.0.1 version-in-use" stdout="would delete 0 of 2" log=no
+bp-in-use-unopenable     0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=link:chromium/2.0.0.1.inuse.lock=@SCRATCH@/elsewhere-lock args="browsers prune --apply --keep-last 0" stdout="chromium/2.0.0.1 version-in-use" stdout="cannot be opened" installed=chromium/2.0.0.1 nofile=@ROOT@/../elsewhere-lock log=yes
+bp-unrecorded            0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=version-dir:chromium/1.0.0.0 args="browsers prune --apply --keep-last 0" stdout="chromium/1.0.0.0 version-unrecorded" gone=chromium/2.0.0.1 present=chromium/1.0.0.0 log=yes
+bp-kind-filter           0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=lightpanda/1.0.1/lightpanda-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:1.0.1 pre=install:1.0.2 args="browsers prune --apply --kind lightpanda --keep-last 0" gone=lightpanda/1.0.1 installed=lightpanda/1.0.2 installed=chromium/2.0.0.1 stdout="deleted 1 of 2" log=yes
+bp-escaping-version      4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=makedirs:@SCRATCH@/outside/9.9.9.9 pre=link:chromium/9.9.9.9=@SCRATCH@/outside/9.9.9.9 args="browsers prune --apply --keep-last 0" stderr="containment failed, so nothing is deleted" stderr="outside" installed=chromium/2.0.0.1 log=yes log-has=event:failed
+bp-escaping-dry-run      4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=makedirs:@SCRATCH@/outside/9.9.9.9 pre=link:chromium/9.9.9.9=@SCRATCH@/outside/9.9.9.9 args="browsers prune --keep-last 0" stderr="containment failed" log=no
+bp-aliased-version       4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=link:chromium/9.9.9.9=chromium/2.0.0.1 args="browsers prune --apply --keep-last 0" stderr="is an alias of" installed=chromium/2.0.0.1 log=yes
+bp-escaping-kind         4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=makedirs:@SCRATCH@/outside/lightpanda/0.1 pre=link:lightpanda=@SCRATCH@/outside/lightpanda args="browsers prune --apply --keep-last 0" stderr="containment failed" installed=chromium/2.0.0.1 log=yes log-has=event:failed
+bp-broken-current        4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=current:chromium/9.9.9.9 args="browsers prune --apply --keep-last 0" code=browser-install-missing stderr="which is no installed version" installed=chromium/2.0.0.1 installed=chromium/2.0.0.2 log=yes
+bp-escaping-current      4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=current:chromium/../chromium/2.0.0.2 args="browsers prune --keep-last 0" code=browser-install-missing log=no
+bp-current-not-link      4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=remove:chromium/current pre=makedirs:chromium/current args="browsers prune --apply --keep-last 0" code=browser-install-unverifiable stderr="is not a symlink" installed=chromium/2.0.0.1 log=yes
+bp-no-current            4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=remove:chromium/current args="browsers prune --apply --keep-last 0" code=browser-install-missing stderr="no `current`" installed=chromium/2.0.0.1 log=yes
+bp-delete-error          4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=chromium/2.0.0.3/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:2.0.0.3 pre=immutable:chromium/2.0.0.1/INSTALL_INFO args="browsers prune --apply --keep-last 0" partial=chromium/2.0.0.1 present=chromium/2.0.0.1/INSTALL_INFO installed=chromium/2.0.0.2 stderr="logged in" stderr="0 deleted before it" log=yes log-has=event:delete-failed
+bp-install-busy          4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 hold=lock args="browsers prune --apply --keep-last 0" code=browser-install-busy min-ms=10000 installed=chromium/2.0.0.1 log=no
+bp-bad-kind              6  args="browsers prune --kind firefox" stderr="expected chromium or lightpanda"
+bp-relative-root         6  root=relative args="browsers prune" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
+bp-shared-cache          4  root=in-playwright args="browsers prune" code=browser-path-shared-cache

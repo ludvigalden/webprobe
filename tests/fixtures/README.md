@@ -573,8 +573,9 @@ cases. Run it from the repository root with the built xtask binary:
 tests/fixtures/manifest/run.sh "${CARGO_TARGET_DIR:-target}/debug/xtask"
 ```
 
-`install/` is the fixture suite for `webprobe browsers install` and
-`webprobe browsers list`, run by `webprobe-install-fixtures`. Each row
+`install/` is the fixture suite for `webprobe browsers install`,
+`webprobe browsers list` and `webprobe browsers prune`, run by
+`webprobe-install-fixtures`. Each row
 of `expect.txt` names a case, its exit and its options; the file's
 header lists them. A case runs the binary once in a scratch directory
 with its own install root (`WEBPROBE_BROWSERS_HOME`), ledger
@@ -619,6 +620,27 @@ The version probe runs under a real grant from the case's ledger, so
 the host needs a delegated cgroup v2 hierarchy; one case's stand-in
 browser refuses to report a version unless it runs inside a
 `webprobe.slice` grant scope.
+
+The `browsers prune` cases seed versions through setup installs and
+then plan or apply: a dry run that deletes nothing (and creates no
+in-use lock), `--keep-last` deleting only the oldest recorded versions
+under `--apply` with a logged `deleted` line, a selector-less apply that
+deletes nothing but still logs its plan, a version whose in-use lock
+the harness holds shared (`version-in-use`; it survives and its lock is
+never unlinked), an in-use lock that cannot be opened, a version
+without a record (`version-unrecorded`), `current`
+(`version-current`), `--kind`, version and kind directories that are
+symlinks out of the root or aliases inside it (the whole plan exits 4
+with nothing deleted), a `current` that is dangling, escaping, not a
+symlink or missing beside installed versions (exit 4), a delete that
+fails on an immutable file (exit 4 after the log records
+`delete-failed`), and a held `install.lock` (`browser-install-busy`).
+Each ends with the whole scratch directory byte-identical to its state
+before the run, apart from the versions it names as deleted and the
+log, `install.lock` and in-use locks an apply may add; every prune log
+must be whole ndjson. The run also fails when `version-current`,
+`version-in-use` or `version-unrecorded` is witnessed by no passing
+case.
 
 Every case ends with no staging tree or temporary `current` link left,
 nothing created under `XDG_DATA_HOME`, an empty `TMPDIR`, and no ticket

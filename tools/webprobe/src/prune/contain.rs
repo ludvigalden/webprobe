@@ -134,6 +134,25 @@ pub(crate) fn size(path: &Path) -> Result<u64, Failure> {
     Ok(total)
 }
 
+/// Remove the entry `name` of the canonical `root`, planned at
+/// `planned`, re-proving its containment first. The run lock is held
+/// across the removal, so a signal waits for it; the root is synced
+/// after.
+pub(crate) fn remove(
+    root: &Path,
+    name: &std::ffi::OsStr,
+    planned: &Path,
+    shared: &crate::interrupt::Shared,
+) -> Result<(), String> {
+    let path = contained(root, name)?;
+    if path != planned {
+        return Err(format!("{} moved since the plan", planned.display()));
+    }
+    let _run = crate::interrupt::lock(shared);
+    fs::remove_dir_all(&path).map_err(|error| format!("deleting {}: {error}", path.display()))?;
+    sync_dir(root).map_err(|failure| failure.message)
+}
+
 /// Create a private directory and its parents; existing ones are kept.
 pub(crate) fn make_dir(path: &Path) -> Result<(), Failure> {
     fs::DirBuilder::new()

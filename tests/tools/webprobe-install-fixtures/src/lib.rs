@@ -16,8 +16,8 @@ use clap::Parser;
 #[derive(Parser)]
 #[command(
     name = "webprobe-install-fixtures",
-    about = "Run the browsers install fixture suite",
-    long_about = "Run the browsers install and list fixture suite against a built \
+    about = "Run the browsers install, list and prune fixture suite",
+    long_about = "Run the browsers install, list and prune fixture suite against a built \
         webprobe binary.\n\n\
         Every case runs in its own scratch directory under the system \
         temporary directory with an empty environment apart from PATH, \
@@ -28,8 +28,9 @@ use clap::Parser;
         and pinned by a local manifest passed with --manifest-file. The \
         version probe runs under a real grant, so the host needs a \
         delegated cgroup v2 hierarchy. The run exits 1 on any mismatch, on \
-        zero selected cases, on an unused archive spec or on an install \
-        code no case witnesses, and 2 when the suite cannot be read."
+        zero selected cases, on an unused archive spec, or on an install \
+        code or prune refusal no case witnesses, and 2 when the suite \
+        cannot be read."
 )]
 struct Cli {
     /// The webprobe binary to exercise
@@ -122,8 +123,8 @@ fn suite(cli: &Cli) -> Result<bool, String> {
                 println!("FAIL archive spec {name} is used by no case");
             }
         }
-        for code in WITNESSED {
-            if !witnessed.contains(code) {
+        for code in WITNESSED.iter().chain(&case::REFUSALS) {
+            if !witnessed.contains(*code) {
                 failed += 1;
                 println!("FAIL no passing case witnesses {code}");
             }

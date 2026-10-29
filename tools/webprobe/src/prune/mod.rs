@@ -3,14 +3,13 @@
 //! reclaimable run that an explicit selector picks, and only under
 //! `--apply`.
 
-mod contain;
+pub(crate) mod contain;
+pub(crate) mod log;
 mod pin;
 mod tier;
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -18,7 +17,8 @@ use webprobe_lease::{Probed, RecordKind};
 use webprobe_report::{Emitter, Exit, Format, Level, Secrets, Value, VerdictRecord};
 
 use crate::Failure;
-use crate::interrupt::{self, Shared};
+use crate::interrupt::Shared;
+use log::Log;
 use tier::{Policy, Tier};
 
 pub(crate) use pin::{RunsArgs, runs};
@@ -26,10 +26,6 @@ pub(crate) use pin::{RunsArgs, runs};
 /// Above either ceiling a plan says so; nothing is removed for it.
 const SOFT_CEILING_BYTES: u64 = 2 << 30;
 const SOFT_CEILING_RUNS: usize = 1000;
-
-/// A prune log is named `prune-<unix ms>.ndjson` and is never a run.
-const LOG_PREFIX: &str = "prune-";
-const LOG_SUFFIX: &str = ".ndjson";
 
 #[derive(Args)]
 pub(crate) struct PruneArgs {
@@ -94,7 +90,7 @@ pub(crate) fn prune(args: PruneArgs, shared: &Shared) -> Exit {
     finish(emitter, outcome, shared)
 }
 
-fn terminal(format: Format) -> crate::Terminal {
+pub(crate) fn terminal(format: Format) -> crate::Terminal {
     Emitter::new(
         format,
         Level::DEFAULT,
@@ -104,7 +100,7 @@ fn terminal(format: Format) -> crate::Terminal {
     )
 }
 
-fn finish(
+pub(crate) fn finish(
     emitter: crate::Terminal,
     outcome: Result<crate::Vetted, Failure>,
     shared: &Shared,
@@ -179,7 +175,7 @@ impl Entry {
     }
 }
 
-fn clamp(value: u64) -> i64 {
+pub(crate) fn clamp(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
@@ -205,7 +201,20 @@ fn planned(args: &PruneArgs, shared: &Shared) -> Result<VerdictRecord, Failure> 
         None => None,
     };
     let mut log = match (&runs_real, args.apply) {
-        (Some(root), true) => Some(Log::create(root, now_ms, args)?),
+        (Some(root), true) => Some(Log::create(
+            root,
+            now_ms,
+            &serde_json::json!({
+                "schemaVersion": 1,
+                "event": "prune",
+                "at_ms": now_ms,
+                "runs_root": root,
+                "older_than_ms": args.older_than,
+                "keep_last": args.keep_last,
+                "max_bytes": args.max_bytes,
+                "include_failures": args.include_failures,
+            }),
+        )?),
         _ => None,
     };
     let outcome = acted(
@@ -219,27 +228,7 @@ fn planned(args: &PruneArgs, shared: &Shared) -> Result<VerdictRecord, Failure> 
     match (outcome, log) {
         (Ok(verdict), _) => Ok(verdict),
         (Err(failure), None) => Err(failure),
-        (Err(mut failure), Some(mut log)) => {
-            let logged = log
-                .line(&serde_json::json!({
-                    "schemaVersion": 1,
-                    "event": "failed",
-                    "error": failure.message,
-                }))
-                .and_then(|()| log.sync());
-            let note = match logged {
-                Ok(()) => format!("; logged in {}", log.path.display()),
-                Err(also) => format!(
-                    "; the log {} failed too: {}",
-                    log.path.display(),
-                    also.message
-                ),
-            };
-            // The failure keeps its exit and its code; only the log's
-            // whereabouts are added.
-            failure.message.push_str(&note);
-            Err(failure)
-        }
+        (Err(failure), Some(mut log)) => Err(log.fail(failure)),
     }
 }
 
@@ -302,7 +291,8 @@ fn acted(
         }
         log.sync()?;
         for entry in entries.iter().filter(|entry| entry.selected) {
-            if let Err(why) = delete(root, entry, shared) {
+            let name = std::ffi::OsStr::from_bytes(entry.name.as_bytes());
+            if let Err(why) = contain::remove(root, name, &entry.path, shared) {
                 log.line(&serde_json::json!({
                     "schemaVersion": 1,
                     "event": "delete-failed",
@@ -359,7 +349,7 @@ fn scan(root: &Path) -> Result<(Vec<Entry>, usize), Failure> {
         let name = String::from_utf8_lossy(name_os.as_bytes()).into_owned();
         let meta =
             fs::symlink_metadata(&path).map_err(|error| contain::io_failure(&path, &error))?;
-        if meta.is_file() && name.starts_with(LOG_PREFIX) && name.ends_with(LOG_SUFFIX) {
+        if meta.is_file() && name.starts_with(log::PREFIX) && name.ends_with(log::SUFFIX) {
             logs += 1;
             continue;
         }
@@ -517,78 +507,6 @@ fn select(entries: &mut [Entry], args: &PruneArgs, policy: &Policy, total: u64) 
         left = left.saturating_sub(entry.bytes);
     }
     left.saturating_sub(max)
-}
-
-/// Delete one selected run, re-proving its containment first. The
-/// run lock is held across the removal, so a signal waits for it.
-fn delete(root: &Path, entry: &Entry, shared: &Shared) -> Result<(), String> {
-    let path = contain::contained(root, std::ffi::OsStr::from_bytes(entry.name.as_bytes()))?;
-    if path != entry.path {
-        return Err(format!("{} moved since the plan", entry.path.display()));
-    }
-    let _run = interrupt::lock(shared);
-    fs::remove_dir_all(&path).map_err(|error| format!("deleting {}: {error}", path.display()))?;
-    contain::sync_dir(root).map_err(|failure| failure.message)
-}
-
-/// The prune log of one apply: created exclusively, synced after the
-/// decisions and after every deletion.
-struct Log {
-    path: PathBuf,
-    file: File,
-}
-
-impl Log {
-    fn create(root: &Path, now_ms: u64, args: &PruneArgs) -> Result<Self, Failure> {
-        // Applies are serialized by the retention lock; two within one
-        // millisecond take the next free name instead of colliding.
-        let mut at = now_ms;
-        let (path, file) = loop {
-            let path = root.join(format!("{LOG_PREFIX}{at}{LOG_SUFFIX}"));
-            match OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-                .open(&path)
-            {
-                Ok(file) => break (path, file),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && at < now_ms + 100 => {
-                    at += 1;
-                }
-                Err(error) => return Err(contain::io_failure(&path, &error)),
-            }
-        };
-        let mut log = Self { path, file };
-        log.line(&serde_json::json!({
-            "schemaVersion": 1,
-            "event": "prune",
-            "at_ms": now_ms,
-            "runs_root": root,
-            "older_than_ms": args.older_than,
-            "keep_last": args.keep_last,
-            "max_bytes": args.max_bytes,
-            "include_failures": args.include_failures,
-        }))?;
-        log.sync()?;
-        Ok(log)
-    }
-
-    fn line(&mut self, value: &serde_json::Value) -> Result<(), Failure> {
-        let mut bytes = serde_json::to_vec(value)
-            .map_err(|error| Failure::infra(format!("prune log: {error}")))?;
-        bytes.push(b'\n');
-        self.file
-            .write_all(&bytes)
-            .map_err(|error| contain::io_failure(&self.path, &error))
-    }
-
-    fn sync(&mut self) -> Result<(), Failure> {
-        self.file
-            .flush()
-            .and_then(|()| self.file.sync_all())
-            .map_err(|error: io::Error| contain::io_failure(&self.path, &error))
-    }
 }
 
 struct VerdictParts<'a> {

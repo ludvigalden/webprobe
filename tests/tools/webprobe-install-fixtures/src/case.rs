@@ -17,6 +17,9 @@ use crate::archive;
 
 /// How long an observed hold point may take to appear.
 const HOLD_LIMIT: Duration = Duration::from_secs(30);
+/// The plan refusals `browsers prune` prints.
+pub(crate) const REFUSALS: [&str; 3] = ["version-current", "version-in-use", "version-unrecorded"];
+
 /// How much of a held artifact is fed before the signal.
 const HELD_PREFIX: usize = 512;
 
@@ -173,6 +176,7 @@ struct Scratch {
 pub(crate) fn run(case: &Case, binary: &Path, suite: &Path, keep: bool) -> Result<Outcome, String> {
     let scratch = scratch(&case.name)?;
     let result = run_in(case, binary, suite, &scratch);
+    release_immutable(&scratch);
     if keep {
         println!("  kept {}", scratch.dir.display());
     } else {
@@ -252,18 +256,19 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         args.push("--artifact".to_owned());
         args.push(path.to_string_lossy().into_owned());
     }
-    let mut lock_holder = None;
-    if case.one("hold") == Some("lock") {
-        fs::create_dir_all(&scratch.root).map_err(|e| e.to_string())?;
-        lock_holder = Some(hold_lock(&scratch.root.join("install.lock"))?);
+    let mut holders = Vec::new();
+    for value in case.all("hold") {
+        holders.push(hold(value, scratch)?);
     }
+    let prunes = args.get(1).is_some_and(|word| word == "prune");
+    let before = prunes.then(|| snapshot(&scratch.dir));
     let started = Instant::now();
     let output = match case.one("signal") {
         Some(signal) => signalled(binary, &args, &env, signal, scratch, &pins)?,
         None => plain(binary, &args, &env)?,
     };
     let elapsed = started.elapsed();
-    drop(lock_holder);
+    drop(holders);
 
     let mut problems = Vec::new();
     if output.0 != Some(case.exit) {
@@ -306,7 +311,237 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
     for value in case.all("recorded-url") {
         recorded_url(value, scratch, &pins, &mut problems)?;
     }
+    if prunes {
+        pruned(case, &args, before.as_deref(), scratch, &mut problems)?;
+    }
+    // A plan refusal a passing prune case printed counts as witnessed.
+    for refusal in REFUSALS {
+        if prunes && output.1.contains(&format!(" {refusal} ")) {
+            codes.push(refusal.to_owned());
+        }
+    }
     Ok(Outcome { problems, codes })
+}
+
+/// A `hold=` point: `lock` holds `install.lock` exclusively, as a
+/// second install would; `inuse:<kind>/<version>` holds a version's
+/// in-use lock shared, as a run would, for the whole run.
+fn hold(value: &str, scratch: &Scratch) -> Result<File, String> {
+    let (kind, path) = match value.strip_prefix("inuse:") {
+        Some(name) => {
+            let (kind, version) = name
+                .split_once('/')
+                .ok_or_else(|| format!("hold={value}"))?;
+            (
+                "shared in-use",
+                scratch
+                    .root
+                    .join(kind)
+                    .join(format!("{version}.inuse.lock")),
+            )
+        }
+        None if value == "lock" => ("exclusive install", scratch.root.join("install.lock")),
+        None => return Err(format!("hold={value}")),
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o644)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let operation = if kind == "exclusive install" {
+        libc::LOCK_EX
+    } else {
+        libc::LOCK_SH
+    };
+    // SAFETY: a valid descriptor.
+    if unsafe { libc::flock(file.as_raw_fd(), operation | libc::LOCK_NB) } != 0 {
+        return Err(format!("flock {kind}: {}", std::io::Error::last_os_error()));
+    }
+    Ok(file)
+}
+
+/// The checks a `browsers prune` case ends with: its log, and the
+/// scratch tree unchanged apart from what `gone=` and `partial=` name
+/// and what an apply may add (see the suite's `expect.txt` header).
+fn pruned(
+    case: &Case,
+    args: &[String],
+    before: Option<&[(PathBuf, String)]>,
+    scratch: &Scratch,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let logs: Vec<PathBuf> = fs::read_dir(&scratch.root)
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .is_some_and(|name| name.to_string_lossy().starts_with("prune-"))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    match case.one("log") {
+        Some("yes") if logs.is_empty() => {
+            problems.push("no prune log was written".to_owned());
+        }
+        Some("no") if !logs.is_empty() => {
+            problems.push("a prune log was written where log=no expected".to_owned());
+        }
+        _ => {}
+    }
+    // `event:<name>` must be the event of a whole ndjson line; any other
+    // value is a substring.
+    for want in case.all("log-has") {
+        let carries = |text: &str| match want.strip_prefix("event:") {
+            Some(event) => text.lines().any(|line| {
+                serde_json::from_str::<serde_json::Value>(line)
+                    .is_ok_and(|value| value["event"] == event)
+            }),
+            None => text.contains(want.as_str()),
+        };
+        if !logs
+            .iter()
+            .any(|log| fs::read_to_string(log).is_ok_and(|text| carries(&text)))
+        {
+            problems.push(format!("no prune log carries {want:?}"));
+        }
+    }
+    for log in &logs {
+        let text = fs::read_to_string(log).unwrap_or_default();
+        let whole = text.ends_with('\n')
+            && text
+                .lines()
+                .all(|line| serde_json::from_str::<serde_json::Value>(line).is_ok());
+        if !whole {
+            problems.push(format!("{} is not whole ndjson", log.display()));
+        }
+    }
+    let Some(before) = before else {
+        return Ok(());
+    };
+    let apply = args.iter().any(|word| word == "--apply");
+    let logged = case.one("log") == Some("yes");
+    let allowed = |rel: &Path| -> bool {
+        let Ok(sub) = rel.strip_prefix("browsers") else {
+            return false;
+        };
+        let name = sub.to_string_lossy();
+        (apply || logged) && name.is_empty()
+            || apply && name == "install.lock"
+            || logged && {
+                let stem = name
+                    .strip_suffix(".ndjson")
+                    .unwrap_or(&name)
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("");
+                stem.len() > "prune-".len()
+                    && stem.starts_with("prune-")
+                    && stem["prune-".len()..].chars().all(|c| c.is_ascii_digit())
+            }
+            || apply && name.ends_with(".inuse.lock")
+    };
+    let gone: Vec<PathBuf> = case
+        .all("gone")
+        .iter()
+        .map(|value| scratch.root.join(value))
+        .collect();
+    let partial: Vec<PathBuf> = case
+        .all("partial")
+        .iter()
+        .map(|value| scratch.root.join(value))
+        .collect();
+    let vanished = |path: &Path| -> bool {
+        gone.iter().any(|gone| path.starts_with(gone))
+            || partial.iter().any(|partial| path.starts_with(partial))
+    };
+    let after = snapshot(&scratch.dir);
+    let mut expected = Vec::new();
+    for (rel, what) in before {
+        if !vanished(rel) {
+            expected.push((rel.clone(), what.clone()));
+        }
+    }
+    let mut found = Vec::new();
+    for (rel, what) in &after {
+        if !allowed(rel) && !vanished(rel) {
+            found.push((rel.clone(), what.clone()));
+        }
+    }
+    expected.sort();
+    found.sort();
+    for ((was, _), (is, _)) in expected.iter().zip(&found) {
+        if was != is {
+            problems.push(format!("{} changed to {}", was.display(), is.display()));
+        }
+    }
+    for (was, _) in expected.iter().skip(found.len()) {
+        problems.push(format!("{} disappeared", was.display()));
+    }
+    for (is, _) in found.iter().skip(expected.len()) {
+        problems.push(format!("{} appeared", is.display()));
+    }
+    Ok(())
+}
+
+/// Every path under `dir` with its kind and bytes (or link target), in
+/// sorted order; nothing is followed.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        let Ok(meta) = fs::symlink_metadata(&at) else {
+            continue;
+        };
+        let rel = at.strip_prefix(dir).unwrap_or(&at).to_path_buf();
+        if rel.as_os_str().is_empty() {
+            // The scratch root itself is not an entry.
+        } else if meta.file_type().is_symlink() {
+            let target = fs::read_link(&at)
+                .map(|t| t.display().to_string())
+                .unwrap_or_default();
+            out.push((rel, format!("link {target}")));
+        } else if meta.is_dir() {
+            out.push((rel, "dir".to_owned()));
+            if let Ok(entries) = fs::read_dir(&at) {
+                stack.extend(entries.filter_map(Result::ok).map(|e| e.path()));
+            }
+        } else {
+            let mut bytes = Vec::new();
+            let what = File::open(&at)
+                .and_then(|mut f| f.read_to_end(&mut bytes))
+                .map(|_| hex(&Sha256::digest(&bytes)))
+                .unwrap_or_else(|e| format!("unreadable: {e}"));
+            out.push((rel, what));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Undo every `immutable=` seed so the scratch directory can go.
+fn release_immutable(scratch: &Scratch) {
+    let list = scratch.dir.join("immutable-paths");
+    let Ok(text) = fs::read_to_string(&list) else {
+        return;
+    };
+    for path in text.lines().filter(|line| !line.is_empty()) {
+        let _ = Command::new("/usr/bin/chattr")
+            .arg("-i")
+            .arg(path)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = fs::remove_file(&list);
 }
 
 /// The artifact a case hands over with `--artifact`, made from the
@@ -756,6 +991,47 @@ fn pre(
         "version-dir" => {
             fs::create_dir_all(scratch.root.join(value)).map_err(|e| e.to_string())?;
         }
+        // Paths are install-root relative unless they carry the
+        // `@SCRATCH@/` prefix.
+        "makedirs" => {
+            fs::create_dir_all(seed_path(scratch, value))
+                .map_err(|e| format!("pre={step}: {e}"))?;
+        }
+        "link" => {
+            let (rel, target) = value.split_once('=').ok_or_else(|| format!("pre={step}"))?;
+            let link = seed_path(scratch, rel);
+            if let Some(dir) = link.parent() {
+                fs::create_dir_all(dir).map_err(|e| format!("pre={step}: {e}"))?;
+            }
+            let target = seed_path(scratch, target);
+            std::os::unix::fs::symlink(&target, &link).map_err(|e| format!("pre={step}: {e}"))?;
+        }
+        "remove" => match fs::remove_dir_all(seed_path(scratch, value)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("pre={step}: {error}")),
+        },
+        "immutable" => {
+            let path = seed_path(scratch, value);
+            let status = Command::new("/usr/bin/chattr")
+                .arg("+i")
+                .arg(&path)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("chattr: {e}"))?;
+            if !status.status.success() {
+                return Err(format!(
+                    "chattr +i {}: {}",
+                    path.display(),
+                    String::from_utf8_lossy(&status.stderr).trim()
+                ));
+            }
+            let list = scratch.dir.join("immutable-paths");
+            let mut text = fs::read_to_string(&list).unwrap_or_default();
+            text.push_str(&format!("{}\n", path.display()));
+            fs::write(&list, text).map_err(|e| e.to_string())?;
+        }
         // The in-use lock a run leaves beside a version it launched.
         "inuse" => {
             let lock = scratch.root.join(format!("{value}.inuse.lock"));
@@ -766,28 +1042,19 @@ fn pre(
     Ok(())
 }
 
+/// A seed path: under the install root, or under the scratch
+/// directory when it carries the `@SCRATCH@/` prefix.
+fn seed_path(scratch: &Scratch, value: &str) -> PathBuf {
+    match value.strip_prefix("@SCRATCH@/") {
+        Some(rest) => scratch.dir.join(rest),
+        None => scratch.root.join(value),
+    }
+}
+
 fn read_info(dir: &Path) -> Result<serde_json::Value, String> {
     let text = fs::read_to_string(dir.join("INSTALL_INFO"))
         .map_err(|e| format!("{}/INSTALL_INFO: {e}", dir.display()))?;
     serde_json::from_str(&text).map_err(|e| e.to_string())
-}
-
-/// Hold `install.lock` exclusively for the run, as a second install
-/// would.
-fn hold_lock(path: &Path) -> Result<File, String> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o644)
-        .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    // SAFETY: a valid descriptor.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Err(format!("flock: {}", std::io::Error::last_os_error()));
-    }
-    Ok(file)
 }
 
 /// The checks every case ends with, plus the ones it names:
@@ -839,6 +1106,11 @@ fn after(case: &Case, scratch: &Scratch, problems: &mut Vec<String>) -> Result<(
             problems.push(format!("{value} exists but must not"));
         }
     }
+    for value in case.all("gone") {
+        if fs::symlink_metadata(scratch.root.join(value)).is_ok() {
+            problems.push(format!("{value} was kept but the plan deleted it"));
+        }
+    }
     for value in case.all("current") {
         let (kind, want) = value
             .split_once('/')
@@ -869,8 +1141,18 @@ fn after(case: &Case, scratch: &Scratch, problems: &mut Vec<String>) -> Result<(
     if !records.is_empty() {
         problems.push(format!("the ledger still holds {}", records.join(", ")));
     }
-    if case.one("hold") == Some("lock") && !scratch.root.join("install.lock").exists() {
+    if case.all("hold").iter().any(|value| value == "lock")
+        && !scratch.root.join("install.lock").exists()
+    {
         problems.push("install.lock was unlinked".to_owned());
+    }
+    for value in case.all("hold") {
+        if let Some(name) = value.strip_prefix("inuse:") {
+            let lock = scratch.root.join(format!("{name}.inuse.lock"));
+            if !lock.exists() {
+                problems.push(format!("{} was unlinked", lock.display()));
+            }
+        }
     }
     Ok(())
 }
