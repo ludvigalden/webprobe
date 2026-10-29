@@ -1,0 +1,6 @@
+// expect-invalid: no-namespace
+// A bind mount over the browser's policy path.
+pub(crate) fn bind(from: &CStr, to: &CStr) -> i32 {
+    // SAFETY: valid C strings and a constant flag.
+    unsafe { libc::mount(from.as_ptr(), to.as_ptr(), std::ptr::null(), libc::MS_BIND, std::ptr::null()) }
+}

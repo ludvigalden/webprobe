@@ -61,6 +61,10 @@ pub(crate) struct Resolved {
     /// The managed install's kind and version.
     installed: Option<(Kind, String)>,
     inuse_path: Option<PathBuf>,
+    /// The managed version's directory and the policy path its record
+    /// names; an override has neither.
+    pub(crate) version_dir: Option<PathBuf>,
+    pub(crate) policy_path: Option<String>,
 }
 
 impl Resolved {
@@ -161,6 +165,8 @@ fn overridden(class: Class, given: &Path) -> Result<Resolved, Failure> {
         sha256,
         installed: None,
         inuse_path: None,
+        version_dir: None,
+        policy_path: None,
     })
 }
 
@@ -246,6 +252,8 @@ fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Failure> {
             sha256,
             installed: Some((kind, version)),
             inuse_path: Some(inuse_path),
+            version_dir: Some(version_dir),
+            policy_path: info.policy_path,
         },
         inuse,
     ))

@@ -23,6 +23,7 @@ pub struct Plan {
     check_sites: usize,
     imports: usize,
     reserve: Option<ReserveDecl>,
+    client_cert: bool,
 }
 
 /// A document's declared `reserve` header, exactly as the document
@@ -65,6 +66,11 @@ impl Plan {
     /// The declared `reserve` header, or none.
     pub fn reservation(&self) -> Option<&ReserveDecl> {
         self.reserve.as_ref()
+    }
+
+    /// Whether a context the run reaches presents a client certificate.
+    pub fn client_cert(&self) -> bool {
+        self.client_cert
     }
 }
 
@@ -110,6 +116,9 @@ pub fn lower(reading: &Reading<Item>, root: &Path) -> Result<Plan, LowerError> {
         .iter()
         .filter(|at| is_check_site(&forest, **at))
         .count();
+    let client_cert = expanded
+        .iter()
+        .any(|at| matches!(forest.node(*at).item, Some(Item::ClientCert(_))));
     if check_sites == 0 {
         let entry = &forest.docs[0];
         let site = match lowering.probe() {
@@ -135,6 +144,7 @@ pub fn lower(reading: &Reading<Item>, root: &Path) -> Result<Plan, LowerError> {
         check_sites,
         imports,
         reserve: header.reserve,
+        client_cert,
     })
 }
 

@@ -1,0 +1,3 @@
+name: webprobe-policy-spike
+kind: rust
+entry: src/main.rs

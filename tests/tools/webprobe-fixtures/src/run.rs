@@ -97,7 +97,13 @@ pub(crate) fn run(
         cwd = byte_named(&dir, hex)?;
     }
     args.extend(extra.iter().cloned());
-    let mut command = command_for(binary, case, &args)?;
+    let mut command = match crate::policy::unprivileged(case, binary, scratch)? {
+        Some(mut command) => {
+            command.args(&args);
+            command
+        }
+        None => command_for(binary, case, &args)?,
+    };
     command
         .current_dir(&cwd)
         .env_clear()
@@ -118,10 +124,12 @@ pub(crate) fn run(
         let arranged =
             crate::browser::arrange(case, suite, scratch, &home, &mut command, &mut added)?;
         command.args(added);
-        Some(arranged)
+        let policy = crate::policy::arrange(case, arranged.install.as_deref())?;
+        Some((arranged, policy))
     } else {
         None
     };
+    crate::policy::hand_over(case, scratch)?;
 
     let blocker = crate::lease::blocker(case, &ledger, scratch)?;
     let start = Instant::now();
@@ -161,8 +169,9 @@ pub(crate) fn run(
         }
     }
     crate::lease::check(case, &state, &ledger, &mut environment);
-    if let Some(arranged) = &arranged {
+    if let Some((arranged, policy)) = &arranged {
         crate::browser::check(case, arranged, &state, &mut environment);
+        crate::policy::check(case, policy, &mut environment);
     }
     leftovers(suite, &tmp, &mut environment)?;
     Ok(Observed {

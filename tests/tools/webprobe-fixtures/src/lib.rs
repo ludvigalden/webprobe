@@ -5,6 +5,7 @@ mod browser;
 mod lease;
 mod levels;
 mod manifest;
+mod policy;
 mod redaction;
 mod report;
 mod run;
@@ -349,6 +350,12 @@ fn compare(
         {
             problems.push(format!("{key} lacks {needle:?}"));
         }
+    }
+    if text
+        && let Some(needle) = case.option("stderr-also")
+        && !observed.stderr.contains(needle)
+    {
+        problems.push(format!("stderr lacks {needle:?}"));
     }
     if let Some(min) = case.option("min-ms")
         && min

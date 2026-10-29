@@ -1,0 +1,13 @@
+// control: no-namespace
+// Names that only look alike must not fire: an `amount(` call, an
+// `unshared` flag, a `mountpoint`, a `ms_binding`.
+pub(crate) fn prepare(dir: &Path, unshared: bool) -> std::io::Result<u64> {
+    let mountpoint = dir.join("managed");
+    let ms_binding = unshared;
+    std::fs::DirBuilder::new().create(&mountpoint)?;
+    Ok(amount(ms_binding))
+}
+
+fn amount(flag: bool) -> u64 {
+    u64::from(flag)
+}

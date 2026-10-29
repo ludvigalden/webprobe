@@ -1,0 +1,6 @@
+// expect-invalid: no-namespace
+// Entering another process's namespace.
+pub(crate) fn enter(fd: i32) -> i32 {
+    // SAFETY: a caller-owned descriptor.
+    unsafe { libc::setns(fd, 0) }
+}

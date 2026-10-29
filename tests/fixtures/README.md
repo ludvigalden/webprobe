@@ -112,6 +112,18 @@ A `verb=run` case names the binary its run resolves. The stand-ins in
   `<version>.inuse.lock` beside its directory, named in `run.json`
   and free once the run is over; `inuse=none` requires that none was
   taken. `min-ms=` is a lower bound on the run's duration.
+  `stderr-also=` is a second substring stderr must hold.
+- Client-certificate options need `install=chromium`:
+  `hold-mtls=yes` holds the version's `mtls.lock` exclusively for the
+  run; `pre-policy=file|symlink` leaves a regular file, or a symlink to
+  an empty directory, where the version's `policy-runs/` goes (a path
+  that already exists, never a permission, so the refusal holds under
+  uid 0). `user=nobody` runs the binary as uid and gid 65534 through
+  `setpriv`, from a copy in the case's scratch, with the scratch handed
+  to that account. `policy=clean` requires no `policy-runs/` left
+  behind (or the standing path unchanged and nothing written through
+  it) and the `mtls.lock` present and free once the run is over;
+  `policy=held` is the same for a case that holds the lock itself.
 
 `run/` holds these cases: a run whose binary resolves leases, launches
 it once under its grant and stops with exit 4 `driver-unavailable` for
@@ -128,7 +140,14 @@ does a lightpanda reachable only on `PATH`; a relative, missing,
 non-executable or directory override exits 4 `browser-path-missing`
 (full) or `lightpanda-missing` (light); an override resolving into a
 shared cache exits 4 `browser-path-shared-cache`; none of these
-leases. A refusal never leases, a queue timeout exits 4
+leases. A full run presenting a client certificate stops before the
+queue: a held `mtls.lock` exits 4 `mtls-install-busy`; a path standing
+where its per-run policy directory goes exits 4 `policy-write-refused`;
+otherwise the directory is created, removed again, and the run exits 4
+`policy-write-refused` because no mechanism makes the policy visible
+to the browser yet, naming the kernel switch for a caller that is not
+root; an override has no install to hold the policy and is refused
+the same way; a light run presenting one stays refused at vet. A refusal never leases, a queue timeout exits 4
 `lease-timeout`, a bad `--lease-timeout` is usage, and a ledger that
 is a file, a relative override or a log with a reused id stops the run
 with exit 4 `ledger-unusable`, `ledger-override-invalid` or `id-reuse`. SIGINT and
@@ -464,6 +483,11 @@ hold, a held lock reads `live`, a free one `dead`, and a missing lock,
 an invalid id and a lock whose open fails (a symlinked lock, `ELOOP`)
 read `unknown`, which is never free; the probe creates, reaps and writes
 nothing.
+
+The no-namespace scan reads every Rust source under `pkg/rs` and
+`tools/webprobe`, comments and literals included, and fails on any
+`unshare`, `setns`, `CLONE_NEWNS` or `MS_BIND` word or `mount(` call:
+the product never creates or enters a namespace, and never mounts.
 
 `lease/structural/` holds the structural contracts' meta-fixtures. The
 never-unlink scan requires every file deletion in the lease crate to sit

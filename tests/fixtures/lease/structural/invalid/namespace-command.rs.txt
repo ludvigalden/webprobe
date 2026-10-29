@@ -1,0 +1,5 @@
+// expect-invalid: no-namespace
+// A namespace through a helper program is still a namespace.
+pub(crate) fn wrapped(program: Program) -> Program {
+    Program::new("/usr/bin/unshare").args(["-m", "--"]).arg(program.path())
+}

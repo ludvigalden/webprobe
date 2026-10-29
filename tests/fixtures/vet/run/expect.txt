@@ -67,3 +67,23 @@ cache-link-into-playwright 4 -      doc=full.kdl verb=run full=link-into-playwri
 cache-xdg              4     -      doc=full.kdl verb=run full=in-xdg-cache granted=no outcome=none source=none stderr="browser-path-shared-cache"
 cache-aliased-home     4     -      doc=full.kdl verb=run full=aliased-home-cache granted=no outcome=none source=none stderr="browser-path-shared-cache"
 cache-light-xdg        4     -      doc=light.kdl verb=run light=in-xdg-cache granted=no outcome=none source=none stderr="browser-path-shared-cache"
+
+# Client certificates. A full run presenting one needs a per-run
+# managed policy: after resolution and before the queue it takes the
+# install's mTLS lock without waiting (held: exit 4
+# `mtls-install-busy`), creates `policy-runs/<runid>/managed/` beside
+# the version exclusively (a path already standing there: exit 4
+# `policy-write-refused`, never reused or followed), and then stops:
+# no mechanism makes the policy visible to the browser yet, so every
+# caller exits 4 `policy-write-refused` with the per-run directory
+# removed and nothing launched. A caller that is not root is told the
+# kernel switch that keeps it from a private mount namespace. Nothing
+# outside the install is written. A light run presenting one is still
+# refused at vet.
+cert-realization-stop  4     -      doc=full-cert.kdl verb=run install=chromium granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused: the browser reads managed policy only from /etc/opt/chrome/policies/managed" stderr-also="policy realization awaits the ladder decision"
+cert-mtls-busy         4     -      doc=full-cert.kdl verb=run install=chromium hold-mtls=yes granted=no outcome=none source=managed launched=no inuse=free policy=held stderr="mtls-install-busy"
+cert-runs-file         4     -      doc=full-cert.kdl verb=run install=chromium pre-policy=file granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused" stderr-also="never reused"
+cert-runs-symlink      4     -      doc=full-cert.kdl verb=run install=chromium pre-policy=symlink granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused" stderr-also="never reused"
+cert-non-root          4     -      doc=full-cert.kdl verb=run install=chromium user=nobody granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused: a non-root caller cannot" stderr-also="kernel.apparmor_restrict_unprivileged_userns="
+cert-override          4     -      doc=full-cert.kdl verb=run full=stub granted=no outcome=none source=override launched=no inuse=none stderr="policy-write-refused: a client certificate needs a managed install"
+cert-light-refused     2     full-only-under-light  doc=light-cert.kdl verb=run granted=no outcome=none

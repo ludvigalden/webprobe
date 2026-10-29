@@ -346,6 +346,9 @@ pub(crate) struct Accepted {
     pub(crate) declared: webprobe_lease::Declared,
     pub(crate) digest: String,
     pub(crate) tree: RunTree,
+    /// The run presents a client certificate, so its browser needs a
+    /// per-run managed policy.
+    pub(crate) client_cert: bool,
 }
 
 /// Run one vet. The level shapes only the terminal; the run tree gets
@@ -754,6 +757,7 @@ pub(crate) fn vet_document(
                 declared: declared(&plan)?,
                 digest,
                 tree,
+                client_cert: plan.client_cert(),
             };
             Ok((Vetted { events, verdict }, Some(accepted)))
         }

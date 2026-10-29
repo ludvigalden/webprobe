@@ -1,0 +1,9 @@
+// expect-invalid: no-namespace
+// A private mount namespace created by the product itself.
+pub(crate) fn private_view() -> std::io::Result<()> {
+    // SAFETY: a constant flag.
+    if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}

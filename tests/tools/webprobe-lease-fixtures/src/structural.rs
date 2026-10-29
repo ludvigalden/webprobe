@@ -1,6 +1,7 @@
 //! Structural contracts over the sources: never-unlink, file I/O only
-//! inside the fence, and the grant seam (one grant constructor, one
-//! launch). Planted files prove each scan fires.
+//! inside the fence, the grant seam (one grant constructor, one
+//! launch), and no namespace or mount in the product. Planted files
+//! prove each scan fires.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -53,6 +54,17 @@ const LAUNCHERS: &[&str] = &[
     "clone3",
     "CLONE_INTO_CGROUP",
 ];
+
+/// The trees the no-namespace contract covers: the binary and every
+/// library crate. Nothing there may create or enter a namespace or
+/// mount, so a per-run browser policy can never be realized by the
+/// product as a side effect.
+const NAMESPACE_SOURCES: &[&str] = &["pkg/rs", "tools/webprobe"];
+/// The spellings that create or enter a namespace, or mount. Matched
+/// on the raw text, comments and literals included: a command line
+/// naming `unshare` is as much a namespace as the syscall.
+const NAMESPACE_WORDS: &[&str] = &["unshare", "setns", "CLONE_NEWNS", "MS_BIND"];
+const NAMESPACE_CALL: &str = "mount(";
 
 /// The planted-violation and control files.
 const STRUCTURAL: &str = "tests/fixtures/lease/structural";
@@ -178,6 +190,14 @@ pub(crate) fn run(report: &mut Report) {
         }
         Err(why) => report.check("grant-seam-sources", Err(why)),
     }
+    report.check(
+        "no-namespace-scan",
+        namespace_sources()
+            .and_then(|sources| no_namespace(&sources))
+            .map(|census| {
+                println!("  no-namespace: {census}");
+            }),
+    );
     report.check(
         "lease-code-census",
         lease_code_census().map(|census| {
@@ -566,6 +586,8 @@ fn planted(report: &mut Report) {
             Some("fence-io-only") => expect_fail(fence_io_only(one), never_unlink(one)),
             Some("grant-seam") => expect_fail(grant_seam(one, one), never_unlink(one))
                 .and_then(|()| expect_fail_quiet(fence_io_only(one))),
+            Some("no-namespace") => expect_fail(no_namespace(one), never_unlink(one))
+                .and_then(|()| expect_fail_quiet(fence_io_only(one))),
             other => Err(format!("no or unknown expect-invalid header: {other:?}")),
         };
         report.check(&format!("planted-{name}"), result);
@@ -580,6 +602,9 @@ fn planted(report: &mut Report) {
             .map(|s| s.trim().to_string());
         let result = match declared.as_deref() {
             Some("grant-seam") => grant_seam(one, one)
+                .map(drop)
+                .map_err(|e| format!("a control file failed: {e}")),
+            Some("no-namespace") => no_namespace(one)
                 .map(drop)
                 .map_err(|e| format!("a control file failed: {e}")),
             _ => match (never_unlink(one), fence_io_only(one)) {
@@ -1065,4 +1090,45 @@ fn lease_code_census() -> Result<String, String> {
         lease.len(),
         uncoded.len()
     ))
+}
+
+/// Every Rust source under the no-namespace trees; an empty tree is a
+/// vacuous scan, never a pass.
+fn namespace_sources() -> Result<Vec<Source>, String> {
+    let mut all = Vec::new();
+    for dir in NAMESPACE_SOURCES {
+        let found = load_dir(Path::new(dir), ".rs")?;
+        if found.is_empty() {
+            return Err(format!("no sources under {dir}: the scan would be vacuous"));
+        }
+        all.extend(found);
+    }
+    Ok(all)
+}
+
+/// No source names a namespace or mount primitive. Returns a census
+/// line on success.
+fn no_namespace(sources: &[Source]) -> Result<String, String> {
+    if sources.is_empty() {
+        return Err("no sources: the scan is vacuous".to_string());
+    }
+    let mut problems = Vec::new();
+    for src in sources {
+        for word in NAMESPACE_WORDS {
+            for at in words(&src.raw, word, 0, src.raw.len()) {
+                problems.push(format!("{}:{}: {word}", src.name, src.line(at)));
+            }
+        }
+        let called = NAMESPACE_CALL.trim_end_matches('(');
+        for at in words(&src.raw, called, 0, src.raw.len()) {
+            if src.raw[at + called.len()..].starts_with('(') {
+                problems.push(format!("{}:{}: {NAMESPACE_CALL}", src.name, src.line(at)));
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(format!("{} files, no namespace or mount", sources.len()))
+    } else {
+        Err(problems.join("; "))
+    }
 }

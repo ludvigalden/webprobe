@@ -4,6 +4,7 @@
 
 mod extract;
 mod info;
+pub(crate) mod policy;
 mod probe;
 pub(crate) mod resolve;
 mod root;

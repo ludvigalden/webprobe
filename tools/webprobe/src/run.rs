@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Args;
-use webprobe_lease::{LearnKey, LeaseRequest, Outcome, Probes, Refused, Request, Source, Ulid};
+use webprobe_lease::{
+    Class, LearnKey, LeaseRequest, Outcome, Probes, Refused, Request, Source, Ulid,
+};
 use webprobe_report::{Code, Event, Exit};
 
 use crate::browsers::resolve::{self, Overrides, Resolved};
@@ -131,6 +133,11 @@ fn launched(
         provenance.set_browser(resolved.record());
     }) {
         return failure;
+    }
+    // Before the queue, like resolution: a run that cannot get its
+    // policy holds no grant.
+    if accepted.client_cert && accepted.class != Class::Light {
+        return crate::browsers::policy::prepare(&resolved, accepted.tree.id(), shared);
     }
     if let Err(failure) = leased(accepted, wait_timeout_ms, shared, emitter) {
         return failure;
