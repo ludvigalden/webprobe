@@ -1,0 +1,17 @@
+[package]
+name = "webprobe-install-fixtures"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+libc = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+webprobe-report = { path = "../../../pkg/rs/report" }

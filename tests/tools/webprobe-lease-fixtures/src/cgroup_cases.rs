@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use webprobe_lease::{
     CPU_PERIOD_US, Class, Error, Grant, LeaseRequest, Ledger, Outcome, Parent, Probes, ProcRoots,
-    REMEDY, Request, SLICE, Source, TERM_GRACE_MS, delegation, launch, now_ms,
+    Program, REMEDY, Request, SLICE, Source, Stream, TERM_GRACE_MS, delegation, launch, now_ms,
 };
 
 use crate::probe_cases::copy_tree;
@@ -579,13 +579,12 @@ pub(crate) fn granted_at<'l>(
 
 /// Starts `argv` through the grant's launch, with no standard streams.
 pub(crate) fn launched(grant: &Grant<'_>, argv: &[&str]) -> Result<Child, String> {
-    let mut command = Command::new(argv[0]);
-    command
+    let program = Program::new(argv[0])
         .args(&argv[1..])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    launch(grant, command).map_err(|e| format!("{argv:?}: {e}"))
+        .stdin(Stream::Null)
+        .stdout(Stream::Null)
+        .stderr(Stream::Null);
+    launch(grant, program).map_err(|e| format!("{argv:?}: {e}"))
 }
 
 fn read_trim(path: &Path) -> Result<String, String> {
@@ -679,7 +678,7 @@ fn live_placement(dir: &Path, parent: &Parent, created: &mut Created) -> Result<
     let ledger = ledger_at(dir)?;
     let mut grant = granted(&ledger, parent, "placement", 96, 250)?;
     let mut sink = |_: &webprobe_lease::Progress| {};
-    let refused = match launch(&grant, Command::new("true")) {
+    let refused = match launch(&grant, Program::new("true")) {
         Err(e) if e.code() == "launch-failed" => Ok(e.to_string()),
         Err(e) => Err(format!("an unscoped launch gave {e}, want launch-failed")),
         Ok(mut c) => {
@@ -703,13 +702,12 @@ fn live_placement(dir: &Path, parent: &Parent, created: &mut Created) -> Result<
         .rel()
         .to_string();
     let result = (|| {
-        let mut command = Command::new("cat");
-        command
+        let program = Program::new("cat")
             .arg("/proc/self/cgroup")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let first = launch(&grant, command)
+            .stdin(Stream::Null)
+            .stdout(Stream::Piped)
+            .stderr(Stream::Null);
+        let first = launch(&grant, program)
             .map_err(|e| e.to_string())?
             .wait_with_output()
             .map_err(|e| e.to_string())?;

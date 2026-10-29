@@ -1,0 +1,98 @@
+# The browsers install and list suite. Each case runs the binary once in
+# its own scratch directory, after any `pre=` setup steps.
+#
+# case  exit  options
+#
+# entry=kind/version/spec[/modifier]  an artifact built from
+#     archives/<spec>.spec and pinned in the case's local manifest,
+#     passed with --manifest-file; modifiers: sha (another digest is
+#     pinned), short (half the artifact is on disk), missing (none is),
+#     fifo (served through a pipe the harness feeds), other-arch (pinned
+#     for the other architecture only)
+# args="..."        the arguments (default `browsers install`)
+# root=...          WEBPROBE_BROWSERS_HOME: the scratch root by default;
+#                   unset, relative, dotdot, in-xdg-cache, in-playwright,
+#                   alias-of-home-cache
+# manifest=none     pass no --manifest-file; manifest=production passes
+#                   the committed manifest instead
+# pre=action:value  setup: install:<version> (through the binary, must
+#                   succeed), tamper-binary:<kind>/<v> (append to the
+#                   installed binary), tamper-info:<kind>/<v> (rewrite
+#                   the recorded artifact sha256), current:<kind>/<target>
+#                   (point current anywhere), version-dir:<kind>/<v> (an
+#                   empty directory where a version would go)
+# hold=lock         the harness holds install.lock during the run
+# signal=TERM|INT   sent once a fifo download holds its first bytes
+# code=...          the named code the stderr verdict must carry
+# stderr= stdout=   substrings the streams must contain
+# installed= absent= present= current= nofile= min-ms=   end checks
+#
+# Every case also ends with: no .staging or .current.tmp left, nothing
+# under XDG_DATA_HOME (the default root), TMPDIR empty, and no ticket
+# or grant record left in the case's ledger.
+
+# Fresh installs: verified, extracted, probed under a grant, recorded,
+# published and made current.
+fresh-chromium         0  entry=chromium/2.0.0.1/chrome-good installed=chromium/2.0.0.1 current=chromium/2.0.0.1 stdout="installed: chromium linux"
+newest-by-default      0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good installed=chromium/2.0.0.2 absent=chromium/2.0.0.1 current=chromium/2.0.0.2
+pinned-version         0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good args="browsers install --version 2.0.0.1" installed=chromium/2.0.0.1 absent=chromium/2.0.0.2 current=chromium/2.0.0.1
+probe-in-grant-scope   0  entry=chromium/2.0.0.1/chrome-probe-cgroup installed=chromium/2.0.0.1 current=chromium/2.0.0.1
+fresh-lightpanda       0  entry=lightpanda/1.0.2/lightpanda-good args="browsers install --lightpanda" installed=lightpanda/1.0.2 current=lightpanda/1.0.2 current=chromium/none
+switch-current         0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 installed=chromium/2.0.0.1 installed=chromium/2.0.0.2 current=chromium/2.0.0.2
+
+# Selection: only manifest versions, only the host platform.
+unknown-version        6  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good args="browsers install --version 9.9.9.9" stderr="available: 2.0.0.1, 2.0.0.2" absent=chromium current=chromium/none
+unsupported-platform   4  entry=chromium/2.0.0.1/chrome-good/other-arch code=browser-install-missing stderr="for the platform linux-" absent=chromium/2.0.0.1
+
+# The artifact is verified before anything reads it.
+corrupt-checksum       4  entry=chromium/2.0.0.1/chrome-good/sha code=browser-checksum-mismatch absent=chromium/2.0.0.1 current=chromium/none
+truncated-artifact     4  entry=chromium/2.0.0.1/chrome-good/short code=browser-checksum-mismatch absent=chromium/2.0.0.1 current=chromium/none
+missing-artifact       4  entry=chromium/2.0.0.1/chrome-good/missing code=browser-install-missing absent=chromium/2.0.0.1
+
+# Safe extraction: a refused archive leaves nothing behind or outside.
+zip-slip               4  entry=chromium/2.0.0.1/chrome-zip-slip code=browser-install-unverifiable stderr="not a plain relative path" absent=chromium/2.0.0.1 nofile=@ROOT@/escaped
+absolute-member        4  entry=chromium/2.0.0.1/chrome-absolute code=browser-install-unverifiable stderr="not a plain relative path" absent=chromium/2.0.0.1 nofile=/tmp/webprobe-install-fixture-absolute
+symlink-escape         4  entry=chromium/2.0.0.1/chrome-symlink-escape code=browser-install-unverifiable stderr="resolves outside" absent=chromium/2.0.0.1
+symlink-chain          4  entry=chromium/2.0.0.1/chrome-symlink-chain code=browser-install-unverifiable stderr="passes through another symlink" absent=chromium/2.0.0.1
+write-through-link     4  entry=chromium/2.0.0.1/chrome-write-through-link code=browser-install-unverifiable absent=chromium/2.0.0.1
+no-binary              4  entry=chromium/2.0.0.1/chrome-no-binary code=browser-install-unverifiable stderr="no executable" absent=chromium/2.0.0.1
+unknown-branding       4  entry=chromium/2.0.0.1/chrome-unbranded code=browser-install-unverifiable stderr="branding unknown" absent=chromium/2.0.0.1
+
+# The leased probe must name the pinned version.
+probe-wrong-version    4  entry=chromium/2.0.0.1/chrome-wrong-version code=browser-install-unverifiable stderr="does not name" absent=chromium/2.0.0.1 current=chromium/none
+probe-fails            4  entry=chromium/2.0.0.1/chrome-probe-fails code=browser-install-unverifiable stderr="exited with" absent=chromium/2.0.0.1
+
+# One install at a time per root.
+concurrent-busy        4  entry=chromium/2.0.0.1/chrome-good hold=lock code=browser-install-busy min-ms=10000 absent=chromium/2.0.0.1
+
+# A re-run re-verifies and never installs over live files.
+rerun-idempotent       0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 installed=chromium/2.0.0.1 current=chromium/2.0.0.1 stdout="already installed and verified"
+rerun-binary-altered   4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=tamper-binary:chromium/2.0.0.1 code=browser-checksum-mismatch present=chromium/2.0.0.1
+rerun-record-altered   4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=tamper-info:chromium/2.0.0.1 code=browser-checksum-mismatch present=chromium/2.0.0.1
+rerun-empty-version    4  entry=chromium/2.0.0.1/chrome-good pre=version-dir:chromium/2.0.0.1 code=browser-install-unverifiable present=chromium/2.0.0.1 current=chromium/none
+
+# An interrupted install leaves no version and never moves current.
+sigterm-download       143  entry=chromium/2.0.0.1/chrome-good/fifo signal=TERM absent=chromium/2.0.0.1 current=chromium/none
+sigint-download        130  entry=chromium/2.0.0.1/chrome-good/fifo signal=INT absent=chromium/2.0.0.1 current=chromium/none
+sigterm-keeps-current  143  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good/fifo pre=install:2.0.0.1 signal=TERM installed=chromium/2.0.0.1 absent=chromium/2.0.0.2 current=chromium/2.0.0.1
+
+# The install root.
+root-relative          6  entry=chromium/2.0.0.1/chrome-good root=relative stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
+root-dotdot            6  entry=chromium/2.0.0.1/chrome-good root=dotdot stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
+root-in-xdg-cache      4  entry=chromium/2.0.0.1/chrome-good root=in-xdg-cache code=browser-path-shared-cache
+root-in-playwright     4  entry=chromium/2.0.0.1/chrome-good root=in-playwright code=browser-path-shared-cache
+root-aliased-cache     4  entry=chromium/2.0.0.1/chrome-good root=alias-of-home-cache code=browser-path-shared-cache
+
+# A local manifest is accepted only with an explicit root and only with
+# local artifacts.
+local-needs-root       6  entry=chromium/2.0.0.1/chrome-good root=unset stderr="--manifest-file needs WEBPROBE_BROWSERS_HOME"
+local-refuses-https    6  manifest=production stderr="is not a file:// URL"
+
+# Listing.
+list-empty             0  args="browsers list" stdout="0 installed versions"
+list-installed         0  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:1.0.2 args="browsers list" stdout="chromium 2.0.0.1 " stdout="chromium 2.0.0.2 (current)" stdout="lightpanda 1.0.2 (current)" stdout="3 installed versions"
+list-broken-current    4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=current:chromium/9.9.9.9 args="browsers list" code=browser-install-missing stderr="which is no installed version"
+list-escaping-current  4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=current:chromium/../../elsewhere args="browsers list" code=browser-install-missing
+list-unrecorded        4  pre=version-dir:chromium/2.0.0.1 args="browsers list" code=browser-install-unverifiable
+list-relative-root     6  root=relative args="browsers list" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
+list-shared-cache      4  root=in-playwright args="browsers list" code=browser-path-shared-cache

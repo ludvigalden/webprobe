@@ -51,7 +51,7 @@ pub use queue::{
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 pub use reserve::{Declared, LEARN_MIN_RUNS, Origin, Reservation, resolve};
-pub use spawn::launch;
+pub use spawn::{Program, Stream, launch};
 pub use usage::{STALE_MS, UsageEntry, WINDOW_MS};
 
 use std::io;

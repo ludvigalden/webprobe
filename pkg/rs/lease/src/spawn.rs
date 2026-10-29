@@ -2,19 +2,117 @@
 //! budget before the program runs. Browsers and providers both come
 //! through here.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
-use std::process::Child;
+use std::process::{Child, Stdio};
 
 use crate::Error;
 use crate::grant::Grant;
 
-/// Starts `command` for the holder of `grant`, the crate's only
+/// What one child stream is connected to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Stream {
+    Null,
+    Piped,
+    Inherit,
+}
+
+impl Stream {
+    fn stdio(self) -> Stdio {
+        match self {
+            Stream::Null => Stdio::null(),
+            Stream::Piped => Stdio::piped(),
+            Stream::Inherit => Stdio::inherit(),
+        }
+    }
+}
+
+/// A program to start under a grant: its path, arguments, environment
+/// and streams. Callers describe the child; only [`launch`] turns the
+/// description into a process, so no other code builds one.
+#[derive(Clone, Debug)]
+pub struct Program {
+    path: PathBuf,
+    args: Vec<OsString>,
+    /// `None` inherits the caller's environment.
+    env: Option<Vec<(OsString, OsString)>>,
+    /// Standard input, output and error, in descriptor order.
+    streams: [Stream; 3],
+}
+
+impl Program {
+    /// `path` with no arguments, the caller's environment, and every
+    /// stream inherited.
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self {
+            path: path.into(),
+            args: Vec::new(),
+            env: None,
+            streams: [Stream::Inherit; 3],
+        }
+    }
+
+    pub fn arg(mut self, arg: impl Into<OsString>) -> Self {
+        self.args.push(arg.into());
+        self
+    }
+
+    pub fn args<I: IntoIterator<Item = A>, A: Into<OsString>>(mut self, args: I) -> Self {
+        self.args.extend(args.into_iter().map(Into::into));
+        self
+    }
+
+    /// Start from an empty environment; [`Program::env`] adds to it.
+    pub fn env_clear(mut self) -> Self {
+        self.env = Some(Vec::new());
+        self
+    }
+
+    pub fn env(mut self, key: impl Into<OsString>, value: impl Into<OsString>) -> Self {
+        self.env
+            .get_or_insert_with(Vec::new)
+            .push((key.into(), value.into()));
+        self
+    }
+
+    pub fn stdin(mut self, stream: Stream) -> Self {
+        self.streams[0] = stream;
+        self
+    }
+
+    pub fn stdout(mut self, stream: Stream) -> Self {
+        self.streams[1] = stream;
+        self
+    }
+
+    pub fn stderr(mut self, stream: Stream) -> Self {
+        self.streams[2] = stream;
+        self
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+}
+
+/// Starts `program` for the holder of `grant`, the crate's only
 /// launch. On Linux the child joins the grant's scope between fork and
 /// exec, so nothing it runs is ever outside the budget, and a grant
 /// without a scope refuses. On darwin, which has no cgroups, the child
 /// is demoted to background QoS or killed.
-pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<Child, Error> {
-    let program = PathBuf::from(command.get_program());
+pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
+    let mut command = std::process::Command::new(&program.path);
+    let [input, output, error] = program.streams;
+    command
+        .args(&program.args)
+        .stdin(input.stdio())
+        .stdout(output.stdio())
+        .stderr(error.stdio());
+    if let Some(env) = &program.env {
+        command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+    }
+    let program = program.path;
     let failed = |why: String| Error::Launch {
         program: program.clone(),
         why,

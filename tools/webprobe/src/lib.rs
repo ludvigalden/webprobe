@@ -1,5 +1,6 @@
 //! The webprobe command line: argument parsing and verb dispatch.
 
+mod browsers;
 mod cores;
 mod document;
 mod input;
@@ -64,6 +65,15 @@ impl Failure {
         }
     }
 
+    /// A usage error found after the arguments parsed.
+    pub(crate) fn usage(message: String) -> Self {
+        Self {
+            exit: Exit::Usage,
+            code: None,
+            message,
+        }
+    }
+
     pub(crate) fn invalid(message: String) -> Self {
         Self {
             exit: Exit::Invalid,
@@ -101,6 +111,8 @@ enum Command {
     Vet(Output),
     /// Validate the document on stdin, lease a browser and run it
     Run(run::RunArgs),
+    /// Install and list webprobe's own browser builds
+    Browsers(browsers::BrowsersArgs),
 }
 
 /// The output flags `vet` and `run` share.
@@ -135,13 +147,19 @@ pub fn run() -> Exit {
         let shared = boundary.shared;
         // A usage error names the verb it was given under, even when the
         // arguments never parse.
-        if std::env::args_os().nth(1).is_some_and(|verb| verb == "run") {
-            interrupt::lock(shared).verb = "run";
+        let mut words = std::env::args_os().skip(1);
+        match words.next() {
+            Some(verb) if verb == "run" => interrupt::lock(shared).verb = "run",
+            Some(verb) if verb == "browsers" => {
+                interrupt::lock(shared).verb = browsers::verb_label(words.next().as_deref());
+            }
+            _ => {}
         }
         match Cli::try_parse() {
             Ok(cli) => match cli.command {
                 Command::Vet(output) => vet(output, shared),
                 Command::Run(args) => run::run(args, shared),
+                Command::Browsers(args) => browsers::browsers(args, shared),
             },
             Err(error) => usage(&error, shared),
         }

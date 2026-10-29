@@ -1,0 +1,875 @@
+//! One install case: a scratch root, ledger and home; artifacts built
+//! from specs and pinned by a generated local manifest; optional setup
+//! steps; the binary as a child; then the checks every case ends with.
+
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::io::AsRawFd;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use sha2::{Digest, Sha256};
+
+use crate::archive;
+
+/// How long an observed hold point may take to appear.
+const HOLD_LIMIT: Duration = Duration::from_secs(30);
+/// How much of a held artifact is fed before the signal.
+const HELD_PREFIX: usize = 512;
+
+pub(crate) struct Case {
+    pub(crate) name: String,
+    pub(crate) exit: i32,
+    /// Repeatable keys (`entry`, `pre`) keep every value in order.
+    options: BTreeMap<String, Vec<String>>,
+}
+
+impl Case {
+    fn one(&self, key: &str) -> Option<&str> {
+        self.options
+            .get(key)
+            .and_then(|v| v.last())
+            .map(String::as_str)
+    }
+
+    fn all(&self, key: &str) -> &[String] {
+        self.options.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// The archive specs the case's entries name.
+    pub(crate) fn specs(&self) -> Vec<String> {
+        self.all("entry")
+            .iter()
+            .filter_map(|e| e.split('/').nth(2).map(str::to_owned))
+            .collect()
+    }
+}
+
+pub(crate) struct Outcome {
+    pub(crate) problems: Vec<String>,
+    pub(crate) codes: Vec<String>,
+}
+
+/// Parse `expect.txt`: `name exit key=value...`, values may be quoted.
+pub(crate) fn load(path: &Path) -> Result<Vec<Case>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut cases = Vec::new();
+    let mut names = std::collections::BTreeSet::new();
+    for (number, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = format!("{}:{}", path.display(), number + 1);
+        let words = split(line).map_err(|why| format!("{at}: {why}"))?;
+        let [name, exit, rest @ ..] = words.as_slice() else {
+            return Err(format!("{at}: a case needs a name and an exit"));
+        };
+        let exit = exit.parse().map_err(|_| format!("{at}: exit `{exit}`"))?;
+        let mut options: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for word in rest {
+            let (key, value) = word
+                .split_once('=')
+                .ok_or_else(|| format!("{at}: `{word}` is not key=value"))?;
+            options
+                .entry(key.to_owned())
+                .or_default()
+                .push(value.to_owned());
+        }
+        if !names.insert(name.clone()) {
+            return Err(format!("{at}: case {name} is listed twice"));
+        }
+        cases.push(Case {
+            name: name.clone(),
+            exit,
+            options,
+        });
+    }
+    Ok(cases)
+}
+
+fn split(line: &str) -> Result<Vec<String>, String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quoted = false;
+    for c in line.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ' ' | '\t' if !quoted => {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            _ => word.push(c),
+        }
+    }
+    if quoted {
+        return Err("unbalanced quote".to_owned());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    Ok(words)
+}
+
+/// The host platform in the manifest's and the archives' spellings.
+struct Host {
+    arch: &'static str,
+    other_arch: &'static str,
+    cft: &'static str,
+    other_cft: &'static str,
+    lightpanda: &'static str,
+    other_lightpanda: &'static str,
+}
+
+fn host() -> Result<Host, String> {
+    match std::env::consts::ARCH {
+        "aarch64" => Ok(Host {
+            arch: "arm64",
+            other_arch: "x64",
+            cft: "linux-arm64",
+            other_cft: "linux64",
+            lightpanda: "aarch64",
+            other_lightpanda: "x86_64",
+        }),
+        "x86_64" => Ok(Host {
+            arch: "x64",
+            other_arch: "arm64",
+            cft: "linux64",
+            other_cft: "linux-arm64",
+            lightpanda: "x86_64",
+            other_lightpanda: "aarch64",
+        }),
+        other => Err(format!("no fixture platform for {other}")),
+    }
+}
+
+/// One manifest entry the case pins.
+struct Pinned {
+    kind: String,
+    version: String,
+    arch: String,
+    url: String,
+    artifact: PathBuf,
+    sha256: String,
+    size: u64,
+    bytes: Vec<u8>,
+    modifier: Option<String>,
+}
+
+struct Scratch {
+    dir: PathBuf,
+    root: PathBuf,
+    ledger: PathBuf,
+    home: PathBuf,
+    data: PathBuf,
+    tmp: PathBuf,
+    manifest: PathBuf,
+}
+
+pub(crate) fn run(case: &Case, binary: &Path, suite: &Path, keep: bool) -> Result<Outcome, String> {
+    let scratch = scratch(&case.name)?;
+    let result = run_in(case, binary, suite, &scratch);
+    if keep {
+        println!("  kept {}", scratch.dir.display());
+    } else {
+        let _ = fs::remove_dir_all(&scratch.dir);
+    }
+    result
+}
+
+fn scratch(name: &str) -> Result<Scratch, String> {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "webprobe-install-{}-{}-{nanos}",
+        std::process::id(),
+        name
+    ));
+    let scratch = Scratch {
+        root: dir.join("browsers"),
+        ledger: dir.join("ledger"),
+        home: dir.join("home"),
+        data: dir.join("data"),
+        tmp: dir.join("tmp"),
+        manifest: dir.join("manifest.json"),
+        dir,
+    };
+    for path in [&scratch.dir, &scratch.home, &scratch.tmp] {
+        fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(scratch)
+}
+
+fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result<Outcome, String> {
+    let host = host()?;
+    let pins = pins(case, suite, scratch, &host)?;
+    match case.one("manifest") {
+        // The production manifest, whose https pins a local manifest
+        // must refuse.
+        Some("production") => {
+            let committed = suite.join("../../../tools/webprobe/browsers.manifest.json");
+            fs::copy(&committed, &scratch.manifest)
+                .map_err(|e| format!("{}: {e}", committed.display()))?;
+        }
+        _ if !pins.is_empty() => {
+            fs::write(&scratch.manifest, manifest(&pins)?).map_err(|e| e.to_string())?;
+        }
+        _ => {}
+    }
+    let env = environment(case, scratch)?;
+    for step in case.all("pre") {
+        pre(step, case, binary, scratch, &env, &pins)?;
+    }
+    let args = case
+        .one("args")
+        .unwrap_or("browsers install")
+        .split_whitespace()
+        .map(|w| w.replace("@MANIFEST@", &scratch.manifest.to_string_lossy()))
+        .collect::<Vec<_>>();
+    let mut args = args;
+    let local = case.one("manifest") != Some("none")
+        && args.get(1).is_some_and(|w| w == "install")
+        && scratch.manifest.exists();
+    if local {
+        args.push("--manifest-file".to_owned());
+        args.push(scratch.manifest.to_string_lossy().into_owned());
+    }
+    let mut lock_holder = None;
+    if case.one("hold") == Some("lock") {
+        fs::create_dir_all(&scratch.root).map_err(|e| e.to_string())?;
+        lock_holder = Some(hold_lock(&scratch.root.join("install.lock"))?);
+    }
+    let started = Instant::now();
+    let output = match case.one("signal") {
+        Some(signal) => signalled(binary, &args, &env, signal, scratch, &pins)?,
+        None => plain(binary, &args, &env)?,
+    };
+    let elapsed = started.elapsed();
+    drop(lock_holder);
+
+    let mut problems = Vec::new();
+    if output.0 != Some(case.exit) {
+        problems.push(format!(
+            "exit {:?}, expected {}; stderr: {}",
+            output.0,
+            case.exit,
+            output.2.trim()
+        ));
+    }
+    let mut codes = Vec::new();
+    if let Some(code) = case.one("code") {
+        if output.2.contains(&format!("webprobe: {code}: ")) {
+            codes.push(code.to_owned());
+        } else {
+            problems.push(format!("stderr does not name {code}: {}", output.2.trim()));
+        }
+    }
+    for want in case.all("stderr") {
+        if !output.2.contains(want.as_str()) {
+            problems.push(format!("stderr lacks {want:?}: {}", output.2.trim()));
+        }
+    }
+    for want in case.all("stdout") {
+        if !output.1.contains(want.as_str()) {
+            problems.push(format!("stdout lacks {want:?}: {}", output.1.trim()));
+        }
+    }
+    if let Some(min) = case.one("min-ms")
+        && min
+            .parse::<u128>()
+            .is_ok_and(|min| elapsed.as_millis() < min)
+    {
+        problems.push(format!(
+            "took {} ms, expected at least {min}",
+            elapsed.as_millis()
+        ));
+    }
+    after(case, scratch, &mut problems)?;
+    Ok(Outcome { problems, codes })
+}
+
+/// Build each entry's artifact and its pin; the modifiers are listed in
+/// the suite's `expect.txt` header.
+fn pins(case: &Case, suite: &Path, scratch: &Scratch, host: &Host) -> Result<Vec<Pinned>, String> {
+    let mut pins = Vec::new();
+    for value in case.all("entry") {
+        let parts: Vec<&str> = value.split('/').collect();
+        let (kind, version, spec, modifier) = match parts.as_slice() {
+            [k, v, s] => (*k, *v, *s, None),
+            [k, v, s, m] => (*k, *v, *s, Some((*m).to_owned())),
+            _ => return Err(format!("entry={value} is not kind/version/spec[/modifier]")),
+        };
+        let other = modifier.as_deref() == Some("other-arch");
+        let (arch, cft, lp) = if other {
+            (host.other_arch, host.other_cft, host.other_lightpanda)
+        } else {
+            (host.arch, host.cft, host.lightpanda)
+        };
+        let name = match kind {
+            "chromium" => format!("chrome-{cft}.zip"),
+            "lightpanda" => format!("lightpanda-{lp}-linux"),
+            other => return Err(format!("entry kind {other}")),
+        };
+        let bytes = archive::build(
+            &suite.join("archives").join(format!("{spec}.spec")),
+            &[("VERSION", version), ("PLATFORM", cft)],
+        )?;
+        let dir = scratch
+            .dir
+            .join("artifacts")
+            .join(format!("{kind}-{version}"));
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let artifact = dir.join(&name);
+        let mut sha256 = hex(&Sha256::digest(&bytes));
+        let size = bytes.len() as u64;
+        match modifier.as_deref() {
+            None | Some("other-arch") => fs::write(&artifact, &bytes).map_err(|e| e.to_string())?,
+            Some("sha") => {
+                let mut other = bytes.clone();
+                other.push(b'\n');
+                sha256 = hex(&Sha256::digest(&other));
+                fs::write(&artifact, &bytes).map_err(|e| e.to_string())?;
+            }
+            Some("short") => {
+                fs::write(&artifact, &bytes[..bytes.len() / 2]).map_err(|e| e.to_string())?;
+            }
+            Some("missing") => {}
+            Some("fifo") => {
+                let path = std::ffi::CString::new(artifact.to_string_lossy().as_bytes())
+                    .map_err(|e| e.to_string())?;
+                // SAFETY: a valid NUL-terminated path.
+                if unsafe { libc::mkfifo(path.as_ptr(), 0o600) } != 0 {
+                    return Err(format!("mkfifo: {}", std::io::Error::last_os_error()));
+                }
+            }
+            Some(other) => return Err(format!("entry modifier {other}")),
+        }
+        pins.push(Pinned {
+            kind: kind.to_owned(),
+            version: version.to_owned(),
+            arch: arch.to_owned(),
+            url: format!("file://{}", artifact.display()),
+            artifact,
+            sha256,
+            size,
+            bytes,
+            modifier,
+        });
+    }
+    Ok(pins)
+}
+
+/// The local manifest in the canonical form the binary requires.
+fn manifest(pins: &[Pinned]) -> Result<String, String> {
+    let mut sorted: Vec<&Pinned> = pins.iter().collect();
+    let key = |p: &Pinned| -> Result<(u8, u8, Vec<u64>), String> {
+        let kind = u8::from(p.kind != "chromium");
+        let arch = u8::from(p.arch != "arm64");
+        let version = p
+            .version
+            .split('.')
+            .map(|c| c.parse::<u64>().map_err(|e| format!("{}: {e}", p.version)))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((kind, arch, version))
+    };
+    for p in &sorted {
+        key(p)?;
+    }
+    sorted.sort_by_key(|p| key(p).unwrap_or_default());
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
+    let mut out = String::from("{\n  \"schemaVersion\": 1,\n  \"provenance\": {\n");
+    let fields = [
+        "built",
+        "chromium_source",
+        "chromium_sha256",
+        "chromium_linux_arm64",
+        "chromium_playwright_cdn",
+        "lightpanda_source",
+        "lightpanda_sha256",
+    ];
+    for (i, field) in fields.iter().enumerate() {
+        let value = if *field == "built" {
+            "2026-01-01"
+        } else {
+            "fixture"
+        };
+        let comma = if i + 1 == fields.len() { "" } else { "," };
+        out.push_str(&format!("    \"{field}\": {}{comma}\n", q(value)));
+    }
+    out.push_str("  },\n  \"entries\": [\n");
+    for (i, p) in sorted.iter().enumerate() {
+        let mut lines = vec![
+            format!("\"kind\": {}", q(&p.kind)),
+            "\"os\": \"linux\"".to_owned(),
+            format!("\"arch\": {}", q(&p.arch)),
+            format!("\"version\": {}", q(&p.version)),
+        ];
+        if p.kind == "chromium" {
+            lines.push("\"revision\": \"1\"".to_owned());
+        }
+        lines.push(format!("\"url\": {}", q(&p.url)));
+        lines.push(format!("\"sha256\": {}", q(&p.sha256)));
+        lines.push(format!("\"size\": {}", p.size));
+        if p.kind == "chromium" {
+            lines.push("\"branding\": \"google\"".to_owned());
+        }
+        out.push_str("    {\n");
+        for (j, line) in lines.iter().enumerate() {
+            let comma = if j + 1 == lines.len() { "" } else { "," };
+            out.push_str(&format!("      {line}{comma}\n"));
+        }
+        out.push_str(if i + 1 == sorted.len() {
+            "    }\n"
+        } else {
+            "    },\n"
+        });
+    }
+    out.push_str("  ]\n}\n");
+    Ok(out)
+}
+
+/// The child's environment: empty apart from what the case names.
+fn environment(case: &Case, scratch: &Scratch) -> Result<Vec<(String, String)>, String> {
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let mut env = vec![
+        ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+        ("HOME".to_owned(), s(&scratch.home)),
+        ("TMPDIR".to_owned(), s(&scratch.tmp)),
+        ("XDG_DATA_HOME".to_owned(), s(&scratch.data)),
+        ("WEBPROBE_LEDGER".to_owned(), s(&scratch.ledger)),
+        ("LANG".to_owned(), "C".to_owned()),
+    ];
+    let root = match case.one("root") {
+        None => Some(s(&scratch.root)),
+        Some("unset") => None,
+        Some("relative") => Some("browsers".to_owned()),
+        Some("dotdot") => Some(format!("{}/../browsers", scratch.dir.display())),
+        Some("in-xdg-cache") => {
+            let cache = scratch.dir.join("cache");
+            env.push(("XDG_CACHE_HOME".to_owned(), s(&cache)));
+            Some(s(&cache.join("ms-playwright").join("webprobe")))
+        }
+        Some("in-playwright") => {
+            let cache = scratch.dir.join("pw");
+            env.push(("PLAYWRIGHT_BROWSERS_PATH".to_owned(), s(&cache)));
+            Some(s(&cache.join("webprobe")))
+        }
+        Some("alias-of-home-cache") => {
+            // HOME/.cache is a symlink to a cache elsewhere, as on hosts
+            // that relocate their cache; the root names the cache's
+            // ms-playwright through a second alias.
+            let real = scratch.dir.join("elsewhere");
+            fs::create_dir_all(real.join("ms-playwright")).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(&real, scratch.home.join(".cache"))
+                .map_err(|e| e.to_string())?;
+            let alias = scratch.dir.join("alias");
+            std::os::unix::fs::symlink(real.join("ms-playwright"), &alias)
+                .map_err(|e| e.to_string())?;
+            Some(s(&alias.join("webprobe")))
+        }
+        Some(other) => return Err(format!("root={other}")),
+    };
+    if let Some(root) = root {
+        env.push(("WEBPROBE_BROWSERS_HOME".to_owned(), root));
+    }
+    Ok(env)
+}
+
+fn command(binary: &Path, args: &[String], env: &[(String, String)]) -> Command {
+    let mut command = Command::new(binary);
+    command.args(args).env_clear().stdin(Stdio::null());
+    for (k, v) in env {
+        command.env(k, v);
+    }
+    command
+}
+
+type Output = (Option<i32>, String, String);
+
+fn plain(binary: &Path, args: &[String], env: &[(String, String)]) -> Result<Output, String> {
+    let output = command(binary, args, env)
+        .output()
+        .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
+    Ok((
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ))
+}
+
+/// Run with the `fifo` artifact fed only a prefix; once the download
+/// holds that prefix on disk, send the signal and keep the pipe open
+/// until the child is gone.
+fn signalled(
+    binary: &Path,
+    args: &[String],
+    env: &[(String, String)],
+    signal: &str,
+    scratch: &Scratch,
+    pins: &[Pinned],
+) -> Result<Output, String> {
+    let signal = match signal {
+        "TERM" => libc::SIGTERM,
+        "INT" => libc::SIGINT,
+        other => return Err(format!("signal={other}")),
+    };
+    let held = pins
+        .iter()
+        .find(|p| p.modifier.as_deref() == Some("fifo"))
+        .ok_or("a signal case needs a fifo entry")?;
+    let mut child = command(binary, args, env)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
+    // The write end opens once the child holds the read end; a child
+    // that ends first fails the case instead of hanging it.
+    let started = Instant::now();
+    let mut writer = loop {
+        match OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&held.artifact)
+        {
+            Ok(file) => break file,
+            Err(e) if e.raw_os_error() == Some(libc::ENXIO) => {}
+            Err(e) => return Err(format!("{}: {e}", held.artifact.display())),
+        }
+        if child.try_wait().map_err(|e| e.to_string())?.is_some() || started.elapsed() > HOLD_LIMIT
+        {
+            let output = child.wait_with_output().map_err(|e| e.to_string())?;
+            return Err(format!(
+                "the download never opened its artifact; exit {:?}: {}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let prefix = HELD_PREFIX.min(held.bytes.len() - 1);
+    // SAFETY: a valid descriptor; clearing O_NONBLOCK makes the write
+    // below an ordinary blocking one.
+    unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, 0) };
+    writer
+        .write_all(&held.bytes[..prefix])
+        .map_err(|e| e.to_string())?;
+    let landing = scratch
+        .root
+        .join(".staging")
+        .join(format!("{}-{}", held.kind, held.version))
+        .join("artifact");
+    let started = Instant::now();
+    loop {
+        let size = fs::metadata(&landing).map(|m| m.len()).unwrap_or(0);
+        if size >= prefix as u64 {
+            break;
+        }
+        if started.elapsed() > HOLD_LIMIT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("the download never held {prefix} bytes"));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // SAFETY: a live child's pid and a valid signal.
+    unsafe { libc::kill(child.id() as i32, signal) };
+    let output = child.wait_with_output().map_err(|e| e.to_string())?;
+    drop(writer);
+    Ok((
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    ))
+}
+
+/// Setup before the case's own run: `install`, `tamper-binary`,
+/// `tamper-info`, `current` or `version-dir`, each with its value.
+fn pre(
+    step: &str,
+    case: &Case,
+    binary: &Path,
+    scratch: &Scratch,
+    env: &[(String, String)],
+    pins: &[Pinned],
+) -> Result<(), String> {
+    let (action, value) = step.split_once(':').ok_or_else(|| format!("pre={step}"))?;
+    match action {
+        "install" => {
+            let kind = pins
+                .iter()
+                .find(|p| p.version == value)
+                .map(|p| p.kind.clone())
+                .ok_or_else(|| format!("pre=install:{value} names no entry"))?;
+            let mut args = vec!["browsers".to_owned(), "install".to_owned()];
+            args.extend(["--version".to_owned(), value.to_owned()]);
+            if kind == "lightpanda" {
+                args.push("--lightpanda".to_owned());
+            }
+            args.extend([
+                "--manifest-file".to_owned(),
+                scratch.manifest.to_string_lossy().into_owned(),
+            ]);
+            let output = plain(binary, &args, env)?;
+            if output.0 != Some(0) {
+                return Err(format!(
+                    "{}: the setup install exited {:?}: {}",
+                    case.name,
+                    output.0,
+                    output.2.trim()
+                ));
+            }
+        }
+        "tamper-binary" => {
+            let dir = scratch.root.join(value);
+            let info = read_info(&dir)?;
+            let binary = dir.join(info["binary"].as_str().unwrap_or_default());
+            let mut file = OpenOptions::new()
+                .append(true)
+                .open(&binary)
+                .map_err(|e| format!("{}: {e}", binary.display()))?;
+            file.write_all(b"\n# altered\n")
+                .map_err(|e| e.to_string())?;
+        }
+        "tamper-info" => {
+            let dir = scratch.root.join(value);
+            let mut info = read_info(&dir)?;
+            info["sha256"] = serde_json::Value::String("0".repeat(64));
+            fs::write(dir.join("INSTALL_INFO"), info.to_string()).map_err(|e| e.to_string())?;
+        }
+        "current" => {
+            let (kind, target) = value.split_once('/').ok_or_else(|| format!("pre={step}"))?;
+            let link = scratch.root.join(kind).join("current");
+            let _ = fs::remove_file(&link);
+            fs::create_dir_all(scratch.root.join(kind)).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(target, &link).map_err(|e| e.to_string())?;
+        }
+        "version-dir" => {
+            fs::create_dir_all(scratch.root.join(value)).map_err(|e| e.to_string())?;
+        }
+        other => return Err(format!("pre action {other}")),
+    }
+    Ok(())
+}
+
+fn read_info(dir: &Path) -> Result<serde_json::Value, String> {
+    let text = fs::read_to_string(dir.join("INSTALL_INFO"))
+        .map_err(|e| format!("{}/INSTALL_INFO: {e}", dir.display()))?;
+    serde_json::from_str(&text).map_err(|e| e.to_string())
+}
+
+/// Hold `install.lock` exclusively for the run, as a second install
+/// would.
+fn hold_lock(path: &Path) -> Result<File, String> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o644)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // SAFETY: a valid descriptor.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(format!("flock: {}", std::io::Error::last_os_error()));
+    }
+    Ok(file)
+}
+
+/// The checks every case ends with, plus the ones it names:
+/// `installed=kind/version` and `absent=kind/version` for version
+/// directories, `current=kind/target` or `current=kind/none`.
+fn after(case: &Case, scratch: &Scratch, problems: &mut Vec<String>) -> Result<(), String> {
+    if scratch.data.exists() {
+        problems.push("the default install root under XDG_DATA_HOME was created".to_owned());
+    }
+    for leftover in [".staging"] {
+        if scratch.root.join(leftover).exists() {
+            problems.push(format!("{leftover} was left in the install root"));
+        }
+    }
+    for kind in ["chromium", "lightpanda"] {
+        if fs::symlink_metadata(scratch.root.join(kind).join(".current.tmp")).is_ok() {
+            problems.push(format!("{kind}/.current.tmp was left behind"));
+        }
+    }
+    if scratch
+        .tmp
+        .read_dir()
+        .map(|mut d| d.next().is_some())
+        .unwrap_or(false)
+    {
+        problems.push("the case left files in TMPDIR".to_owned());
+    }
+    for value in case.all("installed") {
+        let dir = scratch.root.join(value);
+        match read_info(&dir) {
+            Ok(info) => check_info(value, &dir, &info, scratch, problems)?,
+            Err(why) => problems.push(format!("{value} is not installed: {why}")),
+        }
+    }
+    for value in case.all("present") {
+        if fs::symlink_metadata(scratch.root.join(value)).is_err() {
+            problems.push(format!("{value} is gone but must stay"));
+        }
+    }
+    for value in case.all("nofile") {
+        let path = value.replace("@ROOT@", &scratch.root.to_string_lossy());
+        if fs::symlink_metadata(&path).is_ok() {
+            problems.push(format!("{path} was written"));
+            let _ = fs::remove_file(&path);
+        }
+    }
+    for value in case.all("absent") {
+        if fs::symlink_metadata(scratch.root.join(value)).is_ok() {
+            problems.push(format!("{value} exists but must not"));
+        }
+    }
+    for value in case.all("current") {
+        let (kind, want) = value
+            .split_once('/')
+            .ok_or_else(|| format!("current={value}"))?;
+        let link = scratch.root.join(kind).join("current");
+        match (fs::read_link(&link), want) {
+            (Err(_), "none") => {}
+            (Ok(target), "none") => {
+                problems.push(format!("{kind}/current points at {}", target.display()));
+            }
+            (Ok(target), want) if target == Path::new(want) => {}
+            (found, want) => problems.push(format!("{kind}/current is {found:?}, want {want}")),
+        }
+    }
+    let records: Vec<String> = ["grants", "tickets"]
+        .iter()
+        .flat_map(|d| {
+            fs::read_dir(scratch.ledger.join(d))
+                .map(|e| {
+                    e.filter_map(Result::ok)
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .filter(|n| n.ends_with(".json"))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+        .collect();
+    if !records.is_empty() {
+        problems.push(format!("the ledger still holds {}", records.join(", ")));
+    }
+    if case.one("hold") == Some("lock") && !scratch.root.join("install.lock").exists() {
+        problems.push("install.lock was unlinked".to_owned());
+    }
+    Ok(())
+}
+
+/// An installed version's record names its pin, a leased probe, and a
+/// binary that still hashes as recorded; the probe's grant was issued
+/// by the case's ledger, released, and its lock kept.
+fn check_info(
+    value: &str,
+    dir: &Path,
+    info: &serde_json::Value,
+    scratch: &Scratch,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let field = |k: &str| info.get(k).cloned().unwrap_or(serde_json::Value::Null);
+    let keys = [
+        "schemaVersion",
+        "kind",
+        "variant",
+        "version",
+        "revision",
+        "platform",
+        "url",
+        "sha256",
+        "size",
+        "binary",
+        "binary_sha256",
+        "installed_at_ms",
+        "branding",
+        "policy_path",
+        "probe_output",
+        "probe_grant",
+    ];
+    let present = info.as_object().map(|m| m.len()).unwrap_or(0);
+    if keys.iter().any(|k| info.get(*k).is_none()) || present != keys.len() {
+        problems.push(format!(
+            "{value}: INSTALL_INFO does not carry exactly its {} fields",
+            keys.len()
+        ));
+    }
+    let (kind, version) = value.split_once('/').unwrap_or_default();
+    if field("kind") != kind || field("version") != version {
+        problems.push(format!(
+            "{value}: INSTALL_INFO names {} {}",
+            field("kind"),
+            field("version")
+        ));
+    }
+    let chromium = kind == "chromium";
+    let want_variant = if chromium {
+        serde_json::json!("full")
+    } else {
+        serde_json::Value::Null
+    };
+    let want_policy = if chromium {
+        serde_json::json!("/etc/opt/chrome/policies/managed")
+    } else {
+        serde_json::Value::Null
+    };
+    if field("variant") != want_variant || field("policy_path") != want_policy {
+        problems.push(format!(
+            "{value}: variant {} policy_path {}",
+            field("variant"),
+            field("policy_path")
+        ));
+    }
+    let binary = dir.join(field("binary").as_str().unwrap_or_default());
+    let mode = fs::symlink_metadata(&binary)
+        .map(|m| m.permissions().mode())
+        .unwrap_or(0);
+    if mode & 0o111 == 0 {
+        problems.push(format!("{value}: {} is not executable", binary.display()));
+    }
+    let mut bytes = Vec::new();
+    File::open(&binary)
+        .and_then(|mut f| f.read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if field("binary_sha256") != hex(&Sha256::digest(&bytes)).as_str() {
+        problems.push(format!("{value}: binary_sha256 does not match the binary"));
+    }
+    let grant = field("probe_grant").as_str().unwrap_or_default().to_owned();
+    let issued = fs::read_to_string(scratch.ledger.join("issued-ids")).unwrap_or_default();
+    if grant.len() != 26 || !issued.contains(&grant) {
+        problems.push(format!(
+            "{value}: probe grant {grant:?} was not issued by the ledger"
+        ));
+    }
+    if !scratch
+        .ledger
+        .join("grants")
+        .join(format!("{grant}.lock"))
+        .exists()
+    {
+        problems.push(format!("{value}: probe grant {grant} left no lock file"));
+    }
+    if !field("probe_output")
+        .as_str()
+        .unwrap_or_default()
+        .contains(version)
+    {
+        problems.push(format!(
+            "{value}: probe_output {} does not name {version}",
+            field("probe_output")
+        ));
+    }
+    Ok(())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}

@@ -473,3 +473,59 @@ cases. Run it from the repository root with the built xtask binary:
 ```sh
 tests/fixtures/manifest/run.sh "${CARGO_TARGET_DIR:-target}/debug/xtask"
 ```
+
+`install/` is the fixture suite for `webprobe browsers install` and
+`webprobe browsers list`, run by `webprobe-install-fixtures`. Each row
+of `expect.txt` names a case, its exit and its options; the file's
+header lists them. A case runs the binary once in a scratch directory
+with its own install root (`WEBPROBE_BROWSERS_HOME`), ledger
+(`WEBPROBE_LEDGER`), `HOME`, `TMPDIR` and `XDG_DATA_HOME`, and nothing
+else in its environment. Artifacts are built from the specs in
+`archives/`: each spec lists zip members (`dir`, `file` with an octal
+mode, `link` with its target) or one `raw` member for a bare
+executable, with `@VERSION@` and `@PLATFORM@` filled in per entry. The
+harness writes the zip archives itself, stored and uncompressed, so a
+hostile member (an absolute name, `..`, an escaping symlink, a file
+below a symlink) is exactly what the spec says. The case's local
+manifest pins each artifact by its `file://` path, size and sha256 and
+is passed with `--manifest-file`, which the binary accepts only
+together with an explicit `WEBPROBE_BROWSERS_HOME` and only with
+`file://` artifacts whose file name is the pinned one; the manifest
+built into the binary is never replaced by it.
+
+The cases cover a fresh install of each kind, the newest pin by
+default, `--version` among pins only (an unknown version is usage and
+names the available ones), an unsupported platform, a corrupt checksum,
+a truncated and a missing artifact, absolute, `..`, escaping-symlink,
+symlink-chain and write-through-symlink members, a build without its
+executable or with an unknown branding, a version probe that fails or
+names another version, a held `install.lock` (`browser-install-busy`
+after the bounded wait), re-runs that re-verify or refuse an altered
+binary or record, SIGTERM and SIGINT during the download (served
+through a pipe the harness feeds, signalled once the first bytes are
+on disk), a relative, `..` and shared-cache install root (under
+`$XDG_CACHE_HOME/ms-playwright`, `$PLAYWRIGHT_BROWSERS_PATH`, or the
+`~/.cache/ms-playwright` of a symlinked `~/.cache` reached through a
+second alias), and listings that are empty, populated, or broken by a
+`current` naming no installed version or a version without a record.
+The version probe runs under a real grant from the case's ledger, so
+the host needs a delegated cgroup v2 hierarchy; one case's stand-in
+browser refuses to report a version unless it runs inside a
+`webprobe.slice` grant scope.
+
+Every case ends with no staging tree or temporary `current` link left,
+nothing created under `XDG_DATA_HOME`, an empty `TMPDIR`, and no ticket
+or grant record in the ledger. An installed version must carry an
+`INSTALL_INFO` with exactly its sixteen fields, the pinned kind and
+version, `variant` `full` and the Google policy path for chromium (both
+null for lightpanda), a binary that hashes as recorded, and a probe
+grant id issued by the case's ledger whose lock file stayed. The run
+fails on zero selected cases, on an archive spec no case uses, and on
+an install code (`browser-checksum-mismatch`,
+`browser-install-unverifiable`, `browser-install-busy`,
+`browser-path-shared-cache`, `browser-install-missing`) no passing case
+witnesses. Run it from the repository root:
+
+```sh
+webprobe-install-fixtures --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
+```

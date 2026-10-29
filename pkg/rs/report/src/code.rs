@@ -82,6 +82,8 @@ codes! {
         "a browser path override points into a shared cache";
     BrowserPathMissing => "browser-path-missing", Infra,
         "a browser path override names no file";
+    BrowserInstallBusy => "browser-install-busy", Infra,
+        "another process holds the browser install lock";
     BinaryLacksExtensions => "binary-lacks-extensions", Infra,
         "a headless-shell override was given where extensions are needed";
     ProfileVersionNewer => "profile-version-newer", Infra,

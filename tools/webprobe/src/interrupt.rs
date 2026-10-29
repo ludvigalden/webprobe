@@ -254,7 +254,8 @@ pub(crate) fn release(run: &mut Run) -> Vec<String> {
         messages.push(format!("persistence-failed: {}: {error}", copy.display()));
     }
     for dir in std::mem::take(&mut run.staged) {
-        // A staged directory holds only the public schema text.
+        // Staged directories hold copies only (the public schema text,
+        // or an install's unpublished download); nothing live is lost.
         let _ = fs::remove_dir_all(dir);
     }
     messages

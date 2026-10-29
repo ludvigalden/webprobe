@@ -4,6 +4,7 @@
 
 use std::cmp::Ordering;
 use std::fmt;
+use std::path::{Component, Path};
 
 use serde_json::{Map, Value};
 
@@ -32,6 +33,17 @@ const PROVENANCE_KEYS: [&str; 7] = [
 /// Parse the embedded manifest.
 pub fn embedded() -> Result<Manifest, ManifestError> {
     Manifest::parse(EMBEDDED)
+}
+
+/// Where an entry's artifact may come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// Exactly [`artifact_url`]: the only origin the embedded manifest
+    /// and [`Manifest::parse`] accept.
+    Pinned,
+    /// An absolute `file://` path whose file name is the pinned
+    /// artifact's, for a manifest the caller supplies explicitly.
+    Local,
 }
 
 /// Why a manifest was refused.
@@ -280,6 +292,7 @@ pub struct Manifest {
     provenance: Provenance,
     /// Sorted by kind, os, arch, then numeric version.
     entries: Vec<Entry>,
+    local: bool,
 }
 
 impl Manifest {
@@ -287,9 +300,22 @@ impl Manifest {
     /// of what it parses to, so a reordered, reformatted or duplicated
     /// key is refused too.
     pub fn parse(text: &str) -> Result<Self, ManifestError> {
+        Self::parse_from(text, Origin::Pinned)
+    }
+
+    /// Parse a caller-supplied manifest whose artifacts are local files.
+    /// Every rule of [`Manifest::parse`] holds except the origin: each
+    /// URL must be an absolute `file://` path ending in the pinned
+    /// artifact's file name, so a different build stays unrepresentable
+    /// and no https URL is accepted here at all.
+    pub fn parse_local(text: &str) -> Result<Self, ManifestError> {
+        Self::parse_from(text, Origin::Local)
+    }
+
+    fn parse_from(text: &str, origin: Origin) -> Result<Self, ManifestError> {
         let value: Value = serde_json::from_str(text)
             .map_err(|error| ManifestError::new(format!("not valid JSON: {error}")))?;
-        let manifest = Self::from_value(&value)?;
+        let manifest = Self::from_value_in(&value, origin)?;
         let canonical = manifest.render();
         if canonical != text {
             let line = first_difference(&canonical, text);
@@ -302,6 +328,10 @@ impl Manifest {
 
     /// Validate a manifest tree and sort its entries.
     pub fn from_value(value: &Value) -> Result<Self, ManifestError> {
+        Self::from_value_in(value, Origin::Pinned)
+    }
+
+    fn from_value_in(value: &Value, origin: Origin) -> Result<Self, ManifestError> {
         let top = object(value, "the manifest")?;
         exact_keys(top, &MANIFEST_KEYS, &MANIFEST_KEYS, "the manifest")?;
         match get(top, "schemaVersion").as_u64() {
@@ -322,7 +352,7 @@ impl Manifest {
         let mut entries = list
             .iter()
             .enumerate()
-            .map(|(index, value)| entry(index, value))
+            .map(|(index, value)| entry(index, value, origin))
             .collect::<Result<Vec<_>, _>>()?;
         entries.sort_by(Entry::order);
         for pair in entries.windows(2) {
@@ -336,7 +366,13 @@ impl Manifest {
         Ok(Self {
             provenance,
             entries,
+            local: origin == Origin::Local,
         })
+    }
+
+    /// Whether this manifest came through [`Manifest::parse_local`].
+    pub fn is_local(&self) -> bool {
+        self.local
     }
 
     pub fn provenance(&self) -> &Provenance {
@@ -414,7 +450,7 @@ fn provenance(value: &Value) -> Result<Provenance, ManifestError> {
     Ok(provenance)
 }
 
-fn entry(index: usize, value: &Value) -> Result<Entry, ManifestError> {
+fn entry(index: usize, value: &Value, origin: Origin) -> Result<Entry, ManifestError> {
     let at = format!("entry {index}");
     let map = object(value, &at)?;
     let required = ["kind", "os", "arch", "version", "url", "sha256", "size"];
@@ -480,15 +516,20 @@ fn entry(index: usize, value: &Value) -> Result<Entry, ManifestError> {
             format!("url `{url}` names no fixed release; `latest` is never a pin"),
         ));
     }
-    if !url.starts_with("https://") {
-        return Err(ManifestError::at(&at, format!("url `{url}` is not https")));
-    }
     let expected = artifact_url(kind, os, arch, version);
-    if url != expected {
-        return Err(ManifestError::at(
-            &at,
-            format!("url `{url}` is not the pinned artifact URL `{expected}`"),
-        ));
+    match origin {
+        Origin::Pinned => {
+            if !url.starts_with("https://") {
+                return Err(ManifestError::at(&at, format!("url `{url}` is not https")));
+            }
+            if url != expected {
+                return Err(ManifestError::at(
+                    &at,
+                    format!("url `{url}` is not the pinned artifact URL `{expected}`"),
+                ));
+            }
+        }
+        Origin::Local => local_url(url, &expected).map_err(|why| ManifestError::at(&at, why))?,
     }
 
     let sha256 = text("sha256")?;
@@ -543,6 +584,34 @@ fn entry(index: usize, value: &Value) -> Result<Entry, ManifestError> {
         size,
         branding,
     })
+}
+
+/// A local artifact URL: `file://` and an absolute, `..`-free path whose
+/// file name equals the pinned artifact's.
+fn local_url(url: &str, expected: &str) -> Result<(), String> {
+    let Some(path) = url.strip_prefix("file://") else {
+        return Err(format!("url `{url}` is not a file:// URL"));
+    };
+    let path = Path::new(path);
+    let plain = path
+        .components()
+        .all(|part| matches!(part, Component::RootDir | Component::Normal(_)));
+    if !path.is_absolute() || !plain {
+        return Err(format!("url `{url}` is not an absolute path without `..`"));
+    }
+    let name = expected.rsplit('/').next().unwrap_or(expected);
+    if path.file_name().and_then(|n| n.to_str()) != Some(name) {
+        return Err(format!(
+            "url `{url}` does not name the pinned artifact `{name}`"
+        ));
+    }
+    Ok(())
+}
+
+/// The local path of a `file://` URL that [`Manifest::parse_local`]
+/// accepted; `None` for any other URL.
+pub fn local_path(url: &str) -> Option<&Path> {
+    url.strip_prefix("file://").map(Path::new)
 }
 
 /// A field's value, or null when absent; never a panicking index.

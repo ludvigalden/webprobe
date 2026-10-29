@@ -205,7 +205,7 @@ fn leased(
 }
 
 /// Put a round's outcome into the slot, or end the lease phase by name.
-fn settle(
+pub(crate) fn settle(
     run: &mut Run,
     outcome: Outcome<'static>,
     progress: Vec<webprobe_lease::Progress>,
