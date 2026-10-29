@@ -201,6 +201,8 @@ impl Provenance {
     ) -> serde_json::Value {
         let mut record = self.value.clone();
         record["duration_ms"] = json!(self.started.elapsed().as_millis() as u64);
+        // Wall clock, for retention: the run id carries the start.
+        record["finished_at_ms"] = json!(webprobe_lease::now_ms().ok());
         record["elisions"] = json!([]);
         record["limitations"] = json!(
             limits

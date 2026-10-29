@@ -1,0 +1,79 @@
+# The prune and pin suite. Each case seeds a runs root in its own
+# scratch state directory and its own ledger, runs the binary once with
+# `--format ndjson` (unless text=yes), and checks the plan, the exit,
+# what was deleted, the prune log and the pinned tree.
+#
+# case  exit  options
+#
+# seed=label/kind[/age[/exit]]  one runs-root entry; age is how long
+#     ago it finished (m, h or d; a leading - dates it in the future;
+#     default 48h), exit its recorded exit code (default 0). Kinds:
+#     dead (a finished run whose grant lock is free), live (a grant the
+#     harness holds for the whole run), unknown (never granted: no lock
+#     file), duration (no finished_at_ms; start plus duration_ms),
+#     noclock (neither clock), interim (no final exit code), legacy (a
+#     vet-<millis>-<pid> directory), escape (a symlink to a run-shaped
+#     directory outside the root), linkout (a dead run holding a symlink
+#     that points outside it), immutable (a dead run with a child made
+#     immutable, so deleting it fails without relying on permissions)
+# seed-many=N       N more unknown runs
+# pre=pin:label     run `runs pin` on the seed first (must exit 0)
+# pre=prune-log:    leave an earlier prune log in the runs root
+# ledger=file       a file where the ledger directory belongs
+# args="..."        the arguments; @label is the seed's directory name
+# tier=label:tier   the plan puts the seed in that tier (pinned: in
+#                   the plan's pinned list)
+# gone=label        the seed is deleted; every other seed, everything
+#                   else in the runs root and everything outside it
+#                   stands byte for byte
+# partial=label     the seed may be part-deleted, but still exists
+# log=yes|no        whether one new prune log was written (default no)
+# log-has=text      the new log contains the text
+# entries=N         the plan lists N runs-root entries
+# advisory=yes|no   whether the plan carries the soft-ceiling advisory
+# pinned=label      pinned/<name> is a byte copy and pins.ndjson has it
+# not-pinned=label  pinned/<name> does not exist
+# pins=N            pins.ndjson holds N lines
+# pinned-unchanged=yes  the pinned tree is byte-identical afterwards
+# stdout= stderr=   text the stream must contain; in stdout= and
+#                   log-has= a ' stands for a double quote
+
+# Tiers, as a dry run sees them. Nothing is deleted and no log is kept.
+dry-run-tiers           0  seed=live/live seed=unknown/unknown seed=fresh/dead/2h seed=future/dead/-2h seed=failed/dead/3d/3 seed=legacy/legacy seed=old/dead/10d seed=dur/duration/10d seed=noclock/noclock/10d seed=interim/interim/10d args="prune" tier=live:live tier=unknown:live tier=fresh:fresh tier=future:fresh tier=failed:recent-failure tier=legacy:unrecorded tier=old:reclaimable tier=dur:reclaimable tier=noclock:unrecorded tier=interim:unrecorded entries=10 advisory=no stdout="no selector"
+dry-run-text            0  seed=legacy/legacy seed=old/dead/10d args="prune --older-than 2d" text=yes stdout="tier-unrecorded" stdout="would-delete" stdout="would delete 1 of 2"
+dry-run-selector        0  seed=old/dead/10d seed=live/live args="prune --older-than 2d" tier=old:reclaimable tier=live:live stdout="'action':'delete'"
+old-failure-reclaimable 0  seed=failed/dead/9d/1 args="prune" tier=failed:reclaimable
+fresh-floor-narrows     0  seed=young/dead/3h args="prune --older-than 2h" tier=young:reclaimable stdout="'action':'delete'"
+logs-are-not-entries    0  seed=old/dead/10d pre=prune-log: args="prune" entries=1 stdout="'logs':1"
+advisory                0  seed-many=1001 args="prune" advisory=yes entries=1001 stdout="soft ceiling"
+
+# Apply. A selector is required for any deletion; every apply logs.
+apply-no-selector       0  seed=old/dead/10d seed=legacy/legacy args="prune --apply" log=yes log-has="'event':'plan'" stdout="no selector"
+apply-older-than        0  seed=live/live seed=unknown/unknown seed=fresh/dead/2h seed=future/dead/-2h seed=failed/dead/3d/3 seed=legacy/legacy seed=old/dead/10d seed=old2/dead/9d args="prune --apply --older-than 2d" gone=old gone=old2 log=yes log-has="'event':'deleted'" tier=old:reclaimable tier=failed:recent-failure
+apply-include-failures  0  seed=failed/dead/3d/3 seed=fresh/dead/2h/1 args="prune --apply --older-than 2d --include-failures" gone=failed log=yes
+apply-keep-last         0  seed=a/dead/10d seed=b/dead/9d seed=c/dead/8d seed=live/live args="prune --apply --keep-last 2" gone=a gone=b log=yes
+apply-max-bytes-zero    0  seed=a/dead/10d seed=b/dead/9d seed=fresh/dead/1h args="prune --apply --max-bytes 0" gone=a gone=b log=yes
+apply-max-bytes-roomy   0  seed=a/dead/10d seed=b/dead/9d args="prune --apply --max-bytes 1000000000" log=yes stdout="deleted 0 of 2"
+apply-link-not-followed 0  seed=link/linkout/10d args="prune --apply --older-than 2d" gone=link log=yes
+
+# Fail closed: containment, the ledger and a failed delete exit 4.
+escape-dry-run          4  seed=esc/escape/10d seed=old/dead/10d args="prune --older-than 2d" stderr="containment failed"
+escape-apply            4  seed=esc/escape/10d seed=old/dead/10d args="prune --apply --older-than 2d" stderr="containment failed" log=yes log-has="'event':'failed'"
+delete-error            4  seed=imm/immutable/20d seed=old/dead/10d args="prune --apply --older-than 2d" partial=imm log=yes log-has="'event':'delete-failed'" stderr="logged in"
+ledger-unusable         4  seed=old/dead/10d ledger=file args="prune" stderr="ledger-unusable"
+ledger-unusable-apply   4  seed=old/dead/10d ledger=file args="prune --apply --older-than 2d" stderr="ledger-unusable" log=yes log-has="'event':'failed'"
+older-than-below-floor  6  args="prune --older-than 30m" text=yes stderr="1h floor"
+
+# runs pin.
+pin-finished            0  seed=a/dead/48h args="runs pin @a" pinned=a pins=1 stdout="re-hashed"
+pin-fresh-run           0  seed=a/dead/5m args="runs pin @a" pinned=a pins=1
+pin-live                4  seed=a/live args="runs pin @a" stderr="run-live:" not-pinned=a
+pin-unknown             4  seed=a/unknown args="runs pin @a" stderr="run-live:" not-pinned=a
+pin-malformed           6  args="runs pin 01m61jtvwtyr6avefFPN8GC2BN" stderr="not a run id"
+pin-missing             4  args="runs pin 01ARZ3NDEKTSV4RRFFQ69G5FAV" stderr="no run 01ARZ3NDEKTSV4RRFFQ69G5FAV"
+pin-escaping-dir        4  seed=esc/escape/10d args="runs pin @esc" stderr="outside" not-pinned=esc
+pin-escaping-entry      4  seed=link/linkout/10d args="runs pin @link" stderr="outside the run" not-pinned=link
+pin-exists              4  seed=a/dead/48h pre=pin:a args="runs pin @a" stderr="pin-exists:" pinned=a pins=1
+pin-ledger-unusable     4  seed=a/dead/48h ledger=file args="runs pin @a" stderr="ledger-unusable" not-pinned=a
+pinned-listed           0  seed=a/dead/10d pre=pin:a args="prune" tier=a:pinned tier=a:reclaimable
+prune-spares-pinned     0  seed=a/dead/10d pre=pin:a args="prune --apply --older-than 2d --max-bytes 0" gone=a pinned-unchanged=yes log=yes

@@ -203,7 +203,7 @@ fn meaningful(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Non-comment lines split into fields, with their 1-based line numbers.
-fn rows(path: &Path) -> Result<Vec<(usize, Vec<String>)>, String> {
+pub(crate) fn rows(path: &Path) -> Result<Vec<(usize, Vec<String>)>, String> {
     let text = read(path)?;
     let mut out = Vec::new();
     for (index, line) in text.lines().enumerate() {

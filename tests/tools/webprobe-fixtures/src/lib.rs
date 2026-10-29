@@ -6,6 +6,7 @@ mod lease;
 mod levels;
 mod manifest;
 mod policy;
+mod prune;
 mod redaction;
 mod report;
 mod run;
@@ -25,9 +26,10 @@ use crate::manifest::{Case, Coverage};
 #[derive(Parser)]
 #[command(
     name = "webprobe-fixtures",
-    about = "Run the vet and report fixture suites",
+    about = "Run the vet, report and prune fixture suites",
     long_about = "Run the vet fixture suite against a built webprobe binary and \
-        the report fixture suite against the built report replay tool.\n\n\
+        the report fixture suite against the built report replay tool, then \
+        the prune and pin suite against the same webprobe binary.\n\n\
         Every case runs its binary once as a child process, with an empty \
         environment apart from PATH, TMPDIR, HOME, XDG_STATE_HOME and \
         WEBPROBE_LEDGER, all pointing into a per-case scratch directory \
@@ -37,7 +39,8 @@ use crate::manifest::{Case, Coverage};
         no browser are used. One line per case goes to stdout; the run \
         exits 1 on any mismatch, on zero selected cases, on an empty report \
         set, on a refusal code without a fixture, or on a missing or \
-        unclassified reachability row, and 2 when a suite cannot be read."
+        unclassified reachability row, on a prune refusal or tier no \
+        passing case shows, and 2 when a suite cannot be read."
 )]
 struct Cli {
     /// The webprobe binary to exercise
@@ -52,6 +55,9 @@ struct Cli {
     /// The report fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/report")]
     report_suite: PathBuf,
+    /// The prune and pin fixture suite directory
+    #[arg(long, value_name = "DIR", default_value = "tests/fixtures/prune")]
+    prune_suite: PathBuf,
     /// The plan crate's refusal table, the list of codes that need fixtures
     #[arg(
         long,
@@ -165,8 +171,20 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         cli.keep,
     )?;
     failures.extend(report.failures);
-    let total = selected.len() + report.selected;
-    let passed = passed + report.passed;
+    let prune_suite = cli
+        .prune_suite
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.prune_suite.display()))?;
+    let pruned = prune::suite(
+        &binary,
+        &prune_suite,
+        cli.only.as_deref(),
+        &scratch,
+        cli.keep,
+    )?;
+    failures.extend(pruned.failures);
+    let total = selected.len() + report.selected + pruned.selected;
+    let passed = passed + report.passed + pruned.passed;
     if total == 0 {
         failures.push("zero cases selected; an empty run is never a pass".to_owned());
     }

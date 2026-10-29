@@ -175,9 +175,11 @@ id is minted by the ledger and must be issued there exactly once; a
 Every run directory a case leaves must hold `events.ndjson`,
 `result.json` and `run.json`, each opening with `schemaVersion` 1 (on
 every ndjson line), and `run.json` must report the exit the process
-returned. A case that leaves a run directory also runs at
-`--format ndjson --level trace` and `--format json --level trace`; the
-stream must equal `events.ndjson` and `result.json` byte for byte.
+returned. A final `run.json` carries `finished_at_ms`, a wall-clock
+time at or after the start its run id encodes. A case that leaves a run
+directory also runs at `--format ndjson --level trace` and
+`--format json --level trace`; the stream must equal `events.ndjson`
+and `result.json` byte for byte.
 
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
@@ -189,6 +191,22 @@ crate's class defaults and the host budget from one fenced probe, so
 default) is decided by the default alone, and `reserve-exceeds.kdl`
 declares 1000000000 MiB, above any budget this side of a petabyte of
 RAM; both stay host-independent.
+
+`prune/` is the suite for `webprobe prune` and `webprobe runs pin`,
+run by the same tool after the vet and report suites; its options are
+listed at the head of `prune/expect.txt`. Each case seeds a runs root
+under its own `XDG_STATE_HOME` and lays out its own ledger, in which a
+seeded run is proved dead (a free grant lock), live (a grant the harness
+holds for the whole run) or unknown (no lock file at all). The binary
+runs once, at `--format ndjson` unless the case asks for text, and the
+plan's tiers are read from the verdict's `entries` and `pinned` lists.
+Afterwards exactly the seeds a case names as gone are gone; everything
+else in the runs root, and everything outside it, must stand byte for
+byte, and no staged pin copy or temporary file may be left. A failing
+delete is constructed with an immutable child (`chattr +i`), which
+stops a delete even as root. The suite fails when no passing case shows
+one of `run-live`, `tier-fresh`, `tier-recent-failure`,
+`tier-unrecorded`, `pin-exists`, `reclaimable` or `pinned`.
 
 `report/` is the fixture suite for the report crate's exit computation.
 No verb reaches exits 1, 3 and 5 until documents run, so each case is

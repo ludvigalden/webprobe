@@ -118,6 +118,10 @@ codes! {
         "a browser was resolved and launched under its grant, but no driver exists to run steps";
     BackendCrashed => "backend-crashed", Infra,
         "the browser exited during the run";
+    RunLive => "run-live", Infra,
+        "a run's grant is live or its liveness cannot be proved, so its directory is not touched";
+    PinExists => "pin-exists", Infra,
+        "a pinned copy of the run already exists and is never overwritten";
     PersistenceFailed => "persistence-failed", Infra,
         "the run directory, input or a declared artifact was not persisted";
     InputTooLarge => "input-too-large", Infra,

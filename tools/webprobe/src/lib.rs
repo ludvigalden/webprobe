@@ -9,6 +9,7 @@ mod launch;
 mod lease;
 pub mod manifest;
 mod progress;
+mod prune;
 mod run;
 
 use std::path::{Path, PathBuf};
@@ -114,6 +115,11 @@ enum Command {
     Run(run::RunArgs),
     /// Install and list webprobe's own browser builds
     Browsers(browsers::BrowsersArgs),
+    /// Plan, and with --apply delete, old run directories; never a
+    /// live, fresh, recently failed or unrecorded one
+    Prune(prune::PruneArgs),
+    /// Keep a finished run as evidence, outside what prune reclaims
+    Runs(prune::RunsArgs),
 }
 
 /// The output flags `vet` and `run` share.
@@ -131,7 +137,7 @@ pub(crate) struct Output {
     pub(crate) level: Option<Level>,
 }
 
-fn format_of(word: &str) -> Result<Format, String> {
+pub(crate) fn format_of(word: &str) -> Result<Format, String> {
     Format::from_spelling(word)
         .ok_or_else(|| format!("invalid value `{word}`: expected one of text, ndjson, json"))
 }
@@ -151,6 +157,8 @@ pub fn run() -> Exit {
         let mut words = std::env::args_os().skip(1);
         match words.next() {
             Some(verb) if verb == "run" => interrupt::lock(shared).verb = "run",
+            Some(verb) if verb == "prune" => interrupt::lock(shared).verb = "prune",
+            Some(verb) if verb == "runs" => interrupt::lock(shared).verb = "runs pin",
             Some(verb) if verb == "browsers" => {
                 interrupt::lock(shared).verb = browsers::verb_label(words.next().as_deref());
             }
@@ -161,6 +169,8 @@ pub fn run() -> Exit {
                 Command::Vet(output) => vet(output, shared),
                 Command::Run(args) => run::run(args, shared),
                 Command::Browsers(args) => browsers::browsers(args, shared),
+                Command::Prune(args) => prune::prune(args, shared),
+                Command::Runs(args) => prune::runs(args, shared),
             },
             Err(error) => usage(&error, shared),
         }

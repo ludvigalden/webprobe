@@ -622,6 +622,26 @@ fn run_record(
             "run.json exit_code {recorded:?}, process exit {exit:?}"
         ));
     }
+    // A final record carries its wall-clock finish, at or after the
+    // start its run id encodes.
+    if recorded.is_some() {
+        let start = record
+            .get("runid")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|id| id.parse::<webprobe_lease::Ulid>().ok())
+            .map(webprobe_lease::Ulid::unix_ms);
+        match (
+            record
+                .get("finished_at_ms")
+                .and_then(serde_json::Value::as_u64),
+            start,
+        ) {
+            (Some(finish), Some(start)) if finish >= start => {}
+            (finish, start) => problems.push(format!(
+                "run.json finished_at_ms {finish:?} is not at or after the start {start:?}"
+            )),
+        }
+    }
     let listed: Vec<&str> = record
         .get("unpersisted")
         .and_then(serde_json::Value::as_array)
