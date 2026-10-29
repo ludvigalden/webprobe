@@ -8,16 +8,16 @@ written, is an infrastructure failure (exit 4), never a run.
 
 ## Verbs
 
-| Verb                                                | Does                                                                             | Lease / browser |
-| --------------------------------------------------- | -------------------------------------------------------------------------------- | --------------- |
-| `webprobe vet`                                      | validate the document and its plan; every refusal happens here                   | no              |
-| `webprobe run`                                      | validate, queue for a lease, execute, report, release                            | yes             |
-| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin (see `js_packages.md`) | yes             |
-| `webprobe explain`                                  | print the resolved plan: steps, class, variables                                 | no              |
-| `webprobe schema`                                   | print the document schema                                                        | no              |
-| `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium build                            | no              |
-| `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                            | no              |
-| `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                  | no              |
+| Verb                                                | Does                                                                                                                          | Lease / browser |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `webprobe vet`                                      | validate the document and its plan; every refusal happens here                                                                | no              |
+| `webprobe run`                                      | validate, queue for a lease, execute, report, release                                                                         | yes             |
+| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin (see `js_packages.md`)                                              | yes             |
+| `webprobe explain`                                  | print the resolved plan: steps, class, variables                                                                              | no              |
+| `webprobe schema`                                   | print the document schema                                                                                                     | no              |
+| `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium or lightpanda build, downloading it or adopting a pre-downloaded `--artifact` | no              |
+| `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                         | no              |
+| `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                               | no              |
 
 Run `webprobe vet` before handing a document to `run`. An invalid
 document is refused before any browser is requested, and `vet` exits
@@ -85,4 +85,6 @@ what did not land.
 The full class launches only webprobe's own browser build, installed by
 `webprobe browsers install`, or an explicitly configured path. A
 configured path that resolves into a browser cache shared with other
-tools is refused. The release binary never bundles a browser.
+tools is refused. The release binary never bundles a browser. An
+`--artifact` handed to `browsers install` is verified against the same
+pin, its size and sha256, before anything is written.

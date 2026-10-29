@@ -1,1 +1,35 @@
 schema_version = 1
+
+[dependencies.webprobe-chromium]
+tier = "lazy"
+kind = "binary"
+version = "156.0.8078.73"
+
+[dependencies.webprobe-chromium.linux]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-chromium: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "chromium 156.0.8078.73 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-chromium: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-chromium: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --version 156.0.8078.73 --artifact "$RUNPACK_ARTIFACT"'
+linux_amd64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux64/chrome-linux64.zip", checksum = "sha256:c51c24f0126534aaf6d21d1f85b8e243934b3951989dbb59a1f8aab8e32b20c1" }
+linux_arm64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip", checksum = "sha256:043ac31ba6ffea06d3c58144f9c602dd8769830de5ad6e13689fd0ce27788c34" }
+
+[dependencies.webprobe-chromium.darwin]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-chromium: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "chromium 156.0.8078.73 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-chromium: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-chromium: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --version 156.0.8078.73 --artifact "$RUNPACK_ARTIFACT"'
+darwin_amd64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-x64/chrome-mac-x64.zip", checksum = "sha256:06198cb668e451741be787eeefc049e57af6031e5e49f53c989c93d38896a3ac" }
+darwin_arm64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-arm64/chrome-mac-arm64.zip", checksum = "sha256:a46be48ee2e33b3edc1a98a39668b9f0abb8f23f031bc4df195e2388e6de28d1" }
+
+[dependencies.webprobe-lightpanda]
+tier = "lazy"
+kind = "binary"
+version = "1.0.2"
+
+[dependencies.webprobe-lightpanda.linux]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-lightpanda: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "lightpanda 1.0.2 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-lightpanda: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-lightpanda: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --lightpanda --version 1.0.2 --artifact "$RUNPACK_ARTIFACT"'
+linux_amd64 = { url = "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-x86_64-linux", checksum = "sha256:ae7d01d261efb9e480e18ce3424533332883863bcf70b12a4321b5733f37e19e" }
+linux_arm64 = { url = "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-aarch64-linux", checksum = "sha256:ac546dfc43c533430da92b75ab36f2a29da7d6324d5d38baf606ef2e0d849345" }
+
+[dependencies.webprobe-lightpanda.darwin]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-lightpanda: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "lightpanda 1.0.2 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-lightpanda: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-lightpanda: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --lightpanda --version 1.0.2 --artifact "$RUNPACK_ARTIFACT"'
+darwin_amd64 = { url = "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-x86_64-macos", checksum = "sha256:91a775ecc67937d8d79c1b1a315748e52157804f18f629c6e1c6332a46255fc6" }
+darwin_arm64 = { url = "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-aarch64-macos", checksum = "sha256:9f3ee749a55d1abc5f8fdda0d9559c3b2abcec5bff5bfe902bc06c0a89538ec4" }

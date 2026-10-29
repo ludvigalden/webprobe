@@ -23,11 +23,18 @@
 #                   empty directory where a version would go),
 #                   inuse:<kind>/<v> (the in-use lock a run leaves
 #                   beside a version)
+# artifact=...      hand an artifact with --artifact, made from the
+#                   case's last entry: pinned (an exact copy), short
+#                   (half of it), missing (no file), symlink (a link to
+#                   an exact copy), dir (a directory), foreign (8 bytes
+#                   no pin names); every entry's url then names a path
+#                   that does not exist, so nothing is fetched
 # hold=lock         the harness holds install.lock during the run
 # signal=TERM|INT   sent once a fifo download holds its first bytes
 # code=...          the named code the stderr verdict must carry
 # stderr= stdout=   substrings the streams must contain
 # installed= absent= present= current= nofile= min-ms=   end checks
+# recorded-url=kind/version   INSTALL_INFO records the manifest pin's url
 #
 # Every case also ends with: no .staging or .current.tmp left, nothing
 # under XDG_DATA_HOME (the default root), TMPDIR empty, and no ticket
@@ -99,3 +106,15 @@ list-escaping-current  4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1
 list-unrecorded        4  pre=version-dir:chromium/2.0.0.1 args="browsers list" code=browser-install-unverifiable
 list-relative-root     6  root=relative args="browsers list" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
 list-shared-cache      4  root=in-playwright args="browsers list" code=browser-path-shared-cache
+
+# Adopting a handed artifact: verified against the pin before anything
+# is written, then the same extract, probe, record and publish.
+artifact-chromium       0  entry=chromium/2.0.0.1/chrome-good artifact=pinned installed=chromium/2.0.0.1 current=chromium/2.0.0.1 recorded-url=chromium/2.0.0.1 stdout="installed: chromium linux"
+artifact-lightpanda     0  entry=lightpanda/1.0.2/lightpanda-good artifact=pinned args="browsers install --lightpanda" installed=lightpanda/1.0.2 current=lightpanda/1.0.2 recorded-url=lightpanda/1.0.2
+artifact-rerun          0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 artifact=pinned installed=chromium/2.0.0.1 stdout="already installed and verified"
+artifact-wrong-sha      4  entry=chromium/2.0.0.1/chrome-good/sha artifact=pinned code=browser-checksum-mismatch absent=chromium/2.0.0.1 current=chromium/none nofile=@ROOT@
+artifact-wrong-size     4  entry=chromium/2.0.0.1/chrome-good artifact=short code=browser-checksum-mismatch absent=chromium/2.0.0.1 current=chromium/none nofile=@ROOT@
+artifact-missing        4  entry=chromium/2.0.0.1/chrome-good artifact=missing code=browser-install-missing absent=chromium/2.0.0.1 nofile=@ROOT@
+artifact-symlink        4  entry=chromium/2.0.0.1/chrome-good artifact=symlink code=browser-install-unverifiable stderr="is a symlink" absent=chromium/2.0.0.1 nofile=@ROOT@
+artifact-not-a-file     4  entry=chromium/2.0.0.1/chrome-good artifact=dir code=browser-install-unverifiable absent=chromium/2.0.0.1 nofile=@ROOT@
+artifact-embedded-pin   4  root=unset manifest=none artifact=foreign code=browser-checksum-mismatch stderr="the manifest pins"

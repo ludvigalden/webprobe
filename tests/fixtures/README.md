@@ -589,7 +589,14 @@ on disk), a relative, `..` and shared-cache install root (under
 `~/.cache/ms-playwright` of a symlinked `~/.cache` reached through a
 second alias), and listings that are empty, populated (an in-use lock
 beside a version is not a version), or broken by a `current` naming no
-installed version or a version without a record.
+installed version or a version without a record. Cases with
+`artifact=` hand the binary an artifact with `--artifact` (an exact
+copy, a short copy, a missing path, a symlink, a directory, or bytes no
+pin names checked against the built-in manifest under the default
+root) and point every manifest url at a path that does not exist, so a
+passing adoption proves nothing was fetched; a refused artifact must
+leave no install root at all, and `recorded-url=` checks that
+`INSTALL_INFO` records the manifest pin's url.
 The version probe runs under a real grant from the case's ledger, so
 the host needs a delegated cgroup v2 hierarchy; one case's stand-in
 browser refuses to report a version unless it runs inside a

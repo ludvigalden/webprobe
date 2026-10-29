@@ -10,7 +10,7 @@ pub(crate) mod resolve;
 mod root;
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -63,6 +63,24 @@ struct InstallArgs {
     /// testing installs against local archives
     #[arg(long, value_name = "PATH")]
     manifest_file: Option<PathBuf>,
+    /// Install from this already-downloaded artifact instead of
+    /// downloading it; it must match the pinned sha256 and size for the
+    /// host platform
+    #[arg(long, value_name = "PATH")]
+    artifact: Option<PathBuf>,
+}
+
+/// An artifact the caller handed over, open and already verified
+/// against the pin; installing copies from this same descriptor.
+struct Handed {
+    file: File,
+    path: PathBuf,
+}
+
+/// Where the bytes an install extracts come from.
+enum Source<'a> {
+    Fetch,
+    Adopt(&'a Handed),
 }
 
 /// The verb label a parse of `args` would run under.
@@ -195,6 +213,13 @@ fn install(
 ) -> Result<VerdictRecord, Failure> {
     let manifest = load_manifest(args)?;
     let entry = select(&manifest, args)?;
+    // Verified before the root, its directories or the lock exist, so a
+    // refused artifact writes nothing.
+    let handed = match &args.artifact {
+        Some(path) => Some(open_artifact(path, entry)?),
+        None => None,
+    };
+    let source = handed.as_ref().map_or(Source::Fetch, Source::Adopt);
     let root = root::install_root()?;
     root::refuse_shared(&root)?;
     root::make_dirs(&root)?;
@@ -225,7 +250,15 @@ fn install(
     // Registered before it exists, so a signal at any point removes it.
     interrupt::lock(shared).staged.push(staging_root.clone());
     root::make_dirs(&staging)?;
-    let result = stage_and_publish(entry, &staging, &kind_dir, &version_dir, shared, emitter);
+    let result = stage_and_publish(
+        entry,
+        &source,
+        &staging,
+        &kind_dir,
+        &version_dir,
+        shared,
+        emitter,
+    );
     let cleaned = remove_tree(&staging_root);
     interrupt::lock(shared)
         .staged
@@ -235,11 +268,12 @@ fn install(
     Ok(installed(entry, &version_dir, &info, true, switched))
 }
 
-/// Download, verify, extract, probe and record into `staging`, then
-/// publish the tree as `version_dir` with one rename and point
+/// Download or adopt, verify, extract, probe and record into `staging`,
+/// then publish the tree as `version_dir` with one rename and point
 /// `current` at it. Returns the record and whether `current` moved.
 fn stage_and_publish(
     entry: &Entry,
+    source: &Source<'_>,
     staging: &Path,
     kind_dir: &Path,
     version_dir: &Path,
@@ -247,7 +281,7 @@ fn stage_and_publish(
     emitter: &mut crate::Terminal,
 ) -> Result<(Info, bool), Failure> {
     let artifact = staging.join("artifact");
-    download(entry, &artifact)?;
+    download(entry, source, &artifact)?;
     let tree = staging.join("tree");
     root::make_dirs(&tree)?;
     let (binary, branding) = match entry.kind() {
@@ -333,10 +367,75 @@ fn stage_and_publish(
     Ok((info, switched))
 }
 
+/// Open a handed artifact without following a final symlink and check
+/// its size and sha256 against the pin. A symlink or a non-regular file
+/// is unverifiable; wrong bytes are a checksum mismatch.
+fn open_artifact(path: &Path, entry: &Entry) -> Result<Handed, Failure> {
+    // O_NONBLOCK keeps a fifo from blocking the open; it is refused below.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|error| match error.raw_os_error() {
+            Some(libc::ELOOP) => Failure::coded(
+                Code::BrowserInstallUnverifiable,
+                format!(
+                    "--artifact {} is a symlink; pass the artifact itself",
+                    path.display()
+                ),
+            ),
+            _ => Failure::coded(
+                Code::BrowserInstallMissing,
+                format!("--artifact {}: {error}", path.display()),
+            ),
+        })?;
+    let meta = file.metadata().map_err(|error| io_failure(path, &error))?;
+    if !meta.is_file() {
+        return Err(Failure::coded(
+            Code::BrowserInstallUnverifiable,
+            format!("--artifact {} is not a regular file", path.display()),
+        ));
+    }
+    let label = path.display().to_string();
+    if meta.len() != entry.size() {
+        return Err(Failure::coded(
+            Code::BrowserChecksumMismatch,
+            format!(
+                "{label}: {} bytes; the manifest pins {} bytes with sha256 {}",
+                meta.len(),
+                entry.size(),
+                entry.sha256()
+            ),
+        ));
+    }
+    let (size, digest) = stream(&file, &mut io::sink(), entry.size(), &label)?;
+    check_pin(entry, &label, size, &digest)?;
+    Ok(Handed {
+        file,
+        path: path.to_owned(),
+    })
+}
+
+/// A short, long or different artifact is `browser-checksum-mismatch`.
+fn check_pin(entry: &Entry, label: &str, size: u64, digest: &str) -> Result<(), Failure> {
+    if size != entry.size() || digest != entry.sha256() {
+        return Err(Failure::coded(
+            Code::BrowserChecksumMismatch,
+            format!(
+                "{label}: got {size} bytes with sha256 {digest}; the manifest pins {} bytes with \
+                 sha256 {}",
+                entry.size(),
+                entry.sha256()
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Stream the artifact into `to`, hashing as it lands, and compare
-/// against the pin before anything reads it. A short, long or different
-/// artifact is `browser-checksum-mismatch`.
-fn download(entry: &Entry, to: &Path) -> Result<(), Failure> {
+/// against the pin before anything reads it. An adopted artifact is
+/// copied from its verified descriptor and checked again.
+fn download(entry: &Entry, source: &Source<'_>, to: &Path) -> Result<(), Failure> {
     let mut out = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -345,17 +444,26 @@ fn download(entry: &Entry, to: &Path) -> Result<(), Failure> {
         .open(to)
         .map_err(|error| io_failure(to, &error))?;
     let limit = entry.size();
-    let (size, digest) = match manifest::local_path(entry.url()) {
-        Some(path) => {
+    let (label, size, digest) = match (source, manifest::local_path(entry.url())) {
+        (Source::Adopt(handed), _) => {
+            let mut file = &handed.file;
+            file.seek(SeekFrom::Start(0))
+                .map_err(|error| io_failure(&handed.path, &error))?;
+            let label = handed.path.display().to_string();
+            let (size, digest) = stream(file, &mut out, limit, &label)?;
+            (label, size, digest)
+        }
+        (Source::Fetch, Some(path)) => {
             let source = File::open(path).map_err(|error| {
                 Failure::coded(
                     Code::BrowserInstallMissing,
                     format!("{}: {error}", path.display()),
                 )
             })?;
-            stream(source, &mut out, limit, entry.url())?
+            let (size, digest) = stream(source, &mut out, limit, entry.url())?;
+            (entry.url().to_owned(), size, digest)
         }
-        None => {
+        (Source::Fetch, None) => {
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .https_only(true)
                 .max_redirects(5)
@@ -376,30 +484,19 @@ fn download(entry: &Entry, to: &Path) -> Result<(), Failure> {
                 .into_with_config()
                 .limit(limit.saturating_add(1))
                 .reader();
-            stream(reader, &mut out, limit, entry.url())?
+            let (size, digest) = stream(reader, &mut out, limit, entry.url())?;
+            (entry.url().to_owned(), size, digest)
         }
     };
     out.sync_all().map_err(|error| io_failure(to, &error))?;
-    if size != entry.size() || digest != entry.sha256() {
-        return Err(Failure::coded(
-            Code::BrowserChecksumMismatch,
-            format!(
-                "{}: got {size} bytes with sha256 {digest}; the manifest pins {} bytes with \
-                 sha256 {}",
-                entry.url(),
-                entry.size(),
-                entry.sha256()
-            ),
-        ));
-    }
-    Ok(())
+    check_pin(entry, &label, size, &digest)
 }
 
 /// Copy at most `limit + 1` bytes, so an oversized artifact is caught
 /// without reading it all.
 fn stream(
     mut from: impl Read,
-    to: &mut File,
+    to: &mut impl Write,
     limit: u64,
     url: &str,
 ) -> Result<(u64, String), Failure> {

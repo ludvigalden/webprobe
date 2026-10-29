@@ -208,7 +208,15 @@ fn scratch(name: &str) -> Result<Scratch, String> {
 
 fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result<Outcome, String> {
     let host = host()?;
-    let pins = pins(case, suite, scratch, &host)?;
+    let mut pins = pins(case, suite, scratch, &host)?;
+    let handed = match case.one("artifact") {
+        Some(form) => {
+            let path = hand(form, &pins, scratch)?;
+            never_fetched(&mut pins, scratch)?;
+            Some(path)
+        }
+        None => None,
+    };
     match case.one("manifest") {
         // The production manifest, whose https pins a local manifest
         // must refuse.
@@ -239,6 +247,10 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
     if local {
         args.push("--manifest-file".to_owned());
         args.push(scratch.manifest.to_string_lossy().into_owned());
+    }
+    if let Some(path) = &handed {
+        args.push("--artifact".to_owned());
+        args.push(path.to_string_lossy().into_owned());
     }
     let mut lock_holder = None;
     if case.one("hold") == Some("lock") {
@@ -291,7 +303,89 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         ));
     }
     after(case, scratch, &mut problems)?;
+    for value in case.all("recorded-url") {
+        recorded_url(value, scratch, &pins, &mut problems)?;
+    }
     Ok(Outcome { problems, codes })
+}
+
+/// The artifact a case hands over with `--artifact`, made from the
+/// case's last (selected) entry; the forms are listed in the suite's
+/// `expect.txt` header.
+fn hand(form: &str, pins: &[Pinned], scratch: &Scratch) -> Result<PathBuf, String> {
+    let dir = scratch.dir.join("handed");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if form == "foreign" {
+        let path = dir.join("artifact.bin");
+        fs::write(&path, b"foreign\n").map_err(|e| e.to_string())?;
+        return Ok(path);
+    }
+    let pin = pins
+        .last()
+        .ok_or_else(|| format!("artifact={form} needs an entry"))?;
+    let name = pin
+        .artifact
+        .file_name()
+        .ok_or("an artifact without a file name")?;
+    let path = dir.join(name);
+    let write = |bytes: &[u8]| fs::write(&path, bytes).map_err(|e| e.to_string());
+    match form {
+        "pinned" => write(&pin.bytes)?,
+        "short" => write(&pin.bytes[..pin.bytes.len() / 2])?,
+        "missing" => {}
+        "symlink" => {
+            let target = dir.join("pinned-copy");
+            fs::write(&target, &pin.bytes).map_err(|e| e.to_string())?;
+            std::os::unix::fs::symlink(&target, &path).map_err(|e| e.to_string())?;
+        }
+        "dir" => fs::create_dir(&path).map_err(|e| e.to_string())?,
+        other => return Err(format!("artifact={other}")),
+    }
+    Ok(path)
+}
+
+/// Point every pin's url at a path that does not exist, so an install
+/// that succeeds provably never read it.
+fn never_fetched(pins: &mut [Pinned], scratch: &Scratch) -> Result<(), String> {
+    for pin in pins {
+        let name = pin
+            .artifact
+            .file_name()
+            .ok_or("an artifact without a file name")?;
+        let path = scratch
+            .dir
+            .join("never-fetched")
+            .join(format!("{}-{}", pin.kind, pin.version))
+            .join(name);
+        pin.url = format!("file://{}", path.display());
+    }
+    Ok(())
+}
+
+/// `recorded-url=kind/version`: the install recorded the manifest pin's
+/// url, whatever the bytes came from.
+fn recorded_url(
+    value: &str,
+    scratch: &Scratch,
+    pins: &[Pinned],
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let (kind, version) = value
+        .split_once('/')
+        .ok_or_else(|| format!("recorded-url={value}"))?;
+    let pin = pins
+        .iter()
+        .find(|p| p.kind == kind && p.version == version)
+        .ok_or_else(|| format!("recorded-url={value} names no entry"))?;
+    match read_info(&scratch.root.join(value)) {
+        Ok(info) if info["url"] == pin.url.as_str() => {}
+        Ok(info) => problems.push(format!(
+            "{value}: INSTALL_INFO url {}, the manifest pins {}",
+            info["url"], pin.url
+        )),
+        Err(why) => problems.push(format!("{value}: {why}")),
+    }
+    Ok(())
 }
 
 /// Build each entry's artifact and its pin; the modifiers are listed in
@@ -602,11 +696,11 @@ fn pre(
     let (action, value) = step.split_once(':').ok_or_else(|| format!("pre={step}"))?;
     match action {
         "install" => {
-            let kind = pins
+            let pin = pins
                 .iter()
                 .find(|p| p.version == value)
-                .map(|p| p.kind.clone())
                 .ok_or_else(|| format!("pre=install:{value} names no entry"))?;
+            let kind = pin.kind.clone();
             let mut args = vec!["browsers".to_owned(), "install".to_owned()];
             args.extend(["--version".to_owned(), value.to_owned()]);
             if kind == "lightpanda" {
@@ -616,6 +710,15 @@ fn pre(
                 "--manifest-file".to_owned(),
                 scratch.manifest.to_string_lossy().into_owned(),
             ]);
+            // In an `artifact=` case no url is readable, so the setup
+            // install is handed its pinned bytes as well.
+            if case.one("artifact").is_some() {
+                let dir = scratch.dir.join("handed-setup");
+                fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                let path = dir.join(format!("{}-{}", pin.kind, pin.version));
+                fs::write(&path, &pin.bytes).map_err(|e| e.to_string())?;
+                args.extend(["--artifact".to_owned(), path.to_string_lossy().into_owned()]);
+            }
             let output = plain(binary, &args, env)?;
             if output.0 != Some(0) {
                 return Err(format!(
