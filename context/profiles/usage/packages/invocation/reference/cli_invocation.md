@@ -15,13 +15,21 @@ written, is an infrastructure failure (exit 4), never a run.
 | `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin (see `js_packages.md`)                                              | yes             |
 | `webprobe explain`                                  | print the resolved plan: steps, class, variables                                                                              | no              |
 | `webprobe schema`                                   | print the document schema                                                                                                     | no              |
+| `webprobe doctor`                                   | read-only report on the managed installs, overrides, policy state, the ledger and the runs root; any failing check exits 4    | no              |
 | `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium or lightpanda build, downloading it or adopting a pre-downloaded `--artifact` | no              |
 | `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                         | no              |
 | `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                               | no              |
+| `webprobe runs pin ID`                              | copy a finished run into a `pinned/` tree that `prune` never touches                                                          | no              |
 
 Run `webprobe vet` before handing a document to `run`. An invalid
 document is refused before any browser is requested, and `vet` exits
 with 0 (valid), 2 (refused), 4 (infrastructure) or 6 (usage) only.
+
+`vet` needs no ledger: it mints its interim run id from kernel
+randomness plus a timestamp and records nothing. `run` does need a
+usable ledger location and exits 4 (`ledger-unusable`) without one.
+The ledger root is `WEBPROBE_LEDGER` when set, else `/run/webprobe`,
+else `/tmp/webprobe`.
 
 ## Flags on `run`
 
@@ -34,6 +42,8 @@ with 0 (valid), 2 (refused), 4 (infrastructure) or 6 (usage) only.
 | `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                    |
 | `--bail`                             | stop at the first FAIL instead of running every matrix cell                                              |
 | `--providers FILE`                   | the provider manifest (see `providers.md`)                                                               |
+| `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)       |
+| `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)      |
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot
@@ -61,7 +71,8 @@ grows additively only.
 ```text
 runs/<runid>/
 ├── input.kdl        the stdin bytes, verbatim
-├── run.json         provenance: run id, input digests, root, class, lease, timings, exit
+├── run.json         provenance: run id, input digests, root, class, lease,
+│                    timings, exit, the resolved browser and how it was chosen
 ├── events.ndjson    the per-step event stream, always at trace level
 ├── result.json      the end-of-run document, byte-identical to
 │                    `--format json --level trace` output
@@ -88,3 +99,51 @@ configured path that resolves into a browser cache shared with other
 tools is refused. The release binary never bundles a browser. An
 `--artifact` handed to `browsers install` is verified against the same
 pin, its size and sha256, before anything is written.
+
+### Managed installs
+
+`webprobe browsers install` downloads a build pinned in webprobe's own
+manifest — checksum and size, verified before extraction — and installs
+it under the install root: `$WEBPROBE_BROWSERS_HOME` when set, else
+`$XDG_DATA_HOME/webprobe/browsers/` (falling back to
+`~/.local/share/webprobe/browsers/`). Each version gets a directory
+with an `INSTALL_INFO` record; a `current` symlink names the active
+version, and installs never overwrite a version that verifies. A
+re-install of the pinned version re-verifies it instead of downloading.
+`webprobe browsers list` reports installed versions and which one is
+current. `--manifest-file` installs from a local manifest instead of
+the embedded one; it is refused unless `WEBPROBE_BROWSERS_HOME` points
+at a non-default root, so a local manifest can never replace the
+production pins.
+
+### Pruning
+
+`webprobe prune` and `webprobe browsers prune` are dry runs by default;
+`--apply` acts, and `--apply` without a selector deletes nothing. Every
+candidate is containment-checked before anything is deleted, and
+anything live or of unknown liveness is refused, never removed. An
+unusable ledger is an infrastructure failure (exit 4). `webprobe prune`
+tiers finished runs by age and outcome, never touches pinned runs, and
+writes a log of every apply. `webprobe browsers prune` keeps the
+`current` build of each kind and any build a run holds in use;
+`--keep-last N` selects the rest. `webprobe runs pin ID` byte-verifies
+a finished, non-live run into the `pinned/` tree, which pruning never
+touches; pinning the same run twice is refused.
+
+### Doctor
+
+`webprobe doctor` is read-only and fails closed: any failing check
+exits 4. It verifies each managed install against the manifest pin
+(record, binary hash, branding and policy path), follows each
+`current` link, proves the install root and every override stay outside
+the shared browser cache, reports the override state for both classes,
+reports the per-install policy state — including the shipped
+client-certificate line, reported as `limited`:
+
+> `client-cert on class full refuses with policy-write-refused; policy
+realization awaits the ladder decision on how a per-run policy
+becomes visible to the browser`
+
+— and names the ledger `run` would use (without creating it) and the
+runs-root size against its soft ceiling. `--launch` adds a leased
+version probe of each `current` build.

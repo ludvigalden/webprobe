@@ -51,12 +51,38 @@ element's connection and its `display`/`visibility` cascade, the same
 rule on both classes; `text` is whitespace-normalised `textContent` on
 both classes.
 
+## Resolution
+
+Each class resolves exactly one binary before the lease is requested;
+the `PATH` is never consulted.
+
+- **full**: the `--browser-path` flag (or `WEBPROBE_BROWSER_PATH`) when
+  given, else the managed install's `current` chromium build, re-hashed
+  against the recorded hash at resolution. An override that resolves —
+  after following symlinks — into a browser cache shared with other
+  tools is refused (`browser-path-shared-cache`); a relative, missing
+  or non-executable override is refused (`browser-path-missing`).
+- **light**: the `--light-binary` flag (or `WEBPROBE_LIGHT_BINARY`)
+  when given, else the managed `current` lightpanda build, else the
+  run fails with `lightpanda-missing`.
+
+An invalid override is never silently replaced by the managed install:
+it is a refusal. The install root can be moved with
+`WEBPROBE_BROWSERS_HOME` (see `cli_invocation.md`).
+
 ## No substitution
 
 If the host cannot provide the resolved class, the run fails with an
-infrastructure exit (4) that names the missing backend. webprobe never
-downgrades full to light, never upgrades light to full, and never falls
-back silently.
+infrastructure exit (4) that names the missing backend —
+`driver-unavailable` while the full-class driver is not yet shipped.
+webprobe never downgrades full to light, never upgrades light to full,
+and never falls back silently.
+
+A `client-cert` step on `class full` refuses with
+`policy-write-refused` until the per-run policy mechanism lands; the
+refusal names the reason and never falls back to a run without the
+certificate. `webprobe doctor` reports the same state as a `limited`
+line rather than a failure.
 
 ## Open
 

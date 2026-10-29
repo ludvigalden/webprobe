@@ -1303,7 +1303,7 @@ fn check_info(
         serde_json::Value::Null
     };
     let want_policy = if chromium {
-        serde_json::json!("/etc/opt/chrome/policies/managed")
+        serde_json::json!("/etc/opt/chrome_for_testing/policies/managed")
     } else {
         serde_json::Value::Null
     };

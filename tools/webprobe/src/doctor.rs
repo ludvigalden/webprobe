@@ -16,14 +16,10 @@ use webprobe_report::{Code, Exit, Format, Value, VerdictRecord};
 use crate::Failure;
 use crate::browsers::info::Info;
 use crate::browsers::resolve::{self, Overrides};
-use crate::browsers::{self, CURRENT, GOOGLE_LINUX_POLICY, policy, probe, root};
+use crate::browsers::{self, CFT_LINUX_POLICY, CURRENT, GOOGLE_LINUX_POLICY, policy, probe, root};
 use crate::interrupt::{self, Shared};
 use crate::manifest::{Kind, Manifest, Os};
 use crate::prune::{self, contain, log};
-
-/// Where Chrome for Testing reads managed policy on Linux: its own
-/// branding directory, not the Google Chrome one.
-const CFT_LINUX_POLICY: &str = "/etc/opt/chrome_for_testing/policies/managed";
 
 /// The shipped client-certificate behaviour, stated as it is.
 const CLIENT_CERT: &str = "client-cert on class full refuses with policy-write-refused; policy \
@@ -583,7 +579,10 @@ fn install_check(
         Kind::Chromium => {
             os == Os::Linux
                 && info.branding.as_deref() == Some("google")
-                && info.policy_path.as_deref() == Some(GOOGLE_LINUX_POLICY)
+                && matches!(
+                    info.policy_path.as_deref(),
+                    Some(GOOGLE_LINUX_POLICY) | Some(CFT_LINUX_POLICY)
+                )
         }
         Kind::Lightpanda => info.branding.is_none() && info.policy_path.is_none(),
     };

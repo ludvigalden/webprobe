@@ -32,6 +32,11 @@ const FULL: &str = "full";
 /// Where Google-branded builds read managed policy on Linux.
 pub(crate) const GOOGLE_LINUX_POLICY: &str = "/etc/opt/chrome/policies/managed";
 
+/// Where the pinned Chrome-for-Testing builds read managed policy on
+/// Linux; every chromium install is a CfT build, so a fresh install
+/// records this path, not the Google Chrome one.
+pub(crate) const CFT_LINUX_POLICY: &str = "/etc/opt/chrome_for_testing/policies/managed";
+
 pub(crate) const CURRENT: &str = "current";
 const CURRENT_STAGED: &str = ".current.tmp";
 
@@ -337,7 +342,7 @@ fn stage_and_publish(
     }
     let policy_path = match branding {
         None => None,
-        Some(Branding::Google) if entry.os() == Os::Linux => Some(GOOGLE_LINUX_POLICY.to_owned()),
+        Some(Branding::Google) if entry.os() == Os::Linux => Some(CFT_LINUX_POLICY.to_owned()),
         Some(other) => {
             return Err(Failure::coded(
                 Code::BrowserInstallUnverifiable,
