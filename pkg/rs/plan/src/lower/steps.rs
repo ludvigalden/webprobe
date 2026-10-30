@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use webprobe_kdl::Item;
 
 use super::{Header, Lowering};
+use crate::capability::{Capabilities, Capability};
 use crate::locator;
 use crate::policy::EVAL_TIMEOUT_MAX_MS;
 use crate::refusal::Code;
@@ -227,6 +228,27 @@ fn locators(name: &str, node: &crate::tree::Node<'_>) -> Vec<String> {
         }
     }
     found
+}
+
+/// What the locators a node writes need: an accessibility-tree lookup
+/// for `role=` and `label=` locators. A malformed locator adds nothing;
+/// its refusal comes from the locator check.
+pub(super) fn locator_needs(name: &str, node: &crate::tree::Node<'_>) -> Capabilities {
+    fn of(locator: &locator::Locator) -> Capabilities {
+        match locator {
+            locator::Locator::Role { .. } | locator::Locator::Label { .. } => {
+                Capabilities::of(&[Capability::AxTree])
+            }
+            locator::Locator::FocusedWithin(inner) => of(inner),
+            _ => Capabilities::EMPTY,
+        }
+    }
+    locators(name, node)
+        .iter()
+        .filter_map(|text| locator::parse(text).ok())
+        .fold(Capabilities::EMPTY, |needs, parsed| {
+            needs.union(of(&parsed))
+        })
 }
 
 fn whole_reference(scalar: Option<&Scalar>) -> bool {

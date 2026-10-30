@@ -4,6 +4,7 @@
 //! every document the plan rules exclude; it never reaches a browser or
 //! the lease layer.
 
+mod capability;
 mod class;
 mod locator;
 mod lower;
@@ -12,6 +13,7 @@ mod refusal;
 mod template;
 mod tree;
 
+pub use capability::{Capabilities, Capability, Declaration, Support, declare};
 pub use class::{Class, ClassSource};
 pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{LowerError, Plan, ReserveDecl, lower};

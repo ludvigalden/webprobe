@@ -15,6 +15,7 @@ const LEASE_SOURCES: &str = "pkg/rs/lease/src";
 /// Everything the webprobe binary links: no process starts here except
 /// through the lease crate's launch. Release tooling is not the product.
 const PRODUCT_SOURCES: &[&str] = &[
+    "pkg/rs/driver/src",
     "pkg/rs/lease/src",
     "pkg/rs/plan/src",
     "pkg/rs/report/src",

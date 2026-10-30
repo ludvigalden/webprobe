@@ -1,6 +1,7 @@
 //! Repository maintenance tasks. Each task is run deliberately; none is
 //! wired into a hook.
 
+mod cdp;
 mod lockcheck;
 mod manifest;
 mod regen;
@@ -30,6 +31,19 @@ enum Task {
     /// no path dependency outside the workspace, and no forbidden
     /// dependency
     Lockcheck,
+    /// Regenerate the driver's CDP protocol types from the vendored
+    /// subset; --check compares offline, --vendor re-extracts the subset
+    /// from upstream first
+    Cdp {
+        /// Compare against the committed types instead of writing; any
+        /// difference fails
+        #[arg(long, conflicts_with = "vendor")]
+        check: bool,
+        /// Download the pinned upstream protocol files, verify their
+        /// sha256 and re-extract the subset before regenerating
+        #[arg(long)]
+        vendor: bool,
+    },
     /// Build the browser manifest from upstream, computing and
     /// cross-checking every sha256; with --check, validate its form
     /// offline instead
@@ -49,6 +63,9 @@ pub fn run() -> ExitCode {
     let outcome = match Cli::parse().task {
         Task::Regen { check } => regen::run(&root, check),
         Task::Lockcheck => lockcheck::run(&root),
+        Task::Cdp { check: true, .. } => cdp::check(&root),
+        Task::Cdp { vendor: true, .. } => cdp::vendor(&root),
+        Task::Cdp { .. } => cdp::regen(&root),
         Task::Manifest { check: true, file } => {
             manifest::check(&file.unwrap_or_else(|| root.join(manifest::MANIFEST)))
         }

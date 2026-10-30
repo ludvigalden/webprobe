@@ -1,5 +1,6 @@
 # Plan refusals: each document reads cleanly and is refused by a plan rule.
 # case                              exit  codes                                options
+ax-locator-under-light.kdl          2    capability-unverified-under-light
 capture-only.kdl                     2    static-vacuous                       levels=all
 client-cert-light.kdl                2    full-only-under-light
 context-dup.kdl                      2    context-duplicate
@@ -7,8 +8,10 @@ context-order.kdl                    2    context-option-order
 csp-under-light.kdl                  2    full-only-under-light
 dead-axis.kdl                        2    dead-axis
 dead-axis-literal-scheme.kdl         2    KDLITH-GEN003                        defect=scalar-union-reader
+download-under-light.kdl            2    capability-unverified-under-light
 each-handle.kdl                      2    each-handle
 each-item-handle.kdl                 2    each-handle
+emulate-environment-under-light.kdl 2    full-only-under-light
 emulate-under-light-form.kdl         2    full-only-under-light
 eval-timeout.kdl                     2    eval-timeout-exceeded
 forbidden.kdl                        2    forbidden
@@ -54,6 +57,8 @@ secret-literal.kdl                   2    secret-literal
 shadow.kdl                           2    rebinding
 static-vacuous.kdl                   2    static-vacuous
 step-outside-page.kdl                2    step-outside-page
+sw-allow-under-light.kdl            2    capability-unverified-under-light
+sw-block-under-light.kdl            2    capability-unverified-under-light
 tol.kdl                              2    tol-without-approx
 two-cap.kdl                          2    header-repeated
 unbound.kdl                          2    unbound-variable

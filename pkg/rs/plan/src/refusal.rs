@@ -37,11 +37,13 @@ macro_rules! codes {
 
 codes! {
     FullOnlyUnderLight => "full-only-under-light",
-        "a step that needs layout, paint or a rendering browser under `class light`";
+        "a step that needs a capability the light class does not have (layout, paint, coordinate input and the like) under `class light`";
     OpaqueUnderLight => "opaque-under-light",
         "`eval` or `init-script` under `class light`";
     LightCardinality => "light-cardinality",
         "more than one page in one context under `class light`";
+    CapabilityUnverifiedUnderLight => "capability-unverified-under-light",
+        "a step whose light-class capability awaits a recorded verification, under `class light`";
     Forbidden => "forbidden",
         "a construct the document's `forbid` header excludes";
     WaitCapExceeded => "wait-cap-exceeded",

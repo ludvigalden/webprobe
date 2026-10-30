@@ -185,6 +185,10 @@ and `result.json` byte for byte.
 it. `via=<code>` marks a code that an earlier stage always reports
 first.
 
+Under `class light`, a step whose capability the light class has not had
+verified is refused `capability-unverified-under-light`; it clears when
+the verification is recorded and the flag is declared.
+
 The `reserve` refusals compare the declared values against the lease
 crate's class defaults and the host budget from one fenced probe, so
 `reserve-under.kdl` (class light, 95 MiB under the 96 MiB light

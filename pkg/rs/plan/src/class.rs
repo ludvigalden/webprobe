@@ -1,9 +1,12 @@
-//! The browser-class rule and the per-node class-mark table. No `class`
-//! means full; light is only declared. The table must cover exactly the
-//! schema's nodes, or the build fails.
+//! The browser-class rule and the class-needs table: what each schema
+//! node needs from the browser. No `class` means full; light is only
+//! declared. The table must cover exactly the schema's nodes, or the
+//! build fails.
 
 use webprobe_kdl::types::{ElementState, FieldKind, GuardMode, ServiceWorkers};
 use webprobe_kdl::{DECLARATIONS, Item};
+
+use crate::capability::{Capabilities, Capability};
 
 /// The browser class a run uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,141 +37,165 @@ pub enum ClassSource {
 
 /// What a node needs from the browser.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mark {
+pub(crate) enum Need {
     /// Nothing: host-side, plan-side, or a container whose body decides.
-    Neutral,
-    /// Runs on the light class.
-    Light,
-    /// Needs layout, paint, or a rendering browser.
-    Full,
-    /// A script whose browser-level effects are not statically knowable.
-    Opaque,
+    None,
+    /// These capabilities.
+    Flags(Capabilities),
+    /// A script whose browser-level effects are not statically knowable;
+    /// it needs at least these.
+    Opaque(Capabilities),
     /// Decided by the form the node is written in.
     Form,
 }
 
-const MARKS: &[(&str, Mark)] = &[
+const fn one(capability: Capability) -> Capabilities {
+    Capabilities::of(&[capability])
+}
+
+const DOM: Capabilities = one(Capability::Dom);
+const JS: Capabilities = one(Capability::Js);
+const DOM_JS: Capabilities = Capabilities::of(&[Capability::Dom, Capability::Js]);
+const INPUT_ELEMENT: Capabilities = one(Capability::InputElement);
+const KEYBOARD: Capabilities = one(Capability::Keyboard);
+const EMULATION_VIEWPORT: Capabilities = one(Capability::EmulationViewport);
+const COOKIE_JAR: Capabilities = one(Capability::CookieJar);
+const NETWORK_EVENTS: Capabilities = one(Capability::NetworkEvents);
+const FETCH_ROUTING: Capabilities = one(Capability::FetchRouting);
+const CERT_IGNORE: Capabilities = one(Capability::CertIgnore);
+const CONSOLE_EVENTS: Capabilities = one(Capability::ConsoleEvents);
+const DOWNLOADS: Capabilities = one(Capability::Downloads);
+const HOVER_ELEMENT: Capabilities = one(Capability::HoverElement);
+const POINTER_COORDINATE: Capabilities = one(Capability::PointerCoordinate);
+const CLIENT_CERT: Capabilities = one(Capability::ClientCert);
+const EXTENSIONS: Capabilities = one(Capability::Extensions);
+const PERSISTENT_PROFILE: Capabilities = one(Capability::PersistentProfile);
+const ANIMATIONS: Capabilities = one(Capability::Animations);
+const LAYOUT: Capabilities = one(Capability::Layout);
+const PAINT: Capabilities = one(Capability::Paint);
+
+const NEEDS: &[(&str, Need)] = &[
     // Header and structure.
-    ("probe", Mark::Neutral),
-    ("class", Mark::Neutral),
-    ("wait-cap", Mark::Neutral),
-    ("base", Mark::Neutral),
-    ("root", Mark::Neutral),
-    ("guard", Mark::Form),
-    ("timeout", Mark::Neutral),
-    ("param", Mark::Neutral),
-    ("serve", Mark::Neutral),
-    ("reserve", Mark::Neutral),
-    ("forbid", Mark::Neutral),
-    ("import", Mark::Neutral),
-    ("context", Mark::Neutral),
-    ("close-page", Mark::Neutral),
-    ("page", Mark::Neutral),
-    ("fragment", Mark::Neutral),
+    ("probe", Need::None),
+    ("class", Need::None),
+    ("wait-cap", Need::None),
+    ("base", Need::None),
+    ("root", Need::None),
+    ("guard", Need::Form),
+    ("timeout", Need::None),
+    ("param", Need::None),
+    ("serve", Need::None),
+    ("reserve", Need::None),
+    ("forbid", Need::None),
+    ("import", Need::None),
+    ("context", Need::None),
+    ("close-page", Need::None),
+    ("page", Need::None),
+    ("fragment", Need::None),
     // Values.
-    ("let", Mark::Neutral),
-    ("const-from", Mark::Neutral),
-    ("read-file", Mark::Neutral),
-    ("glob", Mark::Neutral),
-    ("env", Mark::Neutral),
-    ("provider", Mark::Neutral),
-    ("input", Mark::Neutral),
+    ("let", Need::None),
+    ("const-from", Need::None),
+    ("read-file", Need::None),
+    ("glob", Need::None),
+    ("env", Need::None),
+    ("provider", Need::None),
+    ("input", Need::None),
     // Flow.
-    ("group", Mark::Neutral),
-    ("if", Mark::Neutral),
-    ("else", Mark::Neutral),
-    ("each", Mark::Neutral),
-    ("repeat", Mark::Neutral),
-    ("until", Mark::Neutral),
-    ("matrix", Mark::Neutral),
-    ("axis", Mark::Neutral),
-    ("include", Mark::Neutral),
-    ("print", Mark::Neutral),
-    ("in-frame", Mark::Light),
+    ("group", Need::None),
+    ("if", Need::None),
+    ("else", Need::None),
+    ("each", Need::None),
+    ("repeat", Need::None),
+    ("until", Need::None),
+    ("matrix", Need::None),
+    ("axis", Need::None),
+    ("include", Need::None),
+    ("print", Need::None),
+    ("in-frame", Need::Flags(DOM)),
     // Navigation.
-    ("goto", Mark::Light),
-    ("reload", Mark::Light),
-    ("back", Mark::Light),
-    ("forward", Mark::Light),
+    ("goto", Need::Flags(DOM)),
+    ("reload", Need::Flags(DOM)),
+    ("back", Need::Flags(DOM)),
+    ("forward", Need::Flags(DOM)),
     // Interaction.
-    ("click", Mark::Form),
-    ("fill", Mark::Light),
-    ("press", Mark::Light),
-    ("hover", Mark::Full),
-    ("focus", Mark::Light),
-    ("check", Mark::Light),
-    ("uncheck", Mark::Light),
-    ("tap", Mark::Full),
-    ("blur", Mark::Light),
-    ("scroll", Mark::Form),
-    ("select", Mark::Light),
-    ("upload", Mark::Light),
-    ("mouse-path", Mark::Full),
-    ("wheel", Mark::Full),
-    ("viewport", Mark::Light),
-    ("emulate", Mark::Form),
-    ("remove", Mark::Light),
-    ("hide", Mark::Light),
-    ("set-attr", Mark::Light),
-    ("remove-attr", Mark::Light),
-    ("clear-cookies", Mark::Light),
-    ("set-cookie", Mark::Light),
-    ("extra-headers", Mark::Light),
-    ("route", Mark::Light),
-    ("client-cert", Mark::Full),
-    ("ignore-https-errors", Mark::Light),
-    ("extension", Mark::Full),
-    ("persistent-profile", Mark::Full),
-    ("service-workers", Mark::Form),
+    ("click", Need::Form),
+    ("fill", Need::Flags(INPUT_ELEMENT)),
+    ("press", Need::Flags(KEYBOARD)),
+    ("hover", Need::Flags(HOVER_ELEMENT)),
+    ("focus", Need::Flags(DOM)),
+    ("check", Need::Flags(INPUT_ELEMENT)),
+    ("uncheck", Need::Flags(INPUT_ELEMENT)),
+    ("tap", Need::Flags(POINTER_COORDINATE)),
+    ("blur", Need::Flags(DOM)),
+    ("scroll", Need::Form),
+    ("select", Need::Flags(DOM)),
+    ("upload", Need::Flags(DOM)),
+    ("mouse-path", Need::Flags(POINTER_COORDINATE)),
+    ("wheel", Need::Flags(POINTER_COORDINATE)),
+    ("viewport", Need::Flags(EMULATION_VIEWPORT)),
+    ("emulate", Need::Form),
+    ("remove", Need::Flags(DOM)),
+    ("hide", Need::Flags(DOM)),
+    ("set-attr", Need::Flags(DOM)),
+    ("remove-attr", Need::Flags(DOM)),
+    ("clear-cookies", Need::Flags(COOKIE_JAR)),
+    ("set-cookie", Need::Flags(COOKIE_JAR)),
+    ("extra-headers", Need::Flags(NETWORK_EVENTS)),
+    ("route", Need::Flags(FETCH_ROUTING)),
+    ("client-cert", Need::Flags(CLIENT_CERT)),
+    ("ignore-https-errors", Need::Flags(CERT_IGNORE)),
+    ("extension", Need::Flags(EXTENSIONS)),
+    ("persistent-profile", Need::Flags(PERSISTENT_PROFILE)),
+    ("service-workers", Need::Form),
     // Waits.
-    ("wait", Mark::Form),
-    ("wait-load", Mark::Light),
-    ("wait-network-idle", Mark::Light),
-    ("wait-animations-settled", Mark::Full),
-    ("wait-fonts", Mark::Light),
-    ("wait-url", Mark::Light),
-    ("wait-at-least", Mark::Neutral),
-    ("retry-until", Mark::Neutral),
+    ("wait", Need::Form),
+    ("wait-load", Need::Flags(DOM)),
+    ("wait-network-idle", Need::Flags(NETWORK_EVENTS)),
+    ("wait-animations-settled", Need::Flags(ANIMATIONS)),
+    ("wait-fonts", Need::Flags(DOM)),
+    ("wait-url", Need::Flags(NETWORK_EVENTS)),
+    ("wait-at-least", Need::None),
+    ("retry-until", Need::None),
     // Reads.
-    ("url", Mark::Light),
-    ("title", Mark::Light),
-    ("text", Mark::Light),
-    ("html", Mark::Light),
-    ("value", Mark::Light),
-    ("attr", Mark::Light),
-    ("list", Mark::Form),
-    ("field", Mark::Neutral),
-    ("count", Mark::Light),
-    ("style", Mark::Full),
-    ("box", Mark::Full),
-    ("overflow-x", Mark::Full),
-    ("natural", Mark::Full),
-    ("hit-test", Mark::Full),
-    ("storage", Mark::Light),
-    ("cookies", Mark::Light),
-    ("console", Mark::Light),
-    ("cls", Mark::Full),
+    ("url", Need::Flags(DOM)),
+    ("title", Need::Flags(DOM)),
+    ("text", Need::Flags(DOM)),
+    ("html", Need::Flags(DOM)),
+    ("value", Need::Flags(DOM)),
+    ("attr", Need::Flags(DOM)),
+    ("list", Need::Form),
+    ("field", Need::None),
+    ("count", Need::Flags(DOM)),
+    ("style", Need::Flags(LAYOUT)),
+    ("box", Need::Flags(LAYOUT)),
+    ("overflow-x", Need::Flags(LAYOUT)),
+    ("natural", Need::Flags(PAINT)),
+    ("hit-test", Need::Flags(LAYOUT)),
+    ("storage", Need::Flags(DOM_JS)),
+    ("cookies", Need::Flags(COOKIE_JAR)),
+    ("console", Need::Flags(CONSOLE_EVENTS)),
+    ("cls", Need::Flags(LAYOUT)),
     // Checks.
-    ("expect", Mark::Neutral),
-    ("expect-fields", Mark::Neutral),
-    ("is", Mark::Neutral),
-    ("expect-focused", Mark::Light),
-    ("expect-ordered", Mark::Neutral),
-    ("expect-same-set", Mark::Neutral),
+    ("expect", Need::None),
+    ("expect-fields", Need::None),
+    ("is", Need::None),
+    ("expect-focused", Need::Flags(DOM)),
+    ("expect-ordered", Need::None),
+    ("expect-same-set", Need::None),
     // Capture.
-    ("screenshot", Mark::Full),
-    ("rect", Mark::Full),
-    ("pixels", Mark::Full),
-    ("download", Mark::Light),
+    ("screenshot", Need::Flags(PAINT)),
+    ("rect", Need::Flags(PAINT)),
+    ("pixels", Need::Flags(PAINT)),
+    ("download", Need::Flags(DOWNLOADS)),
     // Network.
-    ("http", Mark::Neutral),
-    ("header", Mark::Neutral),
-    ("response", Mark::Light),
+    ("http", Need::None),
+    ("header", Need::None),
+    ("response", Need::Flags(NETWORK_EVENTS)),
     // Escape hatches.
-    ("eval", Mark::Opaque),
-    ("init-script", Mark::Opaque),
+    ("eval", Need::Opaque(JS)),
+    ("init-script", Need::Opaque(JS)),
     // The provider manifest.
-    ("provider-spec", Mark::Neutral),
+    ("provider-spec", Need::None),
 ];
 
 const fn same(a: &str, b: &str) -> bool {
@@ -188,8 +215,8 @@ const fn same(a: &str, b: &str) -> bool {
 
 const fn marked(name: &str) -> bool {
     let mut i = 0;
-    while i < MARKS.len() {
-        if same(MARKS[i].0, name) {
+    while i < NEEDS.len() {
+        if same(NEEDS[i].0, name) {
             return true;
         }
         i += 1;
@@ -214,30 +241,30 @@ const fn total() -> bool {
         g += 1;
     }
     let mut i = 0;
-    while i < MARKS.len() {
+    while i < NEEDS.len() {
         let mut j = i + 1;
-        while j < MARKS.len() {
-            if same(MARKS[i].0, MARKS[j].0) {
+        while j < NEEDS.len() {
+            if same(NEEDS[i].0, NEEDS[j].0) {
                 return false;
             }
             j += 1;
         }
         i += 1;
     }
-    declared == MARKS.len()
+    declared == NEEDS.len()
 }
 
 const _: () = assert!(
     total(),
-    "the class-mark table must name every schema node exactly once"
+    "the class-needs table must name every schema node exactly once"
 );
 
-/// A node's mark; an unknown name is full, never light.
-fn mark(name: &str) -> Mark {
-    MARKS
+/// A node's entry; an unknown name needs paint, so it is never light.
+fn entry(name: &str) -> Need {
+    NEEDS
         .iter()
         .find(|(node, _)| *node == name)
-        .map_or(Mark::Full, |(_, mark)| *mark)
+        .map_or(Need::Flags(PAINT), |(_, need)| *need)
 }
 
 /// Whether the schema declares a node of this name; the other nodes a
@@ -250,28 +277,29 @@ fn declared(name: &str) -> bool {
         .any(|node| node.name == name)
 }
 
-/// What one written node needs, its form decided. `None` for a node
-/// that needs nothing of the browser beyond its parent's needs.
-pub(crate) fn requirement(name: &str, item: Option<&Item>) -> Option<Mark> {
+/// What one written node needs, its form decided. A name the schema
+/// does not declare is an argument list of the node around it and needs
+/// nothing itself.
+pub(crate) fn needs(name: &str, item: Option<&Item>) -> Need {
     if !declared(name) {
-        return None;
+        return Need::None;
     }
-    let mark = match mark(name) {
-        Mark::Form => form(item),
+    match entry(name) {
+        Need::Form => Need::Flags(form(item)),
         other => other,
-    };
-    match mark {
-        Mark::Neutral | Mark::Light => None,
-        other => Some(other),
     }
 }
 
-/// The mark of a form-marked node from its typed value; a form the
-/// table cannot see is full.
-fn form(item: Option<&Item>) -> Mark {
-    let full = |is_full: bool| if is_full { Mark::Full } else { Mark::Light };
+/// What a form-decided node needs from its typed value; a form the
+/// table cannot see needs paint.
+fn form(item: Option<&Item>) -> Capabilities {
+    let plus = |base: Capabilities, extra: Capabilities, when: bool| {
+        if when { base.union(extra) } else { base }
+    };
     match item {
-        Some(Item::Click(click)) => full(
+        Some(Item::Click(click)) => plus(
+            INPUT_ELEMENT,
+            POINTER_COORDINATE,
             !matches!(click.button, webprobe_kdl::types::Button::Left)
                 || click.count.is_some_and(|count| count > 1)
                 || click
@@ -279,21 +307,55 @@ fn form(item: Option<&Item>) -> Mark {
                     .as_ref()
                     .is_some_and(|keys| !keys.is_empty()),
         ),
-        Some(Item::Scroll(scroll)) => full(scroll.x.is_some() || scroll.y.is_some()),
-        Some(Item::ListRead(list)) => full(list.fields.as_ref().is_some_and(|fields| {
-            fields
-                .iter()
-                .any(|field| matches!(field.kind, FieldKind::Style))
-        })),
-        Some(Item::Emulate(emulate)) => full(
-            emulate.color_scheme.is_some()
-                || emulate.reduced_motion.is_some()
-                || emulate.media.is_some(),
+        Some(Item::Scroll(scroll)) => {
+            if scroll.x.is_some() || scroll.y.is_some() {
+                one(Capability::ScrollCoordinate)
+            } else {
+                DOM
+            }
+        }
+        Some(Item::ListRead(list)) => plus(
+            DOM,
+            LAYOUT,
+            list.fields.as_ref().is_some_and(|fields| {
+                fields
+                    .iter()
+                    .any(|field| matches!(field.kind, FieldKind::Style))
+            }),
         ),
-        Some(Item::WaitFor(wait)) => full(matches!(wait.state, ElementState::Stable)),
-        Some(Item::SwPolicy(policy)) => full(matches!(policy.policy, ServiceWorkers::Allow)),
+        Some(Item::Emulate(emulate)) => {
+            let media = plus(
+                EMULATION_VIEWPORT,
+                one(Capability::MediaEmulation),
+                emulate.color_scheme.is_some()
+                    || emulate.reduced_motion.is_some()
+                    || emulate.media.is_some(),
+            );
+            plus(
+                media,
+                one(Capability::EmulationEnvironment),
+                emulate.locale.is_some()
+                    || emulate.timezone.is_some()
+                    || emulate.javascript.is_some(),
+            )
+        }
+        Some(Item::WaitFor(wait)) => {
+            if matches!(wait.state, ElementState::Stable) {
+                LAYOUT
+            } else {
+                DOM
+            }
+        }
+        Some(Item::SwPolicy(policy)) => match policy.policy {
+            ServiceWorkers::Allow => one(Capability::SwRegister),
+            _ => one(Capability::SwBlock),
+        },
         // A failing CSP guard cannot be honoured where CSP is not observed.
-        Some(Item::Guard(guard)) => full(matches!(guard.csp_violation, GuardMode::Fail)),
-        _ => Mark::Full,
+        Some(Item::Guard(guard)) => plus(
+            CONSOLE_EVENTS,
+            one(Capability::CspEvents),
+            matches!(guard.csp_violation, GuardMode::Fail),
+        ),
+        _ => PAINT,
     }
 }

@@ -23,14 +23,14 @@ pub(crate) fn run(root: &Path, check: bool) -> Result<(), Vec<String>> {
     let files = generate(root)?;
     let out = root.join(CRATE_DIR);
     if check {
-        let findings = compare(&files, &out)?;
+        let findings = compare(&files, &out, CRATE_DIR, "regen")?;
         if findings.is_empty() {
             println!("ok: {CRATE_DIR} is current ({} files)", files.len());
             return Ok(());
         }
         return Err(findings);
     }
-    write(&files, &out)?;
+    write(&files, &out, "regen")?;
     println!("ok: regenerated {CRATE_DIR} ({} files)", files.len());
     Ok(())
 }
@@ -100,7 +100,7 @@ fn normalize_manifest(text: &str) -> Result<String, String> {
 
 /// Format one generated source file with the toolchain's rustfmt, so
 /// the committed crate passes the repository's format gate unchanged.
-fn rustfmt(source: &str) -> Result<String, String> {
+pub(crate) fn rustfmt(source: &str) -> Result<String, String> {
     let mut child = Command::new("rustfmt")
         .args(["--edition", "2024", "--emit", "stdout"])
         .stdin(Stdio::piped())
@@ -136,61 +136,65 @@ fn sibling_dependency(line: &str) -> Option<&str> {
 }
 
 /// Findings for every file that is missing, differs, or is not part of
-/// the generated crate. The crate directory is wholly generated.
-fn compare(files: &[(String, String)], out: &Path) -> Result<Vec<String>, Vec<String>> {
+/// the generated set. The output directory is wholly generated; `shown`
+/// is how findings name it and `task` prefixes them.
+pub(crate) fn compare(
+    files: &[(String, String)],
+    out: &Path,
+    shown: &str,
+    task: &str,
+) -> Result<Vec<String>, Vec<String>> {
     let mut findings = Vec::new();
     for (path, content) in files {
         match fs::read(out.join(path)) {
             Ok(bytes) if bytes != content.as_bytes() => {
                 findings.push(format!(
-                    "regen: {CRATE_DIR}/{path} differs from the generated file"
+                    "{task}: {shown}/{path} differs from the generated file"
                 ));
             }
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                findings.push(format!("regen: {CRATE_DIR}/{path} is missing"));
+                findings.push(format!("{task}: {shown}/{path} is missing"));
             }
             Err(error) => {
-                return Err(vec![format!(
-                    "regen: cannot read {CRATE_DIR}/{path}: {error}"
-                )]);
+                return Err(vec![format!("{task}: cannot read {shown}/{path}: {error}")]);
             }
         }
     }
     let generated: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
-    for path in present(out)? {
+    for path in present(out, task)? {
         if !generated.contains(path.as_str()) {
-            findings.push(format!("regen: {CRATE_DIR}/{path} is not generated"));
+            findings.push(format!("{task}: {shown}/{path} is not generated"));
         }
     }
     Ok(findings)
 }
 
-/// Replace the crate directory's contents with the generated files.
-fn write(files: &[(String, String)], out: &Path) -> Result<(), Vec<String>> {
+/// Replace the output directory's contents with the generated files.
+pub(crate) fn write(files: &[(String, String)], out: &Path, task: &str) -> Result<(), Vec<String>> {
     let generated: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
-    for path in present(out)? {
+    for path in present(out, task)? {
         if !generated.contains(path.as_str()) {
-            remove(&out.join(&path))?;
+            remove(&out.join(&path), task)?;
         }
     }
     for (path, content) in files {
         let target = out.join(path);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|error| io_failure(parent, &error))?;
+            fs::create_dir_all(parent).map_err(|error| io_failure(task, parent, &error))?;
         }
-        fs::write(&target, content).map_err(|error| io_failure(&target, &error))?;
+        fs::write(&target, content).map_err(|error| io_failure(task, &target, &error))?;
     }
     Ok(())
 }
 
-fn remove(path: &Path) -> Result<(), Vec<String>> {
-    fs::remove_file(path).map_err(|error| io_failure(path, &error))
+fn remove(path: &Path, task: &str) -> Result<(), Vec<String>> {
+    fs::remove_file(path).map_err(|error| io_failure(task, path, &error))
 }
 
 /// Every regular file under `dir`, as a `/`-separated relative path,
 /// sorted. An absent directory holds nothing.
-fn present(dir: &Path) -> Result<BTreeSet<String>, Vec<String>> {
+fn present(dir: &Path, task: &str) -> Result<BTreeSet<String>, Vec<String>> {
     let mut found = BTreeSet::new();
     let mut pending: Vec<PathBuf> = vec![dir.to_path_buf()];
     while let Some(current) = pending.pop() {
@@ -199,21 +203,21 @@ fn present(dir: &Path) -> Result<BTreeSet<String>, Vec<String>> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && current == dir => {
                 return Ok(found);
             }
-            Err(error) => return Err(io_failure(&current, &error)),
+            Err(error) => return Err(io_failure(task, &current, &error)),
         };
         for entry in entries {
-            let entry = entry.map_err(|error| io_failure(&current, &error))?;
+            let entry = entry.map_err(|error| io_failure(task, &current, &error))?;
             let path = entry.path();
             let kind = entry
                 .file_type()
-                .map_err(|error| io_failure(&path, &error))?;
+                .map_err(|error| io_failure(task, &path, &error))?;
             if kind.is_dir() {
                 pending.push(path);
                 continue;
             }
             let relative = path.strip_prefix(dir).map_err(|_| {
                 vec![format!(
-                    "regen: {} escapes {}",
+                    "{task}: {} escapes {}",
                     path.display(),
                     dir.display()
                 )]
@@ -228,6 +232,6 @@ fn present(dir: &Path) -> Result<BTreeSet<String>, Vec<String>> {
     Ok(found)
 }
 
-fn io_failure(path: &Path, error: &std::io::Error) -> Vec<String> {
-    vec![format!("regen: cannot use {}: {error}", path.display())]
+fn io_failure(task: &str, path: &Path, error: &std::io::Error) -> Vec<String> {
+    vec![format!("{task}: cannot use {}: {error}", path.display())]
 }

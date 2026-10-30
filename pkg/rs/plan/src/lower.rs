@@ -8,7 +8,8 @@ use std::path::Path;
 
 use webprobe_kdl::{Item, Reading, TypedItem};
 
-use crate::class::{self, Class, ClassSource, Mark};
+use crate::capability::{Capabilities, Capability, Declaration, Support};
+use crate::class::{self, Class, ClassSource, Need};
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
 use crate::refusal::{Code, Refusal, Refusals, Site};
 use crate::tree::{At, Forest};
@@ -86,8 +87,14 @@ pub enum LowerError {
 }
 
 /// Lower a reading that kdlith accepted. `root` is the document root the
-/// read copy sat in; imports and host paths must stay under it.
-pub fn lower(reading: &Reading<Item>, root: &Path) -> Result<Plan, LowerError> {
+/// read copy sat in; imports and host paths must stay under it. `light`
+/// is the light class's capability declaration, consulted only when the
+/// document declares `class light`.
+pub fn lower(
+    reading: &Reading<Item>,
+    root: &Path,
+    light: &Declaration,
+) -> Result<Plan, LowerError> {
     if reading.failed() {
         return Err(LowerError::Inconsistent(
             "lowering needs a reading that did not fail".to_owned(),
@@ -108,7 +115,7 @@ pub fn lower(reading: &Reading<Item>, root: &Path) -> Result<Plan, LowerError> {
     let imports = paths::check(&mut lowering, root);
     lowering.structure();
     let expanded = lowering.expand()?;
-    lowering.classes(&header, &expanded);
+    lowering.classes(&header, &expanded, light);
     lowering.forbidden(&header, &expanded);
     steps::check(&mut lowering, &header);
     scope::check(&mut lowering)?;
@@ -436,31 +443,53 @@ impl<'r> Lowering<'_, 'r> {
         Ok(at)
     }
 
-    /// Under a declared light class, refuse every reached step that needs
-    /// a rendering browser or runs opaque script; a light context holds
-    /// at most one page.
-    fn classes(&mut self, header: &Header, expanded: &[At]) {
+    /// Under declared light, refuse every reached step that needs a
+    /// capability the declaration lacks, or runs opaque script; without
+    /// multi-page support a light context holds one page.
+    fn classes(&mut self, header: &Header, expanded: &[At], light: &Declaration) {
         if header.class != Class::Light {
             return;
         }
         for at in expanded {
             let node = self.forest.node(*at);
             let name = node.name.clone();
-            match class::requirement(&name, node.item) {
-                Some(Mark::Opaque) => self.refuse(
-                    Code::OpaqueUnderLight,
-                    *at,
-                    format!("`{name}` runs opaque script, which the declared light class does not admit"),
-                ),
-                Some(_) => self.refuse(
+            let locators = steps::locator_needs(&name, node);
+            let needs = match class::needs(&name, node.item) {
+                Need::Opaque(_) => {
+                    self.refuse(
+                        Code::OpaqueUnderLight,
+                        *at,
+                        format!("`{name}` runs opaque script, which the declared light class does not admit"),
+                    );
+                    continue;
+                }
+                Need::Flags(needs) => needs.union(locators),
+                Need::None | Need::Form => locators,
+            };
+            let (no, pending) = light.missing(needs);
+            if !no.is_empty() {
+                self.refuse(
                     Code::FullOnlyUnderLight,
                     *at,
-                    format!("`{name}` in this form needs a rendering browser; the document declares `class light`"),
-                ),
-                None => {}
+                    format!(
+                        "`{name}` in this form needs {}, which the light class does not have; the document declares `class light`",
+                        spelled(no)
+                    ),
+                );
+            } else if !pending.is_empty() {
+                self.refuse(
+                    Code::CapabilityUnverifiedUnderLight,
+                    *at,
+                    format!(
+                        "`{name}` needs {}, which is pending verification on the light class; the document declares `class light`",
+                        spelled(pending)
+                    ),
+                );
             }
         }
-        if let Some(probe) = self.probe() {
+        if light.support(Capability::MultiPageContext) != Support::Yes
+            && let Some(probe) = self.probe()
+        {
             steps::light_cardinality(self, probe);
         }
     }
@@ -515,6 +544,14 @@ impl<'r> Lowering<'_, 'r> {
         }
         found
     }
+}
+
+/// Capability spellings, quoted and comma-separated.
+fn spelled(set: Capabilities) -> String {
+    set.iter()
+        .map(|capability| format!("`{}`", capability.spelling()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// A reporting assertion's site; an exhausted `repeat … until` judges too.

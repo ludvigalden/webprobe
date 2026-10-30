@@ -1,0 +1,51 @@
+{
+  "version": {
+    "major": "1",
+    "minor": "0"
+  },
+  "domains": [
+    {
+      "domain": "LP",
+      "experimental": true,
+      "dependencies": [
+        "DOM"
+      ],
+      "commands": [
+        {
+          "name": "clickNode",
+          "parameters": [
+            {
+              "name": "nodeId",
+              "optional": true,
+              "$ref": "DOM.NodeId"
+            },
+            {
+              "name": "backendNodeId",
+              "optional": true,
+              "$ref": "DOM.BackendNodeId"
+            }
+          ]
+        },
+        {
+          "name": "fillNode",
+          "parameters": [
+            {
+              "name": "nodeId",
+              "optional": true,
+              "$ref": "DOM.NodeId"
+            },
+            {
+              "name": "backendNodeId",
+              "optional": true,
+              "$ref": "DOM.BackendNodeId"
+            },
+            {
+              "name": "text",
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

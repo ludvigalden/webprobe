@@ -737,7 +737,7 @@ pub(crate) fn vet_document(
         let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
         return Ok((Vetted { events, verdict }, None));
     }
-    match webprobe_plan::lower(&reading, &root) {
+    match webprobe_plan::lower(&reading, &root, &webprobe_driver::LIGHT) {
         Ok(plan) => {
             let reserve_events = vet_reservation(&plan, &shown)?;
             if !reserve_events.is_empty() {

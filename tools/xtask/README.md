@@ -9,6 +9,9 @@ cargo run -p xtask -- regen --check   # fail on any drift
 cargo run -p xtask -- lockcheck       # dependency-boundary check
 cargo run -p xtask -- manifest        # rebuild the browser manifest (network)
 cargo run -p xtask -- manifest --check  # check its form offline
+cargo run -p xtask -- cdp             # rewrite pkg/rs/driver/src/protocol
+cargo run -p xtask -- cdp --check     # fail on any drift
+cargo run -p xtask -- cdp --vendor    # re-extract the subset (network)
 ```
 
 ## regen
@@ -41,6 +44,27 @@ rejected because it duplicates the pinned source in the tree.
 `--check` regenerates in memory and fails on any file that is missing,
 differs, or is not part of the generated crate. Never edit the crate by
 hand; change the schema and rerun `regen`.
+
+## cdp
+
+`pkg/rs/driver/src/protocol` is the CDP protocol module tree generated
+from the vendored subset under `pkg/rs/driver/protocol`. The subset —
+which domains, commands, events and types — is defined in one place,
+the allowlist in `src/cdp/subset.rs`; a domain's types are the `$ref`
+closure of its commands and events.
+
+`cdp` works offline from the vendored files; `cdp --vendor` first
+re-downloads the two pinned upstream files, verifies their sha256, and
+re-extracts the subset. A hash mismatch, an unreachable source, a name
+allowlisted but missing upstream, a `$ref` that leaves the vendored set,
+a domain in a vendored file that the allowlist does not name, a
+non-canonical vendored file, an unknown shape, or a
+`lightpanda-methods.txt` line naming an unvendored method fails the
+task and writes nothing. `cdp --check` runs every validation and
+compares with the committed module tree without writing. Never edit
+`src/protocol/` by hand; change the allowlist and rerun `cdp`. The
+provenance of the vendored files is in
+`pkg/rs/driver/protocol/README.md`.
 
 ## lockcheck
 
