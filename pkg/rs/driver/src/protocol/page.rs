@@ -3,8 +3,10 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AdFrameExplanation {
+    #[default]
     #[serde(rename = "ParentIsAd")]
     ParentIsAd,
     #[serde(rename = "CreatedByAdScript")]
@@ -13,7 +15,8 @@ pub enum AdFrameExplanation {
     MatchedBlockingRule,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AdFrameStatus {
     #[serde(rename = "adFrameType")]
     pub ad_frame_type: AdFrameType,
@@ -25,8 +28,10 @@ pub struct AdFrameStatus {
     pub explanations: Option<Vec<AdFrameExplanation>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AdFrameType {
+    #[default]
     #[serde(rename = "none")]
     None,
     #[serde(rename = "child")]
@@ -35,7 +40,8 @@ pub enum AdFrameType {
     Root,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AddScriptToEvaluateOnNewDocumentParams {
     #[serde(rename = "source")]
     pub source: String,
@@ -60,13 +66,15 @@ impl Command for AddScriptToEvaluateOnNewDocumentParams {
     type Returns = AddScriptToEvaluateOnNewDocumentReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AddScriptToEvaluateOnNewDocumentReturns {
     #[serde(rename = "identifier")]
     pub identifier: ScriptIdentifier,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CaptureScreenshotParams {
     #[serde(rename = "format", default, skip_serializing_if = "Option::is_none")]
     pub format: Option<CaptureScreenshotParamsFormat>,
@@ -99,8 +107,10 @@ impl Command for CaptureScreenshotParams {
     type Returns = CaptureScreenshotReturns;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CaptureScreenshotParamsFormat {
+    #[default]
     #[serde(rename = "jpeg")]
     Jpeg,
     #[serde(rename = "png")]
@@ -109,13 +119,15 @@ pub enum CaptureScreenshotParamsFormat {
     Webp,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CaptureScreenshotReturns {
     #[serde(rename = "data")]
     pub data: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CloseParams {}
 
 impl Command for CloseParams {
@@ -123,10 +135,12 @@ impl Command for CloseParams {
     type Returns = CloseReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CloseReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreateIsolatedWorldParams {
     #[serde(rename = "frameId")]
     pub frame_id: FrameId,
@@ -151,14 +165,17 @@ impl Command for CreateIsolatedWorldParams {
     type Returns = CreateIsolatedWorldReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreateIsolatedWorldReturns {
     #[serde(rename = "executionContextId")]
     pub execution_context_id: super::runtime::ExecutionContextId,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CrossOriginIsolatedContextType {
+    #[default]
     #[serde(rename = "Isolated")]
     Isolated,
     #[serde(rename = "NotIsolated")]
@@ -167,8 +184,10 @@ pub enum CrossOriginIsolatedContextType {
     NotIsolatedFeatureDisabled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DialogType {
+    #[default]
     #[serde(rename = "alert")]
     Alert,
     #[serde(rename = "confirm")]
@@ -179,7 +198,8 @@ pub enum DialogType {
     Beforeunload,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DomContentEventFired {
     #[serde(rename = "timestamp")]
     pub timestamp: super::network::MonotonicTime,
@@ -189,7 +209,8 @@ impl Event for DomContentEventFired {
     const METHOD: &'static str = "Page.domContentEventFired";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableParams {
     #[serde(
         rename = "enableFileChooserOpenedEvent",
@@ -204,10 +225,12 @@ impl Command for EnableParams {
     type Returns = EnableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Frame {
     #[serde(rename = "id")]
     pub id: FrameId,
@@ -259,7 +282,8 @@ pub struct Frame {
 
 pub type FrameId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FrameNavigated {
     #[serde(rename = "frame")]
     pub frame: Frame,
@@ -271,7 +295,8 @@ impl Event for FrameNavigated {
     const METHOD: &'static str = "Page.frameNavigated";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FrameStartedLoading {
     #[serde(rename = "frameId")]
     pub frame_id: FrameId,
@@ -281,7 +306,8 @@ impl Event for FrameStartedLoading {
     const METHOD: &'static str = "Page.frameStartedLoading";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FrameStoppedLoading {
     #[serde(rename = "frameId")]
     pub frame_id: FrameId,
@@ -291,7 +317,8 @@ impl Event for FrameStoppedLoading {
     const METHOD: &'static str = "Page.frameStoppedLoading";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FrameTree {
     #[serde(rename = "frame")]
     pub frame: Frame,
@@ -303,8 +330,10 @@ pub struct FrameTree {
     pub child_frames: Option<Vec<FrameTree>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum GatedApiFeatures {
+    #[default]
     #[serde(rename = "SharedArrayBuffers")]
     SharedArrayBuffers,
     #[serde(rename = "SharedArrayBuffersTransferAllowed")]
@@ -315,7 +344,8 @@ pub enum GatedApiFeatures {
     PerformanceProfile,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetFrameTreeParams {}
 
 impl Command for GetFrameTreeParams {
@@ -323,13 +353,15 @@ impl Command for GetFrameTreeParams {
     type Returns = GetFrameTreeReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetFrameTreeReturns {
     #[serde(rename = "frameTree")]
     pub frame_tree: FrameTree,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetLayoutMetricsParams {}
 
 impl Command for GetLayoutMetricsParams {
@@ -337,7 +369,8 @@ impl Command for GetLayoutMetricsParams {
     type Returns = GetLayoutMetricsReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetLayoutMetricsReturns {
     #[serde(rename = "layoutViewport")]
     pub layout_viewport: LayoutViewport,
@@ -353,7 +386,8 @@ pub struct GetLayoutMetricsReturns {
     pub css_content_size: super::dom::Rect,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetNavigationHistoryParams {}
 
 impl Command for GetNavigationHistoryParams {
@@ -361,7 +395,8 @@ impl Command for GetNavigationHistoryParams {
     type Returns = GetNavigationHistoryReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetNavigationHistoryReturns {
     #[serde(rename = "currentIndex")]
     pub current_index: i64,
@@ -369,7 +404,8 @@ pub struct GetNavigationHistoryReturns {
     pub entries: Vec<NavigationEntry>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HandleJavaScriptDialogParams {
     #[serde(rename = "accept")]
     pub accept: bool,
@@ -386,10 +422,12 @@ impl Command for HandleJavaScriptDialogParams {
     type Returns = HandleJavaScriptDialogReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HandleJavaScriptDialogReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct JavascriptDialogOpening {
     #[serde(rename = "url")]
     pub url: String,
@@ -413,7 +451,8 @@ impl Event for JavascriptDialogOpening {
     const METHOD: &'static str = "Page.javascriptDialogOpening";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LayoutViewport {
     #[serde(rename = "pageX")]
     pub page_x: i64,
@@ -425,7 +464,8 @@ pub struct LayoutViewport {
     pub client_height: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LifecycleEvent {
     #[serde(rename = "frameId")]
     pub frame_id: FrameId,
@@ -441,7 +481,8 @@ impl Event for LifecycleEvent {
     const METHOD: &'static str = "Page.lifecycleEvent";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LoadEventFired {
     #[serde(rename = "timestamp")]
     pub timestamp: super::network::MonotonicTime,
@@ -451,7 +492,8 @@ impl Event for LoadEventFired {
     const METHOD: &'static str = "Page.loadEventFired";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NavigateParams {
     #[serde(rename = "url")]
     pub url: String,
@@ -478,7 +520,8 @@ impl Command for NavigateParams {
     type Returns = NavigateReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NavigateReturns {
     #[serde(rename = "frameId")]
     pub frame_id: FrameId,
@@ -494,7 +537,8 @@ pub struct NavigateReturns {
     pub is_download: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NavigateToHistoryEntryParams {
     #[serde(rename = "entryId")]
     pub entry_id: i64,
@@ -505,10 +549,12 @@ impl Command for NavigateToHistoryEntryParams {
     type Returns = NavigateToHistoryEntryReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NavigateToHistoryEntryReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NavigatedWithinDocument {
     #[serde(rename = "frameId")]
     pub frame_id: FrameId,
@@ -522,8 +568,10 @@ impl Event for NavigatedWithinDocument {
     const METHOD: &'static str = "Page.navigatedWithinDocument";
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum NavigatedWithinDocumentNavigationType {
+    #[default]
     #[serde(rename = "fragment")]
     Fragment,
     #[serde(rename = "historyApi")]
@@ -532,7 +580,8 @@ pub enum NavigatedWithinDocumentNavigationType {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct NavigationEntry {
     #[serde(rename = "id")]
     pub id: i64,
@@ -546,16 +595,20 @@ pub struct NavigationEntry {
     pub transition_type: TransitionType,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum NavigationType {
+    #[default]
     #[serde(rename = "Navigation")]
     Navigation,
     #[serde(rename = "BackForwardCacheRestore")]
     BackForwardCacheRestore,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ReferrerPolicy {
+    #[default]
     #[serde(rename = "noReferrer")]
     NoReferrer,
     #[serde(rename = "noReferrerWhenDowngrade")]
@@ -574,7 +627,8 @@ pub enum ReferrerPolicy {
     UnsafeUrl,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReloadParams {
     #[serde(
         rename = "ignoreCache",
@@ -597,10 +651,12 @@ impl Command for ReloadParams {
     type Returns = ReloadReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReloadReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RemoveScriptToEvaluateOnNewDocumentParams {
     #[serde(rename = "identifier")]
     pub identifier: ScriptIdentifier,
@@ -611,13 +667,16 @@ impl Command for RemoveScriptToEvaluateOnNewDocumentParams {
     type Returns = RemoveScriptToEvaluateOnNewDocumentReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RemoveScriptToEvaluateOnNewDocumentReturns {}
 
 pub type ScriptIdentifier = String;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SecureContextType {
+    #[default]
     #[serde(rename = "Secure")]
     Secure,
     #[serde(rename = "SecureLocalhost")]
@@ -628,13 +687,15 @@ pub enum SecureContextType {
     InsecureAncestor,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SecurityOriginDetails {
     #[serde(rename = "isLocalhost")]
     pub is_localhost: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetLifecycleEventsEnabledParams {
     #[serde(rename = "enabled")]
     pub enabled: bool,
@@ -645,11 +706,14 @@ impl Command for SetLifecycleEventsEnabledParams {
     type Returns = SetLifecycleEventsEnabledReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetLifecycleEventsEnabledReturns {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TransitionType {
+    #[default]
     #[serde(rename = "link")]
     Link,
     #[serde(rename = "typed")]
@@ -678,7 +742,8 @@ pub enum TransitionType {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Viewport {
     #[serde(rename = "x")]
     pub x: f64,
@@ -692,7 +757,8 @@ pub struct Viewport {
     pub scale: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct VisualViewport {
     #[serde(rename = "offsetX")]
     pub offset_x: f64,

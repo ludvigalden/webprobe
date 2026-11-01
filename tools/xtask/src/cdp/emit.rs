@@ -154,7 +154,9 @@ impl<'a> Protocol<'a> {
         );
         root.push_str(
             "/// A protocol command: its method name, the parameters it is sent with\n\
-             /// (`Self`), and what it returns.\n\
+             /// (`Self`), and what it returns. A struct's `Default` is a construction\n\
+             /// base for `..Default::default()` only: it names no valid command, and\n\
+             /// required fields are still the caller's to set.\n\
              pub trait Command: serde::Serialize {\n\
              const METHOD: &'static str;\n\
              type Returns: serde::de::DeserializeOwned;\n\
@@ -394,7 +396,7 @@ impl Module<'_, '_> {
         self.add(
             name.to_owned(),
             format!(
-                "#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]\npub struct {name} {{\n{fields}}}\n"
+                "#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]\n#[non_exhaustive]\npub struct {name} {{\n{fields}}}\n"
             ),
         );
     }
@@ -402,6 +404,7 @@ impl Module<'_, '_> {
     fn enumeration(&mut self, name: &str, values: &[Value]) {
         let mut variants = String::new();
         let mut seen = BTreeSet::new();
+        let mut first = true;
         for value in values {
             let Some(wire) = value.as_str() else {
                 self.errors
@@ -419,12 +422,18 @@ impl Module<'_, '_> {
                     .push(format!("`{name}` has two values named `{variant}`"));
                 continue;
             }
+            // The first variant is `Default`'s base so containing structs
+            // can derive it; it names no protocol meaning of its own.
+            if first {
+                variants.push_str("#[default]\n");
+                first = false;
+            }
             variants.push_str(&format!("#[serde(rename = {wire:?})]\n{variant},\n"));
         }
         self.add(
             name.to_owned(),
             format!(
-                "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]\npub enum {name} {{\n{variants}}}\n"
+                "#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]\n#[non_exhaustive]\npub enum {name} {{\n{variants}}}\n"
             ),
         );
     }

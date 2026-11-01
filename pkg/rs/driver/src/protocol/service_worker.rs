@@ -3,7 +3,8 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableParams {}
 
 impl Command for DisableParams {
@@ -11,10 +12,12 @@ impl Command for DisableParams {
     type Returns = DisableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableParams {}
 
 impl Command for EnableParams {
@@ -22,12 +25,14 @@ impl Command for EnableParams {
     type Returns = EnableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableReturns {}
 
 pub type RegistrationId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceWorkerRegistration {
     #[serde(rename = "registrationId")]
     pub registration_id: RegistrationId,
@@ -37,7 +42,8 @@ pub struct ServiceWorkerRegistration {
     pub is_deleted: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceWorkerRouterCondition {
     #[serde(
         rename = "urlPattern",
@@ -75,7 +81,8 @@ pub struct ServiceWorkerRouterCondition {
     pub not: Option<Box<ServiceWorkerRouterCondition>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceWorkerRouterRule {
     #[serde(rename = "condition")]
     pub condition: ServiceWorkerRouterCondition,
@@ -85,7 +92,8 @@ pub struct ServiceWorkerRouterRule {
     pub id: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceWorkerRouterSource {
     #[serde(rename = "type")]
     pub r#type: ServiceWorkerRouterSourceType,
@@ -97,14 +105,17 @@ pub struct ServiceWorkerRouterSource {
     pub source_dict: Option<ServiceWorkerRouterSourceDict>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceWorkerRouterSourceDict {
     #[serde(rename = "cacheName")]
     pub cache_name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ServiceWorkerRouterSourceType {
+    #[default]
     #[serde(rename = "cache")]
     Cache,
     #[serde(rename = "fetchEvent")]
@@ -119,7 +130,8 @@ pub enum ServiceWorkerRouterSourceType {
     SourceDict,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceWorkerVersion {
     #[serde(rename = "versionId")]
     pub version_id: String,
@@ -165,8 +177,10 @@ pub struct ServiceWorkerVersion {
     pub typed_router_rules: Option<Vec<ServiceWorkerRouterRule>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ServiceWorkerVersionRunningStatus {
+    #[default]
     #[serde(rename = "stopped")]
     Stopped,
     #[serde(rename = "starting")]
@@ -177,8 +191,10 @@ pub enum ServiceWorkerVersionRunningStatus {
     Stopping,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ServiceWorkerVersionStatus {
+    #[default]
     #[serde(rename = "new")]
     New,
     #[serde(rename = "installing")]
@@ -193,7 +209,8 @@ pub enum ServiceWorkerVersionStatus {
     Redundant,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct WorkerRegistrationUpdated {
     #[serde(rename = "registrations")]
     pub registrations: Vec<ServiceWorkerRegistration>,
@@ -203,7 +220,8 @@ impl Event for WorkerRegistrationUpdated {
     const METHOD: &'static str = "ServiceWorker.workerRegistrationUpdated";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct WorkerVersionUpdated {
     #[serde(rename = "versions")]
     pub versions: Vec<ServiceWorkerVersion>,

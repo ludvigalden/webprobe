@@ -1,0 +1,14 @@
+# The real-browser work tests. Every case drives a real browser
+# through the lease and the CDP driver: the full class resolves the
+# managed chromium install, the light class runs the binary --light
+# names (the nightly lightpanda by default). A missing browser, or a
+# missing webprobe binary where a case needs one, is a loud suite
+# failure, never a skip. Cases run in order, each in its own scratch.
+#
+# case                        options
+drive-full-journey                class=full
+drive-light-journey               class=light
+drive-full-sigstop               class=full mode=sigstop
+drive-light-crashed-mid-connect  class=light mode=crashed-mid-connect
+drive-light-crashed-mid-run      class=light mode=crashed-mid-run
+drive-unknown-light              mode=unknown-light

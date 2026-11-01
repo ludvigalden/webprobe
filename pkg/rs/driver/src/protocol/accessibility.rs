@@ -2,7 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AxNode {
     #[serde(rename = "nodeId")]
     pub node_id: AxNodeId,
@@ -54,7 +55,8 @@ pub struct AxNode {
 
 pub type AxNodeId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AxProperty {
     #[serde(rename = "name")]
     pub name: AxPropertyName,
@@ -62,8 +64,10 @@ pub struct AxProperty {
     pub value: AxValue,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AxPropertyName {
+    #[default]
     #[serde(rename = "actions")]
     Actions,
     #[serde(rename = "busy")]
@@ -182,7 +186,8 @@ pub enum AxPropertyName {
     Uninteresting,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AxRelatedNode {
     #[serde(rename = "backendDOMNodeId")]
     pub backend_dom_node_id: super::dom::BackendNodeId,
@@ -192,7 +197,8 @@ pub struct AxRelatedNode {
     pub text: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AxValue {
     #[serde(rename = "type")]
     pub r#type: AxValueType,
@@ -208,8 +214,10 @@ pub struct AxValue {
     pub sources: Option<Vec<AxValueSource>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AxValueNativeSourceType {
+    #[default]
     #[serde(rename = "description")]
     Description,
     #[serde(rename = "figcaption")]
@@ -232,7 +240,8 @@ pub enum AxValueNativeSourceType {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AxValueSource {
     #[serde(rename = "type")]
     pub r#type: AxValueSourceType,
@@ -274,8 +283,10 @@ pub struct AxValueSource {
     pub invalid_reason: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AxValueSourceType {
+    #[default]
     #[serde(rename = "attribute")]
     Attribute,
     #[serde(rename = "implicit")]
@@ -290,8 +301,10 @@ pub enum AxValueSourceType {
     RelatedElement,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AxValueType {
+    #[default]
     #[serde(rename = "boolean")]
     Boolean,
     #[serde(rename = "tristate")]

@@ -3,7 +3,8 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AddBindingParams {
     #[serde(rename = "name")]
     pub name: String,
@@ -26,10 +27,12 @@ impl Command for AddBindingParams {
     type Returns = AddBindingReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AddBindingReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BindingCalled {
     #[serde(rename = "name")]
     pub name: String,
@@ -43,7 +46,8 @@ impl Event for BindingCalled {
     const METHOD: &'static str = "Runtime.bindingCalled";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CallArgument {
     #[serde(rename = "value", default, skip_serializing_if = "Option::is_none")]
     pub value: Option<serde_json::Value>,
@@ -57,7 +61,8 @@ pub struct CallArgument {
     pub object_id: Option<RemoteObjectId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CallFrame {
     #[serde(rename = "functionName")]
     pub function_name: String,
@@ -71,7 +76,8 @@ pub struct CallFrame {
     pub column_number: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CallFunctionOnParams {
     #[serde(rename = "functionDeclaration")]
     pub function_declaration: String,
@@ -142,7 +148,8 @@ impl Command for CallFunctionOnParams {
     type Returns = CallFunctionOnReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CallFunctionOnReturns {
     #[serde(rename = "result")]
     pub result: RemoteObject,
@@ -154,7 +161,8 @@ pub struct CallFunctionOnReturns {
     pub exception_details: Option<ExceptionDetails>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ConsoleApiCalled {
     #[serde(rename = "type")]
     pub r#type: ConsoleApiCalledType,
@@ -178,8 +186,10 @@ impl Event for ConsoleApiCalled {
     const METHOD: &'static str = "Runtime.consoleAPICalled";
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ConsoleApiCalledType {
+    #[default]
     #[serde(rename = "log")]
     Log,
     #[serde(rename = "debug")]
@@ -218,7 +228,8 @@ pub enum ConsoleApiCalledType {
     TimeEnd,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CustomPreview {
     #[serde(rename = "header")]
     pub header: String,
@@ -230,7 +241,8 @@ pub struct CustomPreview {
     pub body_getter_id: Option<RemoteObjectId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DeepSerializedValue {
     #[serde(rename = "type")]
     pub r#type: DeepSerializedValueType,
@@ -246,8 +258,10 @@ pub struct DeepSerializedValue {
     pub weak_local_object_reference: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DeepSerializedValueType {
+    #[default]
     #[serde(rename = "undefined")]
     Undefined,
     #[serde(rename = "null")]
@@ -298,7 +312,8 @@ pub enum DeepSerializedValueType {
     Generator,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableParams {}
 
 impl Command for EnableParams {
@@ -306,10 +321,12 @@ impl Command for EnableParams {
     type Returns = EnableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EntryPreview {
     #[serde(rename = "key", default, skip_serializing_if = "Option::is_none")]
     pub key: Option<ObjectPreview>,
@@ -317,7 +334,8 @@ pub struct EntryPreview {
     pub value: ObjectPreview,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EvaluateParams {
     #[serde(rename = "expression")]
     pub expression: String,
@@ -402,7 +420,8 @@ impl Command for EvaluateParams {
     type Returns = EvaluateReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EvaluateReturns {
     #[serde(rename = "result")]
     pub result: RemoteObject,
@@ -414,7 +433,8 @@ pub struct EvaluateReturns {
     pub exception_details: Option<ExceptionDetails>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExceptionDetails {
     #[serde(rename = "exceptionId")]
     pub exception_id: i64,
@@ -450,7 +470,8 @@ pub struct ExceptionDetails {
     pub exception_meta_data: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExceptionThrown {
     #[serde(rename = "timestamp")]
     pub timestamp: Timestamp,
@@ -462,7 +483,8 @@ impl Event for ExceptionThrown {
     const METHOD: &'static str = "Runtime.exceptionThrown";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExecutionContextCreated {
     #[serde(rename = "context")]
     pub context: ExecutionContextDescription,
@@ -472,7 +494,8 @@ impl Event for ExecutionContextCreated {
     const METHOD: &'static str = "Runtime.executionContextCreated";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExecutionContextDescription {
     #[serde(rename = "id")]
     pub id: ExecutionContextId,
@@ -486,7 +509,8 @@ pub struct ExecutionContextDescription {
     pub aux_data: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExecutionContextDestroyed {
     #[serde(rename = "executionContextId")]
     pub execution_context_id: ExecutionContextId,
@@ -500,14 +524,16 @@ impl Event for ExecutionContextDestroyed {
 
 pub type ExecutionContextId = i64;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ExecutionContextsCleared {}
 
 impl Event for ExecutionContextsCleared {
     const METHOD: &'static str = "Runtime.executionContextsCleared";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetPropertiesParams {
     #[serde(rename = "objectId")]
     pub object_id: RemoteObjectId,
@@ -542,7 +568,8 @@ impl Command for GetPropertiesParams {
     type Returns = GetPropertiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetPropertiesReturns {
     #[serde(rename = "result")]
     pub result: Vec<PropertyDescriptor>,
@@ -566,7 +593,8 @@ pub struct GetPropertiesReturns {
     pub exception_details: Option<ExceptionDetails>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct InternalPropertyDescriptor {
     #[serde(rename = "name")]
     pub name: String,
@@ -574,7 +602,8 @@ pub struct InternalPropertyDescriptor {
     pub value: Option<RemoteObject>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ObjectPreview {
     #[serde(rename = "type")]
     pub r#type: ObjectPreviewType,
@@ -594,8 +623,10 @@ pub struct ObjectPreview {
     pub entries: Option<Vec<EntryPreview>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ObjectPreviewSubtype {
+    #[default]
     #[serde(rename = "array")]
     Array,
     #[serde(rename = "null")]
@@ -640,8 +671,10 @@ pub enum ObjectPreviewSubtype {
     Trustedtype,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ObjectPreviewType {
+    #[default]
     #[serde(rename = "object")]
     Object,
     #[serde(rename = "function")]
@@ -660,7 +693,8 @@ pub enum ObjectPreviewType {
     Bigint,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PrivatePropertyDescriptor {
     #[serde(rename = "name")]
     pub name: String,
@@ -672,7 +706,8 @@ pub struct PrivatePropertyDescriptor {
     pub set: Option<RemoteObject>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PropertyDescriptor {
     #[serde(rename = "name")]
     pub name: String,
@@ -696,7 +731,8 @@ pub struct PropertyDescriptor {
     pub symbol: Option<RemoteObject>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PropertyPreview {
     #[serde(rename = "name")]
     pub name: String,
@@ -714,8 +750,10 @@ pub struct PropertyPreview {
     pub subtype: Option<PropertyPreviewSubtype>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum PropertyPreviewSubtype {
+    #[default]
     #[serde(rename = "array")]
     Array,
     #[serde(rename = "null")]
@@ -760,8 +798,10 @@ pub enum PropertyPreviewSubtype {
     Trustedtype,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum PropertyPreviewType {
+    #[default]
     #[serde(rename = "object")]
     Object,
     #[serde(rename = "function")]
@@ -782,7 +822,8 @@ pub enum PropertyPreviewType {
     Bigint,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReleaseObjectParams {
     #[serde(rename = "objectId")]
     pub object_id: RemoteObjectId,
@@ -793,10 +834,12 @@ impl Command for ReleaseObjectParams {
     type Returns = ReleaseObjectReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReleaseObjectReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RemoteObject {
     #[serde(rename = "type")]
     pub r#type: RemoteObjectType,
@@ -838,8 +881,10 @@ pub struct RemoteObject {
 
 pub type RemoteObjectId = String;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RemoteObjectSubtype {
+    #[default]
     #[serde(rename = "array")]
     Array,
     #[serde(rename = "null")]
@@ -884,8 +929,10 @@ pub enum RemoteObjectSubtype {
     Trustedtype,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RemoteObjectType {
+    #[default]
     #[serde(rename = "object")]
     Object,
     #[serde(rename = "function")]
@@ -906,7 +953,8 @@ pub enum RemoteObjectType {
 
 pub type ScriptId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SerializationOptions {
     #[serde(rename = "serialization")]
     pub serialization: SerializationOptionsSerialization,
@@ -920,8 +968,10 @@ pub struct SerializationOptions {
     pub additional_parameters: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SerializationOptionsSerialization {
+    #[default]
     #[serde(rename = "deep")]
     Deep,
     #[serde(rename = "json")]
@@ -930,7 +980,8 @@ pub enum SerializationOptionsSerialization {
     IdOnly,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StackTrace {
     #[serde(
         rename = "description",
@@ -946,7 +997,8 @@ pub struct StackTrace {
     pub parent_id: Option<StackTraceId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct StackTraceId {
     #[serde(rename = "id")]
     pub id: String,

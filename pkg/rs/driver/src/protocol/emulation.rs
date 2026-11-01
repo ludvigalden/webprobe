@@ -3,7 +3,8 @@
 use super::Command;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClearDeviceMetricsOverrideParams {}
 
 impl Command for ClearDeviceMetricsOverrideParams {
@@ -11,24 +12,29 @@ impl Command for ClearDeviceMetricsOverrideParams {
     type Returns = ClearDeviceMetricsOverrideReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClearDeviceMetricsOverrideReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DevicePosture {
     #[serde(rename = "type")]
     pub r#type: DevicePostureType,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DevicePostureType {
+    #[default]
     #[serde(rename = "continuous")]
     Continuous,
     #[serde(rename = "folded")]
     Folded,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisplayFeature {
     #[serde(rename = "orientation")]
     pub orientation: DisplayFeatureOrientation,
@@ -38,15 +44,18 @@ pub struct DisplayFeature {
     pub mask_length: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DisplayFeatureOrientation {
+    #[default]
     #[serde(rename = "vertical")]
     Vertical,
     #[serde(rename = "horizontal")]
     Horizontal,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MediaFeature {
     #[serde(rename = "name")]
     pub name: String,
@@ -54,7 +63,8 @@ pub struct MediaFeature {
     pub value: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ScreenOrientation {
     #[serde(rename = "type")]
     pub r#type: ScreenOrientationType,
@@ -62,8 +72,10 @@ pub struct ScreenOrientation {
     pub angle: i64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ScreenOrientationType {
+    #[default]
     #[serde(rename = "portraitPrimary")]
     PortraitPrimary,
     #[serde(rename = "portraitSecondary")]
@@ -74,7 +86,8 @@ pub enum ScreenOrientationType {
     LandscapeSecondary,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetDeviceMetricsOverrideParams {
     #[serde(rename = "width")]
     pub width: i64,
@@ -159,34 +172,42 @@ impl Command for SetDeviceMetricsOverrideParams {
     type Returns = SetDeviceMetricsOverrideReturns;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SetDeviceMetricsOverrideParamsScrollbarType {
+    #[default]
     #[serde(rename = "overlay")]
     Overlay,
     #[serde(rename = "default")]
     Default,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SetDeviceMetricsOverrideParamsTextLayoutMode {
+    #[default]
     #[serde(rename = "mobile")]
     Mobile,
     #[serde(rename = "default")]
     Default,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SetDeviceMetricsOverrideParamsViewportMeta {
+    #[default]
     #[serde(rename = "enable")]
     Enable,
     #[serde(rename = "default")]
     Default,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetDeviceMetricsOverrideReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetEmulatedMediaParams {
     #[serde(rename = "media", default, skip_serializing_if = "Option::is_none")]
     pub media: Option<String>,
@@ -199,10 +220,12 @@ impl Command for SetEmulatedMediaParams {
     type Returns = SetEmulatedMediaReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetEmulatedMediaReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetLocaleOverrideParams {
     #[serde(rename = "locale", default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
@@ -213,10 +236,12 @@ impl Command for SetLocaleOverrideParams {
     type Returns = SetLocaleOverrideReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetLocaleOverrideReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetScriptExecutionDisabledParams {
     #[serde(rename = "value")]
     pub value: bool,
@@ -227,10 +252,12 @@ impl Command for SetScriptExecutionDisabledParams {
     type Returns = SetScriptExecutionDisabledReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetScriptExecutionDisabledReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetTimezoneOverrideParams {
     #[serde(rename = "timezoneId")]
     pub timezone_id: String,
@@ -241,10 +268,12 @@ impl Command for SetTimezoneOverrideParams {
     type Returns = SetTimezoneOverrideReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetTimezoneOverrideReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetTouchEmulationEnabledParams {
     #[serde(rename = "enabled")]
     pub enabled: bool,
@@ -261,5 +290,6 @@ impl Command for SetTouchEmulationEnabledParams {
     type Returns = SetTouchEmulationEnabledReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetTouchEmulationEnabledReturns {}

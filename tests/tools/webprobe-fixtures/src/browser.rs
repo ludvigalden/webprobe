@@ -37,6 +37,7 @@ pub(crate) fn arrange(
     args: &mut Vec<String>,
 ) -> Result<Arranged, String> {
     let stubs = suite.join("run").join("bin");
+    let cdp = case.option("cdp") == Some("yes");
     let mut arranged = Arranged {
         install: None,
         expected: None,
@@ -63,7 +64,12 @@ pub(crate) fn arrange(
             path = format!("{}:{path}", dir.display());
             continue;
         }
-        let (given, expected) = override_path(spec, stub, &stubs, scratch, home, command)?;
+        let source = match spec {
+            // The CDP-speaking stand-in this tool re-executes.
+            "cdpstub" => Some(cdp_stub(scratch, stub)?),
+            _ => None,
+        };
+        let (given, expected) = override_path(spec, stub, &stubs, scratch, home, command, source)?;
         arranged.expected = expected;
         match case.option("via") {
             Some("flag") => args.extend([flag.to_owned(), given]),
@@ -106,7 +112,14 @@ pub(crate) fn arrange(
             Some("pinned-foreign") => Some(pinned_artifact(kind)?),
             Some(other) => return Err(format!("artifact={other} is not pinned-foreign")),
         };
-        let binary = install(&root, kind, &stubs.join(stub), stub, artifact)?;
+        // A launched install needs the CDP stand-in; an install the run
+        // never launches keeps the shell stand-in.
+        let source = if cdp {
+            cdp_stub(scratch, stub)?
+        } else {
+            stubs.join(stub)
+        };
+        let binary = install(&root, kind, &source, stub, artifact)?;
         if case.option("tamper") == Some("yes") {
             let mut bytes = fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
             bytes.extend_from_slice(b"# altered after install\n");
@@ -126,7 +139,8 @@ pub(crate) fn arrange(
 }
 
 /// The override as given and the realpath the run should launch. The
-/// shapes are the suite header's `full=`/`light=` values.
+/// shapes are the suite header's `full=`/`light=` values; `stand_in` is
+/// the CDP stand-in's path for the `cdpstub` shape.
 fn override_path(
     spec: &str,
     stub: &str,
@@ -134,12 +148,19 @@ fn override_path(
     scratch: &Path,
     home: &Path,
     command: &mut Command,
+    stand_in: Option<PathBuf>,
 ) -> Result<(String, Option<PathBuf>), String> {
     let s = |p: &Path| p.to_string_lossy().into_owned();
     match spec {
         "stub" => {
             let real = stubs.join(stub);
             Ok((s(&real), Some(real)))
+        }
+        // The CDP-speaking stand-in: this binary re-executed in stub
+        // mode, wrapped so the launch shape is an executable file.
+        "cdpstub" => {
+            let path = stand_in.ok_or("the CDP stand-in was not staged")?;
+            Ok((s(&path), Some(path)))
         }
         "relative" => Ok((format!("bin/{stub}"), None)),
         // Resolves, but fails every launch form.
@@ -203,6 +224,33 @@ fn override_path(
              link-into-playwright, in-xdg-cache, aliased-home-cache or path-only"
         )),
     }
+}
+
+/// The CDP stand-in for `stub` (`chrome`/`lightpanda`): a wrapper
+/// re-executing this tool in stand-in mode, staged in the case's
+/// scratch.
+fn cdp_stub(scratch: &Path, stub: &str) -> Result<PathBuf, String> {
+    let dir = scratch.join("cdp");
+    make_dir(&dir)?;
+    let path = dir.join(stub);
+    let exe = std::env::current_exe().map_err(|e| format!("this tool's path: {e}"))?;
+    let mode = if stub == "chrome" {
+        "chromium"
+    } else {
+        "lightpanda"
+    };
+    fs::write(
+        &path,
+        format!(
+            "#!/bin/sh\nexec {} __cdpstub {} \"$@\"\n",
+            exe.display(),
+            mode
+        ),
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
 }
 
 /// A fake managed install of `kind` at the fixture version: the stub as

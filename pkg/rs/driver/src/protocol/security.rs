@@ -5,8 +5,10 @@ use serde::{Deserialize, Serialize};
 
 pub type CertificateId = i64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MixedContentType {
+    #[default]
     #[serde(rename = "blockable")]
     Blockable,
     #[serde(rename = "optionally-blockable")]
@@ -15,8 +17,10 @@ pub enum MixedContentType {
     None,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SecurityState {
+    #[default]
     #[serde(rename = "unknown")]
     Unknown,
     #[serde(rename = "neutral")]
@@ -31,7 +35,8 @@ pub enum SecurityState {
     InsecureBroken,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetIgnoreCertificateErrorsParams {
     #[serde(rename = "ignore")]
     pub ignore: bool,
@@ -42,5 +47,6 @@ impl Command for SetIgnoreCertificateErrorsParams {
     type Returns = SetIgnoreCertificateErrorsReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetIgnoreCertificateErrorsReturns {}

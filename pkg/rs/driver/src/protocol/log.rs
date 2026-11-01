@@ -3,7 +3,8 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableParams {}
 
 impl Command for DisableParams {
@@ -11,10 +12,12 @@ impl Command for DisableParams {
     type Returns = DisableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableParams {}
 
 impl Command for EnableParams {
@@ -22,10 +25,12 @@ impl Command for EnableParams {
     type Returns = EnableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EntryAdded {
     #[serde(rename = "entry")]
     pub entry: LogEntry,
@@ -35,7 +40,8 @@ impl Event for EntryAdded {
     const METHOD: &'static str = "Log.entryAdded";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LogEntry {
     #[serde(rename = "source")]
     pub source: LogEntrySource,
@@ -73,14 +79,18 @@ pub struct LogEntry {
     pub args: Option<Vec<super::runtime::RemoteObject>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum LogEntryCategory {
+    #[default]
     #[serde(rename = "cors")]
     Cors,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum LogEntryLevel {
+    #[default]
     #[serde(rename = "verbose")]
     Verbose,
     #[serde(rename = "info")]
@@ -91,8 +101,10 @@ pub enum LogEntryLevel {
     Error,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum LogEntrySource {
+    #[default]
     #[serde(rename = "xml")]
     Xml,
     #[serde(rename = "javascript")]

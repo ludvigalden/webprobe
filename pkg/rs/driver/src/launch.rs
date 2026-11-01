@@ -1,0 +1,387 @@
+//! Launch: the grant places the browser, the backend names the
+//! endpoint, the transport connects and proves itself with
+//! `Browser.getVersion`. Each step is a separate call, so the binary
+//! holds its run lock only around the spawns.
+
+use std::io::Read;
+use std::net::SocketAddr;
+use std::path::Path;
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use webprobe_lease::{Class, Grant, Stream};
+
+use crate::Error;
+use crate::backend::Readiness;
+use crate::backend::{Spawned, chromium, lightpanda, program};
+use crate::declare::Identity;
+use crate::protocol::Command;
+use crate::protocol::target::CloseTargetParams;
+use crate::session::Session;
+use crate::transport::{CLOSE_BOUND, CloseReport, Transport};
+
+/// How long the endpoint may take to become connectable.
+const READY_CAP: Duration = Duration::from_secs(30);
+const POLL: Duration = Duration::from_millis(200);
+/// How long the `--version` form may run.
+const VERSION_CAP: Duration = Duration::from_secs(30);
+/// How much of a `--version` line is read.
+const VERSION_MAX: u64 = 4096;
+/// How long a stopped browser may take to exit once told to.
+const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// What a launch needs: the resolved binary, its class, the staged home
+/// (0o700, the caller's to create and remove), and the version the
+/// resolution named, when it named one.
+pub struct LaunchConfig<'a> {
+    pub binary: &'a Path,
+    pub class: Class,
+    pub home: &'a Path,
+    pub version: Option<&'a str>,
+}
+
+impl LaunchConfig<'_> {
+    /// The identity a resolved version names, when the resolution named
+    /// one; an override resolves its `--version` line instead.
+    pub fn named_identity(&self) -> Option<Identity> {
+        self.version
+            .map(|version| Identity::of(self.class, version))
+    }
+}
+
+/// Start the backend under `grant`: the child joins the grant's scope
+/// before its program runs, and its cgroup is witnessed against the
+/// scope. A grant without a scope refuses. (Named `start`, not
+/// `spawn`, so the launch-seam scan keeps every process start inside
+/// the lease's one `launch`.)
+pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error> {
+    let scope = grant.scope().ok_or(Error::LaunchWithoutGrant)?;
+    let (args, sandbox, readiness) = match cfg.class {
+        Class::Light => {
+            let port = lightpanda::pick_port(&grant.id().to_string())?;
+            (lightpanda::argv(port), None, Readiness::FixedPort(port))
+        }
+        _ => {
+            let (args, sandbox) = chromium::argv(cfg.home);
+            (
+                args,
+                sandbox,
+                Readiness::PortFile(chromium::profile(cfg.home)),
+            )
+        }
+    };
+    // The record's argv names the program; the launch takes the args.
+    let argv = {
+        let mut argv = vec![cfg.binary.to_string_lossy().into_owned()];
+        argv.extend(args.iter().cloned());
+        argv
+    };
+    let child = webprobe_lease::launch(grant, program(cfg.binary, cfg.home, &args))
+        .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
+    let pid = child.id();
+    let cgroup = read_cgroup(pid)?;
+    if cgroup != scope.rel() {
+        let mut child = child;
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Error::Protocol(format!(
+            "the child {pid} runs in {cgroup}, not the grant's scope {}",
+            scope.rel()
+        )));
+    }
+    Ok(Spawned {
+        child,
+        argv,
+        pid,
+        cgroup,
+        sandbox,
+        readiness,
+        retry: matches!(cfg.class, Class::Light),
+        url: String::new(),
+        class: cfg.class,
+    })
+}
+
+/// A version child under the same grant, for a binary the resolution
+/// could not name (an override). Waited outside any lock.
+pub struct VersionProbe {
+    child: Child,
+}
+
+impl VersionProbe {
+    /// Wait for the line, bounded: one line, a clean exit.
+    pub fn line(mut self) -> Result<String, Error> {
+        let status = wait_bounded(&mut self.child, VERSION_CAP)?;
+        let mut bytes = Vec::new();
+        if let Some(stdout) = self.child.stdout.take() {
+            let _ = stdout.take(VERSION_MAX + 1).read_to_end(&mut bytes);
+        }
+        let line = String::from_utf8_lossy(&bytes).trim().to_owned();
+        if !status.success() {
+            return Err(Error::BackendLaunchFailed(format!(
+                "the version form exited with {status}"
+            )));
+        }
+        if line.is_empty() || line.lines().count() != 1 || line.len() as u64 > VERSION_MAX {
+            return Err(Error::BackendLaunchFailed(format!(
+                "the version form printed {line:?}, not one version line"
+            )));
+        }
+        Ok(line)
+    }
+}
+
+/// Start the version child under `grant`. Chromium answers `--version`;
+/// lightpanda answers its `version` subcommand (it rejects `--version`
+/// outright), and that line is the only channel that names a nightly's
+/// revision.
+pub fn version_probe(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<VersionProbe, Error> {
+    grant.scope().ok_or(Error::LaunchWithoutGrant)?;
+    let argv = [match cfg.class {
+        Class::Light => "version".to_owned(),
+        _ => "--version".to_owned(),
+    }];
+    let form = program(cfg.binary, cfg.home, &argv).stdout(Stream::Piped);
+    let child = webprobe_lease::launch(grant, form)
+        .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
+    Ok(VersionProbe { child })
+}
+
+impl Spawned {
+    /// The endpoint once the backend can name it. Chromium names its
+    /// port in a file once it binds; lightpanda's port was picked
+    /// before the launch.
+    pub fn endpoint(&mut self) -> Result<(String, SocketAddr), Error> {
+        match &self.readiness {
+            Readiness::PortFile(profile) => {
+                let child = &mut self.child;
+                // The port file lands inside the profile directory
+                // itself.
+                chromium::endpoint(&profile.join("DevToolsActivePort"), &mut || {
+                    child.try_wait().ok().flatten()
+                })
+            }
+            Readiness::FixedPort(port) => Ok(lightpanda::endpoint(*port)),
+        }
+    }
+
+    /// Connect and prove the connection with `Browser.getVersion`. A
+    /// refused endpoint is retried under the readiness cap (the light
+    /// backend starts slower than it listens); once the TCP connection
+    /// stands, a peer that ends is a crash. A failed connect stops the
+    /// child.
+    pub fn connect(mut self, identity: Identity) -> Result<Driver, Error> {
+        let outcome = self.connect_and_prove();
+        match outcome {
+            Ok((transport, proof)) => Ok(Driver {
+                transport,
+                child: self.child,
+                argv: self.argv,
+                pid: self.pid,
+                cgroup: self.cgroup,
+                url: self.url,
+                sandbox: self.sandbox,
+                identity,
+                class: self.class,
+                targets: Vec::new(),
+                proof,
+                finished: false,
+            }),
+            Err(error) => {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                Err(error)
+            }
+        }
+    }
+
+    /// The connect and its `Browser.getVersion` proof, leaving the
+    /// endpoint on the spawned browser for the record.
+    fn connect_and_prove(&mut self) -> Result<(Transport, Value), Error> {
+        let (url, address) = self.endpoint()?;
+        self.url = url;
+        let waited = Instant::now();
+        let transport = loop {
+            match Transport::connect(&self.url, address) {
+                Ok(transport) => break transport,
+                Err(Error::BackendLaunchFailed(why)) => {
+                    if !self.retry || waited.elapsed() >= READY_CAP {
+                        return Err(Error::BackendLaunchFailed(why));
+                    }
+                    if let Ok(Some(status)) = self.child.try_wait() {
+                        return Err(Error::BackendLaunchFailed(format!(
+                            "the browser exited with {status} before it served {address}"
+                        )));
+                    }
+                    std::thread::sleep(POLL);
+                }
+                Err(other) => return Err(other),
+            }
+        };
+        let proof = transport.call(
+            "Browser.getVersion",
+            json!({}),
+            None,
+            Duration::from_secs(5),
+        )?;
+        Ok((transport, proof))
+    }
+}
+
+/// A connected browser: its transport, its child, and what a run
+/// records about both. Closing it is the whole teardown.
+pub struct Driver {
+    transport: Transport,
+    child: Child,
+    /// The argv as launched.
+    pub argv: Vec<String>,
+    pub pid: u32,
+    pub cgroup: String,
+    /// The websocket endpoint the proof connected to.
+    pub url: String,
+    /// The chromium sandbox posture, chromium only.
+    pub sandbox: Option<&'static str>,
+    identity: Identity,
+    class: Class,
+    targets: Vec<String>,
+    /// What `Browser.getVersion` answered.
+    pub proof: Value,
+    finished: bool,
+}
+
+impl Driver {
+    /// What the identity allows this binary to declare.
+    pub fn identity(&self) -> &Identity {
+        &self.identity
+    }
+
+    /// The declared capability set for this binary.
+    pub fn capabilities(&self) -> webprobe_plan::Declaration {
+        self.identity.declaration(self.class)
+    }
+
+    /// Attach a new target and enable its domains.
+    pub fn attach(&mut self, url: &str) -> Result<Session, Error> {
+        let session = crate::session::attach(&self.transport, url, self.class)?;
+        self.targets.push(session.target_id.clone());
+        Ok(session)
+    }
+
+    /// Close one target; the session ends with it.
+    pub fn close_target(&mut self, session: &Session) -> Result<(), Error> {
+        close_target(&self.transport, &session.target_id)?;
+        self.targets.retain(|target| target != &session.target_id);
+        Ok(())
+    }
+
+    /// The transport, for callers that need a raw call or a
+    /// subscription.
+    pub fn transport(&self) -> &Transport {
+        &self.transport
+    }
+
+    /// The whole teardown, in order: close every target, close the
+    /// websocket gracefully and join the reader, then stop the child.
+    /// Each step is bounded; a step that fails does not stop the next,
+    /// because the caller's grant release — which ends the whole scope —
+    /// must still find this teardown done. Release happens after this
+    /// returns.
+    pub fn close(mut self) -> Teardown {
+        self.finished = true;
+        while let Some(target) = self.targets.pop() {
+            let _ = close_target(&self.transport, &target);
+        }
+        let close = self.transport.close(CLOSE_BOUND);
+        let exit = stop(&mut self.child);
+        Teardown { close, exit }
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn close_target(transport: &Transport, target: &str) -> Result<(), Error> {
+    let params = CloseTargetParams {
+        target_id: target.to_owned(),
+    };
+    let params = serde_json::to_value(&params)
+        .map_err(|error| Error::Protocol(format!("{}: {error}", CloseTargetParams::METHOD)))?;
+    transport.call(
+        CloseTargetParams::METHOD,
+        params,
+        None,
+        Duration::from_secs(5),
+    )?;
+    Ok(())
+}
+
+/// How the teardown ended.
+pub struct Teardown {
+    /// The websocket close handshake.
+    pub close: CloseReport,
+    /// The child's exit code once stopped.
+    pub exit: Option<i32>,
+}
+
+/// SIGTERM, a bounded grace, then SIGKILL; always reaped.
+fn stop(child: &mut Child) -> Option<i32> {
+    if let Ok(Some(status)) = child.try_wait() {
+        return status.code();
+    }
+    let pid = libc::pid_t::try_from(child.id()).unwrap_or(0);
+    // SAFETY: kill only reads its arguments; the child is not reaped,
+    // so its pid cannot name another process.
+    if pid > 0 && unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+        let started = Instant::now();
+        while started.elapsed() < STOP_GRACE {
+            if let Ok(Some(status)) = child.try_wait() {
+                return status.code();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let _ = child.kill();
+    child.wait().ok().and_then(|status| status.code())
+}
+
+/// Wait for the child, bounded.
+fn wait_bounded(child: &mut Child, cap: Duration) -> Result<std::process::ExitStatus, Error> {
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) if started.elapsed() >= cap => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(Error::BackendLaunchFailed(format!(
+                    "the version form did not finish within {} ms",
+                    cap.as_millis()
+                )));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => return Err(Error::BackendCrashed(error.to_string())),
+        }
+    }
+}
+
+/// The unified-hierarchy path of `pid`, from `/proc/<pid>/cgroup`.
+fn read_cgroup(pid: u32) -> Result<String, Error> {
+    let path = Path::new("/proc").join(pid.to_string()).join("cgroup");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| Error::BackendLaunchFailed(format!("{}: {error}", path.display())))?;
+    let mut unified = text.lines().filter_map(|line| line.strip_prefix("0::"));
+    match (unified.next(), unified.next()) {
+        (Some(rel), None) => Ok(rel.to_owned()),
+        _ => Err(Error::Protocol(format!(
+            "{} has no single unified entry",
+            path.display()
+        ))),
+    }
+}

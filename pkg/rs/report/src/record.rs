@@ -104,6 +104,12 @@ pub enum Limitation {
     /// The document was refused for a secret literal, and the input
     /// persists with the literal inside it.
     SecretLiteralRefused,
+    /// The browser was launched with its sandbox disabled, which only a
+    /// root caller gets.
+    SandboxDisabledAtRoot,
+    /// The launched binary's identity matches no verified revision, so
+    /// its capabilities are the class's conservative set.
+    UnverifiedBrowserIdentity,
 }
 
 impl Limitation {
@@ -118,11 +124,13 @@ impl Limitation {
             Limitation::MtlsNotOverQuic => "mtls-not-over-quic",
             Limitation::EachTruncated { .. } => "each-truncated",
             Limitation::SecretLiteralRefused => "secret-literal-refused",
+            Limitation::SandboxDisabledAtRoot => "sandbox-disabled-at-root",
+            Limitation::UnverifiedBrowserIdentity => "unverified-browser-identity",
         }
     }
 
     /// Every limitation kind; `EachTruncated` with no items.
-    pub const ALL: [Limitation; 8] = [
+    pub const ALL: [Limitation; 10] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::ScrollLazyLoadOnLight,
@@ -131,6 +139,8 @@ impl Limitation {
         Limitation::MtlsNotOverQuic,
         Limitation::EachTruncated { items: 0 },
         Limitation::SecretLiteralRefused,
+        Limitation::SandboxDisabledAtRoot,
+        Limitation::UnverifiedBrowserIdentity,
     ];
 }
 

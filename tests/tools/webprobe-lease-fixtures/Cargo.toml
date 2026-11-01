@@ -13,5 +13,6 @@ workspace = true
 libc = { workspace = true }
 serde_json = { workspace = true }
 webprobe = { path = "../../../tools/webprobe" }
+webprobe-driver = { path = "../../../pkg/rs/driver" }
 webprobe-lease = { path = "../../../pkg/rs/lease" }
 webprobe-report = { path = "../../../pkg/rs/report" }

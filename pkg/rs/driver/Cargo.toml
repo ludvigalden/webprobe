@@ -9,6 +9,10 @@ autotests = false
 workspace = true
 
 [dependencies]
+libc = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+thiserror = { workspace = true }
+tungstenite = { workspace = true }
 webprobe-plan = { path = "../plan" }
+webprobe-lease = { path = "../lease" }

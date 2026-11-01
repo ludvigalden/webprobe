@@ -82,7 +82,11 @@ A `verb=run` case names the binary its run resolves. The stand-ins in
 `webprobe.slice` grant scope; `serve` accepts one loopback connection.
 
 - `full=<shape>` and `light=<shape>` give the class's override:
-  `stub` (the stand-in), `broken` (resolves, then fails to launch),
+  `stub` (the stand-in), `cdpstub` (this suite's own binary re-executed
+  as a CDP-speaking stand-in: a websocket server on loopback answering
+  `Browser.getVersion`, chromium-named in `DevToolsActivePort` or
+  served on the port it was given, used by every case whose run
+  launches), `broken` (resolves, then fails to launch),
   `relative`, `missing`, `noexec` (a copy
   without execute bits), `directory`, `link-into-playwright` (a
   symlink whose target lies in `PLAYWRIGHT_BROWSERS_PATH`),
@@ -97,7 +101,9 @@ A `verb=run` case names the binary its run resolves. The stand-ins in
 - `install=chromium|lightpanda` builds a managed install of the
   stand-in under a scratch `WEBPROBE_BROWSERS_HOME`, with `current`
   pointing at it and an `INSTALL_INFO` recording its sha256 and a local
-  artifact; `install-root=default` puts it under `HOME` without naming
+  artifact; `cdp=yes` installs the CDP stand-in as the binary, for a
+  case whose run launches the managed install;
+  `install-root=default` puts it under `HOME` without naming
   the root; `artifact=pinned-foreign` records the newest artifact the
   committed manifest pins for the host (its sha256 and size, at that
   version) fetched from another URL, as an installer other than
@@ -126,7 +132,9 @@ A `verb=run` case names the binary its run resolves. The stand-ins in
   `policy=held` is the same for a case that holds the lock itself.
 
 `run/` holds these cases: a run whose binary resolves leases, launches
-it once under its grant and stops with exit 4 `driver-unavailable` for
+it once under its grant, drives it over CDP against the stand-in (a
+websocket connect proven by `Browser.getVersion`) and stops with exit 4
+`driver-unavailable` for
 each class and each source; one that resolves but fails its launch
 exits 4 `backend-launch-failed` with the grant released; an override wins over the environment and
 over a managed install, and an invalid override is refused rather than
@@ -525,9 +533,10 @@ grant-seam scan requires one `Grant` with private fields and no
 public `launch` taking `&Grant`; and every process start in the sources
 the binary links (`pkg/rs/{lease,plan,report,webprobe-kdl}`,
 `tools/webprobe`) inside that `launch`. The report code
-`launch-without-grant` stays in the code table and must be named by no
-other product source: a launch without a grant does not compile, so the
-code is unreachable by construction. Each file in `invalid/` opens with
+`launch-without-grant` is reachable only as the driver's refusal of a
+grant that never attached a scope: it may be named in the code table,
+the driver's error enum and launch, and the binary's mapping of it,
+and nowhere else. Each file in `invalid/` opens with
 `// expect-invalid: <scan>` and must fail that scan and only that one;
 each file in `valid/` must pass the never-unlink and fence scans, or the
 one scan its `// control: <scan>` header names. The files
@@ -563,7 +572,42 @@ lightpanda (by its absolute path, `/mnt/devbox/bin/lightpanda`) as
 `serve` on a free loopback port, the server's `/proc/<pid>/cgroup`
 must name the grant's scope, and after the holder is SIGKILLed and the
 next round reclaims it the server must be dead and its port closed. A
-host without that binary elides the case by name.
+host without that binary elides the case by name. Two further cases
+drive the managed chromium: a holder launches it headless (`--no-sandbox`
+only at euid 0) through the lease's `launch`, waits for its
+`DevToolsActivePort`, and is SIGKILLed, after which the reclaim kills
+the browser with its scope; and a holder that launches it through the
+driver, drives it over CDP, closes it whole (targets, websocket, child)
+while the grant is held and then leaves through the normal-exit
+boundary, whose fenced release stays under 500 ms. A missing managed
+install is a loud failure, never an elision.
+
+`drive/` is the real-browser work-test suite, run by
+`tests/tools/webprobe-drive`. Unlike every suite above it drives real
+browsers: the full class resolves the managed chromium through its
+`current` symlink, the light class runs the binary `--light` names (the
+nightly lightpanda at `/mnt/devbox/bin/lightpanda` by default), and a
+missing browser — or a missing `--binary webprobe` where a case needs
+the real binary — is a loud suite failure, never a skip. Every browser
+goes through the lease's `launch` under a real grant with a scope, and
+`/usr/bin/pgrep` is the second instrument for the teardown checks. The
+cases: a journey per class (connect proven by `Browser.getVersion`,
+create a target, attach flattened, enable the domains, navigate to a
+loopback-served page awaited on `Page.loadEventFired`, evaluate a
+marker, every pid in the scope witnessed in the grant's cgroup, close
+with the websocket close duration recorded — the light journey also
+checks the serve port lies below the kernel's ephemeral window); a
+SIGSTOPped full browser whose bounded close and whole-scope release
+still end with an empty scope; a light browser killed while the
+handshake stalls and one killed while a call waits, both failing
+`backend-crashed` by name; and an override built from the managed
+lightpanda, whose version matches no verified revision, run through
+`webprobe run` to exit 4 at the seam with the conservative light set
+and its note in `run.json`. Run it from the repository root:
+
+```sh
+webprobe-drive --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
+```
 
 `manifest/` is the fixture suite for the browser manifest's form check.
 Each `*.json` file is checked with `xtask manifest --check --file`, and

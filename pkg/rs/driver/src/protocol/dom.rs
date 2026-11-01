@@ -3,7 +3,8 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BackendNode {
     #[serde(rename = "nodeType")]
     pub node_type: i64,
@@ -15,7 +16,8 @@ pub struct BackendNode {
 
 pub type BackendNodeId = i64;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct BoxModel {
     #[serde(rename = "content")]
     pub content: Quad,
@@ -37,8 +39,10 @@ pub struct BoxModel {
     pub shape_outside: Option<ShapeOutsideInfo>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CompatibilityMode {
+    #[default]
     #[serde(rename = "QuirksMode")]
     QuirksMode,
     #[serde(rename = "LimitedQuirksMode")]
@@ -47,7 +51,8 @@ pub enum CompatibilityMode {
     NoQuirksMode,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DescribeNodeParams {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
@@ -70,20 +75,23 @@ impl Command for DescribeNodeParams {
     type Returns = DescribeNodeReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DescribeNodeReturns {
     #[serde(rename = "node")]
     pub node: Node,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DocumentUpdated {}
 
 impl Event for DocumentUpdated {
     const METHOD: &'static str = "DOM.documentUpdated";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableParams {
     #[serde(
         rename = "includeWhitespace",
@@ -98,18 +106,22 @@ impl Command for EnableParams {
     type Returns = EnableReturns;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum EnableParamsIncludeWhitespace {
+    #[default]
     #[serde(rename = "none")]
     None,
     #[serde(rename = "all")]
     All,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FocusParams {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
@@ -128,10 +140,12 @@ impl Command for FocusParams {
     type Returns = FocusReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FocusReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetBoxModelParams {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
@@ -150,13 +164,15 @@ impl Command for GetBoxModelParams {
     type Returns = GetBoxModelReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetBoxModelReturns {
     #[serde(rename = "model")]
     pub model: BoxModel,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetContentQuadsParams {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
@@ -175,13 +191,15 @@ impl Command for GetContentQuadsParams {
     type Returns = GetContentQuadsReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetContentQuadsReturns {
     #[serde(rename = "quads")]
     pub quads: Vec<Quad>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetDocumentParams {
     #[serde(rename = "depth", default, skip_serializing_if = "Option::is_none")]
     pub depth: Option<i64>,
@@ -194,13 +212,15 @@ impl Command for GetDocumentParams {
     type Returns = GetDocumentReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetDocumentReturns {
     #[serde(rename = "root")]
     pub root: Node,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetFrameOwnerParams {
     #[serde(rename = "frameId")]
     pub frame_id: super::page::FrameId,
@@ -211,7 +231,8 @@ impl Command for GetFrameOwnerParams {
     type Returns = GetFrameOwnerReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetFrameOwnerReturns {
     #[serde(rename = "backendNodeId")]
     pub backend_node_id: BackendNodeId,
@@ -219,7 +240,8 @@ pub struct GetFrameOwnerReturns {
     pub node_id: Option<NodeId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetOuterHtmlParams {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
@@ -244,13 +266,15 @@ impl Command for GetOuterHtmlParams {
     type Returns = GetOuterHtmlReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetOuterHtmlReturns {
     #[serde(rename = "outerHTML")]
     pub outer_html: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Node {
     #[serde(rename = "nodeId")]
     pub node_id: NodeId,
@@ -406,8 +430,10 @@ pub struct Node {
 
 pub type NodeId = i64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum PseudoType {
+    #[default]
     #[serde(rename = "first-line")]
     FirstLine,
     #[serde(rename = "first-letter")]
@@ -500,7 +526,8 @@ pub enum PseudoType {
 
 pub type Quad = Vec<f64>;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct QuerySelectorAllParams {
     #[serde(rename = "nodeId")]
     pub node_id: NodeId,
@@ -513,13 +540,15 @@ impl Command for QuerySelectorAllParams {
     type Returns = QuerySelectorAllReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct QuerySelectorAllReturns {
     #[serde(rename = "nodeIds")]
     pub node_ids: Vec<NodeId>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct QuerySelectorParams {
     #[serde(rename = "nodeId")]
     pub node_id: NodeId,
@@ -532,13 +561,15 @@ impl Command for QuerySelectorParams {
     type Returns = QuerySelectorReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct QuerySelectorReturns {
     #[serde(rename = "nodeId")]
     pub node_id: NodeId,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Rect {
     #[serde(rename = "x")]
     pub x: f64,
@@ -550,7 +581,8 @@ pub struct Rect {
     pub height: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RequestNodeParams {
     #[serde(rename = "objectId")]
     pub object_id: super::runtime::RemoteObjectId,
@@ -561,13 +593,15 @@ impl Command for RequestNodeParams {
     type Returns = RequestNodeReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RequestNodeReturns {
     #[serde(rename = "nodeId")]
     pub node_id: NodeId,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ResolveNodeParams {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
@@ -596,13 +630,15 @@ impl Command for ResolveNodeParams {
     type Returns = ResolveNodeReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ResolveNodeReturns {
     #[serde(rename = "object")]
     pub object: super::runtime::RemoteObject,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ScrollIntoViewIfNeededParams {
     #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
     pub node_id: Option<NodeId>,
@@ -623,10 +659,12 @@ impl Command for ScrollIntoViewIfNeededParams {
     type Returns = ScrollIntoViewIfNeededReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ScrollIntoViewIfNeededReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetFileInputFilesParams {
     #[serde(rename = "files")]
     pub files: Vec<String>,
@@ -647,11 +685,14 @@ impl Command for SetFileInputFilesParams {
     type Returns = SetFileInputFilesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetFileInputFilesReturns {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ShadowRootType {
+    #[default]
     #[serde(rename = "user-agent")]
     UserAgent,
     #[serde(rename = "open")]
@@ -660,7 +701,8 @@ pub enum ShadowRootType {
     Closed,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ShapeOutsideInfo {
     #[serde(rename = "bounds")]
     pub bounds: Quad,

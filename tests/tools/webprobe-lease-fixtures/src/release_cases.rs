@@ -74,6 +74,14 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
         ),
         Err(why) => report.elide("kill-reclaim-lightpanda", &why),
     }
+    report.check(
+        "kill-reclaim-chromium",
+        kill_reclaim_chromium(&dir.join("reclaim-chromium"), &mut scopes),
+    );
+    report.check(
+        "release-chromium-normal-exit",
+        release_chromium(&dir.join("release-chromium"), &mut scopes),
+    );
     report.check("release-cleanup", cleanup(&scopes));
 }
 
@@ -94,6 +102,16 @@ struct Holder {
 
 impl Holder {
     fn spawn(args: &[&str], fencestats: Option<&Path>) -> Result<Self, String> {
+        Self::spawn_env(args, fencestats, &[])
+    }
+
+    /// As [`Holder::spawn`], with extra environment pairs: a child mode
+    /// that resolves the managed install needs the browsers root.
+    fn spawn_env(
+        args: &[&str],
+        fencestats: Option<&Path>,
+        env: &[(&str, String)],
+    ) -> Result<Self, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let mut command = Command::new(exe);
         command
@@ -103,6 +121,9 @@ impl Holder {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        for (key, value) in env {
+            command.env(key, value);
+        }
         if let Some(path) = fencestats {
             command.env(webprobe_lease::FENCESTATS_ENV, path);
         }
@@ -582,6 +603,160 @@ fn kill_reclaim_lightpanda(dir: &Path, scopes: &mut Vec<PathBuf>) -> Result<(), 
     result
 }
 
+/// The managed browsers root the install lives under, honoring the
+/// same variables the binary does.
+fn browsers_root() -> Result<PathBuf, String> {
+    match std::env::var_os("WEBPROBE_BROWSERS_HOME") {
+        Some(home) => Ok(PathBuf::from(home)),
+        None => {
+            let base = match std::env::var_os("XDG_DATA_HOME") {
+                Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
+                _ => PathBuf::from(
+                    std::env::var_os("HOME").ok_or("neither HOME nor XDG_DATA_HOME is set")?,
+                )
+                .join(".local")
+                .join("share"),
+            };
+            Ok(base.join("webprobe").join("browsers"))
+        }
+    }
+}
+
+/// The managed chromium install: its binary and the version its
+/// install record names, through the `current` symlink. A missing or
+/// broken install is a loud failure, never an elision — the managed
+/// install is part of this suite's host.
+fn chromium() -> Result<(PathBuf, String), String> {
+    let current = browsers_root()?.join("chromium").join("current");
+    let info = fs::read_to_string(current.join("INSTALL_INFO"))
+        .map_err(|e| format!("{}: {e}", current.join("INSTALL_INFO").display()))?;
+    let info: serde_json::Value =
+        serde_json::from_str(&info).map_err(|e| format!("{}: {e}", current.display()))?;
+    let binary = info
+        .get("binary")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| format!("{} names no binary", current.display()))?;
+    let version = info
+        .get("version")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| format!("{} names no version", current.display()))?
+        .to_owned();
+    let path = current.join(binary);
+    match path.is_file() {
+        true => Ok((path, version)),
+        false => Err(format!("{} is not a file", path.display())),
+    }
+}
+
+/// Kill-reclaim with the managed chromium as the stand-in: the holder
+/// launches it headless in its scope, names its debug port, and is
+/// SIGKILLed; the next round reclaims the grant and the browser is
+/// gone with its scope.
+fn kill_reclaim_chromium(dir: &Path, scopes: &mut Vec<PathBuf>) -> Result<(), String> {
+    let tree = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let profile = dir.join("profile");
+    let (binary, _version) = chromium()?;
+    let profile_text = profile.to_string_lossy().into_owned();
+    let root = browsers_root()?.to_string_lossy().into_owned();
+    let mut victim = Holder::spawn_env(
+        &["__holder-chromium", &tree, &profile_text],
+        None,
+        &[("WEBPROBE_BROWSERS_HOME", root)],
+    )?;
+    let dead = victim.ready(scopes)?;
+    let result = (|| {
+        let file = profile.join("DevToolsActivePort");
+        let until = Instant::now() + SERVE_LIMIT;
+        while !file.exists() {
+            if Instant::now() > until {
+                return Err("chromium named no debug port".to_owned());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        victim.child.kill().map_err(|e| e.to_string())?;
+        victim.child.wait().map_err(|e| e.to_string())?;
+        drop(victim.stdin.take());
+        if gone(dead.standin) {
+            return Err("the browser died with its holder; nothing to reclaim".to_owned());
+        }
+        let ledger = ledger_at(dir)?;
+        let parent = ledger
+            .parent_slice(&Source::host())
+            .map_err(|e| e.to_string())?;
+        let request = Request::new(64, 100).ok_or("a zero request")?;
+        let now = now_ms().map_err(|e| e.to_string())?;
+        let round = ledger
+            .admit_round(&Source::host(), &parent.cpu_stat(), request, false, now)
+            .map_err(|e| e.to_string())?;
+        if round.reaped != 1 || round.reclaimed != 1 {
+            return Err(format!(
+                "reaped {} and reclaimed {}, want 1 and 1",
+                round.reaped, round.reclaimed
+            ));
+        }
+        if !dir
+            .join("ledger/grants")
+            .join(format!("{}.revoked", dead.id))
+            .exists()
+        {
+            return Err("no .revoked marker".to_owned());
+        }
+        released(&dir.join("ledger"), &dead, true)?;
+        println!(
+            "  reclaim-chromium: holder killed with {} headless in {}; marker written, \
+             record deleted, scope removed, browser {} dead",
+            binary.display(),
+            dead.scope.display(),
+            dead.standin
+        );
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = victim.child.kill();
+        let _ = victim.child.wait();
+    }
+    result
+}
+
+/// A chromium run released on the normal exit path: the browser is
+/// driven over CDP, closed whole (targets, websocket, child) while the
+/// grant is held, and the fenced release that follows stays cheap.
+fn release_chromium(dir: &Path, scopes: &mut Vec<PathBuf>) -> Result<(), String> {
+    let tree = dir.to_string_lossy().into_owned();
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stats = dir.join("fencestats");
+    let stats_text = stats.to_string_lossy().into_owned();
+    let root = browsers_root()?.to_string_lossy().into_owned();
+    let mut holder = Holder::spawn_env(
+        &["__guarded-chromium", &tree, &stats_text],
+        None,
+        &[("WEBPROBE_BROWSERS_HOME", root)],
+    )?;
+    let ready = holder.ready(scopes)?;
+    let out = holder.finish()?;
+    expect_exit(&out, Exit::Pass.code(), None)?;
+    released(&dir.join("ledger"), &ready, false)?;
+    let text = fs::read_to_string(&stats).map_err(|e| format!("fencestats: {e}"))?;
+    let held: Vec<u64> = text
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            (f.get(3) == Some(&"release")).then(|| f.get(2)?.parse().ok())?
+        })
+        .collect();
+    let [release_held] = held[..] else {
+        return Err(format!("{} fenced release(s), want 1", held.len()));
+    };
+    if release_held >= RELEASE_HELD_LIMIT_MS {
+        return Err(format!("the fenced release held {release_held} ms"));
+    }
+    println!(
+        "  release-chromium: {out}; scope and browser gone, fenced release held {release_held} ms"
+    );
+    Ok(())
+}
+
 /// Kill and remove every scope a case named that still exists; any
 /// left behind fails the suite.
 fn cleanup(scopes: &[PathBuf]) -> Result<(), String> {
@@ -736,6 +911,139 @@ pub(crate) fn child_holder_serve(args: &[String]) -> ExitCode {
         port.as_str(),
     ];
     hold_until_stdin_closes(Path::new(tree), "/nonexistent/serve", &argv)
+}
+
+/// `__holder-chromium <tree> <profile>`: as `__holder`, with the
+/// managed chromium launched headless as the stand-in, held once it
+/// has named its debug port. `--no-sandbox` only at euid 0.
+pub(crate) fn child_holder_chromium(args: &[String]) -> ExitCode {
+    let [tree, profile] = args else {
+        eprintln!("__holder-chromium <tree> <profile>");
+        return ExitCode::from(TOOL_FAILURE);
+    };
+    let (binary, _) = match chromium() {
+        Ok(found) => found,
+        Err(why) => {
+            eprintln!("holder: {why}");
+            return ExitCode::from(TOOL_FAILURE);
+        }
+    };
+    let mut argv = vec![
+        binary.to_string_lossy().into_owned(),
+        "--headless=new".to_owned(),
+        "--remote-debugging-port=0".to_owned(),
+        format!("--user-data-dir={profile}"),
+    ];
+    if crate::euid() == 0 {
+        argv.push("--no-sandbox".to_owned());
+    }
+    let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let (grant, ready) =
+        match hold_with_standin(Path::new(tree), "/nonexistent/chromium", &words, 1) {
+            Ok(held) => held,
+            Err(why) => {
+                eprintln!("holder: {why}");
+                return ExitCode::from(TOOL_FAILURE);
+            }
+        };
+    let file = Path::new(profile).join("DevToolsActivePort");
+    let until = Instant::now() + Duration::from_secs(30);
+    while !file.exists() {
+        if Instant::now() > until {
+            eprintln!("holder: chromium named no debug port");
+            return ExitCode::from(TOOL_FAILURE);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    say_ready(&ready);
+    let mut sink = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut sink);
+    match grant.release(&mut |_| {}) {
+        Ok(_) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("holder: {e}");
+            ExitCode::from(TOOL_FAILURE)
+        }
+    }
+}
+
+/// `__guarded-chromium <tree> <fencestats>`: takes a grant, launches
+/// the managed chromium through the driver, drives it over CDP, closes
+/// it whole while the grant is held, then leaves through the binary's
+/// normal-exit boundary, which releases.
+pub(crate) fn child_guarded_chromium(args: &[String]) -> ExitCode {
+    let [tree, stats] = args else {
+        eprintln!("__guarded-chromium <tree> <fencestats>");
+        return ExitCode::from(TOOL_FAILURE);
+    };
+    let tree = PathBuf::from(tree);
+    // SAFETY: this child mode runs before any thread exists.
+    unsafe { std::env::set_var(webprobe_lease::FENCESTATS_ENV, stats) };
+    let exit = webprobe::guarded(|boundary| {
+        let (binary, version) = match chromium() {
+            Ok(found) => found,
+            Err(why) => {
+                eprintln!("holder: {why}");
+                return Exit::Infra;
+            }
+        };
+        let home =
+            std::env::temp_dir().join(format!("webprobe-lease-chromium-{}", std::process::id()));
+        if let Err(e) = fs::create_dir_all(&home) {
+            eprintln!("holder: {home:?}: {e}");
+            return Exit::Infra;
+        }
+        let held: Result<(webprobe_lease::Grant<'_>, Ready), String> = (|| {
+            let ledger: &'static Ledger = Box::leak(Box::new(ledger_at(&tree)?));
+            let parent = ledger
+                .parent_slice(&Source::host())
+                .map_err(|e| e.to_string())?;
+            let mut grant = granted_at(ledger, &parent, "holder", 512, 400, "/nonexistent/run")?;
+            let scope = grant
+                .attach_scope(&parent)
+                .map_err(|e| e.to_string())?
+                .dir()
+                .to_path_buf();
+            let cfg = webprobe_driver::LaunchConfig {
+                binary: &binary,
+                class: Class::Full,
+                home: &home,
+                version: Some(&version),
+            };
+            let identity = webprobe_driver::Identity::of(Class::Full, &version);
+            let driver = webprobe_driver::launch::start(&grant, &cfg)
+                .and_then(|spawned| spawned.connect(identity))
+                .map_err(|e| e.to_string())?;
+            let pid = driver.pid;
+            // The whole teardown while the grant is held; the fenced
+            // release after it must stay cheap.
+            let _ = driver.close();
+            let ready = Ready {
+                id: grant.id().to_string(),
+                standin: pid as i32,
+                scope,
+            };
+            Ok((grant, ready))
+        })();
+        let _ = fs::remove_dir_all(&home);
+        let (grant, ready) = match held {
+            Ok(held) => held,
+            Err(why) => {
+                eprintln!("holder: {why}");
+                return Exit::Infra;
+            }
+        };
+        let Some(key) = LearnKey::new(DIGEST, Class::Light) else {
+            return Exit::Infra;
+        };
+        if let Err(why) = boundary.hold(grant, key) {
+            eprintln!("holder: {why}");
+            return Exit::Infra;
+        }
+        say_ready(&ready);
+        Exit::Pass
+    });
+    exit.into()
 }
 
 /// `__holder <tree> <artifact>`: takes a grant with a `sleep` stand-in,

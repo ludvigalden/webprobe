@@ -1,7 +1,18 @@
-//! One CDP driver behind one abstraction. Its only class-dependent state
-//! is a declared capability set.
+//! One CDP driver behind one abstraction. Its only class-dependent
+//! state is a declared capability set.
 
+mod backend;
 mod declare;
+mod error;
+pub mod launch;
+// Public as at the vendoring: the generated types are the protocol
+// surface tools construct commands from, and a private module would
+// dead-code every type no caller uses yet.
 pub mod protocol;
+pub mod session;
+pub mod transport;
 
-pub use declare::{FULL, LIGHT};
+pub use declare::{CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, FULL, Identity, LIGHT};
+pub use error::Error;
+pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
+pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};

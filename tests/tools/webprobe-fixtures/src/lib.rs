@@ -2,6 +2,7 @@
 //! suite replays outcome scripts through the report replay tool.
 
 mod browser;
+pub mod cdpstub;
 mod lease;
 mod levels;
 mod manifest;

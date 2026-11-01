@@ -146,6 +146,8 @@ pub fn main() -> ExitCode {
         Some("__guarded") => release_cases::child_guarded(&args[1..]),
         Some("__holder") => release_cases::child_holder(&args[1..]),
         Some("__holder-serve") => release_cases::child_holder_serve(&args[1..]),
+        Some("__holder-chromium") => release_cases::child_holder_chromium(&args[1..]),
+        Some("__guarded-chromium") => release_cases::child_guarded_chromium(&args[1..]),
         _ => {
             eprintln!("usage: webprobe-lease-fixtures [run [--keep]]");
             ExitCode::from(TOOL_FAILURE)

@@ -25,10 +25,17 @@ const PRODUCT_SOURCES: &[&str] = &[
 /// The report code table, the only place the unreachable code may be
 /// named.
 const CODE_TABLE: &str = "pkg/rs/report/src/code.rs";
-/// The code a launch without a grant would raise; unreachable because
-/// launching takes a grant.
+/// The code a launch without a grant raises. Since the driver's launch
+/// boundary, it is reachable — a grant that never attached a scope —
+/// so it may be named only where it is defined, raised and mapped.
 const NO_GRANT_CODE: &str = "launch-without-grant";
 const NO_GRANT_VARIANT: &str = "LaunchWithoutGrant";
+const NO_GRANT_SITES: &[&str] = &[
+    CODE_TABLE,
+    "pkg/rs/driver/src/error.rs",
+    "pkg/rs/driver/src/launch.rs",
+    "tools/webprobe/src/launch.rs",
+];
 
 /// The token, its one constructor, the one request that calls it and
 /// the one launch that consumes it.
@@ -183,7 +190,7 @@ pub(crate) fn run(report: &mut Report) {
                 }),
             );
             report.check(
-                "launch-without-grant-unreachable",
+                "launch-without-grant-one-home",
                 no_grant_unreachable(&product).map(|note| {
                     println!("  census note: {note}");
                 }),
@@ -969,8 +976,9 @@ fn process_commands(src: &Source) -> Vec<usize> {
     out
 }
 
-/// The unreachable code stays in the vocabulary and is raised nowhere:
-/// no product source outside the code table names it.
+/// The grantless-launch code keeps its one home: named only where the
+/// driver defines and raises it (a grant with no scope) and the binary
+/// maps it, never anywhere else.
 fn no_grant_unreachable(product: &[Source]) -> Result<String, String> {
     let defined = webprobe_report::Code::ALL
         .iter()
@@ -980,7 +988,10 @@ fn no_grant_unreachable(product: &[Source]) -> Result<String, String> {
     }
     let mut problems = Vec::new();
     for src in product {
-        if Path::new(&src.name) == Path::new(CODE_TABLE) {
+        if NO_GRANT_SITES
+            .iter()
+            .any(|site| Path::new(&src.name) == Path::new(site))
+        {
             continue;
         }
         for needle in [NO_GRANT_CODE, NO_GRANT_VARIANT] {
@@ -991,8 +1002,8 @@ fn no_grant_unreachable(product: &[Source]) -> Result<String, String> {
     }
     if problems.is_empty() {
         Ok(format!(
-            "{NO_GRANT_CODE} is defined and raised nowhere: {LAUNCH} takes &{GRANT}, \
-             so a launch without one does not compile"
+            "{NO_GRANT_CODE} is defined, raised by the driver's {LAUNCH} when the \
+             {GRANT} has no scope, and mapped by the binary: named nowhere else"
         ))
     } else {
         Err(problems.join("; "))

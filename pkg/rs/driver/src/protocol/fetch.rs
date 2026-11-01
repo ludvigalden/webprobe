@@ -3,7 +3,8 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContinueRequestParams {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -28,10 +29,12 @@ impl Command for ContinueRequestParams {
     type Returns = ContinueRequestReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ContinueRequestReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableParams {}
 
 impl Command for DisableParams {
@@ -39,10 +42,12 @@ impl Command for DisableParams {
     type Returns = DisableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableParams {
     #[serde(rename = "patterns", default, skip_serializing_if = "Option::is_none")]
     pub patterns: Option<Vec<RequestPattern>>,
@@ -59,10 +64,12 @@ impl Command for EnableParams {
     type Returns = EnableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FailRequestParams {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -75,10 +82,12 @@ impl Command for FailRequestParams {
     type Returns = FailRequestReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FailRequestReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FulfillRequestParams {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -111,10 +120,12 @@ impl Command for FulfillRequestParams {
     type Returns = FulfillRequestReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FulfillRequestReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HeaderEntry {
     #[serde(rename = "name")]
     pub name: String,
@@ -124,7 +135,8 @@ pub struct HeaderEntry {
 
 pub type RequestId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RequestPattern {
     #[serde(
         rename = "urlPattern",
@@ -146,7 +158,8 @@ pub struct RequestPattern {
     pub request_stage: Option<RequestStage>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RequestPaused {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -194,8 +207,10 @@ impl Event for RequestPaused {
     const METHOD: &'static str = "Fetch.requestPaused";
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RequestStage {
+    #[default]
     #[serde(rename = "Request")]
     Request,
     #[serde(rename = "Response")]

@@ -3,7 +3,8 @@
 use super::Command;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DispatchKeyEventParams {
     #[serde(rename = "type")]
     pub r#type: DispatchKeyEventParamsType,
@@ -66,8 +67,10 @@ impl Command for DispatchKeyEventParams {
     type Returns = DispatchKeyEventReturns;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DispatchKeyEventParamsType {
+    #[default]
     #[serde(rename = "keyDown")]
     KeyDown,
     #[serde(rename = "keyUp")]
@@ -78,10 +81,12 @@ pub enum DispatchKeyEventParamsType {
     Char,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DispatchKeyEventReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DispatchMouseEventParams {
     #[serde(rename = "type")]
     pub r#type: DispatchMouseEventParamsType,
@@ -134,16 +139,20 @@ impl Command for DispatchMouseEventParams {
     type Returns = DispatchMouseEventReturns;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DispatchMouseEventParamsPointerType {
+    #[default]
     #[serde(rename = "mouse")]
     Mouse,
     #[serde(rename = "pen")]
     Pen,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DispatchMouseEventParamsType {
+    #[default]
     #[serde(rename = "mousePressed")]
     MousePressed,
     #[serde(rename = "mouseReleased")]
@@ -154,10 +163,12 @@ pub enum DispatchMouseEventParamsType {
     MouseWheel,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DispatchMouseEventReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DispatchTouchEventParams {
     #[serde(rename = "type")]
     pub r#type: DispatchTouchEventParamsType,
@@ -174,8 +185,10 @@ impl Command for DispatchTouchEventParams {
     type Returns = DispatchTouchEventReturns;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DispatchTouchEventParamsType {
+    #[default]
     #[serde(rename = "touchStart")]
     TouchStart,
     #[serde(rename = "touchEnd")]
@@ -186,10 +199,12 @@ pub enum DispatchTouchEventParamsType {
     TouchCancel,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DispatchTouchEventReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct InsertTextParams {
     #[serde(rename = "text")]
     pub text: String,
@@ -200,11 +215,14 @@ impl Command for InsertTextParams {
     type Returns = InsertTextReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct InsertTextReturns {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum MouseButton {
+    #[default]
     #[serde(rename = "none")]
     None,
     #[serde(rename = "left")]
@@ -221,7 +239,8 @@ pub enum MouseButton {
 
 pub type TimeSinceEpoch = f64;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TouchPoint {
     #[serde(rename = "x")]
     pub x: f64,

@@ -3,7 +3,8 @@
 use super::Command;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClearCookiesParams {
     #[serde(
         rename = "browserContextId",
@@ -18,10 +19,12 @@ impl Command for ClearCookiesParams {
     type Returns = ClearCookiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClearCookiesReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetCookiesParams {
     #[serde(
         rename = "browserContextId",
@@ -36,13 +39,15 @@ impl Command for GetCookiesParams {
     type Returns = GetCookiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetCookiesReturns {
     #[serde(rename = "cookies")]
     pub cookies: Vec<super::network::Cookie>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCookiesParams {
     #[serde(rename = "cookies")]
     pub cookies: Vec<super::network::CookieParam>,
@@ -59,5 +64,6 @@ impl Command for SetCookiesParams {
     type Returns = SetCookiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCookiesReturns {}

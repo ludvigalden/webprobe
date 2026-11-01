@@ -1,0 +1,132 @@
+//! Sessions: one target, attached explicitly with `flatten`, its
+//! domains enabled by name, its commands wrapped in the session id
+//! (flat demux over one websocket).
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use webprobe_lease::Class;
+
+use crate::Error;
+use crate::protocol::Command;
+use crate::protocol::runtime::EvaluateParams;
+use crate::protocol::target::{
+    AttachToTargetParams, CreateTargetParams, CreateTargetReturns, TargetId,
+};
+use crate::transport::Transport;
+
+/// The per-call deadline every session command carries unless its
+/// caller names another.
+pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// One attached target's session.
+#[derive(Clone)]
+pub struct Session {
+    transport: Transport,
+    /// The flat-mode session id every session-scoped command carries.
+    pub session_id: String,
+    /// The target the session is attached to.
+    pub target_id: TargetId,
+}
+
+impl Session {
+    pub(crate) fn new(transport: Transport, session_id: String, target_id: TargetId) -> Self {
+        Self {
+            transport,
+            session_id,
+            target_id,
+        }
+    }
+
+    /// One session-scoped command with the default deadline.
+    pub fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
+        self.transport
+            .call(method, params, Some(&self.session_id), CALL_TIMEOUT)
+    }
+
+    /// One session-scoped command with the caller's deadline.
+    pub fn call_within(
+        &self,
+        method: &str,
+        params: Value,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
+        self.transport
+            .call(method, params, Some(&self.session_id), deadline)
+    }
+
+    /// Evaluate an expression in the session, its value returned
+    /// by-value when there is one.
+    pub fn evaluate(&self, expression: &str) -> Result<Value, Error> {
+        let params = EvaluateParams {
+            expression: expression.to_owned(),
+            return_by_value: Some(true),
+            ..EvaluateParams::default()
+        };
+        let returned = self.command(&params)?;
+        Ok(returned
+            .get("result")
+            .and_then(|result| result.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    /// Send a typed command and return its decoded result object.
+    pub fn command<C: Command>(&self, params: &C) -> Result<Value, Error> {
+        let params = serde_json::to_value(params)
+            .map_err(|error| Error::Protocol(format!("{}: {error}", C::METHOD)))?;
+        self.call(C::METHOD, params)
+    }
+
+    /// The events of one method, for this session only.
+    pub fn subscribe(&self, method: &str) -> std::sync::mpsc::Receiver<crate::transport::Event> {
+        self.transport.subscribe(method)
+    }
+}
+
+/// Create a target at `url`, attach to it with `flatten`, and enable
+/// the domains the driver runs on: `Runtime` and `Page` on both classes,
+/// `Log` where layout exists. Explicit attach, not auto-attach.
+pub fn attach(transport: &Transport, url: &str, class: Class) -> Result<Session, Error> {
+    let created = transport.call(
+        <CreateTargetParams as Command>::METHOD,
+        command_value(&CreateTargetParams {
+            url: url.to_owned(),
+            ..CreateTargetParams::default()
+        })?,
+        None,
+        CALL_TIMEOUT,
+    )?;
+    let created: CreateTargetReturns = decode(created, "Target.createTarget")?;
+    let attached = transport.call(
+        <AttachToTargetParams as Command>::METHOD,
+        command_value(&AttachToTargetParams {
+            target_id: created.target_id.clone(),
+            flatten: Some(true),
+        })?,
+        None,
+        CALL_TIMEOUT,
+    )?;
+    let session_id = attached
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| Error::Protocol("Target.attachToTarget named no session".to_owned()))?
+        .to_owned();
+    let session = Session::new(transport.clone(), session_id, created.target_id.clone());
+    let enables: &[&str] = match class {
+        Class::Light => &["Runtime.enable", "Page.enable"],
+        _ => &["Runtime.enable", "Page.enable", "Log.enable"],
+    };
+    for method in enables {
+        session.call(method, json!({}))?;
+    }
+    Ok(session)
+}
+
+fn command_value<C: Command>(params: &C) -> Result<Value, Error> {
+    serde_json::to_value(params).map_err(|error| Error::Protocol(format!("{}: {error}", C::METHOD)))
+}
+
+fn decode<R: serde::de::DeserializeOwned>(value: Value, what: &str) -> Result<R, Error> {
+    serde_json::from_value(value).map_err(|error| Error::Protocol(format!("{what}: {error}")))
+}

@@ -3,7 +3,8 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AdAncestry {
     #[serde(rename = "ancestryChain")]
     pub ancestry_chain: Vec<AdScriptIdentifier>,
@@ -15,7 +16,8 @@ pub struct AdAncestry {
     pub root_script_filterlist_rule: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AdProvenance {
     #[serde(
         rename = "filterlistRule",
@@ -31,7 +33,8 @@ pub struct AdProvenance {
     pub ad_script_ancestry: Option<AdAncestry>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AdScriptIdentifier {
     #[serde(rename = "scriptId")]
     pub script_id: super::runtime::ScriptId,
@@ -41,8 +44,10 @@ pub struct AdScriptIdentifier {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum AlternateProtocolUsage {
+    #[default]
     #[serde(rename = "alternativeJobWonWithoutRace")]
     AlternativeJobWonWithoutRace,
     #[serde(rename = "alternativeJobWonRace")]
@@ -61,8 +66,10 @@ pub enum AlternateProtocolUsage {
     UnspecifiedReason,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum BlockedReason {
+    #[default]
     #[serde(rename = "other")]
     Other,
     #[serde(rename = "csp")]
@@ -97,8 +104,10 @@ pub enum BlockedReason {
     SriMessageSignatureMismatch,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CertificateTransparencyCompliance {
+    #[default]
     #[serde(rename = "unknown")]
     Unknown,
     #[serde(rename = "not-compliant")]
@@ -107,7 +116,8 @@ pub enum CertificateTransparencyCompliance {
     Compliant,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClearBrowserCookiesParams {}
 
 impl Command for ClearBrowserCookiesParams {
@@ -115,10 +125,12 @@ impl Command for ClearBrowserCookiesParams {
     type Returns = ClearBrowserCookiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ClearBrowserCookiesReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Cookie {
     #[serde(rename = "name")]
     pub name: String,
@@ -160,7 +172,8 @@ pub struct Cookie {
     pub partition_key_opaque: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CookieParam {
     #[serde(rename = "name")]
     pub name: String,
@@ -202,7 +215,8 @@ pub struct CookieParam {
     pub partition_key: Option<CookiePartitionKey>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CookiePartitionKey {
     #[serde(rename = "topLevelSite")]
     pub top_level_site: String,
@@ -210,8 +224,10 @@ pub struct CookiePartitionKey {
     pub has_cross_site_ancestor: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CookiePriority {
+    #[default]
     #[serde(rename = "Low")]
     Low,
     #[serde(rename = "Medium")]
@@ -220,8 +236,10 @@ pub enum CookiePriority {
     High,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CookieSameSite {
+    #[default]
     #[serde(rename = "Strict")]
     Strict,
     #[serde(rename = "Lax")]
@@ -230,8 +248,10 @@ pub enum CookieSameSite {
     None,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CookieSourceScheme {
+    #[default]
     #[serde(rename = "Unset")]
     Unset,
     #[serde(rename = "NonSecure")]
@@ -240,8 +260,10 @@ pub enum CookieSourceScheme {
     Secure,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CorsError {
+    #[default]
     #[serde(rename = "DisallowedByMode")]
     DisallowedByMode,
     #[serde(rename = "InvalidResponse")]
@@ -300,7 +322,8 @@ pub enum CorsError {
     LocalNetworkAccessPermissionDenied,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CorsErrorStatus {
     #[serde(rename = "corsError")]
     pub cors_error: CorsError,
@@ -308,7 +331,8 @@ pub struct CorsErrorStatus {
     pub failed_parameter: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DeleteCookiesParams {
     #[serde(rename = "name")]
     pub name: String,
@@ -331,10 +355,12 @@ impl Command for DeleteCookiesParams {
     type Returns = DeleteCookiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DeleteCookiesReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableParams {}
 
 impl Command for DisableParams {
@@ -342,10 +368,12 @@ impl Command for DisableParams {
     type Returns = DisableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisableReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableParams {
     #[serde(
         rename = "maxTotalBufferSize",
@@ -384,11 +412,14 @@ impl Command for EnableParams {
     type Returns = EnableReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct EnableReturns {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ErrorReason {
+    #[default]
     #[serde(rename = "Failed")]
     Failed,
     #[serde(rename = "Aborted")]
@@ -419,7 +450,8 @@ pub enum ErrorReason {
     BlockedByResponse,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetCookiesParams {
     #[serde(rename = "urls", default, skip_serializing_if = "Option::is_none")]
     pub urls: Option<Vec<String>>,
@@ -430,13 +462,15 @@ impl Command for GetCookiesParams {
     type Returns = GetCookiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetCookiesReturns {
     #[serde(rename = "cookies")]
     pub cookies: Vec<Cookie>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetResponseBodyParams {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -447,7 +481,8 @@ impl Command for GetResponseBodyParams {
     type Returns = GetResponseBodyReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetResponseBodyReturns {
     #[serde(rename = "body")]
     pub body: String,
@@ -457,7 +492,8 @@ pub struct GetResponseBodyReturns {
 
 pub type Headers = serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Initiator {
     #[serde(rename = "type")]
     pub r#type: InitiatorType,
@@ -481,8 +517,10 @@ pub struct Initiator {
     pub request_id: Option<RequestId>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum InitiatorType {
+    #[default]
     #[serde(rename = "parser")]
     Parser,
     #[serde(rename = "script")]
@@ -501,7 +539,8 @@ pub enum InitiatorType {
 
 pub type LoaderId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LoadingFailed {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -531,7 +570,8 @@ impl Event for LoadingFailed {
     const METHOD: &'static str = "Network.loadingFailed";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LoadingFinished {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -547,14 +587,17 @@ impl Event for LoadingFinished {
 
 pub type MonotonicTime = f64;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct PostDataEntry {
     #[serde(rename = "bytes", default, skip_serializing_if = "Option::is_none")]
     pub bytes: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RenderBlockingBehavior {
+    #[default]
     #[serde(rename = "Blocking")]
     Blocking,
     #[serde(rename = "InBodyParserBlocking")]
@@ -567,7 +610,8 @@ pub enum RenderBlockingBehavior {
     PotentiallyBlocking,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Request {
     #[serde(rename = "url")]
     pub url: String,
@@ -633,8 +677,10 @@ pub struct Request {
 
 pub type RequestId = String;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum RequestReferrerPolicy {
+    #[default]
     #[serde(rename = "unsafe-url")]
     UnsafeUrl,
     #[serde(rename = "no-referrer-when-downgrade")]
@@ -653,7 +699,8 @@ pub enum RequestReferrerPolicy {
     StrictOriginWhenCrossOrigin,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct RequestWillBeSent {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -699,8 +746,10 @@ impl Event for RequestWillBeSent {
     const METHOD: &'static str = "Network.requestWillBeSent";
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ResourcePriority {
+    #[default]
     #[serde(rename = "VeryLow")]
     VeryLow,
     #[serde(rename = "Low")]
@@ -713,7 +762,8 @@ pub enum ResourcePriority {
     VeryHigh,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ResourceTiming {
     #[serde(rename = "requestTime")]
     pub request_time: f64,
@@ -767,8 +817,10 @@ pub struct ResourceTiming {
     pub receive_headers_end: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ResourceType {
+    #[default]
     #[serde(rename = "Document")]
     Document,
     #[serde(rename = "Stylesheet")]
@@ -809,7 +861,8 @@ pub enum ResourceType {
     Other,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Response {
     #[serde(rename = "url")]
     pub url: String,
@@ -927,7 +980,8 @@ pub struct Response {
     pub security_details: Option<SecurityDetails>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ResponseReceived {
     #[serde(rename = "requestId")]
     pub request_id: RequestId,
@@ -949,7 +1003,8 @@ impl Event for ResponseReceived {
     const METHOD: &'static str = "Network.responseReceived";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SecurityDetails {
     #[serde(rename = "protocol")]
     pub protocol: String,
@@ -991,8 +1046,10 @@ pub struct SecurityDetails {
     pub encrypted_client_hello: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ServiceWorkerResponseSource {
+    #[default]
     #[serde(rename = "cache-storage")]
     CacheStorage,
     #[serde(rename = "http-cache")]
@@ -1003,7 +1060,8 @@ pub enum ServiceWorkerResponseSource {
     Network,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ServiceWorkerRouterInfo {
     #[serde(
         rename = "ruleIdMatched",
@@ -1025,8 +1083,10 @@ pub struct ServiceWorkerRouterInfo {
     pub actual_source_type: Option<ServiceWorkerRouterSource>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ServiceWorkerRouterSource {
+    #[default]
     #[serde(rename = "network")]
     Network,
     #[serde(rename = "cache")]
@@ -1039,7 +1099,8 @@ pub enum ServiceWorkerRouterSource {
     RaceNetworkAndCache,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetBypassServiceWorkerParams {
     #[serde(rename = "bypass")]
     pub bypass: bool,
@@ -1050,10 +1111,12 @@ impl Command for SetBypassServiceWorkerParams {
     type Returns = SetBypassServiceWorkerReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetBypassServiceWorkerReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCacheDisabledParams {
     #[serde(rename = "cacheDisabled")]
     pub cache_disabled: bool,
@@ -1064,10 +1127,12 @@ impl Command for SetCacheDisabledParams {
     type Returns = SetCacheDisabledReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCacheDisabledReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCookieParams {
     #[serde(rename = "name")]
     pub name: String,
@@ -1114,13 +1179,15 @@ impl Command for SetCookieParams {
     type Returns = SetCookieReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCookieReturns {
     #[serde(rename = "success")]
     pub success: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCookiesParams {
     #[serde(rename = "cookies")]
     pub cookies: Vec<CookieParam>,
@@ -1131,10 +1198,12 @@ impl Command for SetCookiesParams {
     type Returns = SetCookiesReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetCookiesReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetExtraHttpHeadersParams {
     #[serde(rename = "headers")]
     pub headers: Headers,
@@ -1145,10 +1214,12 @@ impl Command for SetExtraHttpHeadersParams {
     type Returns = SetExtraHttpHeadersReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetExtraHttpHeadersReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SignedCertificateTimestamp {
     #[serde(rename = "status")]
     pub status: String,
@@ -1170,8 +1241,10 @@ pub struct SignedCertificateTimestamp {
 
 pub type TimeSinceEpoch = f64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TrustTokenOperationType {
+    #[default]
     #[serde(rename = "Issuance")]
     Issuance,
     #[serde(rename = "Redemption")]
@@ -1180,7 +1253,8 @@ pub enum TrustTokenOperationType {
     Signing,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TrustTokenParams {
     #[serde(rename = "operation")]
     pub operation: TrustTokenOperationType,
@@ -1190,8 +1264,10 @@ pub struct TrustTokenParams {
     pub issuers: Option<Vec<String>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum TrustTokenParamsRefreshPolicy {
+    #[default]
     #[serde(rename = "UseCached")]
     UseCached,
     #[serde(rename = "Refresh")]

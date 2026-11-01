@@ -18,7 +18,9 @@ pub mod storage;
 pub mod target;
 
 /// A protocol command: its method name, the parameters it is sent with
-/// (`Self`), and what it returns.
+/// (`Self`), and what it returns. A struct's `Default` is a construction
+/// base for `..Default::default()` only: it names no valid command, and
+/// required fields are still the caller's to set.
 pub trait Command: serde::Serialize {
     const METHOD: &'static str;
     type Returns: serde::de::DeserializeOwned;

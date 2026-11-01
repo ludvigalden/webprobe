@@ -1,0 +1,400 @@
+//! One websocket client on one reader thread: the reader owns the
+//! socket, callers wait on reply slots, events fan out by method. On
+//! close or error every waiter and subscriber learns, none hangs.
+
+use std::collections::HashMap;
+use std::net::{SocketAddr, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread::{Builder, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tungstenite::client as ws_client;
+use tungstenite::handshake::HandshakeError;
+use tungstenite::{Error as WsError, Message, WebSocket};
+
+use crate::Error;
+
+/// How long the websocket handshake may take once the endpoint answers.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the reader may block on one socket read before it services
+/// pending writes and checks the close bound.
+const READ_SLICE: Duration = Duration::from_millis(20);
+/// How long the reader waits for the close echo before it drops the
+/// socket; also the bound [`Transport::close`] waits for the reader.
+pub const CLOSE_BOUND: Duration = Duration::from_secs(5);
+
+/// One protocol event, demuxed already: its method, the session it
+/// belongs to, and its parameters.
+#[derive(Clone, Debug)]
+pub struct Event {
+    pub method: String,
+    pub session_id: Option<String>,
+    pub params: Value,
+}
+
+/// What the caller may ask the reader to put on the wire.
+enum Write {
+    Request(String),
+    Close(Sender<CloseReport>),
+}
+
+/// How a graceful close ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloseReport {
+    /// The close handshake's duration, rounded up to whole
+    /// milliseconds, so any real round trip reads as at least one.
+    pub close_ms: u64,
+    /// Whether the peer echoed the close frame within the bound.
+    pub graceful: bool,
+}
+
+/// What a reply slot receives: the result object, the error the
+/// protocol returned, or word that the transport ended.
+type Reply = Result<Value, Ended>;
+
+/// Why a reply never came: the protocol's own error, or the transport
+/// ending before the answer.
+#[derive(Clone, Debug)]
+enum Ended {
+    /// The protocol answered with an error object.
+    Rejected(String),
+    /// The transport ended; the answer never came.
+    Ended(String),
+}
+
+/// State the reader and every handle share.
+struct Shared {
+    slots: Mutex<HashMap<u64, Sender<Reply>>>,
+    subscribers: Mutex<Vec<(String, Sender<Event>)>>,
+    next_id: AtomicU64,
+    /// Why the transport ended, once it has.
+    dead: Mutex<Option<String>>,
+    write_tx: Sender<Write>,
+}
+
+/// A handle to the one websocket client. Cheap to clone; every clone
+/// talks over the same reader thread.
+#[derive(Clone)]
+pub struct Transport {
+    shared: Arc<Shared>,
+    reader: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+impl Transport {
+    /// Connect to `url` (loopback `ws://`), completing the handshake
+    /// within `HANDSHAKE_TIMEOUT`. A refused endpoint or a handshake
+    /// that never completes is a launch failure; once the TCP connection
+    /// stands, an ended peer is a crash.
+    pub fn connect(url: &str, endpoint: SocketAddr) -> Result<Self, Error> {
+        let stream = TcpStream::connect_timeout(&endpoint, HANDSHAKE_TIMEOUT).map_err(|error| {
+            Error::BackendLaunchFailed(format!("connecting to {endpoint}: {error}"))
+        })?;
+        stream
+            .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
+            .and_then(|()| stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT)))
+            .map_err(|error| Error::BackendCrashed(format!("the socket: {error}")))?;
+        let socket = handshake(url, stream, Instant::now() + HANDSHAKE_TIMEOUT)?;
+        let (write_tx, write_rx) = channel();
+        let shared = Arc::new(Shared {
+            slots: Mutex::new(HashMap::new()),
+            subscribers: Mutex::new(Vec::new()),
+            next_id: AtomicU64::new(0),
+            dead: Mutex::new(None),
+            write_tx,
+        });
+        let watched = Arc::clone(&shared);
+        // Joined on every normal close before the grant can be
+        // released; a signal ends the process with the browser, whose
+        // teardown closes the socket.
+        let reader = Builder::new()
+            .name("webprobe-cdp".to_owned())
+            .spawn(move || read_loop(socket, write_rx, watched))
+            .map_err(|error| Error::BackendCrashed(format!("the reader thread: {error}")))?;
+        Ok(Self {
+            shared,
+            reader: Arc::new(Mutex::new(Some(reader))),
+        })
+    }
+
+    /// One command, correlated by id, with its own deadline. A
+    /// session-scoped command carries its `sessionId` (flat mode).
+    pub fn call(
+        &self,
+        method: &str,
+        params: Value,
+        session_id: Option<&str>,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
+        if let Some(why) = shared_dead(&self.shared) {
+            return Err(Error::BackendCrashed(why));
+        }
+        let id = self.shared.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let mut request = json!({ "id": id, "method": method, "params": params });
+        if let Some(session) = session_id {
+            request["sessionId"] = Value::String(session.to_owned());
+        }
+        let (reply, wait) = channel();
+        self.shared.slots.lock().unwrap().insert(id, reply);
+        if self
+            .shared
+            .write_tx
+            .send(Write::Request(request.to_string()))
+            .is_err()
+        {
+            self.shared.slots.lock().unwrap().remove(&id);
+            return Err(Error::BackendCrashed(
+                "the reader is gone; the request was never sent".to_owned(),
+            ));
+        }
+        let answer = wait.recv_timeout(deadline);
+        self.shared.slots.lock().unwrap().remove(&id);
+        match answer {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(Ended::Rejected(why))) => Err(Error::Protocol(why)),
+            Ok(Err(Ended::Ended(why))) => Err(Error::BackendCrashed(why)),
+            Err(RecvTimeoutError::Timeout) => Err(Error::CallDeadline(format!(
+                "{method} answered nothing within {} ms",
+                deadline.as_millis()
+            ))),
+            Err(RecvTimeoutError::Disconnected) => Err(Error::BackendCrashed(
+                shared_dead(&self.shared).unwrap_or_else(|| "the reader ended".to_owned()),
+            )),
+        }
+    }
+
+    /// Every event whose method is `method`, from this call on. The
+    /// receiver ends when the transport does.
+    pub fn subscribe(&self, method: &str) -> Receiver<Event> {
+        let (events, inbox) = channel();
+        self.shared
+            .subscribers
+            .lock()
+            .unwrap()
+            .push((method.to_owned(), events));
+        inbox
+    }
+
+    /// Graceful close: send the close frame, wait for the echo within
+    /// `bound`, then join the reader. The socket is dropped either way;
+    /// the report says how the close ended.
+    pub fn close(&self, bound: Duration) -> CloseReport {
+        let (report_back, reported) = channel();
+        let _ = self.shared.write_tx.send(Write::Close(report_back));
+        let report = reported
+            .recv_timeout(bound + READ_SLICE * 2)
+            .ok()
+            .unwrap_or(CloseReport {
+                close_ms: 0,
+                graceful: false,
+            });
+        if let Some(reader) = self.reader.lock().unwrap().take() {
+            let _ = reader.join();
+        }
+        report
+    }
+
+    /// Why the transport ended, once it has.
+    pub fn dead(&self) -> Option<String> {
+        shared_dead(&self.shared)
+    }
+}
+
+fn shared_dead(shared: &Shared) -> Option<String> {
+    shared.dead.lock().unwrap().clone()
+}
+
+/// The client handshake, resumed across quiet reads until its deadline.
+/// A peer that stays silent to the deadline never started; a peer that
+/// ends once the connection stands crashed.
+fn handshake(
+    url: &str,
+    stream: TcpStream,
+    deadline: Instant,
+) -> Result<WebSocket<TcpStream>, Error> {
+    let endpoint = endpoint_of(url)?;
+    let classify = |error: WsError| match error {
+        WsError::Io(ref io) if is_quiet(io) => Error::BackendLaunchFailed(format!(
+            "{endpoint} completed no websocket handshake within {} ms",
+            HANDSHAKE_TIMEOUT.as_millis()
+        )),
+        other => Error::BackendCrashed(format!("the websocket handshake with {endpoint}: {other}")),
+    };
+    let mut pending = match ws_client(url, stream) {
+        Ok((socket, _)) => return Ok(socket),
+        Err(HandshakeError::Failure(error)) => return Err(classify(error)),
+        Err(HandshakeError::Interrupted(mid)) => mid,
+    };
+    loop {
+        if Instant::now() >= deadline {
+            return Err(Error::BackendLaunchFailed(format!(
+                "{endpoint} completed no websocket handshake within {} ms",
+                HANDSHAKE_TIMEOUT.as_millis()
+            )));
+        }
+        match pending.handshake() {
+            Ok((socket, _)) => return Ok(socket),
+            Err(HandshakeError::Failure(error)) => return Err(classify(error)),
+            // The quiet read only means "not yet": resume until the
+            // deadline, any other failure is classified above.
+            Err(HandshakeError::Interrupted(resumed)) => {
+                pending = resumed;
+                std::thread::sleep(POLL_SLICE);
+            }
+        }
+    }
+}
+
+/// How long the handshake resumer waits between attempts.
+const POLL_SLICE: Duration = Duration::from_millis(20);
+
+/// The reader: owns the socket, services writes between read polls, and
+/// ends once on the close echo, an error, or the close bound.
+fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: Arc<Shared>) {
+    let _ = socket.get_ref().set_read_timeout(Some(READ_SLICE));
+    let _ = socket.get_ref().set_write_timeout(Some(HANDSHAKE_TIMEOUT));
+    let mut closing: Option<(Instant, Option<Sender<CloseReport>>)> = None;
+    let report_of = |closing: &mut Option<(Instant, Option<Sender<CloseReport>>)>,
+                     graceful: bool| {
+        if let Some((started, report)) = closing.take() {
+            let close_ms =
+                u64::try_from(started.elapsed().as_micros().div_ceil(1_000)).unwrap_or(u64::MAX);
+            if let Some(report) = report {
+                let _ = report.send(CloseReport { close_ms, graceful });
+            }
+        }
+    };
+    let end = |shared: &Shared, error: WsError| {
+        let why = format!("the websocket ended: {error}");
+        *shared.dead.lock().unwrap() = Some(why.clone());
+        for (_, wait) in shared.slots.lock().unwrap().drain() {
+            let _ = wait.send(Err(Ended::Ended(why.clone())));
+        }
+    };
+    loop {
+        match writes.try_recv() {
+            Ok(Write::Request(text)) => {
+                if let Err(error) = socket.send(Message::text(text))
+                    && !is_poll(&error)
+                {
+                    end(&shared, error);
+                    break;
+                }
+            }
+            // The close frame goes out now; the echo or the bound ends
+            // the loop below.
+            Ok(Write::Close(report)) => {
+                closing = Some((Instant::now(), Some(report)));
+                if let Err(error) = socket.close(None)
+                    && !is_poll(&error)
+                {
+                    end(&shared, error);
+                    break;
+                }
+            }
+            Err(_) => {}
+        }
+        if let Err(error) = socket.flush()
+            && !is_poll(&error)
+        {
+            end(&shared, error);
+            break;
+        }
+        match socket.read() {
+            Ok(Message::Text(text)) => dispatch(&shared, text.as_str()),
+            Ok(Message::Close(_)) => {
+                report_of(&mut closing, true);
+                break;
+            }
+            Ok(_) => {}
+            Err(error) if is_poll(&error) => {}
+            Err(error) => {
+                end(&shared, error);
+                report_of(&mut closing, false);
+                break;
+            }
+        }
+        if let Some((started, _)) = closing
+            && started.elapsed() >= CLOSE_BOUND
+        {
+            report_of(&mut closing, false);
+            break;
+        }
+    }
+    // Whatever still waits learns the transport ended.
+    let why = shared_dead(&shared).unwrap_or_else(|| "the transport closed".to_owned());
+    for (_, wait) in shared.slots.lock().unwrap().drain() {
+        let _ = wait.send(Err(Ended::Ended(why.clone())));
+    }
+    shared.subscribers.lock().unwrap().clear();
+}
+
+/// Whether an io error only says "nothing to read or write right now".
+fn is_quiet(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
+}
+
+/// Whether a websocket error only says "nothing to read or write right
+/// now" on a nonblocking or time-sliced stream.
+fn is_poll(error: &WsError) -> bool {
+    matches!(error, WsError::Io(error) if is_quiet(error))
+}
+
+/// Route one text frame: a reply to its slot, or an event to its
+/// subscribers.
+fn dispatch(shared: &Shared, text: &str) {
+    let value: Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => return,
+    };
+    if let Some(id) = value.get("id").and_then(Value::as_u64) {
+        let wait = shared.slots.lock().unwrap().remove(&id);
+        if let Some(wait) = wait {
+            let answer = match value.get("error") {
+                Some(error) => Err(Ended::Rejected(
+                    error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("an unnamed protocol error")
+                        .to_owned(),
+                )),
+                None => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
+            };
+            let _ = wait.send(answer);
+        }
+        return;
+    }
+    let Some(method) = value.get("method").and_then(Value::as_str) else {
+        return;
+    };
+    let event = Event {
+        method: method.to_owned(),
+        session_id: value
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        params: value.get("params").cloned().unwrap_or(Value::Null),
+    };
+    for (filter, events) in shared.subscribers.lock().unwrap().iter() {
+        if filter.as_str() == event.method {
+            let _ = events.send(event.clone());
+        }
+    }
+}
+
+/// A `ws://host:port/...` url's address, for endpoints this crate
+/// builds itself.
+pub(crate) fn endpoint_of(url: &str) -> Result<SocketAddr, Error> {
+    let authority = url
+        .strip_prefix("ws://")
+        .and_then(|rest| rest.split('/').next())
+        .ok_or_else(|| Error::Protocol(format!("{url:?} is no ws:// url")))?;
+    authority
+        .parse()
+        .map_err(|error| Error::Protocol(format!("{url:?} names no address: {error}")))
+}

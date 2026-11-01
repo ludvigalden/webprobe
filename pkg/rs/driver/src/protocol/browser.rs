@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 
 pub type BrowserContextId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CloseParams {}
 
 impl Command for CloseParams {
@@ -13,10 +14,12 @@ impl Command for CloseParams {
     type Returns = CloseReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CloseReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DownloadProgress {
     #[serde(rename = "guid")]
     pub guid: String,
@@ -34,8 +37,10 @@ impl Event for DownloadProgress {
     const METHOD: &'static str = "Browser.downloadProgress";
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum DownloadProgressState {
+    #[default]
     #[serde(rename = "inProgress")]
     InProgress,
     #[serde(rename = "completed")]
@@ -44,7 +49,8 @@ pub enum DownloadProgressState {
     Canceled,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DownloadWillBegin {
     #[serde(rename = "frameId")]
     pub frame_id: super::page::FrameId,
@@ -60,7 +66,8 @@ impl Event for DownloadWillBegin {
     const METHOD: &'static str = "Browser.downloadWillBegin";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetVersionParams {}
 
 impl Command for GetVersionParams {
@@ -68,7 +75,8 @@ impl Command for GetVersionParams {
     type Returns = GetVersionReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetVersionReturns {
     #[serde(rename = "protocolVersion")]
     pub protocol_version: String,
@@ -82,7 +90,8 @@ pub struct GetVersionReturns {
     pub js_version: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetDownloadBehaviorParams {
     #[serde(rename = "behavior")]
     pub behavior: SetDownloadBehaviorParamsBehavior,
@@ -111,8 +120,10 @@ impl Command for SetDownloadBehaviorParams {
     type Returns = SetDownloadBehaviorReturns;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum SetDownloadBehaviorParamsBehavior {
+    #[default]
     #[serde(rename = "deny")]
     Deny,
     #[serde(rename = "allow")]
@@ -123,5 +134,6 @@ pub enum SetDownloadBehaviorParamsBehavior {
     Default,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetDownloadBehaviorReturns {}

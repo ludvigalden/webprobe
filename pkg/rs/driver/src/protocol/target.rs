@@ -3,7 +3,8 @@
 use super::{Command, Event};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AttachToTargetParams {
     #[serde(rename = "targetId")]
     pub target_id: TargetId,
@@ -16,13 +17,15 @@ impl Command for AttachToTargetParams {
     type Returns = AttachToTargetReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AttachToTargetReturns {
     #[serde(rename = "sessionId")]
     pub session_id: SessionId,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct AttachedToTarget {
     #[serde(rename = "sessionId")]
     pub session_id: SessionId,
@@ -36,7 +39,8 @@ impl Event for AttachedToTarget {
     const METHOD: &'static str = "Target.attachedToTarget";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CloseTargetParams {
     #[serde(rename = "targetId")]
     pub target_id: TargetId,
@@ -47,13 +51,15 @@ impl Command for CloseTargetParams {
     type Returns = CloseTargetReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CloseTargetReturns {
     #[serde(rename = "success")]
     pub success: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreateBrowserContextParams {
     #[serde(
         rename = "disposeOnDetach",
@@ -86,13 +92,15 @@ impl Command for CreateBrowserContextParams {
     type Returns = CreateBrowserContextReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreateBrowserContextReturns {
     #[serde(rename = "browserContextId")]
     pub browser_context_id: super::browser::BrowserContextId,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreateTargetParams {
     #[serde(rename = "url")]
     pub url: String,
@@ -143,13 +151,15 @@ impl Command for CreateTargetParams {
     type Returns = CreateTargetReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CreateTargetReturns {
     #[serde(rename = "targetId")]
     pub target_id: TargetId,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DetachedFromTarget {
     #[serde(rename = "sessionId")]
     pub session_id: SessionId,
@@ -161,7 +171,8 @@ impl Event for DetachedFromTarget {
     const METHOD: &'static str = "Target.detachedFromTarget";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisposeBrowserContextParams {
     #[serde(rename = "browserContextId")]
     pub browser_context_id: super::browser::BrowserContextId,
@@ -172,10 +183,12 @@ impl Command for DisposeBrowserContextParams {
     type Returns = DisposeBrowserContextReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct DisposeBrowserContextReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct FilterEntry {
     #[serde(rename = "exclude", default, skip_serializing_if = "Option::is_none")]
     pub exclude: Option<bool>,
@@ -183,7 +196,8 @@ pub struct FilterEntry {
     pub r#type: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetTargetsParams {
     #[serde(rename = "filter", default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<TargetFilter>,
@@ -194,7 +208,8 @@ impl Command for GetTargetsParams {
     type Returns = GetTargetsReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct GetTargetsReturns {
     #[serde(rename = "targetInfos")]
     pub target_infos: Vec<TargetInfo>,
@@ -202,7 +217,8 @@ pub struct GetTargetsReturns {
 
 pub type SessionId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetAutoAttachParams {
     #[serde(rename = "autoAttach")]
     pub auto_attach: bool,
@@ -219,10 +235,12 @@ impl Command for SetAutoAttachParams {
     type Returns = SetAutoAttachReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetAutoAttachReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetDiscoverTargetsParams {
     #[serde(rename = "discover")]
     pub discover: bool,
@@ -235,10 +253,12 @@ impl Command for SetDiscoverTargetsParams {
     type Returns = SetDiscoverTargetsReturns;
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SetDiscoverTargetsReturns {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TargetCreated {
     #[serde(rename = "targetInfo")]
     pub target_info: TargetInfo,
@@ -248,7 +268,8 @@ impl Event for TargetCreated {
     const METHOD: &'static str = "Target.targetCreated";
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TargetDestroyed {
     #[serde(rename = "targetId")]
     pub target_id: TargetId,
@@ -262,7 +283,8 @@ pub type TargetFilter = Vec<FilterEntry>;
 
 pub type TargetId = String;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TargetInfo {
     #[serde(rename = "targetId")]
     pub target_id: TargetId,
@@ -308,7 +330,8 @@ pub struct TargetInfo {
     pub embedder_data: Option<serde_json::Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct TargetInfoChanged {
     #[serde(rename = "targetInfo")]
     pub target_info: TargetInfo,
@@ -318,8 +341,10 @@ impl Event for TargetInfoChanged {
     const METHOD: &'static str = "Target.targetInfoChanged";
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum WindowState {
+    #[default]
     #[serde(rename = "normal")]
     Normal,
     #[serde(rename = "minimized")]

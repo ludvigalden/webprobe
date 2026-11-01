@@ -1,0 +1,827 @@
+//! The real-browser drive suite: each case leases a browser, drives it
+//! over CDP, and witnesses the whole-scope teardown (`/usr/bin/pgrep`
+//! as the second instrument). A missing binary is a loud failure.
+
+use std::fs;
+use std::io::Write as _;
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use webprobe_driver::session::Session;
+use webprobe_driver::{Driver, Error as DriverError, Identity, LaunchConfig};
+use webprobe_lease::{
+    Candidates, Class, LeaseRequest, Outcome, Parent, Probes, Request, Source, StatfsProbe,
+    locate_with, now_ms,
+};
+
+/// The nightly lightpanda, the light default unless `--light` says
+/// otherwise; always by path, because an older build shadows it on
+/// PATH.
+const LIGHT_DEFAULT: &str = "/mnt/devbox/bin/lightpanda";
+/// Where the kernel names its ephemeral port window; a serve port the
+/// driver picked must lie below it.
+const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
+/// How long a readiness wait may take.
+const READY: Duration = Duration::from_secs(30);
+
+/// One suite verdict line per case; the run exits 1 on any failure.
+#[derive(Default)]
+struct Report {
+    failures: Vec<String>,
+    passed: usize,
+}
+
+impl Report {
+    fn check(&mut self, name: &str, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                self.passed += 1;
+                println!("case {name} ok");
+            }
+            Err(why) => {
+                self.failures.push(format!("{name}: {why}"));
+                println!("case {name} FAIL: {why}");
+            }
+        }
+    }
+
+    fn finish(self) -> ExitCode {
+        println!(
+            "drive fixtures: {} passed, {} failed",
+            self.passed,
+            self.failures.len()
+        );
+        for failure in &self.failures {
+            eprintln!("webprobe-drive: {failure}");
+        }
+        if self.failures.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A browser a case drives, and what the resolution knows about it.
+struct Browser {
+    binary: PathBuf,
+    class: Class,
+    /// The version a managed install's record names; `None` for an
+    /// override, whose `--version` line carries the identity instead.
+    version: Option<String>,
+}
+
+impl Browser {
+    fn word(&self) -> &'static str {
+        match self.class {
+            Class::Light => "light",
+            _ => "full",
+        }
+    }
+
+    /// The pgrep pattern for this browser's leftovers. This tool's own
+    /// argv names the light binary, so the serve word keeps the
+    /// pattern from matching the suite itself.
+    fn pattern(&self) -> String {
+        match self.class {
+            Class::Light => format!("{} serve", self.binary.display()),
+            _ => self.binary.display().to_string(),
+        }
+    }
+}
+
+/// The suite entry point: flags, the manifest, every case in order.
+pub fn run() -> ExitCode {
+    let mut light = LIGHT_DEFAULT.to_owned();
+    let mut binary = String::new();
+    let mut fixtures = PathBuf::from("tests/fixtures/drive");
+    let mut only = String::new();
+    let mut words: std::vec::IntoIter<String> =
+        std::env::args().skip(1).collect::<Vec<_>>().into_iter();
+    while let Some(word) = words.next() {
+        let value = |flag: &str, words: &mut std::vec::IntoIter<String>| match words.next() {
+            Some(value) => value,
+            None => format!("drive: {flag} wants a value"),
+        };
+        match word.as_str() {
+            "--light" => light = value("--light", &mut words),
+            "--binary" => binary = value("--binary", &mut words),
+            "--fixtures" => fixtures = PathBuf::from(value("--fixtures", &mut words)),
+            "--only" => only = value("--only", &mut words),
+            other => {
+                eprintln!("webprobe-drive: unknown flag {other:?}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let rows = match manifest(&fixtures.join("expect.txt")) {
+        Ok(rows) => rows,
+        Err(why) => {
+            eprintln!("webprobe-drive: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    if rows.is_empty() {
+        eprintln!("webprobe-drive: the manifest named no case");
+        return ExitCode::from(2);
+    }
+    let mut report = Report::default();
+    for row in rows {
+        if !only.is_empty() && only != row.name {
+            continue;
+        }
+        let case = Case {
+            class: row.options.iter().any(|o| o == "class=full"),
+            mode: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("mode="))
+                .unwrap_or("journey")
+                .to_owned(),
+        };
+        let driven = drive(&case, &light, &binary, &fixtures);
+        report.check(&row.name, driven);
+    }
+    report.finish()
+}
+
+/// One manifest row: a case and its options.
+struct Row {
+    name: String,
+    options: Vec<String>,
+}
+
+fn manifest(path: &Path) -> Result<Vec<Row>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let Some(name) = words.next() else { continue };
+        rows.push(Row {
+            name: name.to_owned(),
+            options: words.map(str::to_owned).collect(),
+        });
+    }
+    Ok(rows)
+}
+
+/// One case as the manifest named it.
+struct Case {
+    class: bool,
+    mode: String,
+}
+
+fn drive(case: &Case, light: &str, binary: &str, fixtures: &Path) -> Result<(), String> {
+    let tag = match case.class {
+        true => format!("{}-full", case.mode),
+        false => case.mode.clone(),
+    };
+    let dir = scratch(&tag)?;
+    let result = match case.mode.as_str() {
+        "unknown-light" => unknown_light(binary, fixtures, &dir),
+        mode => {
+            let browser = browser(case.class, light)?;
+            match mode {
+                "journey" => journey(&browser, fixtures, &dir),
+                "sigstop" => sigstop(&browser, &dir),
+                "crashed-mid-connect" => crashed_mid_connect(&browser, &dir),
+                "crashed-mid-run" => crashed_mid_run(&browser, fixtures, &dir),
+                other => Err(format!("unknown mode {other:?}")),
+            }
+        }
+    };
+    let _ = fs::remove_dir_all(&dir);
+    result
+}
+
+/// The browser a case drives: the managed chromium for the full class,
+/// the named lightpanda for the light class.
+fn browser(full: bool, light: &str) -> Result<Browser, String> {
+    if full {
+        let (binary, version) = managed("chromium")?;
+        return Ok(Browser {
+            binary,
+            class: Class::Full,
+            version: Some(version),
+        });
+    }
+    let binary = PathBuf::from(light);
+    match binary.is_file() {
+        true => Ok(Browser {
+            binary,
+            class: Class::Light,
+            version: None,
+        }),
+        false => Err(format!("{} is not a file; pass --light", light)),
+    }
+}
+
+/// A managed install's binary and version through its `current`
+/// symlink; a missing install is a loud failure.
+fn managed(kind: &str) -> Result<(PathBuf, String), String> {
+    let root = match std::env::var_os("WEBPROBE_BROWSERS_HOME") {
+        Some(home) => PathBuf::from(home),
+        None => {
+            let base = match std::env::var_os("XDG_DATA_HOME") {
+                Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
+                _ => PathBuf::from(
+                    std::env::var_os("HOME").ok_or("neither HOME nor XDG_DATA_HOME is set")?,
+                )
+                .join(".local")
+                .join("share"),
+            };
+            base.join("webprobe").join("browsers")
+        }
+    };
+    let current = root.join(kind).join("current");
+    let info = fs::read_to_string(current.join("INSTALL_INFO"))
+        .map_err(|e| format!("{}: {e}", current.join("INSTALL_INFO").display()))?;
+    let info: Value =
+        serde_json::from_str(&info).map_err(|e| format!("{}: {e}", current.display()))?;
+    let name = info
+        .get("binary")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{} names no binary", current.display()))?;
+    let version = info
+        .get("version")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{} names no version", current.display()))?;
+    let binary = current.join(name);
+    match binary.is_file() {
+        true => Ok((binary, version.to_owned())),
+        false => Err(format!("{} is not a file", binary.display())),
+    }
+}
+
+/// A fresh scratch directory for one case.
+fn scratch(name: &str) -> Result<PathBuf, String> {
+    let dir = std::env::temp_dir().join(format!("webprobe-drive-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    Ok(dir)
+}
+
+/// A granted lease with a scope, in `dir`'s own ledger.
+fn granted(dir: &Path, class: Class) -> Result<(webprobe_lease::Grant<'static>, PathBuf), String> {
+    let ledger: &'static webprobe_lease::Ledger = Box::leak(Box::new(
+        locate_with(
+            &Candidates::with_override(dir.join("ledger").to_string_lossy().into_owned()),
+            &StatfsProbe,
+        )
+        .map_err(|e| e.to_string())?,
+    ));
+    let parent: Parent = ledger
+        .parent_slice(&Source::host())
+        .map_err(|e| e.to_string())?;
+    let usage = fs::read_to_string(parent.cpu_stat()).map_err(|e| e.to_string())?;
+    let usage = usage
+        .lines()
+        .find_map(|l| l.strip_prefix("usage_usec "))
+        .ok_or("no usage_usec")?
+        .to_owned();
+    let now = now_ms().map_err(|e| e.to_string())?;
+    fs::write(
+        ledger.root().join("usage-history"),
+        format!(
+            "{{\"schemaVersion\":1,\"at_ms\":{now},\"usage_usec\":{usage},\"ewma_millicores\":0}}\n"
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    let id = ledger.mint().map_err(|e| e.to_string())?;
+    let (mib, millicores) = match class {
+        Class::Light => (96, 250),
+        _ => (1024, 500),
+    };
+    let request = Request::new(mib, millicores).ok_or("a zero request")?;
+    let req = LeaseRequest::new(id, class, request, "drive", "/nonexistent/run")
+        .with_wait_timeout_ms(2_000);
+    let probes = Probes::new(Source::host(), parent.cpu_stat());
+    let mut sink = |_: &webprobe_lease::Progress| {};
+    let out = match ledger.request(req, probes, now, &mut sink) {
+        Outcome::Queued(ticket) => ticket.wait(&mut sink),
+        other => other,
+    };
+    let mut grant = match out {
+        Outcome::Granted(grant) => grant,
+        other => return Err(format!("the request ended {}", other.kind())),
+    };
+    let scope = grant
+        .attach_scope(&parent)
+        .map_err(|e| e.to_string())?
+        .dir()
+        .to_path_buf();
+    Ok((grant, scope))
+}
+
+/// The staged browser home, 0o700, the caller's to remove.
+fn home(dir: &Path) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let home = dir.join("home");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&home)
+        .map_err(|e| format!("{}: {e}", home.display()))?;
+    Ok(home)
+}
+
+/// The identity a case's browser carries: the recorded version of a
+/// managed install, or an override's `--version` line.
+fn identity(grant: &webprobe_lease::Grant<'_>, browser: &Browser) -> Result<Identity, String> {
+    let Some(version) = browser.version.as_deref() else {
+        let cfg = LaunchConfig {
+            binary: &browser.binary,
+            class: browser.class,
+            home: Path::new("/nonexistent"),
+            version: None,
+        };
+        let line = webprobe_driver::launch::version_probe(grant, &cfg)
+            .and_then(|probe| probe.line())
+            .map_err(|e| format!("the identity probe: {e}"))?;
+        return Ok(Identity::from_line(browser.class, &line));
+    };
+    Ok(Identity::of(browser.class, version))
+}
+
+/// Spawn and connect under `grant`; the identity from
+/// [`identity`], the failure named.
+fn connect(
+    grant: &webprobe_lease::Grant<'_>,
+    browser: &Browser,
+    home: &Path,
+) -> Result<Driver, DriverError> {
+    let cfg = LaunchConfig {
+        binary: &browser.binary,
+        class: browser.class,
+        home,
+        version: browser.version.as_deref(),
+    };
+    let who = identity(grant, browser).map_err(DriverError::Protocol)?;
+    webprobe_driver::launch::start(grant, &cfg).and_then(|spawned| spawned.connect(who))
+}
+
+/// Every pid in the scope runs in the scope's own cgroup; anything
+/// else is a containment failure. Returns the pid count witnessed.
+fn witnessed(grant: &webprobe_lease::Grant<'_>) -> Result<usize, String> {
+    let scope = grant.scope().ok_or("the grant has no scope")?;
+    let rel = scope.rel().to_owned();
+    let pids = scope.pids().map_err(|e| e.to_string())?;
+    for pid in &pids {
+        let text = fs::read_to_string(format!("/proc/{pid}/cgroup"))
+            .map_err(|e| format!("/proc/{pid}/cgroup: {e}"))?;
+        if !text.lines().any(|l| l.strip_prefix("0::") == Some(&rel)) {
+            return Err(format!("pid {pid} runs outside {rel}"));
+        }
+    }
+    Ok(pids.len())
+}
+
+/// The loopback page a journey navigates to, served until dropped.
+struct Page {
+    url: String,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Page {
+    fn serve(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("the port: {e}"))?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("the listener: {e}"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \
+                             {}\r\nConnection: close\r\n\r\n",
+                            bytes.len()
+                        );
+                        let mut stream = stream;
+                        let _ = stream.write_all(head.as_bytes());
+                        let _ = stream.write_all(&bytes);
+                        let _ = stream.flush();
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Ok(Self {
+            url: format!("http://127.0.0.1:{port}/"),
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// `/usr/bin/pgrep` as the second instrument: nothing may match.
+fn no_processes(pattern: &str) -> Result<(), String> {
+    let out = Command::new("/usr/bin/pgrep")
+        .arg("-f")
+        .arg(pattern)
+        .output()
+        .map_err(|e| format!("pgrep: {e}"))?;
+    match out.status.code() {
+        Some(1) => Ok(()),
+        Some(0) => Err(format!(
+            "processes still match {pattern:?}: {}",
+            String::from_utf8_lossy(&out.stdout).trim()
+        )),
+        code => Err(format!("pgrep -f {pattern:?} exited {code:?}")),
+    }
+}
+
+/// A serve port must lie below the kernel's ephemeral window.
+fn port_below_ephemeral(url: &str) -> Result<(), String> {
+    let port = url
+        .trim_start_matches("ws://")
+        .split(['/', ':'])
+        .find_map(|word| word.parse::<u16>().ok())
+        .ok_or_else(|| format!("{url:?} names no port"))?;
+    let window = fs::read_to_string(PORT_RANGE).map_err(|e| format!("{PORT_RANGE}: {e}"))?;
+    let floor = window
+        .split_whitespace()
+        .next()
+        .and_then(|first| first.parse::<u16>().ok())
+        .ok_or_else(|| format!("{PORT_RANGE} holds no lower bound"))?;
+    if port < floor {
+        Ok(())
+    } else {
+        Err(format!(
+            "serve port {port} is inside the window from {floor}"
+        ))
+    }
+}
+
+/// The connect-navigate-evaluate journey, the cgroup witness, and the
+/// whole-scope teardown with the close duration recorded.
+fn journey(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(), String> {
+    let (grant, scope) = granted(dir, browser.class)?;
+    let home = home(dir)?;
+    let page = Page::serve(&fixtures.join("page.html"))?;
+    let driven = (|| -> Result<(), String> {
+        let mut driver = connect(&grant, browser, &home).map_err(|e| e.to_string())?;
+        let endpoint = driver.url.clone();
+        let session = driver.attach(&page.url).map_err(|e| e.to_string())?;
+        load(&session, &page.url)?;
+        let marker = session
+            .evaluate("window.__webprobeMarker")
+            .map_err(|e| e.to_string())?;
+        if marker != json!("driven") {
+            return Err(format!("the page answered {marker:?}"));
+        }
+        let count = witnessed(&grant)?;
+        if browser.class == Class::Light {
+            port_below_ephemeral(&endpoint)?;
+        }
+        let close = {
+            driver.close_target(&session).map_err(|e| e.to_string())?;
+            let teardown = driver.close();
+            teardown.close.close_ms
+        };
+        if close == 0 {
+            return Err("the websocket close recorded no duration".to_owned());
+        }
+        println!(
+            "  journey: {} class over {} to {}, {count} pid(s) in scope, close {close} ms",
+            browser.word(),
+            browser.binary.display(),
+            page.url,
+        );
+        Ok(())
+    })();
+    drop(page);
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&browser.pattern())
+}
+
+/// Navigate to `url` and await its load event on the event stream.
+fn load(session: &Session, url: &str) -> Result<(), String> {
+    let loads = session.subscribe("Page.loadEventFired");
+    session
+        .call("Page.navigate", json!({ "url": url }))
+        .map_err(|e| e.to_string())?;
+    loads
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|_| format!("no Page.loadEventFired for {url} within 10 s"))?;
+    Ok(())
+}
+
+/// The whole-scope teardown of a stalled browser: SIGSTOP the main
+/// process, close bounded, release; the scope must still end empty.
+fn sigstop(browser: &Browser, dir: &Path) -> Result<(), String> {
+    let (grant, scope) = granted(dir, browser.class)?;
+    let home = home(dir)?;
+    let driven = (|| -> Result<(), String> {
+        let spawned = webprobe_driver::launch::start(&grant, &launch_cfg(browser, &home))
+            .map_err(|e| e.to_string())?;
+        let pid = spawned.pid;
+        let who = identity(&grant, browser)?;
+        let mut driver = spawned.connect(who).map_err(|e| e.to_string())?;
+        let session = driver.attach("about:blank").map_err(|e| e.to_string())?;
+        signal(pid, libc::SIGSTOP).map_err(|e| format!("SIGSTOP {pid}: {e}"))?;
+        // A stopped browser answers nothing — that is the case — so the
+        // bounded close must carry the teardown past the refused step.
+        if driver.close_target(&session).is_ok() {
+            return Err("the stopped browser answered the close".to_owned());
+        }
+        let teardown = driver.close();
+        println!(
+            "  sigstop: close target refused, graceful={} in {} ms",
+            teardown.close.graceful, teardown.close.close_ms
+        );
+        Ok(())
+    })();
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&browser.pattern())
+}
+
+fn launch_cfg<'a>(browser: &'a Browser, home: &'a Path) -> LaunchConfig<'a> {
+    LaunchConfig {
+        binary: &browser.binary,
+        class: browser.class,
+        home,
+        version: browser.version.as_deref(),
+    }
+}
+
+/// The crash code's exit row: the name a run's verdict would carry,
+/// and the row it exits through.
+fn crash_is_exit_row() -> Result<(), String> {
+    use webprobe_report::Code;
+    use webprobe_report::Exit;
+    if Code::BackendCrashed.spelling() != "backend-crashed" {
+        return Err("the crash code lost its spelling".to_owned());
+    }
+    match Code::BackendCrashed.class() {
+        Exit::Infra if Exit::Infra.code() == 4 => Ok(()),
+        other => Err(format!(
+            "the crash code exits through {}, not the infra row 4",
+            other.code()
+        )),
+    }
+}
+
+/// A browser killed while the connect's handshake stalls: the failure
+/// is a crash by name — the driver names it and the report table maps
+/// it to the exit row a run would take — never a launch failure or a
+/// hang.
+fn crashed_mid_connect(browser: &Browser, dir: &Path) -> Result<(), String> {
+    let (grant, scope) = granted(dir, browser.class)?;
+    let home = home(dir)?;
+    let driven = (|| -> Result<(), String> {
+        let mut spawned = webprobe_driver::launch::start(&grant, &launch_cfg(browser, &home))
+            .map_err(|e| e.to_string())?;
+        let pid = spawned.pid;
+        let (_, address) = spawned.endpoint().map_err(|e| e.to_string())?;
+        let until = Instant::now() + READY;
+        while TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err() {
+            if Instant::now() > until {
+                return Err(format!("{address} never answered"));
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        let who = identity(&grant, browser)?;
+        signal(pid, libc::SIGSTOP).map_err(|e| format!("SIGSTOP {pid}: {e}"))?;
+        let stalled = thread::spawn(move || spawned.connect(who).map(|_| ()));
+        thread::sleep(Duration::from_millis(300));
+        signal(pid, libc::SIGKILL).map_err(|e| format!("SIGKILL {pid}: {e}"))?;
+        match stalled.join() {
+            Ok(Ok(())) => Err("the connect survived the kill".to_owned()),
+            Ok(Err(DriverError::BackendCrashed(why))) => {
+                crash_is_exit_row()?;
+                println!("  crashed-mid-connect: {why}");
+                Ok(())
+            }
+            Ok(Err(other)) => Err(format!("the connect failed as {other}")),
+            Err(_) => Err("the connect thread panicked".to_owned()),
+        }
+    })();
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&browser.pattern())
+}
+
+/// A browser killed while a call waits: the pending call learns the
+/// crash by name and the teardown still ends with an empty scope.
+fn crashed_mid_run(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(), String> {
+    let (grant, scope) = granted(dir, browser.class)?;
+    let home = home(dir)?;
+    let page = Page::serve(&fixtures.join("page.html"))?;
+    let driven = (|| -> Result<(), String> {
+        let spawned = webprobe_driver::launch::start(&grant, &launch_cfg(browser, &home))
+            .map_err(|e| e.to_string())?;
+        let pid = spawned.pid;
+        let who = identity(&grant, browser)?;
+        let mut driver = spawned.connect(who).map_err(|e| e.to_string())?;
+        let session = driver.attach(&page.url).map_err(|e| e.to_string())?;
+        let waiting = session.clone();
+        let slow = thread::spawn(move || {
+            waiting.call_within(
+                "Runtime.evaluate",
+                json!({ "expression": "while(true){}", "returnByValue": true }),
+                Duration::from_secs(5),
+            )
+        });
+        thread::sleep(Duration::from_millis(300));
+        signal(pid, libc::SIGKILL).map_err(|e| format!("SIGKILL {pid}: {e}"))?;
+        let answered = slow
+            .join()
+            .map_err(|_| "the call thread panicked".to_owned())?;
+        match answered {
+            Err(DriverError::BackendCrashed(why)) => {
+                crash_is_exit_row()?;
+                println!("  crashed-mid-run: {why}");
+            }
+            Err(other) => return Err(format!("the call failed as {other}")),
+            Ok(_) => return Err("the call answered a dead browser".to_owned()),
+        }
+        let teardown = driver.close();
+        println!(
+            "  crashed-mid-run: closed after the crash, graceful={} in {} ms",
+            teardown.close.graceful, teardown.close.close_ms
+        );
+        Ok(())
+    })();
+    drop(page);
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&browser.pattern())
+}
+
+/// An override whose version matches no verified revision: the run
+/// proceeds on the conservative set, says so in run.json, and still
+/// ends at the step-executor seam.
+fn unknown_light(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
+    }
+    let (managed, version) = managed("lightpanda")?;
+    let copy = dir.join("lightpanda-copy");
+    fs::copy(&managed, &copy).map_err(|e| format!("{}: {e}", managed.display()))?;
+    set_executable(&copy)?;
+    let root = dir.join("root");
+    fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let doc = fs::read(fixtures.join("light.kdl")).map_err(|e| e.to_string())?;
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    // The run's records land under the state root, so the case's run
+    // stays out of the real one.
+    let state = dir.join("state");
+    fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let mut command = Command::new(binary);
+    command
+        .args(["run", "--light-binary"])
+        .arg(&copy)
+        .arg("--root")
+        .arg(&root)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("XDG_STATE_HOME", &state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| format!("{binary}: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("the child's stdin is not piped")?;
+    let fed = thread::spawn(move || stdin.write_all(&doc).map(|_| ()));
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("{binary}: {e}"))?;
+    let _ = fed.join();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    match output.status.code() {
+        Some(4) => {}
+        other => return Err(format!("exit {other:?}, want 4; stderr {stderr:?}")),
+    }
+    if !stderr.contains("driver-unavailable") {
+        return Err(format!("stderr lacks the seam: {stderr:?}"));
+    }
+    let record = run_record(&state.join("webprobe").join("runs"))?;
+    let launch = record
+        .get("browser")
+        .and_then(|browser| browser.get("launch"))
+        .ok_or("run.json carries no browser.launch")?;
+    let identity = launch
+        .get("identity")
+        .ok_or("run.json carries no identity")?;
+    if identity.get("verified") != Some(&json!(false)) {
+        return Err(format!("identity {identity:?} claims verification"));
+    }
+    if identity.get("version").and_then(Value::as_str) != Some(version.as_str()) {
+        return Err(format!(
+            "identity {identity:?} names not the override's version {version:?}"
+        ));
+    }
+    if identity.get("declaration").and_then(Value::as_str) != Some("conservative-light") {
+        return Err(format!(
+            "identity {identity:?} declares not the conservative light set"
+        ));
+    }
+    let limits = record
+        .get("limitations")
+        .and_then(Value::as_array)
+        .ok_or("run.json carries no limitations")?;
+    if !limits.iter().any(|l| l == "unverified-browser-identity") {
+        return Err(format!("limitations {limits:?} lack the identity note"));
+    }
+    println!("  unknown-light: {version} override conservative, noted, exit 4 at the seam");
+    Ok(())
+}
+
+/// The one run.json under a run root, walked; more than one is a
+/// failure, none is a failure.
+fn run_record(root: &Path) -> Result<Value, String> {
+    let mut found = Vec::new();
+    fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, found);
+            } else if path.file_name().is_some_and(|n| n == "run.json") {
+                found.push(path);
+            }
+        }
+    }
+    walk(root, &mut found);
+    let [one] = &found[..] else {
+        return Err(format!(
+            "{} holds {} run.json files, want 1",
+            root.display(),
+            found.len()
+        ));
+    };
+    let text = fs::read_to_string(one).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| format!("run.json: {e}"))
+}
+
+fn set_executable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(path, perms).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Send `signal` to `pid`.
+fn signal(pid: u32, signal: i32) -> Result<(), String> {
+    let pid = libc::pid_t::try_from(pid).map_err(|_| format!("pid {pid}"))?;
+    // SAFETY: kill only reads its arguments.
+    if unsafe { libc::kill(pid, signal) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().to_string())
+    }
+}
