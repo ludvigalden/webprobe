@@ -773,6 +773,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "webprobe-cdp-spike"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "webprobe-driver",
+ "webprobe-lease",
+]
+
+[[package]]
 name = "webprobe-drive"
 version = "0.1.0"
 dependencies = [

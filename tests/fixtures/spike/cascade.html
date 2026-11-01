@@ -1,0 +1,34 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>cascade</title>
+    <style>
+      #none {
+        display: none;
+      }
+      #hidden {
+        visibility: hidden;
+      }
+      #transparent {
+        opacity: 0;
+      }
+      #offscreen {
+        position: absolute;
+        left: -9999px;
+        top: -9999px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="normal">Normal text</div>
+    <div id="none">Display none<span id="none-child">Hidden child</span></div>
+    <div id="hidden">Visibility hidden</div>
+    <div id="transparent">Opacity zero</div>
+    <div id="offscreen">Offscreen</div>
+    <button id="ax-button" type="button">Ax</button>
+    <script>
+      window.__webprobeMarker = 'cascade';
+    </script>
+  </body>
+</html>

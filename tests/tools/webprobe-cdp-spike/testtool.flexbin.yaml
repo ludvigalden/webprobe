@@ -1,0 +1,3 @@
+name: webprobe-cdp-spike
+kind: rust
+entry: src/main.rs

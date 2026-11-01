@@ -55,15 +55,26 @@ pub const LIGHT: Declaration = declare(&[
     // absent from the backend's dispatch.
     (EmulationEnvironment, No),
     (CertIgnore, Yes),
-    // setBypassServiceWorker is absent and there is no ServiceWorker
-    // domain: pending a recorded verification.
-    (SwBlock, Pending),
-    (SwRegister, Pending),
-    // setDownloadBehavior is dispatched, pending a recorded verification.
-    (Downloads, Pending),
-    // queryAXTree is dispatched, pending a recorded verification.
+    // No ServiceWorker domain exists and navigator.serviceWorker is
+    // absent on the verified build: there is nothing to block. Recorded
+    // against 63665f81 by the light capability probes.
+    (SwBlock, No),
+    // navigator.serviceWorker is absent; a registration cannot even be
+    // attempted. Recorded against 63665f81 by the light capability
+    // probes.
+    (SwRegister, No),
+    // Browser.setDownloadBehavior is accepted, but no file ever lands:
+    // an accepted reply is not behaviour. Recorded against 63665f81 by
+    // the light capability probes.
+    (Downloads, No),
+    // queryAXTree answers by node id and marks a display:none subtree
+    // ignored — recorded against 63665f81 — but the cross-class locator
+    // comparison it exists for has not been made, so support stays
+    // pending that recorded verification.
     (AxTree, Pending),
-    // No CSP violation reporting is known to reach the protocol.
+    // No Log, console or loadingFailed event observes a content-security
+    // policy violation on the verified build. Recorded against 63665f81
+    // by the light capability probes.
     (CspEvents, No),
     (Layout, No),
     (Paint, No),

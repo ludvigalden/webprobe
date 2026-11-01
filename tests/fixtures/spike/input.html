@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>node input</title>
+  </head>
+  <body>
+    <button id="btn" type="button">Click</button>
+    <input id="field" type="text" />
+    <input id="box" type="checkbox" />
+    <div id="events"></div>
+    <script>
+      window.__webprobeMarker = 'input';
+      window.__webprobeEvents = [];
+      var record = function (kind, event) {
+        window.__webprobeEvents.push({
+          kind: kind,
+          trusted: event.isTrusted,
+          detail: event.detail,
+          button: event.button,
+          buttons: event.buttons,
+        });
+      };
+      document.addEventListener('click', function (e) {
+        record('click', e);
+      });
+      document.addEventListener('dblclick', function (e) {
+        record('dblclick', e);
+      });
+      document.addEventListener('change', function (e) {
+        record('change', e);
+      });
+    </script>
+  </body>
+</html>

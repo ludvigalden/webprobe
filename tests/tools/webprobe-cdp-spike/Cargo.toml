@@ -1,0 +1,15 @@
+[package]
+name = "webprobe-cdp-spike"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+webprobe-driver = { path = "../../../pkg/rs/driver" }
+webprobe-lease = { path = "../../../pkg/rs/lease" }

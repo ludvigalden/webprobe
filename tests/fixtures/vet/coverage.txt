@@ -3,7 +3,7 @@
 # fixture shows the earlier refusal, and the plan check stays as a
 # second line of defence that the binary cannot reach.
 # code                         fixture                                             options
-capability-unverified-under-light  refusals/download-under-light.kdl
+capability-unverified-under-light  refusals/ax-locator-under-light.kdl
 full-only-under-light          refusals/full-only-under-light.kdl
 opaque-under-light             refusals/opaque-init-script.kdl
 light-cardinality              refusals/light-cardinality.kdl
