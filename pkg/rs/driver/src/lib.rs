@@ -5,6 +5,7 @@ mod backend;
 mod declare;
 mod error;
 pub mod launch;
+pub mod page;
 // Public as at the vendoring: the generated types are the protocol
 // surface tools construct commands from, and a private module would
 // dead-code every type no caller uses yet.
@@ -15,4 +16,5 @@ pub mod transport;
 pub use declare::{CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, FULL, Identity, LIGHT};
 pub use error::Error;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
+pub use page::{BrowserDriver, CdpPage, ListField, PageError};
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};

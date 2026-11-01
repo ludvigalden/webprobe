@@ -1,0 +1,9 @@
+probe "exec-attr-absent" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        attr "css=h1" "data-missing" as=absent
+        expect "${absent}" eq "unreachable"
+    }
+}

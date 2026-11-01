@@ -2,6 +2,7 @@ probe "run-full" {
     class full
     base "https://site.example.test"
     page {
+        wait "css=h1" visible
         goto "/"
         text "css=h1" as=title
         expect "${title}" contains "Example"

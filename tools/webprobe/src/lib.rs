@@ -4,6 +4,7 @@ mod browsers;
 mod cores;
 mod doctor;
 mod document;
+mod exec;
 mod input;
 mod interrupt;
 mod launch;
@@ -359,12 +360,16 @@ pub(crate) struct Vetted {
 /// What an accepted document asks the lease for.
 pub(crate) struct Accepted {
     pub(crate) class: webprobe_lease::Class,
+    /// How the class became the run's: declared or default.
+    pub(crate) class_source: Option<&'static str>,
     pub(crate) declared: webprobe_lease::Declared,
     pub(crate) digest: String,
     pub(crate) tree: RunTree,
     /// The run presents a client certificate, so its browser needs a
     /// per-run managed policy.
     pub(crate) client_cert: bool,
+    /// The executable program.
+    pub(crate) program: webprobe_plan::Program,
 }
 
 /// Run one vet. The level shapes only the terminal; the run tree gets
@@ -770,10 +775,15 @@ pub(crate) fn vet_document(
                 .with_field("wait_cap_ms", Value::int(plan.wait_cap_ms() as i64));
             let accepted = Accepted {
                 class: lease_class(plan.class()),
+                class_source: match plan.class_source() {
+                    ClassSource::Declared => Some("declared"),
+                    _ => Some("default"),
+                },
                 declared: declared(&plan)?,
                 digest,
                 tree,
                 client_cert: plan.client_cert(),
+                program: plan.program().clone(),
             };
             Ok((Vetted { events, verdict }, Some(accepted)))
         }

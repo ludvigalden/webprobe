@@ -1,0 +1,9 @@
+probe "exec-locator-zero" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=#absent" as=missing
+        expect "${missing}" eq "unreachable"
+    }
+}

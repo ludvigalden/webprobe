@@ -1,0 +1,9 @@
+probe "exec-locator-ambiguous" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=p.dupe" as=both
+        expect "${both}" eq "unreachable"
+    }
+}

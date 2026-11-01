@@ -4,6 +4,11 @@
 # names (the nightly lightpanda by default). A missing browser, or a
 # missing webprobe binary where a case needs one, is a loud suite
 # failure, never a skip. Cases run in order, each in its own scratch.
+# The exec cases run the real webprobe binary end to end against a
+# loopback fixture page: the document's {{CLASS}} and {{BASE}} are
+# rewritten per case, the run tree is inspected (exit code, named
+# codes, executed checks, per-step durations), and each output
+# encoding is exercised once.
 #
 # case                        options
 drive-full-journey                class=full
@@ -12,3 +17,13 @@ drive-full-sigstop               class=full mode=sigstop
 drive-light-crashed-mid-connect  class=light mode=crashed-mid-connect
 drive-light-crashed-mid-run      class=light mode=crashed-mid-run
 drive-unknown-light              mode=unknown-light
+exec-pass-full                   mode=exec doc=pass class=full exit=0
+exec-pass-light                  mode=exec doc=pass class=light exit=0
+exec-fail-expect                 mode=exec doc=fail-expect exit=1
+exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero
+exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous
+exec-attr-absent                 mode=exec doc=attr-absent exit=3 codes=attr-absent
+exec-vacuous                     mode=exec doc=vacuous exit=5
+exec-unimplemented               mode=exec doc=unimplemented exit=4 codes=driver-unavailable stderr=click
+exec-pass-ndjson                 mode=exec doc=pass class=light exit=0 format=ndjson
+exec-pass-json                   mode=exec doc=pass class=full exit=0 format=json

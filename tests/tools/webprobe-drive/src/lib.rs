@@ -144,8 +144,37 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("mode="))
                 .unwrap_or("journey")
                 .to_owned(),
+            doc: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("doc="))
+                .unwrap_or_default()
+                .to_owned(),
+            exit: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("exit="))
+                .and_then(|exit| exit.parse::<i32>().ok()),
+            codes: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("codes="))
+                .map(|codes| codes.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
+            format: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("format="))
+                .unwrap_or("text")
+                .to_owned(),
+            stderr_has: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("stderr="))
+                .unwrap_or_default()
+                .to_owned(),
         };
-        let driven = drive(&case, &light, &binary, &fixtures);
+        let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
     }
     report.finish()
@@ -179,16 +208,33 @@ fn manifest(path: &Path) -> Result<Vec<Row>, String> {
 struct Case {
     class: bool,
     mode: String,
+    /// The exec document's name, `exec-<doc>.kdl`.
+    doc: String,
+    /// The exit code an exec case expects.
+    exit: Option<i32>,
+    /// Codes the stderr of an exec case must name.
+    codes: Vec<String>,
+    /// The output encoding an exec case runs with.
+    format: String,
+    /// One word the stderr of any case must also carry.
+    stderr_has: String,
 }
 
-fn drive(case: &Case, light: &str, binary: &str, fixtures: &Path) -> Result<(), String> {
+fn drive(
+    name: &str,
+    case: &Case,
+    light: &str,
+    binary: &str,
+    fixtures: &Path,
+) -> Result<(), String> {
     let tag = match case.class {
         true => format!("{}-full", case.mode),
         false => case.mode.clone(),
     };
     let dir = scratch(&tag)?;
     let result = match case.mode.as_str() {
-        "unknown-light" => unknown_light(binary, fixtures, &dir),
+        "unknown-light" => unknown_light(binary, fixtures, &dir, &case.stderr_has),
+        "exec" => exec_case(binary, light, fixtures, &dir, case, name),
         mode => {
             let browser = browser(case.class, light)?;
             match mode {
@@ -229,20 +275,7 @@ fn browser(full: bool, light: &str) -> Result<Browser, String> {
 /// A managed install's binary and version through its `current`
 /// symlink; a missing install is a loud failure.
 fn managed(kind: &str) -> Result<(PathBuf, String), String> {
-    let root = match std::env::var_os("WEBPROBE_BROWSERS_HOME") {
-        Some(home) => PathBuf::from(home),
-        None => {
-            let base = match std::env::var_os("XDG_DATA_HOME") {
-                Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
-                _ => PathBuf::from(
-                    std::env::var_os("HOME").ok_or("neither HOME nor XDG_DATA_HOME is set")?,
-                )
-                .join(".local")
-                .join("share"),
-            };
-            base.join("webprobe").join("browsers")
-        }
-    };
+    let root = browsers_home()?;
     let current = root.join(kind).join("current");
     let info = fs::read_to_string(current.join("INSTALL_INFO"))
         .map_err(|e| format!("{}: {e}", current.join("INSTALL_INFO").display()))?;
@@ -261,6 +294,22 @@ fn managed(kind: &str) -> Result<(PathBuf, String), String> {
         true => Ok((binary, version.to_owned())),
         false => Err(format!("{} is not a file", binary.display())),
     }
+}
+
+/// The root the managed installs live under, as a run resolves it.
+fn browsers_home() -> Result<PathBuf, String> {
+    if let Some(home) = std::env::var_os("WEBPROBE_BROWSERS_HOME") {
+        return Ok(PathBuf::from(home));
+    }
+    let base = match std::env::var_os("XDG_DATA_HOME") {
+        Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
+        _ => {
+            PathBuf::from(std::env::var_os("HOME").ok_or("neither HOME nor XDG_DATA_HOME is set")?)
+                .join(".local")
+                .join("share")
+        }
+    };
+    Ok(base.join("webprobe").join("browsers"))
 }
 
 /// A fresh scratch directory for one case.
@@ -700,8 +749,13 @@ fn crashed_mid_run(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(),
 
 /// An override whose version matches no verified revision: the run
 /// proceeds on the conservative set, says so in run.json, and still
-/// ends at the step-executor seam.
-fn unknown_light(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String> {
+/// stops at the first node without an executor.
+fn unknown_light(
+    binary: &str,
+    fixtures: &Path,
+    dir: &Path,
+    stderr_word: &str,
+) -> Result<(), String> {
     if binary.is_empty() {
         return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
     }
@@ -744,6 +798,9 @@ fn unknown_light(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String
     }
     if !stderr.contains("driver-unavailable") {
         return Err(format!("stderr lacks the seam: {stderr:?}"));
+    }
+    if !stderr.contains(stderr_word) {
+        return Err(format!("stderr lacks {stderr_word:?}: {stderr:?}"));
     }
     let record = run_record(&state.join("webprobe").join("runs"))?;
     let launch = record
@@ -804,6 +861,208 @@ fn run_record(root: &Path) -> Result<Value, String> {
     };
     let text = fs::read_to_string(one).map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| format!("run.json: {e}"))
+}
+
+/// One exec case: run the real binary against a served loopback
+/// page, judge its exit code, its named codes and its run tree.
+/// The document's `{{CLASS}}` and `{{BASE}}` are rewritten per case.
+fn exec_case(
+    binary: &str,
+    light: &str,
+    fixtures: &Path,
+    dir: &Path,
+    case: &Case,
+    name: &str,
+) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
+    }
+    let doc = fs::read_to_string(fixtures.join(format!("exec-{}.kdl", case.doc)))
+        .map_err(|e| format!("the exec document: {e}"))?;
+    let class = if case.class { "full" } else { "light" };
+    let doc = doc.replace("{{CLASS}}", class);
+    let page = Page::serve(&fixtures.join("exec.html"))?;
+    let doc = doc.replace("{{BASE}}", page.url.trim_end_matches('/'));
+    let state = dir.join("state");
+    fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let mut command = Command::new(binary);
+    command.arg("run").arg("--format").arg(&case.format);
+    if !case.class {
+        command.arg("--light-binary").arg(light);
+    }
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("XDG_STATE_HOME", &state);
+    if case.class {
+        command.env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+    }
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| format!("{binary}: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("the child's stdin is not piped")?;
+    let fed = std::thread::spawn(move || stdin.write_all(doc.as_bytes()).map(|_| ()));
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("{binary}: {e}"))?;
+    let _ = fed.join();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let want = case.exit.ok_or("an exec case names exit=")?;
+    match output.status.code() {
+        Some(code) if code == want => {}
+        other => return Err(format!("exit {other:?}, want {want}; stderr {stderr:?}")),
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    for code in &case.codes {
+        // A step's code rides its record on stdout and the verdict's
+        // reason; an infra code rides stderr.
+        if !stderr.contains(code.as_str()) && !stdout.contains(code.as_str()) {
+            return Err(format!(
+                "neither stream names {code:?}; stderr {stderr:?}, stdout {stdout:?}"
+            ));
+        }
+    }
+    if !case.stderr_has.is_empty() && !stderr.contains(&case.stderr_has) {
+        return Err(format!("stderr lacks {:?}: {stderr:?}", case.stderr_has));
+    }
+    match case.format.as_str() {
+        "json" => serde_json::from_str::<Value>(&stdout)
+            .map_err(|e| format!("the json stdout does not parse: {e}"))?,
+        "ndjson" => {
+            for line in stdout.lines() {
+                serde_json::from_str::<Value>(line)
+                    .map_err(|e| format!("an ndjson line does not parse: {e}"))?;
+            }
+            let last = stdout
+                .lines()
+                .last()
+                .ok_or("the ndjson stdout holds no line")?;
+            let verdict: Value =
+                serde_json::from_str(last).map_err(|e| format!("the ndjson line: {e}"))?;
+            if verdict.get("type") != Some(&json!("verdict")) {
+                return Err(format!("the last ndjson line is {verdict:?}"));
+            }
+            Value::Null
+        }
+        _ => Value::Null,
+    };
+    let runs = state.join("webprobe").join("runs");
+    let record = run_record(&runs)?;
+    let result = run_file(&runs, "result.json")?;
+    // A decided execution carries its summary; a refusal that ended
+    // the run early (infra) carries none to count.
+    let executed = executed_checks(&result);
+    if let (Some(want), Some(executed)) = (case.exit.filter(|e| *e == 0 || *e == 5), executed) {
+        if want == 0 && executed < 1 {
+            return Err(format!(
+                "a passing run executed {executed} checks; result {result:?}"
+            ));
+        }
+        if want == 5 && executed != 0 {
+            return Err(format!(
+                "a vacuous run executed {executed} checks; result {result:?}"
+            ));
+        }
+    } else if case.exit == Some(0) || case.exit == Some(5) {
+        return Err("the run tree names no executed checks".to_owned());
+    }
+    if case.exit == Some(0) {
+        let steps = step_durations(&result);
+        if let Some(zero) = steps.iter().find(|ms| **ms == 0) {
+            return Err(format!(
+                "a passing run recorded a zero-duration step ({zero} ms)"
+            ));
+        }
+        if steps.is_empty() {
+            return Err("a passing run recorded no step durations".to_owned());
+        }
+    }
+    let record_exit = record
+        .get("exit_code")
+        .cloned()
+        .ok_or("run.json names no exit_code")?;
+    if record_exit != json!(want) {
+        return Err(format!("run.json exit_code {record_exit:?} is not {want}"));
+    }
+    println!(
+        "  {name}: exit {want}, {:?} check(s) executed, stdout {} bytes",
+        executed,
+        output.stdout.len()
+    );
+    Ok(())
+}
+
+/// One named record file under a run root, walked; more than one is a
+/// failure, none is a failure.
+fn run_file(root: &Path, name: &str) -> Result<Value, String> {
+    let mut found = Vec::new();
+    fn walk(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, name, found);
+            } else if path.file_name().is_some_and(|n| n == name) {
+                found.push(path);
+            }
+        }
+    }
+    walk(root, name, &mut found);
+    let [one] = &found[..] else {
+        return Err(format!(
+            "{} holds {} {name} files, want 1",
+            root.display(),
+            found.len()
+        ));
+    };
+    let text = fs::read_to_string(one).map_err(|e| e.to_string())?;
+    serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The executed-check count of a result document.
+fn executed_checks(result: &Value) -> Option<i64> {
+    result
+        .get("verdict")?
+        .get("summary")?
+        .get("counts")?
+        .get("checks")?
+        .get("executed")?
+        .as_i64()
+}
+
+/// Every step's duration in a result document, in record order.
+fn step_durations(result: &Value) -> Vec<i64> {
+    let mut found = Vec::new();
+    fn visit(value: &Value, found: &mut Vec<i64>) {
+        match value {
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("step")
+                    && let Some(duration) = map.get("duration_ms")
+                {
+                    if let Some(ms) = duration.as_i64() {
+                        found.push(ms);
+                    }
+                }
+                for (_, inner) in map {
+                    visit(inner, found);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    visit(item, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(result, &mut found);
+    found
 }
 
 fn set_executable(path: &Path) -> Result<(), String> {

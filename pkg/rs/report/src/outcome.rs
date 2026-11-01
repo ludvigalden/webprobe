@@ -178,6 +178,13 @@ impl Step {
         self
     }
 
+    /// How long the step took; a run records it for every step.
+    #[must_use]
+    pub fn with_duration(mut self, duration_ms: u64) -> Self {
+        self.detail.duration_ms = Some(duration_ms);
+        self
+    }
+
     pub fn elisions(&self) -> &[Elision] {
         &self.elisions
     }

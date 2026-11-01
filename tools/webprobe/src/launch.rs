@@ -1,57 +1,63 @@
-//! The leased launch proof: the binary starts once under the run's
-//! grant, joins its scope, is proven over CDP, then torn down whole.
-//! Without a step executor a run still ends here, at the seam.
+//! The leased launch and the execution it opens: the binary starts
+//! once under the run's grant, joins its scope, is proven over CDP,
+//! executes the document's program over the driver, then is torn down
+//! whole.
 
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
-use webprobe_driver::{Error as DriverError, Identity, LaunchConfig};
+use webprobe_driver::{CdpPage, Error as DriverError, Identity, LaunchConfig};
 use webprobe_lease::Class;
 use webprobe_report::{Code, Limitation};
 
 use crate::browsers::resolve::Resolved;
+use crate::exec;
 use crate::interrupt::{self, Shared};
 use crate::lease::{self, Sampler, Slot};
-use crate::{Failure, Terminal};
+use crate::{Accepted, Failure, Terminal, Vetted};
 
-/// Launch `resolved` under the run's held grant, prove it over CDP and
-/// tear it down. The launch record is written into the run record
-/// whether or not the proof held; the teardown happens while the grant
-/// is still in the slot, so its release ends an empty scope.
-pub(crate) fn prove(
+/// Launch `resolved` under the run's held grant, prove it over CDP,
+/// execute the accepted program, tear the browser down, and return the
+/// run's verdict. The launch record is written once the proof holds,
+/// before any step runs; the teardown happens while the grant is still
+/// in the slot, so its release ends an empty scope.
+pub(crate) fn drive(
     resolved: &Resolved,
-    runid: &str,
+    accepted: &Accepted,
     shared: &Shared,
     emitter: &mut Terminal,
-) -> Result<Value, Failure> {
-    let home = home_dir(runid, shared)?;
+) -> Result<Vetted, Failure> {
+    let home = home_dir(accepted.tree.id(), shared)?;
     let cfg = LaunchConfig {
         binary: &resolved.path,
         class: resolved.class,
         home: &home,
         version: resolved.version(),
     };
-    let proved = prove_within(resolved, shared, &cfg);
+    let driven = drive_within(resolved, accepted, shared, emitter, &cfg);
     // The staged home goes on every way out.
     let removed = fs::remove_dir_all(&home);
     interrupt::lock(shared).staged.retain(|dir| *dir != home);
     flush(shared, emitter);
-    let record = proved?;
+    let outcome = driven?;
     removed.map_err(|error| Failure::infra(format!("launch: {}: {error}", home.display())))?;
-    Ok(record)
+    Ok(outcome)
 }
 
-/// The proof's own steps, from the spawns to the teardown.
-fn prove_within(
+/// The launch, the execution and the teardown, in order.
+fn drive_within(
     resolved: &Resolved,
+    accepted: &Accepted,
     shared: &Shared,
+    emitter: &mut Terminal,
     cfg: &LaunchConfig<'_>,
-) -> Result<Value, Failure> {
+) -> Result<Vetted, Failure> {
+    let _ = emitter;
     // The spawns run under the run lock, so a signal finds them inside
-    // it; nothing slow holds it — the readiness wait, the connect and
-    // the teardown all run outside.
+    // it; nothing slow holds it — the readiness wait, the connect, the
+    // steps and the teardown all run outside.
     let (spawned, probe) = {
         let run = interrupt::lock(shared);
         let Slot::Granted(holding) = &run.lease else {
@@ -60,19 +66,21 @@ fn prove_within(
                 "no grant is held for the launch".to_owned(),
             ));
         };
-        let spawned = webprobe_driver::launch::start(&holding.grant, cfg).map_err(failed)?;
+        let spawned =
+            webprobe_driver::launch::start(&holding.grant, cfg).map_err(driver_failure)?;
         let probe = match resolved.version() {
             Some(_) => None,
-            None => {
-                Some(webprobe_driver::launch::version_probe(&holding.grant, cfg).map_err(failed)?)
-            }
+            None => Some(
+                webprobe_driver::launch::version_probe(&holding.grant, cfg)
+                    .map_err(driver_failure)?,
+            ),
         };
         (spawned, probe)
     };
     let identity = match (cfg.named_identity(), probe) {
         (Some(identity), _) => identity,
         (None, Some(probe)) => {
-            let line = probe.line().map_err(failed)?;
+            let line = probe.line().map_err(driver_failure)?;
             Identity::from_line(resolved.class, &line)
         }
         (None, None) => {
@@ -87,58 +95,67 @@ fn prove_within(
         Ok(driver) => driver,
         Err(error) => {
             stop_sampler(sampler, shared)?;
-            return Err(failed(error));
+            return Err(driver_failure(error));
         }
     };
-    let argv = driver.argv.clone();
-    let pid = driver.pid;
-    let cgroup = driver.cgroup.clone();
-    let endpoint = driver.url.clone();
-    let sandbox = driver.sandbox;
-    let identity = driver.identity().clone();
-    let proof = driver.proof.clone();
-    // The whole teardown — targets closed, websocket closed gracefully,
-    // reader joined, child stopped — before the grant can leave the
-    // slot and end the scope.
-    let teardown = driver.close();
-    stop_sampler(sampler, shared)?;
+    // What the proof observed, recorded before the first step runs.
+    let observed = launch_observed(&driver, resolved.class);
+    let mut limits = Vec::new();
     {
         let mut run = interrupt::lock(shared);
-        if sandbox == Some("no-sandbox-euid0") {
+        if driver.sandbox == Some("no-sandbox-euid0") {
             run.limits.push(Limitation::SandboxDisabledAtRoot);
+            limits.push(Limitation::SandboxDisabledAtRoot);
         }
-        if !identity.verified {
+        if !driver.identity().verified {
             run.limits.push(Limitation::UnverifiedBrowserIdentity);
+            limits.push(Limitation::UnverifiedBrowserIdentity);
         }
     }
-    Ok(json!({
-        "argv": argv,
-        "pid": pid,
-        "cgroup": cgroup,
+    crate::run::record_launch(shared, observed)?;
+    let queued_ms = interrupt::lock(shared).queued_ms;
+    let execution = exec::Execution {
+        program: &accepted.program,
+        shared,
+        runid: accepted.tree.id(),
+        class: resolved.class.spelling(),
+        class_source: accepted.class_source.unwrap_or("default"),
+        queued_ms,
+        limits,
+    };
+    let mut page = CdpPage::new(driver);
+    let executed = exec::execute(&execution, &mut page);
+    // The whole teardown — targets closed, websocket closed gracefully,
+    // reader joined, child stopped — before the grant can leave the
+    // slot and end the scope. It runs on the failure paths too.
+    let teardown = page.into_driver().close();
+    let _ = teardown;
+    stop_sampler(sampler, shared)?;
+    executed
+}
+
+/// The launch record: what the connected browser proved about itself.
+fn launch_observed(driver: &webprobe_driver::Driver, class: Class) -> Value {
+    let identity = driver.identity();
+    json!({
+        "argv": driver.argv,
+        "pid": driver.pid,
+        "cgroup": driver.cgroup,
         "witnessed": true,
-        "endpoint": endpoint,
-        "close_ms": teardown.close.close_ms,
-        "graceful": teardown.close.graceful,
-        "exit": teardown.exit,
-        "sandbox": sandbox,
+        "endpoint": driver.url,
+        "sandbox": driver.sandbox,
         "identity": {
             "version": identity.version,
             "verified": identity.verified,
-            "declaration": declaration(resolved.class, &identity),
+            "declaration": match (class, identity.verified) {
+                (Class::Light, true) => "light",
+                (_, true) => "full",
+                (Class::Light, false) => "conservative-light",
+                (_, false) => "conservative-full",
+            },
         },
-        "product": proof.get("product").cloned().unwrap_or(Value::Null),
-    }))
-}
-
-/// The declaration's spelling in the run record: the class's own when
-/// the identity is verified, the conservative set otherwise.
-fn declaration(class: Class, identity: &Identity) -> &'static str {
-    match (class, identity.verified) {
-        (Class::Light, true) => "light",
-        (_, true) => "full",
-        (Class::Light, false) => "conservative-light",
-        (_, false) => "conservative-full",
-    }
+        "product": driver.proof.get("product").cloned().unwrap_or(Value::Null),
+    })
 }
 
 /// The browser's home for this launch: private, outside the run tree,
@@ -178,7 +195,7 @@ fn flush(shared: &Shared, emitter: &mut Terminal) {
 /// The driver's failures onto the exit table: the named backend codes
 /// keep their names; everything else is an uncoded infrastructure
 /// failure.
-fn failed(error: DriverError) -> Failure {
+pub(crate) fn driver_failure(error: DriverError) -> Failure {
     match error {
         DriverError::LaunchWithoutGrant => Failure::coded(
             Code::LaunchWithoutGrant,
@@ -190,19 +207,4 @@ fn failed(error: DriverError) -> Failure {
         DriverError::BackendCrashed(detail) => Failure::coded(Code::BackendCrashed, detail),
         other => Failure::infra(format!("driver: {other}")),
     }
-}
-
-/// The honest stop once the proof held: the browser was driven over
-/// CDP and stopped, but no step executor exists yet, so no step runs.
-pub(crate) fn stop_at_seam(resolved: &Resolved, grant: &str) -> Failure {
-    let source = resolved.source.spelling();
-    Failure::coded(
-        Code::DriverUnavailable,
-        format!(
-            "{} ({source}, sha256 {}) launched under grant {grant} inside its scope, driven over \
-             CDP and stopped; no step executor exists yet, so no step runs",
-            resolved.path.display(),
-            resolved.sha256
-        ),
-    )
 }

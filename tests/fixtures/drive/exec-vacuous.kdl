@@ -1,0 +1,10 @@
+// Every check sits after an optional navigation whose miss the run
+// absorbs, so nothing on this page runs and the run is vacuous.
+probe "exec-vacuous" {
+    class light
+    page {
+        goto "http://127.0.0.1:9/unreachable" optional=#true timeout-ms=2000
+        text "css=h1" as=heading
+        expect "${heading}" eq "Exec fixture"
+    }
+}

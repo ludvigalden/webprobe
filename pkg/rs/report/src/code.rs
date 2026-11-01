@@ -52,6 +52,12 @@ codes! {
         "a single-element locator matched more than one element";
     AttrAbsent => "attr-absent", Error,
         "the element exists but lacks the attribute read";
+    ValueAbsent => "value-absent", Error,
+        "the element exists but has no value property to read";
+    NavigationFailed => "navigation-failed", Error,
+        "the browser refused the navigation or could not reach the url";
+    StepTimeout => "step-timeout", Error,
+        "a step's own deadline passed before its condition held";
     StylePropUnknown => "style-prop-unknown", Error,
         "the engine does not report a requested style property";
     FieldAbsent => "field-absent", Error,

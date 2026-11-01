@@ -11,10 +11,10 @@ use webprobe_lease::{
 };
 use webprobe_report::{Code, Event, Exit};
 
-use crate::browsers::resolve::{self, Overrides, Resolved};
+use crate::browsers::resolve::{self, Overrides};
 use crate::interrupt::{self, Run, Shared};
 use crate::lease::{self, Holding, Sampler, Slot};
-use crate::{Accepted, Failure, Output, Terminal};
+use crate::{Accepted, Failure, Output, Terminal, Vetted};
 
 /// The longest wait `--lease-timeout` accepts: a day.
 const LEASE_TIMEOUT_MAX_MS: u64 = 24 * 60 * 60 * 1000;
@@ -90,14 +90,14 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                 }
                 run.pending.extend(events);
             }
-            Err(launched(
+            launched(
                 &accepted,
                 &overrides,
                 args.lease_timeout,
                 &mut inuse,
                 shared,
                 &mut emitter,
-            ))
+            )
         }
     };
     let (events, mut said) = crate::decide(outcome, shared);
@@ -111,9 +111,9 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     crate::deliver(emitter, all, said, shared)
 }
 
-/// Resolve, lease, launch once under the grant and stop by name. An
-/// unresolvable binary is refused before the queue, so no grant is
-/// held for a run that cannot launch.
+/// Resolve, lease, launch once under the grant, execute the program
+/// and return the run's verdict. An unresolvable binary is refused
+/// before the queue, so no grant is held for a run that cannot launch.
 fn launched(
     accepted: &Accepted,
     overrides: &Overrides,
@@ -121,43 +121,32 @@ fn launched(
     inuse: &mut Option<resolve::InUse>,
     shared: &Shared,
     emitter: &mut Terminal,
-) -> Failure {
+) -> Result<Vetted, Failure> {
     let resolved = match resolve::resolve(accepted.class, overrides) {
         Ok((resolved, lock)) => {
             *inuse = lock;
             resolved
         }
-        Err(failure) => return failure,
+        Err(failure) => return Err(failure),
     };
-    if let Err(failure) = record(shared, |provenance| {
+    record(shared, |provenance| {
         provenance.set_browser(resolved.record());
-    }) {
-        return failure;
-    }
+    })?;
     // Before the queue, like resolution: a run that cannot get its
     // policy holds no grant.
     if accepted.client_cert && accepted.class != Class::Light {
-        return crate::browsers::policy::prepare(&resolved, accepted.tree.id(), shared);
+        return Err(crate::browsers::policy::prepare(
+            &resolved,
+            accepted.tree.id(),
+            shared,
+        ));
     }
-    if let Err(failure) = leased(accepted, wait_timeout_ms, shared, emitter) {
-        return failure;
-    }
-    proved(&resolved, accepted, shared, emitter)
-        .err()
-        .unwrap_or_else(|| {
-            let grant = accepted.tree.id().to_owned();
-            crate::launch::stop_at_seam(&resolved, &grant)
-        })
+    leased(accepted, wait_timeout_ms, shared, emitter)?;
+    crate::launch::drive(&resolved, accepted, shared, emitter)
 }
 
-/// The launch proof, recorded into the run record when it holds.
-fn proved(
-    resolved: &Resolved,
-    accepted: &Accepted,
-    shared: &Shared,
-    emitter: &mut Terminal,
-) -> Result<(), Failure> {
-    let launch = crate::launch::prove(resolved, accepted.tree.id(), shared, emitter)?;
+/// Amend the run record with the launch and write it.
+pub(crate) fn record_launch(shared: &Shared, launch: serde_json::Value) -> Result<(), Failure> {
     record(shared, |provenance| provenance.set_launch(launch))
 }
 
@@ -301,6 +290,7 @@ pub(crate) fn settle(
                 provenance.set_queue(grant.queued_ms(), "granted");
                 provenance.set_grant(grant.record());
             }
+            run.queued_ms = grant.queued_ms();
             run.lease = Slot::Granted(Box::new(Holding::new(grant, key.clone())));
             None
         }

@@ -11,6 +11,7 @@ use webprobe_kdl::{Item, Reading, TypedItem};
 use crate::capability::{Capabilities, Capability, Declaration, Support};
 use crate::class::{self, Class, ClassSource, Need};
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
+use crate::program::Program;
 use crate::refusal::{Code, Refusal, Refusals, Site};
 use crate::tree::{At, Forest};
 
@@ -25,6 +26,7 @@ pub struct Plan {
     imports: usize,
     reserve: Option<ReserveDecl>,
     client_cert: bool,
+    program: Program,
 }
 
 /// A document's declared `reserve` header, exactly as the document
@@ -72,6 +74,11 @@ impl Plan {
     /// Whether a context the run reaches presents a client certificate.
     pub fn client_cert(&self) -> bool {
         self.client_cert
+    }
+
+    /// The executable program of the document.
+    pub fn program(&self) -> &Program {
+        &self.program
     }
 }
 
@@ -144,6 +151,7 @@ pub fn lower(
     if !lowering.refusals.is_empty() {
         return Err(LowerError::Refused(lowering.refusals.into_sorted()));
     }
+    let program = crate::program::build(&lowering, header.base.clone());
     Ok(Plan {
         class: header.class,
         class_source: header.class_source,
@@ -152,6 +160,7 @@ pub fn lower(
         imports,
         reserve: header.reserve,
         client_cert,
+        program,
     })
 }
 
@@ -162,6 +171,7 @@ pub(crate) struct Header {
     pub(crate) wait_cap_ms: u64,
     pub(crate) reserve: Option<ReserveDecl>,
     pub(crate) has_base: bool,
+    pub(crate) base: Option<String>,
     pub(crate) forbid_eval: bool,
     pub(crate) forbid_duration_waits: bool,
     pub(crate) forbid_optional: bool,
@@ -205,6 +215,7 @@ impl<'r> Lowering<'_, 'r> {
             wait_cap_ms: WAIT_CAP_DEFAULT_MS,
             reserve: None,
             has_base: false,
+            base: None,
             forbid_eval: false,
             forbid_duration_waits: false,
             forbid_optional: false,
@@ -268,7 +279,12 @@ impl<'r> Lowering<'_, 'r> {
                         });
                     }
                 }
-                Some(Item::Base(_)) => header.has_base = true,
+                Some(Item::Base(base)) => {
+                    header.has_base = true;
+                    if header.base.is_none() {
+                        header.base = Some(base.url.as_str().to_owned());
+                    }
+                }
                 Some(Item::Forbid(forbid)) => {
                     use webprobe_kdl::types::Forbiddable;
                     for item in &forbid.items {

@@ -26,6 +26,8 @@ pub(crate) struct Run {
     /// Whether the run executed steps under its grant; only such a run
     /// teaches its peaks to the learned record.
     pub(crate) executed: bool,
+    /// How long the run's lease sat in the queue before its grant.
+    pub(crate) queued_ms: u64,
     /// A held-grant sample that failed; the run cannot be green.
     pub(crate) fault: Option<crate::Failure>,
     /// Lease events already recorded, still owed to the terminal.
@@ -84,6 +86,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         verb: "vet",
         lease: Slot::None,
         executed: false,
+        queued_ms: 0,
         fault: None,
         pending: Vec::new(),
         tree: None,

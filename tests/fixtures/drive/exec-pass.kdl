@@ -1,0 +1,32 @@
+probe "exec-pass" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        title as=page-title
+        text "css=h1" as=heading show=value
+        text "testid=heading" as=by-testid
+        count "css=li.item" as=items
+        attr "css=h1" "data-testid" as=tid
+        expect "${page-title}" eq "exec fixture"
+        expect "${heading}" eq "Exec fixture"
+        expect "${by-testid}" eq "Exec fixture"
+        expect "${items}" eq "3"
+        expect "${tid}" eq "heading"
+        list "css=li.item" as=rows show=table {
+            field "name" text
+            field "order" attr "data-order"
+        }
+        expect-ordered "${rows}" asc key="order"
+        expect-fields "${rows}" {
+            is "order" matches "^[0-9]$"
+        }
+        list "css=li.item" as=one-names {
+            field "name" text
+        }
+        list "css=li.alt" as=two-names {
+            field "name" text
+        }
+        expect-same-set "${one-names}" "${two-names}"
+    }
+}

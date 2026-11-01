@@ -1,0 +1,9 @@
+probe "exec-fail-expect" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" eq "no such heading"
+    }
+}
