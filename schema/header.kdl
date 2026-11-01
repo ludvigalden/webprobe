@@ -72,6 +72,7 @@ schema webprobe version="0" {
         object Serve {
             field dir HostPath
             field as VarName
+            field csp "optional<String>"
         }
 
         object Reserve {
@@ -142,6 +143,7 @@ schema webprobe version="0" {
         parents probe
         field dir arg=0
         field as property=as
+        field csp property=csp
     }
 
     node reserve role=record type=Reserve {

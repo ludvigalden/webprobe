@@ -107,6 +107,9 @@ pub(crate) struct Execution<'a> {
     pub(crate) class_source: &'a str,
     pub(crate) queued_ms: u64,
     pub(crate) limits: Vec<Limitation>,
+    /// The origins the header's `serve` records bound, name to origin,
+    /// seeded before the first step.
+    pub(crate) origins: Vec<(String, String)>,
 }
 
 /// Execute `execution.program` over `driver` and decide the run. The
@@ -124,6 +127,7 @@ pub(crate) fn execute(
         class_source,
         queued_ms,
         limits,
+        origins,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -132,7 +136,11 @@ pub(crate) fn execute(
         class: (*class).to_owned(),
         report: webprobe_report::Run::new(),
         events: Vec::new(),
-        vars: BTreeMap::new(),
+        vars: origins
+            .iter()
+            .cloned()
+            .map(|(name, origin)| (name, Val::Scalar(Scalar::Str(origin))))
+            .collect(),
         runid: runid.to_string(),
         class_source: (*class_source).to_owned(),
         queued_ms: *queued_ms,
@@ -271,7 +279,7 @@ impl Interp<'_> {
         let attempted = match step {
             Step::Goto {
                 url, wait_until, ..
-            } => match resolve_url(self.base.as_deref(), url) {
+            } => match self.resolve_url(url) {
                 Ok(url) => self.driver.goto(&url, *wait_until, timeout),
                 Err(why) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
@@ -677,6 +685,48 @@ impl Interp<'_> {
             .fault
             .take()
             .map_or(Ok(()), Err)
+    }
+
+    /// One navigation URL: a whole `${name}` reference resolves from the
+    /// run's bindings — the `serve` origins among them — before the
+    /// template form, whose embedded interpolation arrives with
+    /// control flow.
+    fn resolve_url(&self, template: &str) -> Result<String, String> {
+        if let Some(name) = whole_reference(template) {
+            return self.bound(name);
+        }
+        if template.contains("${") {
+            return Err(
+                "interpolation in a navigation template arrives with control flow".to_owned(),
+            );
+        }
+        let base = match &self.base {
+            Some(base) => Some(self.resolve_base(base)?),
+            None => None,
+        };
+        resolve_url(base.as_deref(), template)
+    }
+
+    /// The header's `base`, its own whole `${name}` reference resolved.
+    fn resolve_base(&self, template: &str) -> Result<String, String> {
+        if let Some(name) = whole_reference(template) {
+            return self.bound(name);
+        }
+        if template.contains("${") {
+            return Err("interpolation in `base` arrives with control flow".to_owned());
+        }
+        Ok(template.to_owned())
+    }
+
+    /// One bound scalar by name.
+    fn bound(&self, name: &str) -> Result<String, String> {
+        match self.vars.get(name) {
+            Some(Val::Scalar(scalar)) => Ok(scalar.render()),
+            Some(Val::List(_)) => Err(format!("`${{{name}}}` is a list, not a scalar")),
+            None => Err(format!(
+                "`${{{name}}}` is not bound at this point in the run"
+            )),
+        }
     }
 
     /// One operand, its whole `${name}` reference resolved when it is

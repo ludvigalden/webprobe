@@ -125,6 +125,7 @@ impl Provenance {
                 "queue_outcome": null,
                 "peaks": { "memory_bytes": null, "cpu_millicores": null },
                 "browser": null,
+                "serves": [],
             }),
         }
     }
@@ -157,6 +158,12 @@ impl Provenance {
 
     pub(crate) fn set_launch(&mut self, launch: serde_json::Value) {
         self.value["browser"]["launch"] = launch;
+    }
+
+    /// What each started serve holds: its root, origin, port, pid and
+    /// the scope its child was witnessed in.
+    pub(crate) fn set_serves(&mut self, serves: Vec<serde_json::Value>) {
+        self.value["serves"] = serde_json::Value::Array(serves);
     }
 
     pub(crate) fn set_memory_peak(&mut self, bytes: Option<u64>) {

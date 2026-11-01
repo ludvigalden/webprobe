@@ -16,6 +16,7 @@ const LEASE_SOURCES: &str = "pkg/rs/lease/src";
 /// through the lease crate's launch. Release tooling is not the product.
 const PRODUCT_SOURCES: &[&str] = &[
     "pkg/rs/driver/src",
+    "pkg/rs/ext/src",
     "pkg/rs/lease/src",
     "pkg/rs/plan/src",
     "pkg/rs/report/src",

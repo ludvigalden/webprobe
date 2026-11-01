@@ -29,6 +29,7 @@ import-not-fragment            containment/root/import-not-fragment.kdl
 import-repeated                containment/root/import-repeated.kdl                via=KDLITH-IMP003
 import-count                   containment/root/import-count.kdl
 path-escapes-root              containment/root/host-path-symlink-escape.kdl
+serve-dir-missing              refusals/serve-dir-missing.kdl
 probe-repeated                 refusals/probe-repeated.kdl
 header-repeated                refusals/header-repeated.kdl
 step-outside-page              refusals/step-outside-page.kdl

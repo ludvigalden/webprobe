@@ -17,8 +17,14 @@ drive-full-sigstop               class=full mode=sigstop
 drive-light-crashed-mid-connect  class=light mode=crashed-mid-connect
 drive-light-crashed-mid-run      class=light mode=crashed-mid-run
 drive-unknown-light              mode=unknown-light
+serve-journey                    mode=serve
+serve-occupied                   mode=serve-occupied
+serve-readiness                  mode=serve-readiness
 exec-pass-full                   mode=exec doc=pass class=full exit=0
 exec-pass-light                  mode=exec doc=pass class=light exit=0
+exec-serve-pass-full             mode=exec doc=serve-pass class=full exit=0 serves=1
+exec-serve-pass-light            mode=exec doc=serve-pass class=light exit=0 serves=1
+exec-serve-occupied              mode=exec doc=serve-occupied exit=4 codes=serve-port-occupied
 exec-fail-expect                 mode=exec doc=fail-expect exit=1
 exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous

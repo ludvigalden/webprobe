@@ -42,7 +42,7 @@ page-closed.kdl                      2    page-closed
 page-unknown.kdl                     2    page-unknown
 probe-repeated.kdl                   2    probe-repeated
 process-mismatch.kdl                 2    process-option-mismatch
-process-options-differ.kdl           2    process-option-mismatch
+process-options-differ.kdl           2    process-option-mismatch,serve-dir-missing
 process-repeated.kdl                 2    process-option-repeated
 rebinding.kdl                        2    rebinding
 reserve-exceeds.kdl                  2    reserve-exceeds-budget
@@ -54,6 +54,7 @@ scrape-unbound-name.kdl              2    unbound-variable
 screenshot-both.kdl                  2    screenshot-one-of
 screenshot-none.kdl                  2    screenshot-one-of
 secret-literal.kdl                   2    secret-literal
+serve-dir-missing.kdl                2    serve-dir-missing
 shadow.kdl                           2    rebinding
 static-vacuous.kdl                   2    static-vacuous
 step-outside-page.kdl                2    step-outside-page

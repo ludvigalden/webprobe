@@ -11,7 +11,7 @@ use webprobe_kdl::{Item, Reading, TypedItem};
 use crate::capability::{Capabilities, Capability, Declaration, Support};
 use crate::class::{self, Class, ClassSource, Need};
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
-use crate::program::Program;
+use crate::program::{Program, Serve};
 use crate::refusal::{Code, Refusal, Refusals, Site};
 use crate::tree::{At, Forest};
 
@@ -82,6 +82,35 @@ impl Plan {
     }
 }
 
+/// The probe's `serve` records, roots resolved under the document
+/// root, in header order; a root that does not resolve to a directory
+/// is refused here. Two serves of one root derive one port at run
+/// time.
+fn serve_roots(lowering: &mut Lowering<'_, '_>, root: &Path, header: &Header) -> Vec<Serve> {
+    let mut serves = Vec::new();
+    for serve in &header.serves {
+        let joined = root.join(&serve.dir);
+        match joined.canonicalize() {
+            Ok(real) if real.is_dir() => serves.push(Serve {
+                site: lowering.forest.node(serve.at).site.clone(),
+                name: serve.name.clone(),
+                dir: real,
+                csp: serve.csp.clone(),
+            }),
+            _ => lowering.refuse(
+                Code::ServeDirMissing,
+                serve.at,
+                format!(
+                    "`serve {}` does not resolve to a directory under the document root {}",
+                    serve.dir,
+                    root.display()
+                ),
+            ),
+        }
+    }
+    serves
+}
+
 /// Why lowering produced no plan.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
@@ -120,6 +149,7 @@ pub fn lower(
     };
     let header = lowering.header();
     let imports = paths::check(&mut lowering, root);
+    let serves = serve_roots(&mut lowering, root, &header);
     lowering.structure();
     let expanded = lowering.expand()?;
     lowering.classes(&header, &expanded, light);
@@ -151,7 +181,7 @@ pub fn lower(
     if !lowering.refusals.is_empty() {
         return Err(LowerError::Refused(lowering.refusals.into_sorted()));
     }
-    let program = crate::program::build(&lowering, header.base.clone());
+    let program = crate::program::build(&lowering, header.base.clone(), serves);
     Ok(Plan {
         class: header.class,
         class_source: header.class_source,
@@ -164,19 +194,27 @@ pub fn lower(
     })
 }
 
+/// One `serve` header record as the document wrote it.
+pub(crate) struct HeaderServe {
+    pub(crate) at: At,
+    pub(crate) dir: String,
+    pub(crate) name: String,
+    pub(crate) csp: Option<String>,
+}
+
 /// The header facts later passes read.
 pub(crate) struct Header {
     pub(crate) class: Class,
     pub(crate) class_source: ClassSource,
     pub(crate) wait_cap_ms: u64,
     pub(crate) reserve: Option<ReserveDecl>,
+    pub(crate) serves: Vec<HeaderServe>,
     pub(crate) has_base: bool,
     pub(crate) base: Option<String>,
     pub(crate) forbid_eval: bool,
     pub(crate) forbid_duration_waits: bool,
     pub(crate) forbid_optional: bool,
 }
-
 pub(crate) struct Lowering<'f, 'r> {
     pub(crate) forest: &'f Forest<'r>,
     pub(crate) reading: &'r Reading<Item>,
@@ -214,6 +252,7 @@ impl<'r> Lowering<'_, 'r> {
             class_source: ClassSource::Default,
             wait_cap_ms: WAIT_CAP_DEFAULT_MS,
             reserve: None,
+            serves: Vec::new(),
             has_base: false,
             base: None,
             forbid_eval: false,
@@ -269,6 +308,14 @@ impl<'r> Lowering<'_, 'r> {
                     } else {
                         header.wait_cap_ms = cap.ms;
                     }
+                }
+                Some(Item::Serve(serve)) => {
+                    header.serves.push(HeaderServe {
+                        at,
+                        dir: serve.dir.as_str().to_owned(),
+                        name: serve.r#as.as_str().to_owned(),
+                        csp: serve.csp.clone(),
+                    });
                 }
                 Some(Item::Reserve(decl)) => {
                     if header.reserve.is_none() {

@@ -94,6 +94,7 @@ object_type! {
     pub struct Serve {
         "dir" => dir: HostPath,
         "as" => r#as: VarName,
+        "csp" => csp: ::core::option::Option<String>,
     }
 }
 

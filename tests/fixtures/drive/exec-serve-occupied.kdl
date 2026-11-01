@@ -1,0 +1,12 @@
+// Two serves of one root: the port is derived from the grant and the
+// root, so the second serve finds the first's port held and refuses by
+// name. This is the document shape that reaches the occupied-port row
+// through the real binary.
+probe "serve-occupied" {
+    class light
+    serve "tests/fixtures/drive/site" as=one
+    serve "tests/fixtures/drive/site" as=two
+    page {
+        expect "1" eq 1
+    }
+}

@@ -124,6 +124,14 @@ codes! {
         "a browser was resolved and launched under its grant, but no driver exists to run steps";
     BackendCrashed => "backend-crashed", Infra,
         "the browser exited during the run";
+    ServePortOccupied => "serve-port-occupied", Infra,
+        "the derived serve port was already held, so no serve started";
+    ServeReadinessExpired => "serve-readiness-expired", Infra,
+        "a serve accepted no connection within its readiness bound";
+    ServeExited => "serve-exited", Infra,
+        "a serve process exited before it was ready";
+    ServePortLingering => "serve-port-lingering", Infra,
+        "the serve port was still held after the serve stopped";
     RunLive => "run-live", Infra,
         "a run's grant is live or its liveness cannot be proved, so its directory is not touched";
     PinExists => "pin-exists", Infra,

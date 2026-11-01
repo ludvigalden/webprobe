@@ -151,7 +151,7 @@ pub(crate) fn record_launch(shared: &Shared, launch: serde_json::Value) -> Resul
 }
 
 /// Amend the run record and write it.
-fn record(
+pub(crate) fn record(
     shared: &Shared,
     amend: impl FnOnce(&mut crate::input::Provenance),
 ) -> Result<(), Failure> {

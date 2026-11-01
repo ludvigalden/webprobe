@@ -1,0 +1,342 @@
+//! The static server a `serve` header runs: the parent side that
+//! derives a port, places the child under the grant's scope and gates
+//! its readiness, and [`server`], the server the child runs.
+
+use std::io::Read;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::time::{Duration, Instant};
+
+use webprobe_lease::{Grant, Program, Stream};
+
+pub mod server;
+
+/// Where the kernel names its ephemeral port window; a serve port must
+/// lie below it, so the kernel cannot hand the same port to a peer.
+const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
+/// The lowest port a non-root serve may bind.
+const FLOOR: u16 = 1024;
+/// How long a stopped serve may take to exit once told to.
+const STOP_GRACE: Duration = Duration::from_secs(2);
+/// One readiness probe's connect bound.
+const CONNECT: Duration = Duration::from_millis(250);
+/// How much of a dead child's stderr an error carries.
+const STDERR_MAX: u64 = 1024;
+
+/// Why a serve never started, or how its teardown failed. The named
+/// variants map onto the exit table's serve codes.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error("the derived serve port {port} was already held, so no serve started")]
+    PortOccupied { port: u16 },
+    #[error("the serve on port {port} accepted no connection within {ms} ms")]
+    ReadinessExpired { port: u16, ms: u64 },
+    #[error("the serve process exited before it was ready: {status}{why}")]
+    Exited { status: String, why: String },
+    #[error("the serve port {port} was still held after the serve stopped")]
+    PortLingering { port: u16 },
+    #[error("the serve launch failed: {0}")]
+    Launch(String),
+    #[error("the serve child {pid} runs in {cgroup}, not the grant's scope {scope}")]
+    Scope {
+        pid: u32,
+        cgroup: String,
+        scope: String,
+    },
+    #[error("{PORT_RANGE}: {0}")]
+    PortRange(String),
+    #[error("the serve root {dir}: {why}")]
+    Root { dir: PathBuf, why: String },
+}
+
+/// One `serve` header record as the run executes it.
+#[derive(Clone, Debug)]
+pub struct Spec {
+    /// The served root, canonical and under the document root.
+    pub dir: PathBuf,
+    /// The header's `as` name; the origin's host label.
+    pub name: String,
+    /// The `Content-Security-Policy` every response carries, or none.
+    pub csp: Option<String>,
+}
+
+/// A serve this run started, stopped exactly once by [`Handle::stop`].
+#[derive(Debug)]
+pub struct Handle {
+    child: Child,
+    /// The header's `as` name.
+    pub name: String,
+    /// The served root, canonical.
+    pub dir: PathBuf,
+    /// The port the derivation picked, held until the run ends.
+    pub port: u16,
+    /// The origin the header's `as` name binds: loopback-only
+    /// `*.localhost` semantics, so the navigation host guard can admit
+    /// it by default.
+    pub origin: String,
+    pub pid: u32,
+    pub cgroup: String,
+    finished: bool,
+}
+
+/// The origin host for one serve: a `*.localhost` label.
+pub fn origin_host(name: &str) -> String {
+    let label: String = name
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+        .collect();
+    format!(
+        "{}.localhost",
+        if label.is_empty() { "site" } else { &label }
+    )
+}
+
+/// The port one serve of `dir` uses under `grant`: derived
+/// deterministically from the grant id and the served root, below the
+/// kernel's ephemeral window. No re-pick: the derivation is the port.
+pub fn derived_port(grant_id: &str, dir: &Path) -> Result<u16, Error> {
+    let text =
+        std::fs::read_to_string(PORT_RANGE).map_err(|error| Error::PortRange(error.to_string()))?;
+    let low = text
+        .split_whitespace()
+        .next()
+        .and_then(|first| first.parse::<u16>().ok())
+        .ok_or_else(|| Error::PortRange("no lower bound is named".to_owned()))?;
+    if low <= FLOOR {
+        return Err(Error::PortRange(format!("{low} leaves no window below it")));
+    }
+    let seed = format!("{grant_id}\0{}", dir.display());
+    let mixed = fnv(seed.as_bytes());
+    let span = u64::from(low - FLOOR);
+    Ok(FLOOR + u16::try_from(mixed % span).unwrap_or(0))
+}
+
+/// Start one serve under `grant`: derive and probe the port, place the
+/// child in the grant's scope, and witness its cgroup. `binary` is the
+/// webprobe binary re-executed as its serve child. The readiness gate
+/// is the caller's next step, [`Pending::ready`], so the spawn can run
+/// under its run lock while nothing slow holds that lock.
+pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, Error> {
+    let scope = grant
+        .scope()
+        .ok_or_else(|| Error::Launch("the grant has no scope".to_owned()))?;
+    let dir = spec.dir.canonicalize().map_err(|error| Error::Root {
+        dir: spec.dir.clone(),
+        why: error.to_string(),
+    })?;
+    let port = derived_port(&grant.id().to_string(), &dir)?;
+    // Probe before bind, on both loopbacks the origin answers on: an
+    // occupied port refuses by name; there is no second candidate to
+    // fall back to.
+    for addr in [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ] {
+        match TcpListener::bind(addr) {
+            Ok(listener) => drop(listener),
+            Err(_) => return Err(Error::PortOccupied { port }),
+        }
+    }
+    let mut program = Program::new(binary)
+        .arg("__serve")
+        .arg("--dir")
+        .arg(&dir)
+        .arg("--port")
+        .arg(port.to_string())
+        .env_clear()
+        .stdin(Stream::Null)
+        .stdout(Stream::Null)
+        .stderr(Stream::Piped);
+    if let Some(csp) = &spec.csp {
+        program = program.arg("--csp").arg(csp);
+    }
+    let mut child =
+        webprobe_lease::launch(grant, program).map_err(|error| Error::Launch(error.to_string()))?;
+    let pid = child.id();
+    let cgroup = match read_cgroup(pid) {
+        Ok(cgroup) => cgroup,
+        Err(why) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Launch(why));
+        }
+    };
+    if cgroup != scope.rel() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(Error::Scope {
+            pid,
+            cgroup,
+            scope: scope.rel().to_owned(),
+        });
+    }
+    let origin = format!("http://{}:{port}", origin_host(&spec.name));
+    Ok(Pending {
+        child,
+        name: spec.name.clone(),
+        dir,
+        port,
+        origin,
+        pid,
+        cgroup,
+    })
+}
+
+/// A placed serve, waiting to be gated.
+#[derive(Debug)]
+pub struct Pending {
+    child: Child,
+    name: String,
+    dir: PathBuf,
+    port: u16,
+    origin: String,
+    pid: u32,
+    cgroup: String,
+}
+
+impl Pending {
+    /// Wait — bounded by `readiness`, a zero bound admitting no wait —
+    /// until the port accepts a connection. Every failure stops the
+    /// child.
+    pub fn ready(self, readiness: Duration) -> Result<Handle, Error> {
+        let mut child = self.child;
+        let port = self.port;
+        if let Err(error) = gate(&mut child, port, readiness) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error);
+        }
+        Ok(Handle {
+            child,
+            name: self.name,
+            dir: self.dir,
+            port,
+            origin: self.origin,
+            pid: self.pid,
+            cgroup: self.cgroup,
+            finished: false,
+        })
+    }
+}
+
+impl Handle {
+    /// Stop the serve — SIGTERM, a bounded grace, SIGKILL, always
+    /// reaped — then prove the port free: nothing may accept on either
+    /// loopback once the run has ended.
+    pub fn stop(mut self) -> Result<(), Error> {
+        self.finished = true;
+        let port = self.port;
+        term_stop(&mut self.child);
+        for addr in [
+            SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+            SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+        ] {
+            match TcpStream::connect_timeout(&addr, CONNECT) {
+                Ok(_) => return Err(Error::PortLingering { port }),
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {}
+                Err(_) => return Err(Error::PortLingering { port }),
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+/// The bounded TCP-before-HTTP readiness gate: the serve is ready once
+/// its port accepts a connection. A serve that exits first is named
+/// with the stderr that says why; a zero bound admits no wait.
+fn gate(child: &mut Child, port: u16, cap: Duration) -> Result<(), Error> {
+    if cap.is_zero() {
+        return Err(Error::ReadinessExpired { port, ms: 0 });
+    }
+    let started = Instant::now();
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            let why = stderr_of(child);
+            let _ = child.wait();
+            return Err(Error::Exited {
+                status: status.to_string(),
+                why,
+            });
+        }
+        if TcpStream::connect_timeout(&address, CONNECT).is_ok() {
+            return Ok(());
+        }
+        if started.elapsed() >= cap {
+            return Err(Error::ReadinessExpired {
+                port,
+                ms: u64::try_from(cap.as_millis()).unwrap_or(u64::MAX),
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// SIGTERM, a bounded grace, then SIGKILL; always reaped.
+fn term_stop(child: &mut Child) {
+    if let Ok(Some(_)) = child.try_wait() {
+        return;
+    }
+    let pid = libc::pid_t::try_from(child.id()).unwrap_or(0);
+    // SAFETY: kill only reads its arguments; the child is not reaped,
+    // so its pid cannot name another process.
+    if pid > 0 && unsafe { libc::kill(pid, libc::SIGTERM) } == 0 {
+        let started = Instant::now();
+        while started.elapsed() < STOP_GRACE {
+            if let Ok(Some(_)) = child.try_wait() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The dead child's stderr, bounded; the empty string when silent.
+fn stderr_of(child: &mut Child) -> String {
+    let mut why = Vec::new();
+    if let Some(stderr) = child.stderr.take() {
+        let _ = stderr.take(STDERR_MAX + 1).read_to_end(&mut why);
+    }
+    let text = String::from_utf8_lossy(&why).trim().to_owned();
+    if text.is_empty() {
+        text
+    } else {
+        format!(": {text}")
+    }
+}
+
+/// The unified-hierarchy path of `pid`, from `/proc/<pid>/cgroup`.
+fn read_cgroup(pid: u32) -> Result<String, String> {
+    let path = Path::new("/proc").join(pid.to_string()).join("cgroup");
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut unified = text.lines().filter_map(|line| line.strip_prefix("0::"));
+    match (unified.next(), unified.next()) {
+        (Some(rel), None) => Ok(rel.to_owned()),
+        _ => Err(format!("{} has no single unified entry", path.display())),
+    }
+}
+
+/// FNV-1a over the seed, the whole of it; a different construction from
+/// the light backend's picker, so the two derivations walk apart.
+fn fnv(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}

@@ -6,6 +6,7 @@
 use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use webprobe_driver::{CdpPage, Error as DriverError, Identity, LaunchConfig};
@@ -46,13 +47,120 @@ pub(crate) fn drive(
     Ok(outcome)
 }
 
-/// The launch, the execution and the teardown, in order.
+/// The serves, the launch, the execution and the teardown, in order:
+/// serves start before any browser and stop after it, on every way
+/// out, so no serve outlives the grant.
 fn drive_within(
     resolved: &Resolved,
     accepted: &Accepted,
     shared: &Shared,
     emitter: &mut Terminal,
     cfg: &LaunchConfig<'_>,
+) -> Result<Vetted, Failure> {
+    let _ = emitter;
+    let exe = std::env::current_exe()
+        .map_err(|error| Failure::infra(format!("launch: the serve binary: {error}")))?;
+    let mut serves = Vec::new();
+    let outcome = match start_serves(&exe, accepted, shared, &mut serves) {
+        Err(failure) => Err(failure),
+        Ok(origins) => browser(resolved, accepted, shared, emitter, cfg, origins),
+    };
+    // The whole serve teardown, before the grant leaves the slot. The
+    // run's own failure keeps its verdict; a serve that leaves its port
+    // behind when the run passed is the failure that names it.
+    let mut outcome = outcome;
+    for handle in serves.drain(..) {
+        if let Err(error) = handle.stop()
+            && outcome.is_ok()
+        {
+            outcome = Err(serve_failure(error));
+        }
+    }
+    outcome
+}
+
+/// Place every `serve` header's root under the grant — the spawn runs
+/// under the run lock, like the browser's — and gate each readiness
+/// outside it. Returns the origins the header's names bind.
+fn start_serves(
+    exe: &std::path::Path,
+    accepted: &Accepted,
+    shared: &Shared,
+    serves: &mut Vec<webprobe_ext::serve::Handle>,
+) -> Result<Vec<(String, String)>, Failure> {
+    if accepted.program.serves.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut placed = Vec::new();
+    for serve in &accepted.program.serves {
+        let spec = webprobe_ext::serve::Spec {
+            dir: serve.dir.clone(),
+            name: serve.name.clone(),
+            csp: serve.csp.clone(),
+        };
+        let pending = {
+            let run = interrupt::lock(shared);
+            let Slot::Granted(holding) = &run.lease else {
+                return Err(Failure::coded(
+                    Code::LaunchWithoutGrant,
+                    "no grant is held for the serves".to_owned(),
+                ));
+            };
+            webprobe_ext::serve::place(&holding.grant, exe, &spec).map_err(serve_failure)?
+        };
+        match pending.ready(SERVE_READINESS) {
+            Ok(handle) => placed.push(handle),
+            Err(error) => {
+                stop_placed(placed);
+                return Err(serve_failure(error));
+            }
+        }
+    }
+    // What the serves hold, recorded before the first step runs.
+    let records: Vec<Value> = placed
+        .iter()
+        .map(|handle| {
+            json!({
+                "dir": handle.dir.to_string_lossy(),
+                "origin": handle.origin,
+                "port": handle.port,
+                "pid": handle.pid,
+                "cgroup": handle.cgroup,
+            })
+        })
+        .collect();
+    crate::run::record(shared, |provenance| provenance.set_serves(records))?;
+    let origins = placed
+        .iter()
+        .map(|handle| (handle.name.clone(), handle.origin.clone()))
+        .collect();
+    serves.extend(placed);
+    Ok(origins)
+}
+
+/// Stop serves placed so far, in reverse; the first failure is
+/// reported, the rest still stop.
+fn stop_placed(placed: Vec<webprobe_ext::serve::Handle>) -> Option<Failure> {
+    let mut failure = None;
+    for handle in placed.into_iter().rev() {
+        if let Err(error) = handle.stop() {
+            failure = failure.or_else(|| Some(serve_failure(error)));
+        }
+    }
+    failure
+}
+
+/// How long a serve may take to accept its first connection.
+const SERVE_READINESS: Duration = Duration::from_secs(5);
+
+/// The browser's launch, proof, the executed program and its teardown.
+fn browser(
+    resolved: &Resolved,
+    accepted: &Accepted,
+    shared: &Shared,
+    emitter: &mut Terminal,
+    cfg: &LaunchConfig<'_>,
+    origins: Vec<(String, String)>,
 ) -> Result<Vetted, Failure> {
     let _ = emitter;
     // The spawns run under the run lock, so a signal finds them inside
@@ -122,6 +230,7 @@ fn drive_within(
         class_source: accepted.class_source.unwrap_or("default"),
         queued_ms,
         limits,
+        origins,
     };
     let mut page = CdpPage::new(driver);
     let executed = exec::execute(&execution, &mut page);
@@ -190,6 +299,19 @@ fn flush(shared: &Shared, emitter: &mut Terminal) {
             Failure::infra("output: an event never reached the terminal".to_owned()),
         );
     }
+}
+
+/// A serve's failures onto the exit table: every named variant is an
+/// infrastructure code by design; nothing about a serve degrades.
+fn serve_failure(error: webprobe_ext::serve::Error) -> Failure {
+    let code = match &error {
+        webprobe_ext::serve::Error::PortOccupied { .. } => Code::ServePortOccupied,
+        webprobe_ext::serve::Error::ReadinessExpired { .. } => Code::ServeReadinessExpired,
+        webprobe_ext::serve::Error::Exited { .. } => Code::ServeExited,
+        webprobe_ext::serve::Error::PortLingering { .. } => Code::ServePortLingering,
+        _ => return Failure::infra(format!("serve: {error}")),
+    };
+    Failure::coded(code, error.to_string())
 }
 
 /// The driver's failures onto the exit table: the named backend codes

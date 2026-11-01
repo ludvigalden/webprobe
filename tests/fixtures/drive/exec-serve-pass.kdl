@@ -1,0 +1,19 @@
+// A serve-hosted run: the header serves the fixture site and binds its
+// origin, the base names it by a whole reference, and the same page
+// the exec documents read answers the same checks.
+probe "serve-pass" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        title as=page-title
+        text "css=h1" as=heading show=value
+        count "css=li.item" as=items
+        expect "${page-title}" eq "exec fixture"
+        expect "${heading}" eq "Exec fixture"
+        expect "${items}" eq "3"
+        url as=where
+        expect "${where}" contains "localhost:"
+    }
+}

@@ -88,6 +88,8 @@ codes! {
         "more imports than the import count bound";
     PathEscapesRoot => "path-escapes-root",
         "a host path that resolves outside the document root";
+    ServeDirMissing => "serve-dir-missing",
+        "a `serve` whose directory does not resolve under the document root";
     ProbeRepeated => "probe-repeated",
         "more than one `probe` in a document";
     HeaderRepeated => "header-repeated",

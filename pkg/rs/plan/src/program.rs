@@ -2,6 +2,8 @@
 //! pages and steps, each step carrying its site. Node kinds without an
 //! executor lower to [`Step::Unimplemented`], refused by name later.
 
+use std::path::PathBuf;
+
 use webprobe_kdl::Item;
 use webprobe_kdl::Value;
 use webprobe_kdl::types::{FieldKind, LoadState, Op, Order, Show};
@@ -177,12 +179,26 @@ pub struct Row {
     pub tol: Option<String>,
 }
 
-/// The executable body of an accepted document, with the header's
-/// `base`, the one fact execution needs that the verdict does not.
+/// The executable body of an accepted document, with the header facts
+/// execution needs that the verdict does not: its `base`, and the
+/// `serve` roots whose origins bind before the first step.
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub base: Option<String>,
+    pub serves: Vec<Serve>,
     pub body: Vec<Step>,
+}
+
+/// One `serve` header record as the run executes it.
+#[derive(Clone, Debug)]
+pub struct Serve {
+    pub site: Site,
+    /// The header's `as` name, bound to the served origin.
+    pub name: String,
+    /// The served root, canonical and under the document root.
+    pub dir: PathBuf,
+    /// The `Content-Security-Policy` every response carries, or none.
+    pub csp: Option<String>,
 }
 
 /// Header children that configure the run, not execute in it.
@@ -192,8 +208,14 @@ const HEADER: &[&str] = &[
 ];
 
 /// The executable program of a lowered document: the entry probe's (or
-/// fragment document's) body with every `include` expanded at its site.
-pub(crate) fn build(lowering: &Lowering<'_, '_>, base: Option<String>) -> Program {
+/// fragment document's) body with every `include` expanded at its site,
+/// and the header's `serve` roots, resolved by the caller, beside the
+/// `base`.
+pub(crate) fn build(
+    lowering: &Lowering<'_, '_>,
+    base: Option<String>,
+    serves: Vec<Serve>,
+) -> Program {
     let starts: Vec<At> = match lowering.probe() {
         Some(probe) => vec![probe],
         None => lowering.forest.docs[0]
@@ -221,7 +243,7 @@ pub(crate) fn build(lowering: &Lowering<'_, '_>, base: Option<String>) -> Progra
             );
         }
     }
-    Program { base, body }
+    Program { base, serves, body }
 }
 
 /// Append the step for one node, includes expanded at their site.

@@ -173,6 +173,11 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("stderr="))
                 .unwrap_or_default()
                 .to_owned(),
+            serves: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("serves="))
+                .and_then(|count| count.parse::<usize>().ok()),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -218,6 +223,8 @@ struct Case {
     format: String,
     /// One word the stderr of any case must also carry.
     stderr_has: String,
+    /// How many `serve` records an exec case expects in run.json.
+    serves: Option<usize>,
 }
 
 fn drive(
@@ -235,6 +242,9 @@ fn drive(
     let result = match case.mode.as_str() {
         "unknown-light" => unknown_light(binary, fixtures, &dir, &case.stderr_has),
         "exec" => exec_case(binary, light, fixtures, &dir, case, name),
+        "serve" => serve_journey(binary, fixtures, &dir),
+        "serve-occupied" => serve_occupied(binary, fixtures, &dir),
+        "serve-readiness" => serve_readiness(binary, fixtures, &dir),
         mode => {
             let browser = browser(case.class, light)?;
             match mode {
@@ -509,6 +519,267 @@ fn no_processes(pattern: &str) -> Result<(), String> {
         )),
         code => Err(format!("pgrep -f {pattern:?} exited {code:?}")),
     }
+}
+
+/// The pgrep pattern for a run's serve leftovers: the webprobe binary
+/// re-executed as its serve child.
+fn serve_pattern(binary: &str) -> String {
+    format!("{} __serve", binary)
+}
+
+/// The serve child a placed handle runs, watched the way the drive
+/// cases watch a browser: place under a live grant, gate, judge, stop,
+/// then leave nothing behind.
+fn serve_start(
+    grant: &webprobe_lease::Grant<'_>,
+    binary: &str,
+    site: &Path,
+    csp: Option<&str>,
+) -> Result<webprobe_ext::serve::Handle, String> {
+    let spec = webprobe_ext::serve::Spec {
+        dir: site.to_path_buf(),
+        name: "site".to_owned(),
+        csp: csp.map(str::to_owned),
+    };
+    let pending =
+        webprobe_ext::serve::place(grant, Path::new(binary), &spec).map_err(|e| e.to_string())?;
+    pending
+        .ready(Duration::from_secs(5))
+        .map_err(|e| e.to_string())
+}
+
+/// The `Content-Security-Policy` code rows: every serve code keeps its
+/// spelling and exits through the infra row 4.
+fn serve_codes_are_exit_row() -> Result<(), String> {
+    use webprobe_report::{Code, Exit};
+    let rows = [
+        (Code::ServePortOccupied, "serve-port-occupied"),
+        (Code::ServeReadinessExpired, "serve-readiness-expired"),
+        (Code::ServeExited, "serve-exited"),
+        (Code::ServePortLingering, "serve-port-lingering"),
+    ];
+    for (code, spelling) in rows {
+        if code.spelling() != spelling {
+            return Err(format!("the serve code lost its spelling {spelling:?}"));
+        }
+        if code.class() != Exit::Infra || Exit::Infra.code() != 4 {
+            return Err(format!(
+                "{spelling} exits through {}, not the infra row 4",
+                code.class().code()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One HTTP fetch over the loopback port, its full response text.
+fn fetch(port: u16, path: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    let mut stream =
+        TcpStream::connect(("127.0.0.1", port)).map_err(|e| format!("fetch {path}: {e}"))?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: site.localhost\r\nConnection: close\r\n\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|e| format!("fetch {path}: {e}"))?;
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .map_err(|e| format!("fetch {path}: {e}"))?;
+    Ok(response)
+}
+
+/// Whether the response carries a `Content-Security-Policy` header.
+fn csp_header(response: &str) -> Option<String> {
+    response.lines().find_map(|line| {
+        line.to_ascii_lowercase()
+            .starts_with("content-security-policy:")
+            .then(|| line.to_owned())
+    })
+}
+
+/// A nothing-accepts check: the port must refuse on both loopbacks.
+fn port_refused(port: u16) -> Result<(), String> {
+    for address in [
+        std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port)),
+        std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port)),
+    ] {
+        if TcpStream::connect_timeout(&address, Duration::from_millis(250)).is_ok() {
+            return Err(format!("{address} still accepts after the serve stopped"));
+        }
+    }
+    Ok(())
+}
+
+/// The serve journey: the derivation's origin is a `*.localhost` port
+/// below the ephemeral window, the child sits in the grant's scope, a
+/// configured CSP rides every response and the default carries none,
+/// the stop frees the port, and the release empties the scope.
+fn serve_journey(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs it as the serve child".to_owned());
+    }
+    let site = fixtures.join("site");
+    let (grant, scope) = granted(dir, Class::Light)?;
+    let scope_rel = grant
+        .scope()
+        .ok_or("the grant attached no scope")?
+        .rel()
+        .to_owned();
+    let policy = "default-src 'self'";
+    let driven = (|| -> Result<(), String> {
+        let handle = serve_start(&grant, binary, &site, Some(policy))?;
+        let origin = handle.origin.clone();
+        let host = origin_host_of(&origin)?;
+        if !host.ends_with(".localhost") {
+            return Err(format!("origin {origin:?} is not a *.localhost host"));
+        }
+        port_below_ephemeral(&format!("ws://127.0.0.1:{}/", handle.port))?;
+        let text = fs::read_to_string(format!("/proc/{}/cgroup", handle.pid))
+            .map_err(|e| format!("/proc/{}/cgroup: {e}", handle.pid))?;
+        if !text
+            .lines()
+            .any(|line| line.strip_prefix("0::") == Some(scope_rel.as_str()))
+        {
+            return Err(format!(
+                "serve pid {} runs outside {}",
+                handle.pid, scope_rel
+            ));
+        }
+        let response = fetch(handle.port, "/exec.html")?;
+        if !response.starts_with("HTTP/1.1 200") {
+            return Err(format!(
+                "the served page answered {:?}",
+                response.lines().next()
+            ));
+        }
+        let header = csp_header(&response).ok_or("no Content-Security-Policy header came back")?;
+        if !header.contains(policy) {
+            return Err(format!(
+                "the CSP header is {header:?}, want the policy {policy:?}"
+            ));
+        }
+        if fetch(handle.port, "/absent.html")?.starts_with("HTTP/1.1 200") {
+            return Err("a missing page answered 200".to_owned());
+        }
+        let port = handle.port;
+        handle.stop().map_err(|e| e.to_string())?;
+        port_refused(port)?;
+        println!("  serve-journey: {origin} served, {policy} present, port {port} free");
+        // The default has none: the same root and grant derive the same
+        // port, now free, and no header comes back.
+        let plain = serve_start(&grant, binary, &site, None)?;
+        let plain_port = plain.port;
+        if plain_port != port {
+            return Err(format!(
+                "the derivation moved the port: {} then {plain_port}",
+                port
+            ));
+        }
+        let plain_response = fetch(plain_port, "/exec.html")?;
+        if !plain_response.starts_with("HTTP/1.1 200") {
+            return Err("the second serve never answered".to_owned());
+        }
+        if let Some(header) = csp_header(&plain_response) {
+            return Err(format!("the default carries {header:?}"));
+        }
+        plain.stop().map_err(|e| e.to_string())?;
+        port_refused(plain_port)?;
+        Ok(())
+    })();
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&serve_pattern(binary))
+}
+
+/// The host word an origin names, its port and scheme stripped.
+fn origin_host_of(origin: &str) -> Result<String, String> {
+    let body = origin
+        .strip_prefix("http://")
+        .ok_or_else(|| format!("{origin:?} is not an http origin"))?;
+    body.split(':')
+        .next()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{origin:?} names no host"))
+}
+
+/// An occupied port refuses by name before anything launches: the
+/// second serve of one root derives the first's port, its probe sees it
+/// held, and the run would exit through the infra row 4.
+fn serve_occupied(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs it as the serve child".to_owned());
+    }
+    let site = fixtures.join("site");
+    let (grant, scope) = granted(dir, Class::Light)?;
+    let driven = (|| -> Result<(), String> {
+        let first = serve_start(&grant, binary, &site, None)?;
+        let port = first.port;
+        let held = webprobe_ext::serve::place(
+            &grant,
+            Path::new(binary),
+            &webprobe_ext::serve::Spec {
+                dir: site.clone(),
+                name: "second".to_owned(),
+                csp: None,
+            },
+        );
+        let refused = match held {
+            Err(webprobe_ext::serve::Error::PortOccupied { port: held }) if held == port => held,
+            Err(other) => return Err(format!("the second place failed as {other}")),
+            Ok(_) => return Err("the second serve started beside the first".to_owned()),
+        };
+        serve_codes_are_exit_row()?;
+        println!("  serve-occupied: port {refused} refused by name");
+        first.stop().map_err(|e| e.to_string())?;
+        port_refused(port)
+    })();
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&serve_pattern(binary))
+}
+
+/// A readiness bound of zero admits no wait: the gate expires by name
+/// with the child stopped and the port free.
+fn serve_readiness(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs it as the serve child".to_owned());
+    }
+    let site = fixtures.join("site");
+    let (grant, scope) = granted(dir, Class::Light)?;
+    let driven = (|| -> Result<(), String> {
+        let spec = webprobe_ext::serve::Spec {
+            dir: site,
+            name: "site".to_owned(),
+            csp: None,
+        };
+        let pending = webprobe_ext::serve::place(&grant, Path::new(binary), &spec)
+            .map_err(|e| e.to_string())?;
+        match pending.ready(Duration::ZERO) {
+            Err(webprobe_ext::serve::Error::ReadinessExpired { ms: 0, .. }) => {}
+            Err(other) => return Err(format!("the gate ended as {other}")),
+            Ok(handle) => return Err(format!("a zero bound admitted port {}", handle.port)),
+        }
+        serve_codes_are_exit_row()?;
+        println!("  serve-readiness: the zero bound expired by name");
+        Ok(())
+    })();
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    no_processes(&serve_pattern(binary))
 }
 
 /// A serve port must lie below the kernel's ephemeral window.
@@ -888,6 +1159,17 @@ fn exec_case(
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     let mut command = Command::new(binary);
     command.arg("run").arg("--format").arg(&case.format);
+    // The canonical fixtures dir, three levels up the repo root the
+    // serve documents name their fixture sites under.
+    let canonical = fixtures
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", fixtures.display()))?;
+    let repo = canonical
+        .ancestors()
+        .nth(3)
+        .ok_or("the fixtures path names no repo root")?
+        .to_path_buf();
+    command.arg("--root").arg(&repo);
     if !case.class {
         command.arg("--light-binary").arg(light);
     }
@@ -988,11 +1270,66 @@ fn exec_case(
     if record_exit != json!(want) {
         return Err(format!("run.json exit_code {record_exit:?} is not {want}"));
     }
+    if let Some(count) = case.serves {
+        check_serves(&record, count)?;
+    }
     println!(
         "  {name}: exit {want}, {:?} check(s) executed, stdout {} bytes",
         executed,
         output.stdout.len()
     );
+    Ok(())
+}
+
+/// What run.json's serve records must hold, and what must be gone once
+/// the run ended: origins on `*.localhost` ports below the ephemeral
+/// window, children in the grant's scope, and no listener left.
+fn check_serves(record: &Value, count: usize) -> Result<(), String> {
+    let serves = record
+        .get("serves")
+        .and_then(Value::as_array)
+        .ok_or("run.json carries no serves")?;
+    if serves.len() != count {
+        return Err(format!(
+            "run.json names {} serve(s), want {count}",
+            serves.len()
+        ));
+    }
+    let grant_cgroup = record
+        .get("grant")
+        .and_then(|grant| grant.get("cgroup_path"))
+        .and_then(Value::as_str)
+        .ok_or("run.json names no grant cgroup")?
+        .to_owned();
+    for serve in serves {
+        let port = serve
+            .get("port")
+            .and_then(Value::as_i64)
+            .ok_or("a serve names no port")?;
+        port_below_ephemeral(&format!("ws://127.0.0.1:{port}/"))?;
+        let origin = serve
+            .get("origin")
+            .and_then(Value::as_str)
+            .ok_or("a serve names no origin")?;
+        let host = origin_host_of(origin)?;
+        if !host.ends_with(".localhost") {
+            return Err(format!("origin {origin:?} is not a *.localhost host"));
+        }
+        let cgroup = serve
+            .get("cgroup")
+            .and_then(Value::as_str)
+            .ok_or("a serve names no cgroup")?;
+        if cgroup != grant_cgroup {
+            return Err(format!(
+                "serve cgroup {cgroup:?} is not the grant's {grant_cgroup:?}"
+            ));
+        }
+        port_refused(u16::try_from(port).map_err(|_| format!("port {port}"))?)?;
+    }
+    let rel = grant_cgroup.trim_start_matches('/');
+    if Path::new("/sys/fs/cgroup").join(rel).exists() {
+        return Err(format!("scope {grant_cgroup} outlived the run"));
+    }
     Ok(())
 }
 

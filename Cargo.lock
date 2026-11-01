@@ -766,6 +766,7 @@ dependencies = [
  "sha2",
  "ureq",
  "webprobe-driver",
+ "webprobe-ext",
  "webprobe-kdl",
  "webprobe-lease",
  "webprobe-plan",
@@ -789,6 +790,7 @@ dependencies = [
  "libc",
  "serde_json",
  "webprobe-driver",
+ "webprobe-ext",
  "webprobe-lease",
  "webprobe-report",
 ]
@@ -805,6 +807,15 @@ dependencies = [
  "webprobe-kdl",
  "webprobe-lease",
  "webprobe-plan",
+]
+
+[[package]]
+name = "webprobe-ext"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "thiserror",
+ "webprobe-lease",
 ]
 
 [[package]]

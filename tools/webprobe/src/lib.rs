@@ -13,6 +13,7 @@ pub mod manifest;
 mod progress;
 mod prune;
 mod run;
+mod serve;
 
 use std::path::{Path, PathBuf};
 
@@ -153,8 +154,16 @@ fn level_of(word: &str) -> Result<Level, String> {
     })
 }
 
-/// Parse the process arguments and dispatch the verb.
+/// Parse the process arguments and dispatch the verb. The serve child
+/// the `serve` header runs dispatches first, outside the run boundary:
+/// it holds no lease, installs no watcher, and dies when told to.
 pub fn run() -> Exit {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|word| word == "__serve")
+    {
+        return serve::main();
+    }
     guarded(|boundary| {
         let shared = boundary.shared;
         // A usage error names the verb it was given under, even when the

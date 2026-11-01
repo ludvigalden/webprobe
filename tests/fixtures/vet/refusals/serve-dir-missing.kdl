@@ -1,0 +1,7 @@
+probe "serve-dir-missing" {
+    serve "absent" as=site
+    page {
+        goto "exec.html"
+        expect "1" eq 1
+    }
+}
