@@ -1,0 +1,196 @@
+//! The interaction helpers: the capability gate ahead of any protocol
+//! call, the per-class dispatch mechanisms and the key table. The
+//! trait methods themselves live in `page.rs`'s one trait impl.
+
+use serde_json::{Value as Json, json};
+use webprobe_kdl::types::Button;
+use webprobe_lease::Class;
+use webprobe_plan::{Capability, Support};
+
+use crate::Error;
+use crate::page::{CdpPage, PageError};
+
+impl CdpPage {
+    /// Refuse unless the declaration supports `capability` outright.
+    /// The check runs before any protocol call, so a refused step never
+    /// reaches the browser — the boundary re-check the plan's own class
+    /// table answers for first.
+    pub(crate) fn gate(&self, capability: Capability) -> Result<(), PageError> {
+        match self.declaration().support(capability) {
+            Support::Yes => Ok(()),
+            _ => Err(PageError::CapabilityRefused(capability.spelling())),
+        }
+    }
+
+    /// The class mechanism: node-addressed input on light, trusted
+    /// coordinate input on full.
+    pub(crate) fn light(&self) -> bool {
+        self.driver.class() == Class::Light
+    }
+
+    /// One node-addressed click on the light class.
+    pub(crate) fn click_node(&mut self, target: &str) -> Result<String, PageError> {
+        let node = self.node_id(target)?;
+        self.session()?
+            .call("LP.clickNode", json!({ "nodeId": node }))
+            .map_err(backend)?;
+        Ok(format!("clickNode {target}"))
+    }
+
+    /// One mouse event dispatch, keeping the tracked pointer current.
+    pub(crate) fn mouse(&mut self, x: f64, y: f64, event: Json) -> Result<(), PageError> {
+        self.session()?
+            .call("Input.dispatchMouseEvent", event)
+            .map_err(backend)?;
+        self.pointer = (x, y);
+        Ok(())
+    }
+
+    /// One trusted click at viewport coordinates.
+    pub(crate) fn dispatch_click(
+        &mut self,
+        x: f64,
+        y: f64,
+        button: Button,
+        count: u64,
+        modifiers: &[String],
+    ) -> Result<(), PageError> {
+        let button_word = match button {
+            Button::Left => "left",
+            Button::Middle => "middle",
+            _ => "right",
+        };
+        let bits = modifier_bits(modifiers)?;
+        // One press/release pair per click, the Nth carrying clickCount
+        // N: a double click is two events, not one event with detail 2.
+        for at in 1..=count.max(1) {
+            self.mouse(
+                x,
+                y,
+                json!({
+                    "type": "mousePressed",
+                    "x": x,
+                    "y": y,
+                    "button": button_word,
+                    "clickCount": at,
+                    "modifiers": bits,
+                }),
+            )?;
+            self.mouse(
+                x,
+                y,
+                json!({
+                    "type": "mouseReleased",
+                    "x": x,
+                    "y": y,
+                    "button": button_word,
+                    "clickCount": at,
+                    "modifiers": bits,
+                }),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// One key a chord names: its spelling, its code, its virtual key code,
+/// and the text a press of it types.
+pub(crate) struct Key {
+    pub(crate) spelling: String,
+    code: Option<String>,
+    virtual_code: Option<i64>,
+    pub(crate) text: Option<String>,
+}
+
+/// The key a chord's last segment names. The schema admits any
+/// alphanumeric word; the ones without a dispatch table refuse here.
+pub(crate) fn key_of(chord: &str) -> Result<Key, PageError> {
+    let word = chord.rsplit('+').next().unwrap_or_default();
+    let named = |spelling: &str, code: &str, virtual_code: i64| Key {
+        spelling: spelling.to_owned(),
+        code: Some(code.to_owned()),
+        virtual_code: Some(virtual_code),
+        text: None,
+    };
+    let key = match word {
+        "Enter" => Some(named("Enter", "Enter", 13)),
+        "Tab" => Some(named("Tab", "Tab", 9)),
+        "Escape" => Some(named("Escape", "Escape", 27)),
+        "Backspace" => Some(named("Backspace", "Backspace", 8)),
+        "Delete" => Some(named("Delete", "Delete", 46)),
+        "Home" => Some(named("Home", "Home", 36)),
+        "End" => Some(named("End", "End", 35)),
+        "PageUp" => Some(named("PageUp", "PageUp", 33)),
+        "PageDown" => Some(named("PageDown", "PageDown", 34)),
+        "ArrowUp" => Some(named("ArrowUp", "ArrowUp", 38)),
+        "ArrowDown" => Some(named("ArrowDown", "ArrowDown", 40)),
+        "ArrowLeft" => Some(named("ArrowLeft", "ArrowLeft", 37)),
+        "ArrowRight" => Some(named("ArrowRight", "ArrowRight", 39)),
+        "Space" => Some(Key {
+            spelling: " ".to_owned(),
+            code: Some("Space".to_owned()),
+            virtual_code: Some(32),
+            text: Some(" ".to_owned()),
+        }),
+        _ => {
+            let mut characters = word.chars();
+            let one = characters.next().filter(|_| characters.next().is_none());
+            one.map(|character| {
+                let upper = character.to_ascii_uppercase();
+                let code = character
+                    .is_ascii_alphabetic()
+                    .then(|| format!("Key{}", upper))
+                    .or_else(|| {
+                        character
+                            .is_ascii_digit()
+                            .then(|| format!("Digit{character}"))
+                    });
+                Key {
+                    spelling: character.to_string(),
+                    code,
+                    virtual_code: Some(i64::from(u32::from(upper))),
+                    text: Some(character.to_string()),
+                }
+            })
+        }
+    };
+    key.ok_or_else(|| PageError::KeyUnknown(chord.to_owned()))
+}
+
+pub(crate) fn set_key_fields(event: &mut Json, key: &Key) {
+    if let Some(code) = &key.code {
+        event["code"] = json!(code);
+    }
+    if let Some(code) = key.virtual_code {
+        event["windowsVirtualKeyCode"] = json!(code);
+    }
+}
+
+/// The CDP modifier bits the chord prefixes name.
+fn chord_bits(chord: &str) -> Result<i64, PageError> {
+    let parts: Vec<&str> = chord.split('+').collect();
+    let mut bits = 0i64;
+    for prefix in parts[..parts.len().saturating_sub(1)].iter() {
+        bits |= match *prefix {
+            "Alt" => 1,
+            "Control" => 2,
+            "Meta" => 4,
+            "Shift" => 8,
+            other => return Err(PageError::KeyUnknown(other.to_owned())),
+        };
+    }
+    Ok(bits)
+}
+
+pub(crate) fn modifier_bits(modifiers: &[String]) -> Result<i64, PageError> {
+    modifiers.iter().map(|chord| chord_bits(chord)).sum()
+}
+
+pub(crate) fn quote(text: &str) -> Result<String, PageError> {
+    serde_json::to_string(text)
+        .map_err(|error| PageError::Backend(Error::Protocol(format!("the argument: {error}"))))
+}
+
+fn backend(error: Error) -> PageError {
+    PageError::Backend(error)
+}

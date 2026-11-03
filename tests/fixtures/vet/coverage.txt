@@ -5,6 +5,7 @@
 # code                         fixture                                             options
 capability-unverified-under-light  refusals/ax-locator-under-light.kdl
 full-only-under-light          refusals/full-only-under-light.kdl
+class-conflict                 run/class-conflict.kdl
 opaque-under-light             refusals/opaque-init-script.kdl
 light-cardinality              refusals/light-cardinality.kdl
 forbidden                      refusals/forbidden.kdl

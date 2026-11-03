@@ -18,5 +18,5 @@ pub use capability::{Capabilities, Capability, Declaration, Support, declare};
 pub use class::{Class, ClassSource};
 pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{LowerError, Plan, ReserveDecl, lower};
-pub use program::{Axis, Cond, ElementKind, Field, History, Param, Program, Row, Step};
+pub use program::{Axis, Cond, ElementKind, Field, History, Param, Program, Row, Step, TargetVerb};
 pub use refusal::{Code, Refusal, Site};

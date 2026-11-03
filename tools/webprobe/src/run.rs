@@ -36,6 +36,11 @@ pub(crate) struct RunArgs {
     /// install; an absolute path. Defaults to `WEBPROBE_LIGHT_BINARY`
     #[arg(long, value_name = "PATH")]
     light_binary: Option<PathBuf>,
+    /// The class the command line declares: it raises a light document
+    /// to full, and a value that would lower a declared class is a
+    /// refusal
+    #[arg(long, value_name = "CLASS", value_parser = class_of)]
+    class: Option<webprobe_plan::Class>,
     /// Bind one document `param`, for example `--set base=https://…`;
     /// repeatable, last wins
     #[arg(long = "set", value_name = "NAME=VALUE", value_parser = set_of)]
@@ -44,6 +49,17 @@ pub(crate) struct RunArgs {
     /// every cell; the cells left unrun are declared elisions
     #[arg(long)]
     bail: bool,
+}
+
+/// One `--class` spelling: the two classes there are.
+fn class_of(word: &str) -> Result<webprobe_plan::Class, String> {
+    match word {
+        "light" => Ok(webprobe_plan::Class::Light),
+        "full" => Ok(webprobe_plan::Class::Full),
+        other => Err(format!(
+            "invalid value `{other}`: expected `light` or `full`"
+        )),
+    }
 }
 
 /// One `--set NAME=VALUE` spelling: the name is a variable name and
@@ -118,7 +134,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     // A managed version's in-use lock outlives the grant: it is dropped
     // only after the decision below has released the lease.
     let mut inuse = None;
-    let outcome = match crate::vet_document(root, shared) {
+    let outcome = match crate::vet_document(root, shared, args.class) {
         Err(failure) => Err(failure),
         Ok((vetted, None)) => Ok(vetted),
         Ok((vetted, Some(accepted))) => {

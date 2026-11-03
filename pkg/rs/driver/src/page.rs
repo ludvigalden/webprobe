@@ -6,8 +6,11 @@
 use std::time::Duration;
 
 use serde_json::{Value as Json, json};
-use webprobe_kdl::types::{FieldKind, LoadState};
+use webprobe_kdl::types::{Button, FieldKind, LoadState, ScrollTo, SelectBy};
+use webprobe_plan::Capability;
 use webprobe_plan::{ElementKind, History, Locator, parse_locator};
+
+use crate::interact::{key_of, modifier_bits, quote, set_key_fields};
 
 use crate::Error;
 use crate::launch::Driver;
@@ -37,6 +40,10 @@ pub enum PageError {
     LocatorUnsupported(String),
     #[error("the {0} wait form has no verified event yet")]
     WaitUnsupported(String),
+    #[error("this browser's declaration does not support {0}")]
+    CapabilityRefused(&'static str),
+    #[error("the key chord {0:?} names no key the input layer dispatches")]
+    KeyUnknown(String),
     #[error(transparent)]
     Backend(#[from] Error),
 }
@@ -81,13 +88,72 @@ pub trait BrowserDriver {
         fields: &[ListField],
         limit: Option<u64>,
     ) -> Result<Vec<Vec<Option<String>>>, PageError>;
+
+    /// Click one element: node-addressed on the light class, a trusted
+    /// coordinate dispatch on full. The coordinate forms (a button,
+    /// count or modifiers beyond the plain one) need real geometry.
+    fn click(
+        &mut self,
+        target: &str,
+        button: webprobe_kdl::types::Button,
+        count: u64,
+        modifiers: &[String],
+    ) -> Result<String, PageError>;
+    /// Type into one field.
+    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError>;
+    /// Dispatch key chords, to the focused element or `on`.
+    fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError>;
+    /// Hover, focus, check, uncheck and tap one element.
+    fn hover(&mut self, target: &str) -> Result<String, PageError>;
+    fn focus(&mut self, target: &str) -> Result<String, PageError>;
+    fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError>;
+    fn tap(&mut self, target: &str) -> Result<String, PageError>;
+    fn blur(&mut self) -> Result<String, PageError>;
+    /// Scroll the page or one element, by offsets or to an end.
+    fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError>;
+    /// Choose one option of a select element.
+    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError>;
+    /// Give one file input its files.
+    fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError>;
+    /// Move the pointer to an element in bounded steps.
+    fn mouse_path(&mut self, target: &str, steps: u64) -> Result<String, PageError>;
+    /// Wheel over one element.
+    fn wheel(&mut self, target: &str, dx: i64, dy: i64) -> Result<String, PageError>;
+    /// Remove or hide the elements the locators match.
+    fn mutate(&mut self, targets: &[String], hide: bool) -> Result<String, PageError>;
+    fn set_attr(&mut self, target: &str, name: &str, value: &str) -> Result<String, PageError>;
+    fn remove_attr(&mut self, target: &str, name: &str) -> Result<String, PageError>;
+    /// Whether the focus assertion holds: the active element is the
+    /// target, or inside `within`, or — with `none` — is nothing.
+    fn focused(
+        &mut self,
+        target: Option<&str>,
+        within: Option<&str>,
+        none: bool,
+    ) -> Result<bool, PageError>;
+    /// Run the children of an `in-frame` against one frame's document.
+    fn enter_frame(&mut self, target: &str) -> Result<(), PageError>;
+    fn leave_frame(&mut self) -> Result<(), PageError>;
+}
+
+/// One scroll request, in whichever form the document wrote.
+pub struct Scroll {
+    pub target: Option<String>,
+    pub x: Option<i64>,
+    pub y: Option<i64>,
+    pub to: Option<webprobe_kdl::types::ScrollTo>,
 }
 
 /// The CDP page: one target attached per page block, `about:blank`
 /// until a navigation names somewhere else.
 pub struct CdpPage {
-    driver: Driver,
-    session: Option<Session>,
+    pub(crate) driver: Driver,
+    pub(crate) session: Option<Session>,
+    /// The documents of the `in-frame` blocks the walk is inside, each
+    /// a JS expression naming a Document; the last one is current.
+    pub(crate) frames: Vec<String>,
+    /// The pointer position the last dispatch left, viewport pixels.
+    pub(crate) pointer: (f64, f64),
 }
 
 impl CdpPage {
@@ -95,6 +161,8 @@ impl CdpPage {
         Self {
             driver,
             session: None,
+            frames: Vec::new(),
+            pointer: (0.0, 0.0),
         }
     }
 
@@ -104,15 +172,32 @@ impl CdpPage {
         self.driver
     }
 
-    fn page(&mut self) -> Result<&Session, PageError> {
+    pub(crate) fn page_mut(&mut self) -> Result<&Session, PageError> {
         self.session
             .as_ref()
             .ok_or_else(|| PageError::Backend(Error::Protocol("the page was never opened".into())))
     }
 
+    pub(crate) fn session(&mut self) -> Result<&Session, PageError> {
+        self.page_mut()
+    }
+
+    /// The declaration this binary speaks for; the gate reads it.
+    pub(crate) fn declaration(&self) -> webprobe_plan::Declaration {
+        self.driver.capabilities()
+    }
+
+    /// The document the current `in-frame` nesting resolves against.
+    pub(crate) fn doc_expr(&self) -> String {
+        match self.frames.last() {
+            Some(inner) => inner.clone(),
+            None => "document".to_owned(),
+        }
+    }
+
     /// One evaluate whose expression returns a JSON string; decoded.
-    fn read_json(&mut self, script: &str) -> Result<Json, PageError> {
-        let answer = self.page()?.evaluate(script)?;
+    pub(crate) fn evaluate_json(&mut self, script: &str) -> Result<Json, PageError> {
+        let answer = self.page_mut()?.evaluate(script)?;
         let text = answer.as_str().ok_or_else(|| {
             PageError::Backend(Error::Protocol("the page read answered no string".into()))
         })?;
@@ -121,11 +206,197 @@ impl CdpPage {
     }
 
     fn text(&mut self, script: &str) -> Result<String, PageError> {
-        let answer = self.page()?.evaluate(script)?;
+        let answer = self.page_mut()?.evaluate(script)?;
         answer.as_str().map(str::to_owned).ok_or_else(|| {
             PageError::Backend(Error::Protocol("the page read answered no string".into()))
         })
     }
+
+    /// A locator's pieces: the raw selector, its JSON-quoted spelling
+    /// for scripts, and the ordinal a raw ordinal carried.
+    pub(crate) fn parts(&self, locator: &str) -> Result<(String, String, Option<u64>), PageError> {
+        let kind = locator.split('=').next().unwrap_or_default();
+        match parse_locator(locator) {
+            Ok(Locator::Css { selector, ordinal }) => {
+                let quoted = serde_json::to_string(&selector).map_err(|error| {
+                    PageError::Backend(Error::Protocol(format!("the selector: {error}")))
+                })?;
+                Ok((selector, quoted, ordinal))
+            }
+            Ok(Locator::TestId { id, ordinal }) => {
+                // The selector reaches the page as a JSON string, quoted,
+                // exactly as the css arm's does.
+                let raw = format!(
+                    "[data-testid={}]",
+                    serde_json::to_string(&id).map_err(|error| {
+                        PageError::Backend(Error::Protocol(format!("the test id: {error}")))
+                    })?
+                );
+                let quoted = serde_json::to_string(&raw).map_err(|error| {
+                    PageError::Backend(Error::Protocol(format!("the test id: {error}")))
+                })?;
+                Ok((raw, quoted, ordinal))
+            }
+            Ok(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
+            Err(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
+        }
+    }
+
+    /// The CSS selector and ordinal a floor locator names, both quoted
+    /// and raw, against the current document.
+    fn selector(&self, locator: &str) -> Result<(String, Option<u64>), PageError> {
+        let (_, quoted, ordinal) = self.parts(locator)?;
+        Ok((quoted, ordinal))
+    }
+
+    /// A script that binds `e` to the one element a locator matches and
+    /// runs `body`, which returns a JSON string; zero and ambiguous
+    /// matches answer the markers the read path uses.
+    pub(crate) fn act_on(&self, target: &str, body: &str) -> Result<String, PageError> {
+        let (_, selector, ordinal) = self.parts(target)?;
+        let at = ordinal.unwrap_or(1);
+        Ok(format!(
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});const n=l.length;\
+             if(n===0)return JSON.stringify({{z:1,n:n}});\
+             if({ambiguous}&&n>1)return JSON.stringify({{a:1,n:n}});\
+             if(n<{at})return JSON.stringify({{z:1,n:n}});\
+             const e=l[{index}];{body}}})()",
+            doc = self.doc_expr(),
+            ambiguous = ordinal.is_none(),
+            index = at - 1,
+        ))
+    }
+
+    /// The z/a markers a resolution script answered, as the error they
+    /// name, or the script's own answer.
+    pub(crate) fn resolved(&self, locator: &str, read: &Json) -> Result<(), PageError> {
+        if read.get("z").is_some() {
+            return Err(PageError::LocatorZero(locator.to_owned()));
+        }
+        if read.get("a").is_some() {
+            return Err(PageError::LocatorAmbiguous(
+                locator.to_owned(),
+                read.get("n").and_then(Json::as_u64).unwrap_or_default() as usize,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Prove a locator matches exactly one element, ahead of a dispatch
+    /// that cannot see the count itself.
+    pub(crate) fn single(&mut self, target: &str) -> Result<(), PageError> {
+        let script = self.act_on(target, "return JSON.stringify({n:n});")?;
+        let read = self.evaluate_json(&script)?;
+        self.resolved(target, &read)
+    }
+
+    /// The node id of the one element a locator matches, in the current
+    /// document: the DOM domain in the main document, a resolved remote
+    /// object inside frames.
+    pub(crate) fn node_id(&mut self, target: &str) -> Result<i64, PageError> {
+        self.single(target)?;
+        let (_, quoted, _) = self.parts(target)?;
+        // The frame path resolves a remote object instead of walking
+        // the DOM tree, so both are prepared before the session borrow.
+        let framed = !self.frames.is_empty();
+        let expression = framed.then(|| self.element_expr(target)).transpose()?;
+        let page = self.session()?;
+        if !framed {
+            page.call("DOM.enable", json!({})).map_err(backend)?;
+            let document = page
+                .call("DOM.getDocument", json!({ "depth": 0 }))
+                .map_err(backend)?;
+            let root = document
+                .pointer("/root/nodeId")
+                .and_then(Json::as_i64)
+                .ok_or_else(|| {
+                    PageError::Backend(Error::Protocol("DOM.getDocument named no root node".into()))
+                })?;
+            let found = page
+                .call(
+                    "DOM.querySelector",
+                    json!({ "nodeId": root, "selector": quoted.trim_matches('"') }),
+                )
+                .map_err(backend)?;
+            found
+                .get("nodeId")
+                .and_then(Json::as_i64)
+                .filter(|id| *id != 0)
+                .ok_or_else(|| PageError::LocatorZero(target.to_owned()))
+        } else {
+            let out = page
+                .call(
+                    "Runtime.evaluate",
+                    json!({ "expression": expression, "returnByValue": false }),
+                )
+                .map_err(backend)?;
+            let object = out
+                .pointer("/result/objectId")
+                .and_then(Json::as_str)
+                .ok_or_else(|| {
+                    PageError::Backend(Error::Protocol(
+                        "the frame element resolved to no object".into(),
+                    ))
+                })?;
+            let node = page
+                .call("DOM.requestNode", json!({ "objectId": object }))
+                .map_err(backend)?;
+            node.get("nodeId")
+                .and_then(Json::as_i64)
+                .filter(|id| *id != 0)
+                .ok_or_else(|| PageError::LocatorZero(target.to_owned()))
+        }
+    }
+
+    /// The JS expression naming one element, for scripts that must
+    /// re-resolve it after the count check has run.
+    pub(crate) fn element_expr(&self, target: &str) -> Result<String, PageError> {
+        let (_, selector, ordinal) = self.parts(target)?;
+        let index = ordinal.unwrap_or(1) - 1;
+        Ok(format!(
+            "(function(){{return {doc}.querySelectorAll({selector})[{index}];}})()",
+            doc = self.doc_expr(),
+        ))
+    }
+    /// Scroll the one element a locator matches into view, ahead of a
+    /// coordinate dispatch: a click at an off-screen centre would be
+    /// clamped to the viewport and hit nothing.
+    pub(crate) fn scroll_into_view(&mut self, target: &str) -> Result<(), PageError> {
+        let script = self.act_on(
+            target,
+            "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
+             else e.scrollIntoView({block:'center'});             return JSON.stringify({done:1});",
+        )?;
+        self.evaluate_json(&script)?;
+        Ok(())
+    }
+
+    /// The centre of the one element a locator matches, in the page's
+    /// viewport pixels: real geometry, so a full-class surface only. A
+    /// rect inside a frame is frame-viewport relative, so the frame
+    /// offsets accumulate up the frame chain.
+    pub(crate) fn center(&mut self, target: &str) -> Result<(f64, f64), PageError> {
+        let script = self.act_on(
+            target,
+            "const r=e.getBoundingClientRect();let x=r.x+r.width/2,y=r.y+r.height/2;\
+             let w=e.ownerDocument.defaultView;\
+             while(w&&w!==w.parent&&w.frameElement){\
+             const f=w.frameElement.getBoundingClientRect();x+=f.left;y+=f.top;w=w.parent;}\
+             return JSON.stringify({x:x,y:y});",
+        )?;
+        let read = self.evaluate_json(&script)?;
+        self.resolved(target, &read)?;
+        let at = |key: &str| {
+            read.get(key).and_then(Json::as_f64).ok_or_else(|| {
+                PageError::Backend(Error::Protocol(format!("the element box named no {key}")))
+            })
+        };
+        Ok((at("x")?, at("y")?))
+    }
+}
+
+fn backend(error: Error) -> PageError {
+    PageError::Backend(error)
 }
 
 impl BrowserDriver for CdpPage {
@@ -137,6 +408,8 @@ impl BrowserDriver for CdpPage {
     }
 
     fn close_page(&mut self) -> Result<(), PageError> {
+        self.frames.clear();
+        self.pointer = (0.0, 0.0);
         if let Some(session) = self.session.take() {
             self.driver.close_target(&session)?;
         }
@@ -144,7 +417,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
-        let page = self.page()?.clone();
+        let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");
         // The step's own deadline governs the navigation: a browser
         // that answers nothing past it is a timed-out step, not a
@@ -157,6 +430,7 @@ impl BrowserDriver for CdpPage {
                 return Err(PageError::NavigationFailed(reason.to_owned()));
             }
         }
+        self.frames.clear();
         await_load(&loads, until, timeout, url)
     }
 
@@ -166,7 +440,7 @@ impl BrowserDriver for CdpPage {
         until: LoadState,
         timeout: Duration,
     ) -> Result<(), PageError> {
-        let page = self.page()?.clone();
+        let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");
         match which {
             History::Reload => {
@@ -209,6 +483,7 @@ impl BrowserDriver for CdpPage {
                 page.call("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
             }
         }
+        self.frames.clear();
         await_load(&loads, until, timeout, "the history navigation")
     }
 
@@ -222,7 +497,7 @@ impl BrowserDriver for CdpPage {
         if done {
             return Ok(());
         }
-        let page = self.page()?.clone();
+        let page = self.page_mut()?.clone();
         let loads = match state {
             LoadState::Load => page.subscribe("Page.loadEventFired"),
             LoadState::Domcontentloaded => page.subscribe("Page.domContentEventFired"),
@@ -240,19 +515,20 @@ impl BrowserDriver for CdpPage {
     }
 
     fn count(&mut self, locator: &str) -> Result<u64, PageError> {
-        let (selector, _) = selector(locator)?;
+        let (selector, _) = self.selector(locator)?;
         let script = format!(
-            "(function(){{const l=document.querySelectorAll({selector});\
-             return JSON.stringify({{n:l.length}});}})()"
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
+             return JSON.stringify({{n:l.length}});}})()",
+            doc = self.doc_expr(),
         );
-        let counted = self.read_json(&script)?;
+        let counted = self.evaluate_json(&script)?;
         counted.get("n").and_then(Json::as_u64).ok_or_else(|| {
             PageError::Backend(Error::Protocol("the count answered no number".into()))
         })
     }
 
     fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError> {
-        let (selector, ordinal) = selector(locator)?;
+        let (_, selector, ordinal) = self.parts(locator)?;
         let at = ordinal.unwrap_or(1);
         let read = match kind {
             ElementKind::Text => {
@@ -262,25 +538,18 @@ impl BrowserDriver for CdpPage {
             ElementKind::Value => "(function(e){return e.value===undefined?null:String(e.value);})",
         };
         let script = format!(
-            "(function(){{const l=document.querySelectorAll({selector});const n=l.length;\
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});const n=l.length;\
              if(n===0)return JSON.stringify({{z:1,n:n}});\
              if({ordinal_is_none}&&n>1)return JSON.stringify({{a:1,n:n}});\
              if(n<{at})return JSON.stringify({{z:1,n:n}});\
              const v=({read})(l[{index}]);\
              return JSON.stringify(v===null?{{v:null,n:n}}:{{v:v,n:n}});}})()",
-            ordinal_is_none = if ordinal.is_none() { "true" } else { "false" },
+            doc = self.doc_expr(),
+            ordinal_is_none = ordinal.is_none(),
             index = at - 1,
         );
-        let read = self.read_json(&script)?;
-        if read.get("z").is_some() {
-            return Err(PageError::LocatorZero(locator.to_owned()));
-        }
-        if read.get("a").is_some() {
-            return Err(PageError::LocatorAmbiguous(
-                locator.to_owned(),
-                count_from(&read),
-            ));
-        }
+        let read = self.evaluate_json(&script)?;
+        self.resolved(locator, &read)?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
             Some(Json::Null) | None => Err(PageError::ValueAbsent(locator.to_owned())),
@@ -289,31 +558,24 @@ impl BrowserDriver for CdpPage {
     }
 
     fn read_attr(&mut self, locator: &str, name: &str) -> Result<String, PageError> {
-        let (selector, ordinal) = selector(locator)?;
+        let (_, selector, ordinal) = self.parts(locator)?;
         let at = ordinal.unwrap_or(1);
         let script = format!(
-            "(function(){{const l=document.querySelectorAll({selector});const n=l.length;\
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});const n=l.length;\
              if(n===0)return JSON.stringify({{z:1,n:n}});\
              if({ordinal_is_none}&&n>1)return JSON.stringify({{a:1,n:n}});\
              if(n<{at})return JSON.stringify({{z:1,n:n}});\
              const v=l[{index}].getAttribute({attribute});\
              return JSON.stringify(v===null?{{v:null,n:n}}:{{v:v,n:n}});}})()",
-            ordinal_is_none = if ordinal.is_none() { "true" } else { "false" },
+            doc = self.doc_expr(),
+            ordinal_is_none = ordinal.is_none(),
             index = at - 1,
             attribute = serde_json::to_string(name).map_err(|error| {
                 PageError::Backend(Error::Protocol(format!("the attribute name: {error}")))
             })?,
         );
-        let read = self.read_json(&script)?;
-        if read.get("z").is_some() {
-            return Err(PageError::LocatorZero(locator.to_owned()));
-        }
-        if read.get("a").is_some() {
-            return Err(PageError::LocatorAmbiguous(
-                locator.to_owned(),
-                count_from(&read),
-            ));
-        }
+        let read = self.evaluate_json(&script)?;
+        self.resolved(locator, &read)?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
             _ => Err(PageError::AttrAbsent(locator.to_owned(), name.to_owned())),
@@ -326,12 +588,12 @@ impl BrowserDriver for CdpPage {
         fields: &[ListField],
         limit: Option<u64>,
     ) -> Result<Vec<Vec<Option<String>>>, PageError> {
-        let (root, _) = selector(locator)?;
+        let (_, root, _) = self.parts(locator)?;
         let mut cells = String::new();
         for field in fields {
             let scope = match &field.of {
                 Some(of) => {
-                    let (inner, _) = selector(of)?;
+                    let (_, inner, _) = self.parts(of)?;
                     format!("e=>e.querySelector({inner})")
                 }
                 None => "e=>e".to_owned(),
@@ -366,12 +628,13 @@ impl BrowserDriver for CdpPage {
         }
         let limit = limit.map_or_else(|| "Infinity".to_owned(), |limit| limit.to_string());
         let script = format!(
-            "(function(){{const l=document.querySelectorAll({root});const out=[];\
+            "(function(){{const D={doc};const l=D.querySelectorAll({root});const out=[];\
              const n=Math.min(l.length,{limit});\
              for(let i=0;i<n;i++){{const item=l[i];const row=[];{cells}out.push(row);}}\
-             return JSON.stringify(out);}})()"
+             return JSON.stringify(out);}})()",
+            doc = self.doc_expr(),
         );
-        let read = self.read_json(&script)?;
+        let read = self.evaluate_json(&script)?;
         let Some(rows) = read.as_array() else {
             return Err(PageError::Backend(Error::Protocol(
                 "the list read answered no rows".into(),
@@ -396,34 +659,359 @@ impl BrowserDriver for CdpPage {
             })
             .collect())
     }
-}
 
-/// The CSS selector and ordinal a floor locator names.
-fn selector(locator: &str) -> Result<(String, Option<u64>), PageError> {
-    let kind = locator.split('=').next().unwrap_or_default();
-    match parse_locator(locator) {
-        Ok(Locator::Css { selector, ordinal }) => {
-            let selector = serde_json::to_string(&selector).map_err(|error| {
-                PageError::Backend(Error::Protocol(format!("the selector: {error}")))
-            })?;
-            Ok((selector, ordinal))
+    fn click(
+        &mut self,
+        target: &str,
+        button: Button,
+        count: u64,
+        modifiers: &[String],
+    ) -> Result<String, PageError> {
+        self.gate(Capability::InputElement)?;
+        let coordinate = button != Button::Left || count > 1 || !modifiers.is_empty();
+        if coordinate {
+            // The coordinate forms hit-test at real geometry.
+            self.gate(Capability::PointerCoordinate)?;
         }
-        Ok(Locator::TestId { id, ordinal }) => {
-            // The selector reaches the page as a JSON string, quoted,
-            // exactly as the css arm's does.
-            let raw = format!(
-                "[data-testid={}]",
-                serde_json::to_string(&id).map_err(|error| {
-                    PageError::Backend(Error::Protocol(format!("the test id: {error}")))
-                })?
-            );
-            let selector = serde_json::to_string(&raw).map_err(|error| {
-                PageError::Backend(Error::Protocol(format!("the test id: {error}")))
-            })?;
-            Ok((selector, ordinal))
+        if self.light() && !coordinate {
+            self.click_node(target)
+        } else {
+            self.scroll_into_view(target)?;
+            let (x, y) = self.center(target)?;
+            self.dispatch_click(x, y, button, count, modifiers)?;
+            Ok(format!(
+                "{} click x{} at {x:.0},{y:.0}",
+                match button {
+                    Button::Left => "left",
+                    Button::Middle => "middle",
+                    _ => "right",
+                },
+                count
+            ))
         }
-        Ok(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
-        Err(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
+    }
+
+    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
+        self.gate(Capability::InputElement)?;
+        if self.light() {
+            let node = self.node_id(target)?;
+            self.session()?
+                .call("LP.fillNode", json!({ "nodeId": node, "text": value }))
+                .map_err(backend)?;
+            Ok(format!("fillNode {target}"))
+        } else {
+            let value = quote(value)?;
+            let script = self.act_on(
+                target,
+                "e.focus();e.value=VALUE;\
+                 e.dispatchEvent(new Event('input',{bubbles:true}));\
+                 e.dispatchEvent(new Event('change',{bubbles:true}));\
+                 return JSON.stringify({v:VALUE});",
+            )?;
+            self.evaluate_json(&script.replace("VALUE", &value))?;
+            Ok(format!("filled {target}"))
+        }
+    }
+
+    fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {
+        self.gate(Capability::Keyboard)?;
+        if let Some(on) = on {
+            self.focus(on)?;
+        }
+        let page = self.session()?.clone();
+        for chord in keys {
+            let key = key_of(chord)?;
+            let bits = modifier_bits(std::slice::from_ref(chord))?;
+            let mut down = json!({
+                "type": "keyDown",
+                "key": key.spelling,
+                "modifiers": bits,
+            });
+            set_key_fields(&mut down, &key);
+            if let Some(text) = &key.text {
+                down["text"] = json!(text);
+            }
+            page.call("Input.dispatchKeyEvent", down).map_err(backend)?;
+            let mut up = json!({
+                "type": "keyUp",
+                "key": key.spelling,
+                "modifiers": bits,
+            });
+            set_key_fields(&mut up, &key);
+            page.call("Input.dispatchKeyEvent", up).map_err(backend)?;
+        }
+        Ok(format!("pressed {}", keys.join(" ")))
+    }
+
+    fn hover(&mut self, target: &str) -> Result<String, PageError> {
+        self.gate(Capability::HoverElement)?;
+        self.scroll_into_view(target)?;
+        let (x, y) = self.center(target)?;
+        self.mouse(x, y, json!({ "type": "mouseMoved", "x": x, "y": y }))?;
+        Ok(format!("hovered {target} at {x:.0},{y:.0}"))
+    }
+
+    fn focus(&mut self, target: &str) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let script = self.act_on(target, "e.focus();return JSON.stringify({done:1});")?;
+        self.evaluate_json(&script)?;
+        Ok(format!("focused {target}"))
+    }
+
+    fn blur(&mut self) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        self.evaluate_json(
+            "(function(){const a=document.activeElement;\
+             if(a&&a.blur)a.blur();return JSON.stringify({done:1});})()",
+        )?;
+        Ok("blurred the active element".to_owned())
+    }
+
+    fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
+        self.gate(Capability::InputElement)?;
+        let script = self.act_on(target, "return JSON.stringify({c:!!e.checked});")?;
+        let read = self.evaluate_json(&script)?;
+        let checked = read.get("c").and_then(Json::as_bool).unwrap_or(false);
+        // The desired state is `!uncheck`; only a box not in it is
+        // clicked.
+        if checked != uncheck {
+            return Ok(format!(
+                "{target} already {}",
+                if uncheck { "unchecked" } else { "checked" }
+            ));
+        }
+        if self.light() {
+            self.click_node(target)?;
+        } else {
+            let (x, y) = self.center(target)?;
+            self.dispatch_click(x, y, Button::Left, 1, &[])?;
+        }
+        Ok(format!(
+            "{} {target}",
+            if uncheck { "unchecked" } else { "checked" }
+        ))
+    }
+
+    fn tap(&mut self, target: &str) -> Result<String, PageError> {
+        self.gate(Capability::PointerCoordinate)?;
+        self.scroll_into_view(target)?;
+        let (x, y) = self.center(target)?;
+        let page = self.session()?;
+        page.call(
+            "Input.dispatchTouchEvent",
+            json!({ "type": "touchStart", "touchPoints": [{ "x": x, "y": y }] }),
+        )
+        .map_err(backend)?;
+        page.call(
+            "Input.dispatchTouchEvent",
+            json!({ "type": "touchEnd", "touchPoints": [] }),
+        )
+        .map_err(backend)?;
+        self.pointer = (x, y);
+        Ok(format!("tapped {target} at {x:.0},{y:.0}"))
+    }
+
+    fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError> {
+        if scroll.x.is_some() || scroll.y.is_some() {
+            self.gate(Capability::ScrollCoordinate)?;
+        } else {
+            self.gate(Capability::Dom)?;
+        }
+        let (scope, on) = match &scroll.target {
+            Some(target) => (self.element_expr(target)?, format!(" {target}")),
+            None => ("null".to_owned(), String::new()),
+        };
+        let action = match (scroll.x, scroll.y, scroll.to) {
+            (x, y, None) => {
+                format!("S.scrollBy({},{});", x.unwrap_or(0), y.unwrap_or(0))
+            }
+            (_, _, Some(to)) => match to {
+                ScrollTo::Top => "S.scrollTo(0,0);".to_owned(),
+                ScrollTo::Bottom => "S.scrollTo(0,S.scrollHeight);".to_owned(),
+            },
+        };
+        let script = format!(
+            "(function(){{const S={scope}||window;{action}\
+             return JSON.stringify({{done:1}});}})()"
+        );
+        self.evaluate_json(&script)?;
+        Ok(format!("scrolled{on}"))
+    }
+
+    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let matcher = match by {
+            SelectBy::Value => "o.value===WANT".to_owned(),
+            SelectBy::Label => r#"o.textContent.replace(/\s+/g," ").trim()===WANT"#.to_owned(),
+        };
+        let body = format!(
+            "for(const o of e.options){{if({matcher}){{e.value=o.value;\
+             e.dispatchEvent(new Event('input',{{bubbles:true}}));\
+             e.dispatchEvent(new Event('change',{{bubbles:true}}));\
+             return JSON.stringify({{v:o.value}});}}}}\
+             return JSON.stringify({{z:1,n:1}});"
+        );
+        let script = self.act_on(target, &body)?;
+        let script = script.replace("WANT", &quote(option)?);
+        let read = self.evaluate_json(&script)?;
+        self.resolved(target, &read)
+            .map_err(|_| PageError::LocatorZero(format!("an option {option:?} of {target}")))?;
+        Ok(read
+            .get("v")
+            .and_then(Json::as_str)
+            .unwrap_or(option)
+            .to_owned())
+    }
+
+    fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let node = self.node_id(target)?;
+        let paths: Vec<String> = files
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        self.session()?
+            .call(
+                "DOM.setFileInputFiles",
+                json!({ "files": paths, "nodeId": node }),
+            )
+            .map_err(backend)?;
+        Ok(format!("uploaded {} file(s) to {target}", files.len()))
+    }
+
+    fn mouse_path(&mut self, target: &str, steps: u64) -> Result<String, PageError> {
+        self.gate(Capability::PointerCoordinate)?;
+        self.scroll_into_view(target)?;
+        let (x, y) = self.center(target)?;
+        let steps = steps.max(1);
+        let (from_x, from_y) = self.pointer;
+        for at in 1..=steps {
+            let share = at as f64 / steps as f64;
+            self.mouse(
+                from_x + (x - from_x) * share,
+                from_y + (y - from_y) * share,
+                json!({ "type": "mouseMoved", "x": from_x + (x - from_x) * share, "y": from_y + (y - from_y) * share }),
+            )?;
+        }
+        Ok(format!(
+            "moved to {target} at {x:.0},{y:.0} over {steps} step(s)"
+        ))
+    }
+
+    fn wheel(&mut self, target: &str, dx: i64, dy: i64) -> Result<String, PageError> {
+        self.gate(Capability::PointerCoordinate)?;
+        self.scroll_into_view(target)?;
+        let (x, y) = self.center(target)?;
+        self.mouse(
+            x,
+            y,
+            json!({
+                "type": "mouseWheel",
+                "x": x,
+                "y": y,
+                "deltaX": dx,
+                "deltaY": dy,
+            }),
+        )?;
+        Ok(format!("wheeled {target} by {dx},{dy}"))
+    }
+
+    fn mutate(&mut self, targets: &[String], hide: bool) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let action = if hide {
+            "e.style.display='none';return JSON.stringify({done:1});"
+        } else {
+            "e.remove();return JSON.stringify({done:1});"
+        };
+        for target in targets {
+            let script = self.act_on(target, action)?;
+            self.evaluate_json(&script)?;
+        }
+        Ok(format!(
+            "{} {} element(s)",
+            if hide { "hid" } else { "removed" },
+            targets.len()
+        ))
+    }
+
+    fn set_attr(&mut self, target: &str, name: &str, value: &str) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let action = "e.setAttribute(NAME,VALUE);return JSON.stringify({done:1});";
+        let script = self.act_on(target, action)?;
+        let script = script
+            .replace("NAME", &quote(name)?)
+            .replace("VALUE", &quote(value)?);
+        self.evaluate_json(&script)?;
+        Ok(format!("{name}={value} on {target}"))
+    }
+
+    fn remove_attr(&mut self, target: &str, name: &str) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let action = "e.removeAttribute(NAME);return JSON.stringify({done:1});";
+        let script = self.act_on(target, action)?;
+        let script = script.replace("NAME", &quote(name)?);
+        self.evaluate_json(&script)?;
+        Ok(format!("{name} off {target}"))
+    }
+
+    fn focused(
+        &mut self,
+        target: Option<&str>,
+        within: Option<&str>,
+        none: bool,
+    ) -> Result<bool, PageError> {
+        self.gate(Capability::Dom)?;
+        let held = match (target, within) {
+            (Some(target), _) => {
+                let script = self.act_on(
+                    target,
+                    "return JSON.stringify({v:document.activeElement===e});",
+                )?;
+                self.evaluate_json(&script)?
+                    .get("v")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false)
+            }
+            (None, Some(within)) => {
+                let script = self.act_on(
+                    within,
+                    "return JSON.stringify({v:e.contains(document.activeElement)});",
+                )?;
+                self.evaluate_json(&script)?
+                    .get("v")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false)
+            }
+            (None, None) => self
+                .evaluate_json(
+                    "(function(){return JSON.stringify({v:document.activeElement\
+                     !==document.body});})()",
+                )?
+                .get("v")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+        };
+        Ok(if none { !held } else { held })
+    }
+
+    fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
+        self.gate(Capability::Dom)?;
+        let script = self.act_on(
+            target,
+            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
+        )?;
+        let read = self.evaluate_json(&script)?;
+        if read.get("v").and_then(Json::as_bool) != Some(true) {
+            return Err(PageError::LocatorZero(format!("{target} as a frame")));
+        }
+        let element = self.element_expr(target)?;
+        self.frames.push(format!("({element}).contentDocument"));
+        Ok(())
+    }
+
+    fn leave_frame(&mut self) -> Result<(), PageError> {
+        self.frames.pop();
+        Ok(())
     }
 }
 
@@ -458,8 +1046,4 @@ fn await_load(
         .recv_timeout(timeout)
         .map(|_| ())
         .map_err(|_| PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64))
-}
-
-fn count_from(read: &Json) -> usize {
-    read.get("n").and_then(Json::as_u64).unwrap_or_default() as usize
 }

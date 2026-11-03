@@ -125,11 +125,14 @@ pub enum LowerError {
 /// Lower a reading that kdlith accepted. `root` is the document root the
 /// read copy sat in; imports and host paths must stay under it. `light`
 /// is the light class's capability declaration, consulted only when the
-/// document declares `class light`.
+/// effective class is light. `command_line` is the class the command
+/// line declared: it raises a light document to full, and a value that
+/// would lower a declared class is refused.
 pub fn lower(
     reading: &Reading<Item>,
     root: &Path,
     light: &Declaration,
+    command_line: Option<Class>,
 ) -> Result<Plan, LowerError> {
     if reading.failed() {
         return Err(LowerError::Inconsistent(
@@ -147,7 +150,25 @@ pub fn lower(
         reading,
         refusals: Refusals::default(),
     };
-    let header = lowering.header();
+    let mut header = lowering.header();
+    if let Some(class) = command_line {
+        // Raising a light document to full is the supported way to run
+        // it on the rendering backend; lowering a declared full one is
+        // the silent weakening the refusal exists for.
+        let lowers = header.class == Class::Full && class == Class::Light;
+        if header.class_source == ClassSource::Declared && lowers {
+            if let Some(site) = header.class_site.clone() {
+                lowering.refusals.push(
+                    Code::ClassConflict,
+                    &site,
+                    "the document declares class full and the command line names light".to_owned(),
+                );
+            }
+        } else {
+            header.class = class;
+            header.class_source = ClassSource::CommandLine;
+        }
+    }
     let imports = paths::check(&mut lowering, root);
     let serves = serve_roots(&mut lowering, root, &header);
     lowering.structure();
@@ -207,6 +228,8 @@ pub(crate) struct HeaderServe {
 pub(crate) struct Header {
     pub(crate) class: Class,
     pub(crate) class_source: ClassSource,
+    /// The site of the `class` declaration, when the document made one.
+    pub(crate) class_site: Option<Site>,
     pub(crate) wait_cap_ms: u64,
     pub(crate) reserve: Option<ReserveDecl>,
     pub(crate) serves: Vec<HeaderServe>,
@@ -251,6 +274,7 @@ impl<'r> Lowering<'_, 'r> {
         let mut header = Header {
             class: Class::Full,
             class_source: ClassSource::Default,
+            class_site: None,
             wait_cap_ms: WAIT_CAP_DEFAULT_MS,
             reserve: None,
             serves: Vec::new(),
@@ -289,6 +313,7 @@ impl<'r> Lowering<'_, 'r> {
             match self.forest.node(at).item {
                 Some(Item::ClassDecl(decl)) => {
                     header.class_source = ClassSource::Declared;
+                    header.class_site = Some(self.forest.node(at).site.clone());
                     header.class = match decl.class {
                         webprobe_kdl::types::BrowserClass::Light => Class::Light,
                         _ => Class::Full,

@@ -6,7 +6,9 @@ use std::path::PathBuf;
 
 use webprobe_kdl::Item;
 use webprobe_kdl::Value;
-use webprobe_kdl::types::{FieldKind, FileFormat, LoadState, Op, Order, Show};
+use webprobe_kdl::types::{
+    Button, FieldKind, FileFormat, LoadState, Op, Order, ScrollTo, SelectBy, Show,
+};
 
 use crate::lower::Lowering;
 use crate::refusal::Site;
@@ -137,6 +139,135 @@ pub enum Step {
         secret: bool,
         show: Show,
         target: String,
+    },
+    Click {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        button: Button,
+        count: Option<u64>,
+        modifiers: Vec<String>,
+    },
+    Fill {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        value: String,
+    },
+    Press {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        keys: Vec<String>,
+        on: Option<String>,
+    },
+    /// `hover`, `focus`, `check`, `uncheck` and `tap`: one target each,
+    /// one spelling apart.
+    Target {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        which: TargetVerb,
+    },
+    Blur {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+    },
+    Scroll {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: Option<String>,
+        x: Option<i64>,
+        y: Option<i64>,
+        to: Option<ScrollTo>,
+    },
+    Select {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        option: String,
+        by: SelectBy,
+    },
+    Upload {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        files: Vec<String>,
+    },
+    MousePath {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        steps: u64,
+    },
+    Wheel {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        dx: i64,
+        dy: i64,
+    },
+    /// `remove` and `hide`: the same walk over a list of targets.
+    Mutate {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        targets: Vec<String>,
+        hide: bool,
+    },
+    SetAttr {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        name: String,
+        value: String,
+    },
+    RemoveAttr {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        name: String,
+    },
+    ExpectFocused {
+        site: Site,
+        label: Option<String>,
+        target: Option<String>,
+        within: Option<String>,
+        none: bool,
+    },
+    /// An `in-frame` block: its children run against one frame's
+    /// document.
+    InFrame {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        children: Vec<Step>,
     },
     Expect {
         site: Site,
@@ -273,6 +404,28 @@ pub enum ElementKind {
     Text,
     Html,
     Value,
+}
+
+/// The one-target verbs that share the `Target` item shape.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetVerb {
+    Hover,
+    Focus,
+    Check,
+    Uncheck,
+    Tap,
+}
+
+impl TargetVerb {
+    pub fn spelling(self) -> &'static str {
+        match self {
+            TargetVerb::Hover => "hover",
+            TargetVerb::Focus => "focus",
+            TargetVerb::Check => "check",
+            TargetVerb::Uncheck => "uncheck",
+            TargetVerb::Tap => "tap",
+        }
+    }
 }
 
 /// One `field` of a `list` read.
@@ -564,6 +717,167 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             show: read.show,
             target: read.target.as_str().to_owned(),
         },
+        ("click", Some(Item::Click(click))) => Step::Click {
+            site,
+            label: label(click.label.as_ref()),
+            optional: click.optional,
+            timeout_ms: click.timeout_ms,
+            target: click.target.as_str().to_owned(),
+            button: click.button,
+            count: click.count,
+            modifiers: click
+                .modifiers
+                .as_ref()
+                .map(|keys| keys.iter().map(|key| key.as_str().to_owned()).collect())
+                .unwrap_or_default(),
+        },
+        ("fill", Some(Item::Fill(fill))) => Step::Fill {
+            site,
+            label: label(fill.label.as_ref()),
+            optional: fill.optional,
+            timeout_ms: fill.timeout_ms,
+            target: fill.target.as_str().to_owned(),
+            value: fill.value.as_str().to_owned(),
+        },
+        ("press", Some(Item::Press(press))) => Step::Press {
+            site,
+            label: label(press.label.as_ref()),
+            optional: press.optional,
+            timeout_ms: press.timeout_ms,
+            keys: press
+                .keys
+                .iter()
+                .map(|key| key.as_str().to_owned())
+                .collect(),
+            on: press.on.as_ref().map(|on| on.as_str().to_owned()),
+        },
+        (
+            "hover" | "focus" | "check" | "uncheck" | "tap",
+            Some(
+                Item::Hover(target)
+                | Item::Focus(target)
+                | Item::Check(target)
+                | Item::Uncheck(target)
+                | Item::Tap(target),
+            ),
+        ) => Step::Target {
+            site,
+            label: label(target.label.as_ref()),
+            optional: target.optional,
+            timeout_ms: target.timeout_ms,
+            target: target.target.as_str().to_owned(),
+            which: match name {
+                "hover" => TargetVerb::Hover,
+                "focus" => TargetVerb::Focus,
+                "check" => TargetVerb::Check,
+                "uncheck" => TargetVerb::Uncheck,
+                _ => TargetVerb::Tap,
+            },
+        },
+        ("blur", Some(Item::Blur(blur))) => Step::Blur {
+            site,
+            label: label(blur.label.as_ref()),
+            optional: blur.optional,
+            timeout_ms: blur.timeout_ms,
+        },
+        ("scroll", Some(Item::Scroll(scroll))) => Step::Scroll {
+            site,
+            label: label(scroll.label.as_ref()),
+            optional: scroll.optional,
+            timeout_ms: scroll.timeout_ms,
+            target: scroll.target.as_ref().map(|t| t.as_str().to_owned()),
+            x: scroll.x,
+            y: scroll.y,
+            to: scroll.to,
+        },
+        ("select", Some(Item::Select(select))) => Step::Select {
+            site,
+            label: label(select.label.as_ref()),
+            optional: select.optional,
+            timeout_ms: select.timeout_ms,
+            target: select.target.as_str().to_owned(),
+            option: select.option.as_str().to_owned(),
+            by: select.by,
+        },
+        ("upload", Some(Item::Upload(upload))) => Step::Upload {
+            site,
+            label: label(upload.label.as_ref()),
+            optional: upload.optional,
+            timeout_ms: upload.timeout_ms,
+            target: upload.target.as_str().to_owned(),
+            files: upload
+                .files
+                .iter()
+                .map(|file| file.as_str().to_owned())
+                .collect(),
+        },
+        ("mouse-path", Some(Item::MousePath(path))) => Step::MousePath {
+            site,
+            label: label(path.label.as_ref()),
+            optional: path.optional,
+            timeout_ms: path.timeout_ms,
+            target: path.target.as_str().to_owned(),
+            steps: path.steps,
+        },
+        ("wheel", Some(Item::Wheel(wheel))) => Step::Wheel {
+            site,
+            label: label(wheel.label.as_ref()),
+            optional: wheel.optional,
+            timeout_ms: wheel.timeout_ms,
+            target: wheel.target.as_str().to_owned(),
+            dx: wheel.dx,
+            dy: wheel.dy,
+        },
+        ("remove" | "hide", Some(Item::Remove(targets) | Item::Hide(targets))) => Step::Mutate {
+            site,
+            label: label(targets.label.as_ref()),
+            optional: targets.optional,
+            timeout_ms: targets.timeout_ms,
+            targets: targets
+                .targets
+                .iter()
+                .map(|t| t.as_str().to_owned())
+                .collect(),
+            hide: name == "hide",
+        },
+        ("set-attr", Some(Item::SetAttr(set))) => Step::SetAttr {
+            site,
+            label: label(set.label.as_ref()),
+            optional: set.optional,
+            timeout_ms: set.timeout_ms,
+            target: set.target.as_str().to_owned(),
+            name: set.name.clone(),
+            value: set.value.as_str().to_owned(),
+        },
+        ("remove-attr", Some(Item::RemoveAttr(remove))) => Step::RemoveAttr {
+            site,
+            label: label(remove.label.as_ref()),
+            optional: remove.optional,
+            timeout_ms: remove.timeout_ms,
+            target: remove.target.as_str().to_owned(),
+            name: remove.name.clone(),
+        },
+        ("expect-focused", Some(Item::ExpectFocused(focused))) => Step::ExpectFocused {
+            site,
+            label: label(focused.label.as_ref()),
+            target: focused.target.as_ref().map(|t| t.as_str().to_owned()),
+            within: focused.within.as_ref().map(|t| t.as_str().to_owned()),
+            none: focused.none,
+        },
+        ("in-frame", _) => Step::InFrame {
+            site,
+            label: prop_label(lowering, at),
+            optional: prop_bool(lowering, at, "optional"),
+            timeout_ms: prop_u64(lowering, at, "timeout-ms"),
+            target: lowering
+                .forest
+                .node(at)
+                .arg(0)
+                .and_then(Scalar::text)
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            children: children(lowering, at),
+        },
         ("expect", Some(Item::Comparison(comparison))) => Step::Expect {
             site,
             label: label(comparison.label.as_ref()),
@@ -831,6 +1145,19 @@ fn prop_text(node: &crate::tree::Node<'_>, name: &str) -> Option<String> {
 /// A node's `label` property.
 fn prop_label(lowering: &Lowering<'_, '_>, at: At) -> Option<String> {
     prop_text(lowering.forest.node(at), "label")
+}
+
+/// A node's `optional` property, absent meaning false.
+fn prop_bool(lowering: &Lowering<'_, '_>, at: At, name: &str) -> bool {
+    matches!(
+        lowering.forest.node(at).prop(name),
+        Some(Scalar::Bool(true))
+    )
+}
+
+/// A node's whole-number property.
+fn prop_u64(lowering: &Lowering<'_, '_>, at: At, name: &str) -> Option<u64> {
+    lowering.forest.node(at).prop(name).and_then(Scalar::number)
 }
 
 /// The comparison operator a document spells.

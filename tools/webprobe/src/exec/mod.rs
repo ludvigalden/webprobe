@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use webprobe_driver::{BrowserDriver, PageError};
 use webprobe_kdl::Value as KdlValue;
 use webprobe_kdl::types::{Op, Show as SchemaShow};
-use webprobe_plan::{Axis, Cond, ElementKind, History, Program, Site, Step};
+use webprobe_plan::{Axis, Cond, ElementKind, History, Program, Site, Step, TargetVerb};
 use webprobe_report::{
     Capture, Check, Code, Detail, Elision, Event, Expected, LeakScan, Limitation, NotRunCause,
     RunMeta, Show, Status, Step as Record, VerdictRecord,
@@ -330,6 +330,27 @@ impl Interp<'_> {
             | Step::ExpectFields { .. }
             | Step::ExpectOrdered { .. }
             | Step::ExpectSameSet { .. } => self.check(step),
+            Step::Click { .. }
+            | Step::Fill { .. }
+            | Step::Press { .. }
+            | Step::Target { .. }
+            | Step::Blur { .. }
+            | Step::Scroll { .. }
+            | Step::Select { .. }
+            | Step::Upload { .. }
+            | Step::MousePath { .. }
+            | Step::Wheel { .. }
+            | Step::Mutate { .. }
+            | Step::SetAttr { .. }
+            | Step::RemoveAttr { .. } => {
+                self.ensure_open()?;
+                self.interaction(step)
+            }
+            Step::ExpectFocused { .. } => {
+                self.ensure_open()?;
+                self.focus_check(step)
+            }
+            Step::InFrame { .. } => self.frame(step),
             Step::Let { .. }
             | Step::ConstFrom { .. }
             | Step::ReadFile { .. }
@@ -523,6 +544,231 @@ impl Interp<'_> {
                 Ok(Flow::Next)
             }
             Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// The interaction verbs: pointer, keyboard and DOM mutators, each
+    /// one driver call whose observed detail names the mechanism it
+    /// dispatched through.
+    fn interaction(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        let attempted = match step {
+            Step::Click {
+                target,
+                button,
+                count,
+                modifiers,
+                ..
+            } => match self.interp(target) {
+                Ok(target) => self
+                    .driver
+                    .click(&target, *button, count.unwrap_or(1), modifiers),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            Step::Fill { target, value, .. } => match (self.interp(target), self.interp(value)) {
+                (Ok(target), Ok(value)) => self.driver.fill(&target, &value),
+                (Err(why), _) | (_, Err(why)) => {
+                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                }
+            },
+            Step::Press { keys, on, .. } => {
+                let on = match on {
+                    Some(on) => match self.interp(on) {
+                        Ok(on) => Some(on),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    None => None,
+                };
+                self.driver.press(keys, on.as_deref())
+            }
+            Step::Target { target, which, .. } => match self.interp(target) {
+                Ok(target) => match which {
+                    TargetVerb::Hover => self.driver.hover(&target),
+                    TargetVerb::Focus => self.driver.focus(&target),
+                    TargetVerb::Check => self.driver.check(&target, false),
+                    TargetVerb::Uncheck => self.driver.check(&target, true),
+                    TargetVerb::Tap => self.driver.tap(&target),
+                },
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            Step::Blur { .. } => self.driver.blur(),
+            Step::Scroll {
+                target, x, y, to, ..
+            } => {
+                let target = match target {
+                    Some(target) => match self.interp(target) {
+                        Ok(target) => Some(target),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    None => None,
+                };
+                self.driver.scroll(webprobe_driver::Scroll {
+                    target,
+                    x: *x,
+                    y: *y,
+                    to: *to,
+                })
+            }
+            Step::Select {
+                target, option, by, ..
+            } => match (self.interp(target), self.interp(option)) {
+                (Ok(target), Ok(option)) => self.driver.select(&target, &option, *by),
+                (Err(why), _) | (_, Err(why)) => {
+                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                }
+            },
+            Step::Upload { target, files, .. } => {
+                let resolved = match self.interp(target) {
+                    Ok(target) => target,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
+                let mut paths = Vec::new();
+                for file in files {
+                    match self.host_path(file) {
+                        Ok(path) => paths.push(path),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::HostFileMissing, why);
+                        }
+                    }
+                }
+                self.driver.upload(&resolved, &paths)
+            }
+            Step::MousePath { target, steps, .. } => match self.interp(target) {
+                Ok(target) => self.driver.mouse_path(&target, *steps),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            Step::Wheel { target, dx, dy, .. } => match self.interp(target) {
+                Ok(target) => self.driver.wheel(&target, *dx, *dy),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            Step::Mutate { targets, hide, .. } => {
+                let mut resolved = Vec::new();
+                for target in targets {
+                    match self.interp(target) {
+                        Ok(target) => resolved.push(target),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    }
+                }
+                self.driver.mutate(&resolved, *hide)
+            }
+            Step::SetAttr {
+                target,
+                name,
+                value,
+                ..
+            } => match (self.interp(target), self.interp(value)) {
+                (Ok(target), Ok(value)) => self.driver.set_attr(&target, name, &value),
+                (Err(why), _) | (_, Err(why)) => {
+                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                }
+            },
+            Step::RemoveAttr { target, name, .. } => match self.interp(target) {
+                Ok(target) => self.driver.remove_attr(&target, name),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            _ => return Ok(Flow::Next),
+        };
+        match attempted {
+            Ok(observed) => {
+                let mut detail = detail;
+                detail.observed = Some(observed);
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// `expect-focused`: one driver-read judgement, recorded as a check.
+    fn focus_check(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let Step::ExpectFocused {
+            target,
+            within,
+            none,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let info = info(step);
+        let detail = self.detail(&info);
+        let resolved = match (target, within) {
+            (Some(target), _) => match self.interp(target) {
+                Ok(target) => Some(target),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            (None, Some(within)) => match self.interp(within) {
+                Ok(within) => Some(within),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            _ => None,
+        };
+        let which = resolved.as_deref();
+        let held = self.driver.focused(
+            which.filter(|_| target.is_some()),
+            which.filter(|_| target.is_none()),
+            *none,
+        );
+        match held {
+            Ok(held) => {
+                let mut detail = detail;
+                detail.observed = Some(if *none {
+                    "nothing focused".to_owned()
+                } else {
+                    held.to_string()
+                });
+                let status = if held { Status::Ok } else { Status::Fail };
+                self.record(
+                    Record::new(status, Some(Check::ExpectFocused))
+                        .with_detail(detail)
+                        .with_duration(elapsed_ms(started)),
+                );
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// One `in-frame` block: the children run against the frame's own
+    /// document, entered before and left after on every way out.
+    fn frame(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::InFrame {
+            target, children, ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let target = match self.interp(target) {
+            Ok(target) => target,
+            Err(why) => {
+                let info = info(step);
+                let detail = self.detail(&info);
+                return self.error_flow(detail, &info, Code::UnsetVariable, why);
+            }
+        };
+        self.ensure_open()?;
+        let entered = self.driver.enter_frame(&target);
+        let info = info(step);
+        let detail = self.detail(&info);
+        match entered {
+            Err(error) => self.failed(error, &info, detail, Instant::now()),
+            Ok(()) => {
+                let flow = self.sequence(children);
+                // Leaving a frame never fails: the document nesting is
+                // state, unwound whatever the children decided.
+                let _ = self.driver.leave_frame();
+                flow
+            }
         }
     }
 
@@ -1185,8 +1431,8 @@ impl Interp<'_> {
     }
 
     /// A step error: recorded, with the page's remaining steps not run.
-    /// An `optional` on the step absorbs a named error into warn —
-    /// never a refusal, which says the step cannot run here at all.
+    /// An `optional` absorbs a named error into warn — never a
+    /// capability refusal, which says the step cannot run here at all.
     fn failed(
         &mut self,
         error: PageError,
@@ -1194,6 +1440,11 @@ impl Interp<'_> {
         detail: Detail,
         started: Instant,
     ) -> Result<Flow, Failure> {
+        if matches!(error, PageError::CapabilityRefused(_)) {
+            let (code, message) =
+                step_error(&error).unwrap_or((Code::DriverCapabilityRefused, error.to_string()));
+            return self.error_flow(detail, info, code, message);
+        }
         match step_error(&error) {
             None => Err(backend_failure(error)),
             Some((code, message)) => {
@@ -1292,6 +1543,7 @@ impl Interp<'_> {
         let detail = self.detail(&info);
         let check = match step {
             Step::Expect { .. } => Some(Check::Expect),
+            Step::ExpectFocused { .. } => Some(Check::ExpectFocused),
             Step::ExpectOrdered { .. } => Some(Check::ExpectOrdered),
             Step::ExpectSameSet { .. } => Some(Check::ExpectSameSet),
             _ => None,
@@ -1510,6 +1762,13 @@ impl Interp<'_> {
     /// One host path, resolved under the document root and read whole.
     /// A path that escapes or names nothing is a named step error.
     fn host_file(&self, path: &str) -> Result<Vec<u8>, String> {
+        let real = self.host_path(path)?;
+        std::fs::read(&real).map_err(|_| format!("`{path}` cannot be read"))
+    }
+
+    /// One host path, resolved to its canonical absolute form under the
+    /// document root; a path that escapes or names nothing is an error.
+    fn host_path(&self, path: &str) -> Result<PathBuf, String> {
         let joined = self.root.join(path);
         let real = joined
             .canonicalize()
@@ -1517,7 +1776,7 @@ impl Interp<'_> {
         if !real.starts_with(&self.root) {
             return Err(format!("`{path}` resolves outside the document root"));
         }
-        std::fs::read(&real).map_err(|_| format!("`{path}` cannot be read"))
+        Ok(real)
     }
 
     /// One glob walk under the document root: `*` and `?` within a
@@ -1664,7 +1923,8 @@ fn children_of(step: &Step) -> Option<&[Step]> {
         | Step::Each { children, .. }
         | Step::Repeat { children, .. }
         | Step::Matrix { children, .. }
-        | Step::Include { children, .. } => Some(children),
+        | Step::Include { children, .. }
+        | Step::InFrame { children, .. } => Some(children),
         _ => None,
     }
 }
@@ -1681,6 +1941,21 @@ fn site_of(step: &Step) -> &Site {
         | Step::AttrRead { site, .. }
         | Step::ListRead { site, .. }
         | Step::Count { site, .. }
+        | Step::Click { site, .. }
+        | Step::Fill { site, .. }
+        | Step::Press { site, .. }
+        | Step::Target { site, .. }
+        | Step::Blur { site, .. }
+        | Step::Scroll { site, .. }
+        | Step::Select { site, .. }
+        | Step::Upload { site, .. }
+        | Step::MousePath { site, .. }
+        | Step::Wheel { site, .. }
+        | Step::Mutate { site, .. }
+        | Step::SetAttr { site, .. }
+        | Step::RemoveAttr { site, .. }
+        | Step::ExpectFocused { site, .. }
+        | Step::InFrame { site, .. }
         | Step::Expect { site, .. }
         | Step::ExpectFields { site, .. }
         | Step::ExpectOrdered { site, .. }
@@ -1727,6 +2002,27 @@ fn name_of(step: &Step) -> &str {
         Step::AttrRead { .. } => "attr",
         Step::ListRead { .. } => "list",
         Step::Count { .. } => "count",
+        Step::Click { .. } => "click",
+        Step::Fill { .. } => "fill",
+        Step::Press { .. } => "press",
+        Step::Target { which, .. } => which.spelling(),
+        Step::Blur { .. } => "blur",
+        Step::Scroll { .. } => "scroll",
+        Step::Select { .. } => "select",
+        Step::Upload { .. } => "upload",
+        Step::MousePath { .. } => "mouse-path",
+        Step::Wheel { .. } => "wheel",
+        Step::Mutate { hide, .. } => {
+            if *hide {
+                "hide"
+            } else {
+                "remove"
+            }
+        }
+        Step::SetAttr { .. } => "set-attr",
+        Step::RemoveAttr { .. } => "remove-attr",
+        Step::ExpectFocused { .. } => "expect-focused",
+        Step::InFrame { .. } => "in-frame",
         Step::Expect { .. } => "expect",
         Step::ExpectFields { .. } => "expect-fields",
         Step::ExpectOrdered { .. } => "expect-ordered",
@@ -1757,6 +2053,21 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::AttrRead { label, .. }
         | Step::ListRead { label, .. }
         | Step::Count { label, .. }
+        | Step::Click { label, .. }
+        | Step::Fill { label, .. }
+        | Step::Press { label, .. }
+        | Step::Target { label, .. }
+        | Step::Blur { label, .. }
+        | Step::Scroll { label, .. }
+        | Step::Select { label, .. }
+        | Step::Upload { label, .. }
+        | Step::MousePath { label, .. }
+        | Step::Wheel { label, .. }
+        | Step::Mutate { label, .. }
+        | Step::SetAttr { label, .. }
+        | Step::RemoveAttr { label, .. }
+        | Step::ExpectFocused { label, .. }
+        | Step::InFrame { label, .. }
         | Step::Expect { label, .. }
         | Step::ExpectFields { label, .. }
         | Step::ExpectOrdered { label, .. }
@@ -1781,6 +2092,20 @@ fn optional_of(step: &Step) -> bool {
         | Step::AttrRead { optional, .. }
         | Step::ListRead { optional, .. }
         | Step::Count { optional, .. }
+        | Step::Click { optional, .. }
+        | Step::Fill { optional, .. }
+        | Step::Press { optional, .. }
+        | Step::Target { optional, .. }
+        | Step::Blur { optional, .. }
+        | Step::Scroll { optional, .. }
+        | Step::Select { optional, .. }
+        | Step::Upload { optional, .. }
+        | Step::MousePath { optional, .. }
+        | Step::Wheel { optional, .. }
+        | Step::Mutate { optional, .. }
+        | Step::SetAttr { optional, .. }
+        | Step::RemoveAttr { optional, .. }
+        | Step::InFrame { optional, .. }
         | Step::Env { optional, .. } => *optional,
         _ => false,
     }
@@ -1795,7 +2120,21 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::ElementRead { timeout_ms, .. }
         | Step::AttrRead { timeout_ms, .. }
         | Step::ListRead { timeout_ms, .. }
-        | Step::Count { timeout_ms, .. } => *timeout_ms,
+        | Step::Count { timeout_ms, .. }
+        | Step::Click { timeout_ms, .. }
+        | Step::Fill { timeout_ms, .. }
+        | Step::Press { timeout_ms, .. }
+        | Step::Target { timeout_ms, .. }
+        | Step::Blur { timeout_ms, .. }
+        | Step::Scroll { timeout_ms, .. }
+        | Step::Select { timeout_ms, .. }
+        | Step::Upload { timeout_ms, .. }
+        | Step::MousePath { timeout_ms, .. }
+        | Step::Wheel { timeout_ms, .. }
+        | Step::Mutate { timeout_ms, .. }
+        | Step::SetAttr { timeout_ms, .. }
+        | Step::RemoveAttr { timeout_ms, .. }
+        | Step::InFrame { timeout_ms, .. } => *timeout_ms,
         _ => None,
     }
 }
@@ -1874,6 +2213,20 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::Backend(_) => return None,
+        PageError::KeyUnknown(chord) => {
+            return Some((
+                Code::KeyUnsupported,
+                format!("the chord {chord:?} names no dispatchable key"),
+            ));
+        }
+        PageError::CapabilityRefused(capability) => {
+            return Some((
+                Code::DriverCapabilityRefused,
+                format!(
+                    "the driver refused the step: {capability} is not declared by this browser's identity"
+                ),
+            ));
+        }
         PageError::LocatorUnsupported(kind) => {
             return Some((
                 Code::DriverUnavailable,

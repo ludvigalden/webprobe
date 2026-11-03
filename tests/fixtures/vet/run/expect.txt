@@ -37,6 +37,17 @@ ledger-is-file         4     -      doc=light.kdl verb=run ledger=file granted=n
 ledger-relative        4     -      doc=light.kdl verb=run ledger=relative granted=no outcome=none runs=0 stderr="ledger-override-invalid"
 ledger-id-reused       4     -      doc=light.kdl verb=run ledger=reused granted=no outcome=none runs=0 stderr="id-reuse"
 
+# The interaction boundary. A full-only verb over a stand-in whose
+# version line names the verified light nightly: the plan accepts the
+# document (no class means full), the driver's declaration follows the
+# binary and refuses hover at the boundary with no element-reaching CDP
+# call — the trace=no-input witness proves the refusal happened before
+# any Input, LP or DOM dispatch. The command-line class: raising a
+# light document to full is sanctioned, lowering a declared full one
+# is a refusal.
+skew-full-only         3     driver-capability-refused  doc=skew-full-only.kdl args="run --format ndjson" full=cdpstub-light granted=yes outcome=granted source=override launched=yes inuse=none trace=no-input
+class-conflict         2     class-conflict  doc=class-conflict.kdl verb=run args="run --class light" granted=no outcome=none
+
 # Resolution. Order per class: an override (the flag, else the
 # environment) wins and is never replaced by the managed install when
 # it is invalid; else the managed `current`, re-hashed against its

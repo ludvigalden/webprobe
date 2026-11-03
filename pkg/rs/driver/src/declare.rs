@@ -160,11 +160,22 @@ const _: () = assert!(
     "the conservative full set is every capability"
 );
 
-/// The binary identities whose behaviour the declarations record. A
-/// version is verified by a recorded work test against exactly these
-/// builds; anything else gets the class's conservative set.
-const LIGHT_VERIFIED: &[&str] = &["1.0.0-nightly.6736+63665f81"];
-const FULL_VERIFIED: &[&str] = &["156.0.8078.73"];
+/// The versions the declarations were recorded against. The
+/// declaration follows the binary, never the class declared for it: a
+/// lightpanda under a full declaration still refuses what only a
+/// rendering engine has.
+const VERIFIED: &[(&str, Declaration)] = &[
+    ("1.0.0-nightly.6736+63665f81", LIGHT),
+    ("156.0.8078.73", FULL),
+];
+
+/// The declaration a verified version was recorded against.
+fn recorded(version: &str) -> Option<Declaration> {
+    VERIFIED
+        .iter()
+        .find(|(known, _)| *known == version)
+        .map(|(_, declaration)| *declaration)
+}
 
 /// What a resolved binary's identity resolved to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,18 +189,13 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// The identity of a version the resolution itself named or an
-    /// override's `--version` line carried. Unknown spellings are
-    /// unverified, never refused: the run proceeds on the conservative
-    /// set and says so.
-    pub fn of(class: Class, version: &str) -> Self {
-        let verified = match class {
-            Class::Light => LIGHT_VERIFIED.contains(&version),
-            _ => FULL_VERIFIED.contains(&version),
-        };
+    /// The identity of a version the resolution named or an override's
+    /// `--version` line carried. Unknown spellings are unverified,
+    /// never refused: the run proceeds on the conservative set.
+    pub fn of(_class: Class, version: &str) -> Self {
         Self {
             version: version.to_owned(),
-            verified,
+            verified: recorded(version).is_some(),
         }
     }
 
@@ -197,13 +203,12 @@ impl Identity {
     /// whitespace token the verification table knows, else the whole
     /// line, unverified. The line a nightly prints is the only channel
     /// that names its revision.
-    pub fn from_line(class: Class, line: &str) -> Self {
-        let table = match class {
-            Class::Light => LIGHT_VERIFIED,
-            _ => FULL_VERIFIED,
-        };
-        match line.split_whitespace().find(|token| table.contains(token)) {
-            Some(token) => Self::of(class, token),
+    pub fn from_line(_class: Class, line: &str) -> Self {
+        match line
+            .split_whitespace()
+            .find(|token| recorded(token).is_some())
+        {
+            Some(token) => Self::of(_class, token),
             None => Self {
                 version: line.to_owned(),
                 verified: false,
@@ -211,18 +216,29 @@ impl Identity {
         }
     }
 
-    /// The declaration this identity is allowed to speak for.
+    /// The declaration this identity is allowed to speak for: the one
+    /// recorded against its version when it is verified, else the
+    /// resolved class's conservative set.
     pub fn declaration(&self, class: Class) -> Declaration {
-        if self.verified {
-            match class {
-                Class::Light => LIGHT,
-                _ => FULL,
-            }
-        } else {
-            match class {
-                Class::Light => CONSERVATIVE_LIGHT,
-                _ => CONSERVATIVE_FULL,
-            }
+        recorded(&self.version).unwrap_or(match class {
+            Class::Light => CONSERVATIVE_LIGHT,
+            _ => CONSERVATIVE_FULL,
+        })
+    }
+
+    /// The declaration's name, as the launch record prints it: the
+    /// binary's own declaration when verified, the class's conservative
+    /// set otherwise.
+    pub fn declaration_name(&self, class: Class) -> &'static str {
+        if !self.verified {
+            return match class {
+                Class::Light => "conservative-light",
+                _ => "conservative-full",
+            };
+        }
+        match self.declaration(class) {
+            LIGHT => "light",
+            _ => "full",
         }
     }
 }

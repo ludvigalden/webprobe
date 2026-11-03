@@ -1,0 +1,37 @@
+// The F-W9 counter-case: every full-only pointer form in one document
+// that declares the light class, so the light run is refused at vet and
+// `--class full` runs the whole surface on the rendering backend.
+probe "exec-fw9" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#terms" count=2
+        text "css=#click-log" as=clicks show=value
+        expect "${clicks}" eq "terms+;terms+;"
+        hover "css=#submit-survey"
+        text "css=#hover-log" as=hovers show=value
+        expect "${hovers}" eq "1"
+        tap "css=#terms"
+        text "css=#touch-log" as=taps show=value
+        expect "${taps}" eq "1"
+        wheel "css=#survey" 0 120
+        text "css=#wheel-log" as=wheeled show=value
+        expect "${wheeled}" eq "120;"
+        mouse-path "css=#submit-survey" steps=4
+        text "css=#move-log" as=moves show=value
+        expect "${moves}" ge 4
+        scroll "css=#survey" x=0 y=60
+        press "Enter" on="css=#name-field"
+        text "css=#key-log" as=keys show=value
+        expect "${keys}" contains "Enter+"
+        in-frame "css=#panel" {
+            click "css=#submit-survey"
+            text "css=#survey-result" as=frame-result
+        }
+        expect "${frame-result}" eq "|vanilla|false"
+        upload "css=#file-input" "tests/fixtures/drive/exec.html"
+        value "css=#file-input" as=uploaded
+        expect "${uploaded}" contains "exec.html"
+    }
+}

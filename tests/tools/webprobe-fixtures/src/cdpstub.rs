@@ -3,6 +3,7 @@
 //! `webprobe-fixtures __cdpstub <mode>`. It answers only inside a
 //! grant scope.
 
+use std::io::Write as _;
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::Path;
 use std::process::ExitCode;
@@ -15,39 +16,59 @@ use tungstenite::{Message, accept};
 const NIGHTLY: &str = "1.0.0-nightly.6736+63665f81";
 
 /// Run the stand-in; `args` are the browser argv after the mode word.
+/// A `--webprobe-fixture-trace=<path>` argument names the file every
+/// received CDP method is appended to — an argument because the
+/// launcher clears the child's environment.
 pub fn main(mode: &str, args: &[String]) -> ExitCode {
+    let mut trace: Option<std::path::PathBuf> = None;
+    let args: Vec<String> = args
+        .iter()
+        .filter(|arg| match arg.strip_prefix("--webprobe-fixture-trace=") {
+            Some(path) => {
+                trace = Some(std::path::PathBuf::from(path));
+                false
+            }
+            None => true,
+        })
+        .cloned()
+        .collect();
+    let trace = trace;
     if let Err(why) = scoped() {
         eprintln!("{why}");
         return ExitCode::from(9);
     }
     let chromium = match mode {
         "chromium" => true,
+        // The chromium launch shape answering a light nightly's version
+        // line: the plan/driver skew a full-declared run can be fed.
+        "chromium-light" => true,
         "lightpanda" => false,
         other => {
             eprintln!("__cdpstub: unknown mode {other:?}");
             return ExitCode::from(2);
         }
     };
-    // Chromium answers `--version`; lightpanda answers its `version`
-    // subcommand.
+    // The version form answers the line the identity reads; the skew
+    // mode names the verified light nightly as a chromium would.
     if args
         .iter()
         .any(|arg| arg == "--version" || (!chromium && arg == "version"))
     {
+        let light_nightly = mode == "chromium-light";
         println!(
             "{}",
-            if chromium {
-                "Fixture Chromium stand-in".to_owned()
-            } else {
-                format!("lightpanda {NIGHTLY}")
+            match (chromium, light_nightly) {
+                (_, true) => format!("lightpanda {NIGHTLY}"),
+                (true, _) => "Fixture Chromium stand-in".to_owned(),
+                _ => format!("lightpanda {NIGHTLY}"),
             }
         );
         return ExitCode::SUCCESS;
     }
     let result = if chromium {
-        chromium_serve(args)
+        chromium_serve(&args, trace.as_deref())
     } else {
-        light_serve(args)
+        light_serve(&args, trace.as_deref())
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -74,7 +95,7 @@ fn scoped() -> Result<(), String> {
 /// Chromium: bind an ephemeral loopback port, name it in the
 /// user-data-dir's `DevToolsActivePort`, and serve one websocket
 /// client.
-fn chromium_serve(args: &[String]) -> Result<(), String> {
+fn chromium_serve(args: &[String], trace: Option<&Path>) -> Result<(), String> {
     let dir = args
         .iter()
         .find_map(|arg| arg.strip_prefix("--user-data-dir="))
@@ -92,12 +113,12 @@ fn chromium_serve(args: &[String]) -> Result<(), String> {
         format!("{port}\n/devtools/browser/00000000-0000-0000-0000-000000000000\n"),
     )
     .map_err(|e| format!("{}: {e}", file.display()))?;
-    answer(&listener)
+    answer(&listener, trace)
 }
 
 /// Lightpanda: serve the given port, one websocket client at a time,
 /// until the process is stopped.
-fn light_serve(args: &[String]) -> Result<(), String> {
+fn light_serve(args: &[String], trace: Option<&Path>) -> Result<(), String> {
     let mut port = None;
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -115,7 +136,7 @@ fn light_serve(args: &[String]) -> Result<(), String> {
     let port = port.ok_or_else(|| "no --port".to_owned())?;
     let listener = bind((Ipv4Addr::LOCALHOST, port))?;
     loop {
-        answer(&listener)?;
+        answer(&listener, trace)?;
     }
 }
 
@@ -123,15 +144,26 @@ fn bind(address: (Ipv4Addr, u16)) -> Result<TcpListener, String> {
     TcpListener::bind(SocketAddr::from(address)).map_err(|e| format!("bind {address:?}: {e}"))
 }
 
-/// Answer every request on one accepted stream: `Browser.getVersion`
-/// with a fixed payload, anything else with an empty result, until the
-/// client closes.
-fn answer(listener: &TcpListener) -> Result<(), String> {
+/// Answer one accepted stream until the client closes: the version,
+/// target and session commands with fixed payloads, everything else
+/// with an empty result. Each method received is appended to the
+/// trace file, when one was given.
+fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
     let (stream, _) = listener.accept().map_err(|e| format!("accept: {e}"))?;
     stream
         .set_nonblocking(false)
         .map_err(|e| format!("the stream: {e}"))?;
     let mut socket = accept(stream).map_err(|e| format!("the handshake: {e}"))?;
+    let mut trace_file = trace.map(|path| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| format!("{}: {e}", path.display()))
+    });
+    if let Some(Err(why)) = &trace_file {
+        return Err(why.clone());
+    }
     loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -139,16 +171,23 @@ fn answer(listener: &TcpListener) -> Result<(), String> {
                 let Some(id) = parsed.as_ref().and_then(|value| value.get("id").cloned()) else {
                     continue;
                 };
-                let result = match parsed
+                let method = parsed
                     .as_ref()
                     .and_then(|value| value.get("method").and_then(Value::as_str))
-                {
-                    Some("Browser.getVersion") => json!({
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(Ok(file)) = trace_file.as_mut() {
+                    let _ = writeln!(file, "{method}");
+                }
+                let result = match method.as_str() {
+                    "Browser.getVersion" => json!({
                         "protocolVersion": "1.3",
                         "product": "Fixture/1.0",
                         "revision": "@fixture",
                         "userAgent": "fixture"
                     }),
+                    "Target.createTarget" => json!({ "targetId": "fixture-target-1" }),
+                    "Target.attachToTarget" => json!({ "sessionId": "fixture-session-1" }),
                     _ => json!({}),
                 };
                 let reply = json!({ "id": id, "result": result });

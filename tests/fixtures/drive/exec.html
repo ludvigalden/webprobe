@@ -19,5 +19,73 @@
     <p class="dupe">first</p>
     <p class="dupe">second</p>
     <input id="field" value="typed value" />
+    <form id="survey" onsubmit="return false">
+      <input id="name-field" value="" />
+      <select id="flavor">
+        <option value="vanilla">Vanilla</option>
+        <option value="mocha">Mocha</option>
+      </select>
+      <label><input type="checkbox" id="terms" /> accept the terms</label>
+      <input type="file" id="file-input" />
+      <button id="submit-survey" type="button">Send</button>
+      <output id="survey-result"></output>
+    </form>
+    <p id="mut">mutable</p>
+    <p id="mut2">removable</p>
+    <p id="click-log"></p>
+    <p id="key-log"></p>
+    <p id="wheel-log"></p>
+    <p id="move-log"></p>
+    <p id="touch-log"></p>
+    <p id="hover-log"></p>
+    <p id="frame-log"></p>
+    <iframe id="panel" src="exec.html"></iframe>
+    <p id="bottom-marker">bottom</p>
+    <script>
+      var survey = document.getElementById("survey");
+      document.getElementById("submit-survey").addEventListener("click", function () {
+        document.getElementById("survey-result").textContent =
+          document.getElementById("name-field").value +
+          "|" +
+          document.getElementById("flavor").value +
+          "|" +
+          document.getElementById("terms").checked;
+      });
+      document.addEventListener(
+        "click",
+        function (e) {
+          document.getElementById("click-log").textContent +=
+            (e.target.id || e.target.tagName) + (e.isTrusted ? "+" : "-") + ";";
+        },
+        true
+      );
+      document.addEventListener("keydown", function (e) {
+        document.getElementById("key-log").textContent +=
+          e.key + (e.isTrusted ? "+" : "-") + ";";
+      });
+      document.addEventListener("wheel", function (e) {
+        document.getElementById("wheel-log").textContent = e.deltaY + ";";
+      });
+      var moves = 0;
+      document.addEventListener("mousemove", function () {
+        moves += 1;
+        document.getElementById("move-log").textContent = String(moves);
+      });
+      var touches = 0;
+      document.addEventListener("touchstart", function () {
+        touches += 1;
+        document.getElementById("touch-log").textContent = String(touches);
+      });
+      document.getElementById("submit-survey").addEventListener("mouseover", function () {
+        document.getElementById("hover-log").textContent = "1";
+      });
+      document.getElementById("panel").addEventListener("load", function () {
+        var frameDoc = this.contentDocument;
+        frameDoc.addEventListener("click", function (e) {
+          document.getElementById("frame-log").textContent +=
+            (e.target.id || e.target.tagName) + (e.isTrusted ? "+" : "-") + ";";
+        });
+      });
+    </script>
   </body>
 </html>

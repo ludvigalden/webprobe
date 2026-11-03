@@ -38,6 +38,8 @@ macro_rules! codes {
 codes! {
     FullOnlyUnderLight => "full-only-under-light",
         "a step that needs a capability the light class does not have (layout, paint, coordinate input and the like) under `class light`";
+    ClassConflict => "class-conflict",
+        "a command-line class that would lower the document's own declared class";
     OpaqueUnderLight => "opaque-under-light",
         "`eval` or `init-script` under `class light`";
     LightCardinality => "light-cardinality",

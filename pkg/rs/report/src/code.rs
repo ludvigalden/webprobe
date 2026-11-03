@@ -70,6 +70,8 @@ codes! {
         "a json-path or pattern selected nothing from the host file";
     DriverCapabilityRefused => "driver-capability-refused", Error,
         "the driver refused a step its browser class cannot perform";
+    KeyUnsupported => "key-unsupported", Error,
+        "a key chord whose key the input layer cannot dispatch";
     TripwireLayoutRead => "tripwire-layout-read", Error,
         "an `eval` under `class light` read layout";
     ProviderOpFailed => "provider-op-failed", Error,

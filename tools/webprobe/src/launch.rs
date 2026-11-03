@@ -264,12 +264,7 @@ fn launch_observed(driver: &webprobe_driver::Driver, class: Class) -> Value {
         "identity": {
             "version": identity.version,
             "verified": identity.verified,
-            "declaration": match (class, identity.verified) {
-                (Class::Light, true) => "light",
-                (_, true) => "full",
-                (Class::Light, false) => "conservative-light",
-                (_, false) => "conservative-full",
-            },
+            "declaration": identity.declaration_name(class),
         },
         "product": driver.proof.get("product").cloned().unwrap_or(Value::Null),
     })

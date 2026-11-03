@@ -256,6 +256,12 @@ impl Driver {
         &self.identity
     }
 
+    /// The class the resolution launched this binary under; it picks
+    /// the mechanism, never the declaration, which the identity owns.
+    pub fn class(&self) -> Class {
+        self.class
+    }
+
     /// The declared capability set for this binary.
     pub fn capabilities(&self) -> webprobe_plan::Declaration {
         self.identity.declaration(self.class)

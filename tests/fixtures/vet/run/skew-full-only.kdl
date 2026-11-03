@@ -1,0 +1,6 @@
+probe "skew-full-only" {
+    page {
+        hover "css=#x"
+        expect "1" eq 1
+    }
+}

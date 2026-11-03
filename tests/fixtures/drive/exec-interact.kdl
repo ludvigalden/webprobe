@@ -1,0 +1,26 @@
+probe "exec-interact" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        fill "css=#name-field" "Ada Lovelace"
+        select "css=#flavor" "mocha"
+        check "css=#terms"
+        focus "css=#name-field"
+        expect-focused "css=#name-field"
+        click "css=#submit-survey"
+        text "css=#survey-result" as=result show=value
+        expect "${result}" eq "Ada Lovelace|mocha|true"
+        set-attr "css=#mut" "data-seen" "yes"
+        attr "css=#mut" "data-seen" as=seen
+        expect "${seen}" eq "yes"
+        remove-attr "css=#mut" "data-seen"
+        hide "css=#mut"
+        remove "css=#mut2"
+        count "css=#mut2" as=gone
+        expect "${gone}" eq "0"
+        scroll to=bottom
+        blur
+        expect-focused none=#true
+    }
+}

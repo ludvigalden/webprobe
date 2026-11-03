@@ -1,0 +1,7 @@
+probe "class-conflict" {
+    class full
+    page {
+        text "css=h1" as=heading
+        expect "${heading}" eq "Heading"
+    }
+}

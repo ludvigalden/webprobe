@@ -33,6 +33,9 @@ pub enum ClassSource {
     Declared,
     /// No `class` header: full.
     Default,
+    /// The command line's `--class`: a declaration that may raise a
+    /// light document to full, never lower a full one.
+    CommandLine,
 }
 
 /// What a node needs from the browser.

@@ -20,6 +20,9 @@ pub(crate) struct Arranged {
     pub(crate) install: Option<PathBuf>,
     /// The binary the run should resolve, when it resolves one.
     pub(crate) expected: Option<PathBuf>,
+    /// The CDP trace file the stand-in appends to, when the case asked
+    /// for one.
+    pub(crate) trace: Option<PathBuf>,
     /// The version's in-use lock, held exclusively for the run as a
     /// prune removing the version would hold it.
     _held: Option<fs::File>,
@@ -41,8 +44,15 @@ pub(crate) fn arrange(
     let mut arranged = Arranged {
         install: None,
         expected: None,
+        trace: None,
         _held: None,
     };
+    if let Some(shape) = case.option("trace") {
+        if shape != "no-input" {
+            return Err(format!("trace={shape} is not no-input"));
+        }
+        arranged.trace = Some(scratch.join("cdp-trace"));
+    }
     let mut path = "/usr/bin:/bin".to_owned();
     for (key, stub, flag, env) in [
         ("full", "chrome", "--browser-path", "WEBPROBE_BROWSER_PATH"),
@@ -66,7 +76,15 @@ pub(crate) fn arrange(
         }
         let source = match spec {
             // The CDP-speaking stand-in this tool re-executes.
-            "cdpstub" => Some(cdp_stub(scratch, stub)?),
+            "cdpstub" => Some(cdp_stub(scratch, stub, None, arranged.trace.as_deref())?),
+            // The same stand-in answering a light nightly's version line,
+            // so a full-declared run resolves a lightpanda declaration.
+            "cdpstub-light" => Some(cdp_stub(
+                scratch,
+                stub,
+                Some("chromium-light"),
+                arranged.trace.as_deref(),
+            )?),
             _ => None,
         };
         let (given, expected) = override_path(spec, stub, &stubs, scratch, home, command, source)?;
@@ -115,7 +133,7 @@ pub(crate) fn arrange(
         // A launched install needs the CDP stand-in; an install the run
         // never launches keeps the shell stand-in.
         let source = if cdp {
-            cdp_stub(scratch, stub)?
+            cdp_stub(scratch, stub, None, None)?
         } else {
             stubs.join(stub)
         };
@@ -158,7 +176,7 @@ fn override_path(
         }
         // The CDP-speaking stand-in: this binary re-executed in stub
         // mode, wrapped so the launch shape is an executable file.
-        "cdpstub" => {
+        "cdpstub" | "cdpstub-light" => {
             let path = stand_in.ok_or("the CDP stand-in was not staged")?;
             Ok((s(&path), Some(path)))
         }
@@ -228,23 +246,39 @@ fn override_path(
 
 /// The CDP stand-in for `stub` (`chrome`/`lightpanda`): a wrapper
 /// re-executing this tool in stand-in mode, staged in the case's
-/// scratch.
-fn cdp_stub(scratch: &Path, stub: &str) -> Result<PathBuf, String> {
+/// scratch. `mode` overrides the stand-in mode the stub name picks.
+fn cdp_stub(
+    scratch: &Path,
+    stub: &str,
+    mode: Option<&str>,
+    trace: Option<&Path>,
+) -> Result<PathBuf, String> {
     let dir = scratch.join("cdp");
     make_dir(&dir)?;
     let path = dir.join(stub);
     let exe = std::env::current_exe().map_err(|e| format!("this tool's path: {e}"))?;
-    let mode = if stub == "chrome" {
-        "chromium"
-    } else {
-        "lightpanda"
-    };
+    let mode = mode.map_or_else(
+        || {
+            if stub == "chrome" {
+                "chromium".to_owned()
+            } else {
+                "lightpanda".to_owned()
+            }
+        },
+        str::to_owned,
+    );
+    // The trace argument is baked in: the launcher clears the child's
+    // environment, so an env var would never reach the stand-in.
+    let trace = trace.map_or_else(String::new, |path| {
+        format!(" --webprobe-fixture-trace={}", path.display())
+    });
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\nexec {} __cdpstub {} \"$@\"\n",
+            "#!/bin/sh\nexec {} __cdpstub {}{} \"$@\"\n",
             exe.display(),
-            mode
+            mode,
+            trace
         ),
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -343,6 +377,9 @@ pub(crate) fn check(case: &Case, arranged: &Arranged, state: &Path, problems: &m
     let source = case.option("source");
     let launched = case.option("launched");
     let inuse = case.option("inuse");
+    if let Some(path) = &arranged.trace {
+        cdp_trace(path, problems);
+    }
     if source.is_none() && launched.is_none() && inuse.is_none() {
         return;
     }
@@ -376,6 +413,35 @@ pub(crate) fn check(case: &Case, arranged: &Arranged, state: &Path, problems: &m
     }
     if let Some(want) = inuse {
         inuse_lock(want, arranged, browser, problems);
+    }
+}
+
+/// The CDP trace the stand-in recorded: `no-input` proves a refused
+/// step never reached an input, DOM or node-addressed call — only the
+/// launch proof and the session setup may appear.
+fn cdp_trace(path: &Path, problems: &mut Vec<String>) {
+    let bytes = match fs::read_to_string(path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            problems.push(format!("the CDP trace {}: {error}", path.display()));
+            return;
+        }
+    };
+    let lines: Vec<&str> = bytes.lines().filter(|line| !line.is_empty()).collect();
+    if lines.is_empty() {
+        problems.push("the CDP trace recorded no call".to_owned());
+    }
+    let touched: Vec<&str> = lines
+        .iter()
+        .filter(|line| {
+            line.starts_with("Input.") || line.starts_with("LP.") || line.starts_with("DOM.")
+        })
+        .copied()
+        .collect();
+    if !touched.is_empty() {
+        problems.push(format!(
+            "the CDP trace names element-reaching calls: {touched:?}"
+        ));
     }
 }
 

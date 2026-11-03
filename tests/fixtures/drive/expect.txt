@@ -30,7 +30,7 @@ exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous
 exec-attr-absent                 mode=exec doc=attr-absent exit=3 codes=attr-absent
 exec-vacuous                     mode=exec doc=vacuous exit=5
-exec-unimplemented               mode=exec doc=unimplemented exit=4 codes=driver-unavailable stderr=click
+exec-unimplemented               mode=exec doc=unimplemented exit=4 codes=driver-unavailable stderr=wait
 exec-pass-ndjson                 mode=exec doc=pass class=light exit=0 format=ndjson
 exec-pass-json                   mode=exec doc=pass class=full exit=0 format=json
 # The control-flow vocabulary on light: every form once, both `if`
@@ -44,3 +44,14 @@ exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 ce
 exec-until-timeout               mode=exec doc=until-timeout class=light exit=3 codes=step-timeout
 exec-unset-param                 mode=exec doc=unset-param class=light exit=3 codes=unset-variable
 exec-secrets                     mode=exec doc=secrets class=light exit=0 secret=drive-secret-token-4f9a2c,drive-secret-param-77e1 args=--set,api-token=drive-secret-param-77e1 env=WEBPROBE_SECRET_TOKEN:drive-secret-token-4f9a2c
+# The interaction verbs: the form journey and the DOM mutators run on
+# both classes (node-addressed LP.* dispatch on light, trusted input on
+# full); the F-W9 counter-case document declares light while holding
+# every full-only pointer form, so the plain light run is refused at
+# vet and --class full raises it onto the rendering backend, where the
+# coordinate click lands on the hit-tested element and every pointer
+# form is observed through the page's own event logs.
+exec-interact-light              mode=exec doc=interact class=light exit=0
+exec-interact-full               mode=exec doc=interact class=full exit=0
+exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light
+exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full

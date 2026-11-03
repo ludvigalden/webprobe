@@ -391,7 +391,7 @@ fn vet(output: Output, shared: &Shared) -> Exit {
         return Exit::Usage;
     };
     let vault = interrupt::lock(shared).secrets.clone();
-    let outcome = vet_document(root, shared).map(|(vetted, _)| vetted);
+    let outcome = vet_document(root, shared, None).map(|(vetted, _)| vetted);
     let (events, mut said) = decide(outcome, shared);
     for message in said.drain(..) {
         eprintln!("webprobe: {message}");
@@ -671,6 +671,7 @@ pub(crate) fn observed(run: &mut Run, failure: Failure) -> Failure {
 pub(crate) fn vet_document(
     root: Option<PathBuf>,
     shared: &Shared,
+    class: Option<webprobe_plan::Class>,
 ) -> Result<(Vetted, Option<Accepted>), Failure> {
     let verb = interrupt::lock(shared).verb;
     let bytes = input::read_stdin()?;
@@ -754,7 +755,7 @@ pub(crate) fn vet_document(
         let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
         return Ok((Vetted { events, verdict }, None));
     }
-    match webprobe_plan::lower(&reading, &root, &webprobe_driver::LIGHT) {
+    match webprobe_plan::lower(&reading, &root, &webprobe_driver::LIGHT, class) {
         Ok(plan) => {
             let reserve_events = vet_reservation(&plan, &shown)?;
             if !reserve_events.is_empty() {
@@ -765,6 +766,7 @@ pub(crate) fn vet_document(
             }
             let (source, class) = match plan.class_source() {
                 ClassSource::Declared => ("declared", plan.class().name().to_owned()),
+                ClassSource::CommandLine => ("command line", plan.class().name().to_owned()),
                 _ => ("default", plan.class().name().to_owned()),
             };
             if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
@@ -789,6 +791,7 @@ pub(crate) fn vet_document(
                 class: lease_class(plan.class()),
                 class_source: match plan.class_source() {
                     ClassSource::Declared => Some("declared"),
+                    ClassSource::CommandLine => Some("command line"),
                     _ => Some("default"),
                 },
                 declared: declared(&plan)?,
