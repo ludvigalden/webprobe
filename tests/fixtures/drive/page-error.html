@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>page error fixture</title>
+  </head>
+  <body>
+    <h1>page error fixture</h1>
+    <script>
+      // An uncaught throw at parse: the page's own exception, not one
+      // an evaluator caught.
+      throw new Error("uncaught by the fixture");
+    </script>
+  </body>
+</html>

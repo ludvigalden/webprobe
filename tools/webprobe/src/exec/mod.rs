@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use webprobe_driver::{BrowserDriver, PageError};
 use webprobe_kdl::Value as KdlValue;
-use webprobe_kdl::types::{Op, Show as SchemaShow};
-use webprobe_plan::{Axis, Cond, ElementKind, History, Program, Site, Step, TargetVerb};
+use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
+use webprobe_plan::{Axis, Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb};
 use webprobe_report::{
     Capture, Check, Code, Detail, Elision, Event, Expected, LeakScan, Limitation, NotRunCause,
     RunMeta, Show, Status, Step as Record, VerdictRecord,
@@ -22,6 +22,10 @@ use crate::{Failure, Vetted};
 
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+/// The longest slice any interpreter-side stay sleeps before checking
+/// the run's interruption again.
+const SLEEP_SLICE: Duration = Duration::from_millis(50);
 
 /// A captured value: one scalar, the rows of a list read, one row a
 /// loop variable holds, or the bindings a fragment exports.
@@ -170,11 +174,27 @@ pub(crate) fn execute(
         root,
         secrets,
     } = execution;
+    // `guard external=block` claims request handling no executor
+    // performs yet; `allow` is the one mode the truth already
+    // satisfies, and `record` runs with the gap declared.
+    if !matches!(
+        program.guards.external,
+        ExternalMode::Allow | ExternalMode::Record
+    ) {
+        return Err(Failure::coded(
+            Code::DriverUnavailable,
+            format!(
+                "`guard external={}` has no executor yet, so no step runs",
+                external_spelling(program.guards.external)
+            ),
+        ));
+    }
     let mut interp = Interp {
         shared,
         driver,
         base: program.base.clone(),
         class: (*class).to_owned(),
+        guards: program.guards,
         report: webprobe_report::Run::new(),
         events: Vec::new(),
         scopes: vec![BTreeMap::new()],
@@ -194,6 +214,19 @@ pub(crate) fn execute(
     for limit in limits {
         interp.report.declare(*limit);
     }
+    if matches!(interp.guards.external, ExternalMode::Record) {
+        interp.declare_limit(Limitation::ExternalRequestsUnrecorded);
+    }
+    // CSP violations are unobservable on the light class: a guard
+    // watching them there stands as a declared limit, never a claim.
+    if interp.class == "light" && !matches!(interp.guards.csp_violation, GuardMode::Off) {
+        interp.declare_limit(Limitation::CspUnobservableOnLight);
+    }
+    // Uncaught exceptions are likewise: recorded against the verified
+    // nightly, which answers no Runtime.exceptionThrown.
+    if interp.class == "light" && !matches!(interp.guards.page_error, GuardMode::Off) {
+        interp.declare_limit(Limitation::PageErrorsUnobservableOnLight);
+    }
     interp.seed(program, origins, sets);
     interp.body(&program.body)?;
     interp.finish()
@@ -204,6 +237,7 @@ struct Interp<'a> {
     driver: &'a mut dyn BrowserDriver,
     base: Option<String>,
     class: String,
+    guards: Guards,
     report: webprobe_report::Run,
     events: Vec<Event>,
     /// The scope stack: the probe's frame first, then one frame per
@@ -263,6 +297,7 @@ impl Interp<'_> {
                 Some(reason) => self.not_run(step, reason),
                 None => {
                     self.interrupted()?;
+                    self.fire_guards();
                     match self.one(step) {
                         Ok(Flow::Next) => {}
                         Ok(Flow::Abort(reason)) => aborted = Some(reason),
@@ -318,6 +353,16 @@ impl Interp<'_> {
                 self.ensure_open()?;
                 self.navigation(step)
             }
+            Step::Wait { .. }
+            | Step::WaitNetworkIdle { .. }
+            | Step::WaitAnimations { .. }
+            | Step::WaitFonts { .. }
+            | Step::WaitUrl { .. } => {
+                self.ensure_open()?;
+                self.wait(step)
+            }
+            Step::WaitAtLeast { .. } => self.duration_wait(step),
+            Step::RetryUntil { .. } => self.retry(step),
             Step::PageRead { .. }
             | Step::ElementRead { .. }
             | Step::AttrRead { .. }
@@ -448,6 +493,239 @@ impl Interp<'_> {
             }
             Err(error) => self.failed(error, &info, detail, started),
         }
+    }
+
+    /// The condition waits: one poll per driver call, each recording the
+    /// ms it took. `wait-fonts` on light holds trivially, which the run
+    /// declares beside its verdict.
+    fn wait(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let attempted = match step {
+            Step::Wait { target, state, .. } => match self.interp(target) {
+                Ok(target) => self
+                    .driver
+                    .wait_for(&target, *state, timeout)
+                    .map(|ms| format!("{} after {ms} ms", state_word(*state))),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            Step::WaitNetworkIdle {
+                quiet_ms,
+                max_inflight,
+                ..
+            } => self
+                .driver
+                .wait_network_idle(*quiet_ms, *max_inflight, timeout)
+                .map(|ms| format!("network idle for {quiet_ms} ms after {ms} ms")),
+            Step::WaitAnimations { within, .. } => {
+                let resolved = match within {
+                    Some(within) => match self.interp(within) {
+                        Ok(within) => Some(within),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    None => None,
+                };
+                self.driver
+                    .wait_animations(resolved.as_deref(), timeout)
+                    .map(|ms| format!("animations settled after {ms} ms"))
+            }
+            Step::WaitFonts { .. } => {
+                if self.class == "light" {
+                    self.declare_limit(Limitation::WaitFontsTrivialOnLight);
+                }
+                self.driver
+                    .wait_fonts(timeout)
+                    .map(|ms| format!("fonts loaded after {ms} ms"))
+            }
+            Step::WaitUrl { op, expected, .. } => {
+                let expected = match self.interp(expected) {
+                    Ok(expected) => expected,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
+                loop {
+                    let held = match self.driver.page_url() {
+                        Ok(url) => Ok(compare(
+                            &Scalar::Str(url.clone()),
+                            *op,
+                            &Scalar::Str(expected.clone()),
+                            None,
+                        )
+                        .unwrap_or(false)),
+                        Err(error) => Err(error),
+                    };
+                    match held {
+                        Ok(true) => {
+                            detail.observed = Some(format!("{} {expected}", op_spelling(*op)));
+                            break Ok(format!("{} {expected}", op_spelling(*op)));
+                        }
+                        Ok(false) => {}
+                        Err(error) => break Err(error),
+                    }
+                    if started.elapsed() >= timeout {
+                        break Err(PageError::TimedOut(
+                            "the url comparison".to_owned(),
+                            timeout.as_millis() as u64,
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+            }
+            _ => return Ok(Flow::Next),
+        };
+        match attempted {
+            Ok(observed) => {
+                detail.observed = Some(observed);
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// The one duration wait: the full stay inside the cap, checked at
+    /// every slice so a signal ends it, and a declared elision.
+    fn duration_wait(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let Step::WaitAtLeast { ms, reason, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        let stay = Duration::from_millis(*ms);
+        while started.elapsed() < stay {
+            self.interrupted()?;
+            std::thread::sleep(stay.saturating_sub(started.elapsed()).min(SLEEP_SLICE));
+        }
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        detail.observed = Some(format!("waited {ms} ms: {reason}"));
+        detail.duration_ms = Some(elapsed_ms(started));
+        let record = Record::new(Status::Ok, None)
+            .with_detail(detail)
+            .with_duration(elapsed_ms(started))
+            .with_elision(Elision::DurationWait {
+                ms: *ms,
+                reason: reason.clone(),
+            });
+        self.record(record);
+        Ok(Flow::Next)
+    }
+
+    /// `retry-until`: the reads run, then the `until` judgement; the
+    /// poll repeats every `every-ms` up to `max` times, and a condition
+    /// that never holds is a step timeout.
+    fn retry(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::RetryUntil {
+            check,
+            every_ms,
+            max,
+            children,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let mut flow = Flow::Next;
+        let mut held = false;
+        self.scopes.push(BTreeMap::new());
+        for attempt in 1..=*max {
+            self.groups.push(format!("retry[{attempt}]"));
+            let one = self.sequence(children);
+            self.groups.pop();
+            match one {
+                Ok(next) => flow = next,
+                Err(failure) => {
+                    self.scopes.pop();
+                    return Err(failure);
+                }
+            }
+            if !matches!(flow, Flow::Next) {
+                break;
+            }
+            match self.judge(check) {
+                Err(why) => {
+                    let row_info = self.cond_info(&check.site, check, "until");
+                    let detail = self.detail(&row_info);
+                    flow = self.error_flow(detail, &row_info, Code::UnsetVariable, why)?;
+                    break;
+                }
+                Ok(true) => {
+                    held = true;
+                    break;
+                }
+                Ok(false) => {
+                    let every = Duration::from_millis(*every_ms);
+                    let started = Instant::now();
+                    while started.elapsed() < every {
+                        self.interrupted()?;
+                        std::thread::sleep(
+                            every.saturating_sub(started.elapsed()).min(SLEEP_SLICE),
+                        );
+                    }
+                }
+            }
+        }
+        self.scopes.pop();
+        if held {
+            let started = Instant::now();
+            let row_info = self.cond_info(&check.site, check, "until");
+            let detail = self.detail(&row_info);
+            self.record(
+                Record::new(Status::Ok, Some(Check::RepeatUntil))
+                    .with_detail(detail)
+                    .with_duration(elapsed_ms(started)),
+            );
+        } else if matches!(flow, Flow::Next) {
+            let row_info = self.cond_info(&check.site, check, "until");
+            let detail = self.detail(&row_info);
+            flow = self.error_flow(
+                detail,
+                &row_info,
+                Code::StepTimeout,
+                format!("`until` never held within the retry bound of {max}"),
+            )?;
+        }
+        Ok(flow)
+    }
+
+    /// The guard tripwires over the observations since the last drain:
+    /// one record per firing, `fail` a FAIL and `warn` a warn line.
+    fn fire_guards(&mut self) {
+        for observed in self.driver.drain_guard_events() {
+            let mode = match &observed {
+                webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
+                webprobe_driver::GuardEvent::PageError { .. } => self.guards.page_error,
+                webprobe_driver::GuardEvent::CspViolation { .. } => self.guards.csp_violation,
+                _ => continue,
+            };
+            let status = match mode {
+                GuardMode::Fail => Status::Fail,
+                GuardMode::Warn => Status::Warn,
+                GuardMode::Off => continue,
+            };
+            let mut detail = Detail::default();
+            detail.path = format!("guard/{}", observed.kind());
+            detail.node = "guard".to_owned();
+            detail.label = Some(observed.kind().to_owned());
+            detail.observed = Some(format!("{}: {}", observed.kind(), observed.message()));
+            detail.class = Some(self.class.clone());
+            detail.started_ms = started_ms();
+            detail.duration_ms = Some(1);
+            let mut record = Record::new(status, Some(Check::FailGuard)).with_detail(detail);
+            if status == Status::Fail {
+                record = record.reporting();
+            }
+            self.record(record);
+        }
+    }
+
+    /// Declare one run limitation both places a verdict reads it.
+    fn declare_limit(&mut self, limit: Limitation) {
+        self.report.declare(limit);
+        crate::interrupt::lock(self.shared).limits.push(limit);
     }
 
     /// The reads: page, element, attribute, count and list.
@@ -1851,6 +2129,8 @@ impl Interp<'_> {
     /// The run's verdict from its records, the leak scan over its
     /// events deciding beside them.
     fn finish(mut self) -> Result<Vetted, Failure> {
+        // The last guard observations before the verdict is decided.
+        self.fire_guards();
         let bound = self.vault.len() as u32;
         let hits = self.vault.scan(&self.events).map_err(|_| {
             Failure::coded(
@@ -1924,6 +2204,7 @@ fn children_of(step: &Step) -> Option<&[Step]> {
         | Step::Repeat { children, .. }
         | Step::Matrix { children, .. }
         | Step::Include { children, .. }
+        | Step::RetryUntil { children, .. }
         | Step::InFrame { children, .. } => Some(children),
         _ => None,
     }
@@ -1936,6 +2217,13 @@ fn site_of(step: &Step) -> &Site {
         | Step::Goto { site, .. }
         | Step::History { site, .. }
         | Step::WaitLoad { site, .. }
+        | Step::Wait { site, .. }
+        | Step::WaitNetworkIdle { site, .. }
+        | Step::WaitAnimations { site, .. }
+        | Step::WaitFonts { site, .. }
+        | Step::WaitUrl { site, .. }
+        | Step::WaitAtLeast { site, .. }
+        | Step::RetryUntil { site, .. }
         | Step::PageRead { site, .. }
         | Step::ElementRead { site, .. }
         | Step::AttrRead { site, .. }
@@ -1987,6 +2275,13 @@ fn name_of(step: &Step) -> &str {
             History::Forward => "forward",
         },
         Step::WaitLoad { .. } => "wait-load",
+        Step::Wait { .. } => "wait",
+        Step::WaitNetworkIdle { .. } => "wait-network-idle",
+        Step::WaitAnimations { .. } => "wait-animations-settled",
+        Step::WaitFonts { .. } => "wait-fonts",
+        Step::WaitUrl { .. } => "wait-url",
+        Step::WaitAtLeast { .. } => "wait-at-least",
+        Step::RetryUntil { .. } => "retry-until",
         Step::PageRead { title, .. } => {
             if *title {
                 "title"
@@ -2048,6 +2343,12 @@ fn label_of(step: &Step) -> Option<&str> {
         Step::Goto { label, .. }
         | Step::History { label, .. }
         | Step::WaitLoad { label, .. }
+        | Step::Wait { label, .. }
+        | Step::WaitNetworkIdle { label, .. }
+        | Step::WaitAnimations { label, .. }
+        | Step::WaitFonts { label, .. }
+        | Step::WaitUrl { label, .. }
+        | Step::RetryUntil { label, .. }
         | Step::PageRead { label, .. }
         | Step::ElementRead { label, .. }
         | Step::AttrRead { label, .. }
@@ -2087,6 +2388,11 @@ fn optional_of(step: &Step) -> bool {
         Step::Goto { optional, .. }
         | Step::History { optional, .. }
         | Step::WaitLoad { optional, .. }
+        | Step::Wait { optional, .. }
+        | Step::WaitNetworkIdle { optional, .. }
+        | Step::WaitAnimations { optional, .. }
+        | Step::WaitFonts { optional, .. }
+        | Step::WaitUrl { optional, .. }
         | Step::PageRead { optional, .. }
         | Step::ElementRead { optional, .. }
         | Step::AttrRead { optional, .. }
@@ -2116,6 +2422,11 @@ fn timeout_of(step: &Step) -> Option<u64> {
         Step::Goto { timeout_ms, .. }
         | Step::History { timeout_ms, .. }
         | Step::WaitLoad { timeout_ms, .. }
+        | Step::Wait { timeout_ms, .. }
+        | Step::WaitNetworkIdle { timeout_ms, .. }
+        | Step::WaitAnimations { timeout_ms, .. }
+        | Step::WaitFonts { timeout_ms, .. }
+        | Step::WaitUrl { timeout_ms, .. }
         | Step::PageRead { timeout_ms, .. }
         | Step::ElementRead { timeout_ms, .. }
         | Step::AttrRead { timeout_ms, .. }
@@ -2604,4 +2915,28 @@ fn op_spelling(op: Op) -> &'static str {
         Op::NotMatches => "not-matches",
         Op::In => "in",
     }
+}
+
+/// The element state's spelling, as the wait's observation names it.
+fn state_word(state: ElementState) -> &'static str {
+    match state {
+        ElementState::Visible => "visible",
+        ElementState::Hidden => "hidden",
+        ElementState::Attached => "attached",
+        ElementState::Detached => "detached",
+        ElementState::Enabled => "enabled",
+        ElementState::Disabled => "disabled",
+        ElementState::Focused => "focused",
+        ElementState::NotFocused => "not-focused",
+        ElementState::Stable => "stable",
+    }
+}
+
+/// The external guard mode's spelling, as the refusal names it.
+fn external_spelling(mode: ExternalMode) -> &'static str {
+    ExternalMode::MEMBERS
+        .iter()
+        .find(|(_, member)| *member == mode)
+        .map(|(spelled, _)| *spelled)
+        .unwrap_or("record")
 }

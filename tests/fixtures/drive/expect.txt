@@ -30,7 +30,7 @@ exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous
 exec-attr-absent                 mode=exec doc=attr-absent exit=3 codes=attr-absent
 exec-vacuous                     mode=exec doc=vacuous exit=5
-exec-unimplemented               mode=exec doc=unimplemented exit=4 codes=driver-unavailable stderr=wait
+exec-unimplemented               mode=exec doc=unimplemented exit=4 codes=driver-unavailable stderr=console
 exec-pass-ndjson                 mode=exec doc=pass class=light exit=0 format=ndjson
 exec-pass-json                   mode=exec doc=pass class=full exit=0 format=json
 # The control-flow vocabulary on light: every form once, both `if`
@@ -55,3 +55,24 @@ exec-interact-light              mode=exec doc=interact class=light exit=0
 exec-interact-full               mode=exec doc=interact class=full exit=0
 exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light
 exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
+# The waits and guards. The condition waits run on both classes over
+# the same cascade; the one duration wait runs at the default cap and
+# is a counted elision. The network-idle wait sits through a fetch that
+# starts past its quiet window — the completion marker is what proves
+# it — on both classes, the accounting armed at attach. The guards: a console error and
+# an uncaught page exception each fail the run, a CSP violation is
+# observed on full (warned) and declared unobservable on light, and an
+# `external` mode no executor performs yet stops the run by name
+# before any step runs.
+exec-waits-light                 mode=exec doc=waits class=light exit=0 page=waits.html elisions=duration_waits:1 stdout=retry[3]
+exec-waits-full                  mode=exec doc=waits class=full exit=0 page=waits.html elisions=duration_waits:1 stdout=retry[3]
+exec-network-idle-light           mode=exec doc=network-idle exit=0 page=waits.html
+exec-network-idle-full            mode=exec doc=network-idle class=full exit=0 page=waits.html
+exec-wait-timeout-light          mode=exec doc=wait-timeout class=light exit=3 codes=step-timeout page=waits.html
+exec-wait-timeout-full           mode=exec doc=wait-timeout class=full exit=3 codes=step-timeout page=waits.html
+exec-animations-full             mode=exec doc=animations class=full exit=0 page=waits.html
+exec-guard-console-light         mode=exec doc=guard-console exit=1 page=console-error.html stdout=guard/console
+exec-guard-page-error-full       mode=exec doc=guard-page-error class=full exit=1 page=page-error.html stdout=guard/page-error
+exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
+exec-guard-csp-light             mode=exec doc=guard-csp exit=0 page=csp.html limits=csp-unobservable-on-light
+exec-guard-external              mode=exec doc=guard-external exit=4 codes=driver-unavailable page=exec.html stdout=external

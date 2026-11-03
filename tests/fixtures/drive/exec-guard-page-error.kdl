@@ -1,0 +1,10 @@
+probe "exec-guard-page-error" {
+    class full
+    base "{{BASE}}"
+    guard page-error=fail
+    page {
+        goto "/"
+        title as=page-title
+        expect "${page-title}" contains "page error"
+    }
+}

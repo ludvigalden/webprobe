@@ -1,0 +1,421 @@
+//! The condition waits: the element-state poll over the ratified
+//! cascade, the network quiet window, animation settlement and font
+//! readiness — every one a deterministic condition polled to its
+//! deadline, never a sleep.
+
+use std::collections::BTreeSet;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value as Json, json};
+use webprobe_kdl::types::ElementState;
+use webprobe_plan::Capability;
+
+use crate::Error;
+use crate::page::{CdpPage, PageError};
+use crate::transport::Event;
+
+/// How long the state poll sleeps between probes.
+const POLL: Duration = Duration::from_millis(30);
+
+/// One background page observation the guards judge.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GuardEvent {
+    /// A console call at the error level.
+    ConsoleError { message: String },
+    /// An uncaught page exception.
+    PageError { message: String },
+    /// A Content-Security-Policy violation report.
+    CspViolation { message: String },
+}
+
+/// The page's network accounting, armed at attach: the request
+/// lifecycle channels and the request ids currently in flight.
+pub(crate) struct NetWatch {
+    sent: Receiver<Event>,
+    done: Receiver<Event>,
+    failed: Receiver<Event>,
+    inflight: BTreeSet<String>,
+}
+
+impl GuardEvent {
+    /// The tripwire the run judges it under.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            GuardEvent::ConsoleError { .. } => "console",
+            GuardEvent::PageError { .. } => "page-error",
+            GuardEvent::CspViolation { .. } => "csp-violation",
+        }
+    }
+
+    /// What the observation said.
+    pub fn message(&self) -> &str {
+        match self {
+            GuardEvent::ConsoleError { message }
+            | GuardEvent::PageError { message }
+            | GuardEvent::CspViolation { message } => message,
+        }
+    }
+}
+
+impl CdpPage {
+    /// Subscribe the guard channels and arm the network accounting the
+    /// moment the page's target attaches — before any navigation, which
+    /// is when the network domain must be enabled for a request started
+    /// later in the page's life to be reported. `Log` events only arrive
+    /// where that domain was enabled at attach.
+    pub(crate) fn watch_now(&mut self) {
+        let Some(page) = self.session.as_ref() else {
+            return;
+        };
+        self.watch = vec![
+            page.subscribe("Runtime.consoleAPICalled"),
+            page.subscribe("Runtime.exceptionThrown"),
+            page.subscribe("Log.entryAdded"),
+        ];
+        self.net = Some(NetWatch {
+            sent: page.subscribe("Network.requestWillBeSent"),
+            done: page.subscribe("Network.loadingFinished"),
+            failed: page.subscribe("Network.loadingFailed"),
+            inflight: BTreeSet::new(),
+        });
+        if let Err(error) = page.call("Network.enable", json!({})) {
+            self.net = None;
+            self.net_error = Some(error.to_string());
+        }
+    }
+
+    /// Fold every network event since the last drain into the in-flight
+    /// set. Requests from the whole page's life count, so a request
+    /// already in flight when a wait begins is never invisible.
+    fn track_network(&mut self) {
+        let Some(net) = self.net.as_mut() else {
+            return;
+        };
+        for inbox in [&net.sent, &net.done, &net.failed] {
+            while let Ok(event) = inbox.try_recv() {
+                track(&mut net.inflight, &event);
+            }
+        }
+    }
+
+    /// Every guard observation since the last drain. The channels end
+    /// with the transport; the next protocol call names a browser that
+    /// is gone, so a drained channel here is never an error of its own.
+    pub(crate) fn drain_guards(&mut self) -> Vec<GuardEvent> {
+        let mut events = Vec::new();
+        for inbox in &self.watch {
+            while let Ok(event) = inbox.try_recv() {
+                if let Some(observed) = guard_event(&event) {
+                    events.push(observed);
+                }
+            }
+        }
+        events
+    }
+
+    /// `wait <target> <state>`: poll the element's state until it holds
+    /// or the deadline passes. `visible` and `hidden` follow the ratified
+    /// cascade — connected plus the display/visibility cascade, never a
+    /// box — so both classes answer identically.
+    pub(crate) fn wait_state(
+        &mut self,
+        target: &str,
+        state: ElementState,
+        timeout: Duration,
+    ) -> Result<u64, PageError> {
+        if matches!(state, ElementState::Stable) {
+            self.gate(Capability::Layout)?;
+            return self.wait_stable(target, timeout);
+        }
+        self.gate(Capability::Dom)?;
+        let script = self.state_script(target)?;
+        let started = Instant::now();
+        loop {
+            let read = self.evaluate_json(&script)?;
+            if state_held(state, &read) {
+                return Ok(elapsed_ms(started));
+            }
+            if started.elapsed() >= timeout {
+                let spelling = state_spelling(state);
+                return Err(PageError::TimedOut(
+                    format!("{spelling} of {target}"),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// `wait <target> stable`: the bounding box unchanged across two
+    /// samples a frame window apart. Real geometry, so full only.
+    fn wait_stable(&mut self, target: &str, timeout: Duration) -> Result<u64, PageError> {
+        let read = self.act_on(
+            target,
+            "const r=e.getBoundingClientRect();\
+             return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height,n:n});",
+        )?;
+        let started = Instant::now();
+        let mut last = None;
+        loop {
+            let sample = self.evaluate_json(&read)?;
+            self.resolved(target, &sample)?;
+            if let Some(before) = last.clone()
+                && sample == before
+            {
+                return Ok(elapsed_ms(started));
+            }
+            last = Some(sample);
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    format!("a stable box of {target}"),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            // Two animation frames at 60 fps, the window the box must
+            // hold still across.
+            std::thread::sleep(Duration::from_millis(40));
+        }
+    }
+
+    /// The one-shot state probe of an element: its match, then the
+    /// cascade and the input and focus facts. Zero and fewer-than-ordinal
+    /// matches are observations, not errors — a wait polls through them.
+    fn state_script(&self, target: &str) -> Result<String, PageError> {
+        let (_, selector, ordinal) = self.parts(target)?;
+        let at = ordinal.unwrap_or(1);
+        Ok(format!(
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
+             if(l.length<{at})return JSON.stringify({{z:1}});\
+             const e=l[{index}];const cs=D.defaultView.getComputedStyle(e);\
+             let v=e.isConnected&&cs.display!=='none'\
+             &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
+             for(let p=e.parentElement;v&&p;p=p.parentElement){{\
+             const s=D.defaultView.getComputedStyle(p);\
+             if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){{v=false;break;}}}}\
+             return JSON.stringify({{a:e.isConnected?1:0,v:v?1:0,\
+             en:e.disabled===false||e.disabled===undefined?1:0,\
+             f:D.activeElement===e?1:0}});}})()",
+            doc = self.doc_expr(),
+            index = at - 1,
+        ))
+    }
+
+    /// `wait-network-idle`: no more than `max_inflight` requests in
+    /// flight, continuously for the quiet window. The accounting runs
+    /// from the page's attach, so a request that began before the wait
+    /// is counted, and any request the page starts during the window
+    /// restarts it.
+    pub(crate) fn wait_network_idle(
+        &mut self,
+        quiet_ms: u64,
+        max_inflight: u64,
+        timeout: Duration,
+    ) -> Result<u64, PageError> {
+        self.gate(Capability::NetworkEvents)?;
+        if self.net.is_none() {
+            let why = self
+                .net_error
+                .clone()
+                .unwrap_or_else(|| "the page attached no network watch".to_owned());
+            return Err(PageError::Backend(Error::Protocol(format!(
+                "Network.enable at attach: {why}"
+            ))));
+        }
+        let quiet = Duration::from_millis(quiet_ms);
+        let started = Instant::now();
+        let mut quiet_since = Instant::now();
+        loop {
+            self.track_network();
+            let inflight = self.net.as_ref().map(|net| net.inflight.len()).unwrap_or(0);
+            if inflight <= max_inflight as usize {
+                if quiet_since.elapsed() >= quiet {
+                    return Ok(elapsed_ms(started));
+                }
+            } else {
+                quiet_since = Instant::now();
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "network idle".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// `wait-animations-settled`: every animation of the document, or of
+    /// one subtree, finished or idle. A deterministic condition the
+    /// engine itself reports, never a sleep.
+    pub(crate) fn wait_animations(
+        &mut self,
+        within: Option<&str>,
+        timeout: Duration,
+    ) -> Result<u64, PageError> {
+        self.gate(Capability::Animations)?;
+        let scope = match within {
+            Some(within) => {
+                let (_, selector, _) = self.parts(within)?;
+                format!(
+                    "const W={doc}.querySelectorAll({selector})[0];",
+                    doc = self.doc_expr()
+                )
+            }
+            None => "const W=null;".to_owned(),
+        };
+        let script = format!(
+            "(function(){{{scope}if(!document.getAnimations)return JSON.stringify({{s:1,n:0}});\
+             let a=document.getAnimations();\
+             if(W)a=a.filter(function(x){{return x.effect&&x.effect.target&&W.contains(x.effect.target);}});\
+             const s=a.every(function(x){{const p=x.playState;return p==='finished'||p==='idle';}});\
+             return JSON.stringify({{s:s?1:0,n:a.length}});}})()"
+        );
+        let started = Instant::now();
+        loop {
+            let read = self.evaluate_json(&script)?;
+            if read.get("s").and_then(Json::as_i64) == Some(1) {
+                return Ok(elapsed_ms(started));
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "settled animations".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// `wait-fonts`: the document's FontFaceSet reports `loaded`. A
+    /// document without the API has nothing to wait for and settles at
+    /// once.
+    pub(crate) fn wait_fonts(&mut self, timeout: Duration) -> Result<u64, PageError> {
+        self.gate(Capability::Dom)?;
+        let started = Instant::now();
+        loop {
+            let read = self.evaluate_json(
+                "(function(){if(!document.fonts)return JSON.stringify({s:1});\
+                 return JSON.stringify({s:document.fonts.status==='loaded'?1:0});})()",
+            )?;
+            if read.get("s").and_then(Json::as_i64) == Some(1) {
+                return Ok(elapsed_ms(started));
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "loaded fonts".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+}
+
+/// Whether the probe's answer says the waited state holds.
+fn state_held(state: ElementState, read: &Json) -> bool {
+    let flag = |key: &str| read.get(key).and_then(Json::as_i64) == Some(1);
+    match state {
+        ElementState::Visible => flag("v"),
+        ElementState::Hidden => !flag("v"),
+        ElementState::Attached => flag("a"),
+        ElementState::Detached => !flag("a"),
+        ElementState::Enabled => flag("en"),
+        ElementState::Disabled => !flag("en"),
+        ElementState::Focused => flag("f"),
+        ElementState::NotFocused => !flag("f"),
+        ElementState::Stable => false,
+    }
+}
+
+/// The state's spelling, as the timeout names it.
+fn state_spelling(state: ElementState) -> &'static str {
+    match state {
+        ElementState::Visible => "visible",
+        ElementState::Hidden => "hidden",
+        ElementState::Attached => "attached",
+        ElementState::Detached => "detached",
+        ElementState::Enabled => "enabled",
+        ElementState::Disabled => "disabled",
+        ElementState::Focused => "focused",
+        ElementState::NotFocused => "not-focused",
+        ElementState::Stable => "stable",
+    }
+}
+
+/// One network event's effect on the in-flight set.
+fn track(inflight: &mut BTreeSet<String>, event: &Event) {
+    let id = event
+        .params
+        .get("requestId")
+        .and_then(Json::as_str)
+        .map(str::to_owned);
+    match (event.method.as_str(), id) {
+        ("Network.requestWillBeSent", Some(id)) => {
+            inflight.insert(id);
+        }
+        ("Network.loadingFinished", Some(id)) | ("Network.loadingFailed", Some(id)) => {
+            inflight.remove(&id);
+        }
+        _ => {}
+    }
+}
+
+/// One protocol event as a guard observation, or none.
+fn guard_event(event: &Event) -> Option<GuardEvent> {
+    let text_of = |value: &Json| value.as_str().map(str::to_owned).unwrap_or_default();
+    match event.method.as_str() {
+        "Runtime.consoleAPICalled" => {
+            if event.params.get("type").and_then(Json::as_str) != Some("error") {
+                return None;
+            }
+            let message = event
+                .params
+                .get("args")
+                .and_then(Json::as_array)
+                .map(|args| {
+                    args.iter()
+                        .filter_map(|arg| {
+                            arg.get("value").and_then(Json::as_str).map(str::to_owned)
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .filter(|joined| !joined.is_empty())
+                .unwrap_or_else(|| "a console error".to_owned());
+            Some(GuardEvent::ConsoleError { message })
+        }
+        "Runtime.exceptionThrown" => {
+            let details = event.params.get("exceptionDetails");
+            let text = details
+                .and_then(|details| details.get("exception"))
+                .and_then(|exception| exception.get("description").or(exception.get("value")))
+                .map(text_of)
+                .filter(|text| !text.is_empty())
+                .or_else(|| {
+                    details.map(|details| text_of(details.get("text").unwrap_or(&Json::Null)))
+                })
+                .unwrap_or_else(|| "an uncaught exception".to_owned());
+            Some(GuardEvent::PageError { message: text })
+        }
+        "Log.entryAdded" => {
+            let entry = event.params.get("entry")?;
+            if entry.get("source").and_then(Json::as_str) != Some("security") {
+                return None;
+            }
+            Some(GuardEvent::CspViolation {
+                message: text_of(entry.get("text").unwrap_or(&Json::Null)),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Elapsed milliseconds, rounded up to at least one.
+fn elapsed_ms(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_micros())
+        .unwrap_or(u64::MAX)
+        .div_ceil(1000)
+        .max(1)
+}

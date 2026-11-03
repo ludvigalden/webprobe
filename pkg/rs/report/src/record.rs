@@ -110,6 +110,12 @@ pub enum Limitation {
     /// The launched binary's identity matches no verified revision, so
     /// its capabilities are the class's conservative set.
     UnverifiedBrowserIdentity,
+    /// `guard external=record` is in force, but no executor observes
+    /// external requests yet, so the verdict lists none.
+    ExternalRequestsUnrecorded,
+    /// Uncaught page exceptions are not observable on the light class,
+    /// so `guard page-error` cannot fire there.
+    PageErrorsUnobservableOnLight,
 }
 
 impl Limitation {
@@ -126,11 +132,13 @@ impl Limitation {
             Limitation::SecretLiteralRefused => "secret-literal-refused",
             Limitation::SandboxDisabledAtRoot => "sandbox-disabled-at-root",
             Limitation::UnverifiedBrowserIdentity => "unverified-browser-identity",
+            Limitation::ExternalRequestsUnrecorded => "external-requests-unrecorded",
+            Limitation::PageErrorsUnobservableOnLight => "page-errors-unobservable-on-light",
         }
     }
 
     /// Every limitation kind; `EachTruncated` with no items.
-    pub const ALL: [Limitation; 10] = [
+    pub const ALL: [Limitation; 12] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::ScrollLazyLoadOnLight,
@@ -141,6 +149,8 @@ impl Limitation {
         Limitation::SecretLiteralRefused,
         Limitation::SandboxDisabledAtRoot,
         Limitation::UnverifiedBrowserIdentity,
+        Limitation::ExternalRequestsUnrecorded,
+        Limitation::PageErrorsUnobservableOnLight,
     ];
 }
 

@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>network</title>
+  </head>
+  <body>
+    <script>
+      window.__webprobeMarker = "network";
+      // A request that starts after the load burst: the activity a
+      // network-idle wait must be able to see.
+      setTimeout(function () {
+        fetch("/late.json")
+          .then(function () {
+            window.__webprobeFetched = "done";
+          })
+          .catch(function () {
+            window.__webprobeFetched = "error:" + arguments.length;
+          });
+      }, 300);
+    </script>
+  </body>
+</html>

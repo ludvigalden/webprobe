@@ -1,0 +1,9 @@
+probe "exec-wait-timeout" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "css=#never" visible timeout-ms=600
+        expect "1" eq 1
+    }
+}

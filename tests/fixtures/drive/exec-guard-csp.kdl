@@ -1,0 +1,10 @@
+probe "exec-guard-csp" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard csp-violation=warn
+    page {
+        goto "/"
+        title as=page-title
+        expect "${page-title}" contains "csp"
+    }
+}

@@ -1,0 +1,1 @@
+probe "b" { class light; page { goto "https://a.test/"; wait-animations-settled; expect "1" eq 1 } }

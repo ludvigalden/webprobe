@@ -2,6 +2,7 @@
 # case                              exit  codes                                options
 ax-locator-under-light.kdl          2    capability-unverified-under-light
 axis-not-literal.kdl                2    axis-not-literal
+animations-under-light.kdl           2    full-only-under-light
 capture-only.kdl                     2    static-vacuous                       levels=all
 client-cert-light.kdl                2    full-only-under-light
 context-dup.kdl                      2    context-duplicate
@@ -65,5 +66,6 @@ tol.kdl                              2    tol-without-approx
 two-cap.kdl                          2    header-repeated
 unbound.kdl                          2    unbound-variable
 until-unbound.kdl                    2    unbound-variable
+wait-stable-under-light.kdl          2    full-only-under-light
 use-before-bind.kdl                  2    unbound-variable
 wait-cap-exceeded-raised.kdl         2    wait-cap-exceeded

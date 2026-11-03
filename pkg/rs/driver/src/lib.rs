@@ -13,9 +13,11 @@ pub mod page;
 pub mod protocol;
 pub mod session;
 pub mod transport;
+mod waits;
 
 pub use declare::{CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, FULL, Identity, LIGHT};
 pub use error::Error;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
 pub use page::{BrowserDriver, CdpPage, ListField, PageError, Scroll};
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};
+pub use waits::GuardEvent;

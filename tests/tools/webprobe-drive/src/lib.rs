@@ -173,6 +173,38 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("stderr="))
                 .unwrap_or_default()
                 .to_owned(),
+            stdout_has: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("stdout="))
+                .unwrap_or_default()
+                .to_owned(),
+            page: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("page="))
+                .unwrap_or("exec.html")
+                .to_owned(),
+            elisions: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("elisions="))
+                .map(|pairs| {
+                    pairs
+                        .split(',')
+                        .filter_map(|pair| pair.split_once(':'))
+                        .filter_map(|(key, count)| {
+                            count.parse::<i64>().ok().map(|c| (key.to_owned(), c))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            limits: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("limits="))
+                .map(|limits| limits.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
             serves: row
                 .options
                 .iter()
@@ -256,6 +288,14 @@ struct Case {
     format: String,
     /// One word the stderr of any case must also carry.
     stderr_has: String,
+    /// One word the stdout of any case must also carry.
+    stdout_has: String,
+    /// The fixture page an exec case serves, `{{BASE}}`'s root.
+    page: String,
+    /// Elision counts the summary must record, `key:count` pairs.
+    elisions: Vec<(String, i64)>,
+    /// Limitation spellings the summary must declare.
+    limits: Vec<String>,
     /// How many `serve` records an exec case expects in run.json.
     serves: Option<usize>,
     /// Extra `run` arguments the case passes verbatim.
@@ -1195,7 +1235,7 @@ fn exec_case(
         .map_err(|e| format!("the exec document: {e}"))?;
     let class = if case.class { "full" } else { "light" };
     let doc = doc.replace("{{CLASS}}", class);
-    let page = Page::serve(&fixtures.join("exec.html"))?;
+    let page = Page::serve(&fixtures.join(&case.page))?;
     let doc = doc.replace("{{BASE}}", page.url.trim_end_matches('/'));
     let state = dir.join("state");
     fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
@@ -1259,6 +1299,9 @@ fn exec_case(
     }
     if !case.stderr_has.is_empty() && !stderr.contains(&case.stderr_has) {
         return Err(format!("stderr lacks {:?}: {stderr:?}", case.stderr_has));
+    }
+    if !case.stdout_has.is_empty() && !stdout.contains(&case.stdout_has) {
+        return Err(format!("stdout lacks {:?}: {stdout:?}", case.stdout_has));
     }
     match case.format.as_str() {
         "json" => serde_json::from_str::<Value>(&stdout)
@@ -1325,6 +1368,12 @@ fn exec_case(
     if case.cells.is_some() || case.cells_skipped.is_some() {
         check_cells(&result, case.cells, case.cells_skipped)?;
     }
+    for (key, want) in &case.elisions {
+        check_elision(&result, key, *want)?;
+    }
+    for limit in &case.limits {
+        check_limit(&result, limit)?;
+    }
     for secret in &case.secret {
         check_secret(secret, &output.stdout, &stderr, &runs)?;
     }
@@ -1365,6 +1414,35 @@ fn check_cells(result: &Value, cells: Option<i64>, skipped: Option<i64>) -> Resu
             "the summary declared {} skipped cells, want {want}",
             counted("cells_skipped")?
         ));
+    }
+    Ok(())
+}
+
+/// One elision count the summary must record.
+fn check_elision(result: &Value, key: &str, want: i64) -> Result<(), String> {
+    let counted = result
+        .get("verdict")
+        .and_then(|verdict| verdict.get("summary"))
+        .and_then(|summary| summary.get("elisions"))
+        .and_then(|elisions| elisions.get(key))
+        .and_then(Value::as_i64)
+        .ok_or_else(|| format!("the summary elisions name no {key}"))?;
+    if counted != want {
+        return Err(format!("the summary recorded {key} {counted}, want {want}"));
+    }
+    Ok(())
+}
+
+/// One limitation the summary must declare.
+fn check_limit(result: &Value, limit: &str) -> Result<(), String> {
+    let declared = result
+        .get("verdict")
+        .and_then(|verdict| verdict.get("summary"))
+        .and_then(|summary| summary.get("limits"))
+        .and_then(Value::as_array)
+        .ok_or("the result names no summary limits")?;
+    if !declared.iter().any(|held| held.as_str() == Some(limit)) {
+        return Err(format!("the summary limits lack {limit:?}: {declared:?}"));
     }
     Ok(())
 }

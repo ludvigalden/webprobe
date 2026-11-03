@@ -20,6 +20,7 @@ pub(crate) const CASES: &[(&str, Case)] = &[
     ("node-input", node_input),
     ("capability", capability),
     ("csp", csp),
+    ("network", network),
     ("cascade", cascade),
     ("sequential", sequential),
     ("contexts", contexts),
@@ -49,6 +50,12 @@ pub(crate) fn recorded(case: &str) -> &'static [(&'static str, bool)] {
             ("no-cert-surface", true),
         ],
         "csp" => &[("csp-observable", false)],
+        "network" => &[
+            ("load-burst-reported", true),
+            ("post-load-fetch-reported", true),
+            ("console-error-observable", true),
+            ("exception-thrown-observable", false),
+        ],
         "cascade" => &[
             ("cascade-display", true),
             ("cascade-visibility", true),
@@ -574,6 +581,121 @@ fn csp(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>, St
         )
     };
     Ok(vec![verdict("csp-observable", hits > 0, detail)])
+}
+
+/// Whether request activity and the guard event channels are observable
+/// as they happen: what `wait-network-idle` and the run guards stand on.
+/// The subscriptions are taken before the navigation, so nothing is
+/// lost to attach ordering.
+fn network(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>, String> {
+    let sent = driver.transport().subscribe("Network.requestWillBeSent");
+    let console = driver.transport().subscribe("Runtime.consoleAPICalled");
+    let thrown = driver.transport().subscribe("Runtime.exceptionThrown");
+    let session = driver
+        .attach("about:blank")
+        .map_err(|e| format!("attach: {e}"))?;
+    session
+        .call("Network.enable", json!({}))
+        .map_err(|e| format!("Network.enable: {e}"))?;
+    let url = site.url("/network.html");
+    load(&session, &url)?;
+    let page = marker(&session)?;
+    if page != "network" {
+        return Err(format!("the page answered {page:?}"));
+    }
+    // The post-load fetch fires 300 ms in; drain four seconds, enough
+    // for it to start and finish, before judging what was reported.
+    let until = Instant::now() + Duration::from_secs(4);
+    let mut requests: Vec<String> = Vec::new();
+    let mut console_errors = 0usize;
+    let mut exceptions = 0usize;
+    let mut observed = String::new();
+    loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        let next = remaining.min(Duration::from_millis(100));
+        while let Ok(event) = sent.recv_timeout(next.min(Duration::from_millis(100))) {
+            if let Some(url) = event.params.pointer("/request/url").and_then(Value::as_str) {
+                requests.push(url.to_owned());
+            }
+        }
+        while let Ok(event) = console.try_recv() {
+            if event.params.get("type").and_then(Value::as_str) == Some("error") {
+                console_errors += 1;
+            }
+        }
+        while let Ok(event) = thrown.try_recv() {
+            if event.params.get("exceptionDetails").is_some() {
+                exceptions += 1;
+            }
+        }
+    }
+    // The fetch must itself have run, or the report says nothing about
+    // the backend's honesty.
+    let fetched = session
+        .evaluate("String(window.__webprobeFetched || 'unset')")
+        .map_err(|e| format!("the fetch marker: {e}"))?;
+    if fetched.as_str() != Some("done") && fetched.as_str() != Some("error:0") {
+        return Err(format!("the late fetch never ran: {fetched:?}"));
+    }
+    // The guard channels are probed by explicit use: a console error
+    // call and an uncaught timer exception, each after the subscription.
+    session
+        .call(
+            "Runtime.evaluate",
+            json!({ "expression": "console.error('probe')", "returnByValue": true }),
+        )
+        .map_err(|e| format!("the console error: {e}"))?;
+    session
+        .call(
+            "Runtime.evaluate",
+            json!({
+                "expression": "setTimeout(function(){null.probe;},10)",
+                "returnByValue": true
+            }),
+        )
+        .map_err(|e| format!("the timer exception: {e}"))?;
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        if console.try_recv().is_ok() {
+            console_errors += 1;
+        }
+        if thrown.try_recv().is_ok() {
+            exceptions += 1;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let burst = requests.iter().any(|seen| seen.ends_with("/network.html"));
+    let late = requests.iter().any(|seen| seen.ends_with("/late.json"));
+    observed.push_str(&format!(
+        "{} request(s) reported; {} console error(s); {} exception event(s)",
+        requests.len(),
+        console_errors,
+        exceptions
+    ));
+    Ok(vec![
+        verdict("load-burst-reported", burst, observed.clone()),
+        verdict(
+            "post-load-fetch-reported",
+            late,
+            format!(
+                "the late fetch ran {fetched:?}; reported: {}",
+                if late { "yes" } else { "no" }
+            ),
+        ),
+        verdict(
+            "console-error-observable",
+            console_errors > 0,
+            format!("{observed}; explicit probe"),
+        ),
+        verdict(
+            "exception-thrown-observable",
+            exceptions > 0,
+            format!("{observed}; explicit probe"),
+        ),
+    ])
 }
 
 /// Whether the style cascade answers honestly under light: the states

@@ -2,7 +2,7 @@ probe "exec-unimplemented" {
     class light
     base "{{BASE}}"
     page {
-        wait "css=h1" visible
+        console as=lines
         text "css=h1" as=heading
         expect "${heading}" eq "Exec fixture"
     }

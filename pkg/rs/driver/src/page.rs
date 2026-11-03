@@ -134,6 +134,32 @@ pub trait BrowserDriver {
     /// Run the children of an `in-frame` against one frame's document.
     fn enter_frame(&mut self, target: &str) -> Result<(), PageError>;
     fn leave_frame(&mut self) -> Result<(), PageError>;
+    /// `wait <target> <state>`: poll to the condition or the deadline;
+    /// the answer is the ms it took.
+    fn wait_for(
+        &mut self,
+        target: &str,
+        state: webprobe_kdl::types::ElementState,
+        timeout: Duration,
+    ) -> Result<u64, PageError>;
+    /// `wait-network-idle`: no more than `max_inflight` requests in
+    /// flight, continuously for the quiet window.
+    fn wait_network_idle(
+        &mut self,
+        quiet_ms: u64,
+        max_inflight: u64,
+        timeout: Duration,
+    ) -> Result<u64, PageError>;
+    /// `wait-animations-settled`, optionally inside one subtree.
+    fn wait_animations(
+        &mut self,
+        within: Option<&str>,
+        timeout: Duration,
+    ) -> Result<u64, PageError>;
+    /// `wait-fonts`: the document's FontFaceSet reports loaded.
+    fn wait_fonts(&mut self, timeout: Duration) -> Result<u64, PageError>;
+    /// Every guard observation since the last drain.
+    fn drain_guard_events(&mut self) -> Vec<crate::waits::GuardEvent>;
 }
 
 /// One scroll request, in whichever form the document wrote.
@@ -154,6 +180,12 @@ pub struct CdpPage {
     pub(crate) frames: Vec<String>,
     /// The pointer position the last dispatch left, viewport pixels.
     pub(crate) pointer: (f64, f64),
+    /// The guard channels, subscribed when the target attached.
+    pub(crate) watch: Vec<std::sync::mpsc::Receiver<crate::transport::Event>>,
+    /// The network accounting, armed when the target attached, and why
+    /// it could not be when it could not.
+    pub(crate) net: Option<crate::waits::NetWatch>,
+    pub(crate) net_error: Option<String>,
 }
 
 impl CdpPage {
@@ -163,6 +195,9 @@ impl CdpPage {
             session: None,
             frames: Vec::new(),
             pointer: (0.0, 0.0),
+            watch: Vec::new(),
+            net: None,
+            net_error: None,
         }
     }
 
@@ -403,6 +438,7 @@ impl BrowserDriver for CdpPage {
     fn open_page(&mut self) -> Result<(), PageError> {
         if self.session.is_none() {
             self.session = Some(self.driver.attach("about:blank")?);
+            self.watch_now();
         }
         Ok(())
     }
@@ -410,6 +446,9 @@ impl BrowserDriver for CdpPage {
     fn close_page(&mut self) -> Result<(), PageError> {
         self.frames.clear();
         self.pointer = (0.0, 0.0);
+        self.watch.clear();
+        self.net = None;
+        self.net_error = None;
         if let Some(session) = self.session.take() {
             self.driver.close_target(&session)?;
         }
@@ -1012,6 +1051,40 @@ impl BrowserDriver for CdpPage {
     fn leave_frame(&mut self) -> Result<(), PageError> {
         self.frames.pop();
         Ok(())
+    }
+
+    fn wait_for(
+        &mut self,
+        target: &str,
+        state: webprobe_kdl::types::ElementState,
+        timeout: Duration,
+    ) -> Result<u64, PageError> {
+        self.wait_state(target, state, timeout)
+    }
+
+    fn wait_network_idle(
+        &mut self,
+        quiet_ms: u64,
+        max_inflight: u64,
+        timeout: Duration,
+    ) -> Result<u64, PageError> {
+        self.wait_network_idle(quiet_ms, max_inflight, timeout)
+    }
+
+    fn wait_animations(
+        &mut self,
+        within: Option<&str>,
+        timeout: Duration,
+    ) -> Result<u64, PageError> {
+        self.wait_animations(within, timeout)
+    }
+
+    fn wait_fonts(&mut self, timeout: Duration) -> Result<u64, PageError> {
+        self.wait_fonts(timeout)
+    }
+
+    fn drain_guard_events(&mut self) -> Vec<crate::waits::GuardEvent> {
+        self.drain_guards()
     }
 }
 

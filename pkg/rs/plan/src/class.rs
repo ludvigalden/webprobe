@@ -156,7 +156,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("wait-network-idle", Need::Flags(NETWORK_EVENTS)),
     ("wait-animations-settled", Need::Flags(ANIMATIONS)),
     ("wait-fonts", Need::Flags(DOM)),
-    ("wait-url", Need::Flags(NETWORK_EVENTS)),
+    ("wait-url", Need::Flags(DOM)),
     ("wait-at-least", Need::None),
     ("retry-until", Need::None),
     // Reads.

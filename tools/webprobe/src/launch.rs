@@ -39,13 +39,30 @@ pub(crate) fn drive(
         version: resolved.version(),
     };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
-    // The staged home goes on every way out.
-    let removed = fs::remove_dir_all(&home);
+    // The staged home goes on every way out. A browser helper can
+    // outlive the close by a moment and hold the directory, so the
+    // removal is retried briefly before it is an infrastructure
+    // failure.
+    let removed = remove_home(&home);
     interrupt::lock(shared).staged.retain(|dir| *dir != home);
     flush(shared, emitter);
     let outcome = driven?;
     removed.map_err(|error| Failure::infra(format!("launch: {}: {error}", home.display())))?;
     Ok(outcome)
+}
+
+/// Remove the staged browser home, retrying while a straggler helper
+/// keeps a file open inside it.
+fn remove_home(home: &std::path::Path) -> Result<(), std::io::Error> {
+    let mut last = fs::remove_dir_all(home);
+    for _ in 0..10 {
+        if last.is_ok() || !home.exists() {
+            return last;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        last = fs::remove_dir_all(home);
+    }
+    last
 }
 
 /// The serves, the launch, the execution and the teardown, in order:

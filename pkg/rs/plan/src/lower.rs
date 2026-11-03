@@ -11,7 +11,7 @@ use webprobe_kdl::{Item, Reading, TypedItem};
 use crate::capability::{Capabilities, Capability, Declaration, Support};
 use crate::class::{self, Class, ClassSource, Need};
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
-use crate::program::{Program, Serve};
+use crate::program::{Guards, Program, Serve};
 use crate::refusal::{Code, Refusal, Refusals, Site};
 use crate::tree::{At, Forest};
 
@@ -203,7 +203,7 @@ pub fn lower(
     if !lowering.refusals.is_empty() {
         return Err(LowerError::Refused(lowering.refusals.into_sorted()));
     }
-    let program = crate::program::build(&lowering, header.base.clone(), serves);
+    let program = crate::program::build(&lowering, header.base.clone(), serves, header.guards);
     Ok(Plan {
         class: header.class,
         class_source: header.class_source,
@@ -235,6 +235,7 @@ pub(crate) struct Header {
     pub(crate) serves: Vec<HeaderServe>,
     pub(crate) has_base: bool,
     pub(crate) base: Option<String>,
+    pub(crate) guards: Guards,
     pub(crate) forbid_eval: bool,
     pub(crate) forbid_duration_waits: bool,
     pub(crate) forbid_optional: bool,
@@ -280,6 +281,7 @@ impl<'r> Lowering<'_, 'r> {
             serves: Vec::new(),
             has_base: false,
             base: None,
+            guards: Guards::default(),
             forbid_eval: false,
             forbid_duration_waits: false,
             forbid_optional: false,
@@ -334,6 +336,14 @@ impl<'r> Lowering<'_, 'r> {
                     } else {
                         header.wait_cap_ms = cap.ms;
                     }
+                }
+                Some(Item::Guard(guard)) => {
+                    header.guards = Guards {
+                        console: guard.console,
+                        page_error: guard.page_error,
+                        csp_violation: guard.csp_violation,
+                        external: guard.external,
+                    };
                 }
                 Some(Item::Serve(serve)) => {
                     header.serves.push(HeaderServe {

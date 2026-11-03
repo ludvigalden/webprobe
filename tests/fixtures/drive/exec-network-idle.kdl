@@ -1,0 +1,15 @@
+// The network-idle wait, over a fetch that starts 600 ms after load,
+// inside the wait's 1000 ms quiet window: a wait that saw no request
+// activity would return before the fetch and leave the completion
+// marker unset. Both classes: the accounting is armed at attach,
+// before any navigation, which is where the light backend needs it.
+probe "exec-network-idle" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait-network-idle quiet-ms=1000 timeout-ms=15000
+        attr "css=#fetched" "data-done" as=done
+        expect "${done}" eq "1"
+    }
+}

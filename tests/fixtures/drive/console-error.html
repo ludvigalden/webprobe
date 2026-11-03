@@ -1,0 +1,15 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>console error fixture</title>
+  </head>
+  <body>
+    <h1>console error fixture</h1>
+    <script>
+      // At parse, so the error is on the wire before the first
+      // following step drains the guard.
+      console.error("boom from the fixture");
+    </script>
+  </body>
+</html>

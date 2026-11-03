@@ -1,0 +1,10 @@
+probe "exec-guard-external" {
+    class light
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "/"
+        title as=page-title
+        expect "${page-title}" contains "exec fixture"
+    }
+}

@@ -1,0 +1,10 @@
+probe "exec-guard-console" {
+    class light
+    base "{{BASE}}"
+    guard console=fail
+    page {
+        goto "/"
+        title as=page-title
+        expect "${page-title}" contains "console error"
+    }
+}

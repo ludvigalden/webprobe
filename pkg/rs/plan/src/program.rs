@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use webprobe_kdl::Item;
 use webprobe_kdl::Value;
 use webprobe_kdl::types::{
-    Button, FieldKind, FileFormat, LoadState, Op, Order, ScrollTo, SelectBy, Show,
+    Button, ElementState, ExternalMode, FieldKind, FileFormat, GuardMode, LoadState, Op, Order,
+    ScrollTo, SelectBy, Show,
 };
 
 use crate::lower::Lowering;
@@ -85,6 +86,55 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
         state: LoadState,
+    },
+    /// `wait <target> <state>`: the condition wait over one element.
+    Wait {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        state: ElementState,
+    },
+    WaitNetworkIdle {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        quiet_ms: u64,
+        max_inflight: u64,
+    },
+    WaitAnimations {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        within: Option<String>,
+    },
+    WaitFonts {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+    },
+    WaitUrl {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        op: Op,
+        expected: String,
+    },
+    /// The one duration wait, its cap already vetted.
+    WaitAtLeast { site: Site, ms: u64, reason: String },
+    /// A bounded poll: the reads inside, then the `until` judgement.
+    RetryUntil {
+        site: Site,
+        label: Option<String>,
+        check: Cond,
+        every_ms: u64,
+        max: u64,
+        children: Vec<Step>,
     },
     PageRead {
         site: Site,
@@ -446,15 +496,38 @@ pub struct Row {
     pub tol: Option<String>,
 }
 
+/// The header's `guard` tripwires, as the run judges them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Guards {
+    pub console: GuardMode,
+    pub page_error: GuardMode,
+    pub csp_violation: GuardMode,
+    pub external: ExternalMode,
+}
+
+impl Default for Guards {
+    fn default() -> Self {
+        Self {
+            console: GuardMode::Fail,
+            page_error: GuardMode::Fail,
+            csp_violation: GuardMode::Warn,
+            external: ExternalMode::Record,
+        }
+    }
+}
+
 /// The executable body of an accepted document, with the header facts
 /// execution needs that the verdict does not: its `base`, the `serve`
-/// roots whose origins bind before the first step, and the `param`
-/// records bound before the first step from `--set` or their defaults.
+/// roots whose origins bind before the first step, the `param`
+/// records bound before the first step from `--set` or their defaults,
+/// and the `guard` tripwires the run watches under.
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub base: Option<String>,
     pub serves: Vec<Serve>,
     pub params: Vec<Param>,
+    pub guards: Guards,
     pub body: Vec<Step>,
 }
 
@@ -484,6 +557,7 @@ pub(crate) fn build(
     lowering: &Lowering<'_, '_>,
     base: Option<String>,
     serves: Vec<Serve>,
+    guards: Guards,
 ) -> Program {
     let starts: Vec<At> = match lowering.probe() {
         Some(probe) => vec![probe],
@@ -523,6 +597,7 @@ pub(crate) fn build(
         base,
         serves,
         params,
+        guards,
         body,
     }
 }
@@ -632,6 +707,75 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             timeout_ms: wait.timeout_ms,
             state: wait.state,
         },
+        ("wait", Some(Item::WaitFor(wait))) => Step::Wait {
+            site,
+            label: label(wait.label.as_ref()),
+            optional: wait.optional,
+            timeout_ms: wait.timeout_ms,
+            target: wait.target.as_str().to_owned(),
+            state: wait.state,
+        },
+        ("wait-network-idle", Some(Item::WaitNetworkIdle(wait))) => Step::WaitNetworkIdle {
+            site,
+            label: label(wait.label.as_ref()),
+            optional: wait.optional,
+            timeout_ms: wait.timeout_ms,
+            quiet_ms: wait.quiet_ms,
+            max_inflight: wait.max_inflight,
+        },
+        ("wait-animations-settled", Some(Item::WaitAnimations(wait))) => Step::WaitAnimations {
+            site,
+            label: label(wait.label.as_ref()),
+            optional: wait.optional,
+            timeout_ms: wait.timeout_ms,
+            within: wait
+                .within
+                .as_ref()
+                .map(|within| within.as_str().to_owned()),
+        },
+        ("wait-fonts", Some(Item::WaitFonts(wait))) => Step::WaitFonts {
+            site,
+            label: label(wait.label.as_ref()),
+            optional: wait.optional,
+            timeout_ms: wait.timeout_ms,
+        },
+        ("wait-url", Some(Item::WaitUrl(wait))) => Step::WaitUrl {
+            site,
+            label: label(wait.label.as_ref()),
+            optional: wait.optional,
+            timeout_ms: wait.timeout_ms,
+            op: wait.op,
+            expected: wait.expected.as_str().to_owned(),
+        },
+        ("wait-at-least", Some(Item::WaitAtLeast(wait))) => Step::WaitAtLeast {
+            site,
+            ms: wait.ms,
+            reason: wait.reason.clone(),
+        },
+        // A container: its `until` child is the comparison, read raw.
+        ("retry-until", _) => {
+            let node = lowering.forest.node(at);
+            let check = node.children.iter().find_map(|child| {
+                until_cond(
+                    lowering,
+                    At {
+                        doc: at.doc,
+                        node: *child,
+                    },
+                )
+            });
+            let Some(check) = check else {
+                return unimplemented(Some("a `retry-until` without its `until`".to_owned()));
+            };
+            Step::RetryUntil {
+                site,
+                label: prop_label(lowering, at),
+                check,
+                every_ms: node.prop("every-ms").and_then(Scalar::number).unwrap_or(0),
+                max: node.prop("max").and_then(Scalar::number).unwrap_or(0),
+                children: children(lowering, at),
+            }
+        }
         ("url" | "title", Some(Item::Url(read) | Item::Title(read))) => Step::PageRead {
             site,
             label: label(read.label.as_ref()),

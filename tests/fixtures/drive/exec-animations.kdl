@@ -1,0 +1,10 @@
+probe "exec-animations" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait-animations-settled timeout-ms=5000
+        wait "css=#mover" stable timeout-ms=5000
+        expect "1" eq 1
+    }
+}

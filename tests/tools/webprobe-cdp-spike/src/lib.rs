@@ -420,6 +420,7 @@ impl Site {
             "input.html",
             "download.html",
             "csp.html",
+            "network.html",
             "cascade.html",
             "jar.html",
             "sw.js",

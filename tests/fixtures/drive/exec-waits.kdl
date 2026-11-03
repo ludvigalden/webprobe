@@ -1,0 +1,25 @@
+probe "exec-waits" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        // First, while the ready marker is still unset: it first holds
+        // 900 ms after load, so the third poll (every 500 ms) is the
+        // first that can see it. The read counts marked elements, so a
+        // poll before it exists reads zero rather than erroring.
+        retry-until every-ms=500 max=20 {
+            count "css=[data-ready]" as=ready
+            until "${ready}" eq "1"
+        }
+        wait "css=#reveal" visible timeout-ms=5000
+        wait "css=#vanish" hidden timeout-ms=5000
+        wait "css=#late-child" attached timeout-ms=5000
+        wait "css=#gate" enabled timeout-ms=5000
+        wait-url starts-with "http://127.0.0.1" timeout-ms=5000
+        wait-fonts timeout-ms=5000
+        count "css=#late-child" as=late
+        expect "${late}" eq "1"
+        wait-at-least 800 reason="hover-intent floor of the design system"
+        expect "1" eq 1
+    }
+}

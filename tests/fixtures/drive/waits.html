@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>waits fixture</title>
+    <style>
+      #reveal { display: none; }
+      #never { display: none; }
+      #mover { position: relative; width: 20px; height: 20px; animation: move 600ms forwards; }
+      @keyframes move { from { left: 0; } to { left: 40px; } }
+    </style>
+  </head>
+  <body>
+    <h1>waits fixture</h1>
+    <div id="reveal">shown late</div>
+    <div id="vanish">here then gone</div>
+    <div id="never">never shown</div>
+    <button id="gate" disabled>gate</button>
+    <div id="attached-late"></div>
+    <div id="fetched"></div>
+    <div id="ready"></div>
+    <div id="ticker" data-n="0">0</div>
+    <div id="mover"></div>
+    <script>
+      setTimeout(function () {
+        document.getElementById("reveal").style.display = "block";
+      }, 400);
+      setTimeout(function () {
+        document.getElementById("vanish").style.display = "none";
+      }, 400);
+      setTimeout(function () {
+        var late = document.createElement("p");
+        late.id = "late-child";
+        late.textContent = "late";
+        document.getElementById("attached-late").appendChild(late);
+      }, 400);
+      setTimeout(function () {
+        document.getElementById("gate").disabled = false;
+      }, 350);
+      // The delayed fetch the network-idle wait must sit through. 600 ms
+      // in, while the wait's 500 ms quiet window is already running, so
+      // a wait that saw no request activity would return at ~500 ms,
+      // before the fetch, and leave the completion marker unset.
+      setTimeout(function () {
+        fetch("/late.json").then(function () {
+          document.getElementById("fetched").setAttribute("data-done", "1");
+        });
+      }, 600);
+      var ticks = 0;
+      setInterval(function () {
+        ticks += 1;
+        document.getElementById("ticker").setAttribute("data-n", String(ticks));
+      }, 150);
+      // The retry-until condition: first holds 900 ms after load, so
+      // the poll that first sees it is the third (polls every 500 ms).
+      setTimeout(function () {
+        document.getElementById("ready").setAttribute("data-ready", "1");
+      }, 900);
+    </script>
+  </body>
+</html>
