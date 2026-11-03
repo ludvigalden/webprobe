@@ -68,6 +68,8 @@ codes! {
         "an `each` loop variable used as a live element handle";
     DeadAxis => "dead-axis",
         "a matrix axis that no step in the matrix reads";
+    AxisNotLiteral => "axis-not-literal",
+        "a matrix axis value that is not a literal, so the cell set is not known before the lease";
     IncludeInputMissing => "include-input-missing",
         "an `include` that does not supply a name the fragment reads";
     IncludeInputExtra => "include-input-extra",

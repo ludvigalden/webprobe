@@ -2,6 +2,8 @@
 //! and the scan that reads text artifacts back. No public accessor
 //! returns a value, so a secret never reaches output through this type.
 
+use std::sync::Arc;
+
 use crate::event::{Event, Value, VerdictRecord};
 use crate::outcome::Step;
 use crate::record::Elision;
@@ -82,6 +84,79 @@ impl std::fmt::Display for RedactionFailed {
 }
 
 impl std::error::Error for RedactionFailed {}
+
+/// The secrets one run binds, shared by everything that emits or scans
+/// its events: the interpreter binds, the emitters redact, and the
+/// leak scan reads the same registry. Clones share the registry.
+#[derive(Clone, Default)]
+pub struct SecretVault(Arc<std::sync::Mutex<Secrets>>);
+
+impl From<Secrets> for SecretVault {
+    fn from(secrets: Secrets) -> Self {
+        Self::sealing(secrets)
+    }
+}
+
+impl SecretVault {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Wrap an already-built registry.
+    pub fn sealing(secrets: Secrets) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(secrets)))
+    }
+
+    /// Bind a secret from one of the ratified sources.
+    pub fn bind(&self, name: &str, source: SecretSource, value: &str) {
+        self.lock().bind(name, source, value);
+    }
+
+    /// Record a value derived by interpolating `name`.
+    pub fn taint(&self, name: &str, derived: &str) -> bool {
+        self.lock().taint(name, derived)
+    }
+
+    /// How many secrets are bound.
+    pub fn len(&self) -> usize {
+        self.lock().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    /// Redact one event's every free-text surface against the registry
+    /// as it stands.
+    pub fn scrub(&self, event: &mut Event) -> Result<(), RedactionFailed> {
+        redact_event(event, &self.lock())
+    }
+
+    /// The leak scan over rendered events: each is scrubbed, rendered,
+    /// and read back for secret bytes. Returns how many events still
+    /// held a secret form, so a hit fails the run.
+    pub fn scan(&self, events: &[Event]) -> Result<u32, RedactionFailed> {
+        if self.is_empty() {
+            return Ok(0);
+        }
+        let secrets = self.lock();
+        let mut hits = 0;
+        for event in events {
+            let mut event = event.clone();
+            redact_event(&mut event, &secrets)?;
+            if secrets.found_in(&crate::json::ndjson_line(&event)) {
+                hits += 1;
+            }
+        }
+        Ok(hits)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Secrets> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
 
 impl Secrets {
     pub fn new() -> Self {

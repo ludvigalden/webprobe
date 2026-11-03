@@ -1,0 +1,12 @@
+// A repeat whose `until` never holds inside its bound: the loop is a
+// bounded wait, so exhausting it is a step timeout.
+probe "exec-until-timeout" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        repeat 2 {
+            until "1" eq 2 label="never holds"
+        }
+    }
+}

@@ -6,11 +6,40 @@ use std::path::PathBuf;
 
 use webprobe_kdl::Item;
 use webprobe_kdl::Value;
-use webprobe_kdl::types::{FieldKind, LoadState, Op, Order, Show};
+use webprobe_kdl::types::{FieldKind, FileFormat, LoadState, Op, Order, Show};
 
 use crate::lower::Lowering;
 use crate::refusal::Site;
 use crate::tree::{At, Scalar};
+
+/// One comparison, the form `if` and `until` judge.
+#[derive(Clone, Debug)]
+pub struct Cond {
+    pub site: Site,
+    pub actual: Value,
+    pub op: Op,
+    pub expected: Value,
+    pub tol: Option<String>,
+    pub label: Option<String>,
+}
+
+/// One `matrix` axis: its bound name and its literal values, as each
+/// cell's coordinates spell them.
+#[derive(Clone, Debug)]
+pub struct Axis {
+    pub name: String,
+    pub values: Vec<String>,
+}
+
+/// One header `param`, bound before the first step from `--set` or its
+/// default.
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub site: Site,
+    pub name: String,
+    pub default: Option<Value>,
+    pub secret: bool,
+}
 
 /// One executable step of the program, with the header facts beside it
 /// on [`super::Plan`]. The fields are read by the interpreter and never
@@ -137,6 +166,91 @@ pub enum Step {
         actual: Value,
         expected: Value,
     },
+    /// `let`: one binding, from the document or interpolated.
+    Let {
+        site: Site,
+        name: String,
+        value: Value,
+        secret: bool,
+    },
+    ConstFrom {
+        site: Site,
+        label: Option<String>,
+        path: String,
+        json_path: Option<String>,
+        pattern: Option<String>,
+        group: Option<u64>,
+        into: String,
+    },
+    ReadFile {
+        site: Site,
+        label: Option<String>,
+        path: String,
+        format: FileFormat,
+        into: String,
+    },
+    Glob {
+        site: Site,
+        label: Option<String>,
+        pattern: String,
+        into: String,
+    },
+    Env {
+        site: Site,
+        name: String,
+        into: String,
+        optional: bool,
+    },
+    /// A labelled block: no scope of its own, its label rides the step
+    /// path of everything inside it.
+    Group {
+        site: Site,
+        label: Option<String>,
+        children: Vec<Step>,
+    },
+    If {
+        site: Site,
+        when: Cond,
+        then: Vec<Step>,
+        otherwise: Vec<Step>,
+    },
+    Each {
+        site: Site,
+        list: Value,
+        item: String,
+        index: Option<String>,
+        limit: u64,
+        /// `overflow=elide`.
+        elide: bool,
+        children: Vec<Step>,
+    },
+    Repeat {
+        site: Site,
+        times: u64,
+        index: Option<String>,
+        until: Option<Cond>,
+        children: Vec<Step>,
+    },
+    Matrix {
+        site: Site,
+        label: Option<String>,
+        axes: Vec<Axis>,
+        children: Vec<Step>,
+    },
+    /// A fragment included at its site: its `input` bindings open the
+    /// fragment's scope, and `as` binds the fragment's bindings as one
+    /// namespace afterwards.
+    Include {
+        site: Site,
+        export: Option<String>,
+        inputs: Vec<(String, Value)>,
+        children: Vec<Step>,
+    },
+    Print {
+        site: Site,
+        label: Option<String>,
+        value: String,
+    },
     /// A node whose kind has no executor yet, named for the refusal.
     Unimplemented {
         site: Site,
@@ -180,12 +294,14 @@ pub struct Row {
 }
 
 /// The executable body of an accepted document, with the header facts
-/// execution needs that the verdict does not: its `base`, and the
-/// `serve` roots whose origins bind before the first step.
+/// execution needs that the verdict does not: its `base`, the `serve`
+/// roots whose origins bind before the first step, and the `param`
+/// records bound before the first step from `--set` or their defaults.
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub base: Option<String>,
     pub serves: Vec<Serve>,
+    pub params: Vec<Param>,
     pub body: Vec<Step>,
 }
 
@@ -228,25 +344,38 @@ pub(crate) fn build(
             .collect(),
     };
     let mut body = Vec::new();
+    let mut params = Vec::new();
     for start in starts {
         if lowering.forest.node(start).name == "fragment" {
             continue;
         }
         for child in lowering.forest.node(start).children.clone() {
-            child_of(
-                lowering,
-                At {
-                    doc: start.doc,
-                    node: child,
-                },
-                &mut body,
-            );
+            let at = At {
+                doc: start.doc,
+                node: child,
+            };
+            if let Some(Item::Param(param)) = lowering.forest.node(at).item {
+                params.push(Param {
+                    site: lowering.forest.node(at).site.clone(),
+                    name: param.name.as_str().to_owned(),
+                    default: param.default.clone(),
+                    secret: param.secret,
+                });
+                continue;
+            }
+            child_of(lowering, at, &mut body);
         }
     }
-    Program { base, serves, body }
+    Program {
+        base,
+        serves,
+        params,
+        body,
+    }
 }
 
-/// Append the step for one node, includes expanded at their site.
+/// Append the step for one node; an `include` lowers to one step that
+/// runs the fragment's body in the fragment's own scope.
 fn child_of(lowering: &Lowering<'_, '_>, at: At, into: &mut Vec<Step>) {
     let node = lowering.forest.node(at);
     let name = node.name.clone();
@@ -257,6 +386,17 @@ fn child_of(lowering: &Lowering<'_, '_>, at: At, into: &mut Vec<Step>) {
         && let Some(Item::Include(include)) = node.item
     {
         if let Ok(fragment) = lowering.fragment_of(&include.fragment) {
+            let inputs = include
+                .inputs
+                .as_ref()
+                .map(|inputs| {
+                    inputs
+                        .iter()
+                        .map(|(key, input)| (key.clone(), input.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut built = Vec::new();
             for child in lowering.forest.node(fragment).children.clone() {
                 child_of(
                     lowering,
@@ -264,9 +404,15 @@ fn child_of(lowering: &Lowering<'_, '_>, at: At, into: &mut Vec<Step>) {
                         doc: fragment.doc,
                         node: child,
                     },
-                    into,
+                    &mut built,
                 );
             }
+            into.push(Step::Include {
+                site: lowering.forest.node(at).site.clone(),
+                export: include.r#as.as_ref().map(|name| name.as_str().to_owned()),
+                inputs,
+                children: built,
+            });
         }
         return;
     }
@@ -455,22 +601,261 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             actual: same.actual.clone(),
             expected: same.expected.clone(),
         },
+        ("let", Some(Item::Let(let_))) => Step::Let {
+            site,
+            name: let_.name.as_str().to_owned(),
+            value: let_.value.clone(),
+            secret: let_.secret,
+        },
+        ("const-from", Some(Item::ConstFrom(from))) => Step::ConstFrom {
+            site,
+            label: label(from.label.as_ref()),
+            path: from.path.as_str().to_owned(),
+            json_path: from.json_path.clone(),
+            pattern: from.pattern.clone(),
+            group: from.group,
+            into: from.r#as.as_str().to_owned(),
+        },
+        ("read-file", Some(Item::ReadFile(read))) => Step::ReadFile {
+            site,
+            label: label(read.label.as_ref()),
+            path: read.path.as_str().to_owned(),
+            format: read.format,
+            into: read.r#as.as_str().to_owned(),
+        },
+        ("glob", Some(Item::Glob(glob))) => Step::Glob {
+            site,
+            label: label(glob.label.as_ref()),
+            pattern: glob.pattern.as_str().to_owned(),
+            into: glob.r#as.as_str().to_owned(),
+        },
+        ("env", Some(Item::EnvRead(read))) => Step::Env {
+            site,
+            name: read.name.clone(),
+            into: read.r#as.as_str().to_owned(),
+            optional: read.optional,
+        },
+        ("print", Some(Item::Print(print))) => Step::Print {
+            site,
+            label: label(print.label.as_ref()),
+            value: print.value.as_str().to_owned(),
+        },
+        ("group", _) => Step::Group {
+            site,
+            label: prop_label(lowering, at),
+            children: children(lowering, at),
+        },
+        ("if", _) => {
+            let (then, otherwise) = partition_else(lowering, at);
+            Step::If {
+                site,
+                when: raw_cond(lowering, at),
+                then,
+                otherwise,
+            }
+        }
+        ("each", _) => {
+            let node_each = lowering.forest.node(at);
+            Step::Each {
+                site,
+                list: node_each.arg(0).map(value_of).unwrap_or(Value::Null),
+                item: prop_text(node_each, "as").unwrap_or_default(),
+                index: prop_text(node_each, "index"),
+                limit: node_each
+                    .prop("limit")
+                    .and_then(Scalar::number)
+                    .unwrap_or(0),
+                elide: prop_text(node_each, "overflow").as_deref() == Some("elide"),
+                children: children(lowering, at),
+            }
+        }
+        ("repeat", _) => {
+            let node_repeat = lowering.forest.node(at);
+            let until = node_repeat.children.iter().find_map(|child| {
+                until_cond(
+                    lowering,
+                    At {
+                        doc: at.doc,
+                        node: *child,
+                    },
+                )
+            });
+            Step::Repeat {
+                site,
+                times: node_repeat.arg(0).and_then(Scalar::number).unwrap_or(0),
+                index: prop_text(node_repeat, "index"),
+                until,
+                children: children(lowering, at),
+            }
+        }
+        ("matrix", _) => {
+            let node_matrix = lowering.forest.node(at);
+            let mut axes = Vec::new();
+            for child in &node_matrix.children {
+                let axis = lowering.forest.node(At {
+                    doc: at.doc,
+                    node: *child,
+                });
+                if axis.name != "axis" {
+                    continue;
+                }
+                axes.push(Axis {
+                    name: axis
+                        .arg(0)
+                        .and_then(Scalar::text)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    values: axis.args.iter().skip(1).map(spelled).collect(),
+                });
+            }
+            Step::Matrix {
+                site,
+                label: prop_label(lowering, at),
+                axes,
+                children: children(lowering, at),
+            }
+        }
         _ => unimplemented(None),
     }
 }
 
-/// The child steps of a container node, includes expanded.
+/// The `until` comparison of one child node, when it is one. The
+/// child binds into its parent's field, so it carries no typed item of
+/// its own and is read from its raw arguments.
+fn until_cond(lowering: &Lowering<'_, '_>, at: At) -> Option<Cond> {
+    let node = lowering.forest.node(at);
+    if node.name != "until" {
+        return None;
+    }
+    let op = node.arg(1).and_then(Scalar::text).and_then(op_of)?;
+    Some(Cond {
+        site: node.site.clone(),
+        actual: node.arg(0).map(value_of).unwrap_or(Value::Null),
+        op,
+        expected: node.arg(2).map(value_of).unwrap_or(Value::Null),
+        tol: node
+            .prop("tol")
+            .map(|scalar| match scalar {
+                Scalar::String(text) => text.clone(),
+                Scalar::Number(spelled) => spelled.clone(),
+                Scalar::Bool(flag) => flag.to_string(),
+                Scalar::Null => "null".to_owned(),
+            })
+            .filter(|tol| !tol.is_empty()),
+        label: prop_label(lowering, at),
+    })
+}
+
+/// An `if` node's comparison, read from its raw arguments: the node is
+/// a container, so the reading types it without an item.
+fn raw_cond(lowering: &Lowering<'_, '_>, at: At) -> Cond {
+    let node = lowering.forest.node(at);
+    let op = node
+        .arg(1)
+        .and_then(Scalar::text)
+        .and_then(op_of)
+        .unwrap_or(Op::Eq);
+    Cond {
+        site: node.site.clone(),
+        actual: node.arg(0).map(value_of).unwrap_or(Value::Null),
+        op,
+        expected: node.arg(2).map(value_of).unwrap_or(Value::Null),
+        tol: node
+            .prop("tol")
+            .map(|scalar| match scalar {
+                Scalar::String(text) => text.clone(),
+                Scalar::Number(spelled) => spelled.clone(),
+                Scalar::Bool(flag) => flag.to_string(),
+                Scalar::Null => "null".to_owned(),
+            })
+            .filter(|tol| !tol.is_empty()),
+        label: prop_label(lowering, at),
+    }
+}
+
+/// An `if` node's then branch and its `else` branch, the `else` node
+/// itself left out of both.
+fn partition_else(lowering: &Lowering<'_, '_>, at: At) -> (Vec<Step>, Vec<Step>) {
+    let node = lowering.forest.node(at);
+    let mut then = Vec::new();
+    let mut otherwise = Vec::new();
+    for child in &node.children {
+        let child_at = At {
+            doc: at.doc,
+            node: *child,
+        };
+        let child_node = lowering.forest.node(child_at);
+        if child_node.name == "else" {
+            for inner in &child_node.children {
+                child_of(
+                    lowering,
+                    At {
+                        doc: at.doc,
+                        node: *inner,
+                    },
+                    &mut otherwise,
+                );
+            }
+        } else {
+            child_of(lowering, child_at, &mut then);
+        }
+    }
+    (then, otherwise)
+}
+
+/// One raw scalar as a document value.
+fn value_of(scalar: &Scalar) -> Value {
+    match scalar {
+        Scalar::String(text) => Value::String(text.clone()),
+        Scalar::Number(spelled) => Value::Number(spelled.clone()),
+        Scalar::Bool(flag) => Value::Bool(*flag),
+        Scalar::Null => Value::Null,
+    }
+}
+
+/// One raw scalar as a cell coordinate spells it.
+fn spelled(scalar: &Scalar) -> String {
+    match scalar {
+        Scalar::String(text) => text.clone(),
+        Scalar::Number(spelled) => spelled.clone(),
+        Scalar::Bool(flag) => flag.to_string(),
+        Scalar::Null => "null".to_owned(),
+    }
+}
+
+/// A node's property as text.
+fn prop_text(node: &crate::tree::Node<'_>, name: &str) -> Option<String> {
+    node.prop(name).and_then(Scalar::text).map(str::to_owned)
+}
+
+/// A node's `label` property.
+fn prop_label(lowering: &Lowering<'_, '_>, at: At) -> Option<String> {
+    prop_text(lowering.forest.node(at), "label")
+}
+
+/// The comparison operator a document spells.
+fn op_of(spelled: &str) -> Option<Op> {
+    Op::MEMBERS
+        .iter()
+        .find(|(word, _)| *word == spelled)
+        .map(|(_, op)| *op)
+}
+
+/// The child steps of a container node, includes expanded. The
+/// `axis` and `until` children are fields of their parents, never
+/// steps of their own.
 fn children(lowering: &Lowering<'_, '_>, at: At) -> Vec<Step> {
     let mut built = Vec::new();
     for child in lowering.forest.node(at).children.clone() {
-        child_of(
-            lowering,
-            At {
-                doc: at.doc,
-                node: child,
-            },
-            &mut built,
-        );
+        let child_at = At {
+            doc: at.doc,
+            node: child,
+        };
+        let name = lowering.forest.node(child_at).name.as_str();
+        if name == "axis" || name == "until" {
+            continue;
+        }
+        child_of(lowering, child_at, &mut built);
     }
     built
 }

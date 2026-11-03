@@ -1,0 +1,61 @@
+// The control-flow pass: every form once, both `if` branches across
+// two nodes, a fragment include with an input and an export, and the
+// values vocabulary over host files under the document root.
+probe "exec-flow" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    param scale "small"
+    import "tests/fixtures/drive/frags/flow.kdl" as=flow
+    let greeting "flow"
+    page {
+        env "WEBPROBE_FLOW_TOKEN" as=token optional=#true
+        group "reads" {
+            goto "/"
+            title as=page-title
+            list "css=li.item" as=items {
+                field name text
+                field order attr "data-order"
+            }
+        }
+        text "css=h1" as=heading
+        if "${page-title}" eq "exec fixture" {
+            expect "${heading}" eq "Exec fixture" label="then branch taken"
+            else {
+                expect "1" eq 2 label="else branch must not run"
+            }
+        }
+        if "${page-title}" eq "another page" {
+            expect "1" eq 2 label="then branch must not run"
+            else {
+                text "css=h1" as=heading-else
+                expect "${heading-else}" eq "Exec fixture" label="else branch taken"
+            }
+        }
+        each "${items}" as=item index=i limit=5 overflow=elide {
+            expect "${item.name}" ne "" label="item ${i} has a name"
+        }
+        repeat 3 index=n {
+            count "css=li.item" as=seen
+            until "${seen}" eq "3" label="three items seen"
+        }
+        include flow.checks as=frag {
+            input heading "${heading}"
+        }
+        expect "${frag.frag-heading}" eq "Exec fixture" label="fragment exported its capture"
+        read-file "tests/fixtures/drive/data/urls.txt" format=lines as=urls
+        each "${urls}" as=url limit=5 overflow=elide {
+            expect "${url}" starts-with "/" label="file line is a path"
+        }
+        const-from "tests/fixtures/drive/data/meta.json" json-path="$.hero.width" as=hero-width
+        expect "${hero-width}" eq "320" label="json path selected the width"
+        glob "tests/fixtures/drive/data/*.txt" as=found
+        expect "${found.count}" ge 1 label="glob found the fixture files"
+        matrix label="scale" {
+            axis size "small" "large"
+            expect "x${size}x" contains "${size}" label="axis read per cell"
+        }
+        print "flow done: ${greeting} ${page-title}"
+        expect "${greeting}" eq "flow" label="let bound"
+        expect "${scale}" eq "small" label="param default bound"
+    }
+}

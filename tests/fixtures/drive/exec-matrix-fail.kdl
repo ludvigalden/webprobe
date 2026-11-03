@@ -1,0 +1,20 @@
+// One matrix whose first cell fails: without `--bail` every cell
+// still runs and is recorded; with `--bail` the second cell is a
+// declared skipped-cell elision.
+probe "exec-matrix-fail" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        matrix label="cells" {
+            axis size "a" "b"
+            if "${size}" eq "a" {
+                expect "1" eq 2 label="cell a fails"
+                else {
+                    text "css=h1" as=heading
+                    expect "${heading}" eq "Exec fixture" label="cell b passes"
+                }
+            }
+        }
+    }
+}

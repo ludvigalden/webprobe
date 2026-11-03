@@ -10,7 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::time::Duration;
 
 use webprobe_report::{
-    Code, Emitter, Event, Exit, Format, Level, Limitation, RunTree, Secrets, Value, VerdictRecord,
+    Code, Emitter, Event, Exit, Format, Level, Limitation, RunTree, SecretVault, Value,
+    VerdictRecord,
 };
 
 use crate::input;
@@ -43,6 +44,9 @@ pub(crate) struct Run {
     pub(crate) staged: Vec<PathBuf>,
     /// The run tree's record files are rendered from these events.
     pub(crate) recorder: Option<Emitter<Discard, Discard>>,
+    /// The secrets the run binds as it executes, shared with every
+    /// emitter and the leak scan.
+    pub(crate) secrets: SecretVault,
     /// The decided verdict, or its latest amendment. Every condition
     /// the run observed is in it, so an interrupted record lists them.
     pub(crate) verdict: Option<VerdictRecord>,
@@ -95,6 +99,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         read_copy: None,
         staged: Vec::new(),
         recorder: None,
+        secrets: SecretVault::new(),
         verdict: None,
         finished: false,
     }));
@@ -114,14 +119,16 @@ pub(crate) fn install() -> Result<Shared, String> {
 }
 
 /// The recording-only emitter for the run tree's record files: its
-/// terminal is discarded, its trace-level record kept.
-pub(crate) fn recorder() -> Emitter<Discard, Discard> {
+/// terminal is discarded, its trace-level record kept. It shares the
+/// run's secret registry, so what the tree persists is redacted
+/// against everything the run bound.
+pub(crate) fn recorder(secrets: &SecretVault) -> Emitter<Discard, Discard> {
     Emitter::new(
         Format::Ndjson,
         Level::Quiet,
         Discard,
         Discard,
-        Secrets::new(),
+        secrets.clone(),
     )
     .recording()
 }

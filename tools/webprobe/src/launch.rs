@@ -27,6 +27,7 @@ use crate::{Accepted, Failure, Terminal, Vetted};
 pub(crate) fn drive(
     resolved: &Resolved,
     accepted: &Accepted,
+    policy: &crate::run::RunPolicy,
     shared: &Shared,
     emitter: &mut Terminal,
 ) -> Result<Vetted, Failure> {
@@ -37,7 +38,7 @@ pub(crate) fn drive(
         home: &home,
         version: resolved.version(),
     };
-    let driven = drive_within(resolved, accepted, shared, emitter, &cfg);
+    let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
     // The staged home goes on every way out.
     let removed = fs::remove_dir_all(&home);
     interrupt::lock(shared).staged.retain(|dir| *dir != home);
@@ -53,6 +54,7 @@ pub(crate) fn drive(
 fn drive_within(
     resolved: &Resolved,
     accepted: &Accepted,
+    policy: &crate::run::RunPolicy,
     shared: &Shared,
     emitter: &mut Terminal,
     cfg: &LaunchConfig<'_>,
@@ -63,7 +65,7 @@ fn drive_within(
     let mut serves = Vec::new();
     let outcome = match start_serves(&exe, accepted, shared, &mut serves) {
         Err(failure) => Err(failure),
-        Ok(origins) => browser(resolved, accepted, shared, emitter, cfg, origins),
+        Ok(origins) => browser(resolved, accepted, policy, shared, emitter, cfg, origins),
     };
     // The whole serve teardown, before the grant leaves the slot. The
     // run's own failure keeps its verdict; a serve that leaves its port
@@ -157,6 +159,7 @@ const SERVE_READINESS: Duration = Duration::from_secs(5);
 fn browser(
     resolved: &Resolved,
     accepted: &Accepted,
+    policy: &crate::run::RunPolicy,
     shared: &Shared,
     emitter: &mut Terminal,
     cfg: &LaunchConfig<'_>,
@@ -222,6 +225,7 @@ fn browser(
     }
     crate::run::record_launch(shared, observed)?;
     let queued_ms = interrupt::lock(shared).queued_ms;
+    let secrets = interrupt::lock(shared).secrets.clone();
     let execution = exec::Execution {
         program: &accepted.program,
         shared,
@@ -231,6 +235,10 @@ fn browser(
         queued_ms,
         limits,
         origins,
+        sets: &policy.sets,
+        bail: policy.bail,
+        root: accepted.root.clone(),
+        secrets,
     };
     let mut page = CdpPage::new(driver);
     let executed = exec::execute(&execution, &mut page);

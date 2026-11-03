@@ -1,0 +1,12 @@
+// An axis value that is not a literal: the cell set cannot be fanned
+// out before the lease, so the plan refuses it.
+probe "axis-not-literal" {
+    let width 320
+    matrix {
+        axis size "${width}" 768
+        page {
+            viewport "${size}" 900
+            expect "1" eq 1
+        }
+    }
+}

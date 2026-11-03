@@ -178,6 +178,39 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("serves="))
                 .and_then(|count| count.parse::<usize>().ok()),
+            args: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("args="))
+                .map(|args| args.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
+            envs: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("env="))
+                .map(|env| {
+                    env.split_whitespace()
+                        .filter_map(|pair| pair.split_once(':'))
+                        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            cells: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("cells="))
+                .and_then(|count| count.parse::<i64>().ok()),
+            cells_skipped: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("cells-skipped="))
+                .and_then(|count| count.parse::<i64>().ok()),
+            secret: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("secret="))
+                .map(|values| values.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -225,6 +258,16 @@ struct Case {
     stderr_has: String,
     /// How many `serve` records an exec case expects in run.json.
     serves: Option<usize>,
+    /// Extra `run` arguments the case passes verbatim.
+    args: Vec<String>,
+    /// Environment the case sets for the run, `NAME:VALUE` pairs.
+    envs: Vec<(String, String)>,
+    /// How many matrix cells the summary must record.
+    cells: Option<i64>,
+    /// How many of them the summary must declare skipped.
+    cells_skipped: Option<i64>,
+    /// Values no byte of any output or run-tree file may hold.
+    secret: Vec<String>,
 }
 
 fn drive(
@@ -1159,6 +1202,9 @@ fn exec_case(
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     let mut command = Command::new(binary);
     command.arg("run").arg("--format").arg(&case.format);
+    for arg in &case.args {
+        command.arg(arg);
+    }
     // The canonical fixtures dir, three levels up the repo root the
     // serve documents name their fixture sites under.
     let canonical = fixtures
@@ -1178,6 +1224,9 @@ fn exec_case(
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home)
         .env("XDG_STATE_HOME", &state);
+    for (name, value) in &case.envs {
+        command.env(name, value);
+    }
     if case.class {
         command.env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
     }
@@ -1273,12 +1322,84 @@ fn exec_case(
     if let Some(count) = case.serves {
         check_serves(&record, count)?;
     }
+    if case.cells.is_some() || case.cells_skipped.is_some() {
+        check_cells(&result, case.cells, case.cells_skipped)?;
+    }
+    for secret in &case.secret {
+        check_secret(secret, &output.stdout, &stderr, &runs)?;
+    }
     println!(
         "  {name}: exit {want}, {:?} check(s) executed, stdout {} bytes",
         executed,
         output.stdout.len()
     );
     Ok(())
+}
+
+/// The matrix cells the summary recorded: every cell of the fan-out,
+/// with this many declared skipped.
+fn check_cells(result: &Value, cells: Option<i64>, skipped: Option<i64>) -> Result<(), String> {
+    let elisions = result
+        .get("verdict")
+        .and_then(|verdict| verdict.get("summary"))
+        .and_then(|summary| summary.get("elisions"))
+        .ok_or("the result names no summary elisions")?;
+    let counted = |key: &str| {
+        elisions
+            .get(key)
+            .and_then(Value::as_i64)
+            .ok_or_else(|| format!("the summary elisions name no {key}"))
+    };
+    if let Some(want) = cells
+        && counted("cells")? != want
+    {
+        return Err(format!(
+            "the summary recorded {} cells, want {want}",
+            counted("cells")?
+        ));
+    }
+    if let Some(want) = skipped
+        && counted("cells_skipped")? != want
+    {
+        return Err(format!(
+            "the summary declared {} skipped cells, want {want}",
+            counted("cells_skipped")?
+        ));
+    }
+    Ok(())
+}
+
+/// No byte of the secret may appear in the streams or the run tree.
+fn check_secret(secret: &str, stdout: &[u8], stderr: &str, runs: &Path) -> Result<(), String> {
+    let needle = secret.as_bytes();
+    let mut problems = Vec::new();
+    if stdout.windows(needle.len().max(1)).any(|w| w == needle) {
+        problems.push("stdout holds secret bytes".to_owned());
+    }
+    if stderr.contains(secret) {
+        problems.push("stderr holds secret bytes".to_owned());
+    }
+    let mut stack = vec![runs.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(bytes) = fs::read(&path)
+                && bytes.windows(needle.len().max(1)).any(|w| w == needle)
+            {
+                problems.push(format!("{} holds secret bytes", path.display()));
+            }
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("; "))
+    }
 }
 
 /// What run.json's serve records must hold, and what must be gone once
@@ -1373,13 +1494,15 @@ fn executed_checks(result: &Value) -> Option<i64> {
         .as_i64()
 }
 
-/// Every step's duration in a result document, in record order.
+/// Every executed step's duration in a result document: a step that
+/// never ran records the zero time it took, and proves nothing.
 fn step_durations(result: &Value) -> Vec<i64> {
     let mut found = Vec::new();
     fn visit(value: &Value, found: &mut Vec<i64>) {
         match value {
             Value::Object(map) => {
                 if map.get("type").and_then(Value::as_str) == Some("step")
+                    && map.get("status").and_then(Value::as_str) != Some("not-run")
                     && let Some(duration) = map.get("duration_ms")
                 {
                     if let Some(ms) = duration.as_i64() {

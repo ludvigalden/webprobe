@@ -1,19 +1,21 @@
-//! The interpreter: one walk of the executable program over the
-//! [`BrowserDriver`] trait, one record per step. A node without an
-//! executor refuses the run by name; nothing is skipped, and an
-//! `optional` never absorbs a refusal.
+//! The interpreter: one walk of the program over the
+//! [`BrowserDriver`] trait, one record per step, with the control-flow
+//! vocabulary, `${…}` interpolation at run time and secrets pushed
+//! through the redaction funnel as they bind.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use webprobe_driver::{BrowserDriver, PageError};
 use webprobe_kdl::Value as KdlValue;
 use webprobe_kdl::types::{Op, Show as SchemaShow};
-use webprobe_plan::{ElementKind, History, Program, Site, Step};
+use webprobe_plan::{Axis, Cond, ElementKind, History, Program, Site, Step};
 use webprobe_report::{
-    Capture, Check, Code, Detail, Elision, Event, Expected, Limitation, NotRunCause, RunMeta, Show,
-    Status, Step as Record, VerdictRecord,
+    Capture, Check, Code, Detail, Elision, Event, Expected, LeakScan, Limitation, NotRunCause,
+    RunMeta, Show, Status, Step as Record, VerdictRecord,
 };
+use webprobe_report::{Cell, SecretSource, SecretVault, SkipReason};
 
 use crate::interrupt::Shared;
 use crate::{Failure, Vetted};
@@ -21,11 +23,29 @@ use crate::{Failure, Vetted};
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
-/// A captured value: one scalar, or the rows of a list read.
+/// A captured value: one scalar, the rows of a list read, one row a
+/// loop variable holds, or the bindings a fragment exports.
 #[derive(Clone, Debug)]
 enum Val {
     Scalar(Scalar),
     List(Vec<Row>),
+    Row(Row),
+    Namespace(BTreeMap<String, Val>),
+}
+
+impl Val {
+    fn render(&self) -> String {
+        match self {
+            Val::Scalar(scalar) => scalar.render(),
+            Val::Row(row) => row.render(),
+            Val::List(rows) => rows.iter().map(Row::render).collect::<Vec<_>>().join(", "),
+            Val::Namespace(fields) => fields
+                .iter()
+                .map(|(name, value)| format!("{name}={}", value.render()))
+                .collect::<Vec<_>>()
+                .join(" | "),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -83,7 +103,7 @@ impl Row {
     }
 }
 
-/// Why a page's remaining steps did not run.
+/// Why a run's steps stopped running where they did.
 #[derive(Clone, Copy, PartialEq)]
 enum Abort {
     /// A step errored; its record carries the code.
@@ -92,10 +112,19 @@ enum Abort {
     Miss,
 }
 
-/// What one step decided about its page.
+/// What one step decided about its containing sequence.
 enum Flow {
     Next,
     Abort(Abort),
+}
+
+/// One `${name.path}` reference as a template holds it.
+struct Reference<'a> {
+    name: &'a str,
+    path: &'a str,
+    /// Where the rendered text starts and ends, when splicing.
+    open: usize,
+    close: usize,
 }
 
 /// What an execution needs from its caller.
@@ -110,6 +139,14 @@ pub(crate) struct Execution<'a> {
     /// The origins the header's `serve` records bound, name to origin,
     /// seeded before the first step.
     pub(crate) origins: Vec<(String, String)>,
+    /// The caller's `--set` bindings, name to value.
+    pub(crate) sets: &'a [(String, String)],
+    /// Whether `--bail` stops the matrix at the first non-passing cell.
+    pub(crate) bail: bool,
+    /// The document root host-file reads resolve under.
+    pub(crate) root: PathBuf,
+    /// The secret registry every emitter and the leak scan share.
+    pub(crate) secrets: SecretVault,
 }
 
 /// Execute `execution.program` over `driver` and decide the run. The
@@ -128,6 +165,10 @@ pub(crate) fn execute(
         queued_ms,
         limits,
         origins,
+        sets,
+        bail,
+        root,
+        secrets,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -136,11 +177,13 @@ pub(crate) fn execute(
         class: (*class).to_owned(),
         report: webprobe_report::Run::new(),
         events: Vec::new(),
-        vars: origins
-            .iter()
-            .cloned()
-            .map(|(name, origin)| (name, Val::Scalar(Scalar::Str(origin))))
-            .collect(),
+        scopes: vec![BTreeMap::new()],
+        secret_names: BTreeSet::new(),
+        vault: secrets.clone(),
+        groups: Vec::new(),
+        cell: None,
+        bail: *bail,
+        root: root.clone(),
         runid: runid.to_string(),
         class_source: (*class_source).to_owned(),
         queued_ms: *queued_ms,
@@ -151,6 +194,7 @@ pub(crate) fn execute(
     for limit in limits {
         interp.report.declare(*limit);
     }
+    interp.seed(program, origins, sets);
     interp.body(&program.body)?;
     interp.finish()
 }
@@ -162,7 +206,19 @@ struct Interp<'a> {
     class: String,
     report: webprobe_report::Run,
     events: Vec<Event>,
-    vars: BTreeMap<String, Val>,
+    /// The scope stack: the probe's frame first, then one frame per
+    /// context, loop, matrix cell and fragment.
+    scopes: Vec<BTreeMap<String, Val>>,
+    /// The names bound secret, whatever marked them so.
+    secret_names: BTreeSet<String>,
+    vault: SecretVault,
+    /// The label segments every step path inside carries: group labels
+    /// and loop iterations.
+    groups: Vec<String>,
+    /// The matrix cell the steps being recorded belong to.
+    cell: Option<usize>,
+    bail: bool,
+    root: PathBuf,
     runid: String,
     class_source: String,
     queued_ms: u64,
@@ -172,34 +228,42 @@ struct Interp<'a> {
 }
 
 impl Interp<'_> {
-    fn body(&mut self, steps: &[Step]) -> Result<(), Failure> {
-        for step in steps {
-            self.interrupted()?;
-            match step {
-                Step::Context { children, .. } => self.body(children)?,
-                Step::Page { .. } => self.page(step)?,
-                other => {
-                    self.one(other)?;
-                }
-            }
+    /// Bind the header's params and serve origins before the first
+    /// step. A param the caller neither set nor gave a default stays
+    /// unbound: using it is a run-time error, never an empty value.
+    fn seed(&mut self, program: &Program, origins: &[(String, String)], sets: &[(String, String)]) {
+        for (name, origin) in origins {
+            self.bind(name, Val::Scalar(Scalar::Str(origin.clone())), None);
         }
+        for param in &program.params {
+            let Some(spelled) = sets
+                .iter()
+                .find(|(name, _)| name == &param.name)
+                .map(|(_, value)| value.clone())
+                .or_else(|| param.default.as_ref().map(literal))
+            else {
+                continue;
+            };
+            let source = param.secret.then_some(SecretSource::Param);
+            self.bind(&param.name, Val::Scalar(Scalar::Str(spelled)), source);
+        }
+    }
+
+    fn body(&mut self, steps: &[Step]) -> Result<(), Failure> {
+        self.sequence(steps)?;
         Ok(())
     }
 
-    /// One page block: the target opens before its first browser step
-    /// and closes after its last, so a page whose steps never reach a
-    /// driver call never attaches one.
-    fn page(&mut self, step: &Step) -> Result<(), Failure> {
-        let Step::Page { children, .. } = step else {
-            return Ok(());
-        };
+    /// Run steps until one aborts the sequence; the rest record
+    /// `not-run`. Pages and containers run through the same walk.
+    fn sequence(&mut self, steps: &[Step]) -> Result<Flow, Failure> {
         let mut aborted = None;
-        for child in children {
+        for step in steps {
             match aborted {
-                Some(reason) => self.not_run(child, reason),
+                Some(reason) => self.not_run(step, reason),
                 None => {
                     self.interrupted()?;
-                    match self.one(child) {
+                    match self.one(step) {
                         Ok(Flow::Next) => {}
                         Ok(Flow::Abort(reason)) => aborted = Some(reason),
                         Err(failure) => {
@@ -210,7 +274,19 @@ impl Interp<'_> {
                 }
             }
         }
-        self.close_page()
+        Ok(aborted.map_or(Flow::Next, Flow::Abort))
+    }
+
+    /// One page block: the target opens before its first browser step
+    /// and closes after its last, so a page whose steps never reach a
+    /// driver call never attaches one.
+    fn page(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Page { children, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        let flow = self.sequence(children)?;
+        self.close_page()?;
+        Ok(flow)
     }
 
     /// The page's target closes at its block's end, on every way out.
@@ -223,7 +299,7 @@ impl Interp<'_> {
     }
 
     /// One step. Infrastructure failures end the run; step errors are
-    /// recorded and abort their page; refusals end the run by name.
+    /// recorded and abort their sequence; refusals end the run by name.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
         match step {
             Step::Unimplemented { name, site, detail } => {
@@ -254,7 +330,48 @@ impl Interp<'_> {
             | Step::ExpectFields { .. }
             | Step::ExpectOrdered { .. }
             | Step::ExpectSameSet { .. } => self.check(step),
-            Step::Context { .. } | Step::Page { .. } => Ok(Flow::Next),
+            Step::Let { .. }
+            | Step::ConstFrom { .. }
+            | Step::ReadFile { .. }
+            | Step::Glob { .. }
+            | Step::Env { .. } => self.value(step),
+            Step::Print { .. } => self.print(step),
+            Step::Context { children, .. } => {
+                self.scopes.push(BTreeMap::new());
+                let flow = self.sequence(children);
+                self.scopes.pop();
+                flow
+            }
+            Step::Group {
+                label, children, ..
+            } => {
+                if let Some(label) = label {
+                    self.groups.push(label.clone());
+                }
+                let flow = self.sequence(children);
+                if label.is_some() {
+                    self.groups.pop();
+                }
+                flow
+            }
+            Step::If {
+                site,
+                when,
+                then,
+                otherwise,
+                ..
+            } => self.conditional(site, when, then, otherwise),
+            Step::Each { .. } => self.each(step),
+            Step::Repeat { .. } => self.repeat(step),
+            Step::Matrix { .. } => self.matrix(step),
+            Step::Include {
+                site,
+                export,
+                inputs,
+                children,
+                ..
+            } => self.include(site, export.as_deref(), inputs, children),
+            Step::Page { .. } => self.page(step),
         }
     }
 
@@ -300,9 +417,8 @@ impl Interp<'_> {
                 {
                     if let Ok(url) = self.driver.page_url() {
                         detail.observed = Some(url.clone());
-                        detail.capture = Some(Capture::new(into.clone(), "url", false));
-                        self.vars
-                            .insert(into.clone(), Val::Scalar(Scalar::Str(url)));
+                        detail.capture = Some(Capture::new(into.clone(), "url", info.secret));
+                        self.bind(into, Val::Scalar(Scalar::Str(url)), None);
                     }
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -327,18 +443,39 @@ impl Interp<'_> {
                 };
                 read.map(|value| Val::Scalar(Scalar::Str(value)))
             }
-            Step::ElementRead { target, kind, .. } => self
-                .driver
-                .read_element(target, *kind)
-                .map(|value| Val::Scalar(Scalar::Str(value))),
-            Step::AttrRead { target, name, .. } => self
-                .driver
-                .read_attr(target, name)
-                .map(|value| Val::Scalar(Scalar::Str(value))),
-            Step::Count { target, .. } => self
-                .driver
-                .count(target)
-                .map(|count| Val::Scalar(Scalar::Str(count.to_string()))),
+            Step::ElementRead { target, kind, .. } => match self.interp(target) {
+                Ok(target) => self
+                    .driver
+                    .read_element(&target, *kind)
+                    .map(|value| Val::Scalar(Scalar::Str(value))),
+                Err(why) => {
+                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                }
+            },
+            Step::AttrRead { target, name, .. } => {
+                let resolved = match (self.interp(target), self.interp(name)) {
+                    (Ok(target), Ok(name)) => Ok((target, name)),
+                    (Err(why), _) | (_, Err(why)) => Err(why),
+                };
+                match resolved {
+                    Ok((target, name)) => self
+                        .driver
+                        .read_attr(&target, &name)
+                        .map(|value| Val::Scalar(Scalar::Str(value))),
+                    Err(why) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                }
+            }
+            Step::Count { target, .. } => match self.interp(target) {
+                Ok(target) => self
+                    .driver
+                    .count(&target)
+                    .map(|count| Val::Scalar(Scalar::Str(count.to_string()))),
+                Err(why) => {
+                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                }
+            },
             Step::ListRead {
                 target,
                 fields,
@@ -354,21 +491,24 @@ impl Interp<'_> {
                         attr_name: field.attr_name.clone(),
                     })
                     .collect();
-                self.driver.read_list(target, &wanted, *limit).map(|rows| {
-                    Val::List(rows.into_iter().map(|row| list_row(&wanted, row)).collect())
-                })
+                match self.interp(target) {
+                    Ok(target) => self.driver.read_list(&target, &wanted, *limit).map(|rows| {
+                        Val::List(rows.into_iter().map(|row| list_row(&wanted, row)).collect())
+                    }),
+                    Err(why) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                }
             }
             _ => return Ok(Flow::Next),
         };
         match attempted {
             Ok(value) => {
-                detail.observed = Some(match &value {
-                    Val::Scalar(scalar) => scalar.render(),
-                    Val::List(rows) => rows.iter().map(Row::render).collect::<Vec<_>>().join(", "),
-                });
+                detail.observed = Some(value.render());
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
-                    self.vars.insert(into.to_owned(), value);
+                    let source = info.secret.then_some(SecretSource::Capture);
+                    self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
                 let reporting = info.show != SchemaShow::None;
@@ -384,6 +524,451 @@ impl Interp<'_> {
             }
             Err(error) => self.failed(error, &info, detail, started),
         }
+    }
+
+    /// The values steps: `let`, `const-from`, `read-file`, `glob` and
+    /// `env`, each binding one name in the current scope.
+    fn value(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let bound: Result<(String, Val, Option<SecretSource>), (Code, String)> = match step {
+            Step::Let {
+                name,
+                value,
+                secret,
+                ..
+            } => match self.operand(value) {
+                Ok(value) => Ok((name.clone(), value, secret.then(|| SecretSource::Let))),
+                Err(why) => Err((Code::UnsetVariable, why)),
+            },
+            Step::Env {
+                name,
+                into,
+                optional,
+                ..
+            } => match std::env::var(name) {
+                Ok(found) => Ok((
+                    into.clone(),
+                    Val::Scalar(Scalar::Str(found)),
+                    Some(SecretSource::Env),
+                )),
+                Err(_) if *optional => {
+                    // An optional env miss is a declared elision; the
+                    // name stays unbound, so using it is an error.
+                    detail.duration_ms = Some(elapsed_ms(started));
+                    let record = Record::new(Status::Warn, None)
+                        .with_detail(detail)
+                        .with_code(Code::UnsetVariable)
+                        .with_elision(Elision::OptionalMiss {
+                            code: Code::UnsetVariable,
+                        });
+                    self.record(record);
+                    return Ok(Flow::Next);
+                }
+                Err(_) => Err((
+                    Code::UnsetVariable,
+                    format!("`env {name}` names no variable in the run's environment"),
+                )),
+            },
+            Step::ReadFile {
+                path, format, into, ..
+            } => match self.host_file(path) {
+                Ok(bytes) => match file_value(&bytes, *format) {
+                    Ok(value) => Ok((into.clone(), value, None)),
+                    Err(why) => Err((Code::HostReadUnmatched, why)),
+                },
+                Err(why) => Err((Code::HostFileMissing, why)),
+            },
+            Step::Glob { pattern, into, .. } => match self.glob(pattern) {
+                Ok(paths) => Ok((
+                    into.clone(),
+                    Val::List(
+                        paths
+                            .into_iter()
+                            .map(|path| Row::Item(Scalar::Str(path)))
+                            .collect(),
+                    ),
+                    None,
+                )),
+                Err(why) => Err((Code::HostFileMissing, why)),
+            },
+            Step::ConstFrom {
+                path,
+                json_path,
+                pattern,
+                group,
+                into,
+                ..
+            } => match self.host_file(path) {
+                Ok(bytes) => {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    match (json_path, pattern) {
+                        (Some(json_path), _) => match json_select(&text, json_path) {
+                            Ok(value) => Ok((into.clone(), value, None)),
+                            Err(why) => Err((Code::HostReadUnmatched, why)),
+                        },
+                        (_, Some(pattern)) => match regex_group(&text, pattern, *group) {
+                            Ok(value) => Ok((into.clone(), Val::Scalar(Scalar::Str(value)), None)),
+                            Err(why) => Err((Code::HostReadUnmatched, why)),
+                        },
+                        _ => Err((
+                            Code::HostReadUnmatched,
+                            format!("`const-from {path}` names neither json-path nor pattern"),
+                        )),
+                    }
+                }
+                Err(why) => Err((Code::HostFileMissing, why)),
+            },
+            _ => return Ok(Flow::Next),
+        };
+        match bound {
+            Ok((name, value, source)) => {
+                let rendered = value.render();
+                detail.observed = Some(rendered.clone());
+                detail.capture = Some(Capture::new(
+                    name.clone(),
+                    info.name.clone(),
+                    source.is_some(),
+                ));
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.bind(&name, value, source);
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                Ok(Flow::Next)
+            }
+            Err((code, why)) => self.error_flow(detail, &info, code, why),
+        }
+    }
+
+    /// `print`: a reporting step whose observation is the interpolated
+    /// template.
+    fn print(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let Step::Print { value, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        match self.interp(value) {
+            Ok(rendered) => {
+                detail.observed = Some(rendered);
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(
+                    Record::new(Status::Ok, None)
+                        .with_detail(detail)
+                        .reporting(),
+                );
+                Ok(Flow::Next)
+            }
+            Err(why) => self.error_flow(detail, &info, Code::UnsetVariable, why),
+        }
+    }
+
+    /// `if`/`else`: one comparison, one branch run, the other's steps
+    /// recorded `not-run` in an untaken branch.
+    fn conditional(
+        &mut self,
+        site: &Site,
+        when: &Cond,
+        then: &[Step],
+        otherwise: &[Step],
+    ) -> Result<Flow, Failure> {
+        let held = self.judge(when);
+        match held {
+            Err(why) => {
+                let info = self.cond_info(site, when, "if");
+                let detail = self.detail(&info);
+                self.error_flow(detail, &info, Code::UnsetVariable, why)
+            }
+            Ok(held) => {
+                let (taken, untaken) = if held {
+                    (then, otherwise)
+                } else {
+                    (otherwise, then)
+                };
+                self.branch_not_run(untaken);
+                self.sequence(taken)
+            }
+        }
+    }
+
+    /// The record identity of one `if` or `until` comparison.
+    fn cond_info(&self, site: &Site, cond: &Cond, name: &str) -> Info {
+        Info {
+            site: site.clone(),
+            name: name.to_owned(),
+            label: cond.label.clone(),
+            optional: false,
+            timeout_ms: None,
+            capture: None,
+            secret: false,
+            show: SchemaShow::None,
+        }
+    }
+
+    /// Record every check of the branch not taken.
+    fn branch_not_run(&mut self, steps: &[Step]) {
+        for step in steps {
+            if let Step::If {
+                then, otherwise, ..
+            } = step
+            {
+                self.branch_not_run(then);
+                self.branch_not_run(otherwise);
+                continue;
+            } else if is_container(step) {
+                if let Some(children) = children_of(step) {
+                    self.branch_not_run(children);
+                }
+            } else {
+                self.not_run_cause(step, NotRunCause::Branch);
+            }
+        }
+    }
+
+    /// `each`: a bounded walk over a captured list.
+    fn each(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Each {
+            list,
+            item,
+            index,
+            limit,
+            elide,
+            children,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let info = info(step);
+        let rows = match self.operand(list) {
+            Ok(Val::List(rows)) => rows,
+            Ok(_) => {
+                let detail = self.detail(&info);
+                return self.error_flow(
+                    detail,
+                    &info,
+                    Code::UnsetVariable,
+                    "`each` iterates a captured list".to_owned(),
+                );
+            }
+            Err(why) => {
+                let detail = self.detail(&info);
+                return self.error_flow(detail, &info, Code::UnsetVariable, why);
+            }
+        };
+        let total = rows.len();
+        let limit = usize::try_from(*limit).unwrap_or(usize::MAX);
+        let mut taken = total;
+        if total > limit {
+            if !*elide {
+                let started = Instant::now();
+                let mut detail = self.detail(&info);
+                detail.observed = Some(total.to_string());
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(
+                    Record::new(Status::Fail, Some(Check::EachOverflow))
+                        .with_detail(detail)
+                        .with_duration(elapsed_ms(started)),
+                );
+                return Ok(Flow::Next);
+            }
+            self.report.declare(Limitation::EachTruncated {
+                items: u64::try_from(total - limit).unwrap_or(u64::MAX),
+            });
+            taken = limit;
+        }
+        let mut flow = Flow::Next;
+        self.scopes.push(BTreeMap::new());
+        for (at, row) in rows.into_iter().take(taken).enumerate() {
+            self.bind_loop(item, index, at, Val::Row(row));
+            self.groups.push(format!("each[{at}]"));
+            let one = self.sequence(children);
+            self.groups.pop();
+            match one {
+                Ok(Flow::Next) => {}
+                Ok(Flow::Abort(why)) => {
+                    flow = Flow::Abort(why);
+                    break;
+                }
+                Err(failure) => {
+                    self.scopes.pop();
+                    return Err(failure);
+                }
+            }
+        }
+        self.scopes.pop();
+        Ok(flow)
+    }
+
+    /// `repeat`, optionally closing with `until`: the loop's bound is
+    /// the count, and an `until` that never holds inside it is a
+    /// step timeout.
+    fn repeat(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Repeat {
+            times,
+            index,
+            until,
+            children,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let mut flow = Flow::Next;
+        let mut held = until.is_none();
+        self.scopes.push(BTreeMap::new());
+        for at in 0..*times {
+            if let Some(index) = index {
+                self.bind(index, Val::Scalar(Scalar::Str(at.to_string())), None);
+            }
+            self.groups.push(format!("repeat[{at}]"));
+            let one = self.sequence(children);
+            self.groups.pop();
+            match one {
+                Ok(Flow::Next) => {}
+                Ok(Flow::Abort(why)) => {
+                    flow = Flow::Abort(why);
+                    break;
+                }
+                Err(failure) => {
+                    self.scopes.pop();
+                    return Err(failure);
+                }
+            }
+            if let Some(until) = until {
+                let started = Instant::now();
+                let row_info = self.cond_info(&until.site, until, "until");
+                match self.judge(until) {
+                    Err(why) => {
+                        let detail = self.detail(&row_info);
+                        flow = self.error_flow(detail, &row_info, Code::UnsetVariable, why)?;
+                        break;
+                    }
+                    Ok(true) => {
+                        held = true;
+                        let detail = self.detail(&row_info);
+                        self.record(
+                            Record::new(Status::Ok, Some(Check::RepeatUntil))
+                                .with_detail(detail)
+                                .with_duration(elapsed_ms(started)),
+                        );
+                        break;
+                    }
+                    Ok(false) => {}
+                }
+            }
+        }
+        if let Some(until) = until
+            && !held
+            && matches!(flow, Flow::Next)
+        {
+            let row_info = self.cond_info(&until.site, until, "until");
+            let detail = self.detail(&row_info);
+            flow = self.error_flow(
+                detail,
+                &row_info,
+                Code::StepTimeout,
+                format!("`until` never held within the repeat bound of {times}"),
+            )?;
+        }
+        self.scopes.pop();
+        Ok(flow)
+    }
+
+    /// `matrix`: every cell of the static fan-out runs unless `--bail`
+    /// has stopped the walk; a FAIL or an error ends only its own cell.
+    fn matrix(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Matrix {
+            axes,
+            children,
+            label,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let mut prefix = String::new();
+        if let Some(label) = label {
+            prefix = format!("{label}/");
+        }
+        let mut bailed = false;
+        for coords in cells(axes) {
+            if bailed {
+                self.report
+                    .add_cell(Cell::new(coords).skipped(SkipReason::Bail));
+                continue;
+            }
+            let id = Cell::new(coords.clone()).id();
+            let index = self.report.add_cell(Cell::new(coords.clone()));
+            self.cell = Some(index);
+            self.scopes.push(BTreeMap::new());
+            for (name, value) in &coords {
+                self.bind(name, Val::Scalar(Scalar::Str(value.clone())), None);
+            }
+            self.groups
+                .push(format!("{prefix}{}", id.trim_start_matches("matrix")));
+            let flow = self.sequence(children);
+            self.groups.pop();
+            self.scopes.pop();
+            self.cell = None;
+            flow?;
+            if self.bail && self.cell_failed(index) {
+                bailed = true;
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    /// Whether any step of the cell at `index` failed or errored.
+    fn cell_failed(&self, index: usize) -> bool {
+        self.report.steps().iter().any(|step| {
+            step.cell() == Some(index) && matches!(step.status(), Status::Fail | Status::Error)
+        })
+    }
+
+    /// `include`: the fragment's body runs in its own scope, its
+    /// `input` bindings seeded and its bindings exported under `as`.
+    fn include(
+        &mut self,
+        site: &Site,
+        export: Option<&str>,
+        inputs: &[(String, KdlValue)],
+        children: &[Step],
+    ) -> Result<Flow, Failure> {
+        let info = Info {
+            site: site.clone(),
+            name: "include".to_owned(),
+            label: None,
+            optional: false,
+            timeout_ms: None,
+            capture: None,
+            secret: false,
+            show: SchemaShow::None,
+        };
+        self.scopes.push(BTreeMap::new());
+        let mut seeded = true;
+        for (name, value) in inputs {
+            match self.operand(value) {
+                Ok(value) => self.bind(name, value, None),
+                Err(why) => {
+                    let detail = self.detail(&info);
+                    self.error_flow(detail, &info, Code::UnsetVariable, why)?;
+                    seeded = false;
+                    break;
+                }
+            }
+        }
+        let flow = if seeded {
+            self.sequence(children)
+        } else {
+            Ok(Flow::Abort(Abort::Error))
+        };
+        let frame = self.scopes.pop().unwrap_or_default();
+        if let Some(export) = export {
+            self.bind(export, Val::Namespace(frame), None);
+        }
+        flow
     }
 
     /// The checks: one record per judgement, each with its operands.
@@ -405,7 +990,7 @@ impl Interp<'_> {
                         compare(&actual, *op, &expected, tol.as_deref())
                     }
                     Ok((_, Val::Scalar(_))) => Err("the actual operand is a list".to_owned()),
-                    Ok((_, Val::List(_))) => {
+                    Ok((_, Val::List(_) | Val::Row(_) | Val::Namespace(_))) => {
                         Err("`in` compares against a captured list".to_owned())
                     }
                 };
@@ -414,7 +999,7 @@ impl Interp<'_> {
             Step::ExpectFields { actual, rows, .. } => {
                 let records = match self.operand(actual) {
                     Ok(Val::List(rows)) => rows,
-                    Ok(Val::Scalar(_)) => {
+                    Ok(_) => {
                         return self.error_flow(
                             self.detail(&info),
                             &info,
@@ -513,6 +1098,7 @@ impl Interp<'_> {
                             .collect();
                         items.map(|items| ordering(&items, *asc, *strict))
                     }
+                    Ok(_) => Err("the list operand of `expect-ordered` is not a list".to_owned()),
                 };
                 match held {
                     Err(why) => self.error_flow(detail, &info, Code::UnsetVariable, why),
@@ -586,6 +1172,18 @@ impl Interp<'_> {
         }
     }
 
+    /// One `if` or `until` comparison, over the same operand and
+    /// operator semantics a check uses.
+    fn judge(&self, cond: &Cond) -> Result<bool, String> {
+        match (self.operand(&cond.actual), self.operand(&cond.expected)) {
+            (Ok(Val::Scalar(actual)), Ok(Val::Scalar(expected))) => {
+                compare(&actual, cond.op, &expected, cond.tol.as_deref())
+            }
+            (Err(why), _) | (_, Err(why)) => Err(why),
+            _ => Err("the comparison's operands are not both scalars".to_owned()),
+        }
+    }
+
     /// A step error: recorded, with the page's remaining steps not run.
     /// An `optional` on the step absorbs a named error into warn —
     /// never a refusal, which says the step cannot run here at all.
@@ -616,7 +1214,7 @@ impl Interp<'_> {
         }
     }
 
-    /// Record an errored step and abort its page.
+    /// Record an errored step and abort its sequence.
     fn error_flow(
         &mut self,
         detail: Detail,
@@ -635,8 +1233,61 @@ impl Interp<'_> {
         Ok(Flow::Abort(Abort::Error))
     }
 
-    /// The record of a step that never ran.
+    /// The record of a step that never ran because its page aborted.
     fn not_run(&mut self, step: &Step, reason: Abort) {
+        if let Step::If {
+            then, otherwise, ..
+        } = step
+        {
+            for child in then {
+                self.not_run(child, reason);
+            }
+            for child in otherwise {
+                self.not_run(child, reason);
+            }
+            return;
+        }
+        if is_container(step) {
+            if let Some(children) = children_of(step) {
+                for child in children {
+                    self.not_run(child, reason);
+                }
+            }
+            return;
+        }
+        let cause = match reason {
+            Abort::Error => Some(NotRunCause::AbortedPage),
+            Abort::Miss => None,
+        };
+        self.not_run_as(step, cause);
+    }
+
+    /// The record of a step that never ran, with a named cause.
+    fn not_run_cause(&mut self, step: &Step, cause: NotRunCause) {
+        if let Step::If {
+            then, otherwise, ..
+        } = step
+        {
+            for child in then {
+                self.not_run_cause(child, cause);
+            }
+            for child in otherwise {
+                self.not_run_cause(child, cause);
+            }
+            return;
+        }
+        if is_container(step) {
+            if let Some(children) = children_of(step) {
+                for child in children {
+                    self.not_run_cause(child, cause);
+                }
+            }
+            return;
+        }
+        self.not_run_as(step, Some(cause));
+    }
+
+    fn not_run_as(&mut self, step: &Step, cause: Option<NotRunCause>) {
         let info = info(step);
         let detail = self.detail(&info);
         let check = match step {
@@ -650,15 +1301,20 @@ impl Interp<'_> {
         let mut record = Record::new(Status::NotRun, check)
             .with_detail(detail)
             .with_duration(0);
-        if reason == Abort::Error {
-            record = record.with_not_run_cause(NotRunCause::AbortedPage);
+        if let Some(cause) = cause {
+            record = record.with_not_run_cause(cause);
         }
         self.record(record);
     }
 
     fn detail(&self, info: &Info) -> Detail {
         let mut detail = Detail::default();
-        detail.path = format!("page/{}:{}", info.name, info.site.line);
+        let groups = if self.groups.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", self.groups.join("/"))
+        };
+        detail.path = format!("page{groups}/{}:{}", info.name, info.site.line);
         detail.line = Some(info.site.line);
         detail.node = info.name.clone();
         detail.label = info.label.clone();
@@ -668,8 +1324,11 @@ impl Interp<'_> {
     }
 
     /// Push one record, then its event, and teach the lease that steps
-    /// ran under this grant.
-    fn record(&mut self, record: Record) {
+    /// ran under this grant. A record inside a matrix cell sits in it.
+    fn record(&mut self, mut record: Record) {
+        if let Some(cell) = self.cell {
+            record = record.in_cell(cell);
+        }
         self.report.push(record);
         if !self.executed {
             self.executed = true;
@@ -687,62 +1346,148 @@ impl Interp<'_> {
             .map_or(Ok(()), Err)
     }
 
-    /// One navigation URL: a whole `${name}` reference resolves from the
-    /// run's bindings — the `serve` origins among them — before the
-    /// template form, whose embedded interpolation arrives with
-    /// control flow.
+    /// Bind one name in the innermost scope, registering a secret with
+    /// the funnel when the binding is one.
+    fn bind(&mut self, name: &str, value: Val, source: Option<SecretSource>) {
+        if let Some(source) = source {
+            self.vault.bind(name, source, &value.render());
+            self.secret_names.insert(name.to_owned());
+        }
+        if let Some(frame) = self.scopes.last_mut() {
+            frame.insert(name.to_owned(), value);
+        }
+    }
+
+    /// Bind an `each` iteration's item and index in the loop's frame.
+    fn bind_loop(&mut self, item: &str, index: &Option<String>, at: usize, value: Val) {
+        if let Some(frame) = self.scopes.last_mut() {
+            frame.insert(item.to_owned(), value);
+            if let Some(index) = index {
+                frame.insert(index.clone(), Val::Scalar(Scalar::Str(at.to_string())));
+            }
+        }
+    }
+
+    /// Look one name up through the scope stack.
+    fn lookup(&self, name: &str) -> Option<&Val> {
+        self.scopes.iter().rev().find_map(|frame| frame.get(name))
+    }
+
+    /// One template: whole references become their value, embedded
+    /// ones splice in place; every reference must resolve.
+    fn interp(&self, text: &str) -> Result<String, String> {
+        if !text.contains("${") {
+            return Ok(text.to_owned());
+        }
+        let whole = whole_reference(text);
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        while let Some(reference) = next_reference(text, at) {
+            out.push_str(&text[at..reference.open]);
+            let value = self.resolve(reference.name, reference.path)?;
+            let rendered = value.render();
+            if self.secret_names.contains(reference.name) && whole.is_none() {
+                self.taint(reference.name, &out, &rendered, &text[reference.close..]);
+            }
+            out.push_str(&rendered);
+            at = reference.close;
+        }
+        out.push_str(&text[at..]);
+        Ok(out)
+    }
+
+    /// A derived value that carries a secret's bytes: the funnel scrubs
+    /// its forms like the literal's.
+    fn taint(&self, name: &str, before: &str, rendered: &str, after: &str) {
+        let derived = format!("{before}{rendered}{after}");
+        self.vault.taint(name, &derived);
+    }
+
+    /// One `${name.path}` against the scope stack.
+    fn resolve(&self, name: &str, path: &str) -> Result<Val, String> {
+        let value = self
+            .lookup(name)
+            .ok_or_else(|| format!("`${{{name}}}` is not bound at this point in the run"))?;
+        let mut value = value.clone();
+        let mut rest = path;
+        while let Some(segment) = rest.strip_prefix('.') {
+            let end = segment.find(['.', '[']).unwrap_or(segment.len());
+            let field = &segment[..end];
+            value = match value {
+                Val::Namespace(fields) => fields
+                    .get(field)
+                    .cloned()
+                    .ok_or_else(|| format!("`${{{name}}}` binds no `{field}`"))?,
+                Val::Row(row) => row
+                    .field(field)
+                    .map(|text| Val::Scalar(Scalar::Str(text.to_owned())))
+                    .ok_or_else(|| format!("`${{{name}}}` binds no `{field}` field"))?,
+                Val::List(rows) if field == "count" => {
+                    Val::Scalar(Scalar::Str(rows.len().to_string()))
+                }
+                _ => {
+                    return Err(format!(
+                        "`${{{name}}}` is a scalar, so `.{field}` names nothing"
+                    ));
+                }
+            };
+            rest = &segment[end..];
+        }
+        while let Some(segment) = rest.strip_prefix('[') {
+            let end = segment
+                .find(']')
+                .ok_or_else(|| format!("`${{{name}}}` opens an index it never closes"))?;
+            let at: usize = segment[..end]
+                .parse()
+                .map_err(|_| format!("`${{{name}}}` indexes with a non-number"))?;
+            value = match value {
+                Val::List(rows) => rows
+                    .into_iter()
+                    .nth(at)
+                    .map(Val::Row)
+                    .ok_or_else(|| format!("`${{{name}}}` holds fewer than {} rows", at + 1))?,
+                _ => {
+                    return Err(format!(
+                        "`${{{name}}}` is not a list, so `[{at}]` names nothing"
+                    ));
+                }
+            };
+            rest = &segment[end + 1..];
+        }
+        if !rest.is_empty() {
+            return Err(format!(
+                "`${{{name}{rest}}}` is not a name with an optional path"
+            ));
+        }
+        Ok(value)
+    }
+
+    /// One navigation URL: resolved against the header's `base`, whose
+    /// own references resolve first.
     fn resolve_url(&self, template: &str) -> Result<String, String> {
-        if let Some(name) = whole_reference(template) {
-            return self.bound(name);
-        }
-        if template.contains("${") {
-            return Err(
-                "interpolation in a navigation template arrives with control flow".to_owned(),
-            );
-        }
+        let resolved = self.interp(template)?;
         let base = match &self.base {
-            Some(base) => Some(self.resolve_base(base)?),
+            Some(base) => Some(self.interp(base)?),
             None => None,
         };
-        resolve_url(base.as_deref(), template)
-    }
-
-    /// The header's `base`, its own whole `${name}` reference resolved.
-    fn resolve_base(&self, template: &str) -> Result<String, String> {
-        if let Some(name) = whole_reference(template) {
-            return self.bound(name);
-        }
-        if template.contains("${") {
-            return Err("interpolation in `base` arrives with control flow".to_owned());
-        }
-        Ok(template.to_owned())
-    }
-
-    /// One bound scalar by name.
-    fn bound(&self, name: &str) -> Result<String, String> {
-        match self.vars.get(name) {
-            Some(Val::Scalar(scalar)) => Ok(scalar.render()),
-            Some(Val::List(_)) => Err(format!("`${{{name}}}` is a list, not a scalar")),
-            None => Err(format!(
-                "`${{{name}}}` is not bound at this point in the run"
-            )),
-        }
+        resolve_url(base.as_deref(), &resolved)
     }
 
     /// One operand, its whole `${name}` reference resolved when it is
-    /// one.
+    /// one and its embedded references spliced when it is not.
     fn operand(&self, value: &KdlValue) -> Result<Val, String> {
         match value {
             KdlValue::String(text) => {
-                match whole_reference(text) {
-                    Some(name) => self.vars.get(name).cloned().ok_or_else(|| {
-                        format!("`${{{name}}}` was never captured by a step that ran")
-                    }),
-                    None if text.contains("${") => {
-                        Err("interpolation inside operands arrives with control flow".to_owned())
-                    }
-                    None => Ok(Val::Scalar(Scalar::Str(text.clone()))),
+                if let Some(name) = whole_reference(text) {
+                    let value = self.resolve(name, reference_path(text))?;
+                    // A loop variable holding one item compares as that
+                    // item's scalar.
+                    return Ok(match value {
+                        Val::Row(Row::Item(scalar)) => Val::Scalar(scalar),
+                        other => other,
+                    });
                 }
+                self.interp(text).map(|text| Val::Scalar(Scalar::Str(text)))
             }
             KdlValue::Number(spelled) => Ok(Val::Scalar(Scalar::Str(spelled.clone()))),
             KdlValue::Bool(flag) => Ok(Val::Scalar(Scalar::Bool(*flag))),
@@ -754,16 +1499,107 @@ impl Interp<'_> {
     fn scalar(&self, value: &KdlValue) -> Result<Scalar, String> {
         match self.operand(value)? {
             Val::Scalar(scalar) => Ok(scalar),
-            Val::List(_) => Err("the operand is a list".to_owned()),
+            _ => Err("the operand is a list".to_owned()),
         }
     }
 
-    fn operands(&mut self, actual: &KdlValue, expected: &KdlValue) -> Result<(Val, Val), String> {
+    fn operands(&self, actual: &KdlValue, expected: &KdlValue) -> Result<(Val, Val), String> {
         Ok((self.operand(actual)?, self.operand(expected)?))
     }
 
-    /// The run's verdict from its records.
+    /// One host path, resolved under the document root and read whole.
+    /// A path that escapes or names nothing is a named step error.
+    fn host_file(&self, path: &str) -> Result<Vec<u8>, String> {
+        let joined = self.root.join(path);
+        let real = joined
+            .canonicalize()
+            .map_err(|_| format!("`{path}` does not resolve under the document root"))?;
+        if !real.starts_with(&self.root) {
+            return Err(format!("`{path}` resolves outside the document root"));
+        }
+        std::fs::read(&real).map_err(|_| format!("`{path}` cannot be read"))
+    }
+
+    /// One glob walk under the document root: `*` and `?` within a
+    /// segment, `**` across segments, in sorted order.
+    fn glob(&self, pattern: &str) -> Result<Vec<String>, String> {
+        if pattern.contains("..") {
+            return Err(format!("`{pattern}` walks above the document root"));
+        }
+        let mut found = Vec::new();
+        let parts: Vec<&str> = pattern.split('/').collect();
+        self.glob_walk(&self.root, &parts, "", &mut found);
+        if !found.is_empty() || self.root.join(pattern).exists() {
+            found.sort();
+            return Ok(found);
+        }
+        // An empty result is an honest empty list, so the root must at
+        // least exist for the walk to have meant anything.
+        if !self.root.is_dir() {
+            return Err("the document root is not a directory".to_owned());
+        }
+        Ok(found)
+    }
+
+    fn glob_walk(
+        &self,
+        dir: &std::path::Path,
+        parts: &[&str],
+        prefix: &str,
+        found: &mut Vec<String>,
+    ) {
+        let Some(part) = parts.first() else {
+            if dir.is_file() {
+                found.push(prefix.to_owned());
+            }
+            return;
+        };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        if *part == "**" {
+            self.glob_walk(dir, &parts[1..], prefix, found);
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    let name = prefix.to_owned() + &entry.file_name().to_string_lossy() + "/";
+                    self.glob_walk(&path, parts, &name, found);
+                }
+            }
+            return;
+        }
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !wildcard_match(part, &name) {
+                continue;
+            }
+            let path = entry.path();
+            let spelled = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}{name}")
+            };
+            if parts.len() == 1 {
+                if path.is_file() {
+                    found.push(spelled);
+                }
+            } else if path.is_dir() {
+                self.glob_walk(&path, &parts[1..], &format!("{spelled}/"), found);
+            }
+        }
+    }
+
+    /// The run's verdict from its records, the leak scan over its
+    /// events deciding beside them.
     fn finish(mut self) -> Result<Vetted, Failure> {
+        let bound = self.vault.len() as u32;
+        let hits = self.vault.scan(&self.events).map_err(|_| {
+            Failure::coded(
+                Code::RedactionFailed,
+                "secret bytes survived redaction".to_owned(),
+            )
+        })?;
+        self.report.leak_hits(hits);
         let mut meta = RunMeta::default();
         meta.runid = self.runid.clone();
         meta.class = Some(self.class.clone());
@@ -771,6 +1607,14 @@ impl Interp<'_> {
         meta.duration_ms = elapsed_ms(self.started);
         meta.queued_ms = self.queued_ms;
         meta.queue_outcome = Some(webprobe_report::QueueOutcome::Granted);
+        meta.leak_scan = Some(if bound == 0 {
+            LeakScan::NotApplicable
+        } else if hits > 0 {
+            LeakScan::Hit(hits)
+        } else {
+            LeakScan::Clean
+        });
+        meta.secrets_bound = Some(bound);
         let (verdict, summary) = self
             .report
             .summary(meta)
@@ -808,6 +1652,23 @@ fn info(step: &Step) -> Info {
     }
 }
 
+fn is_container(step: &Step) -> bool {
+    children_of(step).is_some() || matches!(step, Step::If { .. })
+}
+
+fn children_of(step: &Step) -> Option<&[Step]> {
+    match step {
+        Step::Context { children, .. }
+        | Step::Page { children, .. }
+        | Step::Group { children, .. }
+        | Step::Each { children, .. }
+        | Step::Repeat { children, .. }
+        | Step::Matrix { children, .. }
+        | Step::Include { children, .. } => Some(children),
+        _ => None,
+    }
+}
+
 fn site_of(step: &Step) -> &Site {
     match step {
         Step::Context { site, .. }
@@ -824,6 +1685,18 @@ fn site_of(step: &Step) -> &Site {
         | Step::ExpectFields { site, .. }
         | Step::ExpectOrdered { site, .. }
         | Step::ExpectSameSet { site, .. }
+        | Step::Let { site, .. }
+        | Step::ConstFrom { site, .. }
+        | Step::ReadFile { site, .. }
+        | Step::Glob { site, .. }
+        | Step::Env { site, .. }
+        | Step::Group { site, .. }
+        | Step::If { site, .. }
+        | Step::Each { site, .. }
+        | Step::Repeat { site, .. }
+        | Step::Matrix { site, .. }
+        | Step::Include { site, .. }
+        | Step::Print { site, .. }
         | Step::Unimplemented { site, .. } => site,
     }
 }
@@ -858,6 +1731,18 @@ fn name_of(step: &Step) -> &str {
         Step::ExpectFields { .. } => "expect-fields",
         Step::ExpectOrdered { .. } => "expect-ordered",
         Step::ExpectSameSet { .. } => "expect-same-set",
+        Step::Let { .. } => "let",
+        Step::ConstFrom { .. } => "const-from",
+        Step::ReadFile { .. } => "read-file",
+        Step::Glob { .. } => "glob",
+        Step::Env { .. } => "env",
+        Step::Group { .. } => "group",
+        Step::If { .. } => "if",
+        Step::Each { .. } => "each",
+        Step::Repeat { .. } => "repeat",
+        Step::Matrix { .. } => "matrix",
+        Step::Include { .. } => "include",
+        Step::Print { .. } => "print",
         Step::Unimplemented { name, .. } => name,
     }
 }
@@ -875,7 +1760,13 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::Expect { label, .. }
         | Step::ExpectFields { label, .. }
         | Step::ExpectOrdered { label, .. }
-        | Step::ExpectSameSet { label, .. } => label.as_deref(),
+        | Step::ExpectSameSet { label, .. }
+        | Step::ConstFrom { label, .. }
+        | Step::ReadFile { label, .. }
+        | Step::Glob { label, .. }
+        | Step::Group { label, .. }
+        | Step::Matrix { label, .. }
+        | Step::Print { label, .. } => label.as_deref(),
         _ => None,
     }
 }
@@ -889,7 +1780,8 @@ fn optional_of(step: &Step) -> bool {
         | Step::ElementRead { optional, .. }
         | Step::AttrRead { optional, .. }
         | Step::ListRead { optional, .. }
-        | Step::Count { optional, .. } => *optional,
+        | Step::Count { optional, .. }
+        | Step::Env { optional, .. } => *optional,
         _ => false,
     }
 }
@@ -922,11 +1814,13 @@ fn capture_of(step: &Step) -> Option<&str> {
 
 fn secret_of(step: &Step) -> bool {
     match step {
-        Step::PageRead { secret, .. }
+        Step::Goto { secret, .. }
+        | Step::PageRead { secret, .. }
         | Step::ElementRead { secret, .. }
         | Step::AttrRead { secret, .. }
         | Step::ListRead { secret, .. }
-        | Step::Count { secret, .. } => *secret,
+        | Step::Count { secret, .. }
+        | Step::Let { secret, .. } => *secret,
         _ => false,
     }
 }
@@ -1016,11 +1910,56 @@ fn whole_reference(text: &str) -> Option<&str> {
     valid(body).then_some(body)
 }
 
-/// Resolve one navigation URL against the header's `base`.
-fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
-    if template.contains("${") {
-        return Err("interpolation in a navigation template arrives with control flow".to_owned());
+/// The path after a reference's head name: empty for a whole one.
+fn reference_path(text: &str) -> &str {
+    let body = text
+        .strip_prefix("${")
+        .and_then(|body| body.strip_suffix('}'));
+    body.map_or("", |body| {
+        let end = body.find(['.', '[']).unwrap_or(body.len());
+        &body[end..]
+    })
+}
+
+/// The next `${…}` reference from `at`, with its span.
+fn next_reference(text: &str, at: usize) -> Option<Reference<'_>> {
+    let open = at + text[at..].find("${")? + 2;
+    let mut depth = 0u8;
+    let mut close = open;
+    for (offset, character) in text[open..].char_indices() {
+        match character {
+            '{' => depth = depth.saturating_add(1),
+            '}' if depth == 0 => {
+                close = open + offset;
+                break;
+            }
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
     }
+    if close == open {
+        return None;
+    }
+    let body = &text[open..close];
+    let end = body.find(['.', '[']).unwrap_or(body.len());
+    let name = &body[..end];
+    let valid = |word: &str| {
+        !word.is_empty()
+            && word
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    valid(name).then(|| Reference {
+        name,
+        path: &body[end..],
+        open: open - 2,
+        close: close + 1,
+    })
+}
+
+/// Resolve one navigation URL against the header's `base`. The
+/// references inside both have already resolved.
+fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
     let absolute = template.starts_with("http://")
         || template.starts_with("https://")
         || template.starts_with("about:")
@@ -1037,12 +1976,13 @@ fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
     ))
 }
 
-/// Elapsed milliseconds, rounded up: a step that ran never records the
-/// suspect zero.
+/// Elapsed milliseconds, rounded up to at least one: a step that ran
+/// never records the suspect zero, however fast it was.
 fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_micros())
         .unwrap_or(u64::MAX)
         .div_ceil(1000)
+        .max(1)
 }
 
 fn started_ms() -> u64 {
@@ -1101,6 +2041,165 @@ fn regex_matches(text: &str, pattern: &str) -> Result<bool, String> {
         |error| Err(format!("the pattern {pattern:?} does not compile: {error}")),
         |regex| Ok(regex.is_match(text)),
     )
+}
+
+/// One regex capture group of a host file's text.
+fn regex_group(text: &str, pattern: &str, group: Option<u64>) -> Result<String, String> {
+    let regex = regex::Regex::new(pattern)
+        .map_err(|error| format!("the pattern does not compile: {error}"))?;
+    let group = group.unwrap_or(1) as usize;
+    regex
+        .captures(text)
+        .and_then(|captures| captures.get(group).map(|found| found.as_str().to_owned()))
+        .ok_or_else(|| format!("`{pattern}` matched nothing to take group {group} from"))
+}
+
+/// The value a json-path selects: `$`, `.field` steps and `[index]`
+/// steps over one parsed document.
+fn json_select(text: &str, path: &str) -> Result<Val, String> {
+    let document: serde_json::Value = serde_json::from_str(text)
+        .map_err(|error| format!("the file is not one json document: {error}"))?;
+    let trimmed = path.strip_prefix('$').ok_or("a json-path starts at `$`")?;
+    let mut value = document;
+    let mut rest = trimmed;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('.') {
+            let end = after.find(['.', '[']).unwrap_or(after.len());
+            let field = &after[..end];
+            value = value
+                .get(field)
+                .cloned()
+                .ok_or_else(|| format!("`{path}` selects no `{field}`"))?;
+            rest = &after[end..];
+        } else if let Some(after) = rest.strip_prefix('[') {
+            let end = after
+                .find(']')
+                .ok_or_else(|| format!("`{path}` opens an index it never closes"))?;
+            let selector = &after[..end];
+            value = if let Ok(at) = selector.parse::<usize>() {
+                value
+                    .get(at)
+                    .cloned()
+                    .ok_or_else(|| format!("`{path}` selects index {at} past the array"))?
+            } else {
+                let key = selector.trim_matches('"');
+                value
+                    .get(key)
+                    .cloned()
+                    .ok_or_else(|| format!("`{path}` selects no `{key}`"))?
+            };
+            rest = &after[end + 1..];
+        } else {
+            return Err(format!("`{rest}` is not a json-path step"));
+        }
+    }
+    Ok(json_value(&value))
+}
+
+/// One json value as a bound value.
+fn json_value(value: &serde_json::Value) -> Val {
+    match value {
+        serde_json::Value::Null => Val::Scalar(Scalar::Null),
+        serde_json::Value::Bool(flag) => Val::Scalar(Scalar::Bool(*flag)),
+        serde_json::Value::Number(spelled) => Val::Scalar(Scalar::Str(spelled.to_string())),
+        serde_json::Value::String(text) => Val::Scalar(Scalar::Str(text.clone())),
+        serde_json::Value::Array(items) => Val::List(
+            items
+                .iter()
+                .map(|item| match json_value(item) {
+                    Val::Scalar(scalar) => Row::Item(scalar),
+                    Val::Row(row) => row,
+                    other => Row::Item(Scalar::Str(other.render())),
+                })
+                .collect(),
+        ),
+        serde_json::Value::Object(fields) => Val::Namespace(
+            fields
+                .iter()
+                .map(|(name, item)| (name.clone(), json_value(item)))
+                .collect(),
+        ),
+    }
+}
+
+/// One read file's value by its format.
+fn file_value(bytes: &[u8], format: webprobe_kdl::types::FileFormat) -> Result<Val, String> {
+    use webprobe_kdl::types::FileFormat;
+    match format {
+        FileFormat::Text => Ok(Val::Scalar(Scalar::Str(
+            String::from_utf8_lossy(bytes).into_owned(),
+        ))),
+        FileFormat::Lines => Ok(Val::List(
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| Row::Item(Scalar::Str(line.to_owned())))
+                .collect(),
+        )),
+        FileFormat::Json => {
+            let text = String::from_utf8_lossy(bytes).into_owned();
+            let document: serde_json::Value = serde_json::from_str(&text)
+                .map_err(|error| format!("the file is not one json document: {error}"))?;
+            Ok(json_value(&document))
+        }
+    }
+}
+
+/// One default a `param` declares, as the run binds it.
+fn literal(value: &KdlValue) -> String {
+    match value {
+        KdlValue::String(text) => text.clone(),
+        KdlValue::Number(spelled) => spelled.clone(),
+        KdlValue::Bool(flag) => flag.to_string(),
+        KdlValue::Null => "null".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// The serve origins the program's header bound.
+/// Whether a path segment matches a wildcard pattern.
+fn wildcard_match(pattern: &str, name: &str) -> bool {
+    let pattern = pattern.as_bytes();
+    let name = name.as_bytes();
+    let (mut p, mut n) = (0usize, 0usize);
+    let (mut star, mut star_n) = (usize::MAX, 0usize);
+    while n < name.len() {
+        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == name[n]) {
+            p += 1;
+            n += 1;
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            star = p;
+            star_n = n;
+            p += 1;
+        } else if star != usize::MAX {
+            p = star + 1;
+            star_n += 1;
+            n = star_n;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == b'*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
+/// The cells of a matrix's axes, first axis outermost.
+fn cells(axes: &[Axis]) -> Vec<Vec<(String, String)>> {
+    let mut cells: Vec<Vec<(String, String)>> = vec![Vec::new()];
+    for axis in axes {
+        let mut next = Vec::new();
+        for cell in &cells {
+            for value in &axis.values {
+                let mut cell = cell.clone();
+                cell.push((axis.name.clone(), value.clone()));
+                next.push(cell);
+            }
+        }
+        cells = next;
+    }
+    cells
 }
 
 /// Whether the items hold their order, numeric when every item is one.

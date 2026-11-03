@@ -64,6 +64,10 @@ codes! {
         "a list field's sub-locator matched nothing in one item";
     UnsetVariable => "unset-variable", Error,
         "a variable left unset by an optional miss was used";
+    HostFileMissing => "host-file-missing", Error,
+        "a host file a values step names does not exist under the root";
+    HostReadUnmatched => "host-read-unmatched", Error,
+        "a json-path or pattern selected nothing from the host file";
     DriverCapabilityRefused => "driver-capability-refused", Error,
         "the driver refused a step its browser class cannot perform";
     TripwireLayoutRead => "tripwire-layout-read", Error,

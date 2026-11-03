@@ -36,6 +36,44 @@ pub(crate) struct RunArgs {
     /// install; an absolute path. Defaults to `WEBPROBE_LIGHT_BINARY`
     #[arg(long, value_name = "PATH")]
     light_binary: Option<PathBuf>,
+    /// Bind one document `param`, for example `--set base=https://…`;
+    /// repeatable, last wins
+    #[arg(long = "set", value_name = "NAME=VALUE", value_parser = set_of)]
+    sets: Vec<(String, String)>,
+    /// Stop at the first non-passing matrix cell instead of running
+    /// every cell; the cells left unrun are declared elisions
+    #[arg(long)]
+    bail: bool,
+}
+
+/// One `--set NAME=VALUE` spelling: the name is a variable name and
+/// the value is everything after the first `=`.
+fn set_of(word: &str) -> Result<(String, String), String> {
+    let Some(at) = word.find('=') else {
+        return Err(format!("invalid value `{word}`: expected NAME=VALUE"));
+    };
+    let (name, value) = word.split_at(at);
+    let value = &value[1..];
+    let valid = |word: &str| {
+        !word.is_empty()
+            && word
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    if !valid(name) {
+        return Err(format!(
+            "invalid value `{word}`: {name:?} is not a variable name"
+        ));
+    }
+    Ok((name.to_owned(), value.to_owned()))
+}
+
+/// How the caller shaped the run beyond the document: its `--set`
+/// bindings and whether `--bail` stops a matrix at its first
+/// non-passing cell.
+pub(crate) struct RunPolicy {
+    pub(crate) sets: Vec<(String, String)>,
+    pub(crate) bail: bool,
 }
 
 /// A `--lease-timeout` spelling in milliseconds.
@@ -68,7 +106,11 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     let Some((root, level)) = crate::output_usage("run", &args.output, shared) else {
         return Exit::Usage;
     };
-    let mut emitter = crate::terminal(&args.output, level);
+    let mut emitter = crate::terminal(
+        &args.output,
+        level,
+        &interrupt::lock(shared).secrets.clone(),
+    );
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
@@ -90,10 +132,15 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                 }
                 run.pending.extend(events);
             }
+            let policy = RunPolicy {
+                sets: args.sets.clone(),
+                bail: args.bail,
+            };
             launched(
                 &accepted,
                 &overrides,
                 args.lease_timeout,
+                &policy,
                 &mut inuse,
                 shared,
                 &mut emitter,
@@ -118,10 +165,25 @@ fn launched(
     accepted: &Accepted,
     overrides: &Overrides,
     wait_timeout_ms: u64,
+    policy: &RunPolicy,
     inuse: &mut Option<resolve::InUse>,
     shared: &Shared,
     emitter: &mut Terminal,
 ) -> Result<Vetted, Failure> {
+    // Before resolution and the queue: a `--set` naming no document
+    // param is command-line misuse, whatever the document holds.
+    for name in policy.sets.iter().map(|(name, _)| name) {
+        if !accepted
+            .program
+            .params
+            .iter()
+            .any(|param| &param.name == name)
+        {
+            return Err(Failure::usage(format!(
+                "--set {name} names no `param` of the document"
+            )));
+        }
+    }
     let resolved = match resolve::resolve(accepted.class, overrides) {
         Ok((resolved, lock)) => {
             *inuse = lock;
@@ -142,7 +204,7 @@ fn launched(
         ));
     }
     leased(accepted, wait_timeout_ms, shared, emitter)?;
-    crate::launch::drive(&resolved, accepted, shared, emitter)
+    crate::launch::drive(&resolved, accepted, policy, shared, emitter)
 }
 
 /// Amend the run record with the launch and write it.

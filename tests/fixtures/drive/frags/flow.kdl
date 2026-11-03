@@ -1,0 +1,5 @@
+fragment checks {
+    text "css=h1" as=frag-heading
+    expect "${heading}" eq "Exec fixture" label="fragment sees its input"
+    expect "${frag-heading}" eq "Exec fixture" label="fragment read the heading"
+}

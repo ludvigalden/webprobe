@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 
 use crate::event::{Event, Format, Level, NoteKind};
-use crate::secrets::{self, Secrets};
+use crate::secrets::SecretVault;
 
 /// Writes the chosen encoding at the chosen level, and, when recording
 /// is on, the same events at trace level for the run tree.
@@ -13,9 +13,10 @@ pub struct Emitter<O: Write, E: Write> {
     level: Level,
     out: O,
     err: E,
-    /// The secrets the run bound; the funnel redacts every event against
-    /// them before anything else sees it.
-    secrets: Secrets,
+    /// The secrets the run bound, shared with everything that binds
+    /// them; the funnel redacts every event against them before
+    /// anything else sees it.
+    secrets: SecretVault,
     /// The events the json document still has to carry.
     retained: Vec<Event>,
     /// The verdict, held until the stream closes.
@@ -42,13 +43,19 @@ pub struct Recorded {
 }
 
 impl<O: Write, E: Write> Emitter<O, E> {
-    pub fn new(format: Format, level: Level, out: O, err: E, secrets: Secrets) -> Self {
+    pub fn new(
+        format: Format,
+        level: Level,
+        out: O,
+        err: E,
+        secrets: impl Into<SecretVault>,
+    ) -> Self {
         Self {
             format,
             level,
             out,
             err,
-            secrets,
+            secrets: secrets.into(),
             retained: Vec::new(),
             verdict: None,
             record: None,
@@ -71,7 +78,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
     /// redaction cannot clean is never written: the error carries
     /// [`crate::RedactionFailed`], which the caller reports as infra.
     pub fn emit(&mut self, mut event: Event) -> io::Result<()> {
-        secrets::redact_event(&mut event, &self.secrets).map_err(io::Error::other)?;
+        self.secrets.scrub(&mut event).map_err(io::Error::other)?;
         if matches!(event, Event::Verdict(_)) {
             if self.verdict.is_some() {
                 return Err(io::Error::new(
@@ -127,7 +134,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
             ));
         };
         let mut verdict = verdict;
-        secrets::redact_event(&mut verdict, &self.secrets).map_err(io::Error::other)?;
+        self.secrets.scrub(&mut verdict).map_err(io::Error::other)?;
         let mut events = record.events.clone();
         events.extend_from_slice(&crate::json::ndjson_line(&verdict));
         let result = crate::json::document_bytes(&verdict, &record.retained);

@@ -1,0 +1,11 @@
+// A param the caller never binds and the document gives no default:
+// vet treats params as bound, so the miss surfaces at run time.
+probe "exec-unset-param" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    param token
+    page {
+        goto "/"
+        expect "${token}" ne "" label="token was bound"
+    }
+}

@@ -22,7 +22,7 @@ use clap::{Args, Parser, Subcommand};
 use webprobe_plan::{ClassSource, LowerError};
 use webprobe_report::{
     Code, Emitter, Event, Exit, Format, HELP_AND_VERSION, Level, Limitation, NoteKind, Refusal,
-    RunTree, Secrets, Value, VerdictRecord,
+    RunTree, SecretVault, Value, VerdictRecord,
 };
 
 use crate::interrupt::{Run, Shared};
@@ -377,6 +377,8 @@ pub(crate) struct Accepted {
     /// The run presents a client certificate, so its browser needs a
     /// per-run managed policy.
     pub(crate) client_cert: bool,
+    /// The document root host-file reads resolve under.
+    pub(crate) root: PathBuf,
     /// The executable program.
     pub(crate) program: webprobe_plan::Program,
 }
@@ -388,12 +390,13 @@ fn vet(output: Output, shared: &Shared) -> Exit {
     let Some((root, level)) = output_usage("vet", &output, shared) else {
         return Exit::Usage;
     };
+    let vault = interrupt::lock(shared).secrets.clone();
     let outcome = vet_document(root, shared).map(|(vetted, _)| vetted);
     let (events, mut said) = decide(outcome, shared);
     for message in said.drain(..) {
         eprintln!("webprobe: {message}");
     }
-    deliver(terminal(&output, level), events, said, shared)
+    deliver(terminal(&output, level, &vault), events, said, shared)
 }
 
 /// Judge the output flags. Usage is judged before stdin is read and
@@ -426,18 +429,17 @@ pub(crate) fn output_usage(
     }
 }
 
-/// The terminal emitter. No secret is bound before steps run, so
-/// nothing secret can reach an event; the registry is empty and the
-/// funnel is inert.
+/// The terminal emitter. It shares the run's secret registry, so what
+/// it prints is redacted against everything the run bound.
 pub(crate) type Terminal = Emitter<std::io::Stdout, std::io::Stderr>;
 
-pub(crate) fn terminal(output: &Output, level: Level) -> Terminal {
+pub(crate) fn terminal(output: &Output, level: Level, secrets: &SecretVault) -> Terminal {
     Emitter::new(
         output.format,
         level,
         std::io::stdout(),
         std::io::stderr(),
-        Secrets::new(),
+        secrets.clone(),
     )
 }
 
@@ -682,7 +684,8 @@ pub(crate) fn vet_document(
         // persisting the input still leaves a run.json naming it.
         run.tree = Some(tree.clone());
         run.provenance = Some(input::Provenance::open(&tree, verb));
-        run.recorder = Some(interrupt::recorder());
+        let vault = run.secrets.clone();
+        run.recorder = Some(interrupt::recorder(&vault));
         let staged = input::persist_input(&tree, &bytes).and_then(|digest| {
             if let Some(provenance) = run.provenance.as_mut() {
                 provenance.set_input(&tree, bytes.len(), &digest);
@@ -792,6 +795,7 @@ pub(crate) fn vet_document(
                 digest,
                 tree,
                 client_cert: plan.client_cert(),
+                root: root.clone(),
                 program: plan.program().clone(),
             };
             Ok((Vetted { events, verdict }, Some(accepted)))

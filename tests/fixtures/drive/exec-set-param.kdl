@@ -1,0 +1,10 @@
+// A param with a default the caller overrides with `--set`.
+probe "exec-set-param" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    param scale "small"
+    page {
+        goto "/"
+        expect "${scale}" eq "large" label="set overrode the default"
+    }
+}

@@ -33,3 +33,14 @@ exec-vacuous                     mode=exec doc=vacuous exit=5
 exec-unimplemented               mode=exec doc=unimplemented exit=4 codes=driver-unavailable stderr=click
 exec-pass-ndjson                 mode=exec doc=pass class=light exit=0 format=ndjson
 exec-pass-json                   mode=exec doc=pass class=full exit=0 format=json
+# The control-flow vocabulary on light: every form once, both `if`
+# branches across two nodes, an include with input and export, the
+# values steps over host files, an optional env miss as a counted
+# elision, and the failure shapes the issue names.
+exec-flow-light                  mode=exec doc=flow class=light exit=0
+exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
+exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
+exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
+exec-until-timeout               mode=exec doc=until-timeout class=light exit=3 codes=step-timeout
+exec-unset-param                 mode=exec doc=unset-param class=light exit=3 codes=unset-variable
+exec-secrets                     mode=exec doc=secrets class=light exit=0 secret=drive-secret-token-4f9a2c,drive-secret-param-77e1 args=--set,api-token=drive-secret-param-77e1 env=WEBPROBE_SECRET_TOKEN:drive-secret-token-4f9a2c

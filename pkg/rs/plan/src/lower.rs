@@ -152,6 +152,7 @@ pub fn lower(
     let serves = serve_roots(&mut lowering, root, &header);
     lowering.structure();
     let expanded = lowering.expand()?;
+    lowering.axes(&expanded);
     lowering.classes(&header, &expanded, light);
     lowering.forbidden(&header, &expanded);
     steps::check(&mut lowering, &header);
@@ -504,6 +505,33 @@ impl<'r> Lowering<'_, 'r> {
             )));
         }
         Ok(at)
+    }
+
+    /// Every axis value must be a literal: the cells are fanned out
+    /// before the lease, so a `${…}` in an axis is not a value the run
+    /// could know then.
+    fn axes(&mut self, expanded: &[At]) {
+        for at in expanded {
+            let node = self.forest.node(*at);
+            if node.name != "axis" {
+                continue;
+            }
+            for value in node.args.iter().skip(1) {
+                if value.text().is_some_and(|text| text.contains("${")) {
+                    self.refuse(
+                        Code::AxisNotLiteral,
+                        *at,
+                        format!(
+                            "`axis {}` writes a ${{…}} value, so the cell set is not known \
+                             before the lease",
+                            node.arg(0)
+                                .and_then(crate::tree::Scalar::text)
+                                .unwrap_or("")
+                        ),
+                    );
+                }
+            }
+        }
     }
 
     /// Under declared light, refuse every reached step that needs a
