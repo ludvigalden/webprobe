@@ -17,6 +17,23 @@ install = 'command -v webprobe >/dev/null || { echo "webprobe-chromium: webprobe
 darwin_amd64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-x64/chrome-mac-x64.zip", checksum = "sha256:06198cb668e451741be787eeefc049e57af6031e5e49f53c989c93d38896a3ac" }
 darwin_arm64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-arm64/chrome-mac-arm64.zip", checksum = "sha256:a46be48ee2e33b3edc1a98a39668b9f0abb8f23f031bc4df195e2388e6de28d1" }
 
+[dependencies.webprobe-headless-shell]
+tier = "lazy"
+kind = "binary"
+version = "156.0.8078.73"
+
+[dependencies.webprobe-headless-shell.linux]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-headless-shell: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "headless-shell 156.0.8078.73 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-headless-shell: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-headless-shell: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --variant headless-shell --version 156.0.8078.73 --artifact "$RUNPACK_ARTIFACT"'
+linux_amd64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux64/chrome-headless-shell-linux64.zip", checksum = "sha256:77eb8d52798efc7a857ab61abcc62a456d8ea9635b02341d06dffee2761768c8" }
+linux_arm64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux-arm64/chrome-headless-shell-linux-arm64.zip", checksum = "sha256:98c084708f0f1fa4ed589ad601cc79b437f0cebe60ffc9794af78a085c01a2a7" }
+
+[dependencies.webprobe-headless-shell.darwin]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-headless-shell: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "headless-shell 156.0.8078.73 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-headless-shell: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-headless-shell: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --variant headless-shell --version 156.0.8078.73 --artifact "$RUNPACK_ARTIFACT"'
+darwin_amd64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-x64/chrome-headless-shell-mac-x64.zip", checksum = "sha256:be798095cd693357a7a6a0e7a0c4ebd81563e16f51225eb98aacc906d6326519" }
+darwin_arm64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-arm64/chrome-headless-shell-mac-arm64.zip", checksum = "sha256:512c7d34cd5b65d617a39a48915b490eed4208a63e9d47b0fd7893e83be85765" }
+
 [dependencies.webprobe-lightpanda]
 tier = "lazy"
 kind = "binary"

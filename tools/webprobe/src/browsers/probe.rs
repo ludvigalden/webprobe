@@ -99,7 +99,7 @@ pub(crate) fn version(
         return Err(fault);
     }
     let expected_prefix = match entry.kind {
-        Kind::Chromium => Some("Google Chrome for Testing "),
+        Kind::Chromium | Kind::HeadlessShell => Some("Google Chrome for Testing "),
         _ => None,
     };
     let line = output.trim();

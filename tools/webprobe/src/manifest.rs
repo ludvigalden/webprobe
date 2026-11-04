@@ -20,12 +20,13 @@ const MANIFEST_KEYS: [&str; 3] = ["schemaVersion", "provenance", "entries"];
 const ENTRY_KEYS: [&str; 9] = [
     "kind", "os", "arch", "version", "revision", "url", "sha256", "size", "branding",
 ];
-const PROVENANCE_KEYS: [&str; 7] = [
+const PROVENANCE_KEYS: [&str; 8] = [
     "built",
     "chromium_source",
     "chromium_sha256",
     "chromium_linux_arm64",
     "chromium_playwright_cdn",
+    "headless_shell_source",
     "lightpanda_source",
     "lightpanda_sha256",
 ];
@@ -72,22 +73,33 @@ impl fmt::Display for ManifestError {
 
 impl std::error::Error for ManifestError {}
 
-/// The browser an entry installs.
+/// The browser an entry installs. The headless shell is its own kind,
+/// not a variant of chromium: it installs beside `chromium/` under its
+/// own directory and is selected only by an explicit variant.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
-    /// A Chrome for Testing build: the full browser, never the headless
-    /// shell.
+    /// A Chrome for Testing build: the full browser.
     Chromium,
+    /// The Chrome for Testing headless shell: the same version and
+    /// branding discipline, a lighter headless-only binary.
+    HeadlessShell,
     Lightpanda,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 2] = [Kind::Chromium, Kind::Lightpanda];
+    pub const ALL: [Kind; 3] = [Kind::Chromium, Kind::HeadlessShell, Kind::Lightpanda];
+
+    /// Whether the kind is a Chrome for Testing chromium build, which
+    /// carries a revision and a branding.
+    pub fn is_cft(self) -> bool {
+        matches!(self, Kind::Chromium | Kind::HeadlessShell)
+    }
 
     pub fn spelling(self) -> &'static str {
         match self {
             Kind::Chromium => "chromium",
+            Kind::HeadlessShell => "headless-shell",
             Kind::Lightpanda => "lightpanda",
         }
     }
@@ -160,13 +172,18 @@ impl Branding {
     }
 }
 
-/// The one URL an entry may name: the full Chrome for Testing zip, or
-/// the bare lightpanda release asset, for exactly this version.
+/// The one URL an entry may name: the full Chrome for Testing zip, the
+/// Chrome for Testing headless-shell zip, or the bare lightpanda release
+/// asset, for exactly this version.
 pub fn artifact_url(kind: Kind, os: Os, arch: Arch, version: &str) -> String {
     match kind {
-        Kind::Chromium => {
+        Kind::Chromium | Kind::HeadlessShell => {
             let platform = cft_platform(os, arch);
-            format!("{CFT_ORIGIN}/{version}/{platform}/chrome-{platform}.zip")
+            let build = match kind {
+                Kind::HeadlessShell => "chrome-headless-shell",
+                _ => "chrome",
+            };
+            format!("{CFT_ORIGIN}/{version}/{platform}/{build}-{platform}.zip")
         }
         Kind::Lightpanda => {
             let arch = match arch {
@@ -491,15 +508,19 @@ fn entry(index: usize, value: &Value, origin: Origin) -> Result<Entry, ManifestE
     })?;
 
     let revision = match (kind, map.get("revision")) {
-        (Kind::Chromium, Some(Value::String(revision)))
-            if !revision.is_empty() && revision.bytes().all(|b| b.is_ascii_digit()) =>
+        (kind, Some(Value::String(revision)))
+            if kind.is_cft()
+                && !revision.is_empty()
+                && revision.bytes().all(|b| b.is_ascii_digit()) =>
         {
             Some(revision.clone())
         }
-        (Kind::Chromium, Some(_)) => {
+        (kind, Some(_)) if kind.is_cft() => {
             return Err(ManifestError::at(&at, "revision is not a decimal string"));
         }
-        (Kind::Chromium, None) => return Err(ManifestError::at(&at, "missing field `revision`")),
+        (kind, None) if kind.is_cft() => {
+            return Err(ManifestError::at(&at, "missing field `revision`"));
+        }
         (_, Some(_)) => {
             return Err(ManifestError::at(
                 &at,
@@ -555,14 +576,16 @@ fn entry(index: usize, value: &Value, origin: Origin) -> Result<Entry, ManifestE
     };
 
     let branding = match (kind, map.get("branding")) {
-        (Kind::Chromium, Some(Value::String(word))) => Some(
+        (kind, Some(Value::String(word))) if kind.is_cft() => Some(
             Branding::from_spelling(word)
                 .ok_or_else(|| ManifestError::at(&at, format!("unknown branding `{word}`")))?,
         ),
-        (Kind::Chromium, Some(_)) => {
+        (kind, Some(_)) if kind.is_cft() => {
             return Err(ManifestError::at(&at, "branding is not a string"));
         }
-        (Kind::Chromium, None) => return Err(ManifestError::at(&at, "missing field `branding`")),
+        (kind, None) if kind.is_cft() => {
+            return Err(ManifestError::at(&at, "missing field `branding`"));
+        }
         (_, Some(_)) => {
             return Err(ManifestError::at(
                 &at,

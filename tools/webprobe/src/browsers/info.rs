@@ -20,7 +20,8 @@ const MAX_BYTES: u64 = 64 << 10;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Info {
     pub(crate) kind: String,
-    /// `full` for chromium; null for lightpanda, which has no variants.
+    /// `full` for chromium, `headless-shell` for the shell kind; null
+    /// for lightpanda, which has no variants.
     pub(crate) variant: Option<String>,
     pub(crate) version: String,
     pub(crate) revision: Option<String>,

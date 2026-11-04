@@ -26,7 +26,7 @@ pub(crate) struct PruneArgs {
     /// Delete what the plan selects; without it nothing is deleted
     #[arg(long)]
     apply: bool,
-    /// Plan only this kind: chromium or lightpanda
+    /// Plan only this kind: chromium, headless-shell or lightpanda
     #[arg(long, value_name = "KIND", value_parser = kind_of)]
     kind: Option<Kind>,
     /// Select every reclaimable version of a kind except its N most
@@ -43,7 +43,9 @@ fn kind_of(word: &str) -> Result<Kind, String> {
     Kind::ALL
         .into_iter()
         .find(|kind| kind.spelling() == word)
-        .ok_or_else(|| format!("invalid value `{word}`: expected chromium or lightpanda"))
+        .ok_or_else(|| {
+            format!("invalid value `{word}`: expected chromium, headless-shell or lightpanda")
+        })
 }
 
 pub(crate) fn prune(args: &PruneArgs, shared: &Shared) -> Exit {

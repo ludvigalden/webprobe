@@ -25,9 +25,39 @@ use crate::interrupt::{self, Shared};
 use crate::manifest::{self, Arch, Branding, Entry, Kind, Manifest, Os};
 use info::Info;
 
-/// The variant every chromium install is today; a later variant gets a
-/// directory of its own beside `chromium/`, never inside it.
+/// The variant every full chromium install carries.
 const FULL: &str = "full";
+/// The variant the headless-shell kind installs as: selected only
+/// explicitly, never a fallback for a missing full install.
+const HEADLESS_SHELL: &str = "headless-shell";
+
+/// The one variant spelling besides `full`, or `full` itself.
+pub(crate) fn variant_of(word: &str) -> Result<Variant, String> {
+    match word {
+        FULL => Ok(Variant::Full),
+        HEADLESS_SHELL => Ok(Variant::HeadlessShell),
+        other => Err(format!(
+            "invalid value `{other}`: expected `{FULL}` or `{HEADLESS_SHELL}`"
+        )),
+    }
+}
+
+/// Which chromium build a verb selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Variant {
+    Full,
+    HeadlessShell,
+}
+
+impl Variant {
+    /// The kind the variant installs and runs.
+    pub(crate) fn kind(self) -> Kind {
+        match self {
+            Variant::Full => Kind::Chromium,
+            Variant::HeadlessShell => Kind::HeadlessShell,
+        }
+    }
+}
 
 /// Where Google-branded builds read managed policy on Linux.
 pub(crate) const GOOGLE_LINUX_POLICY: &str = "/etc/opt/chrome/policies/managed";
@@ -66,6 +96,11 @@ struct InstallArgs {
     /// Install the pinned lightpanda build instead of chromium
     #[arg(long)]
     lightpanda: bool,
+    /// Install the headless-shell chromium build instead of the full
+    /// one; `full` names the default explicitly. A run selects the
+    /// shell only through the same variant spelling
+    #[arg(long, value_name = "VARIANT", value_parser = variant_of)]
+    variant: Option<Variant>,
     /// Read the pins from this manifest instead of the one built into
     /// webprobe. Its artifacts must be local `file://` paths, and
     /// WEBPROBE_BROWSERS_HOME must name the install root; meant for
@@ -191,11 +226,16 @@ pub(crate) fn manifest_from(path: Option<&Path>) -> Result<Manifest, Failure> {
 }
 
 fn select<'m>(manifest: &'m Manifest, args: &InstallArgs) -> Result<&'m Entry, Failure> {
+    if args.lightpanda && args.variant.is_some() {
+        return Err(Failure::usage(
+            "--variant names a chromium build, so it cannot combine with --lightpanda".to_owned(),
+        ));
+    }
     let (os, arch) = host_platform()?;
-    let kind = if args.lightpanda {
-        Kind::Lightpanda
-    } else {
-        Kind::Chromium
+    let kind = match (args.lightpanda, args.variant) {
+        (true, _) => Kind::Lightpanda,
+        (false, Some(variant)) => variant.kind(),
+        (false, None) => Kind::Chromium,
     };
     let candidates: Vec<&Entry> = manifest
         .entries()
@@ -311,20 +351,36 @@ fn stage_and_publish(
     let tree = staging.join("tree");
     root::make_dirs(&tree)?;
     let (binary, branding) = match entry.kind() {
-        Kind::Chromium => {
+        Kind::Chromium | Kind::HeadlessShell => {
             extract::unzip(&artifact, &tree)?;
-            let top = format!(
-                "chrome-{}",
-                manifest::cft_platform(entry.os(), entry.arch())
-            );
-            let binary = match entry.os() {
-                Os::Linux => format!("{top}/chrome"),
-                Os::Macos => format!(
-                    "{top}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
-                ),
+            let (top, inner) = match entry.kind() {
+                Kind::HeadlessShell => {
+                    let top = format!(
+                        "chrome-headless-shell-{}",
+                        manifest::cft_platform(entry.os(), entry.arch())
+                    );
+                    // Both platforms ship one binary at the top of the
+                    // tree, with no app bundle around it.
+                    let binary = format!("{top}/chrome-headless-shell");
+                    (top, binary)
+                }
+                _ => {
+                    let top = format!(
+                        "chrome-{}",
+                        manifest::cft_platform(entry.os(), entry.arch())
+                    );
+                    let binary = match entry.os() {
+                        Os::Linux => format!("{top}/chrome"),
+                        Os::Macos => format!(
+                            "{top}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome \
+                             for Testing"
+                        ),
+                    };
+                    (top, binary)
+                }
             };
             let branding = read_branding(&tree, &top, entry)?;
-            (binary, Some(branding))
+            (inner, Some(branding))
         }
         Kind::Lightpanda => {
             let binary = "lightpanda".to_owned();
@@ -365,7 +421,11 @@ fn stage_and_publish(
         info::sha256_file(&binary_path).map_err(|error| io_failure(&binary_path, &error))?;
     let info = Info {
         kind: entry.kind().spelling().to_owned(),
-        variant: (entry.kind() == Kind::Chromium).then(|| FULL.to_owned()),
+        variant: match entry.kind() {
+            Kind::Chromium => Some(FULL.to_owned()),
+            Kind::HeadlessShell => Some(HEADLESS_SHELL.to_owned()),
+            Kind::Lightpanda => None,
+        },
         version: entry.version().to_owned(),
         revision: entry.revision().map(str::to_owned),
         platform: format!("{}-{}", entry.os().spelling(), entry.arch().spelling()),
@@ -580,9 +640,20 @@ fn read_branding(tree: &Path, top: &str, entry: &Entry) -> Result<Branding, Fail
                 _ => None,
             }
         }
-        Os::Macos => fs::symlink_metadata(tree.join(top).join("Google Chrome for Testing.app"))
-            .is_ok_and(|meta| meta.is_dir())
-            .then_some(Branding::Google),
+        Os::Macos => {
+            if entry.kind() == Kind::HeadlessShell {
+                // The mac shell archive carries one bare binary: no
+                // ABOUT, no app bundle, nothing to declare branding
+                // with. The pin is the only claim, and the probe still
+                // names the build.
+                return entry.branding().ok_or_else(|| {
+                    Failure::infra("a headless-shell pin carries no branding".to_owned())
+                });
+            }
+            fs::symlink_metadata(tree.join(top).join("Google Chrome for Testing.app"))
+                .is_ok_and(|meta| meta.is_dir())
+                .then_some(Branding::Google)
+        }
     };
     match (declared, entry.branding()) {
         (Some(found), Some(pinned)) if found == pinned => Ok(found),

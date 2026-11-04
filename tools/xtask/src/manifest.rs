@@ -68,6 +68,10 @@ pub(crate) fn build(root: &Path) -> Result<(), Vec<String>> {
                 Ok(entry) => entries.push(entry),
                 Err(finding) => findings.push(finding),
             }
+            match headless_shell(&net, &cft, os, arch) {
+                Ok(entry) => entries.push(entry),
+                Err(finding) => findings.push(finding),
+            }
             match lightpanda(&net, &release, os, arch) {
                 Ok(entry) => entries.push(entry),
                 Err(finding) => findings.push(finding),
@@ -143,6 +147,68 @@ fn chromium(net: &Net, cft: &Value, os: Os, arch: Arch) -> Result<Value, String>
     );
     Ok(json!({
         "kind": "chromium",
+        "os": os.spelling(),
+        "arch": arch.spelling(),
+        "version": CFT_VERSION,
+        "revision": CFT_REVISION,
+        "url": url,
+        "sha256": download.sha256,
+        "size": download.size,
+        "branding": "google",
+    }))
+}
+
+/// The headless-shell variant entry: the same Chrome for Testing
+/// version and revision, from the same version document's
+/// `chrome-headless-shell` download list, md5-cross-checked like the
+/// full build.
+fn headless_shell(net: &Net, cft: &Value, os: Os, arch: Arch) -> Result<Value, String> {
+    let platform = manifest::cft_platform(os, arch);
+    let url = manifest::artifact_url(Kind::HeadlessShell, os, arch, CFT_VERSION);
+    let label = format!(
+        "headless-shell {} {} {CFT_VERSION}",
+        os.spelling(),
+        arch.spelling()
+    );
+
+    if cft["version"] != CFT_VERSION || cft["revision"] != CFT_REVISION {
+        return Err(format!(
+            "manifest: {label}: the Chrome for Testing version document names version {} \
+             revision {}, not {CFT_VERSION} revision {CFT_REVISION}",
+            cft["version"], cft["revision"]
+        ));
+    }
+    let listed = cft["downloads"]["chrome-headless-shell"]
+        .as_array()
+        .is_some_and(|list| {
+            list.iter()
+                .any(|item| item["platform"] == platform && item["url"] == url.as_str())
+        });
+    if !listed {
+        return Err(format!(
+            "manifest: {label}: the Chrome for Testing version document does not list {url}"
+        ));
+    }
+
+    let download = net
+        .download(&url)
+        .map_err(|error| format!("manifest: {label}: {error}"))?;
+    let upstream = download.goog_md5.as_deref().ok_or_else(|| {
+        format!("manifest: {label}: {url} carries no x-goog-hash md5 to cross-check")
+    })?;
+    if upstream != download.md5_base64 {
+        return Err(format!(
+            "manifest: {label}: md5 mismatch: GCS x-goog-hash md5={upstream}, computed md5={}",
+            download.md5_base64
+        ));
+    }
+    println!(
+        "cross-check {label}: sha256 {} size {}; GCS md5={upstream} matches the computed md5; \
+         listed in the version document at revision {CFT_REVISION}",
+        download.sha256, download.size
+    );
+    Ok(json!({
+        "kind": "headless-shell",
         "os": os.spelling(),
         "arch": arch.spelling(),
         "version": CFT_VERSION,
@@ -251,12 +317,15 @@ fn provenance(built: &str) -> Value {
     json!({
         "built": built,
         "chromium_source": format!(
-            "Chrome for Testing stable {CFT_VERSION} (revision {CFT_REVISION}), pinned directly from {cft}: the full chrome-<platform>.zip build only, never chrome-headless-shell; the revision and every URL are confirmed against the version document https://googlechromelabs.github.io/chrome-for-testing/{CFT_VERSION}.json"
+            "Chrome for Testing stable {CFT_VERSION} (revision {CFT_REVISION}), pinned directly from {cft}: the full chrome-<platform>.zip build; the revision and every URL are confirmed against the version document https://googlechromelabs.github.io/chrome-for-testing/{CFT_VERSION}.json"
         ),
         "chromium_sha256": "computed by the manifest build over each downloaded artifact and cross-checked against the GCS x-goog-hash md5; Chrome for Testing publishes no sha256, and the md5 is a build-time check only, never trusted at install",
         "chromium_linux_arm64": "re-verified present on 2026-10-28: the linux-arm64 artifact answers 200 and the version document lists it; the earlier premise that Chrome for Testing ships no linux-arm64 build is stale, so the rule to use Chrome for Testing wherever it exists applies to linux-arm64 too",
         "chromium_playwright_cdn": format!(
             "https://cdn.playwright.dev/builds/cft/{CFT_VERSION}/linux-arm64/chrome-linux-arm64.zip answers 307 with the same {cft} object as its location; the manifest pins that object directly"
+        ),
+        "headless_shell_source": format!(
+            "Chrome for Testing headless shell {CFT_VERSION} (revision {CFT_REVISION}), the chrome-headless-shell-<platform>.zip build of the same release, pinned from {cft} beside the full build and listed in the same version document; installable only through browsers install --variant headless-shell and runnable only through an explicit variant selection"
         ),
         "lightpanda_source": format!(
             "lightpanda {LIGHTPANDA_VERSION} release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/{LIGHTPANDA_VERSION}: pinned and installable, not the light-class default"

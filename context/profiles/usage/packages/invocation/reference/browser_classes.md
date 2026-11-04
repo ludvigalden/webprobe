@@ -66,6 +66,23 @@ the `PATH` is never consulted.
   when given, else the managed `current` lightpanda build, else the
   run fails with `lightpanda-missing`.
 
+### The headless-shell variant
+
+`browsers install --variant headless-shell` installs the Chrome for
+Testing headless shell beside the full build, under its own
+`headless-shell/` directory, as a second pinned manifest entry per
+platform. A run selects it only explicitly — `run --variant
+headless-shell`, or `WEBPROBE_VARIANT=headless-shell` — never
+automatically: a default install or run always means the full build,
+and `--variant headless-shell` never combines with `--browser-path` or
+with a light document. The shell renders and captures like the full
+build, but it loads no extensions and runs no persistent profiles or
+client-certificate policy: a document naming `extension`,
+`client-cert` or `persistent-profile` is refused by name
+(`binary-lacks-extensions`, `binary-lacks-client-cert`,
+`binary-lacks-persistent-profile`) before any lease — a refusal, never
+a downgrade to another build.
+
 An invalid override is never silently replaced by the managed install:
 it is a refusal. The install root can be moved with
 `WEBPROBE_BROWSERS_HOME` (see `cli_invocation.md`).

@@ -1,11 +1,12 @@
 {
   "schemaVersion": 1,
   "provenance": {
-    "built": "2026-10-28",
-    "chromium_source": "Chrome for Testing stable 156.0.8078.73 (revision 1706539), pinned directly from https://storage.googleapis.com/chrome-for-testing-public: the full chrome-<platform>.zip build only, never chrome-headless-shell; the revision and every URL are confirmed against the version document https://googlechromelabs.github.io/chrome-for-testing/156.0.8078.73.json",
+    "built": "2026-11-04",
+    "chromium_source": "Chrome for Testing stable 156.0.8078.73 (revision 1706539), pinned directly from https://storage.googleapis.com/chrome-for-testing-public: the full chrome-<platform>.zip build; the revision and every URL are confirmed against the version document https://googlechromelabs.github.io/chrome-for-testing/156.0.8078.73.json",
     "chromium_sha256": "computed by the manifest build over each downloaded artifact and cross-checked against the GCS x-goog-hash md5; Chrome for Testing publishes no sha256, and the md5 is a build-time check only, never trusted at install",
     "chromium_linux_arm64": "re-verified present on 2026-10-28: the linux-arm64 artifact answers 200 and the version document lists it; the earlier premise that Chrome for Testing ships no linux-arm64 build is stale, so the rule to use Chrome for Testing wherever it exists applies to linux-arm64 too",
     "chromium_playwright_cdn": "https://cdn.playwright.dev/builds/cft/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip answers 307 with the same https://storage.googleapis.com/chrome-for-testing-public object as its location; the manifest pins that object directly",
+    "headless_shell_source": "Chrome for Testing headless shell 156.0.8078.73 (revision 1706539), the chrome-headless-shell-<platform>.zip build of the same release, pinned from https://storage.googleapis.com/chrome-for-testing-public beside the full build and listed in the same version document; installable only through browsers install --variant headless-shell and runnable only through an explicit variant selection",
     "lightpanda_source": "lightpanda 1.0.2 release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/1.0.2: pinned and installable, not the light-class default",
     "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size"
   },
@@ -52,6 +53,50 @@
       "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-x64/chrome-mac-x64.zip",
       "sha256": "06198cb668e451741be787eeefc049e57af6031e5e49f53c989c93d38896a3ac",
       "size": 205755779,
+      "branding": "google"
+    },
+    {
+      "kind": "headless-shell",
+      "os": "linux",
+      "arch": "arm64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+      "sha256": "98c084708f0f1fa4ed589ad601cc79b437f0cebe60ffc9794af78a085c01a2a7",
+      "size": 126713821,
+      "branding": "google"
+    },
+    {
+      "kind": "headless-shell",
+      "os": "linux",
+      "arch": "x64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/linux64/chrome-headless-shell-linux64.zip",
+      "sha256": "77eb8d52798efc7a857ab61abcc62a456d8ea9635b02341d06dffee2761768c8",
+      "size": 126938225,
+      "branding": "google"
+    },
+    {
+      "kind": "headless-shell",
+      "os": "macos",
+      "arch": "arm64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+      "sha256": "512c7d34cd5b65d617a39a48915b490eed4208a63e9d47b0fd7893e83be85765",
+      "size": 103949688,
+      "branding": "google"
+    },
+    {
+      "kind": "headless-shell",
+      "os": "macos",
+      "arch": "x64",
+      "version": "156.0.8078.73",
+      "revision": "1706539",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/156.0.8078.73/mac-x64/chrome-headless-shell-mac-x64.zip",
+      "sha256": "be798095cd693357a7a6a0e7a0c4ebd81563e16f51225eb98aacc906d6326519",
+      "size": 109508986,
       "branding": "google"
     },
     {

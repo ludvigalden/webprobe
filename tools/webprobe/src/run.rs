@@ -41,6 +41,12 @@ pub(crate) struct RunArgs {
     /// refusal
     #[arg(long, value_name = "CLASS", value_parser = class_of)]
     class: Option<webprobe_plan::Class>,
+    /// Which chromium build `class full` runs: `full` (the default) or
+    /// `headless-shell`, never chosen automatically. A document needing
+    /// `extension`, `client-cert` or `persistent-profile` refuses under
+    /// the shell. Default `WEBPROBE_VARIANT`
+    #[arg(long, value_name = "VARIANT", value_parser = crate::browsers::variant_of)]
+    variant: Option<crate::browsers::Variant>,
     /// Bind one document `param`, for example `--set base=https://…`;
     /// repeatable, last wins
     #[arg(long = "set", value_name = "NAME=VALUE", value_parser = set_of)]
@@ -59,6 +65,27 @@ fn class_of(word: &str) -> Result<webprobe_plan::Class, String> {
         other => Err(format!(
             "invalid value `{other}`: expected `light` or `full`"
         )),
+    }
+}
+
+/// The chromium variant, the `--variant` flag before the
+/// `WEBPROBE_VARIANT` environment value; absent when neither is given.
+/// An unusable environment value is usage, never ignored.
+fn variant_flag_or_env(
+    flag: Option<crate::browsers::Variant>,
+) -> Result<Option<crate::browsers::Variant>, String> {
+    if let Some(variant) = flag {
+        return Ok(Some(variant));
+    }
+    match std::env::var(resolve::VARIANT_ENV) {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!(
+            "{} is not valid Unicode: expected full or headless-shell",
+            resolve::VARIANT_ENV
+        )),
+        Ok(value) => crate::browsers::variant_of(&value)
+            .map(Some)
+            .map_err(|why| format!("{}: {why}", resolve::VARIANT_ENV)),
     }
 }
 
@@ -127,9 +154,18 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
         level,
         &interrupt::lock(shared).secrets.clone(),
     );
+    let variant = match variant_flag_or_env(args.variant) {
+        Ok(variant) => variant,
+        Err(message) => {
+            crate::decide_usage(shared, &message);
+            eprintln!("webprobe: {message}");
+            return Exit::Usage;
+        }
+    };
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
+        variant,
     };
     // A managed version's in-use lock outlives the grant: it is dropped
     // only after the decision below has released the lease.
@@ -200,6 +236,25 @@ fn launched(
             )));
         }
     }
+    // The headless-shell variant is an explicit choice about which
+    // chromium build runs: it cannot name a light document's binary,
+    // and it cannot stand beside an override that names one directly.
+    if overrides.variant == Some(crate::browsers::Variant::HeadlessShell) {
+        if accepted.class == Class::Light {
+            return Err(Failure::usage(
+                "--variant headless-shell names a chromium build, but the document runs on \
+                 class light; nothing is launched"
+                    .to_owned(),
+            ));
+        }
+        if resolve::given(Class::Full, overrides).is_some() {
+            return Err(Failure::usage(
+                "--variant headless-shell selects the managed install, so it cannot combine \
+                 with --browser-path; name one binary, not both"
+                    .to_owned(),
+            ));
+        }
+    }
     let resolved = match resolve::resolve(accepted.class, overrides) {
         Ok((resolved, lock)) => {
             *inuse = lock;
@@ -213,6 +268,16 @@ fn launched(
     // Before the queue, like resolution: a run that cannot get its
     // policy holds no grant.
     if accepted.client_cert && accepted.class != Class::Light {
+        if resolved.is_headless_shell() {
+            return Err(Failure::coded(
+                Code::BinaryLacksClientCert,
+                format!(
+                    "{} is a headless-shell build, which the client-certificate policy leg \
+                     does not run on; nothing is launched",
+                    resolved.path.display()
+                ),
+            ));
+        }
         return Err(crate::browsers::policy::prepare(
             &resolved,
             accepted.tree.id(),
@@ -231,7 +296,7 @@ fn launched(
 /// grant is held for a run that cannot launch as written.
 fn preflight(resolved: &resolve::Resolved, accepted: &Accepted) -> Result<(), Failure> {
     let process = &accepted.program.process;
-    if process.extension.is_some() && headless_shell(&resolved.path) {
+    if process.extension.is_some() && resolved.is_headless_shell() {
         return Err(Failure::coded(
             Code::BinaryLacksExtensions,
             format!(
@@ -244,6 +309,16 @@ fn preflight(resolved: &resolve::Resolved, accepted: &Accepted) -> Result<(), Fa
     let Some(spelled) = &process.persistent_profile else {
         return Ok(());
     };
+    if resolved.is_headless_shell() {
+        return Err(Failure::coded(
+            Code::BinaryLacksPersistentProfile,
+            format!(
+                "{} is a headless-shell build, which runs no persistent profile, so the \
+                 document's `persistent-profile` cannot run; nothing is launched",
+                resolved.path.display()
+            ),
+        ));
+    }
     let profile = accepted.root.join(spelled);
     let Some(version) = resolved.version() else {
         return Ok(());
@@ -262,18 +337,6 @@ fn preflight(resolved: &resolve::Resolved, accepted: &Accepted) -> Result<(), Fa
         Ok(_) => Ok(()),
         Err(why) => Err(Failure::coded(Code::ProfileVersionNewer, why)),
     }
-}
-
-/// Whether the binary is a headless-shell build, by its own file name:
-/// the only form that reaches a run today is an override the caller
-/// named; the managed variant carries the same spelling.
-fn headless_shell(path: &std::path::Path) -> bool {
-    path.file_name()
-        .map(|name| {
-            let name = name.to_string_lossy().to_ascii_lowercase();
-            name.contains("headless-shell") || name.contains("headless_shell")
-        })
-        .unwrap_or(false)
 }
 
 /// The browser version the reused profile's `Local State` records as

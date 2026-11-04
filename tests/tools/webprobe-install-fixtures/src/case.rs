@@ -689,6 +689,7 @@ fn pins(case: &Case, suite: &Path, scratch: &Scratch, host: &Host) -> Result<Vec
         };
         let name = match kind {
             "chromium" => format!("chrome-{cft}.zip"),
+            "headless-shell" => format!("chrome-headless-shell-{cft}.zip"),
             "lightpanda" => format!("lightpanda-{lp}-linux"),
             other => return Err(format!("entry kind {other}")),
         };
@@ -745,7 +746,11 @@ fn pins(case: &Case, suite: &Path, scratch: &Scratch, host: &Host) -> Result<Vec
 fn manifest(pins: &[Pinned]) -> Result<String, String> {
     let mut sorted: Vec<&Pinned> = pins.iter().collect();
     let key = |p: &Pinned| -> Result<(u8, u8, Vec<u64>), String> {
-        let kind = u8::from(p.kind != "chromium");
+        let kind = match p.kind.as_str() {
+            "chromium" => 0,
+            "headless-shell" => 1,
+            _ => 2,
+        };
         let arch = u8::from(p.arch != "arm64");
         let version = p
             .version
@@ -766,6 +771,7 @@ fn manifest(pins: &[Pinned]) -> Result<String, String> {
         "chromium_sha256",
         "chromium_linux_arm64",
         "chromium_playwright_cdn",
+        "headless_shell_source",
         "lightpanda_source",
         "lightpanda_sha256",
     ];
@@ -786,13 +792,13 @@ fn manifest(pins: &[Pinned]) -> Result<String, String> {
             format!("\"arch\": {}", q(&p.arch)),
             format!("\"version\": {}", q(&p.version)),
         ];
-        if p.kind == "chromium" {
+        if p.kind != "lightpanda" {
             lines.push("\"revision\": \"1\"".to_owned());
         }
         lines.push(format!("\"url\": {}", q(&p.url)));
         lines.push(format!("\"sha256\": {}", q(&p.sha256)));
         lines.push(format!("\"size\": {}", p.size));
-        if p.kind == "chromium" {
+        if p.kind != "lightpanda" {
             lines.push("\"branding\": \"google\"".to_owned());
         }
         out.push_str("    {\n");
@@ -1026,6 +1032,10 @@ fn pre(
             if kind == "lightpanda" {
                 args.push("--lightpanda".to_owned());
             }
+            if kind == "headless-shell" {
+                args.push("--variant".to_owned());
+                args.push("headless-shell".to_owned());
+            }
             args.extend([
                 "--manifest-file".to_owned(),
                 scratch.manifest.to_string_lossy().into_owned(),
@@ -1164,7 +1174,7 @@ fn after(case: &Case, scratch: &Scratch, problems: &mut Vec<String>) -> Result<(
             problems.push(format!("{leftover} was left in the install root"));
         }
     }
-    for kind in ["chromium", "lightpanda"] {
+    for kind in ["chromium", "headless-shell", "lightpanda"] {
         if fs::symlink_metadata(scratch.root.join(kind).join(".current.tmp")).is_ok() {
             problems.push(format!("{kind}/.current.tmp was left behind"));
         }
@@ -1296,16 +1306,16 @@ fn check_info(
             field("version")
         ));
     }
-    let chromium = kind == "chromium";
-    let want_variant = if chromium {
-        serde_json::json!("full")
-    } else {
-        serde_json::Value::Null
-    };
-    let want_policy = if chromium {
-        serde_json::json!("/etc/opt/chrome_for_testing/policies/managed")
-    } else {
-        serde_json::Value::Null
+    let (want_variant, want_policy) = match kind {
+        "chromium" => (
+            serde_json::json!("full"),
+            serde_json::json!("/etc/opt/chrome_for_testing/policies/managed"),
+        ),
+        "headless-shell" => (
+            serde_json::json!("headless-shell"),
+            serde_json::json!("/etc/opt/chrome_for_testing/policies/managed"),
+        ),
+        _ => (serde_json::Value::Null, serde_json::Value::Null),
     };
     if field("variant") != want_variant || field("policy_path") != want_policy {
         problems.push(format!(

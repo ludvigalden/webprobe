@@ -171,6 +171,7 @@ fn checked(
     let overrides = Overrides {
         browser_path: args.browser_path.clone(),
         light_binary: args.light_binary.clone(),
+        variant: None,
     };
     let mut checks = vec![path_check()];
     let mut usable_override = [false; 2];
@@ -195,6 +196,10 @@ fn checked(
                 let overridden = match kind {
                     Kind::Chromium => usable_override[0],
                     Kind::Lightpanda => usable_override[1],
+                    // An override never substitutes for the variant:
+                    // a run that selects the shell resolves this kind
+                    // and nothing else.
+                    Kind::HeadlessShell => false,
                 };
                 let found = kind_checks(root_real.as_deref(), kind, &manifest, overridden);
                 checks.extend(found.checks);
@@ -462,8 +467,8 @@ fn kind_checks(
                 Info::read(&dir).ok()
             }
         };
-        if kind == Kind::Chromium && dir.is_dir() {
-            checks.extend(policy_checks(&version, &dir, read.as_ref()));
+        if matches!(kind, Kind::Chromium | Kind::HeadlessShell) && dir.is_dir() {
+            checks.extend(policy_checks(kind, &version, &dir, read.as_ref()));
         }
     }
     let (check, current) = current_check(
@@ -494,6 +499,14 @@ fn absent_check(kind: Kind, overridden: bool) -> Check {
                 resolve::LIGHT_BINARY_ENV
             ),
         ),
+        Kind::HeadlessShell => Check::ok(
+            name,
+            format!(
+                "{why}; runs select it only through --variant headless-shell or {}, never \
+                 automatically",
+                resolve::VARIANT_ENV
+            ),
+        ),
         Kind::Chromium => Check::fail(
             name,
             Some(Code::BrowserInstallMissing.spelling()),
@@ -508,7 +521,7 @@ fn absent_check(kind: Kind, overridden: bool) -> Check {
 fn missing_code(kind: Kind) -> Code {
     match kind {
         Kind::Lightpanda => Code::LightpandaMissing,
-        Kind::Chromium => Code::BrowserInstallMissing,
+        Kind::Chromium | Kind::HeadlessShell => Code::BrowserInstallMissing,
     }
 }
 
@@ -576,7 +589,7 @@ fn install_check(
         }
     }
     let recognised = match kind {
-        Kind::Chromium => {
+        Kind::Chromium | Kind::HeadlessShell => {
             os == Os::Linux
                 && info.branding.as_deref() == Some("google")
                 && matches!(
@@ -711,12 +724,13 @@ fn current_check(
     )
 }
 
-/// One chromium version's policy state: the client-certificate lock,
-/// leftover per-run policy directories, and where policy is read.
-fn policy_checks(version: &str, dir: &Path, info: Option<&Info>) -> Vec<Check> {
-    let mut checks = vec![mtls_check(version, dir)];
+/// One chromium-kind version's policy state: the client-certificate
+/// lock, leftover per-run policy directories, and where policy is read.
+fn policy_checks(kind: Kind, version: &str, dir: &Path, info: Option<&Info>) -> Vec<Check> {
+    let kind = kind.spelling();
+    let mut checks = vec![mtls_check(kind, version, dir)];
     let runs = dir.join(policy::RUNS);
-    let debris = format!("policy-runs:chromium/{version}");
+    let debris = format!("policy-runs:{kind}/{version}");
     checks.push(match fs::symlink_metadata(&runs) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Check::ok(debris, "no per-run policy directory is left behind")
@@ -765,15 +779,15 @@ fn policy_checks(version: &str, dir: &Path, info: Option<&Info>) -> Vec<Check> {
                  written to either"
             ));
         }
-        checks.push(Check::ok(format!("policy-path:chromium/{version}"), reason));
+        checks.push(Check::ok(format!("policy-path:{kind}/{version}"), reason));
     }
     checks
 }
 
 /// The client-certificate lock, read from the kernel's lock table: the
 /// lock is never taken, so a concurrent run never sees doctor hold it.
-fn mtls_check(version: &str, dir: &Path) -> Check {
-    let name = format!("mtls-lock:chromium/{version}");
+fn mtls_check(kind: &str, version: &str, dir: &Path) -> Check {
+    let name = format!("mtls-lock:{kind}/{version}");
     let path = dir.join(policy::LOCK);
     let meta = match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -988,7 +1002,7 @@ fn launch_check(current: &Current, shared: &Shared, emitter: &mut crate::Termina
     let name = format!("launch:{}/{}", current.kind.spelling(), current.version);
     let class = match current.kind {
         Kind::Lightpanda => Class::Light,
-        Kind::Chromium => Class::Full,
+        Kind::Chromium | Kind::HeadlessShell => Class::Full,
     };
     let (resolved, _inuse) = match resolve::managed(class, current.kind) {
         Ok(found) => found,

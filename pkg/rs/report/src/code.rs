@@ -121,7 +121,11 @@ codes! {
     BrowserInstallBusy => "browser-install-busy", Infra,
         "another process holds the browser install lock";
     BinaryLacksExtensions => "binary-lacks-extensions", Infra,
-        "a headless-shell override was given where extensions are needed";
+        "a headless-shell build was selected where extensions are needed";
+    BinaryLacksClientCert => "binary-lacks-client-cert", Infra,
+        "a headless-shell build was selected where a client certificate is needed";
+    BinaryLacksPersistentProfile => "binary-lacks-persistent-profile", Infra,
+        "a headless-shell build was selected where a persistent profile is needed";
     ProfileVersionNewer => "profile-version-newer", Infra,
         "a persistent profile was written by a newer browser";
     NssToolsMissing => "nss-tools-missing", Infra,

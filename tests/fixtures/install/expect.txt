@@ -171,7 +171,7 @@ bp-current-not-link      4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.
 bp-no-current            4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=remove:chromium/current args="browsers prune --apply --keep-last 0" code=browser-install-missing stderr="no `current`" installed=chromium/2.0.0.1 log=yes
 bp-delete-error          4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good entry=chromium/2.0.0.3/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:2.0.0.3 pre=immutable:chromium/2.0.0.1/INSTALL_INFO args="browsers prune --apply --keep-last 0" partial=chromium/2.0.0.1 present=chromium/2.0.0.1/INSTALL_INFO installed=chromium/2.0.0.2 stderr="logged in" stderr="0 deleted before it" log=yes log-has=event:delete-failed
 bp-install-busy          4  entry=chromium/2.0.0.1/chrome-good entry=chromium/2.0.0.2/chrome-good pre=install:2.0.0.1 pre=install:2.0.0.2 hold=lock args="browsers prune --apply --keep-last 0" code=browser-install-busy min-ms=10000 installed=chromium/2.0.0.1 log=no
-bp-bad-kind              6  args="browsers prune --kind firefox" stderr="expected chromium or lightpanda"
+bp-bad-kind              6  args="browsers prune --kind firefox" stderr="expected chromium, headless-shell or lightpanda"
 bp-relative-root         6  root=relative args="browsers prune" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
 bp-shared-cache          4  root=in-playwright args="browsers prune" code=browser-path-shared-cache
 
@@ -192,3 +192,19 @@ doctor-override-ok       0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0
 doctor-launch            0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:1.0.2 args="doctor --launch" stdout="ok launch:chromium/2.0.0.1: probe grant " stdout="ok launch:lightpanda/1.0.2: probe grant " stdout="Google Chrome for Testing 2.0.0.1"
 doctor-bad-root          6  root=relative args="doctor" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
 doctor-bad-flag          6  args="doctor --frobnicate"
+
+# The headless-shell variant: its own kind beside chromium, installed
+# only through --variant, never selected by a default install, and
+# re-verified, listed, adopted and pruned like any kind.
+install-shell            0  entry=headless-shell/2.0.0.1/headless-good args="browsers install --variant headless-shell" installed=headless-shell/2.0.0.1 current=headless-shell/2.0.0.1 stdout="installed: headless-shell linux" stdout="Google Chrome for Testing 2.0.0.1"
+install-shell-untouched  0  entry=chromium/2.0.0.2/chrome-good entry=headless-shell/2.0.0.1/headless-good args="browsers install --variant headless-shell" installed=headless-shell/2.0.0.1 absent=chromium current=chromium/none current=headless-shell/2.0.0.1 stdout="installed: headless-shell linux"
+install-default-full     0  entry=chromium/2.0.0.2/chrome-good entry=headless-shell/2.0.0.1/headless-good installed=chromium/2.0.0.2 absent=headless-shell current=chromium/2.0.0.2 current=headless-shell/none stdout="installed: chromium linux"
+rerun-shell              0  entry=headless-shell/2.0.0.1/headless-good args="browsers install --variant headless-shell" pre=install:2.0.0.1 installed=headless-shell/2.0.0.1 current=headless-shell/2.0.0.1 stdout="already installed and verified"
+rerun-shell-altered      4  entry=headless-shell/2.0.0.1/headless-good args="browsers install --variant headless-shell" pre=install:2.0.0.1 pre=tamper-binary:headless-shell/2.0.0.1 code=browser-checksum-mismatch present=headless-shell/2.0.0.1
+artifact-shell           0  entry=headless-shell/2.0.0.1/headless-good args="browsers install --variant headless-shell" artifact=pinned installed=headless-shell/2.0.0.1 current=headless-shell/2.0.0.1 recorded-url=headless-shell/2.0.0.1 stdout="installed: headless-shell linux"
+list-shell               0  entry=headless-shell/2.0.0.1/headless-good pre=install:2.0.0.1 args="browsers list" stdout="headless-shell 2.0.0.1 (current)" stdout="1 installed version "
+variant-lightpanda       6  manifest=none args="browsers install --lightpanda --variant headless-shell" stderr="--variant names a chromium build"
+variant-unknown          6  manifest=none args="browsers install --variant nightly" stderr="expected `full` or `headless-shell`"
+bp-shell-kind            0  entry=headless-shell/2.0.0.1/headless-good entry=headless-shell/2.0.0.2/headless-good pre=install:2.0.0.1 pre=install:2.0.0.2 args="browsers prune --apply --kind headless-shell --keep-last 0" gone=headless-shell/2.0.0.1 installed=headless-shell/2.0.0.2 stdout="deleted 1 of 2" log=yes
+bp-shell-inuse           0  entry=headless-shell/2.0.0.1/headless-good entry=headless-shell/2.0.0.2/headless-good entry=headless-shell/2.0.0.3/headless-good pre=install:2.0.0.1 pre=install:2.0.0.2 pre=install:2.0.0.3 hold=inuse:headless-shell/2.0.0.1 args="browsers prune --apply --keep-last 0" stdout="headless-shell/2.0.0.1 version-in-use" stdout="a run holds" gone=headless-shell/2.0.0.2 installed=headless-shell/2.0.0.1 installed=headless-shell/2.0.0.3 log=yes log-has="version-in-use"
+doctor-shell             0  entry=chromium/2.0.0.2/chrome-good entry=headless-shell/2.0.0.1/headless-good pre=install:2.0.0.2 pre=install:2.0.0.1 args="doctor" stdout="ok install:headless-shell/2.0.0.1: verified" stdout="ok current:headless-shell: points at 2.0.0.1" stdout="ok mtls-lock:headless-shell/2.0.0.1" stdout="reads managed policy from /etc/opt/chrome_for_testing/policies/managed" stdout="0 fail"

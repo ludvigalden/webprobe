@@ -33,17 +33,18 @@ else `/tmp/webprobe`.
 
 ## Flags on `run`
 
-| Flag                                 | Effect                                                                                                   |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`                          |
-| `--root DIR`                         | the document root for imports and host-file reads                                                        |
-| `--class light\|full`                | treated exactly like a `class` declaration; conflicting with the document's own declaration is a refusal |
-| `--format text\|ndjson\|json`        | the output encoding (default `text`)                                                                     |
-| `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                    |
-| `--bail`                             | stop at the first FAIL instead of running every matrix cell                                              |
-| `--providers FILE`                   | the provider manifest (see `providers.md`)                                                               |
-| `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)       |
-| `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)      |
+| Flag                                 | Effect                                                                                                                 |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`                                        |
+| `--root DIR`                         | the document root for imports and host-file reads                                                                      |
+| `--class light\|full`                | treated exactly like a `class` declaration; conflicting with the document's own declaration is a refusal               |
+| `--format text\|ndjson\|json`        | the output encoding (default `text`)                                                                                   |
+| `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                                  |
+| `--bail`                             | stop at the first FAIL instead of running every matrix cell                                                            |
+| `--providers FILE`                   | the provider manifest (see `providers.md`)                                                                             |
+| `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                     |
+| `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                    |
+| `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`) |
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot

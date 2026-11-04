@@ -612,10 +612,13 @@ webprobe-drive --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
 `manifest/` is the fixture suite for the browser manifest's form check.
 Each `*.json` file is checked with `xtask manifest --check --file`, and
 `expect.txt` gives its exit and a text its error must contain (`-` for
-none). `base.json` is a valid two-entry manifest; every other case
-breaks it in one way. The committed manifest is checked last and must
-pass. A file listed in no row fails the run, as does a run of zero
-cases. Run it from the repository root with the built xtask binary:
+none). `base.json` is a valid three-entry manifest (two chromium pins
+and the headless-shell pin of the same release); every other case
+breaks it in one way, `shell-wrong-url.json` naming the full build's
+artifact where the shell's is pinned. The committed manifest is checked
+last and must pass. A file listed in no row fails the run, as does a
+run of zero cases. Run it from the repository root with the built xtask
+binary:
 
 ```sh
 tests/fixtures/manifest/run.sh "${CARGO_TARGET_DIR:-target}/debug/xtask"
@@ -656,7 +659,13 @@ on disk), a relative, `..` and shared-cache install root (under
 `~/.cache/ms-playwright` of a symlinked `~/.cache` reached through a
 second alias), and listings that are empty, populated (an in-use lock
 beside a version is not a version), or broken by a `current` naming no
-installed version or a version without a record. Cases with
+installed version or a version without a record. The headless-shell
+variant installs under its own `headless-shell/` kind only through
+`--variant headless-shell` (a default install beside a shell pin never
+selects it, and the shell install moves no other kind's `current`),
+re-verifies and adopts an artifact like any kind, is pruned by name
+with `--kind headless-shell`, and refuses `--variant` beside
+`--lightpanda` or with an unknown value. Cases with
 `artifact=` hand the binary an artifact with `--artifact` (an exact
 copy, a short copy, a missing path, a symlink, a directory, or bytes no
 pin names checked against the built-in manifest under the default
@@ -694,8 +703,9 @@ Every case ends with no staging tree or temporary `current` link left,
 nothing created under `XDG_DATA_HOME`, an empty `TMPDIR`, and no ticket
 or grant record in the ledger. An installed version must carry an
 `INSTALL_INFO` with exactly its sixteen fields, the pinned kind and
-version, `variant` `full` and the Google policy path for chromium (both
-null for lightpanda), a binary that hashes as recorded, and a probe
+version, `variant` `full` and the Google policy path for chromium and
+for the headless-shell kind `variant` `headless-shell` with the same
+policy path (all null for lightpanda), a binary that hashes as recorded, and a probe
 grant id issued by the case's ledger whose lock file stayed. The run
 fails on zero selected cases, on an archive spec no case uses, and on
 an install code (`browser-checksum-mismatch`,

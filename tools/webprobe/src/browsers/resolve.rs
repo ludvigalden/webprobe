@@ -14,7 +14,7 @@ use webprobe_lease::Class;
 use webprobe_report::Code;
 
 use super::info::{self, Info};
-use super::{CURRENT, root};
+use super::{CURRENT, Variant, root};
 use crate::Failure;
 use crate::manifest::{self, Kind};
 
@@ -22,6 +22,10 @@ use crate::manifest::{self, Kind};
 pub(crate) const BROWSER_PATH_ENV: &str = "WEBPROBE_BROWSER_PATH";
 /// The light-class override; the `--light-binary` flag wins over it.
 pub(crate) const LIGHT_BINARY_ENV: &str = "WEBPROBE_LIGHT_BINARY";
+/// The chromium variant a run selects; the `--variant` flag wins over
+/// it. `headless-shell` is chosen only through this, never
+/// automatically.
+pub(crate) const VARIANT_ENV: &str = "WEBPROBE_VARIANT";
 
 /// A version's in-use lock is `<version>` plus this, beside the
 /// version directory, so removing a version never unlinks its lock.
@@ -59,6 +63,9 @@ pub(crate) struct Resolved {
     pub(crate) sha256: String,
     /// The managed install's kind and version.
     installed: Option<(Kind, String)>,
+    /// The managed chromium variant, `full` or `headless-shell`; an
+    /// override resolves no variant.
+    variant: Option<&'static str>,
     inuse_path: Option<PathBuf>,
     /// The managed version's directory and the policy path its record
     /// names; an override has neither.
@@ -72,6 +79,17 @@ impl Resolved {
         self.installed.as_ref().map(|(_, version)| version.as_str())
     }
 
+    /// Whether this is the headless-shell build: by the managed
+    /// variant, or by an override binary's own file name, the only
+    /// thing an override carries.
+    pub(crate) fn is_headless_shell(&self) -> bool {
+        self.variant == Some("headless-shell")
+            || self.path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy().to_ascii_lowercase();
+                name.contains("headless-shell") || name.contains("headless_shell")
+            })
+    }
+
     /// The run record's `browser` object; `launch` stays null until the
     /// leased launch proof fills it.
     pub(crate) fn record(&self) -> Value {
@@ -83,6 +101,7 @@ impl Resolved {
             "sha256": self.sha256,
             "kind": self.installed.as_ref().map(|(kind, _)| kind.spelling()),
             "version": self.installed.as_ref().map(|(_, version)| version.as_str()),
+            "variant": self.variant,
             "inuse_lock": self.inuse_path,
             "launch": null,
         })
@@ -99,22 +118,27 @@ pub(crate) struct InUse {
 pub(crate) struct Overrides {
     pub(crate) browser_path: Option<PathBuf>,
     pub(crate) light_binary: Option<PathBuf>,
+    pub(crate) variant: Option<Variant>,
 }
 
 /// Resolve `class` to one binary. A managed binary's in-use lock is
 /// taken before it is verified, so a prune cannot remove it between the
-/// check and the launch.
+/// check and the launch. A headless-shell variant resolves the shell
+/// kind's own install; an override is the caller's explicit choice and
+/// an invalid one is refused by name, never replaced by the managed
+/// install.
 pub(crate) fn resolve(
     class: Class,
     overrides: &Overrides,
 ) -> Result<(Resolved, Option<InUse>), Failure> {
     let kind = match class {
         Class::Light => Kind::Lightpanda,
-        _ => Kind::Chromium,
+        _ => match overrides.variant {
+            Some(Variant::HeadlessShell) => Kind::HeadlessShell,
+            _ => Kind::Chromium,
+        },
     };
     if let Some((given, _)) = given(class, overrides) {
-        // An override is the caller's explicit choice: an invalid one is
-        // refused by name, never replaced by the managed install.
         return overridden(class, &given).map(|resolved| (resolved, None));
     }
     managed(class, kind).map(|(resolved, inuse)| (resolved, Some(inuse)))
@@ -172,6 +196,7 @@ pub(crate) fn overridden(class: Class, given: &Path) -> Result<Resolved, Failure
         given: Some(given.to_path_buf()),
         sha256,
         installed: None,
+        variant: None,
         inuse_path: None,
         version_dir: None,
         policy_path: None,
@@ -237,6 +262,11 @@ pub(crate) fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Fai
             given: None,
             sha256: checked.sha256,
             installed: Some((kind, version)),
+            variant: match kind {
+                Kind::Chromium => Some("full"),
+                Kind::HeadlessShell => Some("headless-shell"),
+                Kind::Lightpanda => None,
+            },
             inuse_path: Some(inuse_path),
             version_dir: Some(version_dir),
             policy_path: checked.info.policy_path,

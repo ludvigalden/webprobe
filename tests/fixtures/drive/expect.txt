@@ -133,6 +133,18 @@ exec-profile-fresh-full          mode=exec doc=profile-fresh class=full seed=pro
 exec-profile-newer-full          mode=exec doc=profile-reuse class=full seed=profile-seed root=scratch newer-marker=reuse exit=4 codes=profile-version-newer
 exec-ext-pair-full               mode=exec doc=ext-pair class=full seed=ext-pair root=scratch exit=0
 exec-ext-shell-full              mode=exec doc=ext-shell class=full shell-stub=1 exit=4 codes=binary-lacks-extensions
+# The headless-shell variant on the managed install: selected only
+# through the flag or WEBPROBE_VARIANT, never automatically; the shell
+# renders and captures like the full build, and a document naming
+# extension, persistent-profile or client-cert refuses by name before
+# any lease — a refusal, never a downgrade to another build.
+exec-shell-run-full              mode=exec doc=shell-run class=full exit=0 page=shot.html args=--variant,headless-shell
+exec-shell-env-full              mode=exec doc=shell-run class=full exit=0 page=shot.html env=WEBPROBE_VARIANT:headless-shell
+exec-shell-ext-full              mode=exec doc=ext-shell class=full exit=4 codes=binary-lacks-extensions args=--variant,headless-shell
+exec-shell-profile-full          mode=exec doc=profile-reuse class=full root=scratch exit=4 codes=binary-lacks-persistent-profile args=--variant,headless-shell
+exec-shell-cert-full             mode=exec doc=cert class=full certs=1 root=scratch exit=4 codes=binary-lacks-client-cert profiles-clean=1 args=--variant,headless-shell
+exec-shell-override-full         mode=exec doc=shell-run class=full shell-stub=1 exit=6 args=--variant,headless-shell stderr=managed
+exec-shell-under-light           mode=exec doc=pass class=light exit=6 args=--variant,headless-shell stderr=light
 exec-sw-allow-full               mode=exec doc=sw-allow class=full exit=0 serves=1
 exec-sw-block-full               mode=exec doc=sw-block class=full exit=0 serves=1
 exec-https-ok-full               mode=exec doc=https-ok class=full tls=1 exit=0
