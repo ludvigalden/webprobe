@@ -12,6 +12,8 @@ probe "exec-reads" {
         style "css=#pill" as=pill-style { props "background-color" "height" }
         expect "${pill-style.background-color}" eq "rgb(31, 95, 153)" label="design-token colour"
         expect "${pill-style.height}" eq "44px"
+        list "css=#pill" as=pill-list { field colour style "background-color" }
+        expect "${pill-list[0]}" contains "rgb(31, 95, 153)" label="a style field of one list item"
         box "css=#pill" as=pill-box
         expect "${pill-box.width}" eq "200" label="fixed width"
         expect "${pill-box.height}" eq "44"

@@ -74,6 +74,14 @@ impl CdpPage {
             page.subscribe("Runtime.exceptionThrown"),
             page.subscribe("Log.entryAdded"),
         ];
+        // The console read keeps its own channels: every line of the
+        // page's console, from this attach on, not only what a guard
+        // judges.
+        self.console = vec![
+            page.subscribe("Runtime.consoleAPICalled"),
+            page.subscribe("Log.entryAdded"),
+        ];
+        self.console_lines = Vec::new();
         self.net = Some(NetWatch {
             sent: page.subscribe("Network.requestWillBeSent"),
             done: page.subscribe("Network.loadingFinished"),
@@ -132,6 +140,30 @@ impl CdpPage {
             }
         }
         events
+    }
+
+    /// Fold every console event since the last fold into the page's
+    /// console line buffer. Like the guards, the channels end with the
+    /// transport; a drained channel is never an error of its own.
+    pub(crate) fn drain_console(&mut self) {
+        let mine = self
+            .session
+            .as_ref()
+            .map(|session| session.session_id.clone());
+        let mut lines = Vec::new();
+        for inbox in &self.console {
+            while let Ok(event) = inbox.try_recv() {
+                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
+                    && theirs != mine
+                {
+                    continue;
+                }
+                if let Some(line) = console_line(&event) {
+                    lines.push(line);
+                }
+            }
+        }
+        self.console_lines.extend(lines);
     }
 
     /// `wait <target> <state>`: poll the element's state until it holds
@@ -378,6 +410,53 @@ fn track(inflight: &mut BTreeSet<String>, event: &Event) {
             inflight.remove(&id);
         }
         _ => {}
+    }
+}
+
+/// One protocol event as a console line, or none. The schema's four
+/// levels cover what the protocol reports; its extra kinds map onto
+/// the nearest one.
+fn console_line(event: &Event) -> Option<(String, String)> {
+    let text_of = |value: &Json| value.as_str().map(str::to_owned).unwrap_or_default();
+    match event.method.as_str() {
+        "Runtime.consoleAPICalled" => {
+            let kind = event.params.get("type").and_then(Json::as_str)?;
+            let level = match kind {
+                "error" => "error",
+                "warning" => "warning",
+                "info" | "system" | "other" => "info",
+                _ => "log",
+            }
+            .to_owned();
+            let text = event
+                .params
+                .get("args")
+                .and_then(Json::as_array)
+                .map(|args| {
+                    args.iter()
+                        .map(|arg| {
+                            arg.get("value")
+                                .map(text_of)
+                                .unwrap_or_else(|| text_of(arg.get("description").unwrap_or(arg)))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .unwrap_or_default();
+            Some((level, text))
+        }
+        "Log.entryAdded" => {
+            let entry = event.params.get("entry")?;
+            let level = match entry.get("level").and_then(Json::as_str) {
+                Some("error") => "error",
+                Some("warning") => "warning",
+                Some("info") => "info",
+                _ => "log",
+            }
+            .to_owned();
+            Some((level, text_of(entry.get("text").unwrap_or(&Json::Null))))
+        }
+        _ => None,
     }
 }
 

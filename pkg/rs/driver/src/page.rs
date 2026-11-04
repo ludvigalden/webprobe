@@ -250,6 +250,9 @@ pub trait BrowserDriver {
         &mut self,
         area: webprobe_kdl::types::StorageArea,
     ) -> Result<Vec<(String, String)>, PageError>;
+    /// The current page's console lines since it attached, oldest
+    /// first: each its level and its text.
+    fn read_console(&mut self) -> Result<Vec<(String, String)>, PageError>;
     /// The context's extra request headers, applied to every page it
     /// opens and to the current page now.
     fn set_extra_headers(&mut self, headers: &[(String, String)]) -> Result<(), PageError>;
@@ -334,6 +337,10 @@ pub struct CdpPage {
     pub(crate) pointer: (f64, f64),
     /// The guard channels, subscribed when the target attached.
     pub(crate) watch: Vec<std::sync::mpsc::Receiver<crate::transport::Event>>,
+    /// The console channels, subscribed when the target attached, and
+    /// the lines they have accumulated for a `console` read.
+    pub(crate) console: Vec<std::sync::mpsc::Receiver<crate::transport::Event>>,
+    pub(crate) console_lines: Vec<(String, String)>,
     /// The network accounting, armed when the target attached, and why
     /// it could not be when it could not.
     pub(crate) net: Option<crate::waits::NetWatch>,
@@ -376,6 +383,8 @@ impl CdpPage {
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             watch: Vec::new(),
+            console: Vec::new(),
+            console_lines: Vec::new(),
             net: None,
             net_error: None,
             shared_profile: false,
@@ -842,6 +851,14 @@ impl BrowserDriver for CdpPage {
         fields: &[ListField],
         limit: Option<u64>,
     ) -> Result<Vec<Vec<Option<String>>>, PageError> {
+        // A `style` field reads computed style, so the list carries the
+        // same capability the plain style read gates.
+        if fields
+            .iter()
+            .any(|field| matches!(field.kind, FieldKind::Style))
+        {
+            self.gate(Capability::Layout)?;
+        }
         let (_, root, _) = self.parts(locator)?;
         let mut cells = String::new();
         for field in fields {
@@ -870,9 +887,17 @@ impl BrowserDriver for CdpPage {
                     format!("(function(e){{return e.getAttribute({name});}})")
                 }
                 FieldKind::Style => {
-                    return Err(PageError::Backend(Error::Protocol(
-                        "a style list field reached the driver".into(),
-                    )))
+                    let property = serde_json::to_string(
+                        field.attr_name.as_deref().unwrap_or(&field.name),
+                    )
+                    .map_err(|error| {
+                        PageError::Backend(Error::Protocol(format!("the style property: {error}")))
+                    })?;
+                    format!(
+                        "(function(e){{const v=document.defaultView\
+                         .getComputedStyle(e).getPropertyValue({property}).trim();\
+                         return v===''?null:v;}})"
+                    )
                 }
             };
             cells.push_str(&format!(
@@ -1377,6 +1402,12 @@ impl BrowserDriver for CdpPage {
         area: webprobe_kdl::types::StorageArea,
     ) -> Result<Vec<(String, String)>, PageError> {
         self.read_storage_impl(area)
+    }
+
+    fn read_console(&mut self) -> Result<Vec<(String, String)>, PageError> {
+        self.gate(Capability::ConsoleEvents)?;
+        self.drain_console();
+        Ok(self.console_lines.clone())
     }
 
     fn set_extra_headers(&mut self, headers: &[(String, String)]) -> Result<(), PageError> {

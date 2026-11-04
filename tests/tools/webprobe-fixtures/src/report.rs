@@ -87,7 +87,8 @@ pub(crate) fn suite(
         .collect();
     let mut failures = census(dir, &cases)?;
     let ledger = manifest::ledger(&dir.join("reachability.txt"))?;
-    failures.extend(reachability(&ledger, &cases, vet));
+    let drive = drive_manifest(&dir.join("..").join("drive").join("expect.txt"))?;
+    failures.extend(reachability(&ledger, &cases, vet, &drive));
     let mut states = BTreeMap::new();
     for row in &ledger {
         *states.entry(row.state.clone()).or_default() += 1;
@@ -432,11 +433,42 @@ fn pairs(cases: &[Case]) -> Vec<String> {
     failures
 }
 
+/// The drive suite's manifest: each real-browser census case and the
+/// exit its `exit=` names. Cases without `exit=` witness no exit row;
+/// the report suite never runs a drive case, it checks the ledger's
+/// drive witnesses against this list.
+fn drive_manifest(path: &Path) -> Result<BTreeMap<String, i32>, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut words = line.split_whitespace();
+        let Some(name) = words.next() else {
+            continue;
+        };
+        if let Some(exit) = words.find_map(|word| {
+            word.strip_prefix("exit=")
+                .and_then(|e| e.parse::<i32>().ok())
+        }) {
+            out.insert(name.to_owned(), exit);
+        }
+    }
+    Ok(out)
+}
+
 /// The ledger names every exit row and precedence pair exactly once
-/// with a known state, each `binary` entry points at a vet case with
-/// the right exit, and each row and pair has a precedence case whose
-/// exit agrees with the order.
-fn reachability(ledger: &[manifest::Reach], cases: &[Case], vet: &[Case]) -> Vec<String> {
+/// with a known state, each `binary` entry points at a vet or drive
+/// case with the right exit, and each row and pair has a precedence
+/// case whose exit agrees with the order.
+fn reachability(
+    ledger: &[manifest::Reach],
+    cases: &[Case],
+    vet: &[Case],
+    drive: &BTreeMap<String, i32>,
+) -> Vec<String> {
     let mut failures = Vec::new();
     let mut wanted: BTreeMap<String, i32> = BTreeMap::new();
     for row in ROWS {
@@ -471,29 +503,68 @@ fn reachability(ledger: &[manifest::Reach], cases: &[Case], vet: &[Case]) -> Vec
             ));
             continue;
         }
-        let detail = match row.state.as_str() {
-            "binary" => "vet",
-            "report" => "owner",
-            _ => "reason",
-        };
-        let Some(value) = row.options.get(detail).filter(|value| !value.is_empty()) else {
-            failures.push(format!(
-                "reachability: {} is {} but names no {detail}=",
-                row.key, row.state
-            ));
-            continue;
-        };
         if row.state == "binary" {
-            match vet.iter().find(|case| &case.name == value) {
-                None => failures.push(format!(
-                    "reachability: {}: vet case {value} does not exist",
+            // A binary row names at least one witness — a vet case or a
+            // drive case — and every witness it names must exist with
+            // the row's exit.
+            let named = row
+                .options
+                .iter()
+                .filter(|(key, _)| key.as_str() == "vet" || key.as_str() == "drive");
+            let mut any = false;
+            for (key, value) in named {
+                if value.is_empty() {
+                    failures.push(format!(
+                        "reachability: {} is binary but its {key}= names nothing",
+                        row.key
+                    ));
+                    any = true;
+                    continue;
+                }
+                match key.as_str() {
+                    "vet" => match vet.iter().find(|case| &case.name == value) {
+                        None => failures.push(format!(
+                            "reachability: {}: vet case {value} does not exist",
+                            row.key
+                        )),
+                        Some(case) if case.exit != exit => failures.push(format!(
+                            "reachability: {}: vet case {value} expects exit {}, not {exit}",
+                            row.key, case.exit
+                        )),
+                        Some(_) => {}
+                    },
+                    _ => match drive.get(value) {
+                        None => failures.push(format!(
+                            "reachability: {}: drive case {value} does not exist",
+                            row.key
+                        )),
+                        Some(want) if *want != exit => failures.push(format!(
+                            "reachability: {}: drive case {value} expects exit {want}, not {exit}",
+                            row.key
+                        )),
+                        Some(_) => {}
+                    },
+                }
+                any = true;
+            }
+            if !any {
+                failures.push(format!(
+                    "reachability: {} is binary but names no vet= or drive= witness",
                     row.key
-                )),
-                Some(case) if case.exit != exit => failures.push(format!(
-                    "reachability: {}: vet case {value} expects exit {}, not {exit}",
-                    row.key, case.exit
-                )),
-                Some(_) => {}
+                ));
+            }
+        } else {
+            let detail = if row.state == "report" {
+                "owner"
+            } else {
+                "reason"
+            };
+            let named = row.options.get(detail).filter(|value| !value.is_empty());
+            if named.is_none() {
+                failures.push(format!(
+                    "reachability: {} is {} but names no {detail}=",
+                    row.key, row.state
+                ));
             }
         }
     }

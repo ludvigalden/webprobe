@@ -2,7 +2,7 @@ probe "run-full" {
     class full
     base "https://site.example.test"
     page {
-        console as=lines
+        provider inbox otp as=code
         goto "/"
         text "css=h1" as=title
         expect "${title}" contains "Example"

@@ -3,11 +3,12 @@
 # plants a learned record for one fixed key and resolves the
 # reservation in one fenced round.
 #
-# Class defaults: light 96 MiB / 250 mc, full 768 MiB / 1000 mc.
-# Learned peaks apply from 3 runs. Clamps: memory in
-# [ceil(0.5 x default), min(ceil(1.5 x learned), budget)], CPU in
-# [default, budget]; when a floor passes its ceiling the floor wins.
-# A declared value wins field by field; one below the default refuses.
+# Class defaults: light 64 MiB / 300 mc, full 640 MiB / 1250 mc,
+# measured 2026-11-04 from leased runs. Learned peaks apply from 3
+# runs. Clamps: memory in [ceil(0.5 x default), min(ceil(1.5 x
+# learned), budget)], CPU in [default, budget]; when a floor passes its
+# ceiling the floor wins. A declared value wins field by field; one
+# below the default refuses `under-reserve`.
 #
 # Inputs: class=light|full; declared=<mib|->,<mc|->;
 # learn=absent|<runs>,<mib>,<mc>|file:<name>|symlink|dir|fifo|big;
@@ -17,64 +18,64 @@
 # A row with ignored= also folds a sample at release and must find the
 # file untouched and the sample kept out.
 
-absent-light            ok  class=light learn=absent mem=96 cpu=250 mo=default co=default
-absent-full             ok  class=full  learn=absent mem=768 cpu=1000 mo=default co=default
-runs-1                  ok  class=light learn=1,60,300 mem=96 cpu=250 mo=default co=default learning=1
-runs-2                  ok  class=full  learn=2,1500,1800 mem=768 cpu=1000 mo=default co=default learning=2
+absent-light            ok  class=light learn=absent mem=64 cpu=300 mo=default co=default
+absent-full             ok  class=full  learn=absent mem=640 cpu=1250 mo=default co=default
+runs-1                  ok  class=light learn=1,60,300 mem=64 cpu=300 mo=default co=default learning=1
+runs-2                  ok  class=full  learn=2,1500,1800 mem=640 cpu=1250 mo=default co=default learning=2
 runs-3                  ok  class=light learn=3,60,300 mem=60 cpu=300 mo=learned co=learned
 runs-9                  ok  class=light learn=9,60,300 mem=60 cpu=300 mo=learned co=learned
 learned-raises          ok  class=full  learn=3,1500,1800 mem=1500 cpu=1800 mo=learned co=learned
-learned-lowers          ok  class=full  learn=3,400,1000 mem=400 cpu=1000 mo=learned co=learned
+learned-lowers          ok  class=full  learn=3,400,1000 mem=400 cpu=1250 mo=learned co=clamped
 
-mem-floor-under         ok  class=light learn=3,47,300 mem=48 cpu=300 mo=clamped co=learned
-mem-floor-equal         ok  class=light learn=3,48,300 mem=48 cpu=300 mo=learned co=learned
-mem-floor-over          ok  class=light learn=3,49,300 mem=49 cpu=300 mo=learned co=learned
-full-mem-floor-under    ok  class=full  learn=3,383,1000 mem=384 cpu=1000 mo=clamped co=learned
-full-mem-floor-equal    ok  class=full  learn=3,384,1000 mem=384 cpu=1000 mo=learned co=learned
+mem-floor-under         ok  class=light learn=3,31,300 mem=32 cpu=300 mo=clamped co=learned
+mem-floor-equal         ok  class=light learn=3,32,300 mem=32 cpu=300 mo=learned co=learned
+mem-floor-over          ok  class=light learn=3,33,300 mem=33 cpu=300 mo=learned co=learned
+full-mem-floor-under    ok  class=full  learn=3,319,1250 mem=320 cpu=1250 mo=clamped co=learned
+full-mem-floor-equal    ok  class=full  learn=3,320,1250 mem=320 cpu=1250 mo=learned co=learned
 mem-budget-over         ok  class=light learn=3,3126,300 mem=3125 cpu=300 mo=clamped co=learned
 mem-budget-equal        ok  class=light learn=3,3125,300 mem=3125 cpu=300 mo=learned co=learned
 mem-budget-under        ok  class=light learn=3,3124,300 mem=3124 cpu=300 mo=learned co=learned
-cpu-floor-under         ok  class=light learn=3,60,249 mem=60 cpu=250 mo=learned co=clamped
-cpu-floor-equal         ok  class=light learn=3,60,250 mem=60 cpu=250 mo=learned co=learned
-cpu-floor-over          ok  class=light learn=3,60,251 mem=60 cpu=251 mo=learned co=learned
-full-cpu-floor-under    ok  class=full  learn=3,800,999 mem=800 cpu=1000 mo=learned co=clamped
+cpu-floor-under         ok  class=light learn=3,60,299 mem=60 cpu=300 mo=learned co=clamped
+cpu-floor-equal         ok  class=light learn=3,60,300 mem=60 cpu=300 mo=learned co=learned
+cpu-floor-over          ok  class=light learn=3,60,301 mem=60 cpu=301 mo=learned co=learned
+full-cpu-floor-under    ok  class=full  learn=3,800,1249 mem=800 cpu=1250 mo=learned co=clamped
 cpu-budget-over         ok  class=light learn=3,60,3201 mem=60 cpu=3200 mo=learned co=clamped
 cpu-budget-equal        ok  class=light learn=3,60,3200 mem=60 cpu=3200 mo=learned co=learned
 cpu-budget-under        ok  class=light learn=3,60,3199 mem=60 cpu=3199 mo=learned co=learned
-# 1.5 x learned sits under the floor: ceil(1.5 x 31) = 47 < 48, and
-# ceil(1.5 x 32) = 48 = floor. The floor wins; the 1.5 x term alone can
+# 1.5 x learned sits under the floor: ceil(1.5 x 20) = 30 < 32, and
+# ceil(1.5 x 21) = 32 = floor. The floor wins; the 1.5 x term alone can
 # never pull a learned value down, since x <= 1.5 x.
-ceiling-under-floor     ok  class=light learn=3,31,300 mem=48 cpu=300 mo=clamped co=learned
-ceiling-at-floor        ok  class=light learn=3,32,300 mem=48 cpu=300 mo=clamped co=learned
-ceiling-not-applied     ok  class=full  learn=3,1000,1000 mem=1000 cpu=1000 mo=learned co=learned
-both-clamped            ok  class=full  learn=3,9000,1 mem=3125 cpu=1000 mo=clamped co=clamped
+ceiling-under-floor     ok  class=light learn=3,20,300 mem=32 cpu=300 mo=clamped co=learned
+ceiling-at-floor        ok  class=light learn=3,21,300 mem=32 cpu=300 mo=clamped co=learned
+ceiling-not-applied     ok  class=full  learn=3,1000,1300 mem=1000 cpu=1300 mo=learned co=learned
+both-clamped            ok  class=full  learn=3,9000,1 mem=3125 cpu=1250 mo=clamped co=clamped
 # memory.max 1073741824 B: budget floor(0.2 x 1 GiB) = 214748364 B = 204 MiB.
 small-budget-ceiling    ok  class=light learn=3,300,300 memmax=1073741824 mem=204 cpu=300 mo=clamped co=learned
-floor-above-budget      ok  class=full  learn=3,300,1000 memmax=1073741824 mem=384 cpu=1000 mo=clamped co=learned
+floor-above-budget      ok  class=full  learn=3,300,1300 memmax=1073741824 mem=320 cpu=1300 mo=clamped co=learned
 
 declared-wins           ok  class=light learn=3,60,300 declared=200,500 mem=200 cpu=500 mo=declared co=declared
 declared-mem-only       ok  class=light learn=3,60,300 declared=200,- mem=200 cpu=300 mo=declared co=learned
-declared-cpu-only       ok  class=full  learn=absent declared=-,1500 mem=768 cpu=1500 mo=default co=declared
-declared-over-clamp     ok  class=light learn=3,3126,3201 declared=97,251 mem=97 cpu=251 mo=declared co=declared
-declared-over-learning  ok  class=light learn=2,60,300 declared=100,- mem=100 cpu=250 mo=declared co=default learning=2
-declared-at-default     ok  class=light learn=absent declared=96,250 mem=96 cpu=250 mo=declared co=declared
-declared-over-budget    ok  class=light learn=absent declared=4000,- mem=4000 cpu=250 mo=declared co=default
-under-reserve-mem       under-reserve class=light learn=3,60,300 declared=95,-
-under-reserve-cpu       under-reserve class=full  learn=absent declared=-,999
+declared-cpu-only       ok  class=full  learn=absent declared=-,1500 mem=640 cpu=1500 mo=default co=declared
+declared-over-clamp     ok  class=light learn=3,3126,3201 declared=65,301 mem=65 cpu=301 mo=declared co=declared
+declared-over-learning  ok  class=light learn=2,60,300 declared=100,- mem=100 cpu=300 mo=declared co=default learning=2
+declared-at-default     ok  class=light learn=absent declared=64,300 mem=64 cpu=300 mo=declared co=declared
+declared-over-budget    ok  class=light learn=absent declared=4000,- mem=4000 cpu=300 mo=declared co=default
+under-reserve-mem       under-reserve class=light learn=3,60,300 declared=63,-
+under-reserve-cpu       under-reserve class=full  learn=absent declared=-,1249
 declared-ignored        ok  class=light learn=file:garbage.json declared=200,500 mem=200 cpu=500 mo=declared co=declared ignored=ledger-record-invalid
 
-ignored-garbage         ok  class=light learn=file:garbage.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-truncated       ok  class=light learn=file:truncated.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-truncated
-ignored-empty           ok  class=full  learn=file:empty.json mem=768 cpu=1000 mo=default co=default ignored=ledger-record-truncated
-ignored-version-2       ok  class=light learn=file:version-2.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-version
-ignored-runs-zero       ok  class=light learn=file:runs-zero.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-mem-zero        ok  class=light learn=file:mem-zero.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-mem-float       ok  class=light learn=file:mem-float.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-sha-upper       ok  class=light learn=file:sha-upper.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-other-key       ok  class=light learn=file:other-key.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-other-class     ok  class=light learn=file:other-class.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-field-unknown   ok  class=light learn=file:field-unknown.json mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-symlink         ok  class=light learn=symlink mem=96 cpu=250 mo=default co=default ignored=ledger-io
-ignored-dir             ok  class=light learn=dir mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
-ignored-fifo            ok  class=full  learn=fifo mem=768 cpu=1000 mo=default co=default ignored=ledger-record-invalid
-ignored-big             ok  class=light learn=big mem=96 cpu=250 mo=default co=default ignored=ledger-record-invalid
+ignored-garbage         ok  class=light learn=file:garbage.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-truncated       ok  class=light learn=file:truncated.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-truncated
+ignored-empty           ok  class=full  learn=file:empty.json mem=640 cpu=1250 mo=default co=default ignored=ledger-record-truncated
+ignored-version-2       ok  class=light learn=file:version-2.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-version
+ignored-runs-zero       ok  class=light learn=file:runs-zero.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-mem-zero        ok  class=light learn=file:mem-zero.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-mem-float       ok  class=light learn=file:mem-float.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-sha-upper       ok  class=light learn=file:sha-upper.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-other-key       ok  class=light learn=file:other-key.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-other-class     ok  class=light learn=file:other-class.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-field-unknown   ok  class=light learn=file:field-unknown.json mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-symlink         ok  class=light learn=symlink mem=64 cpu=300 mo=default co=default ignored=ledger-io
+ignored-dir             ok  class=light learn=dir mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid
+ignored-fifo            ok  class=full  learn=fifo mem=640 cpu=1250 mo=default co=default ignored=ledger-record-invalid
+ignored-big             ok  class=light learn=big mem=64 cpu=300 mo=default co=default ignored=ledger-record-invalid

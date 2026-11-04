@@ -1,0 +1,17 @@
+probe "exec-console" {
+    class light
+    // The page logs an error line on purpose; a failing console guard
+    // would end the run before the reads prove the capture.
+    guard console=warn
+    base "{{BASE}}"
+    page {
+        goto "/"
+        console as=lines
+        console level=error as=errors
+        console level=error pattern="error line" as=matched
+        expect "${lines.count}" eq 4
+        expect "${lines[3]}" contains "error line"
+        expect "${errors.count}" eq 1
+        expect "${matched.count}" eq 1
+    }
+}

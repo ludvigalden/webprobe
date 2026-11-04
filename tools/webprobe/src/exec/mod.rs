@@ -522,6 +522,23 @@ impl Interp<'_> {
         }
     }
 
+    /// `provider <name> <op>`: a consumer-owned provider call. No
+    /// provider transport exists in this build, so the call is refused
+    /// by name — the outcome D8 gives a provider that cannot be
+    /// reached — and no step of the run executes past it.
+    fn provider(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Provider { provider, op, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        Err(Failure::coded(
+            Code::ProviderUnreachable,
+            format!(
+                "the provider `{provider}` cannot be reached, so `{op}` never runs: \
+                 no provider transport is wired into this build"
+            ),
+        ))
+    }
+
     /// One step. Infrastructure failures end the run; step errors are
     /// recorded and abort their sequence; refusals end the run by name.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
@@ -682,10 +699,11 @@ impl Interp<'_> {
             Step::Http { .. } => self.http(step),
             Step::Response { .. } => self.response(step),
             Step::Download { .. } => self.download(step),
-            Step::StorageRead { .. } | Step::CookiesRead { .. } => {
+            Step::StorageRead { .. } | Step::CookiesRead { .. } | Step::ConsoleRead { .. } => {
                 self.ensure_open()?;
                 self.read(step)
             }
+            Step::Provider { .. } => self.provider(step),
             Step::SetCookie { .. } | Step::ClearCookies { .. } => self.jar(step),
             Step::ExtraHeaders { .. }
             | Step::Route { .. }
@@ -1008,6 +1026,28 @@ impl Interp<'_> {
                             .collect(),
                     )
                 }),
+            Step::ConsoleRead { level, pattern, .. } => self.driver.read_console().map(|lines| {
+                let wanted = level.map(|level| match level {
+                    webprobe_kdl::types::ConsoleLevel::Log => "log",
+                    webprobe_kdl::types::ConsoleLevel::Info => "info",
+                    webprobe_kdl::types::ConsoleLevel::Warning => "warning",
+                    webprobe_kdl::types::ConsoleLevel::Error => "error",
+                });
+                Val::List(
+                    lines
+                        .into_iter()
+                        .filter(|(line_level, _)| wanted.is_none_or(|wanted| wanted == line_level))
+                        .map(|(line_level, text)| {
+                            Row::Item(Scalar::Str(format!("{line_level}: {text}")))
+                        })
+                        .filter(|row| {
+                            pattern
+                                .as_deref()
+                                .is_none_or(|text| row.render().contains(text))
+                        })
+                        .collect(),
+                )
+            }),
             Step::CookiesRead { name, url, .. } => {
                 let resolved = match url {
                     Some(url) => match self.interp(url) {
@@ -3573,6 +3613,8 @@ fn site_of(step: &Step) -> &Site {
         | Step::Download { site, .. }
         | Step::StorageRead { site, .. }
         | Step::CookiesRead { site, .. }
+        | Step::ConsoleRead { site, .. }
+        | Step::Provider { site, .. }
         | Step::SetCookie { site, .. }
         | Step::ClearCookies { site, .. }
         | Step::ExtraHeaders { site, .. }
@@ -3648,6 +3690,8 @@ fn name_of(step: &Step) -> &str {
         Step::Download { .. } => "download",
         Step::StorageRead { .. } => "storage",
         Step::CookiesRead { .. } => "cookies",
+        Step::ConsoleRead { .. } => "console",
+        Step::Provider { .. } => "provider",
         Step::SetCookie { .. } => "set-cookie",
         Step::ClearCookies { .. } => "clear-cookies",
         Step::ExtraHeaders { .. } => "extra-headers",
@@ -3793,7 +3837,9 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::Glob { label, .. }
         | Step::Group { label, .. }
         | Step::Matrix { label, .. }
-        | Step::Print { label, .. } => label.as_deref(),
+        | Step::Print { label, .. }
+        | Step::ConsoleRead { label, .. }
+        | Step::Provider { label, .. } => label.as_deref(),
         _ => None,
     }
 }
@@ -3835,7 +3881,9 @@ fn optional_of(step: &Step) -> bool {
         | Step::SetAttr { optional, .. }
         | Step::RemoveAttr { optional, .. }
         | Step::InFrame { optional, .. }
-        | Step::Env { optional, .. } => *optional,
+        | Step::Env { optional, .. }
+        | Step::ConsoleRead { optional, .. }
+        | Step::Provider { optional, .. } => *optional,
         _ => false,
     }
 }
@@ -3881,7 +3929,9 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::Response { timeout_ms, .. }
         | Step::Download { timeout_ms, .. }
         | Step::StorageRead { timeout_ms, .. }
-        | Step::CookiesRead { timeout_ms, .. } => *timeout_ms,
+        | Step::CookiesRead { timeout_ms, .. }
+        | Step::ConsoleRead { timeout_ms, .. }
+        | Step::Provider { timeout_ms, .. } => *timeout_ms,
         _ => None,
     }
 }
@@ -3906,7 +3956,9 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::Response { capture, .. }
         | Step::Download { capture, .. }
         | Step::StorageRead { capture, .. }
-        | Step::CookiesRead { capture, .. } => capture.as_deref(),
+        | Step::CookiesRead { capture, .. }
+        | Step::ConsoleRead { capture, .. }
+        | Step::Provider { capture, .. } => capture.as_deref(),
         _ => None,
     }
 }
@@ -3932,6 +3984,8 @@ fn secret_of(step: &Step) -> bool {
         | Step::Download { secret, .. }
         | Step::StorageRead { secret, .. }
         | Step::CookiesRead { secret, .. }
+        | Step::ConsoleRead { secret, .. }
+        | Step::Provider { secret, .. }
         | Step::Let { secret, .. } => *secret,
         _ => false,
     }
@@ -3956,7 +4010,9 @@ fn show_of(step: &Step) -> SchemaShow {
         | Step::Response { show, .. }
         | Step::Download { show, .. }
         | Step::StorageRead { show, .. }
-        | Step::CookiesRead { show, .. } => *show,
+        | Step::CookiesRead { show, .. }
+        | Step::ConsoleRead { show, .. }
+        | Step::Provider { show, .. } => *show,
         _ => SchemaShow::None,
     }
 }

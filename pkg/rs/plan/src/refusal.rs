@@ -124,6 +124,8 @@ codes! {
         "`optional=#true` on a read that has no absence to absorb";
     LoopBoundZero => "loop-bound-zero",
         "a loop bound of zero";
+    RetryUntilConditionMissing => "retry-until-condition-missing",
+        "a `retry-until` with no `until` condition to retry toward";
     LocatorMalformed => "locator-malformed",
         "a locator that does not follow the locator grammar";
     LocatorOrdinal => "locator-ordinal",

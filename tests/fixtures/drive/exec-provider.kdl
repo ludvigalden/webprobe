@@ -1,8 +1,9 @@
-probe "exec-unimplemented" {
+probe "exec-provider" {
     class light
     base "{{BASE}}"
     page {
-        console as=lines
+        goto "/"
+        provider inbox otp as=code
         text "css=h1" as=heading
         expect "${heading}" eq "Exec fixture"
     }

@@ -8,10 +8,10 @@
 # record after the last fold; then= the reservation it resolves to
 # (<mib>,<mc>,<mem origin>,<cpu origin>).
 
-one                 ok class=light samples=60,300 want=1,60,300 then=96,250,default,default
-two                 ok class=light samples=60,300;80,200 want=2,70,250 then=96,250,default,default
-three               ok class=light samples=60,300;80,200;41,301 want=3,56,276 then=56,276,learned,learned
+one                 ok class=light samples=60,300 want=1,60,300 then=64,300,default,default
+two                 ok class=light samples=60,300;80,200 want=2,70,250 then=64,300,default,default
+three               ok class=light samples=60,300;80,200;41,301 want=3,56,276 then=56,300,learned,clamped
 newest-dominates    ok class=full  samples=400,1000;400,1000;2000,2000 want=3,1200,1500 then=1200,1500,learned,learned
-round-up            ok class=light samples=1,1;2,2 want=2,2,2 then=96,250,default,default
-three-clamped       ok class=light samples=10,10;10,10;10,10 want=3,10,10 then=48,250,clamped,clamped
-four                ok class=full  samples=800,1000;1000,1200;600,1400;801,1001 want=4,776,1126 then=776,1126,learned,learned
+round-up            ok class=light samples=1,1;2,2 want=2,2,2 then=64,300,default,default
+three-clamped       ok class=light samples=10,10;10,10;10,10 want=3,10,10 then=32,300,clamped,clamped
+four                ok class=full  samples=800,1000;1000,1200;600,1400;801,1001 want=4,776,1126 then=776,1250,learned,clamped

@@ -11,18 +11,20 @@
 #                             precedence case still shows the order.
 #
 # The suite fails when a row or pair is missing, listed twice, or
-# carries any other state. Rows 1, 3 and 5 are claimed here only at the
-# report crate's contract: no verb reaches them until documents run.
+# carries any other state. Every exit row a browser can reach is
+# `binary` through a drive case of the real-browser suite (`drive=`),
+# most also through a vet case (`vet=`); rows 1, 3 and 5 are proven
+# only there, because no refusal path constructs them.
 # row or pair      state                     detail
-row=0              binary                    vet=accept/minimal.kdl
-row=1              report                    owner="the run verb, once documents execute against a leased browser"
+row=0              binary                    vet=accept/minimal.kdl drive=exec-pass-full
+row=1              binary                    drive=exec-fail-expect
 row=2              binary                    vet=refusals/capture-only.kdl
-row=3              report                    owner="the run verb, once documents execute against a leased browser"
-row=4              binary                    vet=input/over-cap
-row=5              report                    owner="the run verb, once documents execute against a leased browser"
+row=3              binary                    drive=exec-locator-zero
+row=4              binary                    vet=input/over-cap drive=exec-crash-light
+row=5              binary                    drive=exec-vacuous
 row=6              binary                    vet=input/unknown-flag
-row=130            binary                    vet=interrupt/read-copy-sigint
-row=143            binary                    vet=interrupt/read-copy-sigterm
+row=130            binary                    vet=interrupt/read-copy-sigint drive=exec-sigint-mid-run
+row=143            binary                    vet=interrupt/read-copy-sigterm drive=exec-sigterm-mid-run
 pair=6>2           binary                    vet=input/unknown-flag
 pair=6>130/143     binary                    vet=interrupt/usage-sigint
 pair=6>4           binary                    vet=input/bad-root-broken-state

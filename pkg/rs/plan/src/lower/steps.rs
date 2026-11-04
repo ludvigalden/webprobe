@@ -174,12 +174,26 @@ fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
                 );
             }
         }
-        "retry-until" if node.prop("max").and_then(Scalar::number) == Some(0) => {
-            lowering.refuse(
-                Code::LoopBoundZero,
-                at,
-                "`retry-until max=0` never polls".to_owned(),
-            );
+        "retry-until" => {
+            if node.prop("max").and_then(Scalar::number) == Some(0) {
+                lowering.refuse(
+                    Code::LoopBoundZero,
+                    at,
+                    "`retry-until max=0` never polls".to_owned(),
+                );
+            }
+            let until = node
+                .children
+                .iter()
+                .any(|child| lowering.forest.docs[at.doc].nodes[*child].name == "until");
+            if !until {
+                lowering.refuse(
+                    Code::RetryUntilConditionMissing,
+                    at,
+                    "`retry-until` names no `until` condition, so there is nothing to retry toward"
+                        .to_owned(),
+                );
+            }
         }
         "expect" | "if" | "until" | "is" => comparison(lowering, at),
         "matrix" => dead_axes(lowering, at),

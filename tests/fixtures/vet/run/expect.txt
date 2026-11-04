@@ -2,9 +2,10 @@
 # lease under the run id, attach the grant's scope, launch the binary
 # once under the grant, drive it over CDP and execute the document's
 # steps. The suite is hermetic: the served page does not exist, so its
-# documents begin with a `console` read — a node kind with no executor yet
-# — and a run that launches stops there, exiting 4 `driver-unavailable`
-# and naming the node. The real-browser execution lives in the drive
+# documents begin with a `provider` call — no provider transport
+# exists, so a run that launches stops there, exiting 4
+# `provider-unreachable` and naming the provider. The real-browser
+# execution lives in the drive
 # suite. A binary that cannot be resolved is refused by name before
 # the queue, so such a run never leases. A launched case drives a real
 # CDP proof: the stand-in is `cdpstub` (this suite's own binary, bound
@@ -23,8 +24,8 @@
 # Only run needs the ledger: a ledger that cannot mint the run id
 # stops it with exit 4 by name before any run directory exists.
 # case                 exit  codes  options
-stop-full              4     -      doc=full.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable" stderr-also="console"
-stop-light             4     -      doc=light.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable" stderr-also="console"
+stop-full              4     -      doc=full.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" stderr-also="inbox"
+stop-light             4     -      doc=light.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" stderr-also="inbox"
 refused                2     opaque-under-light  doc=refused.kdl verb=run granted=no outcome=none
 lease-timeout          4     -      doc=light.kdl verb=run light=stub blocker=yes lease-timeout=1s granted=no outcome=timeout queued-min=1000 ticket-lock=yes stderr="lease-timeout"
 lease-timeout-zero     6     -      doc=light.kdl args="run --lease-timeout 0" runs=0
@@ -54,19 +55,19 @@ class-conflict         2     class-conflict  doc=class-conflict.kdl verb=run arg
 # it is invalid; else the managed `current`, re-hashed against its
 # record, with its version's in-use lock held for the run; else a named
 # refusal. PATH is never consulted.
-override-flag-full     4     -      doc=full.kdl verb=run full=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
-override-flag-light    4     -      doc=light.kdl verb=run light=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
-flag-beats-env         4     -      doc=full.kdl verb=run full=cdpstub via=flag env-also=WEBPROBE_BROWSER_PATH:missing granted=yes outcome=granted source=override launched=yes stderr="driver-unavailable"
-managed-full           4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="driver-unavailable"
-managed-light          4     -      doc=light.kdl verb=run install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="driver-unavailable"
-override-beats-managed 4     -      doc=full.kdl verb=run install=chromium full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="driver-unavailable"
+override-flag-full     4     -      doc=full.kdl verb=run full=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable"
+override-flag-light    4     -      doc=light.kdl verb=run light=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable"
+flag-beats-env         4     -      doc=full.kdl verb=run full=cdpstub via=flag env-also=WEBPROBE_BROWSER_PATH:missing granted=yes outcome=granted source=override launched=yes stderr="provider-unreachable"
+managed-full           4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable"
+managed-light          4     -      doc=light.kdl verb=run install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable"
+override-beats-managed 4     -      doc=full.kdl verb=run install=chromium full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable"
 launch-fails-full      4     -      doc=full.kdl verb=run full=broken granted=yes outcome=granted source=override launched=no stderr="backend-launch-failed"
 launch-fails-light     4     -      doc=light.kdl verb=run light=broken granted=yes outcome=granted source=override launched=no stderr="backend-launch-failed"
 invalid-override-no-fallback 4  -   doc=full.kdl verb=run install=chromium full=missing granted=no outcome=none source=none stderr="browser-path-missing"
 managed-inuse-held     4     -      doc=full.kdl verb=run install=chromium hold-inuse=yes granted=no outcome=none source=none min-ms=10000 stderr="browser-install-busy"
 managed-tampered       4     -      doc=full.kdl verb=run install=chromium tamper=yes granted=no outcome=none source=none stderr="browser-checksum-mismatch"
 managed-light-tampered 4     -      doc=light.kdl verb=run install=lightpanda tamper=yes granted=no outcome=none source=none stderr="browser-checksum-mismatch"
-managed-external       4     -      doc=full.kdl verb=run install=chromium install-root=default artifact=pinned-foreign granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="driver-unavailable"
+managed-external       4     -      doc=full.kdl verb=run install=chromium install-root=default artifact=pinned-foreign granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable"
 managed-local-untrusted 4    -      doc=full.kdl verb=run install=chromium install-root=default granted=no outcome=none source=none stderr="browser-checksum-mismatch"
 full-none              4     -      doc=full.kdl verb=run granted=no outcome=none source=none stderr="browser-install-missing"
 light-none             4     -      doc=light.kdl verb=run granted=no outcome=none source=none stderr="lightpanda-missing"

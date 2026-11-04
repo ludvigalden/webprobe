@@ -676,7 +676,36 @@ pub enum Step {
         label: Option<String>,
         value: String,
     },
-    /// A node whose kind has no executor yet, named for the refusal.
+    /// `provider <name> <op>`: a consumer-owned provider call. This build
+    /// carries no provider transport, so the executor refuses every call
+    /// by name — the D8 outcome for a provider that cannot be reached.
+    Provider {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        provider: String,
+        op: String,
+        inputs: Vec<(String, Value)>,
+    },
+    /// `console`: the page's console lines since it attached, filtered.
+    ConsoleRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        level: Option<webprobe_kdl::types::ConsoleLevel>,
+        pattern: Option<String>,
+    },
+    /// A schema node the totality table classifies as executed whose
+    /// match arm went missing: unreachable while the table and the arms
+    /// agree, kept so drift refuses by name instead of running nothing.
     Unimplemented {
         site: Site,
         name: String,
@@ -820,20 +849,216 @@ pub struct Serve {
     pub csp: Option<String>,
 }
 
-/// Header children that configure the run, not execute in it.
-const HEADER: &[&str] = &[
-    "class", "wait-cap", "base", "root", "guard", "timeout", "param", "serve", "reserve", "forbid",
-    "import",
+/// Every schema node that stands as a step has an executor in `step`'s
+/// match. The two lists together must cover exactly the schema's nodes:
+/// an unclassified node fails the build, and removing one executor name
+/// fails it the same way.
+const EXECUTORS: &[&str] = &[
+    // Structure that executes.
+    "context",
+    "page",
+    "close-page",
+    "in-frame",
+    // Navigation.
+    "goto",
+    "reload",
+    "back",
+    "forward",
+    // Interaction.
+    "click",
+    "fill",
+    "press",
+    "hover",
+    "focus",
+    "check",
+    "uncheck",
+    "tap",
+    "blur",
+    "scroll",
+    "select",
+    "upload",
+    "mouse-path",
+    "wheel",
+    "viewport",
+    "emulate",
+    "remove",
+    "hide",
+    "set-attr",
+    "remove-attr",
+    "clear-cookies",
+    "set-cookie",
+    "extra-headers",
+    "route",
+    // Waits.
+    "wait",
+    "wait-load",
+    "wait-network-idle",
+    "wait-animations-settled",
+    "wait-fonts",
+    "wait-url",
+    "wait-at-least",
+    "retry-until",
+    // Reads.
+    "url",
+    "title",
+    "text",
+    "html",
+    "value",
+    "attr",
+    "list",
+    "count",
+    "style",
+    "box",
+    "overflow-x",
+    "natural",
+    "hit-test",
+    "storage",
+    "cookies",
+    "console",
+    "cls",
+    // Checks.
+    "expect",
+    "expect-fields",
+    "expect-focused",
+    "expect-ordered",
+    "expect-same-set",
+    // Capture and network.
+    "screenshot",
+    "pixels",
+    "download",
+    "http",
+    "response",
+    // Escape hatches.
+    "eval",
+    "init-script",
+    // Values, flow and providers.
+    "let",
+    "const-from",
+    "read-file",
+    "glob",
+    "env",
+    "provider",
+    "print",
+    "group",
+    "if",
+    "each",
+    "repeat",
+    "matrix",
+    "include",
 ];
 
-/// The node names whose typed values configure the browser process or
-/// the context it opens, so they never become steps.
-const PROCESS_NODES: &[&str] = &[
+/// Every other schema node: headers, process and context options, the
+/// roots, and the children a parent's typed value absorbs — none is a
+/// step of its own, so the walk skips them.
+const STRUCTURAL: &[&str] = &[
+    "probe",
+    "fragment",
+    "provider-spec",
+    // Header.
+    "class",
+    "wait-cap",
+    "base",
+    "root",
+    "guard",
+    "timeout",
+    "param",
+    "serve",
+    "reserve",
+    "forbid",
+    "import",
+    // Process and context options.
     "persistent-profile",
     "extension",
     "client-cert",
     "ignore-https-errors",
+    "service-workers",
+    // Children a parent's typed value absorbs.
+    "else",
+    "until",
+    "axis",
+    "input",
+    "field",
+    "is",
+    "rect",
+    "header",
 ];
+
+const fn same_name(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn listed(list: &[&str], name: &str) -> bool {
+    let mut i = 0;
+    while i < list.len() {
+        if same_name(list[i], name) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// The two lists name exactly the schema's nodes, each once, and share
+/// no name: every step-capable node has an executor, and no classified
+/// node is both.
+const fn nodes_are_total() -> bool {
+    let groups = webprobe_kdl::DECLARATIONS.nodes;
+    let mut declared = 0;
+    let mut g = 0;
+    while g < groups.len() {
+        let mut n = 0;
+        while n < groups[g].len() {
+            let name = groups[g][n].name;
+            let executed = listed(EXECUTORS, name);
+            let structural = listed(STRUCTURAL, name);
+            if executed == structural {
+                return false;
+            }
+            declared += 1;
+            n += 1;
+        }
+        g += 1;
+    }
+    let mut i = 0;
+    while i < EXECUTORS.len() {
+        let mut j = i + 1;
+        while j < EXECUTORS.len() {
+            if same_name(EXECUTORS[i], EXECUTORS[j]) {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < STRUCTURAL.len() {
+        let mut j = i + 1;
+        while j < STRUCTURAL.len() {
+            if same_name(STRUCTURAL[i], STRUCTURAL[j]) {
+                return false;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    declared == EXECUTORS.len() + STRUCTURAL.len()
+}
+
+const _: () = assert!(
+    nodes_are_total(),
+    "every schema node must be classified once: an executor or structural"
+);
 
 /// The executable program of a lowered document: the entry probe's (or
 /// fragment document's) body with every `include` expanded at its site,
@@ -924,15 +1149,13 @@ fn collect_process(lowering: &Lowering<'_, '_>, at: At, item: &Item, process: &m
 }
 
 /// Append the step for one node; an `include` lowers to one step that
-/// runs the fragment's body in the fragment's own scope.
+/// runs the fragment's body in the fragment's own scope. A structural
+/// node never reaches here as a step — the totality table says which
+/// nodes execute.
 fn child_of(lowering: &Lowering<'_, '_>, at: At, into: &mut Vec<Step>) {
     let node = lowering.forest.node(at);
     let name = node.name.clone();
-    if name == "fragment"
-        || name == "service-workers"
-        || HEADER.contains(&name.as_str())
-        || PROCESS_NODES.contains(&name.as_str())
-    {
+    if STRUCTURAL.contains(&name.as_str()) {
         return;
     }
     if name == "include"
@@ -972,8 +1195,10 @@ fn child_of(lowering: &Lowering<'_, '_>, at: At, into: &mut Vec<Step>) {
     into.push(step(lowering, at, &name, node.item));
 }
 
-/// The step for one node: a typed variant for a kind with an executor,
-/// or [`Step::Unimplemented`] naming the node.
+/// The step for one node: a typed variant per executor. The totality
+/// table sends only executor-classified names here, so the fallback
+/// fires only if the table and the match drift apart — it refuses by
+/// name then, never running nothing.
 fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) -> Step {
     use webprobe_kdl::Item;
     let site = lowering.forest.node(at).site.clone();
@@ -1091,6 +1316,8 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 )
             });
             let Some(check) = check else {
+                // Vet refuses a `retry-until` with no `until`; this is
+                // the unreachable residual of a refused form.
                 return unimplemented(Some("a `retry-until` without its `until`".to_owned()));
             };
             Step::RetryUntil {
@@ -1142,42 +1369,32 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             target: read.target.as_str().to_owned(),
             name: read.name.clone(),
         },
-        ("list", Some(Item::ListRead(read))) => {
-            let style = read.fields.as_ref().is_some_and(|fields| {
-                fields
-                    .iter()
-                    .any(|field| matches!(field.kind, FieldKind::Style))
-            });
-            if style {
-                return unimplemented(Some("a `style` list field".to_owned()));
-            }
-            Step::ListRead {
-                site,
-                label: label(read.label.as_ref()),
-                optional: read.optional,
-                timeout_ms: read.timeout_ms,
-                capture: capture(read.r#as.as_ref()),
-                secret: read.secret,
-                show: read.show,
-                target: read.target.as_str().to_owned(),
-                fields: read
-                    .fields
-                    .as_ref()
-                    .map(|fields| {
-                        fields
-                            .iter()
-                            .map(|field| Field {
-                                name: field.name.as_str().to_owned(),
-                                kind: field.kind,
-                                of: field.of.as_ref().map(|of| of.as_str().to_owned()),
-                                attr_name: field.attr_name.clone(),
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-                limit: read.limit,
-            }
-        }
+        ("list", Some(Item::ListRead(read))) => Step::ListRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            target: read.target.as_str().to_owned(),
+            fields: read
+                .fields
+                .as_ref()
+                .map(|fields| {
+                    fields
+                        .iter()
+                        .map(|field| Field {
+                            name: field.name.as_str().to_owned(),
+                            kind: field.kind,
+                            of: field.of.as_ref().map(|of| of.as_str().to_owned()),
+                            attr_name: field.attr_name.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            limit: read.limit,
+        },
         ("count", Some(Item::Count(read))) => Step::Count {
             site,
             label: label(read.label.as_ref()),
@@ -1490,6 +1707,27 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             into: read.r#as.as_str().to_owned(),
             optional: read.optional,
         },
+        ("provider", Some(Item::ProviderCall(call))) => Step::Provider {
+            site,
+            label: label(call.label.as_ref()),
+            optional: call.optional,
+            timeout_ms: call.timeout_ms,
+            capture: capture(call.r#as.as_ref()),
+            secret: call.secret,
+            show: call.show,
+            provider: call.provider.as_str().to_owned(),
+            op: call.op.as_str().to_owned(),
+            inputs: call
+                .inputs
+                .as_ref()
+                .map(|inputs| {
+                    inputs
+                        .iter()
+                        .map(|(key, input)| (key.clone(), input.value.clone()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
         ("print", Some(Item::Print(print))) => Step::Print {
             site,
             label: label(print.label.as_ref()),
@@ -1560,6 +1798,17 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             show: read.show,
             name: read.name.clone(),
             url: read.url.as_ref().map(|url| url.as_str().to_owned()),
+        },
+        ("console", Some(Item::ConsoleRead(read))) => Step::ConsoleRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            level: read.level,
+            pattern: read.pattern.clone(),
         },
         ("set-cookie", Some(Item::SetCookie(set))) => Step::SetCookie {
             site,
@@ -1910,25 +2159,20 @@ fn op_of(spelled: &str) -> Option<Op> {
         .map(|(_, op)| *op)
 }
 
-/// The child steps of a container node, includes expanded. The
-/// `axis` and `until` children are fields of their parents, never
-/// steps of their own.
+/// The child steps of a container node, includes expanded. The child
+/// names the totality table calls structural are fields of their
+/// parents, never steps of their own, and [`child_of`] skips them.
 fn children(lowering: &Lowering<'_, '_>, at: At) -> Vec<Step> {
     let mut built = Vec::new();
     for child in lowering.forest.node(at).children.clone() {
-        let child_at = At {
-            doc: at.doc,
-            node: child,
-        };
-        let name = lowering.forest.node(child_at).name.as_str();
-        if name == "axis"
-            || name == "until"
-            || name == "service-workers"
-            || PROCESS_NODES.contains(&name)
-        {
-            continue;
-        }
-        child_of(lowering, child_at, &mut built);
+        child_of(
+            lowering,
+            At {
+                doc: at.doc,
+                node: child,
+            },
+            &mut built,
+        );
     }
     built
 }

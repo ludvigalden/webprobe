@@ -132,9 +132,13 @@ pub fn run() -> ExitCode {
         return ExitCode::from(2);
     }
     let mut report = Report::default();
+    let mut witnesses: Vec<(String, String)> = Vec::new();
     for row in rows {
         if !only.is_empty() && only != row.name {
             continue;
+        }
+        if let Some(witnessed) = row.options.iter().find_map(|o| o.strip_prefix("witness=")) {
+            witnesses.push((row.name.clone(), witnessed.to_owned()));
         }
         let case = Case {
             class: row.options.iter().any(|o| o == "class=full"),
@@ -263,12 +267,56 @@ pub fn run() -> ExitCode {
             scratch_root: row.options.iter().any(|o| o == "root=scratch"),
             certs: row.options.iter().any(|o| o == "certs=1"),
             shell_stub: row.options.iter().any(|o| o == "shell-stub=1"),
+            broken_stub: row.options.iter().any(|o| o == "broken-stub=1"),
+            signal: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("signal="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
             profiles_clean: row.options.iter().any(|o| o == "profiles-clean=1"),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
     }
+    report.check("reachability witnesses", {
+        if only.is_empty() {
+            witness_ledger(&fixtures, &witnesses)
+        } else {
+            Ok(())
+        }
+    });
     report.finish()
+}
+
+/// Every `witness=` case pins the reachability ledger: the exit row it
+/// witnesses must be `binary` there, naming this case as its drive
+/// witness, so a reachable row cannot be demoted unnoticed.
+fn witness_ledger(fixtures: &Path, witnesses: &[(String, String)]) -> Result<(), String> {
+    if witnesses.is_empty() {
+        return Err("no case carries witness=; the exit rows have no drive proof".to_owned());
+    }
+    let ledger = fixtures
+        .parent()
+        .ok_or("the fixtures path names no parent")?
+        .join("report")
+        .join("reachability.txt");
+    let text = fs::read_to_string(&ledger).map_err(|e| format!("{}: {e}", ledger.display()))?;
+    for (case, row) in witnesses {
+        let pinned = format!("drive={case}");
+        let found = text.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            words.next() == Some(&format!("row={row}"))
+                && words.next() == Some("binary")
+                && words.any(|word| word == pinned)
+        });
+        if !found {
+            return Err(format!(
+                "reachability.txt lists row={row} without `binary drive={case}`"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// One manifest row: a case and its options.
@@ -351,6 +399,11 @@ struct Case {
     /// Pass an executable stub named like a headless-shell build as
     /// the browser override.
     shell_stub: bool,
+    /// Pass an executable stub that resolves and exits 1 at launch, so
+    /// the run's own launch fails by name.
+    broken_stub: bool,
+    /// The signal an exec-signal case delivers mid-drive, INT or TERM.
+    signal: String,
     /// The profile tree under the state home must hold nothing once
     /// the run is over.
     profiles_clean: bool,
@@ -371,6 +424,10 @@ fn drive(
     let result = match case.mode.as_str() {
         "unknown-light" => unknown_light(binary, fixtures, &dir, &case.stderr_has),
         "exec" => exec_case(binary, light, fixtures, &dir, case, name),
+        "exec-signal" => exec_signal(binary, light, fixtures, &dir, case, name),
+        "exec-crash" => exec_crash(binary, light, fixtures, &dir, case, name),
+        "exec-lease-timeout" => exec_lease_timeout(binary, light, fixtures, &dir, case, name),
+        "ax-cost" => ax_cost(fixtures, &dir, name),
         "serve" => serve_journey(binary, fixtures, &dir),
         "serve-occupied" => serve_occupied(binary, fixtures, &dir),
         "serve-readiness" => serve_readiness(binary, fixtures, &dir),
@@ -1229,8 +1286,8 @@ fn unknown_light(
         Some(4) => {}
         other => return Err(format!("exit {other:?}, want 4; stderr {stderr:?}")),
     }
-    if !stderr.contains("driver-unavailable") {
-        return Err(format!("stderr lacks the seam: {stderr:?}"));
+    if !stderr.contains("provider-unreachable") {
+        return Err(format!("stderr lacks the refusal: {stderr:?}"));
     }
     if !stderr.contains(stderr_word) {
         return Err(format!("stderr lacks {stderr_word:?}: {stderr:?}"));
@@ -1528,9 +1585,10 @@ fn exec_case(
     if binary.is_empty() {
         return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
     }
+    let class = if case.class { "full" } else { "light" };
     let doc = fs::read_to_string(fixtures.join(format!("exec-{}.kdl", case.doc)))
         .map_err(|e| format!("the exec document: {e}"))?;
-    let class = if case.class { "full" } else { "light" };
+
     let doc = doc.replace("{{CLASS}}", class);
     let page = Page::serve(&fixtures.join(&case.page))?;
     let doc = doc.replace("{{BASE}}", page.url.trim_end_matches('/'));
@@ -1606,6 +1664,14 @@ fn exec_case(
     if case.shell_stub {
         let stub = dir.join("chrome-headless-shell");
         fs::write(&stub, "#!/bin/sh\nexit 0\n").map_err(|e| format!("{}: {e}", stub.display()))?;
+        set_executable(&stub)?;
+        extra_args.push("--browser-path".to_owned());
+        extra_args.push(stub.to_string_lossy().into_owned());
+    }
+    if case.broken_stub {
+        // Resolves, then dies at launch: the run's own launch failure.
+        let stub = dir.join("chrome-broken");
+        fs::write(&stub, "#!/bin/sh\nexit 1\n").map_err(|e| format!("{}: {e}", stub.display()))?;
         set_executable(&stub)?;
         extra_args.push("--browser-path".to_owned());
         extra_args.push(stub.to_string_lossy().into_owned());
@@ -2022,6 +2088,522 @@ fn step_durations(result: &Value) -> Vec<i64> {
     }
     visit(result, &mut found);
     found
+}
+
+/// One running `webprobe run`: its stdout lines stream to a channel, so
+/// a case can act the moment a step record appears mid-drive.
+struct LiveRun {
+    child: std::process::Child,
+    lines: std::sync::mpsc::Receiver<String>,
+    stderr: std::sync::mpsc::Receiver<String>,
+}
+
+impl LiveRun {
+    /// Wait for the first stderr line that says the grant stands: the
+    /// run is driving by then. stdout buffers until the run ends, so
+    /// stderr — which carries the lease events — is the live channel.
+    fn until_granted(&self) -> Result<(), String> {
+        let until = Instant::now() + Duration::from_secs(60);
+        loop {
+            match self.stderr.recv_timeout(Duration::from_millis(250)) {
+                Ok(line) if line.contains("lease granted") => return Ok(()),
+                Ok(_) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("the run's stderr ended before its grant".to_owned());
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if Instant::now() > until {
+                return Err("no lease granted line within 60 s".to_owned());
+            }
+        }
+    }
+
+    /// The run's verdict: its exit status, and both streams whole.
+    fn finish(mut self) -> Result<(Option<i32>, String, String), String> {
+        let status = self.child.wait().map_err(|e| format!("the child: {e}"))?;
+        let mut stdout = String::new();
+        while let Ok(line) = self.lines.try_recv() {
+            stdout.push_str(&line);
+            stdout.push('\n');
+        }
+        let mut stderr = String::new();
+        while let Ok(line) = self.stderr.try_recv() {
+            stderr.push_str(&line);
+            stderr.push('\n');
+        }
+        Ok((status.code(), stdout, stderr))
+    }
+}
+
+/// The command one live census case runs, the state root its records
+/// land under, and the served page the run navigates to — the caller
+/// keeps the page for the run's life.
+fn live_command(
+    binary: &str,
+    light: &str,
+    dir: &Path,
+    case: &Case,
+    fixtures: &Path,
+) -> Result<(Command, PathBuf, Page), String> {
+    let state = dir.join("state");
+    fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let canonical = fixtures
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", fixtures.display()))?;
+    let repo = canonical
+        .ancestors()
+        .nth(3)
+        .ok_or("the fixtures path names no repo root")?
+        .to_path_buf();
+    let page = Page::serve(&fixtures.join(&case.page))?;
+    // Text: its stderr carries the lease events live, where the ndjson
+    // encoding buffers stdout until the run ends.
+    let mut command = Command::new(binary);
+    command.arg("run").arg("--format").arg("text");
+    for arg in &case.args {
+        command.arg(arg);
+    }
+    command.arg("--root").arg(&repo);
+    if !case.class {
+        command.arg("--light-binary").arg(light);
+    }
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("XDG_STATE_HOME", &state);
+    if case.class {
+        command.env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+    }
+    for (name, value) in &case.envs {
+        command.env(name, value);
+    }
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Ok((command, state, page))
+}
+
+/// One census case's document, its `{{CLASS}}` and the served page's
+/// `{{BASE}}` rewritten.
+fn live_doc(fixtures: &Path, case: &Case, base: &str) -> Result<String, String> {
+    let class = if case.class { "full" } else { "light" };
+    let doc = fs::read_to_string(fixtures.join(format!("exec-{}.kdl", case.doc)))
+        .map_err(|e| format!("the exec document: {e}"))?;
+
+    Ok(doc.replace("{{CLASS}}", class).replace("{{BASE}}", base))
+}
+
+/// Spawn one live run and feed it its document.
+fn spawn_live(mut command: Command, doc: &str) -> Result<LiveRun, String> {
+    let mut child = command.spawn().map_err(|e| format!("the run: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("the child's stdin is not piped")?;
+    let text = doc.to_owned();
+    // The feed thread ends once the child has taken the document; the
+    // case never waits on it, and the pipe's close ends it either way.
+    thread::spawn(move || {
+        let _ = stdin.write_all(text.as_bytes());
+    });
+    let (out_send, out_recv) = std::sync::mpsc::channel::<String>();
+    let (err_send, err_recv) = std::sync::mpsc::channel::<String>();
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or("the child's stdout is not piped")?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or("the child's stderr is not piped")?;
+    thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if out_send.send(line.trim_end().to_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    thread::spawn(move || {
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stderr);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if err_send.send(line.trim_end().to_owned()).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    Ok(LiveRun {
+        child,
+        lines: out_recv,
+        stderr: err_recv,
+    })
+}
+
+/// Every descendant pid of `pid`, breadth-first through every task's
+/// `children` file.
+fn descendants(pid: u32) -> Vec<u32> {
+    let mut found = Vec::new();
+    let mut frontier = vec![pid];
+    while let Some(one) = frontier.pop() {
+        let tasks = format!("/proc/{one}/task");
+        let Ok(entries) = fs::read_dir(&tasks) else {
+            continue;
+        };
+        for task in entries.flatten() {
+            let Ok(text) = fs::read_to_string(task.path().join("children")) else {
+                continue;
+            };
+            for word in text.split_whitespace() {
+                if let Ok(child) = word.parse::<u32>()
+                    && !found.contains(&child)
+                {
+                    found.push(child);
+                    frontier.push(child);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// A signal mid-drive, after a step record proves the run is executing:
+/// the run ends 130 (INT) or 143 (TERM) with its grant released, the
+/// scope gone and the browser dead.
+fn exec_signal(
+    binary: &str,
+    light: &str,
+    fixtures: &Path,
+    dir: &Path,
+    case: &Case,
+    name: &str,
+) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
+    }
+    let which = match case.signal.as_str() {
+        "INT" => (libc::SIGINT, 130, "sigint"),
+        "TERM" => (libc::SIGTERM, 143, "sigterm"),
+        other => return Err(format!("signal={other} is not INT or TERM")),
+    };
+    let (command, state, page) = live_command(binary, light, dir, case, fixtures)?;
+    let base = page.url.trim_end_matches('/').to_owned();
+    let doc = live_doc(fixtures, case, &base)?;
+    let live = spawn_live(command, &doc)?;
+    // The grant line is the live marker; the document's waits then hold
+    // the run mid-drive for well longer than this delay.
+    live.until_granted()?;
+    thread::sleep(Duration::from_secs(6));
+    let pid = live.child.id();
+    signal(pid, which.0).map_err(|e| format!("signal {}: {e}", which.2))?;
+    let (exit, stdout, stderr) = live.finish()?;
+    drop(page);
+    match exit {
+        Some(code) if code == which.1 => {}
+        other => {
+            return Err(format!(
+                "exit {other:?}, want {}; stderr {stderr:?}, stdout {stdout:?}",
+                which.1
+            ));
+        }
+    }
+    // The interrupted verdict's record names the code; the streams say
+    // the signal in prose.
+    if !stderr.contains(which.2.to_uppercase().as_str())
+        && !stdout.contains(which.2.to_uppercase().as_str())
+    {
+        return Err(format!("neither stream names the signal: {stderr:?}"));
+    }
+    let record = run_record(&state.join("webprobe").join("runs"))?;
+    if record.get("exit_code") != Some(&json!(which.1)) {
+        return Err(format!(
+            "run.json exit_code {:?} is not {}",
+            record.get("exit_code"),
+            which.1
+        ));
+    }
+    // As the vet interrupt cases witness, the interrupted record names
+    // the signal in its reason.
+    let record_path = {
+        let mut found = Vec::new();
+        fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    walk(&path, found);
+                } else if path.file_name().is_some_and(|n| n == "run.json") {
+                    found.push(path);
+                }
+            }
+        }
+        walk(&state.join("webprobe").join("runs"), &mut found);
+        found
+    };
+    let spelled = format!("interrupted by {}", which.2.to_uppercase());
+    let said = record_path.iter().any(|path| {
+        fs::read_to_string(path)
+            .map(|text| text.contains(&spelled))
+            .unwrap_or(false)
+    });
+    if !said {
+        return Err(format!("run.json does not say {spelled:?}"));
+    }
+    released_clean(&record, light, case)?;
+    println!(
+        "  {name}: exit {} mid-drive with the grant released",
+        which.1
+    );
+    Ok(())
+}
+
+/// The browser killed mid-drive: the next browser-touching step learns
+/// the crash by name and the run ends through the infra row 4.
+fn exec_crash(
+    binary: &str,
+    light: &str,
+    fixtures: &Path,
+    dir: &Path,
+    case: &Case,
+    name: &str,
+) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
+    }
+    let (command, state, page) = live_command(binary, light, dir, case, fixtures)?;
+    let base = page.url.trim_end_matches('/').to_owned();
+    let doc = live_doc(fixtures, case, &base)?;
+    let live = spawn_live(command, &doc)?;
+    // The browser is up and the run driving once the grant stands; the
+    // document then waits well past this delay.
+    live.until_granted()?;
+    thread::sleep(Duration::from_secs(4));
+    let pid = live.child.id();
+    let killed = descendants(pid);
+    if killed.is_empty() {
+        return Err("the run had no browser to kill".to_owned());
+    }
+    for victim in &killed {
+        let _ = signal(*victim, libc::SIGKILL);
+    }
+    let (exit, stdout, stderr) = live.finish()?;
+    drop(page);
+    match exit {
+        Some(4) => {}
+        other => {
+            return Err(format!(
+                "exit {other:?}, want 4; stderr {stderr:?}, stdout {stdout:?}"
+            ));
+        }
+    }
+    if !stderr.contains("backend-crashed") && !stdout.contains("backend-crashed") {
+        return Err(format!("neither stream names backend-crashed: {stderr:?}"));
+    }
+    let record = run_record(&state.join("webprobe").join("runs"))?;
+    if record.get("exit_code") != Some(&json!(4)) {
+        return Err(format!(
+            "run.json exit_code {:?} is not 4",
+            record.get("exit_code")
+        ));
+    }
+    released_clean(&record, light, case)?;
+    println!(
+        "  {name}: browser killed mid-drive, {} descendant(s), exit 4 by name",
+        killed.len()
+    );
+    Ok(())
+}
+
+/// A queue that cannot grant: a blocker holds the budget less 32 MiB in
+/// the run's own ledger, and the bounded wait ends `lease-timeout`.
+fn exec_lease_timeout(
+    binary: &str,
+    light: &str,
+    fixtures: &Path,
+    dir: &Path,
+    case: &Case,
+    name: &str,
+) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
+    }
+    let (mut command, _state, page) = live_command(binary, light, dir, case, fixtures)?;
+    let base = page.url.trim_end_matches('/').to_owned();
+    let doc = live_doc(fixtures, case, &base)?;
+    let ledger = dir.join("ledger");
+    let located: &'static webprobe_lease::Ledger = Box::leak(Box::new(
+        locate_with(
+            &Candidates::with_override(ledger.to_string_lossy().into_owned()),
+            &StatfsProbe,
+        )
+        .map_err(|e| e.to_string())?,
+    ));
+    let source = Source::host();
+    let budget = located
+        .fence_probed("drive-budget", &source, |_, probe| {
+            Ok(probe.admission.budget)
+        })
+        .map_err(|e| format!("the budget probe: {e}"))?;
+    let parent = located.parent_slice(&source).map_err(|e| e.to_string())?;
+    let mib = (budget.memory_bytes >> 20).saturating_sub(32);
+    let request = webprobe_lease::Request::new(mib, Class::Full.default_millicores())
+        .ok_or("the blocker reservation is not representable")?;
+    let id = located.mint().map_err(|e| e.to_string())?;
+    let req = LeaseRequest::new(
+        id,
+        Class::Full,
+        request,
+        "drive-blocker",
+        dir.join("blocker").to_string_lossy().into_owned(),
+    )
+    .with_wait_timeout_ms(10_000);
+    let probes = Probes::new(source, parent.cpu_stat());
+    let at = now_ms().map_err(|e| e.to_string())?;
+    let out = match located.request(req, probes, at, &mut |_| {}) {
+        Outcome::Queued(ticket) => ticket.wait(&mut |_| {}),
+        other => other,
+    };
+    let blocker = match out {
+        Outcome::Granted(grant) => grant,
+        other => return Err(format!("the blocker ended {}", other.kind())),
+    };
+    command.env("WEBPROBE_LEDGER", &ledger);
+    let live = spawn_live(command, &doc)?;
+    let (exit, stdout, stderr) = live.finish()?;
+    drop(page);
+    blocker
+        .release(&mut |_| {})
+        .map_err(|e| format!("the blocker release: {e}"))?;
+    match exit {
+        Some(4) => {}
+        other => {
+            return Err(format!(
+                "exit {other:?}, want 4; stderr {stderr:?}, stdout {stdout:?}"
+            ));
+        }
+    }
+    if !stderr.contains("lease-timeout") && !stdout.contains("lease-timeout") {
+        return Err(format!("neither stream names lease-timeout: {stderr:?}"));
+    }
+    println!("  {name}: the bounded wait ended lease-timeout, exit 4");
+    Ok(())
+}
+
+/// A finished census run leaves nothing behind: its grant scope is gone
+/// and no browser of its class survives.
+fn released_clean(record: &Value, light: &str, case: &Case) -> Result<(), String> {
+    let cgroup = record
+        .get("grant")
+        .and_then(|grant| grant.get("cgroup_path"))
+        .and_then(Value::as_str)
+        .ok_or("run.json names no grant cgroup")?;
+    if Path::new(cgroup).exists() {
+        return Err(format!("scope {cgroup} outlived the run"));
+    }
+    let pattern = if case.class {
+        let (binary, _) = managed("chromium")?;
+        binary.display().to_string()
+    } else {
+        format!("{light} serve")
+    };
+    no_processes(&pattern)
+}
+
+/// The AX-tree enablement cost on chromium: enable the Accessibility
+/// domain on one loaded page, take its full AX tree, and record the
+/// latency of both and the scope's memory before, after and at peak.
+/// The numbers are the recorded evidence; the case fails only when the
+/// tree cannot be taken or the scope cannot be read.
+fn ax_cost(fixtures: &Path, dir: &Path, name: &str) -> Result<(), String> {
+    let (grant, scope) = granted(dir, Class::Full)?;
+    let home = home(dir)?;
+    let page = Page::serve(&fixtures.join("exec.html"))?;
+    let driven = (|| -> Result<(), String> {
+        let (binary, version) = managed("chromium")?;
+        let browser = Browser {
+            binary,
+            class: Class::Full,
+            version: Some(version),
+        };
+        let who = identity(&grant, &browser)?;
+        let mut driver = webprobe_driver::launch::start(
+            &grant,
+            &launch_cfg(&browser, &home, &home.join("profile")),
+        )
+        .and_then(|spawned| spawned.connect(who))
+        .map_err(|e| e.to_string())?;
+        let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
+        load(&session, &page.url)?;
+        let memory = |word: &str| -> Result<u64, String> {
+            let text = fs::read_to_string(scope.join(word)).map_err(|e| format!("{word}: {e}"))?;
+            text.trim()
+                .parse::<u64>()
+                .map_err(|e| format!("{word}: {e}"))
+        };
+        let before = memory("memory.current")?;
+        let enable_started = Instant::now();
+        session
+            .call("Accessibility.enable", json!({}))
+            .map_err(|e| format!("Accessibility.enable: {e}"))?;
+        let enable_ms = u64::try_from(enable_started.elapsed().as_micros())
+            .unwrap_or(u64::MAX)
+            .div_ceil(1000)
+            .max(1);
+        let tree_started = Instant::now();
+        let tree = session
+            .call("Accessibility.getFullAXTree", json!({}))
+            .map_err(|e| format!("Accessibility.getFullAXTree: {e}"))?;
+        let tree_ms = u64::try_from(tree_started.elapsed().as_micros())
+            .unwrap_or(u64::MAX)
+            .div_ceil(1000)
+            .max(1);
+        let nodes = tree
+            .get("nodes")
+            .and_then(|nodes| nodes.as_array())
+            .map_or(0, |n| n.len());
+        if nodes == 0 {
+            return Err("the full AX tree answered no nodes".to_owned());
+        }
+        let after = memory("memory.current")?;
+        let peak = memory("memory.peak")?;
+        println!(
+            "  {name}: enable {enable_ms} ms, full tree {nodes} nodes in {tree_ms} ms; \
+             scope memory before {} MiB, after {} MiB, peak {} MiB",
+            before / (1 << 20),
+            after / (1 << 20),
+            peak / (1 << 20),
+        );
+        driver.close_target(&session).map_err(|e| e.to_string())?;
+        let _ = driver.close();
+        Ok(())
+    })();
+    drop(page);
+    let release = grant.release(&mut |_| {});
+    driven?;
+    release.map_err(|e| format!("the release: {e}"))?;
+    if scope.exists() {
+        return Err(format!("scope {} outlived the release", scope.display()));
+    }
+    let (binary, _) = managed("chromium")?;
+    no_processes(&binary.display().to_string())
 }
 
 fn set_executable(path: &Path) -> Result<(), String> {

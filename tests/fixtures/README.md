@@ -134,7 +134,8 @@ A `verb=run` case names the binary its run resolves. The stand-ins in
 `run/` holds these cases: a run whose binary resolves leases, launches
 it once under its grant, drives it over CDP against the stand-in (a
 websocket connect proven by `Browser.getVersion`) and stops with exit 4
-`driver-unavailable` for
+`provider-unreachable`, the document's
+first step being a provider call no transport answers, for
 each class and each source; one that resolves but fails its launch
 exits 4 `backend-launch-failed` with the grant released; an override wins over the environment and
 over a managed install, and an invalid override is refused rather than
@@ -198,9 +199,11 @@ verified is refused `capability-unverified-under-light`; it clears when
 the verification is recorded and the flag is declared.
 
 The `reserve` refusals compare the declared values against the lease
-crate's class defaults and the host budget from one fenced probe, so
-`reserve-under.kdl` (class light, 95 MiB under the 96 MiB light
-default) is decided by the default alone, and `reserve-exceeds.kdl`
+crate's class defaults (light 64 MiB / 300 mc, full 640 MiB / 1250 mc,
+measured 2026-11-04 from leased runs) and the host budget from one
+fenced probe, so `reserve-under.kdl` (class light, 63 MiB under the
+64 MiB light default) is decided by the default alone, and
+`reserve-exceeds.kdl`
 declares 1000000000 MiB, above any budget this side of a petabyte of
 RAM; both stay host-independent.
 
@@ -346,8 +349,10 @@ files afterwards; each failing case has a control that writes the same
 artifact without the limit.
 
 `report/reachability.txt` gives every exit row and every pair exactly
-one state: `binary` with the vet case that proves it through
-`webprobe`, `report` with the work that will prove it through the
+one state: `binary` with the vet case or drive case (or both) that
+proves it through `webprobe` — the drive cases are the real-browser
+suite's `witness=` rows, checked against `drive/expect.txt` — `report`
+with the work that will prove it through the
 binary, or `declared-unconstructible` with the reason the two
 conditions cannot meet in one real run.
 
@@ -602,8 +607,21 @@ still end with an empty scope; a light browser killed while the
 handshake stalls and one killed while a call waits, both failing
 `backend-crashed` by name; and an override built from the managed
 lightpanda, whose version matches no verified revision, run through
-`webprobe run` to exit 4 at the seam with the conservative light set
-and its note in `run.json`. Run it from the repository root:
+`webprobe run` to exit 4 at its first provider call — no transport
+answers it — with the conservative light set
+and its note in `run.json`. The exec cases run whole documents
+through the real binary against loopback pages; the `witness=` rows
+are the exit-row census, one real-browser witness per reachable exit
+row: a FAIL (1), a locator-zero error (3), a browser killed mid-drive
+(`backend-crashed`), a launch that fails at the run's own hands
+(`backend-launch-failed`), a queue that times out behind a blocker
+grant (`lease-timeout`), a vacuous run (5), and SIGINT and SIGTERM
+mid-drive, which end 130 and 143 with the grant released, the scope
+gone and the browser dead. `over-reservation-kill` stays witnessed by
+the lease suite's cgroup case: a page hogging memory is absorbed by
+the scope's 1.25× `memory.high` throttle before the 1.5× bound is
+ever reached. The `ax-cost` case records the chromium AX-tree
+enablement cost. Run it from the repository root:
 
 ```sh
 webprobe-drive --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"

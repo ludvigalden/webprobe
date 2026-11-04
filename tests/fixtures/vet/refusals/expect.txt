@@ -38,6 +38,7 @@ locator-regex.kdl                    2    locator-regex
 locator-schema.kdl                   2    KDLITH-BND003
 loop-escape.kdl                      2    unbound-variable
 loop-zero.kdl                        2    loop-bound-zero
+retry-until-condition.kdl           2    KDLITH-BND002,KDLITH-BND004
 maybe-unbound.kdl                    2    unbound-variable
 navigation-only.kdl                  2    static-vacuous
 opaque-init-script.kdl               2    opaque-under-light

@@ -14,19 +14,23 @@ pub const LEARN_MIN_RUNS: u64 = 3;
 const MIB: u64 = 1 << 20;
 
 impl Class {
-    /// The class default memory reservation, in MiB (decision 14).
+    /// The class default memory reservation, in MiB, measured 2026-11-04
+    /// from leased runs of light and heavy documents per class (light
+    /// worst peak 47.3 MiB; full worst peak 455 MiB) with headroom for
+    /// heavier pages.
     pub fn default_mem_mib(self) -> u64 {
         match self {
-            Class::Light => 96,
-            Class::Full => 768,
+            Class::Light => 64,
+            Class::Full => 640,
         }
     }
 
-    /// The class default CPU reservation, in millicores (decision 14).
+    /// The class default CPU reservation, in millicores, measured in the
+    /// same runs (light worst 273, full worst 1221).
     pub fn default_millicores(self) -> u64 {
         match self {
-            Class::Light => 250,
-            Class::Full => 1000,
+            Class::Light => 300,
+            Class::Full => 1250,
         }
     }
 }
