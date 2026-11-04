@@ -1,0 +1,12 @@
+// The eval time bound: the script outlives the five seconds the eval
+// contract admits, so the step times out and the use is still a
+// declared elision — opaque script ran.
+probe "exec-eval-slow" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        eval "(function(){const t=Date.now();while(Date.now()-t<8000){}return 1;})()" reason="a slow script" as=never
+        expect "${never}" eq "1"
+    }
+}

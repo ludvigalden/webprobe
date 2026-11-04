@@ -1,0 +1,18 @@
+// The truncated-write shot: the page renders an incompressible noise
+// field whose png is larger than the filesystem the case puts the run
+// tree on, so the shot's own write fails mid-write and the run fails
+// closed as a persistence failure — a truncated file stays behind,
+// never a green run that claims a shot it cannot show.
+probe "exec-shot-truncated" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "noise.html"
+        wait-at-least 600 reason="let the rasterizer settle"
+        screenshot as=field {
+            rect 0 0 1200 1200
+        }
+        expect "1" eq 1
+    }
+}

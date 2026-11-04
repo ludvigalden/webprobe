@@ -1,0 +1,12 @@
+// The eval size bound: the script answers more than the 64 KiB the
+// eval contract admits, so the step errors and the use is still a
+// declared elision — opaque script ran.
+probe "exec-eval-large" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        eval "'x'.repeat(70000)" reason="an oversized answer" as=big
+        expect "${big}" contains "x"
+    }
+}

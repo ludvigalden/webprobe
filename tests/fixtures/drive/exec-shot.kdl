@@ -1,0 +1,36 @@
+// The capture journey on the rendering class: every screenshot scope
+// passes the png validity gate by passing the run, each written shot
+// feeding the pixel reads — a sampled colour, the dominant colour, the
+// WCAG contrast of a known pair, and a masked region whose sample
+// proves the mask painted.
+probe "exec-shot" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 400 300
+        goto "shot.html"
+        wait "css=#stack" visible timeout-ms=5000
+        screenshot scope=viewport as=vp
+        screenshot scope=full as=whole
+        screenshot target="css=#swatch-left" as=elem
+        box "css=#swatch-left" as=left
+        screenshot as=region show=path {
+            rect "${left.x}" "${left.y}" "${left.width}" "${left.height}"
+        }
+        pixels "${vp}" sample at="50,150" as=white
+        expect "${white}" eq "rgb(255, 255, 255)" label="the left swatch samples white"
+        pixels "${vp}" sample at="350,150" as=black
+        expect "${black}" eq "rgb(0, 0, 0)" label="the right swatch samples black"
+        pixels "${vp}" dominant as=dom
+        expect "${dom}" eq "rgb(255, 255, 255)" label="white dominates the viewport"
+        pixels "${vp}" contrast fg="#000000" bg="#ffffff" as=ratio
+        expect "${ratio}" eq "21.00" label="black on white is the maximum contrast"
+        pixels "${region}" sample at="5,5" as=corner
+        expect "${corner}" eq "rgb(255, 255, 255)" label="the region shot crops to the swatch"
+        screenshot target="css=#swatch-right" as=masked {
+            mask "css=#swatch-right"
+        }
+        pixels "${masked}" sample at="40,150" as=masked-sample
+        expect "${masked-sample}" eq "rgb(0, 0, 0)" label="the mask painted the swatch black"
+    }
+}

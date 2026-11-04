@@ -6,6 +6,7 @@ light-compatible-undeclared.kdl      0    -                    stdout="class ful
 eval-declared-full.kdl               0    -                    stdout="class full (declared)"
 eval-under-light.kdl                 2    opaque-under-light
 eval-under-light-with-reason.kdl     2    opaque-under-light
+shots-under-light.kdl                2    full-only-under-light
 class-auto.kdl                       2    KDLITH-BND008
 light-viewport-touch-text.kdl       0    -                   stdout="class light (declared)"
 light-wait-visible.kdl              0    -                   stdout="class light (declared)"

@@ -1,0 +1,13 @@
+// The F-E1 counter-case: a geometry read through opaque script. The
+// light run is refused at vet before any lease; `--class full` raises
+// the document onto the rendering backend, where the read observes the
+// pill's real width.
+probe "exec-fe1" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "reads.html"
+        eval "document.querySelector('#pill').getBoundingClientRect().width" reason="hero width read" as=w
+        expect "${w}" eq "200" label="the pill is 200 css pixels wide"
+    }
+}

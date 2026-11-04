@@ -243,6 +243,12 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("secret="))
                 .map(|values| values.split(',').map(str::to_owned).collect())
                 .unwrap_or_default(),
+            tmpfs: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("tmpfs="))
+                .and_then(|mib| mib.parse::<u64>().ok()),
+            skip_record: row.options.iter().any(|o| o == "skip-record"),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -308,6 +314,12 @@ struct Case {
     cells_skipped: Option<i64>,
     /// Values no byte of any output or run-tree file may hold.
     secret: Vec<String>,
+    /// A tmpfs size, in MiB, the run tree sits on: a write that does
+    /// not fit fails on real i/o, the truncated file staying behind.
+    tmpfs: Option<u64>,
+    /// Skip the run-tree checks: a case whose failure is that the run
+    /// tree itself could not be written judges only its exit and code.
+    skip_record: bool,
 }
 
 fn drive(
@@ -1219,6 +1231,16 @@ fn run_record(root: &Path) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| format!("run.json: {e}"))
 }
 
+/// Unmounts a case's tmpfs on every way out of the exec case.
+struct Unmount(PathBuf);
+
+impl Drop for Unmount {
+    fn drop(&mut self) {
+        let _ = Command::new("umount").arg(&self.0).status();
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// One exec case: run the real binary against a served loopback
 /// page, judge its exit code, its named codes and its run tree.
 /// The document's `{{CLASS}}` and `{{BASE}}` are rewritten per case.
@@ -1239,11 +1261,35 @@ fn exec_case(
     let doc = doc.replace("{{CLASS}}", class);
     let page = Page::serve(&fixtures.join(&case.page))?;
     let doc = doc.replace("{{BASE}}", page.url.trim_end_matches('/'));
-    let state = dir.join("state");
+    // A tmpfs case puts the run tree on a filesystem too small for
+    // the captured artifact: the shot's write fails on real i/o,
+    // leaving a truncated file, while the browser's own home stays on
+    // the general temporary directory.
+    let mounted = case.tmpfs.map(|mib| {
+        let at = dir.join("tiny");
+        fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        let mounted = Command::new("mount")
+            .arg("-t")
+            .arg("tmpfs")
+            .arg("-o")
+            .arg(format!("size={mib}m"))
+            .arg("tmpfs")
+            .arg(&at)
+            .status();
+        match mounted {
+            Ok(status) if status.success() => Ok(at),
+            other => Err(format!("mount -t tmpfs at {}: {other:?}", at.display())),
+        }
+    });
+    let mounted = mounted.transpose()?;
+    // Unmount on every way out, before the scratch directory goes.
+    let _unmount = mounted.as_ref().map(|at| Unmount(at.clone()));
+    let state = mounted.clone().unwrap_or_else(|| dir.join("state"));
     fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     let mut command = Command::new(binary);
-    command.arg("run").arg("--format").arg(&case.format);
+    command.arg("run");
+    command.arg("--format").arg(&case.format);
     for arg in &case.args {
         command.arg(arg);
     }
@@ -1327,6 +1373,13 @@ fn exec_case(
         _ => Value::Null,
     };
     let runs = state.join("webprobe").join("runs");
+    // A case whose own failure is persistence cannot judge the run tree
+    // it failed to write: its verdict is the exit code and the named
+    // code alone.
+    if case.skip_record {
+        println!("  {name}: exit {want}, run tree unwritten by design");
+        return Ok(());
+    }
     let record = run_record(&runs)?;
     let result = run_file(&runs, "result.json")?;
     // A decided execution carries its summary; a refusal that ended

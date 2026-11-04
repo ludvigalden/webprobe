@@ -11,5 +11,6 @@ workspace = true
 
 [dependencies]
 libc = { workspace = true }
+png = { workspace = true }
 thiserror = { workspace = true }
 webprobe-lease = { path = "../lease" }

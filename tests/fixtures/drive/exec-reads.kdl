@@ -1,0 +1,39 @@
+// The full-class read journey: computed style against the browser's
+// own reported values, the box in CSS pixels, horizontal overflow of
+// the page and of one scroller, an image's natural size, a hit-test
+// against the element under the point, and the cumulative layout shift
+// — whole, and with the shifting element elided to zero.
+probe "exec-reads" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "reads.html"
+        style "css=#pill" as=pill-style { props "background-color" "height" }
+        expect "${pill-style.background-color}" eq "rgb(31, 95, 153)" label="design-token colour"
+        expect "${pill-style.height}" eq "44px"
+        box "css=#pill" as=pill-box
+        expect "${pill-box.width}" eq "200" label="fixed width"
+        expect "${pill-box.height}" eq "44"
+        overflow-x as=ov
+        expect "${ov.scroll-width}" gt "${ov.client-width}" label="page overflows"
+        overflow-x "css=#scroller" as=sov
+        expect "${sov.scroll-width}" gt "${sov.client-width}" label="scroller overflows"
+        natural "css=#photo" as=photo
+        expect "${photo.width}" eq "6" label="decoded width"
+        expect "${photo.height}" eq "4"
+        hit-test 10 10 as=hit
+        expect "${hit.testid}" eq "pill" label="the point hits the pill"
+        wait "css=#shift-marker" visible timeout-ms=5000
+        retry-until every-ms=500 max=20 {
+            text "css=#shift-marker" as=marker
+            until "${marker}" eq "shifted"
+        }
+        cls as=shift
+        expect "${shift.cls}" gt 0 label="the late insertion shifted layout"
+        cls as=elided {
+            elide "css=#late"
+        }
+        expect "${elided.cls}" eq 0 label="eliding the shifted element zeroes the score"
+    }
+}

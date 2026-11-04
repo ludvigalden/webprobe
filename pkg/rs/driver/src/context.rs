@@ -115,6 +115,7 @@ impl CdpPage {
         }
         if let Some(context) = self.context.take() {
             self.extra_headers.clear();
+            self.init_scripts.clear();
             self.viewport = None;
             self.download = None;
             if let Err(error) = self.driver.dispose_context(&context) {
@@ -157,6 +158,12 @@ impl CdpPage {
         self.frames.clear();
         self.pointer = (0.0, 0.0);
         self.watch_now();
+        self.apply_init_scripts()?;
+        // The layout-shift observer arms on classes that can read it;
+        // a class without layout never carries the machinery.
+        if self.declaration().support(Capability::Layout) == webprobe_plan::Support::Yes {
+            self.arm_layout_shift()?;
+        }
         if !self.extra_headers.is_empty() {
             self.apply_extra_headers()?;
         }

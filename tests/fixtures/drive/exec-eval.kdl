@@ -1,0 +1,19 @@
+// `eval` on the rendering class: a JSON answer binds like any capture,
+// and an init-script arms every page the context opens. Both uses are
+// declared elisions, counted.
+probe "exec-eval" {
+    class full
+    base "{{BASE}}"
+    context {
+        init-script "window.__probeArmed = 'armed';" reason="page marker"
+        page {
+            goto "exec.html"
+            eval "1 + 1" reason="arithmetic" as=sum
+            expect "${sum}" eq "2"
+            eval "window.__probeArmed" reason="the init script ran" as=armed
+            expect "${armed}" eq "armed" label="the init script armed the page"
+            eval "({title: document.title})" reason="a record answer" as=meta
+            expect "${meta.title}" eq "exec fixture"
+        }
+    }
+}

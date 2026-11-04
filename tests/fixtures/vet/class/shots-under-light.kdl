@@ -1,0 +1,8 @@
+probe "shots-under-light" {
+    class light
+    page {
+        goto "https://site.example.test/"
+        screenshot scope=viewport as=shot
+        expect "1" eq 1
+    }
+}

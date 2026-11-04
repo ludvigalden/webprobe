@@ -7,13 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use webprobe_driver::{BrowserDriver, PageError};
+use webprobe_driver::{BrowserDriver, PageError, Shot};
 use webprobe_kdl::Value as KdlValue;
 use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
+use webprobe_plan::policy::EVAL_TIMEOUT_MAX_MS;
 use webprobe_plan::{Axis, Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb};
 use webprobe_report::{
-    Capture, Check, Code, Detail, Elision, Event, Expected, LeakScan, Limitation, NotRunCause,
-    RunMeta, Show, Status, Step as Record, VerdictRecord,
+    Artifact, ArtifactKind, Capture, Check, Code, Detail, Elision, Event, Expected, LeakScan,
+    Limitation, NotRunCause, RunMeta, Show, Status, Step as Record, VerdictRecord,
 };
 use webprobe_report::{Cell, SecretSource, SecretVault, SkipReason};
 
@@ -112,6 +113,9 @@ fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
 
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+
+/// An `eval` answer is bounded: at most 64 KiB of JSON, at most 5 s.
+const EVAL_RETURN_MAX_BYTES: usize = 64 * 1024;
 
 /// The longest slice any interpreter-side stay sleeps before checking
 /// the run's interruption again.
@@ -212,6 +216,14 @@ enum Flow {
     Abort(Abort),
 }
 
+/// The scope a screenshot resolved to: the shot, its clip origin (its
+/// masks translate against it), and whether masks stay in viewport
+/// coordinates. `Done` carries an already-recorded outcome.
+enum ResolvedShot {
+    Shot(Shot, Option<(f64, f64)>, bool),
+    Done(Flow),
+}
+
 /// One `${name.path}` reference as a template holds it.
 struct Reference<'a> {
     name: &'a str,
@@ -241,6 +253,8 @@ pub(crate) struct Execution<'a> {
     pub(crate) root: PathBuf,
     /// The run tree's downloads directory, where download steps land.
     pub(crate) downloads: PathBuf,
+    /// The run tree's shots directory, where screenshot steps land.
+    pub(crate) shots: PathBuf,
     /// The secret registry every emitter and the leak scan share.
     pub(crate) secrets: SecretVault,
 }
@@ -265,6 +279,7 @@ pub(crate) fn execute(
         bail,
         root,
         downloads,
+        shots,
         secrets,
     } = execution;
     // `guard external=block` claims request handling no executor
@@ -298,6 +313,8 @@ pub(crate) fn execute(
         bail: *bail,
         root: root.clone(),
         downloads: downloads.clone(),
+        shots: shots.clone(),
+        shot_seq: 0,
         runid: runid.to_string(),
         class_source: (*class_source).to_owned(),
         queued_ms: *queued_ms,
@@ -348,6 +365,10 @@ struct Interp<'a> {
     bail: bool,
     root: PathBuf,
     downloads: PathBuf,
+    /// The run tree's shots directory, and the sequence number of the
+    /// last shot written.
+    shots: PathBuf,
+    shot_seq: u64,
     runid: String,
     class_source: String,
     queued_ms: u64,
@@ -515,10 +536,25 @@ impl Interp<'_> {
             | Step::ElementRead { .. }
             | Step::AttrRead { .. }
             | Step::Count { .. }
-            | Step::ListRead { .. } => {
+            | Step::ListRead { .. }
+            | Step::StyleRead { .. }
+            | Step::BoxRead { .. }
+            | Step::OverflowRead { .. }
+            | Step::HitTest { .. }
+            | Step::ClsRead { .. } => {
                 self.ensure_open()?;
                 self.read(step)
             }
+            Step::Screenshot { .. } => {
+                self.ensure_open()?;
+                self.screenshot_step(step)
+            }
+            Step::Pixels { .. } => self.pixels_step(step),
+            Step::Eval { .. } => {
+                self.ensure_open()?;
+                self.eval_step(step)
+            }
+            Step::InitScript { .. } => self.init_script_step(step),
             Step::Expect { .. }
             | Step::ExpectFields { .. }
             | Step::ExpectOrdered { .. }
@@ -970,10 +1006,17 @@ impl Interp<'_> {
                     })
             }
             Step::ElementRead { target, kind, .. } => match self.interp(target) {
-                Ok(target) => self
-                    .driver
-                    .read_element(&target, *kind)
-                    .map(|value| Val::Scalar(Scalar::Str(value))),
+                Ok(target) => self.driver.read_element(&target, *kind).map(|value| {
+                    if *kind != ElementKind::Natural {
+                        return Val::Scalar(Scalar::Str(value));
+                    }
+                    // A natural read answers its own record: the decoded
+                    // width and height, field-addressable.
+                    match serde_json::from_str::<serde_json::Value>(&value) {
+                        Ok(fields) => json_value(&fields),
+                        Err(_) => Val::Scalar(Scalar::Str(value)),
+                    }
+                }),
                 Err(why) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
@@ -1025,6 +1068,98 @@ impl Interp<'_> {
                         return self.error_flow(detail, &info, Code::UnsetVariable, why);
                     }
                 }
+            }
+            Step::StyleRead {
+                target,
+                props,
+                pseudo,
+                all,
+                ..
+            } => match self.interp(target) {
+                Ok(target) => self
+                    .driver
+                    .read_style(&target, props, pseudo.as_deref(), *all)
+                    .map(|rows| {
+                        let rows: Vec<Row> =
+                            rows.into_iter().map(|fields| Row::Record(fields)).collect();
+                        one_or_all(rows, *all)
+                    }),
+                Err(why) => {
+                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                }
+            },
+            Step::BoxRead { target, all, .. } => match self.interp(target) {
+                Ok(target) => self.driver.read_box(&target, *all).map(|boxes| {
+                    let rows: Vec<Row> = boxes
+                        .into_iter()
+                        .map(|(x, y, width, height)| {
+                            Row::Record(vec![
+                                ("x".to_owned(), number(x)),
+                                ("y".to_owned(), number(y)),
+                                ("width".to_owned(), number(width)),
+                                ("height".to_owned(), number(height)),
+                            ])
+                        })
+                        .collect();
+                    one_or_all(rows, *all)
+                }),
+                Err(why) => {
+                    return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                }
+            },
+            Step::OverflowRead { within, .. } => {
+                let resolved = match within {
+                    Some(within) => match self.interp(within) {
+                        Ok(within) => Some(within),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    None => None,
+                };
+                self.driver
+                    .read_overflow_x(resolved.as_deref())
+                    .map(|(scroll, client)| {
+                        Val::Row(Row::Record(vec![
+                            ("scroll-width".to_owned(), scroll.to_string()),
+                            ("client-width".to_owned(), client.to_string()),
+                        ]))
+                    })
+            }
+            Step::HitTest { x, y, .. } => {
+                let at = match (self.interp(x), self.interp(y)) {
+                    (Ok(x), Ok(y)) => match (x.parse::<f64>(), y.parse::<f64>()) {
+                        (Ok(x), Ok(y)) => (x, y),
+                        _ => {
+                            return self.error_flow(
+                                detail,
+                                &info,
+                                Code::UnsetVariable,
+                                "the hit-test point is not two numbers".to_owned(),
+                            );
+                        }
+                    },
+                    (Err(why), _) | (_, Err(why)) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                };
+                self.driver
+                    .hit_test(at.0, at.1)
+                    .map(|fields| Val::Row(Row::Record(fields)))
+            }
+            Step::ClsRead { elide, .. } => {
+                let mut resolved = Vec::new();
+                for locator in elide {
+                    match self.interp(locator) {
+                        Ok(locator) => resolved.push(locator),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    }
+                }
+                self.driver
+                    .read_cls(&resolved)
+                    .map(|score| Val::Row(Row::Record(vec![("cls".to_owned(), number(score))])))
             }
             _ => return Ok(Flow::Next),
         };
@@ -1460,6 +1595,502 @@ impl Interp<'_> {
                     record = record.reporting();
                 }
                 self.record(record);
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// `screenshot`: capture one scope, mask what the document masks,
+    /// gate the PNG the browser answered, and persist it under the run's
+    /// `shots/`. A gate or write failure is a persistence failure: the
+    /// run never claims a shot it cannot show.
+    fn screenshot_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Screenshot {
+            scope,
+            target,
+            rect,
+            mask,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        let mut detail = detail;
+        // Resolve the scope: a clip origin in page coordinates, the
+        // space masks and rect children speak in.
+        let (shot, origin, viewport_space) =
+            match self.shot_of(scope, target, rect, &info, &mut detail)? {
+                ResolvedShot::Shot(shot, origin, viewport_space) => (shot, origin, viewport_space),
+                ResolvedShot::Done(flow) => return Ok(flow),
+            };
+        let captured = match self.driver.screenshot(&shot) {
+            Ok(bytes) => bytes,
+            Err(error) => return self.failed(error, &info, detail, started),
+        };
+        let mut image = webprobe_ext::pixels::decode_png(&captured).map_err(|_| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                "the browser's screenshot bytes are not a decodable png".to_owned(),
+            )
+        })?;
+        if !mask.is_empty() {
+            let mut rects = Vec::new();
+            for locator in mask {
+                let resolved = match self.interp(locator) {
+                    Ok(resolved) => resolved,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
+                let boxes = if viewport_space {
+                    self.driver.read_box(&resolved, true)
+                } else {
+                    self.driver.read_page_box(&resolved, true)
+                };
+                match boxes {
+                    Ok(boxes) => rects.extend(boxes),
+                    Err(error) => return self.failed(error, &info, detail, started),
+                }
+            }
+            for (x, y, width, height) in rects {
+                let (x, y) = match origin {
+                    Some((origin_x, origin_y)) => (x - origin_x, y - origin_y),
+                    None => (x, y),
+                };
+                webprobe_ext::pixels::mask(
+                    &mut image,
+                    x.round().max(0.0) as u64,
+                    y.round().max(0.0) as u64,
+                    width.round() as u64,
+                    height.round() as u64,
+                );
+            }
+        }
+        let bytes = if mask.is_empty() {
+            captured
+        } else {
+            webprobe_ext::pixels::encode(&image).map_err(|_| {
+                Failure::coded(
+                    Code::PersistenceFailed,
+                    "the masked screenshot did not re-encode".to_owned(),
+                )
+            })?
+        };
+        // The validity gate: decode and non-zero dimensions, on every
+        // written shot, masked or not.
+        let (width, height) = webprobe_ext::pixels::validate_png(&bytes).map_err(|_| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                "the shot failed the png validity gate".to_owned(),
+            )
+        })?;
+        self.shot_seq += 1;
+        let name = format!("shot-{:04}.png", self.shot_seq);
+        let path = self.shots.join(&name);
+        let rel = format!("shots/{name}");
+        std::fs::create_dir_all(&self.shots).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", self.shots.display()),
+            )
+        })?;
+        std::fs::write(&path, &bytes).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", path.display()),
+            )
+        })?;
+        use sha2::Digest as _;
+        let digest = sha2::Sha256::digest(&bytes);
+        let sha256 = digest
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        detail.observed = Some(format!("{rel} ({width}x{height})"));
+        if let Some(into) = info.capture.as_deref() {
+            detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+            let source = info.secret.then_some(SecretSource::Capture);
+            let shown = path.display().to_string();
+            self.bind(into, Val::Scalar(Scalar::Str(shown)), source);
+        }
+        detail
+            .artifacts
+            .push(Artifact::new(ArtifactKind::Screenshot, path, rel, sha256));
+        detail.duration_ms = Some(elapsed_ms(started));
+        let reporting = info.show != SchemaShow::None;
+        if reporting {
+            detail.show = Some(show_report(info.show));
+        }
+        let mut record = Record::new(Status::Ok, None).with_detail(detail);
+        if reporting {
+            record = record.reporting();
+        }
+        self.record(record);
+        Ok(Flow::Next)
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn shot_of(
+        &mut self,
+        scope: &Option<String>,
+        target: &Option<String>,
+        rect: &Option<(String, String, String, String)>,
+        info: &Info,
+        detail: &mut Detail,
+    ) -> Result<ResolvedShot, Failure> {
+        if scope.as_deref() == Some("viewport") {
+            return Ok(ResolvedShot::Shot(Shot::Viewport, None, true));
+        }
+        if scope.as_deref() == Some("full") {
+            return Ok(ResolvedShot::Shot(Shot::Full, None, false));
+        }
+        if let Some(target) = target {
+            let resolved = match self.interp(target) {
+                Ok(resolved) => resolved,
+                Err(why) => {
+                    let moved = std::mem::take(detail);
+                    return Ok(ResolvedShot::Done(self.error_flow(
+                        moved,
+                        info,
+                        Code::UnsetVariable,
+                        why,
+                    )?));
+                }
+            };
+            let (x, y, width, height) = match self
+                .driver
+                .read_page_box(&resolved, false)
+                .map(|boxes| boxes.first().copied())
+            {
+                Ok(Some(boxed)) => boxed,
+                Ok(None) => {
+                    let moved = std::mem::take(detail);
+                    return Ok(ResolvedShot::Done(self.error_flow(
+                        moved,
+                        info,
+                        Code::LocatorZero,
+                        format!("{resolved:?} matched no element"),
+                    )?));
+                }
+                Err(error) => {
+                    let moved = std::mem::take(detail);
+                    let started = Instant::now();
+                    return match self.failed(error, info, moved, started) {
+                        Ok(flow) => Ok(ResolvedShot::Done(flow)),
+                        Err(failure) => Err(failure),
+                    };
+                }
+            };
+            return Ok(ResolvedShot::Shot(
+                Shot::Rect(x, y, width, height),
+                Some((x, y)),
+                false,
+            ));
+        }
+        if let Some((x, y, width, height)) = rect {
+            let resolved = (
+                self.interp(x),
+                self.interp(y),
+                self.interp(width),
+                self.interp(height),
+            );
+            let numbers = match resolved {
+                (Ok(x), Ok(y), Ok(width), Ok(height)) => (
+                    x.parse::<f64>(),
+                    y.parse::<f64>(),
+                    width.parse::<f64>(),
+                    height.parse::<f64>(),
+                ),
+                (Err(why), ..) | (_, Err(why), ..) | (_, _, Err(why), _) | (_, _, _, Err(why)) => {
+                    let moved = std::mem::take(detail);
+                    return Ok(ResolvedShot::Done(self.error_flow(
+                        moved,
+                        info,
+                        Code::UnsetVariable,
+                        why,
+                    )?));
+                }
+            };
+            match numbers {
+                (Ok(x), Ok(y), Ok(width), Ok(height)) => {
+                    return Ok(ResolvedShot::Shot(
+                        Shot::Rect(x, y, width, height),
+                        Some((x, y)),
+                        false,
+                    ));
+                }
+                _ => {
+                    let moved = std::mem::take(detail);
+                    return Ok(ResolvedShot::Done(self.error_flow(
+                        moved,
+                        info,
+                        Code::UnsetVariable,
+                        "the rect is not four numbers".to_owned(),
+                    )?));
+                }
+            }
+        }
+        Err(Failure::coded(
+            Code::DriverUnavailable,
+            "the screenshot named no scope the plan admits".to_owned(),
+        ))
+    }
+
+    /// `pixels`: a host-side read over a captured shot. The image must
+    /// decode — a shot that was never produced is an error, never a
+    /// no-op.
+    fn pixels_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Pixels {
+            image,
+            op,
+            fg,
+            bg,
+            at,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let resolved = match self.interp(image) {
+            Ok(resolved) => resolved,
+            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+        };
+        let path = PathBuf::from(&resolved);
+        let answer = match op.as_str() {
+            "sample" => {
+                let Some(at) = at else {
+                    return self.error_flow(
+                        detail,
+                        &info,
+                        Code::PixelsOutOfRange,
+                        "`sample` needs an `at=\"x,y\"` point".to_owned(),
+                    );
+                };
+                let at = match self.interp(at) {
+                    Ok(at) => at,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
+                webprobe_ext::pixels::decode(&path)
+                    .and_then(|image| webprobe_ext::pixels::sample(&image, &at))
+            }
+            "contrast" => {
+                let mut missing = |which: &str| {
+                    self.error_flow(
+                        std::mem::take(&mut detail),
+                        &info,
+                        Code::PixelsColorInvalid,
+                        format!("`contrast` needs `{which}=`"),
+                    )
+                };
+                let (Some(fg), Some(bg)) = (fg, bg) else {
+                    return missing(if fg.is_none() { "fg" } else { "bg" });
+                };
+                let resolved = (self.interp(fg), self.interp(bg));
+                let (fg, bg) = match resolved {
+                    (Ok(fg), Ok(bg)) => (fg, bg),
+                    (Err(why), _) | (_, Err(why)) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                };
+                webprobe_ext::pixels::decode(&path)
+                    .and_then(|_| webprobe_ext::pixels::contrast(&fg, &bg))
+            }
+            _ => webprobe_ext::pixels::decode(&path)
+                .map(|image| webprobe_ext::pixels::dominant(&image)),
+        };
+        match answer {
+            Ok(value) => {
+                detail.observed = Some(value.clone());
+                if let Some(into) = info.capture.as_deref() {
+                    detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+                    let source = info.secret.then_some(SecretSource::Capture);
+                    self.bind(into, Val::Scalar(Scalar::Str(value)), source);
+                }
+                detail.duration_ms = Some(elapsed_ms(started));
+                let reporting = info.show != SchemaShow::None;
+                if reporting {
+                    detail.show = Some(show_report(info.show));
+                }
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if reporting {
+                    record = record.reporting();
+                }
+                self.record(record);
+                Ok(Flow::Next)
+            }
+            Err(error) => {
+                let (code, message) = match &error {
+                    webprobe_ext::pixels::PixelsError::Unreadable(path, why) => {
+                        (Code::PixelsUnreadable, format!("{path:?}: {why}"))
+                    }
+                    webprobe_ext::pixels::PixelsError::Invalid(path) => (
+                        Code::PixelsUnreadable,
+                        format!("{path:?} is not a decodable png"),
+                    ),
+                    webprobe_ext::pixels::PixelsError::Color(colour) => (
+                        Code::PixelsColorInvalid,
+                        format!("the colour {colour:?} does not parse"),
+                    ),
+                    webprobe_ext::pixels::PixelsError::OutOfRange(at, width, height) => (
+                        Code::PixelsOutOfRange,
+                        format!("{at:?} lies outside the {width}x{height} image"),
+                    ),
+                    _ => (Code::PixelsUnreadable, error.to_string()),
+                };
+                self.error_flow(detail, &info, code, message)
+            }
+        }
+    }
+
+    /// `eval`: opaque page script, JSON-only answer, both bounds held.
+    /// Every use — including one the bounds refuse — is a declared
+    /// elision, because opaque script ran either way.
+    fn eval_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Eval { script, reason, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let timeout = Duration::from_millis(
+            info.timeout_ms
+                .unwrap_or(EVAL_TIMEOUT_MAX_MS)
+                .min(EVAL_TIMEOUT_MAX_MS),
+        );
+        let elision = || Elision::Eval {
+            source: webprobe_report::EvalSource::Eval,
+            reason: reason.clone(),
+        };
+        let error_with_elision = |interp: &mut Self,
+                                  detail: Detail,
+                                  info: &Info,
+                                  code: Code,
+                                  message: String|
+         -> Result<Flow, Failure> {
+            let mut detail = detail;
+            detail.observed = Some(message);
+            interp.record(
+                Record::new(Status::Error, None)
+                    .with_detail(detail)
+                    .with_code(code)
+                    .with_elision(elision()),
+            );
+            let _ = info;
+            Ok(Flow::Abort(Abort::Error))
+        };
+        match self.driver.eval_script(script, timeout) {
+            Err(error) => match step_error(&error) {
+                Some((code, message)) => error_with_elision(self, detail, &info, code, message),
+                None => Err(backend_failure(error)),
+            },
+            Ok(answer) => {
+                if answer.len() > EVAL_RETURN_MAX_BYTES {
+                    return error_with_elision(
+                        self,
+                        detail,
+                        &info,
+                        Code::EvalResultTooLarge,
+                        format!(
+                            "the eval answered {} bytes, past the {} KiB bound",
+                            answer.len(),
+                            EVAL_RETURN_MAX_BYTES / 1024
+                        ),
+                    );
+                }
+                let value = match serde_json::from_str::<serde_json::Value>(&answer) {
+                    Ok(parsed) => json_value(&parsed),
+                    Err(why) => {
+                        return error_with_elision(
+                            self,
+                            detail,
+                            &info,
+                            Code::EvalFailed,
+                            format!("the eval answered no json: {why}"),
+                        );
+                    }
+                };
+                detail.observed = Some(value.render());
+                if let Some(into) = info.capture.as_deref() {
+                    detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+                    let source = info.secret.then_some(SecretSource::Capture);
+                    self.bind(into, value, source);
+                }
+                detail.duration_ms = Some(elapsed_ms(started));
+                let reporting = info.show != SchemaShow::None;
+                if reporting {
+                    detail.show = Some(show_report(info.show));
+                }
+                let mut record = Record::new(Status::Ok, None)
+                    .with_detail(detail)
+                    .with_elision(elision());
+                if reporting {
+                    record = record.reporting();
+                }
+                self.record(record);
+                Ok(Flow::Next)
+            }
+        }
+    }
+
+    /// `init-script` as a context option: installed on every page the
+    /// context opens from here on. One elision, counted once.
+    fn init_script_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::InitScript {
+            script,
+            file,
+            reason,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let text = match (script, file) {
+            (Some(script), _) => script.clone(),
+            (None, Some(file)) => match self.host_file(file) {
+                Ok(bytes) => match String::from_utf8(bytes) {
+                    Ok(text) => text,
+                    Err(_) => {
+                        return self.error_flow(
+                            detail,
+                            &info,
+                            Code::HostFileMissing,
+                            format!("{file:?} is not utf-8 script text"),
+                        );
+                    }
+                },
+                Err(why) => {
+                    return self.error_flow(detail, &info, Code::HostFileMissing, why);
+                }
+            },
+            _ => {
+                return self.error_flow(
+                    detail,
+                    &info,
+                    Code::HostFileMissing,
+                    "the init-script names neither script text nor a file".to_owned(),
+                );
+            }
+        };
+        match self.driver.add_init_script(&text) {
+            Ok(()) => {
+                detail.observed = Some(format!("installed {} byte(s) of init script", text.len()));
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(
+                    Record::new(Status::Ok, None)
+                        .with_detail(detail)
+                        .with_elision(Elision::Eval {
+                            source: webprobe_report::EvalSource::InitScript,
+                            reason: reason.clone(),
+                        }),
+                );
                 Ok(Flow::Next)
             }
             Err(error) => self.failed(error, &info, detail, started),
@@ -2915,6 +3546,15 @@ fn site_of(step: &Step) -> &Site {
         | Step::AttrRead { site, .. }
         | Step::ListRead { site, .. }
         | Step::Count { site, .. }
+        | Step::StyleRead { site, .. }
+        | Step::BoxRead { site, .. }
+        | Step::OverflowRead { site, .. }
+        | Step::HitTest { site, .. }
+        | Step::ClsRead { site, .. }
+        | Step::Screenshot { site, .. }
+        | Step::Pixels { site, .. }
+        | Step::Eval { site, .. }
+        | Step::InitScript { site, .. }
         | Step::Click { site, .. }
         | Step::Fill { site, .. }
         | Step::Press { site, .. }
@@ -2991,10 +3631,20 @@ fn name_of(step: &Step) -> &str {
             ElementKind::Text => "text",
             ElementKind::Html => "html",
             ElementKind::Value => "value",
+            ElementKind::Natural => "natural",
         },
         Step::AttrRead { .. } => "attr",
         Step::ListRead { .. } => "list",
         Step::Count { .. } => "count",
+        Step::StyleRead { .. } => "style",
+        Step::BoxRead { .. } => "box",
+        Step::OverflowRead { .. } => "overflow-x",
+        Step::HitTest { .. } => "hit-test",
+        Step::ClsRead { .. } => "cls",
+        Step::Screenshot { .. } => "screenshot",
+        Step::Pixels { .. } => "pixels",
+        Step::Eval { .. } => "eval",
+        Step::InitScript { .. } => "init-script",
         Step::Click { .. } => "click",
         Step::Fill { .. } => "fill",
         Step::Press { .. } => "press",
@@ -3052,6 +3702,14 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::AttrRead { label, .. }
         | Step::ListRead { label, .. }
         | Step::Count { label, .. }
+        | Step::StyleRead { label, .. }
+        | Step::BoxRead { label, .. }
+        | Step::OverflowRead { label, .. }
+        | Step::HitTest { label, .. }
+        | Step::ClsRead { label, .. }
+        | Step::Screenshot { label, .. }
+        | Step::Pixels { label, .. }
+        | Step::Eval { label, .. }
         | Step::Click { label, .. }
         | Step::Fill { label, .. }
         | Step::Press { label, .. }
@@ -3107,6 +3765,14 @@ fn optional_of(step: &Step) -> bool {
         | Step::AttrRead { optional, .. }
         | Step::ListRead { optional, .. }
         | Step::Count { optional, .. }
+        | Step::StyleRead { optional, .. }
+        | Step::BoxRead { optional, .. }
+        | Step::OverflowRead { optional, .. }
+        | Step::HitTest { optional, .. }
+        | Step::ClsRead { optional, .. }
+        | Step::Screenshot { optional, .. }
+        | Step::Pixels { optional, .. }
+        | Step::Eval { optional, .. }
         | Step::Click { optional, .. }
         | Step::Fill { optional, .. }
         | Step::Press { optional, .. }
@@ -3141,6 +3807,14 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::AttrRead { timeout_ms, .. }
         | Step::ListRead { timeout_ms, .. }
         | Step::Count { timeout_ms, .. }
+        | Step::StyleRead { timeout_ms, .. }
+        | Step::BoxRead { timeout_ms, .. }
+        | Step::OverflowRead { timeout_ms, .. }
+        | Step::HitTest { timeout_ms, .. }
+        | Step::ClsRead { timeout_ms, .. }
+        | Step::Screenshot { timeout_ms, .. }
+        | Step::Pixels { timeout_ms, .. }
+        | Step::Eval { timeout_ms, .. }
         | Step::Click { timeout_ms, .. }
         | Step::Fill { timeout_ms, .. }
         | Step::Press { timeout_ms, .. }
@@ -3172,6 +3846,14 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::AttrRead { capture, .. }
         | Step::ListRead { capture, .. }
         | Step::Count { capture, .. }
+        | Step::StyleRead { capture, .. }
+        | Step::BoxRead { capture, .. }
+        | Step::OverflowRead { capture, .. }
+        | Step::HitTest { capture, .. }
+        | Step::ClsRead { capture, .. }
+        | Step::Screenshot { capture, .. }
+        | Step::Pixels { capture, .. }
+        | Step::Eval { capture, .. }
         | Step::Http { capture, .. }
         | Step::Response { capture, .. }
         | Step::Download { capture, .. }
@@ -3189,6 +3871,14 @@ fn secret_of(step: &Step) -> bool {
         | Step::AttrRead { secret, .. }
         | Step::ListRead { secret, .. }
         | Step::Count { secret, .. }
+        | Step::StyleRead { secret, .. }
+        | Step::BoxRead { secret, .. }
+        | Step::OverflowRead { secret, .. }
+        | Step::HitTest { secret, .. }
+        | Step::ClsRead { secret, .. }
+        | Step::Screenshot { secret, .. }
+        | Step::Pixels { secret, .. }
+        | Step::Eval { secret, .. }
         | Step::Http { secret, .. }
         | Step::Response { secret, .. }
         | Step::Download { secret, .. }
@@ -3206,6 +3896,14 @@ fn show_of(step: &Step) -> SchemaShow {
         | Step::AttrRead { show, .. }
         | Step::ListRead { show, .. }
         | Step::Count { show, .. }
+        | Step::StyleRead { show, .. }
+        | Step::BoxRead { show, .. }
+        | Step::OverflowRead { show, .. }
+        | Step::HitTest { show, .. }
+        | Step::ClsRead { show, .. }
+        | Step::Screenshot { show, .. }
+        | Step::Pixels { show, .. }
+        | Step::Eval { show, .. }
         | Step::Http { show, .. }
         | Step::Response { show, .. }
         | Step::Download { show, .. }
@@ -3252,6 +3950,28 @@ fn list_row(wanted: &[webprobe_driver::ListField], cells: Vec<Option<String>>) -
     )
 }
 
+/// A length as a document compares it: whole when it is whole, else the
+/// shortest exact decimal.
+fn number(value: f64) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// A single-match read binds its one row; `all` binds the list.
+fn one_or_all(rows: Vec<Row>, all: bool) -> Val {
+    if all {
+        Val::List(rows)
+    } else {
+        rows.into_iter()
+            .next()
+            .map(Val::Row)
+            .unwrap_or(Val::Scalar(Scalar::Null))
+    }
+}
+
 /// A step error's named code, or `None` for an infrastructure failure.
 /// The unsupported locator and wait forms are refusals: no executor
 /// exists for them, and an `optional` may not absorb that.
@@ -3263,6 +3983,10 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::AttrAbsent(_, _) => Code::AttrAbsent,
         PageError::FieldAbsent(_, _) => Code::FieldAbsent,
         PageError::ValueAbsent(_) => Code::ValueAbsent,
+        PageError::StylePropUnknown(_, _) => Code::StylePropUnknown,
+        PageError::HitTestEmpty(_, _) => Code::HitTestEmpty,
+        PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
+        PageError::EvalFailed(_) => Code::EvalFailed,
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::Backend(_) => return None,

@@ -60,6 +60,20 @@ codes! {
         "a step's own deadline passed before its condition held";
     StylePropUnknown => "style-prop-unknown", Error,
         "the engine does not report a requested style property";
+    HitTestEmpty => "hit-test-empty", Error,
+        "the point a hit-test read names hits no element";
+    ScreenshotFailed => "screenshot-failed", Error,
+        "the browser refused or could not produce a screenshot";
+    PixelsUnreadable => "pixels-unreadable", Error,
+        "the image a pixels step reads is missing or not a decodable png";
+    PixelsOutOfRange => "pixels-out-of-range", Error,
+        "the `at` point a pixels sample names lies outside the image";
+    PixelsColorInvalid => "pixels-color-invalid", Error,
+        "a `fg=` or `bg=` colour a pixels contrast read cannot parse";
+    EvalFailed => "eval-failed", Error,
+        "an `eval` script threw, or answered a value json cannot carry";
+    EvalResultTooLarge => "eval-result-too-large", Error,
+        "an `eval` answered more than the eval size bound";
     FieldAbsent => "field-absent", Error,
         "a list field's sub-locator matched nothing in one item";
     UnsetVariable => "unset-variable", Error,

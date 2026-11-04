@@ -32,6 +32,14 @@ pub enum PageError {
     FieldAbsent(String, String),
     #[error("the element that {0:?} matched has no value")]
     ValueAbsent(String),
+    #[error("the engine reports no {0:?} style property on {1:?}")]
+    StylePropUnknown(String, String),
+    #[error("the point {0:.0},{1:.0} hits no element")]
+    HitTestEmpty(f64, f64),
+    #[error("the screenshot failed: {0}")]
+    ScreenshotFailed(String),
+    #[error("the eval script threw: {0}")]
+    EvalFailed(String),
     #[error("the navigation failed: {0}")]
     NavigationFailed(String),
     #[error("{0} did not happen within {1} ms")]
@@ -107,6 +115,42 @@ pub trait BrowserDriver {
         fields: &[ListField],
         limit: Option<u64>,
     ) -> Result<Vec<Vec<Option<String>>>, PageError>;
+
+    /// `style <locator> { props … }`: one row of property to computed
+    /// value per match when `all`, else the one match's row.
+    fn read_style(
+        &mut self,
+        target: &str,
+        props: &[String],
+        pseudo: Option<&str>,
+        all: bool,
+    ) -> Result<Vec<Vec<(String, String)>>, PageError>;
+    /// `box <locator>`: x, y, width, height in CSS pixels, per match
+    /// when `all`, else the one match.
+    fn read_box(&mut self, target: &str, all: bool)
+    -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
+    /// The same boxes in page coordinates: viewport boxes plus the
+    /// scroll offsets, the space a clip captures in.
+    fn read_page_box(
+        &mut self,
+        target: &str,
+        all: bool,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
+    /// `overflow-x`: scroll and client width of the page, or of the one
+    /// scroll container `within` names.
+    fn read_overflow_x(&mut self, within: Option<&str>) -> Result<(u64, u64), PageError>;
+    /// `hit-test <x> <y>`: the record of the element the point hits.
+    fn hit_test(&mut self, x: f64, y: f64) -> Result<Vec<(String, String)>, PageError>;
+    /// `cls`: the cumulative layout shift, eliding the shifts of the
+    /// elements the locators name.
+    fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError>;
+    /// `screenshot`: the PNG bytes of exactly one scope.
+    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError>;
+    /// `eval`: run one script, answer its JSON text, within the bound.
+    fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError>;
+    /// `init-script`: install on every page the context opens from here
+    /// on, and on the current page now.
+    fn add_init_script(&mut self, script: &str) -> Result<(), PageError>;
 
     /// Click one element: node-addressed on the light class, a trusted
     /// coordinate dispatch on full. The coordinate forms (a button,
@@ -262,6 +306,8 @@ pub struct CdpPage {
     pub(crate) routes: std::sync::Arc<std::sync::Mutex<Vec<crate::context::RouteRule>>>,
     /// The context's extra request headers.
     pub(crate) extra_headers: Vec<(String, String)>,
+    /// The context's init scripts, installed on every page it opens.
+    pub(crate) init_scripts: Vec<String>,
     /// The context's viewport, applied at every page open.
     pub(crate) viewport: Option<(u64, u64, Option<String>)>,
     /// The response capture's channels, armed by a `response` container.
@@ -294,6 +340,7 @@ impl CdpPage {
             context: None,
             routes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
             extra_headers: Vec::new(),
+            init_scripts: Vec::new(),
             viewport: None,
             responses: None,
             download: None,
@@ -699,6 +746,11 @@ impl BrowserDriver for CdpPage {
             }
             ElementKind::Html => "(function(e){return e.innerHTML;})",
             ElementKind::Value => "(function(e){return e.value===undefined?null:String(e.value);})",
+            ElementKind::Natural => {
+                "(function(e){const w=e.naturalWidth,h=e.naturalHeight;\
+                 if(w===undefined||h===undefined)return null;\
+                 return JSON.stringify({width:w,height:h});})"
+            }
         };
         let script = format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});const n=l.length;\
@@ -821,6 +873,56 @@ impl BrowserDriver for CdpPage {
                     .unwrap_or_default()
             })
             .collect())
+    }
+
+    fn read_style(
+        &mut self,
+        target: &str,
+        props: &[String],
+        pseudo: Option<&str>,
+        all: bool,
+    ) -> Result<Vec<Vec<(String, String)>>, PageError> {
+        self.read_style(target, props, pseudo, all)
+    }
+
+    fn read_box(
+        &mut self,
+        target: &str,
+        all: bool,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
+        self.read_box(target, all)
+    }
+
+    fn read_page_box(
+        &mut self,
+        target: &str,
+        all: bool,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
+        self.read_page_box(target, all)
+    }
+
+    fn read_overflow_x(&mut self, within: Option<&str>) -> Result<(u64, u64), PageError> {
+        self.read_overflow_x(within)
+    }
+
+    fn hit_test(&mut self, x: f64, y: f64) -> Result<Vec<(String, String)>, PageError> {
+        self.hit_test(x, y)
+    }
+
+    fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
+        self.read_cls(elide)
+    }
+
+    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError> {
+        self.screenshot(shot)
+    }
+
+    fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError> {
+        self.eval_script(script, timeout)
+    }
+
+    fn add_init_script(&mut self, script: &str) -> Result<(), PageError> {
+        self.add_init_script(script)
     }
 
     fn click(

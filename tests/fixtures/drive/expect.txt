@@ -91,3 +91,23 @@ exec-light-sequential-light       mode=exec doc=light-sequential exit=0 serves=1
 exec-network-full                 mode=exec doc=network class=full exit=0 serves=1
 exec-download-full                mode=exec doc=download class=full exit=0 serves=1
 exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves=1
+# The full-only reads, capture and eval vocabulary (the F-E1
+# counter-case included). The read journey checks computed style
+# against the browser's own reported values, the box in css pixels,
+# page and container overflow, an image's natural size, a hit-test and
+# the layout shift — whole, and elided to zero. The capture journey
+# takes every screenshot scope through the png validity gate and feeds
+# the pixel reads; the truncated-write case runs under a file-size
+# limit, so the shot's write fails mid-write and the run fails closed
+# as persistence. The F-E1 counter-case — a geometry read through
+# opaque script — is refused at vet under light before any lease and
+# raised onto the rendering backend by --class full. The eval journeys
+# bind JSON answers and hold both D7 bounds, every use an elision.
+exec-reads-full                   mode=exec doc=reads class=full exit=0 page=reads.html
+exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot.html
+exec-shot-truncated-full          mode=exec doc=shot-truncated class=full exit=4 codes=persistence-failed page=noise.html tmpfs=4 skip-record
+exec-fe1-light-refused            mode=exec doc=fe1 exit=2 codes=opaque-under-light page=reads.html
+exec-fe1-full-upgrade             mode=exec doc=fe1 exit=0 args=--class,full page=reads.html
+exec-eval-full                    mode=exec doc=eval class=full exit=0 elisions=eval_uses:4,init_scripts:1
+exec-eval-large-full              mode=exec doc=eval-large class=full exit=3 codes=eval-result-too-large elisions=eval_uses:1
+exec-eval-slow-full               mode=exec doc=eval-slow class=full exit=3 codes=step-timeout elisions=eval_uses:1

@@ -198,6 +198,70 @@ pub enum Step {
         show: Show,
         target: String,
     },
+    /// `style <locator> { props … }`: computed properties, one record
+    /// per matched element when `all=#true`.
+    StyleRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        target: String,
+        props: Vec<String>,
+        pseudo: Option<String>,
+        all: bool,
+    },
+    /// `box <locator>`: the element's geometry, `x y width height` in
+    /// CSS pixels.
+    BoxRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        target: String,
+        all: bool,
+    },
+    /// `overflow-x [<within>]`: scroll and client width of the page or
+    /// one scroll container.
+    OverflowRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        within: Option<String>,
+    },
+    /// `hit-test <x> <y>`: the element one viewport point hits.
+    HitTest {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        x: String,
+        y: String,
+    },
+    /// `cls`: the cumulative layout shift so far, optionally eliding
+    /// the shifts of named elements.
+    ClsRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        elide: Vec<String>,
+    },
     Click {
         site: Site,
         label: Option<String>,
@@ -445,6 +509,58 @@ pub enum Step {
         show: Show,
         children: Vec<Step>,
     },
+    /// `screenshot`: one scope — viewport, full page, one element, or a
+    /// rect — written to the run tree's `shots/`.
+    Screenshot {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        scope: Option<String>,
+        target: Option<String>,
+        rect: Option<(String, String, String, String)>,
+        mask: Vec<String>,
+    },
+    /// `pixels <image> sample|contrast|dominant`: a host-side read over
+    /// a captured shot.
+    Pixels {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        image: String,
+        op: String,
+        fg: Option<String>,
+        bg: Option<String>,
+        at: Option<String>,
+    },
+    /// `eval <script>`: opaque page script, its answer JSON only and
+    /// bounded; every use an elision.
+    Eval {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        script: String,
+        reason: String,
+    },
+    /// `init-script` as a context option: installed on every page the
+    /// context opens; one elision.
+    InitScript {
+        site: Site,
+        script: Option<String>,
+        file: Option<String>,
+        reason: String,
+    },
     Expect {
         site: Site,
         label: Option<String>,
@@ -580,6 +696,8 @@ pub enum ElementKind {
     Text,
     Html,
     Value,
+    /// `natural <locator>`: an image's decoded size.
+    Natural,
 }
 
 /// The one-target verbs that share the `Target` item shape.
@@ -913,8 +1031,8 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             title: name == "title",
         },
         (
-            "text" | "html" | "value",
-            Some(Item::Text(read) | Item::Html(read) | Item::Value(read)),
+            "text" | "html" | "value" | "natural",
+            Some(Item::Text(read) | Item::Html(read) | Item::Value(read) | Item::Natural(read)),
         ) => Step::ElementRead {
             site,
             label: label(read.label.as_ref()),
@@ -927,6 +1045,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             kind: match name {
                 "html" => ElementKind::Html,
                 "value" => ElementKind::Value,
+                "natural" => ElementKind::Natural,
                 _ => ElementKind::Text,
             },
         },
@@ -986,6 +1105,76 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             secret: read.secret,
             show: read.show,
             target: read.target.as_str().to_owned(),
+        },
+        ("style", Some(Item::StyleRead(read))) => Step::StyleRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            target: read.target.as_str().to_owned(),
+            props: read.props.clone(),
+            pseudo: read.pseudo.map(|pseudo| match pseudo {
+                webprobe_kdl::types::Pseudo::Before => "before".to_owned(),
+                webprobe_kdl::types::Pseudo::After => "after".to_owned(),
+            }),
+            all: read.all,
+        },
+        ("box", Some(Item::BoxRead(read))) => Step::BoxRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            target: read.target.as_str().to_owned(),
+            all: read.all,
+        },
+        ("overflow-x", Some(Item::OverflowRead(read))) => Step::OverflowRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            within: read
+                .within
+                .as_ref()
+                .map(|within| within.as_str().to_owned()),
+        },
+        ("hit-test", Some(Item::HitTest(read))) => Step::HitTest {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            x: value_expr(&read.x),
+            y: value_expr(&read.y),
+        },
+        ("cls", Some(Item::ClsRead(read))) => Step::ClsRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            elide: read
+                .elide
+                .as_ref()
+                .map(|elide| {
+                    elide
+                        .iter()
+                        .map(|locator| locator.as_str().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default(),
         },
         ("click", Some(Item::Click(click))) => Step::Click {
             site,
@@ -1431,6 +1620,75 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 children: children(lowering, at),
             }
         }
+        ("screenshot", Some(Item::Screenshot(shot))) => Step::Screenshot {
+            site,
+            label: label(shot.label.as_ref()),
+            optional: shot.optional,
+            timeout_ms: shot.timeout_ms,
+            capture: capture(shot.r#as.as_ref()),
+            secret: shot.secret,
+            show: shot.show,
+            scope: shot.scope.map(|scope| match scope {
+                webprobe_kdl::types::ShotScope::Viewport => "viewport".to_owned(),
+                webprobe_kdl::types::ShotScope::Full => "full".to_owned(),
+            }),
+            target: shot
+                .target
+                .as_ref()
+                .map(|target| target.as_str().to_owned()),
+            rect: shot.rect.as_ref().map(|rect| {
+                (
+                    value_expr(&rect.x),
+                    value_expr(&rect.y),
+                    value_expr(&rect.width),
+                    value_expr(&rect.height),
+                )
+            }),
+            mask: shot
+                .mask
+                .as_ref()
+                .map(|mask| {
+                    mask.iter()
+                        .map(|locator| locator.as_str().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
+        ("pixels", Some(Item::Pixels(pixels))) => Step::Pixels {
+            site,
+            label: label(pixels.label.as_ref()),
+            optional: pixels.optional,
+            timeout_ms: pixels.timeout_ms,
+            capture: capture(pixels.r#as.as_ref()),
+            secret: pixels.secret,
+            show: pixels.show,
+            image: value_expr(&pixels.image),
+            op: match pixels.op {
+                webprobe_kdl::types::PixelOp::Sample => "sample".to_owned(),
+                webprobe_kdl::types::PixelOp::Contrast => "contrast".to_owned(),
+                webprobe_kdl::types::PixelOp::Dominant => "dominant".to_owned(),
+            },
+            fg: pixels.fg.clone(),
+            bg: pixels.bg.clone(),
+            at: pixels.at.clone(),
+        },
+        ("eval", Some(Item::Eval(eval))) => Step::Eval {
+            site,
+            label: label(eval.label.as_ref()),
+            optional: eval.optional,
+            timeout_ms: eval.timeout_ms,
+            capture: capture(eval.r#as.as_ref()),
+            secret: eval.secret,
+            show: eval.show,
+            script: eval.script.as_str().to_owned(),
+            reason: eval.reason.clone(),
+        },
+        ("init-script", Some(Item::InitScript(script))) => Step::InitScript {
+            site,
+            script: script.script.as_ref().map(|text| text.as_str().to_owned()),
+            file: script.file.as_ref().map(|file| file.as_str().to_owned()),
+            reason: script.reason.clone(),
+        },
         _ => unimplemented(None),
     }
 }

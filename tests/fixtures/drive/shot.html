@@ -1,0 +1,287 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>shot fixture</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      #stack {
+        position: relative;
+        width: 400px;
+        height: 600px;
+        background: #ffffff;
+      }
+      /* The tall page a full-page shot captures beyond the viewport,
+         striped so the png does not compress to nothing. */
+      #wall {
+        width: 400px;
+        font: 10px/18px monospace;
+        color: #1a1a1a;
+        word-break: break-all;
+      }
+      #stripes {
+        position: absolute;
+        top: 300px;
+        left: 0;
+        width: 400px;
+        height: 300px;
+        background: repeating-linear-gradient(
+          90deg,
+          #101010 0px,
+          #101010 4px,
+          #303030 4px,
+          #303030 8px
+        );
+      }
+      #swatch-left {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 240px;
+        height: 300px;
+        background: #ffffff;
+      }
+      #swatch-right {
+        position: absolute;
+        top: 0;
+        left: 240px;
+        width: 160px;
+        height: 300px;
+        background: #000000;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stack">
+      <div id="swatch-left" data-testid="swatch-left"></div>
+      <div id="swatch-right" data-testid="swatch-right"></div>
+      <div id="stripes"></div>
+    </div>
+    <div id="wall">
+      hotel juliet delta xray mike papa echo charlie charlie alpha mike romeo 0
+      juliet zulu yankee bravo hotel quebec romeo lima india yankee foxtrot delta 1
+      india golf alpha uniform zulu india zulu india golf foxtrot juliet juliet 2
+      uniform xray lima charlie tango kilo victor mike quebec hotel foxtrot hotel 3
+      papa india charlie romeo juliet alpha juliet sierra whiskey juliet yankee quebec 4
+      golf november november tango juliet november oscar foxtrot hotel juliet india zulu 5
+      bravo charlie bravo oscar uniform india quebec romeo uniform papa whiskey kilo 6
+      echo victor golf charlie november golf uniform uniform oscar india foxtrot lima 7
+      november xray sierra kilo uniform romeo golf kilo delta bravo whiskey hotel 8
+      india yankee sierra tango hotel delta kilo foxtrot juliet oscar alpha bravo 9
+      lima whiskey charlie juliet xray victor kilo alpha kilo juliet kilo echo 10
+      yankee uniform november tango victor charlie juliet tango golf oscar juliet echo 11
+      india mike tango foxtrot kilo sierra alpha lima bravo oscar foxtrot lima 12
+      zulu zulu lima juliet sierra delta oscar golf november golf delta bravo 13
+      bravo bravo xray foxtrot tango victor echo tango bravo romeo papa sierra 14
+      hotel kilo bravo delta quebec juliet yankee november uniform golf papa golf 15
+      hotel oscar november papa bravo hotel november oscar hotel uniform november golf 16
+      papa golf bravo bravo india india hotel quebec golf yankee hotel november 17
+      india echo kilo bravo kilo sierra delta sierra mike uniform uniform zulu 18
+      whiskey xray bravo papa mike charlie november golf sierra foxtrot kilo juliet 19
+      victor papa zulu uniform kilo november quebec golf uniform zulu victor zulu 20
+      india kilo mike papa charlie india uniform victor golf bravo mike tango 21
+      echo yankee india victor bravo foxtrot whiskey uniform oscar sierra papa xray 22
+      mike mike golf zulu alpha golf foxtrot alpha tango india delta mike 23
+      zulu yankee zulu mike hotel romeo bravo golf foxtrot victor tango kilo 24
+      romeo yankee zulu papa quebec oscar alpha charlie bravo whiskey tango delta 25
+      papa romeo india tango yankee echo bravo lima charlie yankee quebec alpha 26
+      juliet lima charlie charlie romeo oscar mike golf zulu juliet mike hotel 27
+      yankee papa mike delta charlie delta tango zulu lima quebec november november 28
+      whiskey yankee oscar charlie uniform golf uniform juliet papa november delta zulu 29
+      romeo foxtrot lima foxtrot foxtrot whiskey echo kilo papa kilo india romeo 30
+      alpha whiskey foxtrot alpha uniform juliet delta romeo delta papa zulu whiskey 31
+      tango papa quebec charlie quebec hotel november juliet lima hotel yankee foxtrot 32
+      uniform alpha victor bravo tango kilo romeo oscar zulu sierra juliet quebec 33
+      zulu oscar tango tango oscar mike echo india yankee tango lima victor 34
+      kilo echo november charlie tango echo victor zulu tango foxtrot juliet lima 35
+      golf sierra zulu lima victor tango charlie charlie mike uniform foxtrot kilo 36
+      uniform lima kilo foxtrot juliet alpha tango alpha quebec yankee charlie zulu 37
+      lima zulu delta foxtrot foxtrot sierra papa victor sierra charlie yankee delta 38
+      foxtrot uniform papa victor xray hotel tango zulu victor juliet whiskey mike 39
+      tango hotel papa whiskey hotel juliet lima hotel xray kilo romeo uniform 40
+      quebec oscar zulu mike quebec mike kilo juliet oscar november sierra alpha 41
+      india foxtrot romeo oscar whiskey romeo tango lima mike mike tango alpha 42
+      echo quebec charlie oscar uniform lima tango zulu juliet charlie yankee india 43
+      papa hotel uniform papa tango yankee charlie echo hotel charlie juliet echo 44
+      bravo foxtrot mike zulu sierra victor tango romeo whiskey romeo india alpha 45
+      quebec hotel foxtrot yankee delta golf bravo kilo charlie delta india bravo 46
+      uniform juliet tango uniform whiskey foxtrot xray echo uniform november echo whiskey 47
+      xray charlie romeo lima whiskey alpha xray romeo echo quebec november echo 48
+      golf juliet papa quebec charlie mike foxtrot foxtrot india quebec mike romeo 49
+      victor juliet mike kilo foxtrot mike bravo november alpha india victor alpha 50
+      juliet zulu echo charlie foxtrot delta tango alpha hotel hotel romeo alpha 51
+      papa whiskey romeo foxtrot oscar xray whiskey victor whiskey mike kilo foxtrot 52
+      quebec sierra golf delta papa tango lima juliet uniform november tango xray 53
+      bravo uniform golf india sierra zulu victor sierra juliet zulu papa uniform 54
+      kilo zulu charlie hotel kilo delta victor whiskey bravo tango kilo quebec 55
+      papa lima charlie foxtrot whiskey bravo papa quebec romeo tango whiskey hotel 56
+      bravo golf victor charlie kilo zulu tango echo whiskey juliet delta quebec 57
+      quebec alpha charlie hotel tango india tango alpha xray bravo alpha papa 58
+      whiskey echo golf lima hotel xray xray lima juliet mike uniform tango 59
+      mike bravo foxtrot november papa charlie yankee quebec quebec juliet romeo whiskey 60
+      juliet zulu golf whiskey whiskey november kilo foxtrot golf alpha papa november 61
+      india kilo yankee november uniform november kilo yankee tango golf india india 62
+      quebec charlie alpha mike india tango juliet victor uniform echo tango yankee 63
+      kilo charlie zulu foxtrot tango charlie whiskey golf india victor golf uniform 64
+      papa yankee delta uniform kilo alpha oscar sierra golf foxtrot charlie hotel 65
+      quebec delta delta zulu kilo juliet sierra sierra victor echo xray charlie 66
+      victor foxtrot whiskey xray alpha yankee yankee zulu foxtrot victor golf india 67
+      bravo sierra kilo uniform kilo xray yankee tango lima foxtrot foxtrot yankee 68
+      golf bravo bravo foxtrot victor bravo victor india whiskey victor victor papa 69
+      delta golf zulu echo mike papa tango romeo papa romeo kilo lima 70
+      november xray mike bravo yankee bravo foxtrot echo lima hotel juliet hotel 71
+      lima sierra golf tango victor lima mike lima romeo whiskey delta hotel 72
+      golf lima foxtrot romeo golf alpha alpha delta golf juliet whiskey xray 73
+      kilo romeo papa bravo juliet zulu xray zulu mike foxtrot echo mike 74
+      tango oscar lima lima alpha oscar whiskey echo oscar alpha xray zulu 75
+      xray whiskey november golf delta kilo juliet tango romeo bravo charlie papa 76
+      foxtrot victor quebec bravo foxtrot tango hotel tango kilo tango alpha xray 77
+      victor alpha mike november hotel zulu sierra echo tango bravo echo foxtrot 78
+      tango juliet hotel november xray kilo romeo uniform lima foxtrot xray lima 79
+      victor romeo victor sierra lima india tango kilo romeo bravo romeo echo 80
+      lima sierra golf papa papa delta charlie uniform tango golf foxtrot echo 81
+      romeo whiskey echo tango bravo romeo lima charlie whiskey bravo zulu tango 82
+      echo romeo foxtrot india tango bravo juliet papa india golf uniform papa 83
+      yankee juliet quebec whiskey yankee bravo echo juliet november bravo alpha lima 84
+      quebec tango lima charlie golf november victor charlie zulu november zulu bravo 85
+      juliet golf victor golf foxtrot golf whiskey xray charlie charlie alpha alpha 86
+      juliet quebec quebec quebec november charlie charlie quebec uniform kilo victor foxtrot 87
+      uniform golf quebec whiskey romeo bravo whiskey bravo charlie echo november echo 88
+      delta yankee quebec kilo quebec kilo victor india echo sierra sierra delta 89
+      sierra uniform tango charlie tango alpha foxtrot bravo yankee india romeo uniform 90
+      november yankee juliet sierra lima yankee echo quebec lima romeo oscar hotel 91
+      tango oscar foxtrot papa uniform sierra romeo alpha sierra romeo sierra golf 92
+      india sierra victor sierra xray tango whiskey oscar kilo foxtrot juliet foxtrot 93
+      kilo juliet kilo whiskey golf romeo papa tango juliet india lima victor 94
+      foxtrot kilo delta hotel zulu kilo uniform golf foxtrot oscar delta juliet 95
+      bravo quebec alpha bravo alpha uniform victor romeo foxtrot hotel hotel lima 96
+      uniform mike mike hotel uniform oscar xray november juliet quebec charlie kilo 97
+      zulu bravo delta foxtrot bravo november alpha mike foxtrot november victor xray 98
+      bravo romeo hotel lima kilo quebec lima victor echo alpha lima lima 99
+      delta yankee mike sierra golf papa lima sierra november romeo xray charlie 100
+      mike foxtrot charlie oscar mike quebec golf yankee alpha charlie juliet delta 101
+      echo echo oscar oscar xray lima yankee november kilo mike victor juliet 102
+      zulu mike xray delta zulu kilo mike quebec charlie whiskey papa november 103
+      whiskey lima hotel sierra tango foxtrot november juliet delta kilo romeo bravo 104
+      quebec yankee uniform victor victor hotel tango foxtrot yankee papa hotel quebec 105
+      lima november oscar november romeo victor delta papa alpha whiskey november yankee 106
+      lima papa xray xray india golf echo kilo lima echo india romeo 107
+      whiskey sierra victor papa yankee tango zulu echo papa mike xray papa 108
+      lima tango quebec yankee zulu bravo xray zulu victor november india sierra 109
+      tango whiskey foxtrot uniform romeo foxtrot alpha oscar victor sierra juliet echo 110
+      bravo alpha hotel yankee kilo echo kilo kilo oscar sierra hotel india 111
+      zulu bravo victor charlie bravo oscar delta xray xray uniform hotel hotel 112
+      papa zulu romeo charlie romeo tango foxtrot foxtrot golf alpha golf quebec 113
+      zulu golf hotel alpha quebec papa kilo lima india sierra mike sierra 114
+      echo whiskey yankee kilo victor uniform whiskey delta tango india india delta 115
+      bravo kilo whiskey bravo yankee mike charlie golf whiskey hotel bravo papa 116
+      xray mike lima charlie yankee uniform whiskey charlie echo xray oscar whiskey 117
+      xray november quebec mike whiskey delta foxtrot echo bravo foxtrot uniform oscar 118
+      romeo quebec papa oscar lima sierra november hotel uniform india india sierra 119
+      alpha india mike whiskey sierra kilo whiskey juliet zulu whiskey zulu delta 120
+      foxtrot quebec yankee golf foxtrot whiskey yankee mike victor romeo echo uniform 121
+      foxtrot tango zulu golf romeo charlie romeo xray charlie zulu juliet alpha 122
+      charlie quebec oscar victor delta uniform quebec alpha india india golf yankee 123
+      yankee golf delta zulu india sierra mike india quebec india alpha delta 124
+      mike lima tango zulu foxtrot xray papa tango xray kilo whiskey xray 125
+      golf papa hotel foxtrot yankee foxtrot kilo xray bravo golf golf xray 126
+      romeo oscar quebec kilo echo tango foxtrot lima sierra quebec november xray 127
+      oscar lima kilo whiskey yankee yankee charlie zulu oscar papa india india 128
+      echo delta whiskey victor india xray oscar tango quebec uniform papa whiskey 129
+      oscar charlie india lima xray romeo delta tango juliet tango alpha foxtrot 130
+      mike quebec foxtrot victor mike papa foxtrot bravo kilo hotel uniform hotel 131
+      mike romeo foxtrot golf papa whiskey victor oscar juliet mike india kilo 132
+      november golf whiskey uniform bravo xray victor sierra bravo yankee romeo golf 133
+      xray bravo quebec papa kilo india yankee yankee yankee bravo echo lima 134
+      bravo whiskey xray mike november zulu lima hotel lima oscar lima mike 135
+      sierra alpha mike xray echo echo papa november india yankee foxtrot whiskey 136
+      xray oscar quebec lima lima zulu sierra delta zulu yankee foxtrot echo 137
+      juliet tango quebec victor yankee echo charlie papa victor whiskey romeo bravo 138
+      victor whiskey india tango xray golf yankee alpha november november india papa 139
+      foxtrot alpha delta echo november zulu zulu india romeo oscar yankee charlie 140
+      uniform kilo india romeo xray whiskey oscar foxtrot alpha kilo india india 141
+      india mike kilo bravo sierra tango foxtrot november india sierra delta hotel 142
+      sierra delta delta papa tango india november xray delta mike november yankee 143
+      oscar quebec uniform oscar sierra foxtrot victor papa quebec foxtrot juliet lima 144
+      india victor uniform charlie oscar victor quebec tango uniform xray quebec whiskey 145
+      golf juliet victor whiskey whiskey romeo zulu mike india romeo oscar yankee 146
+      quebec kilo bravo kilo zulu tango oscar lima romeo lima echo hotel 147
+      hotel tango lima tango charlie india november oscar juliet uniform november quebec 148
+      foxtrot sierra whiskey mike hotel mike juliet zulu kilo xray echo india 149
+      oscar golf golf papa delta uniform papa sierra foxtrot charlie india tango 150
+      alpha echo kilo mike kilo lima xray echo charlie tango quebec bravo 151
+      oscar lima foxtrot xray lima xray lima charlie lima quebec romeo delta 152
+      romeo oscar victor oscar quebec tango whiskey papa foxtrot echo xray uniform 153
+      kilo november zulu echo romeo juliet oscar uniform zulu whiskey uniform sierra 154
+      foxtrot foxtrot hotel xray oscar golf uniform november echo romeo alpha juliet 155
+      foxtrot romeo zulu hotel tango zulu kilo echo quebec victor hotel kilo 156
+      whiskey november xray delta bravo lima quebec juliet foxtrot oscar delta xray 157
+      juliet xray golf uniform foxtrot tango charlie quebec xray victor kilo charlie 158
+      alpha echo echo tango charlie foxtrot sierra india foxtrot bravo victor kilo 159
+      kilo uniform india oscar papa echo xray delta quebec kilo juliet tango 160
+      india victor uniform juliet bravo quebec alpha romeo oscar victor india zulu 161
+      alpha quebec lima charlie whiskey india uniform tango bravo xray romeo yankee 162
+      zulu romeo oscar zulu victor charlie papa november oscar quebec papa romeo 163
+      xray papa kilo sierra bravo quebec golf victor victor sierra foxtrot mike 164
+      sierra juliet tango lima papa whiskey bravo india echo november golf romeo 165
+      november lima delta golf xray november india whiskey hotel sierra xray sierra 166
+      oscar delta foxtrot delta victor xray whiskey victor victor zulu xray charlie 167
+      xray papa echo mike sierra delta hotel hotel sierra romeo foxtrot xray 168
+      zulu foxtrot foxtrot charlie india echo yankee whiskey india golf juliet charlie 169
+      zulu sierra whiskey zulu zulu charlie november mike oscar juliet quebec mike 170
+      golf charlie mike oscar oscar uniform yankee zulu quebec papa whiskey india 171
+      juliet xray lima golf india golf papa hotel xray romeo golf papa 172
+      kilo november echo lima papa hotel zulu india hotel papa alpha romeo 173
+      echo tango uniform hotel quebec quebec bravo tango uniform lima oscar victor 174
+      yankee mike quebec sierra alpha whiskey tango juliet hotel yankee echo charlie 175
+      golf november golf foxtrot foxtrot delta papa zulu yankee juliet echo bravo 176
+      zulu echo yankee quebec golf lima whiskey uniform sierra mike india zulu 177
+      alpha kilo mike golf mike juliet echo november foxtrot juliet delta delta 178
+      hotel delta india mike mike yankee xray india golf foxtrot kilo xray 179
+      charlie india sierra xray uniform quebec tango xray alpha juliet oscar uniform 180
+      oscar lima quebec yankee hotel xray mike xray victor juliet victor november 181
+      papa kilo charlie november mike xray tango uniform uniform zulu victor alpha 182
+      yankee echo alpha papa romeo lima kilo echo tango tango november hotel 183
+      juliet lima papa romeo golf zulu hotel mike charlie echo lima golf 184
+      romeo hotel xray india delta echo india tango november xray papa foxtrot 185
+      delta uniform alpha delta delta quebec delta zulu november charlie victor xray 186
+      echo golf juliet november delta whiskey zulu echo lima victor foxtrot whiskey 187
+      whiskey sierra oscar alpha sierra papa sierra juliet november hotel papa foxtrot 188
+      tango whiskey mike uniform papa quebec alpha xray hotel zulu india india 189
+      yankee tango papa sierra foxtrot delta bravo zulu charlie whiskey kilo hotel 190
+      zulu quebec sierra zulu yankee quebec foxtrot november yankee romeo victor echo 191
+      papa oscar uniform victor zulu november quebec juliet delta kilo echo papa 192
+      victor yankee victor oscar echo whiskey foxtrot golf delta mike hotel mike 193
+      yankee xray india india yankee delta bravo lima oscar uniform alpha bravo 194
+      zulu kilo yankee papa papa victor sierra zulu november foxtrot sierra xray 195
+      foxtrot yankee zulu november echo victor lima yankee quebec quebec victor india 196
+      juliet zulu tango victor tango papa quebec november yankee mike uniform xray 197
+      victor november zulu foxtrot victor foxtrot delta golf oscar echo lima sierra 198
+      victor whiskey lima bravo quebec oscar alpha quebec whiskey lima quebec november 199
+      xray yankee golf yankee victor tango mike quebec juliet tango echo zulu 200
+      alpha mike quebec echo echo delta sierra whiskey kilo juliet bravo zulu 201
+      papa uniform bravo quebec juliet papa quebec juliet november romeo oscar golf 202
+      delta whiskey alpha foxtrot hotel kilo sierra golf echo papa quebec zulu 203
+      charlie juliet india juliet golf tango bravo uniform sierra romeo golf sierra 204
+      romeo hotel quebec bravo whiskey bravo hotel kilo hotel sierra bravo victor 205
+      foxtrot yankee tango kilo echo sierra foxtrot mike kilo victor juliet bravo 206
+      papa oscar india whiskey foxtrot papa india lima uniform alpha golf hotel 207
+      quebec foxtrot kilo charlie tango zulu hotel alpha yankee charlie bravo zulu 208
+      uniform xray yankee echo xray oscar juliet lima whiskey foxtrot uniform romeo 209
+      sierra zulu echo papa bravo november zulu golf xray victor uniform uniform 210
+      kilo india kilo zulu bravo victor echo yankee whiskey mike delta yankee 211
+      yankee alpha romeo foxtrot kilo golf golf charlie golf sierra bravo papa 212
+      yankee tango alpha kilo mike india november papa uniform alpha november mike 213
+      xray quebec bravo juliet golf yankee echo echo uniform mike papa charlie 214
+      quebec november tango oscar whiskey oscar echo november quebec hotel golf india 215
+      charlie lima victor charlie oscar foxtrot yankee quebec quebec echo delta lima 216
+      lima kilo quebec foxtrot victor xray juliet uniform victor india india india 217
+      sierra juliet alpha sierra victor charlie victor quebec golf sierra hotel november 218
+      hotel xray victor echo sierra india whiskey echo november foxtrot charlie juliet 219
+    </div>
+  </body>
+</html>

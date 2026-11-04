@@ -1,0 +1,327 @@
+//! The layout, paint and opaque-script reads: computed style,
+//! geometry, overflow, hit-testing, layout shift, screenshots and
+//! `eval`. Each gates its capability before any protocol call.
+
+use std::time::Duration;
+
+use serde_json::{Value as Json, json};
+use webprobe_plan::Capability;
+
+use crate::Error;
+use crate::page::{CdpPage, PageError};
+
+/// One screenshot request: exactly one scope, as the plan's one-of
+/// refusal already guarantees. A rect is page coordinates.
+pub enum Shot {
+    Viewport,
+    Full,
+    Rect(f64, f64, f64, f64),
+}
+
+fn backend(error: Error) -> PageError {
+    PageError::Backend(error)
+}
+
+impl CdpPage {
+    /// `style <locator> { props … }`: one row of property to computed
+    /// value per matched element (`all=#true`), else the one match.
+    pub(crate) fn read_style(
+        &mut self,
+        target: &str,
+        props: &[String],
+        pseudo: Option<&str>,
+        all: bool,
+    ) -> Result<Vec<Vec<(String, String)>>, PageError> {
+        self.gate(Capability::Layout)?;
+        let pseudo = pseudo.unwrap_or_default();
+        let names = serde_json::to_string(props).map_err(|error| {
+            PageError::Backend(Error::Protocol(format!("the style properties: {error}")))
+        })?;
+        let body = format!(
+            "const cs=getComputedStyle(e,{pseudo:?});const out=[];\
+             for(const p of {names}){{out.push(String(cs.getPropertyValue(p)).trim());}}\
+             return out;"
+        );
+        let rows: Vec<Vec<String>> = self.over_matches(target, &body, all)?;
+        for row in &rows {
+            for (prop, value) in props.iter().zip(row) {
+                if value.is_empty() {
+                    return Err(PageError::StylePropUnknown(prop.clone(), target.to_owned()));
+                }
+            }
+        }
+        Ok(rows
+            .into_iter()
+            .map(|values| props.iter().cloned().zip(values).collect())
+            .collect())
+    }
+
+    /// `box <locator>`: x, y, width and height in CSS pixels, per
+    /// matched element (`all=#true`), else the one match.
+    pub(crate) fn read_box(
+        &mut self,
+        target: &str,
+        all: bool,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
+        self.gate(Capability::Layout)?;
+        let body = "const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height];";
+        self.over_matches(target, body, all)
+    }
+
+    /// `overflow-x [<within>]`: scroll and client width of the page, or
+    /// of the one element `within` names.
+    pub(crate) fn read_overflow_x(
+        &mut self,
+        within: Option<&str>,
+    ) -> Result<(u64, u64), PageError> {
+        self.gate(Capability::Layout)?;
+        let pair: (f64, f64) = match within {
+            Some(within) => self
+                .over_matches(within, "return [e.scrollWidth,e.clientWidth];", false)?
+                .pop()
+                .ok_or_else(|| {
+                    PageError::Backend(Error::Protocol(
+                        "the overflow read answered no widths".into(),
+                    ))
+                })?,
+            None => serde_json::from_value(self.evaluate_json(
+                "(function(){const s=document.scrollingElement||document.documentElement;\
+                     return JSON.stringify([s.scrollWidth,s.clientWidth]);})()",
+            )?)
+            .map_err(|error| {
+                PageError::Backend(Error::Protocol(format!("the overflow read: {error}")))
+            })?,
+        };
+        Ok((pair.0.round() as u64, pair.1.round() as u64))
+    }
+
+    /// `hit-test <x> <y>`: the element one viewport point hits, as its
+    /// record. Nothing at the point is an error, never a null capture.
+    pub(crate) fn hit_test(&mut self, x: f64, y: f64) -> Result<Vec<(String, String)>, PageError> {
+        self.gate(Capability::Layout)?;
+        let script = format!(
+            "(function(){{const e=document.elementFromPoint({x},{y});\
+             if(!e)return JSON.stringify({{z:1}});\
+             const t=(e.textContent||\"\").replace(/\\s+/g,\" \").trim();\
+             return JSON.stringify({{tag:e.tagName.toLowerCase(),\
+             id:e.id||\"\",testid:e.getAttribute(\"data-testid\")||\"\",text:t}});}})()"
+        );
+        let read = self.evaluate_json(&script)?;
+        if read.get("z").is_some() {
+            return Err(PageError::HitTestEmpty(x, y));
+        }
+        let text = |key: &str| {
+            read.get(key)
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Ok(vec![
+            ("tag".to_owned(), text("tag")),
+            ("id".to_owned(), text("id")),
+            ("testid".to_owned(), text("testid")),
+            ("text".to_owned(), text("text")),
+        ])
+    }
+
+    /// `cls`: the cumulative layout shift so far, from the buffered
+    /// observer the driver armed at page open — the timeline's own
+    /// buffer answers nothing on the verified builds. Shifts whose
+    /// sources intersect an `elide` locator are left out of the sum.
+    pub(crate) fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
+        self.gate(Capability::Layout)?;
+        let mut selectors = String::new();
+        for locator in elide {
+            let (_, quoted, _) = self.parts(locator)?;
+            selectors.push_str(&format!("{quoted},"));
+        }
+        let selectors = format!("[{selectors}]");
+        let script = format!(
+            "(function(){{const skip={{}};\
+             for(const s of {selectors}){{for(const e of document.querySelectorAll(s)){{skip[e]=1;}}}}\
+             let sum=0;const shifts=window.__webprobeShifts||[];\
+             for(const entry of shifts){{\
+             if(entry.h)continue;\
+             let elided=false;\
+             for(const node of (entry.s||[])){{\
+             if(node&&(skip[node]===1)){{elided=true;break;}}}}\
+             if(!elided)sum+=entry.v;}}\
+             return JSON.stringify({{cls:sum}});}})()"
+        );
+        let read = self.evaluate_json(&script)?;
+        read.get("cls").and_then(Json::as_f64).ok_or_else(|| {
+            PageError::Backend(Error::Protocol("the cls read answered no score".into()))
+        })
+    }
+
+    /// Arm the layout-shift observer on the current page and on every
+    /// document the page navigates to: `performance.getEntriesByType`
+    /// answers nothing for layout shift, so the driver keeps its own
+    /// buffered collection.
+    pub(crate) fn arm_layout_shift(&mut self) -> Result<(), PageError> {
+        const OBSERVER: &str = "(function(){\
+             if(window.__webprobeShifts)return;\
+             const shifts=[];\
+             try{new PerformanceObserver(function(list){\
+             for(const e of list.getEntries()){\
+             shifts.push({v:e.value,h:e.hadRecentInput,\
+             s:(e.sources||[]).map(function(x){return x.node;})});}\
+             }).observe({type:'layout-shift',buffered:true});\
+             }catch(_e){}\
+             window.__webprobeShifts=shifts;})();";
+        let page = self.page_mut()?.clone();
+        page.call("Runtime.evaluate", json!({ "expression": OBSERVER }))
+            .map_err(backend)?;
+        page.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": OBSERVER }),
+        )
+        .map_err(backend)?;
+        Ok(())
+    }
+
+    /// `screenshot`: the PNG bytes of one scope. Target and rect clips
+    /// are page coordinates; the caller masks and gates the bytes.
+    pub(crate) fn screenshot(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
+        self.gate(Capability::Paint)?;
+        let mut params = json!({ "format": "png" });
+        match shot {
+            Shot::Viewport => {}
+            Shot::Full => params["captureBeyondViewport"] = json!(true),
+            Shot::Rect(x, y, width, height) => {
+                params["clip"] =
+                    json!({ "x": x, "y": y, "width": width, "height": height, "scale": 1.0 });
+                params["captureBeyondViewport"] = json!(true);
+            }
+        }
+        let answer = self
+            .session()?
+            .call("Page.captureScreenshot", params)
+            .map_err(backend)?;
+        let encoded = answer
+            .get("data")
+            .and_then(Json::as_str)
+            .ok_or_else(|| PageError::ScreenshotFailed("the browser answered no image".into()))?;
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(|_| PageError::ScreenshotFailed("the answered image did not decode".into()))?;
+        Ok(bytes)
+    }
+
+    /// One element's box in page coordinates: the viewport box plus the
+    /// scroll offsets, the coordinate space a clip captures in.
+    pub(crate) fn read_page_box(
+        &mut self,
+        target: &str,
+        all: bool,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
+        self.gate(Capability::Layout)?;
+        let body = "const r=e.getBoundingClientRect();const s=window.scrollX||0,t=window.scrollY||0;\
+                    return [r.x+s,r.y+t,r.width,r.height];";
+        self.over_matches(target, body, all)
+    }
+
+    /// `eval`: run one script and answer its JSON text. The size bound
+    /// is the caller's to judge; the time bound rides the deadline.
+    pub(crate) fn eval_script(
+        &mut self,
+        script: &str,
+        timeout: Duration,
+    ) -> Result<String, PageError> {
+        self.gate(Capability::Js)?;
+        let quoted = serde_json::to_string(script).map_err(|error| {
+            PageError::Backend(Error::Protocol(format!("the eval script: {error}")))
+        })?;
+        let expression = format!("JSON.stringify(eval({quoted}))");
+        let page = self.page_mut()?.clone();
+        let answer = page
+            .call_within(
+                "Runtime.evaluate",
+                json!({ "expression": expression, "returnByValue": true }),
+                timeout,
+            )
+            .map_err(|error| deadline(error, "the eval", timeout))?;
+        if let Some(details) = answer.get("exceptionDetails") {
+            let text = details
+                .get("exception")
+                .and_then(|exception| exception.get("description"))
+                .or_else(|| details.get("text"))
+                .and_then(Json::as_str)
+                .unwrap_or("an unnamed exception");
+            return Err(PageError::EvalFailed(text.to_owned()));
+        }
+        match answer.pointer("/result/value") {
+            Some(Json::String(text)) => Ok(text.clone()),
+            _ => Err(PageError::EvalFailed(
+                "the script answered a value json cannot carry".to_owned(),
+            )),
+        }
+    }
+
+    /// `init-script`: install on the context's pages from here on, and
+    /// on the current page now, should one be open.
+    pub(crate) fn add_init_script(&mut self, script: &str) -> Result<(), PageError> {
+        self.gate(Capability::Js)?;
+        self.init_scripts.push(script.to_owned());
+        if self.session.is_some() {
+            self.apply_init_scripts()?;
+        }
+        Ok(())
+    }
+
+    /// Install every context init script on a freshly attached page.
+    pub(crate) fn apply_init_scripts(&mut self) -> Result<(), PageError> {
+        if self.init_scripts.is_empty() {
+            return Ok(());
+        }
+        let scripts = self.init_scripts.clone();
+        for script in &scripts {
+            self.session()?
+                .call(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    json!({ "source": script }),
+                )
+                .map_err(backend)?;
+        }
+        Ok(())
+    }
+
+    /// Run `body` over one locator's matches, returning each match's
+    /// answer. With `all` the locator's every match answers; without
+    /// it, exactly one must. The body sees `e` bound and `n` the match
+    /// count, as the other read paths' bodies do.
+    fn over_matches<T>(&mut self, target: &str, body: &str, all: bool) -> Result<Vec<T>, PageError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        let (_, selector, ordinal) = self.parts(target)?;
+        let script = format!(
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});const N=l.length;\
+             if(N===0)return JSON.stringify({{z:1,n:N}});\
+             if(!{all}&&N>1)return JSON.stringify({{a:1,n:N}});\
+             if(!{all}&&N<{at})return JSON.stringify({{z:1,n:N}});\
+             const out=[];const howMany={all}?N:1;\
+             for(let i=0;i<howMany;i++){{const e=l[i];const n=N;\
+             out.push((function(){{{body}}})(e));}}\
+             return JSON.stringify({{v:out,n:N}});}})()",
+            doc = self.doc_expr(),
+            all = all,
+            at = ordinal.unwrap_or(1),
+        );
+        let read = self.evaluate_json(&script)?;
+        self.resolved(target, &read)?;
+        serde_json::from_value(read.get("v").cloned().ok_or_else(|| {
+            PageError::Backend(Error::Protocol("the read answered no rows".into()))
+        })?)
+        .map_err(|error| PageError::Backend(Error::Protocol(format!("the read: {error}"))))
+    }
+}
+
+/// A call deadline inside a step's own bound is the step timing out.
+fn deadline(error: Error, what: &str, timeout: Duration) -> PageError {
+    match error {
+        Error::CallDeadline(_) => PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64),
+        other => PageError::Backend(other),
+    }
+}
