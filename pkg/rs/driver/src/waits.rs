@@ -87,14 +87,24 @@ impl CdpPage {
     }
 
     /// Fold every network event since the last drain into the in-flight
-    /// set. Requests from the whole page's life count, so a request
-    /// already in flight when a wait begins is never invisible.
+    /// set: a request already in flight when a wait begins is never
+    /// invisible. Other pages' events share the broadcast and are not
+    /// this page's accounting.
     fn track_network(&mut self) {
         let Some(net) = self.net.as_mut() else {
             return;
         };
+        let mine = self
+            .session
+            .as_ref()
+            .map(|session| session.session_id.clone());
         for inbox in [&net.sent, &net.done, &net.failed] {
             while let Ok(event) = inbox.try_recv() {
+                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
+                    && theirs != mine
+                {
+                    continue;
+                }
                 track(&mut net.inflight, &event);
             }
         }
@@ -104,9 +114,18 @@ impl CdpPage {
     /// with the transport; the next protocol call names a browser that
     /// is gone, so a drained channel here is never an error of its own.
     pub(crate) fn drain_guards(&mut self) -> Vec<GuardEvent> {
+        let mine = self
+            .session
+            .as_ref()
+            .map(|session| session.session_id.clone());
         let mut events = Vec::new();
         for inbox in &self.watch {
             while let Ok(event) = inbox.try_recv() {
+                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
+                    && theirs != mine
+                {
+                    continue;
+                }
                 if let Some(observed) = guard_event(&event) {
                     events.push(observed);
                 }

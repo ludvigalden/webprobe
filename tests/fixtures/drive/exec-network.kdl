@@ -1,0 +1,28 @@
+// The network journey: a route fulfils a script whose real file is
+// absent, a response container reads the fetch it triggered back, and
+// the context's extra headers reach the served origin, proven by the
+// serve's echo path rendered into the page.
+probe "network" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context routed {
+        extra-headers { header "X-Webprobe-Marker" "reached-origin" }
+        route "**/blocked.js" fulfill status=200 content-type="text/javascript" body-file="tests/fixtures/drive/data/route-body.js"
+        page {
+            goto "routed.html"
+            wait "css=.routed" visible timeout-ms=5000
+            text "css=.routed" as=marker show=value
+            expect "${marker}" eq "routed" label="the route fulfilled the script"
+            retry-until every-ms=100 max=50 {
+                text "css=.echo" as=echoed
+                until "${echoed}" eq "reached-origin"
+            }
+            response "**/late.json" as=late timeout-ms=5000 {
+                click "css=#fetch"
+            }
+            expect "${late.status}" eq 200 label="the response was read back"
+            expect "${late.body}" contains "late" label="its body came with it"
+        }
+    }
+}

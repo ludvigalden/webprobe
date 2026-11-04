@@ -1,0 +1,15 @@
+// The multi-page boundary: the plan accepts a full-default document
+// holding two live pages of one context, and the driver's
+// identity-derived declaration (a light nightly under a chromium
+// launch shape) refuses the second page at the boundary, before any
+// element-reaching dispatch.
+probe "skew-multi-page" {
+    context {
+        page one {
+        }
+        page two {
+            url as=where
+            expect "${where}" eq "about:blank"
+        }
+    }
+}

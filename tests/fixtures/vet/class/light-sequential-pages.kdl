@@ -1,0 +1,1 @@
+probe "b" { class light; context { page { goto "https://a.test/" }; page { goto "https://a.test/"; expect "1" eq 1 } } }

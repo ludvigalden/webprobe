@@ -44,6 +44,14 @@ pub enum PageError {
     CapabilityRefused(&'static str),
     #[error("the key chord {0:?} names no key the input layer dispatches")]
     KeyUnknown(String),
+    #[error("a cookie named {0:?} matched {1} cookies, not one")]
+    CookieUnmatched(String, usize),
+    #[error("the browser refused to store the cookie {0:?}")]
+    CookieWriteFailed(String),
+    #[error("no response matched {0:?}")]
+    ResponseUnmatched(String),
+    #[error("the download failed: {0}")]
+    DownloadFailed(String),
     #[error(transparent)]
     Backend(#[from] Error),
 }
@@ -60,12 +68,23 @@ pub struct ListField {
 /// The page operations the interpreter's steps need. One trait, one
 /// attached target behind it; implementations never degrade a refusal.
 pub trait BrowserDriver {
+    /// Open the run's next browser context: the jar and the pages of
+    /// the block that follows belong to it.
+    fn open_context(&mut self) -> Result<(), PageError>;
+    /// Close the current context and every page it holds.
+    fn close_context(&mut self) -> Result<(), PageError>;
     /// Attach the page's target. Called before the page's first
     /// browser-touching step, so a page whose steps never reach a
     /// driver call never attaches.
     fn open_page(&mut self) -> Result<(), PageError>;
-    /// Close the page's target; a page block ends here.
+    /// Open one page of the current context by name, or re-enter the
+    /// live page the name names. The answer says whether it re-entered.
+    fn open_named_page(&mut self, name: Option<&str>) -> Result<bool, PageError>;
+    /// Close the current anonymous page's target; a named page stays
+    /// live for re-entry.
     fn close_page(&mut self) -> Result<(), PageError>;
+    /// Close one named page of the current context.
+    fn close_named_page(&mut self, name: &str) -> Result<(), PageError>;
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError>;
     fn history(
@@ -160,6 +179,63 @@ pub trait BrowserDriver {
     fn wait_fonts(&mut self, timeout: Duration) -> Result<u64, PageError>;
     /// Every guard observation since the last drain.
     fn drain_guard_events(&mut self) -> Vec<crate::waits::GuardEvent>;
+
+    /// The context's cookies, matched to `url` by the browser's own jar
+    /// semantics; a `name` that matches zero or several is an error.
+    fn read_cookies(
+        &mut self,
+        name: Option<&str>,
+        url: Option<&str>,
+    ) -> Result<Vec<crate::context::CookieRecord>, PageError>;
+    /// Write one cookie into the context's jar.
+    fn write_cookie(&mut self, cookie: &crate::context::CookieWrite) -> Result<(), PageError>;
+    /// Clear the context's jar, or one cookie of it by name.
+    fn clear_cookies(&mut self, name: Option<&str>) -> Result<(), PageError>;
+    /// One storage area of the current page's origin, key to value.
+    fn read_storage(
+        &mut self,
+        area: webprobe_kdl::types::StorageArea,
+    ) -> Result<Vec<(String, String)>, PageError>;
+    /// The context's extra request headers, applied to every page it
+    /// opens and to the current page now.
+    fn set_extra_headers(&mut self, headers: &[(String, String)]) -> Result<(), PageError>;
+    /// Add one route rule; the context's pages route by every rule.
+    fn add_route(&mut self, rule: crate::context::RouteRule) -> Result<(), PageError>;
+    /// The context's viewport, applied to every page it opens and to
+    /// the current page now.
+    fn set_viewport(
+        &mut self,
+        width: u64,
+        height: u64,
+        dpr: Option<String>,
+    ) -> Result<(), PageError>;
+    /// The static and media emulation forms, gated per property.
+    #[allow(clippy::too_many_arguments)]
+    fn emulate(
+        &mut self,
+        color_scheme: Option<&str>,
+        reduced_motion: Option<&str>,
+        media: Option<&str>,
+        touch: Option<bool>,
+        javascript: Option<bool>,
+        locale: Option<&str>,
+        timezone: Option<&str>,
+    ) -> Result<String, PageError>;
+    /// Arm response capture on the current page: every response from
+    /// here on is a candidate for the read-back.
+    fn arm_response(&mut self) -> Result<(), PageError>;
+    /// The first response that matched `pattern` (and `method`, when
+    /// named) since the arm, with its body read back.
+    fn take_response(
+        &mut self,
+        pattern: &str,
+        method: Option<&str>,
+        timeout: Duration,
+    ) -> Result<crate::context::ResponseRecord, PageError>;
+    /// Begin watching for a download into `dir` on the current page.
+    fn arm_download(&mut self, dir: std::path::PathBuf) -> Result<(), PageError>;
+    /// The download that began after the arm: its file, once complete.
+    fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError>;
 }
 
 /// One scroll request, in whichever form the document wrote.
@@ -170,11 +246,31 @@ pub struct Scroll {
     pub to: Option<webprobe_kdl::types::ScrollTo>,
 }
 
-/// The CDP page: one target attached per page block, `about:blank`
-/// until a navigation names somewhere else.
+/// The CDP page: one browser context holding the jar, its live pages
+/// opened and parked by name, the current page's target attached,
+/// `about:blank` until a navigation names somewhere else.
 pub struct CdpPage {
     pub(crate) driver: Driver,
     pub(crate) session: Option<Session>,
+    /// The current page's name; an anonymous page has none.
+    pub(crate) current_name: Option<String>,
+    /// The current context's other live pages, parked while not current.
+    pub(crate) parked: Vec<crate::context::Parked>,
+    /// The current browser context, when one is open.
+    pub(crate) context: Option<String>,
+    /// The context's route rules, shared with its router threads.
+    pub(crate) routes: std::sync::Arc<std::sync::Mutex<Vec<crate::context::RouteRule>>>,
+    /// The context's extra request headers.
+    pub(crate) extra_headers: Vec<(String, String)>,
+    /// The context's viewport, applied at every page open.
+    pub(crate) viewport: Option<(u64, u64, Option<String>)>,
+    /// The response capture's channels, armed by a `response` container.
+    pub(crate) responses: Option<(
+        std::sync::mpsc::Receiver<crate::transport::Event>,
+        std::sync::mpsc::Receiver<crate::transport::Event>,
+    )>,
+    /// The download watch a `download` container armed.
+    pub(crate) download: Option<crate::context::DownloadWatch>,
     /// The documents of the `in-frame` blocks the walk is inside, each
     /// a JS expression naming a Document; the last one is current.
     pub(crate) frames: Vec<String>,
@@ -193,6 +289,14 @@ impl CdpPage {
         Self {
             driver,
             session: None,
+            current_name: None,
+            parked: Vec::new(),
+            context: None,
+            routes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
+            extra_headers: Vec::new(),
+            viewport: None,
+            responses: None,
+            download: None,
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             watch: Vec::new(),
@@ -435,24 +539,44 @@ fn backend(error: Error) -> PageError {
 }
 
 impl BrowserDriver for CdpPage {
+    fn open_context(&mut self) -> Result<(), PageError> {
+        self.open_context_impl()
+    }
+
+    fn close_context(&mut self) -> Result<(), PageError> {
+        self.close_context_impl()
+    }
+
     fn open_page(&mut self) -> Result<(), PageError> {
         if self.session.is_none() {
-            self.session = Some(self.driver.attach("about:blank")?);
-            self.watch_now();
+            self.open_named_page(None)?;
         }
         Ok(())
     }
 
+    fn open_named_page(&mut self, name: Option<&str>) -> Result<bool, PageError> {
+        self.open_page_named(name)
+    }
+
     fn close_page(&mut self) -> Result<(), PageError> {
+        // A named page stays live for re-entry; its context closes it.
+        if !self.page_is_anonymous() {
+            return Ok(());
+        }
         self.frames.clear();
         self.pointer = (0.0, 0.0);
         self.watch.clear();
         self.net = None;
         self.net_error = None;
+        self.responses = None;
         if let Some(session) = self.session.take() {
             self.driver.close_target(&session)?;
         }
         Ok(())
+    }
+
+    fn close_named_page(&mut self, name: &str) -> Result<(), PageError> {
+        self.close_named_page_impl(name)
     }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
@@ -1085,6 +1209,88 @@ impl BrowserDriver for CdpPage {
 
     fn drain_guard_events(&mut self) -> Vec<crate::waits::GuardEvent> {
         self.drain_guards()
+    }
+
+    fn read_cookies(
+        &mut self,
+        name: Option<&str>,
+        url: Option<&str>,
+    ) -> Result<Vec<crate::context::CookieRecord>, PageError> {
+        self.read_cookies_impl(name, url)
+    }
+
+    fn write_cookie(&mut self, cookie: &crate::context::CookieWrite) -> Result<(), PageError> {
+        self.write_cookie_impl(cookie)
+    }
+
+    fn clear_cookies(&mut self, name: Option<&str>) -> Result<(), PageError> {
+        self.clear_cookies_impl(name)
+    }
+
+    fn read_storage(
+        &mut self,
+        area: webprobe_kdl::types::StorageArea,
+    ) -> Result<Vec<(String, String)>, PageError> {
+        self.read_storage_impl(area)
+    }
+
+    fn set_extra_headers(&mut self, headers: &[(String, String)]) -> Result<(), PageError> {
+        self.set_extra_headers_impl(headers)
+    }
+
+    fn add_route(&mut self, rule: crate::context::RouteRule) -> Result<(), PageError> {
+        self.add_route_impl(rule)
+    }
+
+    fn set_viewport(
+        &mut self,
+        width: u64,
+        height: u64,
+        dpr: Option<String>,
+    ) -> Result<(), PageError> {
+        self.set_viewport_impl(width, height, dpr)
+    }
+
+    fn emulate(
+        &mut self,
+        color_scheme: Option<&str>,
+        reduced_motion: Option<&str>,
+        media: Option<&str>,
+        touch: Option<bool>,
+        javascript: Option<bool>,
+        locale: Option<&str>,
+        timezone: Option<&str>,
+    ) -> Result<String, PageError> {
+        self.emulate_impl(
+            color_scheme,
+            reduced_motion,
+            media,
+            touch,
+            javascript,
+            locale,
+            timezone,
+        )
+    }
+
+    fn arm_response(&mut self) -> Result<(), PageError> {
+        self.arm_response_impl()
+    }
+
+    fn take_response(
+        &mut self,
+        pattern: &str,
+        method: Option<&str>,
+        timeout: Duration,
+    ) -> Result<crate::context::ResponseRecord, PageError> {
+        self.take_response_impl(pattern, method, timeout)
+    }
+
+    fn arm_download(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {
+        self.arm_download_impl(dir)
+    }
+
+    fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError> {
+        self.take_download_impl(timeout)
     }
 }
 

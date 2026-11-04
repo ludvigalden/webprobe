@@ -14,6 +14,8 @@ download-under-light.kdl            2    full-only-under-light
 each-handle.kdl                      2    each-handle
 each-item-handle.kdl                 2    each-handle
 emulate-environment-under-light.kdl 2    full-only-under-light
+emulate-media-under-light.kdl    2    KDLITH-GEN003         defect=scalar-union-reader
+route-under-light.kdl            2    full-only-under-light
 emulate-under-light-form.kdl         2    full-only-under-light
 eval-timeout.kdl                     2    eval-timeout-exceeded
 forbidden.kdl                        2    forbidden
@@ -27,6 +29,7 @@ include-missing.kdl                  2    include-input-missing
 interp-escape.kdl                    2    interpolation-escape
 interp-malformed.kdl                 2    interpolation-malformed
 light-cardinality.kdl                2    light-cardinality
+cookie-scope.kdl                2    cookie-scope-missing
 literal-list.kdl                     2    literal-list
 locator-malformed.kdl                2    locator-malformed
 locator-ordinal.kdl                  2    locator-ordinal

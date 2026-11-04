@@ -1,0 +1,21 @@
+// The light cardinality, accepted side: sequential anonymous pages of
+// one context under `class light` — each closes at its block's end and
+// the jar survives the close (the recorded verdict), so the second
+// page sees what the first wrote.
+probe "light-sequential-pages" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context local {
+        page {
+            goto "login.html"
+            click "css=#sign-in"
+            wait "css=.signed-in" visible
+        }
+        page {
+            goto "desk.html"
+            text "css=.who" as=who show=value
+            expect "${who}" eq "session-holder" label="the second page kept the jar"
+        }
+    }
+}

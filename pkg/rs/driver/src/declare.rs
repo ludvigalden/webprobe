@@ -46,7 +46,10 @@ pub const LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    (FetchRouting, Yes),
+    // Fetch.enable is accepted but intercepts nothing on the verified
+    // nightly: a route-aborted script still runs (recorded probe,
+    // 2026-11-04). An accepted reply is not behaviour.
+    (FetchRouting, No),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),
@@ -98,7 +101,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    (FetchRouting, Yes),
+    (FetchRouting, No),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),

@@ -72,6 +72,16 @@ codes! {
         "the driver refused a step its browser class cannot perform";
     KeyUnsupported => "key-unsupported", Error,
         "a key chord whose key the input layer cannot dispatch";
+    CookieUnmatched => "cookie-unmatched", Error,
+        "a cookie read by name matched zero or several cookies, not one";
+    CookieWriteFailed => "cookie-write-failed", Error,
+        "the browser refused to store a cookie in the context's jar";
+    ResponseUnmatched => "response-unmatched", Error,
+        "no response matched the pattern a response container waited for";
+    DownloadFailed => "download-failed", Error,
+        "the download a container waited for failed or was canceled";
+    HttpFailed => "http-failed", Error,
+        "the request an `http` step made failed at the transport layer";
     TripwireLayoutRead => "tripwire-layout-read", Error,
         "an `eval` under `class light` read layout";
     ProviderOpFailed => "provider-op-failed", Error,

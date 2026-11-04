@@ -896,7 +896,7 @@ fn journey(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(), String>
     let driven = (|| -> Result<(), String> {
         let mut driver = connect(&grant, browser, &home).map_err(|e| e.to_string())?;
         let endpoint = driver.url.clone();
-        let session = driver.attach(&page.url).map_err(|e| e.to_string())?;
+        let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
         load(&session, &page.url)?;
         let marker = session
             .evaluate("window.__webprobeMarker")
@@ -957,7 +957,9 @@ fn sigstop(browser: &Browser, dir: &Path) -> Result<(), String> {
         let pid = spawned.pid;
         let who = identity(&grant, browser)?;
         let mut driver = spawned.connect(who).map_err(|e| e.to_string())?;
-        let session = driver.attach("about:blank").map_err(|e| e.to_string())?;
+        let session = driver
+            .attach("about:blank", None)
+            .map_err(|e| e.to_string())?;
         signal(pid, libc::SIGSTOP).map_err(|e| format!("SIGSTOP {pid}: {e}"))?;
         // A stopped browser answers nothing — that is the case — so the
         // bounded close must carry the teardown past the refused step.
@@ -1062,7 +1064,7 @@ fn crashed_mid_run(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(),
         let pid = spawned.pid;
         let who = identity(&grant, browser)?;
         let mut driver = spawned.connect(who).map_err(|e| e.to_string())?;
-        let session = driver.attach(&page.url).map_err(|e| e.to_string())?;
+        let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
         let waiting = session.clone();
         let slow = thread::spawn(move || {
             waiting.call_within(

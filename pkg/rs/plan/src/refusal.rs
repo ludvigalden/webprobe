@@ -114,6 +114,8 @@ codes! {
         "`close-page` naming no page of its context";
     HttpRelativeWithoutBase => "http-relative-without-base",
         "a context-level `http` with a relative URL and no `base`";
+    CookieScopeMissing => "cookie-scope-missing",
+        "a `set-cookie` with neither `url=` nor `domain=` to bind it to the jar";
     ScreenshotOneOf => "screenshot-one-of",
         "a screenshot without exactly one of scope, target and rect";
     TolWithoutApprox => "tol-without-approx",

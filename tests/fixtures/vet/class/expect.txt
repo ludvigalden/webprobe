@@ -9,4 +9,5 @@ eval-under-light-with-reason.kdl     2    opaque-under-light
 class-auto.kdl                       2    KDLITH-BND008
 light-viewport-touch-text.kdl       0    -                   stdout="class light (declared)"
 light-wait-visible.kdl              0    -                   stdout="class light (declared)"
+light-sequential-pages.kdl          0    -                   stdout="class light (declared)"
 unknown-node-under-light.kdl         2    KDLITH-BND001

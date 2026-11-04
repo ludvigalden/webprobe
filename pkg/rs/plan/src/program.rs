@@ -61,6 +61,10 @@ pub enum Step {
         name: Option<String>,
         children: Vec<Step>,
     },
+    ClosePage {
+        site: Site,
+        name: String,
+    },
     Goto {
         site: Site,
         label: Option<String>,
@@ -126,7 +130,11 @@ pub enum Step {
         expected: String,
     },
     /// The one duration wait, its cap already vetted.
-    WaitAtLeast { site: Site, ms: u64, reason: String },
+    WaitAtLeast {
+        site: Site,
+        ms: u64,
+        reason: String,
+    },
     /// A bounded poll: the reads inside, then the `until` judgement.
     RetryUntil {
         site: Site,
@@ -317,6 +325,124 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
         target: String,
+        children: Vec<Step>,
+    },
+    /// `http`: a webprobe-side request bound to the context's jar.
+    Http {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        method: String,
+        url: String,
+        body: Option<String>,
+        body_file: Option<String>,
+        headers: Vec<(String, String)>,
+    },
+    /// `response`: run its children, then read back the first matching
+    /// response.
+    Response {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        pattern: String,
+        method: Option<String>,
+        children: Vec<Step>,
+    },
+    /// `storage`: one storage area of the page's origin.
+    StorageRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        area: String,
+    },
+    /// `cookies`: the context's jar, whole, by name, or matched to a url.
+    CookiesRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        name: Option<String>,
+        url: Option<String>,
+    },
+    /// `set-cookie`: one cookie into the context's jar.
+    SetCookie {
+        site: Site,
+        label: Option<String>,
+        name: String,
+        value: String,
+        url: Option<String>,
+        domain: Option<String>,
+        path: Option<String>,
+        secure: Option<bool>,
+        http_only: Option<bool>,
+        same_site: Option<String>,
+    },
+    /// `clear-cookies`: the jar, or one cookie of it.
+    ClearCookies {
+        site: Site,
+        label: Option<String>,
+        name: Option<String>,
+    },
+    /// `extra-headers`: request headers every context page sends.
+    ExtraHeaders {
+        site: Site,
+        label: Option<String>,
+        headers: Vec<(String, String)>,
+    },
+    /// `route`: intercept matching requests and abort, fulfill or pass.
+    Route {
+        site: Site,
+        label: Option<String>,
+        pattern: String,
+        action: String,
+        status: Option<u64>,
+        body_file: Option<String>,
+        content_type: Option<String>,
+    },
+    /// `viewport`: the context's viewport.
+    Viewport {
+        site: Site,
+        label: Option<String>,
+        width: String,
+        height: String,
+        dpr: Option<String>,
+    },
+    /// `emulate`: the static and media emulation forms.
+    Emulate {
+        site: Site,
+        label: Option<String>,
+        color_scheme: Option<String>,
+        reduced_motion: Option<String>,
+        media: Option<String>,
+        touch: Option<bool>,
+        javascript: Option<bool>,
+        locale: Option<String>,
+        timezone: Option<String>,
+    },
+    /// `download`: run its children, then take the download they began.
+    Download {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
         children: Vec<Step>,
     },
     Expect {
@@ -1098,6 +1224,138 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             label: label(print.label.as_ref()),
             value: print.value.as_str().to_owned(),
         },
+        ("close-page", _) => Step::ClosePage {
+            site,
+            name: name_arg(lowering).unwrap_or_default(),
+        },
+        ("http", Some(Item::Http(http))) => Step::Http {
+            site,
+            label: label(http.label.as_ref()),
+            optional: http.optional,
+            timeout_ms: http.timeout_ms,
+            capture: capture(http.r#as.as_ref()),
+            secret: http.secret,
+            show: http.show,
+            method: http.method.member().to_owned(),
+            url: http.url.as_str().to_owned(),
+            body: http.body.as_ref().map(|body| body.as_str().to_owned()),
+            body_file: http.body_file.as_ref().map(|path| path.as_str().to_owned()),
+            headers: http
+                .headers
+                .as_ref()
+                .map(|headers| {
+                    headers
+                        .iter()
+                        .map(|(name, header)| (name.clone(), header.value.as_str().to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
+        ("response", _) => Step::Response {
+            site,
+            label: prop_label(lowering, at),
+            optional: prop_bool(lowering, at, "optional"),
+            timeout_ms: prop_u64(lowering, at, "timeout-ms"),
+            capture: prop_text(lowering.forest.node(at), "as"),
+            secret: prop_bool(lowering, at, "secret"),
+            show: show_of_node(lowering, at),
+            pattern: lowering
+                .forest
+                .node(at)
+                .arg(0)
+                .and_then(Scalar::text)
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            method: prop_text(lowering.forest.node(at), "method"),
+            children: children(lowering, at),
+        },
+        ("storage", Some(Item::StorageRead(read))) => Step::StorageRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            area: read.area.member().to_owned(),
+        },
+        ("cookies", Some(Item::CookiesRead(read))) => Step::CookiesRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            name: read.name.clone(),
+            url: read.url.as_ref().map(|url| url.as_str().to_owned()),
+        },
+        ("set-cookie", Some(Item::SetCookie(set))) => Step::SetCookie {
+            site,
+            label: label(set.label.as_ref()),
+            name: set.name.clone(),
+            value: set.value.as_str().to_owned(),
+            url: set.url.as_ref().map(|url| url.as_str().to_owned()),
+            domain: set.domain.clone(),
+            path: set.path.clone(),
+            secure: set.secure,
+            http_only: set.http_only,
+            same_site: set.same_site.map(|same| same.member().to_owned()),
+        },
+        ("clear-cookies", Some(Item::ClearCookies(clear))) => Step::ClearCookies {
+            site,
+            label: label(clear.label.as_ref()),
+            name: clear.name.clone(),
+        },
+        ("extra-headers", Some(Item::ExtraHeaders(extra))) => Step::ExtraHeaders {
+            site,
+            label: label(extra.label.as_ref()),
+            headers: extra
+                .headers
+                .iter()
+                .map(|(name, header)| (name.clone(), header.value.as_str().to_owned()))
+                .collect(),
+        },
+        ("route", Some(Item::Route(route))) => Step::Route {
+            site,
+            label: label(route.label.as_ref()),
+            pattern: route.pattern.as_str().to_owned(),
+            action: route.action.member().to_owned(),
+            status: route.status,
+            body_file: route
+                .body_file
+                .as_ref()
+                .map(|path| path.as_str().to_owned()),
+            content_type: route.content_type.clone(),
+        },
+        ("viewport", Some(Item::Viewport(viewport))) => Step::Viewport {
+            site,
+            label: label(viewport.label.as_ref()),
+            width: value_expr(&viewport.width),
+            height: value_expr(&viewport.height),
+            dpr: viewport.dpr.as_ref().map(|dpr| dpr.as_str().to_owned()),
+        },
+        ("emulate", Some(Item::Emulate(emulate))) => Step::Emulate {
+            site,
+            label: label(emulate.label.as_ref()),
+            color_scheme: emulate.color_scheme.as_ref().map(expr_text),
+            reduced_motion: emulate.reduced_motion.as_ref().map(expr_text),
+            media: emulate.media.as_ref().map(expr_text),
+            touch: emulate.touch,
+            javascript: emulate.javascript,
+            locale: emulate.locale.clone(),
+            timezone: emulate.timezone.clone(),
+        },
+        ("download", _) => Step::Download {
+            site,
+            label: prop_label(lowering, at),
+            optional: prop_bool(lowering, at, "optional"),
+            timeout_ms: prop_u64(lowering, at, "timeout-ms"),
+            capture: prop_text(lowering.forest.node(at), "as"),
+            secret: prop_bool(lowering, at, "secret"),
+            show: show_of_node(lowering, at),
+            children: children(lowering, at),
+        },
         ("group", _) => Step::Group {
             site,
             label: prop_label(lowering, at),
@@ -1337,4 +1595,58 @@ fn label(label: Option<&webprobe_kdl::types::Label>) -> Option<String> {
 
 fn capture(capture: Option<&webprobe_kdl::types::VarName>) -> Option<String> {
     capture.map(|name| name.as_str().to_owned())
+}
+
+/// One scalar value expression as the document spelled it; a template
+/// resolves at run time, a literal is itself.
+fn value_expr(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(spelled) => spelled.clone(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Null => "null".to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// An emulation union's spelling: a var's template, or a literal member.
+trait ExprSpelling {
+    fn spelled(&self) -> String;
+}
+
+macro_rules! expr_spelling {
+    ($name:ident) => {
+        impl ExprSpelling for webprobe_kdl::types::$name {
+            fn spelled(&self) -> String {
+                match self {
+                    webprobe_kdl::types::$name::Var(template) => template.as_str().to_owned(),
+                    webprobe_kdl::types::$name::Literal(member) => member.member().to_owned(),
+                }
+            }
+        }
+    };
+}
+
+expr_spelling!(ColorSchemeExpr);
+expr_spelling!(ReducedMotionExpr);
+expr_spelling!(MediaExpr);
+
+fn expr_text<T: ExprSpelling>(expr: &T) -> String {
+    expr.spelled()
+}
+
+/// A raw node's `show` property, its default `none`.
+fn show_of_node(lowering: &Lowering<'_, '_>, at: At) -> Show {
+    lowering
+        .forest
+        .node(at)
+        .prop("show")
+        .and_then(Scalar::text)
+        .and_then(|spelled| {
+            Show::MEMBERS
+                .iter()
+                .find(|(word, _)| *word == spelled)
+                .map(|(_, member)| *member)
+        })
+        .unwrap_or(Show::None)
 }

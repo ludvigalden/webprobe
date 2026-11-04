@@ -2,6 +2,7 @@
 //! state is a declared capability set.
 
 mod backend;
+mod context;
 mod declare;
 mod error;
 mod interact;
@@ -15,6 +16,7 @@ pub mod session;
 pub mod transport;
 mod waits;
 
+pub use context::{CookieRecord, CookieWrite, ResponseRecord, RouteRule};
 pub use declare::{CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, FULL, Identity, LIGHT};
 pub use error::Error;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};

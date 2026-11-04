@@ -1,0 +1,31 @@
+// The shared-jar journey, Skerry-shaped with generic hosts: two pages
+// of one context share one jar, a webprobe-side http reads it, and the
+// page's own storage rides along.
+probe "shared-jar" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context local {
+        page portal {
+            goto "login.html"
+            click "css=#sign-in"
+            wait "css=.signed-in" visible
+            cookies as=jar
+            cookies "session" as=pc secret=#true
+            storage local as=store
+            expect "${jar.count}" ge 1 label="the login wrote the jar"
+            expect "${pc.value}" contains "token" label="the cookie came back by name"
+            expect "${pc.domain}" contains "localhost" label="bound to the served host"
+            expect "${store.count}" ge 1 label="the page's storage read back"
+        }
+        page desk {
+            goto "desk.html"
+            text "css=.who" as=who show=value
+            expect "${who}" eq "session-holder" label="a second page sees the same jar"
+        }
+        http GET "/_webprobe/echo" as=seen
+        expect "${seen.status}" eq 200 label="the http reached the origin"
+        expect "${seen.body}" contains "session=" label="the http rode the jar"
+        close-page desk
+    }
+}

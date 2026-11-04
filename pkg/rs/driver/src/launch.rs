@@ -18,7 +18,7 @@ use crate::backend::{Spawned, chromium, lightpanda, program};
 use crate::declare::Identity;
 use crate::protocol::Command;
 use crate::protocol::target::CloseTargetParams;
-use crate::session::Session;
+use crate::session::{CALL_TIMEOUT, Session};
 use crate::transport::{CLOSE_BOUND, CloseReport, Transport};
 
 /// How long the endpoint may take to become connectable.
@@ -267,11 +267,48 @@ impl Driver {
         self.identity.declaration(self.class)
     }
 
-    /// Attach a new target and enable its domains.
-    pub fn attach(&mut self, url: &str) -> Result<Session, Error> {
-        let session = crate::session::attach(&self.transport, url, self.class)?;
+    /// Attach a new target inside `context` (a browser context id) and
+    /// enable its domains.
+    pub fn attach(&mut self, url: &str, context: Option<&str>) -> Result<Session, Error> {
+        let session = crate::session::attach(&self.transport, url, self.class, context)?;
         self.targets.push(session.target_id.clone());
         Ok(session)
+    }
+
+    /// Create a browser context and return its id.
+    pub fn create_context(&mut self) -> Result<String, Error> {
+        let params = serde_json::to_value(&crate::protocol::target::CreateBrowserContextParams {
+            ..Default::default()
+        })
+        .map_err(|error| Error::Protocol(format!("Target.createBrowserContext: {error}")))?;
+        let created = self.transport.call(
+            <crate::protocol::target::CreateBrowserContextParams as Command>::METHOD,
+            params,
+            None,
+            CALL_TIMEOUT,
+        )?;
+        created
+            .get("browserContextId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                Error::Protocol("Target.createBrowserContext named no browser context".to_owned())
+            })
+    }
+
+    /// Dispose a browser context; its targets end with it.
+    pub fn dispose_context(&mut self, context: &str) -> Result<(), Error> {
+        let params = serde_json::to_value(&crate::protocol::target::DisposeBrowserContextParams {
+            browser_context_id: context.to_owned(),
+        })
+        .map_err(|error| Error::Protocol(format!("Target.disposeBrowserContext: {error}")))?;
+        self.transport.call(
+            <crate::protocol::target::DisposeBrowserContextParams as Command>::METHOD,
+            params,
+            None,
+            CALL_TIMEOUT,
+        )?;
+        Ok(())
     }
 
     /// Close one target; the session ends with it.

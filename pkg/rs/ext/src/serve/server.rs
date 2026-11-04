@@ -84,6 +84,12 @@ fn listen(listener: TcpListener, root: PathBuf, csp: Option<String>, live: &'sta
 
 static CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
 
+/// How much of one request body is read.
+const BODY_MAX: usize = 64 * 1024;
+/// The reserved path that answers the request itself as json: what the
+/// origin received, for documents that must prove what reached it.
+const ECHO_PATH: &str = "/_webprobe/echo";
+
 /// Answer one connection: read a bounded head, resolve the target
 /// under the root, and write one response.
 fn answer(stream: &mut std::net::TcpStream, root: &Path, csp: Option<&str>) {
@@ -110,6 +116,9 @@ fn answer(stream: &mut std::net::TcpStream, root: &Path, csp: Option<&str>) {
         (Some(method), Some(target)) => (method.to_owned(), target.to_owned()),
         _ => return write_simple(stream, 400, "Bad Request", None, csp),
     };
+    if target.split('?').next().unwrap_or("") == ECHO_PATH {
+        return echo(stream, &method, &head, csp);
+    }
     if method != "GET" && method != "HEAD" {
         return write_simple(stream, 405, "Method Not Allowed", None, csp);
     }
@@ -176,6 +185,94 @@ fn percent_decode(target: &str) -> Result<String, ()> {
         }
     }
     String::from_utf8(out).map_err(|_| ())
+}
+
+/// Answer the echo path: the request line, every header, and a bounded
+/// body, as one json document — what the origin received.
+fn echo(stream: &mut std::net::TcpStream, method: &str, head: &str, csp: Option<&str>) {
+    let mut headers = std::collections::BTreeMap::new();
+    let mut path = String::new();
+    for line in head.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let name = name.trim().to_ascii_lowercase();
+        let value = value.trim();
+        if name == "content-length" {
+            continue;
+        }
+        if name == "host" {
+            path = format!("http://{value}{}", ECHO_PATH);
+            continue;
+        }
+        headers
+            .entry(name)
+            .or_insert_with(String::new)
+            .push_str(value);
+    }
+    let mut body = Vec::new();
+    if let Some(len) = head.lines().skip(1).find_map(|line| {
+        line.split_once(':')
+            .filter(|(name, _)| name.trim().eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse::<usize>().ok())
+    }) {
+        let mut byte = [0u8; 1];
+        let mut read = 0;
+        while read < len.min(BODY_MAX) {
+            match stream.read(&mut byte) {
+                Ok(0) => break,
+                Ok(_) => {
+                    body.push(byte[0]);
+                    read += 1;
+                }
+                Err(_) => break,
+            }
+        }
+    }
+    let json = format!(
+        "{{\"method\":{},\"path\":{},\"headers\":{{{}}},\"body\":{}}}",
+        quote_json(method),
+        quote_json(&path),
+        headers
+            .iter()
+            .map(|(name, value)| format!("{}:{}", quote_json(name), quote_json(value)))
+            .collect::<Vec<_>>()
+            .join(","),
+        quote_json(&String::from_utf8_lossy(&body)),
+    );
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
+        json.len()
+    );
+    let mut head = head;
+    if let Some(csp) = csp {
+        head.push_str(&format!("Content-Security-Policy: {csp}\r\n"));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(json.as_bytes());
+    let _ = stream.flush();
+}
+
+/// One string as a json string literal, control characters escaped.
+fn quote_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            other if (other as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", other as u32));
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// One bodyless response.

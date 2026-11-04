@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>sign in</title>
+  </head>
+  <body>
+    <h1>Sign in</h1>
+    <button id="sign-in" type="button">Sign in</button>
+    <p class="signed-in" hidden>Signed in</p>
+    <script>
+      document.getElementById("sign-in").addEventListener("click", function () {
+        document.cookie = "session=token-4f9a2c; path=/";
+        localStorage.setItem("who", "session");
+        document.querySelector(".signed-in").hidden = false;
+      });
+    </script>
+  </body>
+</html>

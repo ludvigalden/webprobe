@@ -255,6 +255,7 @@ fn browser(
         sets: &policy.sets,
         bail: policy.bail,
         root: accepted.root.clone(),
+        downloads: accepted.tree.path().join("downloads"),
         secrets,
     };
     let mut page = CdpPage::new(driver);

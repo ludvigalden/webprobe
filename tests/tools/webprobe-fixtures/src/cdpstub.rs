@@ -186,6 +186,9 @@ fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
                         "revision": "@fixture",
                         "userAgent": "fixture"
                     }),
+                    "Target.createBrowserContext" => {
+                        json!({ "browserContextId": "fixture-context-1" })
+                    }
                     "Target.createTarget" => json!({ "targetId": "fixture-target-1" }),
                     "Target.attachToTarget" => json!({ "sessionId": "fixture-session-1" }),
                     _ => json!({}),

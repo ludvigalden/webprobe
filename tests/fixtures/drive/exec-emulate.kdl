@@ -1,0 +1,19 @@
+// The emulation journey on the rendering class: the static touch form
+// dispatches, and the viewport reaches the page's own media query. The
+// media forms (color-scheme, reduced-motion, media) ride the
+// scalar-union property the pinned reader cannot construct yet; their
+// vet refusal is asserted at the reader until the upstream fix is
+// pinned.
+probe "emulate" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "scheme.html"
+        emulate touch=#true
+        viewport 320 480
+        wait "css=.narrow-only" visible timeout-ms=5000
+        text "css=.narrow-only" as=narrow show=value
+        expect "${narrow}" eq "narrow" label="the viewport reached the page"
+    }
+}

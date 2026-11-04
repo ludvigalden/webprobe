@@ -22,6 +22,10 @@ pub(crate) fn argv(home: &Path) -> (Vec<String>, Option<&'static str>) {
         "--headless=new".to_owned(),
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", profile(home).display()),
+        // `*.localhost` is loopback by construction, never by resolver
+        // luck: the mapping pins every such host to loopback, ports
+        // untouched.
+        "--host-resolver-rules=MAP *.localhost 127.0.0.1".to_owned(),
     ];
     let sandbox = if is_root() {
         argv.push("--no-sandbox".to_owned());

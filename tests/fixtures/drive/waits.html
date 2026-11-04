@@ -51,11 +51,12 @@
         ticks += 1;
         document.getElementById("ticker").setAttribute("data-n", String(ticks));
       }, 150);
-      // The retry-until condition: first holds 900 ms after load, so
-      // the poll that first sees it is the third (polls every 500 ms).
+      // The retry-until condition: first holds 3500 ms after load, so
+      // with polls every 1000 ms the poll that first sees it is the
+      // fifth, a half-second clear of the boundary either way.
       setTimeout(function () {
         document.getElementById("ready").setAttribute("data-ready", "1");
-      }, 900);
+      }, 3500);
     </script>
   </body>
 </html>

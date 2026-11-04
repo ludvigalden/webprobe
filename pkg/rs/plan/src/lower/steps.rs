@@ -98,6 +98,16 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
         Item::CookiesRead(read) if read.optional && read.name.is_none() => {
             not_applicable(lowering, at, "cookies");
         }
+        Item::SetCookie(set) if set.url.is_none() && set.domain.is_none() => {
+            lowering.refuse(
+                Code::CookieScopeMissing,
+                at,
+                format!(
+                    "`set-cookie {}` names neither `url=` nor `domain=`, so the jar cannot place it",
+                    set.name
+                ),
+            );
+        }
         Item::Param(param) if param.secret && param.default.is_some() => lowering.refuse(
             Code::SecretLiteral,
             at,
@@ -559,20 +569,57 @@ fn pages(lowering: &mut Lowering<'_, '_>, context: At) {
     }
 }
 
-/// Under the light class a context holds one page: more than one page
-/// block in a context is refused.
+/// Under the light class one browser holds one live target (the
+/// recorded cardinality verdict): sequential pages are admissible, a
+/// page live beside another page's open is refused.
 pub(super) fn light_cardinality(lowering: &mut Lowering<'_, '_>, probe: At) {
     let mut contexts = Vec::new();
     collect(lowering, probe, "context", &mut contexts);
     for context in contexts {
-        let mut pages = Vec::new();
-        collect(lowering, context, "page", &mut pages);
-        for page in pages.iter().skip(1) {
-            lowering.refuse(
-                Code::LightCardinality,
-                *page,
-                "under `class light` a context holds one page".to_owned(),
-            );
+        let mut live = Vec::new();
+        walk_cardinality(lowering, context, &mut live);
+    }
+}
+
+/// One context's children in order, refusing a page that opens while
+/// another is live: named pages stay live until `close-page`, an
+/// anonymous page closes at its block's end, and a matrix's cells
+/// open their own against the outer live set.
+fn walk_cardinality(lowering: &mut Lowering<'_, '_>, at: At, live: &mut Vec<String>) {
+    for child in lowering.forest.node(at).children.clone() {
+        let child_at = At {
+            doc: at.doc,
+            node: child,
+        };
+        let node = lowering.forest.node(child_at);
+        let name = || node.arg(0).and_then(Scalar::text).map(str::to_owned);
+        match node.name.as_str() {
+            "page" => {
+                if let Some(live_name) = live.first() {
+                    lowering.refuse(
+                        Code::LightCardinality,
+                        child_at,
+                        format!(
+                            "page {} opens while page {live_name:?} is still live; under \
+                             `class light` one target is live at a time",
+                            name().unwrap_or_default()
+                        ),
+                    );
+                }
+                if let Some(name) = name() {
+                    live.push(name);
+                }
+            }
+            "close-page" => {
+                if let Some(name) = name() {
+                    live.retain(|open| open != &name);
+                }
+            }
+            "matrix" => {
+                let mut cells = live.clone();
+                walk_cardinality(lowering, child_at, &mut cells);
+            }
+            _ => {}
         }
     }
 }

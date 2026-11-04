@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>routed</title>
+  </head>
+  <body>
+    <h1>Routed</h1>
+    <p class="routed">unrouted</p>
+    <p class="echo">none</p>
+    <button id="fetch" type="button">Fetch</button>
+    <!-- The routed script: its real file is absent; a route fulfils it
+         with a body that marks this page. -->
+    <script src="/blocked.js"></script>
+    <script>
+      fetch("/_webprobe/echo")
+        .then(function (answer) {
+          return answer.json();
+        })
+        .then(function (seen) {
+          var marker = seen.headers["x-webprobe-marker"];
+          if (marker) {
+            document.querySelector(".echo").textContent = marker;
+          }
+        });
+      document.getElementById("fetch").addEventListener("click", function () {
+        fetch("/late.json");
+      });
+    </script>
+  </body>
+</html>

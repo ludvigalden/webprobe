@@ -24,6 +24,7 @@ edition = "2024"
 rust-version = "1.85"
 
 [workspace.dependencies]
+base64 = "=0.23.1"
 clap = { version = "=4.6.7", features = ["derive"] }
 kdlith-codegen = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }
 kdlith-diagnostic = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }

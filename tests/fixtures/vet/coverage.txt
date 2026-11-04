@@ -8,6 +8,7 @@ full-only-under-light          refusals/full-only-under-light.kdl
 class-conflict                 run/class-conflict.kdl
 opaque-under-light             refusals/opaque-init-script.kdl
 light-cardinality              refusals/light-cardinality.kdl
+cookie-scope-missing            refusals/cookie-scope.kdl
 forbidden                      refusals/forbidden.kdl
 wait-cap-exceeded              refusals/wait-cap-exceeded-raised.kdl
 wait-cap-range                 bounds/cap-at-default.kdl                           via=KDLITH-BND012

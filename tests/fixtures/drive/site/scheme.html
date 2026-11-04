@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>scheme</title>
+    <style>
+      .dark-only,
+      .narrow-only {
+        display: none;
+      }
+      @media (prefers-color-scheme: dark) {
+        .dark-only {
+          display: block;
+        }
+      }
+      @media (max-width: 480px) {
+        .narrow-only {
+          display: block;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Scheme</h1>
+    <p class="dark-only">dark</p>
+    <p class="narrow-only">narrow</p>
+  </body>
+</html>

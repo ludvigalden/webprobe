@@ -1,0 +1,870 @@
+//! The context and page model: one browser context owns a jar and its
+//! pages share it; pages open, park and re-enter by name. The jar,
+//! storage, emulation and download operations live here beside the
+//! lifecycle they serve.
+
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value as Json, json};
+use webprobe_kdl::types::{RouteAction, StorageArea};
+use webprobe_plan::Capability;
+
+use crate::Error;
+use crate::page::{BrowserDriver as _, CdpPage, PageError};
+use crate::session::Session;
+use crate::transport::Event;
+
+/// One route rule, as the router thread answers paused requests with.
+#[derive(Clone, Debug)]
+pub struct RouteRule {
+    pub pattern: String,
+    pub action: RouteAction,
+    pub status: u64,
+    pub body: Vec<u8>,
+    pub content_type: Option<String>,
+}
+
+/// One cookie of the context jar, as a `cookies` read reports it.
+#[derive(Clone, Debug)]
+pub struct CookieRecord {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub path: String,
+    pub secure: bool,
+    pub http_only: bool,
+    pub same_site: String,
+}
+
+/// One cookie a `set-cookie` (or a response's `Set-Cookie`) writes.
+#[derive(Clone, Debug, Default)]
+pub struct CookieWrite {
+    pub name: String,
+    pub value: String,
+    pub url: Option<String>,
+    pub domain: Option<String>,
+    pub path: Option<String>,
+    pub secure: Option<bool>,
+    pub http_only: Option<bool>,
+    pub same_site: Option<String>,
+}
+
+/// One response a `response` container read back.
+#[derive(Clone, Debug)]
+pub struct ResponseRecord {
+    pub url: String,
+    pub status: u64,
+    pub body: String,
+}
+
+/// A parked page of the current context: everything a live page holds,
+/// saved while another page is current.
+pub(crate) struct Parked {
+    pub(crate) name: Option<String>,
+    session: Session,
+    frames: Vec<String>,
+    pointer: (f64, f64),
+    watch: Vec<Receiver<Event>>,
+    net: Option<crate::waits::NetWatch>,
+    net_error: Option<String>,
+}
+
+/// The download a `download` container watches for.
+pub(crate) struct DownloadWatch {
+    dir: std::path::PathBuf,
+    begin: Receiver<Event>,
+    progress: Receiver<Event>,
+    session: String,
+}
+
+impl CdpPage {
+    /// Open the run's next browser context. Sequential contexts each
+    /// create, and dispose at their end, their own: the jar and storage
+    /// partition belong to the context, never to the run.
+    pub(crate) fn open_context_impl(&mut self) -> Result<(), PageError> {
+        if self.context.is_some() || self.session.is_some() || !self.parked.is_empty() {
+            return Err(PageError::Backend(Error::Protocol(
+                "a context opened while another is live".into(),
+            )));
+        }
+        self.context = Some(self.driver.create_context().map_err(backend)?);
+        Ok(())
+    }
+
+    /// Close the current context: every page it holds, then the context
+    /// itself. Runs on every way out of the context block.
+    pub(crate) fn close_context_impl(&mut self) -> Result<(), PageError> {
+        let mut first = None;
+        for page in self.parked.drain(..) {
+            if let Err(error) = self.driver.close_target(&page.session) {
+                first.get_or_insert(error);
+            }
+        }
+        if let Some(session) = self.session.take() {
+            self.current_name = None;
+            self.frames.clear();
+            self.pointer = (0.0, 0.0);
+            self.watch.clear();
+            self.net = None;
+            self.net_error = None;
+            if let Err(error) = self.driver.close_target(&session) {
+                first.get_or_insert(error);
+            }
+        }
+        if let Some(context) = self.context.take() {
+            self.extra_headers.clear();
+            self.viewport = None;
+            self.download = None;
+            if let Err(error) = self.driver.dispose_context(&context) {
+                first.get_or_insert(error);
+            }
+        }
+        first.map_or(Ok(()), |error| Err(backend(error)))
+    }
+
+    /// Open one page of the current context, or re-enter the live page
+    /// `name` names. The context's routes, extra headers and viewport
+    /// apply at open. Returns whether an existing page was re-entered.
+    pub(crate) fn open_page_named(&mut self, name: Option<&str>) -> Result<bool, PageError> {
+        if self.context.is_none() {
+            return Err(PageError::Backend(Error::Protocol(
+                "a page opened with no context".into(),
+            )));
+        }
+        if let Some(name) = name
+            && let Some(at) = self
+                .parked
+                .iter()
+                .position(|page| page.name.as_deref() == Some(name))
+        {
+            // Re-entry switches the current page; it opens no target, so
+            // it needs no concurrency the class may lack.
+            self.restore(at);
+            return Ok(true);
+        }
+        if self.session.is_some() || !self.parked.is_empty() {
+            self.gate(Capability::MultiPageContext)?;
+        }
+        let context = self.context.clone().unwrap_or_default();
+        let session = self
+            .driver
+            .attach("about:blank", Some(&context))
+            .map_err(backend)?;
+        self.session = Some(session);
+        self.current_name = name.map(str::to_owned);
+        self.frames.clear();
+        self.pointer = (0.0, 0.0);
+        self.watch_now();
+        if !self.extra_headers.is_empty() {
+            self.apply_extra_headers()?;
+        }
+        if !self.routes.lock().unwrap().is_empty() {
+            self.arm_routes()?;
+        }
+        if let Some((width, height, dpr)) = self.viewport.clone() {
+            self.apply_viewport(width, height, dpr.as_deref())?;
+        }
+        Ok(false)
+    }
+
+    /// Park the current page, when one is current, and make the parked
+    /// page at `at` current.
+    fn restore(&mut self, at: usize) {
+        if let Some(session) = self.session.take() {
+            self.parked.push(Parked {
+                name: self.current_name.take(),
+                session,
+                frames: std::mem::take(&mut self.frames),
+                pointer: self.pointer,
+                watch: std::mem::take(&mut self.watch),
+                net: self.net.take(),
+                net_error: self.net_error.take(),
+            });
+        }
+        let page = self.parked.swap_remove(at);
+        self.session = Some(page.session);
+        self.current_name = page.name;
+        self.frames = page.frames;
+        self.pointer = page.pointer;
+        self.watch = page.watch;
+        self.net = page.net;
+        self.net_error = page.net_error;
+    }
+
+    /// Whether the current page, when one is open, is anonymous.
+    pub(crate) fn page_is_anonymous(&self) -> bool {
+        self.session.is_some() && self.current_name.is_none()
+    }
+
+    /// Close one named page of the current context.
+    pub(crate) fn close_named_page_impl(&mut self, name: &str) -> Result<(), PageError> {
+        if self.current_name.as_deref() == Some(name) {
+            self.current_name = None;
+            self.frames.clear();
+            self.pointer = (0.0, 0.0);
+            self.watch.clear();
+            self.net = None;
+            self.net_error = None;
+            if let Some(session) = self.session.take() {
+                return self.driver.close_target(&session).map_err(backend);
+            }
+            return Ok(());
+        }
+        let at = self
+            .parked
+            .iter()
+            .position(|page| page.name.as_deref() == Some(name))
+            .ok_or_else(|| PageError::LocatorZero(format!("a page {name:?} to close")))?;
+        let page = self.parked.remove(at);
+        self.driver.close_target(&page.session).map_err(backend)
+    }
+
+    /// A session of the current context for jar operations: the current
+    /// page's, or a transient page opened and closed around the call
+    /// (the jar survives close and re-create; the context does not).
+    pub(crate) fn with_jar<T>(
+        &mut self,
+        op: impl FnOnce(&Session) -> Result<T, PageError>,
+    ) -> Result<T, PageError> {
+        let transient = self.session.is_none();
+        if transient {
+            self.open_page_named(None)?;
+        }
+        let session = self
+            .session
+            .clone()
+            .ok_or_else(|| PageError::Backend(Error::Protocol("no page for the jar".into())))?;
+        let answer = op(&session);
+        if transient {
+            let _ = self.close_page();
+        }
+        answer
+    }
+
+    /// The context's cookies, filtered by `name` and matched to `url` by
+    /// the browser's own jar semantics. A `name` that matches zero or
+    /// several cookies is an error, not a null value.
+    pub(crate) fn read_cookies_impl(
+        &mut self,
+        name: Option<&str>,
+        url: Option<&str>,
+    ) -> Result<Vec<CookieRecord>, PageError> {
+        self.gate(Capability::CookieJar)?;
+        let mut params = json!({});
+        if let Some(url) = url {
+            params["urls"] = json!([url]);
+        }
+        let read =
+            self.with_jar(|session| session.call("Network.getCookies", params).map_err(backend))?;
+        let mut cookies = Vec::new();
+        for cookie in read
+            .get("cookies")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            let text = |key: &str| {
+                cookie
+                    .get(key)
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            cookies.push(CookieRecord {
+                name: text("name"),
+                value: text("value"),
+                domain: text("domain"),
+                path: text("path"),
+                secure: cookie
+                    .get("secure")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
+                http_only: cookie
+                    .get("httpOnly")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
+                same_site: text("sameSite"),
+            });
+        }
+        match name {
+            None => Ok(cookies),
+            Some(name) => match cookies.iter().filter(|cookie| cookie.name == name).count() {
+                1 => Ok(cookies
+                    .into_iter()
+                    .filter(|cookie| cookie.name == name)
+                    .collect()),
+                other => Err(PageError::CookieUnmatched(name.to_owned(), other)),
+            },
+        }
+    }
+
+    /// Write one cookie into the context's jar.
+    pub(crate) fn write_cookie_impl(&mut self, cookie: &CookieWrite) -> Result<(), PageError> {
+        self.gate(Capability::CookieJar)?;
+        let mut params = json!({
+            "name": cookie.name,
+            "value": cookie.value,
+        });
+        if let Some(url) = &cookie.url {
+            params["url"] = json!(url);
+        }
+        if let Some(domain) = &cookie.domain {
+            params["domain"] = json!(domain);
+        }
+        if let Some(path) = &cookie.path {
+            params["path"] = json!(path);
+        }
+        if let Some(secure) = cookie.secure {
+            params["secure"] = json!(secure);
+        }
+        if let Some(http_only) = cookie.http_only {
+            params["httpOnly"] = json!(http_only);
+        }
+        if let Some(same_site) = &cookie.same_site {
+            params["sameSite"] = json!(same_site);
+        }
+        let written =
+            self.with_jar(|session| session.call("Network.setCookie", params).map_err(backend))?;
+        if written.get("success").and_then(Json::as_bool) != Some(true) {
+            return Err(PageError::CookieWriteFailed(cookie.name.clone()));
+        }
+        Ok(())
+    }
+
+    /// Clear the context's jar, or one cookie of it by name.
+    pub(crate) fn clear_cookies_impl(&mut self, name: Option<&str>) -> Result<(), PageError> {
+        self.gate(Capability::CookieJar)?;
+        self.with_jar(|session| {
+            let call = match name {
+                Some(name) => session.call("Network.deleteCookies", json!({ "name": name })),
+                None => session.call("Network.clearBrowserCookies", json!({})),
+            };
+            call.map_err(backend).map(|_| ())
+        })
+    }
+
+    /// One storage area of the current page's origin, key to value.
+    pub(crate) fn read_storage_impl(
+        &mut self,
+        area: StorageArea,
+    ) -> Result<Vec<(String, String)>, PageError> {
+        self.gate(Capability::Dom)?;
+        self.gate(Capability::Js)?;
+        let store = match area {
+            StorageArea::Local => "localStorage",
+            StorageArea::Session => "sessionStorage",
+        };
+        let script = format!("(function(){{return JSON.stringify(Object.entries({store}));}})()");
+        let read = self.evaluate_json(&script)?;
+        let mut rows = Vec::new();
+        for entry in read.as_array().map(Vec::as_slice).unwrap_or(&[]) {
+            let mut cells = entry.as_array().map(Vec::as_slice).unwrap_or(&[]).iter();
+            let key = cells.next().and_then(Json::as_str).unwrap_or_default();
+            let value = cells.next().and_then(Json::as_str).unwrap_or_default();
+            rows.push((key.to_owned(), value.to_owned()));
+        }
+        Ok(rows)
+    }
+
+    /// The context's extra request headers, applied to every page it
+    /// opens and to the current page now.
+    pub(crate) fn set_extra_headers_impl(
+        &mut self,
+        headers: &[(String, String)],
+    ) -> Result<(), PageError> {
+        self.gate(Capability::NetworkEvents)?;
+        self.extra_headers = headers.to_vec();
+        if self.session.is_some() {
+            self.apply_extra_headers()?;
+        }
+        Ok(())
+    }
+
+    /// Add one route rule; the context's pages route by every rule.
+    pub(crate) fn add_route_impl(&mut self, rule: RouteRule) -> Result<(), PageError> {
+        self.gate(Capability::FetchRouting)?;
+        self.routes.lock().unwrap().push(rule);
+        if self.session.is_some() {
+            self.arm_routes()?;
+        }
+        Ok(())
+    }
+
+    /// Intercept by every rule's pattern on the current page, and start
+    /// the router that answers paused requests by the rules.
+    fn arm_routes(&mut self) -> Result<(), PageError> {
+        let Some(session) = self.session.clone() else {
+            return Ok(());
+        };
+        let patterns: Vec<Json> = self
+            .routes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|rule| {
+                json!({
+                    "urlPattern": rule.pattern.replace("**", "*"),
+                    "requestStage": "Request",
+                })
+            })
+            .collect();
+        session
+            .call("Fetch.enable", json!({ "patterns": patterns }))
+            .map_err(backend)?;
+        spawn_router(session, Arc::clone(&self.routes));
+        Ok(())
+    }
+
+    /// Apply the context's extra headers to the current page's session.
+    fn apply_extra_headers(&mut self) -> Result<(), PageError> {
+        let Some(session) = self.session.clone() else {
+            return Ok(());
+        };
+        let mut headers = serde_json::Map::new();
+        for (name, value) in &self.extra_headers {
+            headers.insert(name.clone(), json!(value));
+        }
+        session
+            .call("Network.setExtraHTTPHeaders", json!({ "headers": headers }))
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    /// The context's viewport, applied to every page it opens and to the
+    /// current page now.
+    pub(crate) fn set_viewport_impl(
+        &mut self,
+        width: u64,
+        height: u64,
+        dpr: Option<String>,
+    ) -> Result<(), PageError> {
+        self.gate(Capability::EmulationViewport)?;
+        self.viewport = Some((width, height, dpr));
+        if self.session.is_some() {
+            let dpr = self.viewport.as_ref().and_then(|(_, _, dpr)| dpr.clone());
+            self.apply_viewport(width, height, dpr.as_deref())?;
+        }
+        Ok(())
+    }
+
+    fn apply_viewport(
+        &mut self,
+        width: u64,
+        height: u64,
+        dpr: Option<&str>,
+    ) -> Result<(), PageError> {
+        let scale = dpr
+            .and_then(|spelled| spelled.parse::<f64>().ok())
+            .unwrap_or(1.0);
+        let params = json!({
+            "width": width,
+            "height": height,
+            "deviceScaleFactor": scale,
+            "mobile": false,
+        });
+        self.session
+            .as_ref()
+            .ok_or_else(|| PageError::Backend(Error::Protocol("no page".into())))?
+            .call("Emulation.setDeviceMetricsOverride", params)
+            .map_err(backend)?;
+        Ok(())
+    }
+
+    /// The static and media emulation forms, gated per property.
+    #[allow(clippy::too_many_arguments)] // one parameter per emulation property
+    pub(crate) fn emulate_impl(
+        &mut self,
+        color_scheme: Option<&str>,
+        reduced_motion: Option<&str>,
+        media: Option<&str>,
+        touch: Option<bool>,
+        javascript: Option<bool>,
+        locale: Option<&str>,
+        timezone: Option<&str>,
+    ) -> Result<String, PageError> {
+        let mut observed = Vec::new();
+        if color_scheme.is_some() || reduced_motion.is_some() || media.is_some() {
+            self.gate(Capability::MediaEmulation)?;
+        }
+        if locale.is_some() || timezone.is_some() || javascript.is_some() {
+            self.gate(Capability::EmulationEnvironment)?;
+        }
+        let mut features = Vec::new();
+        if let Some(scheme) = color_scheme {
+            features.push(json!({ "name": "prefers-color-scheme", "value": scheme }));
+            observed.push(format!("color-scheme={scheme}"));
+        }
+        if let Some(motion) = reduced_motion {
+            features.push(json!({ "name": "prefers-reduced-motion", "value": motion }));
+            observed.push(format!("reduced-motion={motion}"));
+        }
+        if !features.is_empty() || media.is_some() {
+            let mut params = json!({});
+            if !features.is_empty() {
+                params["features"] = json!(features);
+            }
+            if let Some(media) = media {
+                params["media"] = json!(media);
+                observed.push(format!("media={media}"));
+            }
+            self.page_mut()?
+                .call("Emulation.setEmulatedMedia", params)
+                .map_err(backend)?;
+        }
+        if let Some(enabled) = touch {
+            self.gate(Capability::EmulationViewport)?;
+            self.page_mut()?
+                .call(
+                    "Emulation.setTouchEmulationEnabled",
+                    json!({ "enabled": enabled }),
+                )
+                .map_err(backend)?;
+            observed.push(format!("touch={enabled}"));
+        }
+        if let Some(disabled) = javascript.map(|enabled| !enabled) {
+            self.page_mut()?
+                .call(
+                    "Emulation.setScriptExecutionDisabled",
+                    json!({ "value": disabled }),
+                )
+                .map_err(backend)?;
+            observed.push(format!("javascript={:?}", !disabled));
+        }
+        if let Some(locale) = locale {
+            self.page_mut()?
+                .call("Emulation.setLocaleOverride", json!({ "locale": locale }))
+                .map_err(backend)?;
+            observed.push(format!("locale={locale}"));
+        }
+        if let Some(timezone) = timezone {
+            self.page_mut()?
+                .call(
+                    "Emulation.setTimezoneOverride",
+                    json!({ "timezoneId": timezone }),
+                )
+                .map_err(backend)?;
+            observed.push(format!("timezone={timezone}"));
+        }
+        Ok(if observed.is_empty() {
+            "emulate (nothing to emulate)".to_owned()
+        } else {
+            format!("emulated {}", observed.join(" "))
+        })
+    }
+
+    /// Arm response capture on the current page: every response from
+    /// here on is a candidate for the next read-back.
+    pub(crate) fn arm_response_impl(&mut self) -> Result<(), PageError> {
+        self.gate(Capability::NetworkEvents)?;
+        let Some(session) = self.session.clone() else {
+            return Err(PageError::Backend(Error::Protocol(
+                "a response container with no page".into(),
+            )));
+        };
+        self.responses = Some((
+            session.subscribe("Network.requestWillBeSent"),
+            session.subscribe("Network.responseReceived"),
+        ));
+        Ok(())
+    }
+
+    /// The first response that matched `pattern` (and `method`, when
+    /// named) since the arm, with its body read back. The children that
+    /// trigger the request return before the response lands, so the
+    /// match polls to the step's deadline before it is a miss.
+    pub(crate) fn take_response_impl(
+        &mut self,
+        pattern: &str,
+        method: Option<&str>,
+        timeout: Duration,
+    ) -> Result<ResponseRecord, PageError> {
+        let Some((requests, responses)) = self.responses.take() else {
+            return Err(PageError::ResponseUnmatched(pattern.to_owned()));
+        };
+        let session = self.page_mut()?.clone();
+        let mut methods: Vec<(String, String)> = Vec::new();
+        let started = Instant::now();
+        loop {
+            while let Ok(event) = requests.try_recv() {
+                if let Some(theirs) = event.session_id.as_deref()
+                    && theirs != session.session_id.as_str()
+                {
+                    continue;
+                }
+                methods.push((
+                    event
+                        .params
+                        .get("requestId")
+                        .and_then(Json::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    event
+                        .params
+                        .pointer("/request/method")
+                        .and_then(Json::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                ));
+            }
+            while let Ok(event) = responses.try_recv() {
+                if let Some(theirs) = event.session_id.as_deref()
+                    && theirs != session.session_id.as_str()
+                {
+                    continue;
+                }
+                let url = event
+                    .params
+                    .pointer("/response/url")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                if !glob_match(pattern, url) {
+                    continue;
+                }
+                let id = event
+                    .params
+                    .get("requestId")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                if let Some(method) = method
+                    && methods
+                        .iter()
+                        .find(|(request, _)| request.as_str() == id)
+                        .map(|(_, written)| written.as_str())
+                        != Some(method)
+                {
+                    continue;
+                }
+                let status = event
+                    .params
+                    .pointer("/response/status")
+                    .and_then(Json::as_u64)
+                    .unwrap_or_default();
+                // The body is stored at loadingFinished, which trails
+                // responseReceived; the read-back waits for it within
+                // the step's own bound.
+                let body = loop {
+                    let answer =
+                        session.call("Network.getResponseBody", json!({ "requestId": id }));
+                    match answer {
+                        Ok(body) => break body,
+                        Err(Error::Protocol(why))
+                            if why.contains("No data found") && started.elapsed() < timeout =>
+                        {
+                            std::thread::sleep(Duration::from_millis(30));
+                        }
+                        Err(other) => return Err(backend(other)),
+                    }
+                };
+                let text = body.get("body").and_then(Json::as_str).unwrap_or_default();
+                let decoded = if body.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
+                    use base64::Engine as _;
+                    base64::engine::general_purpose::STANDARD
+                        .decode(text.as_bytes())
+                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                        .unwrap_or_default()
+                } else {
+                    text.to_owned()
+                };
+                return Ok(ResponseRecord {
+                    url: url.to_owned(),
+                    status,
+                    body: decoded,
+                });
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::ResponseUnmatched(pattern.to_owned()));
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    /// Begin watching for a download into `dir` on the current page.
+    pub(crate) fn arm_download_impl(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {
+        self.gate(Capability::Downloads)?;
+        let session = self.page_mut()?.clone();
+        session
+            .call(
+                "Browser.setDownloadBehavior",
+                json!({
+                    "behavior": "allow",
+                    "downloadPath": dir,
+                    "eventsEnabled": true,
+                    "browserContextId": self.context,
+                }),
+            )
+            .map_err(backend)?;
+        self.download = Some(DownloadWatch {
+            dir,
+            begin: session.subscribe("Page.downloadWillBegin"),
+            progress: session.subscribe("Browser.downloadProgress"),
+            session: session.session_id.clone(),
+        });
+        Ok(())
+    }
+
+    /// The download that began after the arm: its file, once complete.
+    pub(crate) fn take_download_impl(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<std::path::PathBuf, PageError> {
+        let Some(watch) = self.download.take() else {
+            return Err(PageError::DownloadFailed("no download was armed".into()));
+        };
+        let started = Instant::now();
+        let mut name = None;
+        let mut guid = String::new();
+        loop {
+            while let Ok(event) = watch.begin.try_recv() {
+                if let Some(theirs) = event.session_id.as_deref()
+                    && theirs != watch.session.as_str()
+                {
+                    continue;
+                }
+                if let Some(suggested) =
+                    event.params.get("suggestedFilename").and_then(Json::as_str)
+                {
+                    name = Some(suggested.to_owned());
+                    guid = event
+                        .params
+                        .get("guid")
+                        .and_then(Json::as_str)
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+            }
+            if let Some(name) = &name {
+                let mut state = None;
+                while let Ok(event) = watch.progress.try_recv() {
+                    if event.params.get("guid").and_then(Json::as_str) != Some(guid.as_str()) {
+                        continue;
+                    }
+                    if let Some(seen) = event.params.get("state").and_then(Json::as_str) {
+                        state = Some(seen.to_owned());
+                    }
+                }
+                match state.as_deref() {
+                    Some("completed") => {
+                        let path = watch.dir.join(name);
+                        if path.is_file() {
+                            return Ok(path);
+                        }
+                    }
+                    Some("canceled") => {
+                        return Err(PageError::DownloadFailed(format!(
+                            "the download of {name:?} was canceled"
+                        )));
+                    }
+                    _ => {}
+                }
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "the download to complete".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+
+/// The router thread: answers every paused request of one page's session
+/// by the rules it shares with the driver. It ends with the transport,
+/// like every subscriber.
+fn spawn_router(session: Session, rules: Arc<Mutex<Vec<RouteRule>>>) {
+    std::thread::spawn(move || {
+        let paused = session.subscribe("Fetch.requestPaused");
+        while let Ok(event) = paused.recv() {
+            if let Some(theirs) = event.session_id.as_deref()
+                && theirs != session.session_id.as_str()
+            {
+                continue;
+            }
+            let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
+                continue;
+            };
+            let url = event
+                .params
+                .pointer("/request/url")
+                .and_then(Json::as_str)
+                .unwrap_or_default();
+            let matched = rules
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|rule| glob_match(&rule.pattern, url))
+                .cloned();
+            let answer = match &matched {
+                None => session.call("Fetch.continueRequest", json!({ "requestId": id })),
+                Some(rule) => match rule.action {
+                    RouteAction::Abort => session.call(
+                        "Fetch.failRequest",
+                        json!({ "requestId": id, "errorReason": "BlockedByClient" }),
+                    ),
+                    RouteAction::Continue => {
+                        session.call("Fetch.continueRequest", json!({ "requestId": id }))
+                    }
+                    RouteAction::Fulfill => {
+                        use base64::Engine as _;
+                        let body = base64::engine::general_purpose::STANDARD.encode(&rule.body);
+                        let mut headers = Vec::new();
+                        if let Some(kind) = &rule.content_type {
+                            headers.push(json!({ "name": "Content-Type", "value": kind }));
+                        }
+                        session.call(
+                            "Fetch.fulfillRequest",
+                            json!({
+                                "requestId": id,
+                                "responseCode": rule.status,
+                                "body": body,
+                                "responseHeaders": headers,
+                            }),
+                        )
+                    }
+                },
+            };
+            if answer.is_err() {
+                // The session ended with its page; the loop ends with
+                // the transport.
+                continue;
+            }
+        }
+    });
+}
+
+/// One glob over URL text: `**` crosses `/`, `*` stays inside a
+/// segment.
+pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
+    fn inner(pattern: &[u8], url: &[u8]) -> bool {
+        match (pattern.first(), url.first()) {
+            (None, None) => true,
+            (None, Some(_)) => false,
+            (Some(b'*'), _) => {
+                let doubled = pattern.starts_with(b"**");
+                let rest = if doubled {
+                    &pattern[2..]
+                } else {
+                    &pattern[1..]
+                };
+                for at in 0..=url.len() {
+                    if !doubled && at > 0 && url[at - 1] == b'/' {
+                        break;
+                    }
+                    if inner(rest, &url[at..]) {
+                        return true;
+                    }
+                }
+                false
+            }
+            (Some(want), Some(have)) if want == have => inner(&pattern[1..], &url[1..]),
+            _ => false,
+        }
+    }
+    inner(pattern.as_bytes(), url.as_bytes())
+}
+
+fn backend(error: Error) -> PageError {
+    PageError::Backend(error)
+}

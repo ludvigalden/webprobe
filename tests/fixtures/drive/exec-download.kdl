@@ -1,0 +1,14 @@
+// A download triggered inside its container: the file lands in the
+// run tree's downloads directory and its path is the capture.
+probe "download" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "save.html"
+        download as=saved show=path timeout-ms=10000 {
+            click "css=#save"
+        }
+        expect "${saved}" contains "payload" label="the download landed in the run tree"
+    }
+}

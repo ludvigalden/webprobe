@@ -20,6 +20,96 @@ use webprobe_report::{Cell, SecretSource, SecretVault, SkipReason};
 use crate::interrupt::Shared;
 use crate::{Failure, Vetted};
 
+/// One webprobe-side request. No browser semantics ride it: only the
+/// headers the document wrote, the jar's `Cookie`, and the body.
+struct HttpAnswer {
+    status: u64,
+    url: String,
+    body: String,
+    set_cookies: Vec<String>,
+}
+
+fn send_http(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<HttpAnswer, String> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(5)
+        .timeout_connect(Some(timeout))
+        .timeout_recv_body(Some(timeout))
+        .build()
+        .into();
+    let uri: ureq::http::Uri = url
+        .parse()
+        .map_err(|error| format!("{method} {url}: the uri: {error}"))?;
+    let mut request = ureq::http::Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let request = request
+        .body(body.map(<[u8]>::to_vec).unwrap_or_default())
+        .map_err(|error| format!("{method} {url}: the request: {error}"))?;
+    let response = agent
+        .run(request)
+        .map_err(|error| format!("{method} {url}: {error}"))?;
+    let set_cookies: Vec<String> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok().map(str::to_owned))
+        .collect();
+    let status = u64::from(response.status().as_u16());
+    let url = {
+        use ureq::ResponseExt as _;
+        response.get_uri().to_string()
+    };
+    let mut body = String::new();
+    {
+        use std::io::Read as _;
+        let mut reader = response.into_body().into_with_config().reader();
+        reader
+            .read_to_string(&mut body)
+            .map_err(|error| format!("{method} {url}: the body: {error}"))?;
+    }
+    Ok(HttpAnswer {
+        status,
+        url,
+        body,
+        set_cookies,
+    })
+}
+
+/// One `Set-Cookie` line as a jar write bound to the url it answered.
+fn set_cookie_of(url: &str, raw: &str) -> webprobe_driver::CookieWrite {
+    let mut write = webprobe_driver::CookieWrite {
+        url: Some(url.to_owned()),
+        ..Default::default()
+    };
+    for part in raw.split(';') {
+        let part = part.trim();
+        if write.name.is_empty() {
+            if let Some((name, value)) = part.split_once('=') {
+                write.name = name.trim().to_owned();
+                write.value = value.trim().to_owned();
+            }
+            continue;
+        }
+        let (name, value) = part.split_once('=').unwrap_or((part, ""));
+        match name.trim().to_ascii_lowercase().as_str() {
+            "domain" => write.domain = Some(value.trim().to_owned()),
+            "path" => write.path = Some(value.trim().to_owned()),
+            "secure" => write.secure = Some(true),
+            "httponly" => write.http_only = Some(true),
+            "samesite" => write.same_site = Some(value.trim().to_owned()),
+            _ => {}
+        }
+    }
+    write
+}
+
 /// The step timeout when a step names none.
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
@@ -149,6 +239,8 @@ pub(crate) struct Execution<'a> {
     pub(crate) bail: bool,
     /// The document root host-file reads resolve under.
     pub(crate) root: PathBuf,
+    /// The run tree's downloads directory, where download steps land.
+    pub(crate) downloads: PathBuf,
     /// The secret registry every emitter and the leak scan share.
     pub(crate) secrets: SecretVault,
 }
@@ -172,6 +264,7 @@ pub(crate) fn execute(
         sets,
         bail,
         root,
+        downloads,
         secrets,
     } = execution;
     // `guard external=block` claims request handling no executor
@@ -204,12 +297,13 @@ pub(crate) fn execute(
         cell: None,
         bail: *bail,
         root: root.clone(),
+        downloads: downloads.clone(),
         runid: runid.to_string(),
         class_source: (*class_source).to_owned(),
         queued_ms: *queued_ms,
         started: Instant::now(),
         executed: false,
-        page_open: false,
+        contexts: 0,
     };
     for limit in limits {
         interp.report.declare(*limit);
@@ -253,12 +347,15 @@ struct Interp<'a> {
     cell: Option<usize>,
     bail: bool,
     root: PathBuf,
+    downloads: PathBuf,
     runid: String,
     class_source: String,
     queued_ms: u64,
     started: Instant,
     executed: bool,
-    page_open: bool,
+    /// How many context blocks the walk is inside; a page with none
+    /// around it opens its own implicit context.
+    contexts: usize,
 }
 
 impl Interp<'_> {
@@ -302,7 +399,9 @@ impl Interp<'_> {
                         Ok(Flow::Next) => {}
                         Ok(Flow::Abort(reason)) => aborted = Some(reason),
                         Err(failure) => {
-                            self.close_page()?;
+                            // The current anonymous page closes on the way
+                            // out; a named page meets its context's close.
+                            let _ = self.driver.close_page();
                             return Err(failure);
                         }
                     }
@@ -312,25 +411,74 @@ impl Interp<'_> {
         Ok(aborted.map_or(Flow::Next, Flow::Abort))
     }
 
-    /// One page block: the target opens before its first browser step
-    /// and closes after its last, so a page whose steps never reach a
-    /// driver call never attaches one.
+    /// One page block: a named page opens or is re-entered and stays
+    /// live past the block, an anonymous page closes at its end, and a
+    /// page with no context around it opens its own implicit one.
     fn page(&mut self, step: &Step) -> Result<Flow, Failure> {
-        let Step::Page { children, .. } = step else {
+        let Step::Page { name, children, .. } = step else {
             return Ok(Flow::Next);
         };
-        let flow = self.sequence(children)?;
-        self.close_page()?;
-        Ok(flow)
+        let cell_local = self.cell.is_some();
+        let name = if cell_local { None } else { name.as_deref() };
+        let implicit = self.contexts == 0;
+        let started = Instant::now();
+        let info = info(step);
+        if implicit {
+            if let Err(error) = self.driver.open_context() {
+                let detail = self.detail(&info);
+                return self.failed(error, &info, detail, started);
+            }
+        }
+        let flow = match self.driver.open_named_page(name) {
+            Err(error) => {
+                let detail = self.detail(&info);
+                self.failed(error, &info, detail, started)
+            }
+            Ok(_) => {
+                let flow = self.sequence(children);
+                if name.is_none() {
+                    if let Err(error) = self.driver.close_page() {
+                        let detail = self.detail(&info);
+                        return self.failed(error, &info, detail, started);
+                    }
+                }
+                flow
+            }
+        };
+        if implicit {
+            let closed = self.driver.close_context();
+            match (flow, closed) {
+                (Ok(flow), Ok(())) => Ok(flow),
+                (Ok(_), Err(error)) => {
+                    let detail = self.detail(&info);
+                    self.failed(error, &info, detail, started)
+                }
+                (Err(failure), _) => Err(failure),
+            }
+        } else {
+            flow
+        }
     }
 
-    /// The page's target closes at its block's end, on every way out.
-    fn close_page(&mut self) -> Result<(), Failure> {
-        if self.page_open {
-            self.page_open = false;
-            self.driver.close_page().map_err(backend_failure)?;
+    /// `close-page <name>`: one named page of the current context ends
+    /// early.
+    fn close_page_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let Step::ClosePage { name, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        let info = info(step);
+        let detail = self.detail(&info);
+        match self.driver.close_named_page(name) {
+            Ok(()) => {
+                let mut detail = detail;
+                detail.observed = Some(format!("closed page {name}"));
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
         }
-        Ok(())
     }
 
     /// One step. Infrastructure failures end the run; step errors are
@@ -404,7 +552,31 @@ impl Interp<'_> {
             Step::Print { .. } => self.print(step),
             Step::Context { children, .. } => {
                 self.scopes.push(BTreeMap::new());
-                let flow = self.sequence(children);
+                self.contexts += 1;
+                // The context's browser side opens before its first step
+                // and closes after its last, on every way out.
+                let opened = self.driver.open_context();
+                let flow = match opened {
+                    Err(error) => {
+                        let info = info(step);
+                        let detail = self.detail(&info);
+                        self.failed(error, &info, detail, Instant::now())
+                    }
+                    Ok(()) => {
+                        let flow = self.sequence(children);
+                        let closed = self.driver.close_context();
+                        match (flow, closed) {
+                            (Ok(flow), Ok(())) => Ok(flow),
+                            (Ok(_), Err(error)) => {
+                                let info = info(step);
+                                let detail = self.detail(&info);
+                                self.failed(error, &info, detail, Instant::now())
+                            }
+                            (Err(failure), _) => Err(failure),
+                        }
+                    }
+                };
+                self.contexts -= 1;
                 self.scopes.pop();
                 flow
             }
@@ -438,19 +610,27 @@ impl Interp<'_> {
                 ..
             } => self.include(site, export.as_deref(), inputs, children),
             Step::Page { .. } => self.page(step),
+            Step::ClosePage { .. } => self.close_page_step(step),
+            Step::Http { .. } => self.http(step),
+            Step::Response { .. } => self.response(step),
+            Step::Download { .. } => self.download(step),
+            Step::StorageRead { .. } | Step::CookiesRead { .. } => {
+                self.ensure_open()?;
+                self.read(step)
+            }
+            Step::SetCookie { .. } | Step::ClearCookies { .. } => self.jar(step),
+            Step::ExtraHeaders { .. }
+            | Step::Route { .. }
+            | Step::Viewport { .. }
+            | Step::Emulate { .. } => self.context_config(step),
         }
     }
 
-    /// The page's target opens before its first browser-touching step,
-    /// so a page whose steps never reach a driver call never attaches
-    /// one.
+    /// The page's target opens before the page's first browser-touching
+    /// step, so a page whose steps never reach a driver call never
+    /// attaches one. A page already current is left alone.
     fn ensure_open(&mut self) -> Result<(), Failure> {
-        if self.page_open {
-            return Ok(());
-        }
-        self.driver.open_page().map_err(backend_failure)?;
-        self.page_open = true;
-        Ok(())
+        self.driver.open_page().map_err(backend_failure)
     }
 
     /// `goto`, `reload`, `back`, `forward` and `wait-load`.
@@ -742,6 +922,53 @@ impl Interp<'_> {
                 };
                 read.map(|value| Val::Scalar(Scalar::Str(value)))
             }
+            Step::StorageRead { area, .. } => self
+                .driver
+                .read_storage(match area.as_str() {
+                    "session" => webprobe_kdl::types::StorageArea::Session,
+                    _ => webprobe_kdl::types::StorageArea::Local,
+                })
+                .map(|rows| {
+                    Val::List(
+                        rows.into_iter()
+                            .map(|(key, value)| {
+                                Row::Record(vec![
+                                    ("key".to_owned(), key),
+                                    ("value".to_owned(), value),
+                                ])
+                            })
+                            .collect(),
+                    )
+                }),
+            Step::CookiesRead { name, url, .. } => {
+                let resolved = match url {
+                    Some(url) => match self.interp(url) {
+                        Ok(url) => Some(url),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    None => None,
+                };
+                self.driver
+                    .read_cookies(name.as_deref(), resolved.as_deref())
+                    .map(|cookies| {
+                        if name.is_some() {
+                            // One named cookie: its record, whole.
+                            cookies
+                                .first()
+                                .map(|cookie| Val::Row(Row::Record(cookie_row(cookie))))
+                                .unwrap_or(Val::Scalar(Scalar::Null))
+                        } else {
+                            Val::List(
+                                cookies
+                                    .iter()
+                                    .map(|cookie| Row::Record(cookie_row(cookie)))
+                                    .collect(),
+                            )
+                        }
+                    })
+            }
             Step::ElementRead { target, kind, .. } => match self.interp(target) {
                 Ok(target) => self
                     .driver
@@ -1011,6 +1238,451 @@ impl Interp<'_> {
                         .with_detail(detail)
                         .with_duration(elapsed_ms(started)),
                 );
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// `http`: a webprobe-side request bound to the context's jar; its
+    /// `Set-Cookie`s write back. Not a browser request: no `Origin`,
+    /// no `Sec-Fetch-*`.
+    fn http(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Http {
+            method,
+            url,
+            body,
+            body_file,
+            headers,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let url = match self.resolve_url(url) {
+            Ok(url) => url,
+            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+        };
+        let mut sent: Vec<(String, String)> = Vec::new();
+        for (name, value) in headers {
+            match self.interp(value) {
+                Ok(value) => sent.push((name.clone(), value)),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            }
+        }
+        let payload = match (body, body_file) {
+            (Some(body), _) => match self.interp(body) {
+                Ok(text) => Some(text.into_bytes()),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            (None, Some(file)) => match self.host_file(file) {
+                Ok(bytes) => Some(bytes),
+                Err(why) => return self.error_flow(detail, &info, Code::HostFileMissing, why),
+            },
+            _ => None,
+        };
+        let cookies = match self.driver.read_cookies(None, Some(&url)) {
+            Ok(cookies) => cookies,
+            Err(error) => return self.failed(error, &info, detail, started),
+        };
+        if !cookies.is_empty() {
+            let jar = cookies
+                .iter()
+                .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+                .collect::<Vec<_>>()
+                .join("; ");
+            sent.insert(0, ("Cookie".to_owned(), jar));
+        }
+        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let answer = match send_http(method, &url, &sent, payload.as_deref(), timeout) {
+            Ok(answer) => answer,
+            Err(why) => return self.error_flow(detail, &info, Code::HttpFailed, why),
+        };
+        for raw in &answer.set_cookies {
+            let written = self.driver.write_cookie(&set_cookie_of(&url, raw));
+            if let Err(error) = written {
+                return self.failed(error, &info, detail, started);
+            }
+        }
+        let mut observed = format!("{} {}", answer.status, answer.url);
+        if !answer.set_cookies.is_empty() {
+            observed.push_str(&format!(" (+{} cookie(s))", answer.set_cookies.len()));
+        }
+        let value = Val::Namespace(
+            vec![
+                (
+                    "status".to_owned(),
+                    Val::Scalar(Scalar::Str(answer.status.to_string())),
+                ),
+                (
+                    "url".to_owned(),
+                    Val::Scalar(Scalar::Str(answer.url.clone())),
+                ),
+                (
+                    "body".to_owned(),
+                    Val::Scalar(Scalar::Str(answer.body.clone())),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        detail.observed = Some(observed);
+        if let Some(into) = info.capture.as_deref() {
+            detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+            let source = info.secret.then_some(SecretSource::Capture);
+            self.bind(into, value, source);
+        }
+        detail.duration_ms = Some(elapsed_ms(started));
+        let reporting = info.show != SchemaShow::None;
+        if reporting {
+            detail.show = Some(show_report(info.show));
+        }
+        let mut record = Record::new(Status::Ok, None).with_detail(detail);
+        if reporting {
+            record = record.reporting();
+        }
+        self.record(record);
+        Ok(Flow::Next)
+    }
+
+    /// `response`: arm capture, run the children that trigger the
+    /// request, then read the first matching response back.
+    fn response(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Response {
+            pattern,
+            method,
+            children,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        self.ensure_open()?;
+        let pattern = match self.interp(pattern) {
+            Ok(pattern) => pattern,
+            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+        };
+        if let Err(error) = self.driver.arm_response() {
+            return self.failed(error, &info, detail, started);
+        }
+        let flow = self.sequence(children);
+        if !matches!(flow, Ok(Flow::Next)) {
+            return flow;
+        }
+        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let read = self
+            .driver
+            .take_response(&pattern, method.as_deref(), timeout);
+        match read {
+            Ok(answer) => {
+                let mut detail = detail;
+                detail.observed = Some(format!("{} {}", answer.status, answer.url));
+                let value = Val::Namespace(
+                    vec![
+                        (
+                            "status".to_owned(),
+                            Val::Scalar(Scalar::Str(answer.status.to_string())),
+                        ),
+                        (
+                            "url".to_owned(),
+                            Val::Scalar(Scalar::Str(answer.url.clone())),
+                        ),
+                        (
+                            "body".to_owned(),
+                            Val::Scalar(Scalar::Str(answer.body.clone())),
+                        ),
+                    ]
+                    .into_iter()
+                    .collect(),
+                );
+                if let Some(into) = info.capture.as_deref() {
+                    detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+                    let source = info.secret.then_some(SecretSource::Capture);
+                    self.bind(into, value, source);
+                }
+                detail.duration_ms = Some(elapsed_ms(started));
+                let reporting = info.show != SchemaShow::None;
+                if reporting {
+                    detail.show = Some(show_report(info.show));
+                }
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if reporting {
+                    record = record.reporting();
+                }
+                self.record(record);
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// `download`: arm the watch, run the children that begin the
+    /// download, then take the file once it completes.
+    fn download(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Download { children, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        self.ensure_open()?;
+        if let Err(error) = self.driver.arm_download(self.downloads.clone()) {
+            return self.failed(error, &info, detail, started);
+        }
+        let flow = self.sequence(children);
+        if !matches!(flow, Ok(Flow::Next)) {
+            return flow;
+        }
+        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        match self.driver.take_download(timeout) {
+            Ok(path) => {
+                let mut detail = detail;
+                let shown = path.display().to_string();
+                detail.observed = Some(shown.clone());
+                if let Some(into) = info.capture.as_deref() {
+                    detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+                    let source = info.secret.then_some(SecretSource::Capture);
+                    self.bind(into, Val::Scalar(Scalar::Str(shown)), source);
+                }
+                detail.duration_ms = Some(elapsed_ms(started));
+                let reporting = info.show != SchemaShow::None;
+                if reporting {
+                    detail.show = Some(show_report(info.show));
+                }
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if reporting {
+                    record = record.reporting();
+                }
+                self.record(record);
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// `set-cookie` and `clear-cookies`: jar operations wherever they
+    /// stand in the context or a page of it.
+    fn jar(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        let attempted = match step {
+            Step::SetCookie {
+                name,
+                value,
+                url,
+                domain,
+                path,
+                secure,
+                http_only,
+                same_site,
+                ..
+            } => {
+                let resolved = match self.interp(value) {
+                    Ok(value) => value,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
+                let url = match url {
+                    Some(url) => match self.interp(url) {
+                        Ok(url) => Some(url),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    None => None,
+                };
+                self.driver.write_cookie(&webprobe_driver::CookieWrite {
+                    name: name.clone(),
+                    value: resolved,
+                    url,
+                    domain: domain.clone(),
+                    path: path.clone(),
+                    secure: *secure,
+                    http_only: *http_only,
+                    same_site: same_site.clone(),
+                })
+            }
+            Step::ClearCookies { name, .. } => self.driver.clear_cookies(name.as_deref()),
+            _ => return Ok(Flow::Next),
+        };
+        match attempted {
+            Ok(()) => {
+                let mut detail = detail;
+                detail.observed = Some(match step {
+                    Step::SetCookie { name, .. } => format!("set {name} in the jar"),
+                    Step::ClearCookies {
+                        name: Some(name), ..
+                    } => format!("cleared {name} from the jar"),
+                    _ => "cleared the jar".to_owned(),
+                });
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// The context configuration steps: extra headers, routes, viewport
+    /// and emulation, applied to the context and its current page.
+    fn context_config(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        let attempted = match step {
+            Step::ExtraHeaders { headers, .. } => {
+                let mut sent: Vec<(String, String)> = Vec::new();
+                for (name, value) in headers {
+                    match self.interp(value) {
+                        Ok(value) => sent.push((name.clone(), value)),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    }
+                }
+                self.driver
+                    .set_extra_headers(&sent)
+                    .map(|()| format!("{} extra header(s)", sent.len()))
+            }
+            Step::Route {
+                pattern,
+                action,
+                status,
+                body_file,
+                content_type,
+                ..
+            } => {
+                let resolved = match self.interp(pattern) {
+                    Ok(resolved) => resolved,
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                };
+                let body = match body_file {
+                    Some(file) => match self.host_file(file) {
+                        Ok(bytes) => bytes,
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::HostFileMissing, why);
+                        }
+                    },
+                    None => Vec::new(),
+                };
+                self.driver
+                    .add_route(webprobe_driver::RouteRule {
+                        pattern: resolved,
+                        action: match action.as_str() {
+                            "abort" => webprobe_kdl::types::RouteAction::Abort,
+                            "continue" => webprobe_kdl::types::RouteAction::Continue,
+                            _ => webprobe_kdl::types::RouteAction::Fulfill,
+                        },
+                        status: status.unwrap_or(200),
+                        body,
+                        content_type: content_type.clone(),
+                    })
+                    .map(|()| {
+                        format!(
+                            "route {pattern} {}",
+                            match action.as_str() {
+                                "abort" => "aborts",
+                                "continue" => "passes",
+                                _ => "fulfills",
+                            }
+                        )
+                    })
+            }
+            Step::Viewport {
+                width, height, dpr, ..
+            } => {
+                let dimension = |spelled: &str| -> Result<u64, (Code, String)> {
+                    let resolved = self
+                        .interp(spelled)
+                        .map_err(|why| (Code::UnsetVariable, why))?;
+                    resolved.parse::<u64>().map_err(|_| {
+                        (
+                            Code::UnsetVariable,
+                            format!("`viewport {resolved}` is not a whole number of pixels"),
+                        )
+                    })
+                };
+                let width = match dimension(width) {
+                    Ok(width) => width,
+                    Err((code, why)) => return self.error_flow(detail, &info, code, why),
+                };
+                let height = match dimension(height) {
+                    Ok(height) => height,
+                    Err((code, why)) => return self.error_flow(detail, &info, code, why),
+                };
+                self.driver
+                    .set_viewport(width, height, dpr.clone())
+                    .map(|()| format!("viewport {width}x{height}"))
+            }
+            Step::Emulate {
+                color_scheme,
+                reduced_motion,
+                media,
+                touch,
+                javascript,
+                locale,
+                timezone,
+                ..
+            } => {
+                let resolved = |spelled: &Option<String>| {
+                    spelled.as_deref().map(|text| self.interp(text)).transpose()
+                };
+                let (color_scheme, reduced_motion, media, locale, timezone) = (
+                    match resolved(color_scheme) {
+                        Ok(resolved) => resolved,
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    match resolved(reduced_motion) {
+                        Ok(resolved) => resolved,
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    match resolved(media) {
+                        Ok(resolved) => resolved,
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    match resolved(locale) {
+                        Ok(resolved) => resolved,
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    match resolved(timezone) {
+                        Ok(resolved) => resolved,
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                );
+                self.driver.emulate(
+                    color_scheme.as_deref(),
+                    reduced_motion.as_deref(),
+                    media.as_deref(),
+                    *touch,
+                    *javascript,
+                    locale.as_deref(),
+                    timezone.as_deref(),
+                )
+            }
+            _ => return Ok(Flow::Next),
+        };
+        match attempted {
+            Ok(observed) => {
+                let mut detail = detail;
+                detail.observed = Some(observed);
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
                 Ok(Flow::Next)
             }
             Err(error) => self.failed(error, &info, detail, started),
@@ -2205,7 +2877,9 @@ fn children_of(step: &Step) -> Option<&[Step]> {
         | Step::Matrix { children, .. }
         | Step::Include { children, .. }
         | Step::RetryUntil { children, .. }
-        | Step::InFrame { children, .. } => Some(children),
+        | Step::InFrame { children, .. }
+        | Step::Response { children, .. }
+        | Step::Download { children, .. } => Some(children),
         _ => None,
     }
 }
@@ -2214,6 +2888,18 @@ fn site_of(step: &Step) -> &Site {
     match step {
         Step::Context { site, .. }
         | Step::Page { site, .. }
+        | Step::ClosePage { site, .. }
+        | Step::Http { site, .. }
+        | Step::Response { site, .. }
+        | Step::Download { site, .. }
+        | Step::StorageRead { site, .. }
+        | Step::CookiesRead { site, .. }
+        | Step::SetCookie { site, .. }
+        | Step::ClearCookies { site, .. }
+        | Step::ExtraHeaders { site, .. }
+        | Step::Route { site, .. }
+        | Step::Viewport { site, .. }
+        | Step::Emulate { site, .. }
         | Step::Goto { site, .. }
         | Step::History { site, .. }
         | Step::WaitLoad { site, .. }
@@ -2268,6 +2954,18 @@ fn name_of(step: &Step) -> &str {
     match step {
         Step::Context { .. } => "context",
         Step::Page { .. } => "page",
+        Step::ClosePage { .. } => "close-page",
+        Step::Http { .. } => "http",
+        Step::Response { .. } => "response",
+        Step::Download { .. } => "download",
+        Step::StorageRead { .. } => "storage",
+        Step::CookiesRead { .. } => "cookies",
+        Step::SetCookie { .. } => "set-cookie",
+        Step::ClearCookies { .. } => "clear-cookies",
+        Step::ExtraHeaders { .. } => "extra-headers",
+        Step::Route { .. } => "route",
+        Step::Viewport { .. } => "viewport",
+        Step::Emulate { .. } => "emulate",
         Step::Goto { .. } => "goto",
         Step::History { which, .. } => match which {
             History::Reload => "reload",
@@ -2369,6 +3067,17 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::RemoveAttr { label, .. }
         | Step::ExpectFocused { label, .. }
         | Step::InFrame { label, .. }
+        | Step::Http { label, .. }
+        | Step::Response { label, .. }
+        | Step::Download { label, .. }
+        | Step::StorageRead { label, .. }
+        | Step::CookiesRead { label, .. }
+        | Step::SetCookie { label, .. }
+        | Step::ClearCookies { label, .. }
+        | Step::ExtraHeaders { label, .. }
+        | Step::Route { label, .. }
+        | Step::Viewport { label, .. }
+        | Step::Emulate { label, .. }
         | Step::Expect { label, .. }
         | Step::ExpectFields { label, .. }
         | Step::ExpectOrdered { label, .. }
@@ -2445,7 +3154,12 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::Mutate { timeout_ms, .. }
         | Step::SetAttr { timeout_ms, .. }
         | Step::RemoveAttr { timeout_ms, .. }
-        | Step::InFrame { timeout_ms, .. } => *timeout_ms,
+        | Step::InFrame { timeout_ms, .. }
+        | Step::Http { timeout_ms, .. }
+        | Step::Response { timeout_ms, .. }
+        | Step::Download { timeout_ms, .. }
+        | Step::StorageRead { timeout_ms, .. }
+        | Step::CookiesRead { timeout_ms, .. } => *timeout_ms,
         _ => None,
     }
 }
@@ -2457,7 +3171,12 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::ElementRead { capture, .. }
         | Step::AttrRead { capture, .. }
         | Step::ListRead { capture, .. }
-        | Step::Count { capture, .. } => capture.as_deref(),
+        | Step::Count { capture, .. }
+        | Step::Http { capture, .. }
+        | Step::Response { capture, .. }
+        | Step::Download { capture, .. }
+        | Step::StorageRead { capture, .. }
+        | Step::CookiesRead { capture, .. } => capture.as_deref(),
         _ => None,
     }
 }
@@ -2470,6 +3189,11 @@ fn secret_of(step: &Step) -> bool {
         | Step::AttrRead { secret, .. }
         | Step::ListRead { secret, .. }
         | Step::Count { secret, .. }
+        | Step::Http { secret, .. }
+        | Step::Response { secret, .. }
+        | Step::Download { secret, .. }
+        | Step::StorageRead { secret, .. }
+        | Step::CookiesRead { secret, .. }
         | Step::Let { secret, .. } => *secret,
         _ => false,
     }
@@ -2481,7 +3205,12 @@ fn show_of(step: &Step) -> SchemaShow {
         | Step::ElementRead { show, .. }
         | Step::AttrRead { show, .. }
         | Step::ListRead { show, .. }
-        | Step::Count { show, .. } => *show,
+        | Step::Count { show, .. }
+        | Step::Http { show, .. }
+        | Step::Response { show, .. }
+        | Step::Download { show, .. }
+        | Step::StorageRead { show, .. }
+        | Step::CookiesRead { show, .. } => *show,
         _ => SchemaShow::None,
     }
 }
@@ -2494,6 +3223,19 @@ fn show_report(show: SchemaShow) -> Show {
         SchemaShow::Path => Show::Path,
         _ => Show::None,
     }
+}
+
+/// One jar cookie as a captured record's fields, in a stable order.
+fn cookie_row(cookie: &webprobe_driver::CookieRecord) -> Vec<(String, String)> {
+    vec![
+        ("name".to_owned(), cookie.name.clone()),
+        ("value".to_owned(), cookie.value.clone()),
+        ("domain".to_owned(), cookie.domain.clone()),
+        ("path".to_owned(), cookie.path.clone()),
+        ("secure".to_owned(), cookie.secure.to_string()),
+        ("http-only".to_owned(), cookie.http_only.to_string()),
+        ("same-site".to_owned(), cookie.same_site.clone()),
+    ]
 }
 
 /// One captured list row: the record of its fields, in their order.
@@ -2538,6 +3280,10 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
                 ),
             ));
         }
+        PageError::CookieUnmatched(_, _) => Code::CookieUnmatched,
+        PageError::CookieWriteFailed(_) => Code::CookieWriteFailed,
+        PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
+        PageError::DownloadFailed(_) => Code::DownloadFailed,
         PageError::LocatorUnsupported(kind) => {
             return Some((
                 Code::DriverUnavailable,

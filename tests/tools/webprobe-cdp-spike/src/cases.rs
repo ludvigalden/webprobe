@@ -190,7 +190,9 @@ const WRAP: &str = r#"(function () {
 /// binding: the mechanism a gated script evaluation under light needs.
 fn tripwire(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>, String> {
     let url = site.url("/tripwire.html");
-    let session = driver.attach(&url).map_err(|e| format!("attach: {e}"))?;
+    let session = driver
+        .attach(&url, None)
+        .map_err(|e| format!("attach: {e}"))?;
     load(&session, &url)?;
     let page = marker(&session)?;
     if page != "tripwire" {
@@ -280,7 +282,9 @@ fn tripwire(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict
 /// auto-attach.
 fn node_input(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>, String> {
     let url = site.url("/input.html");
-    let session = driver.attach(&url).map_err(|e| format!("attach: {e}"))?;
+    let session = driver
+        .attach(&url, None)
+        .map_err(|e| format!("attach: {e}"))?;
     load(&session, &url)?;
     let page = marker(&session)?;
     if page != "input" {
@@ -408,7 +412,9 @@ fn node_input(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdi
 /// surface's absence.
 fn capability(driver: &mut Driver, site: &Site, dir: &Path) -> Result<Vec<Verdict>, String> {
     let url = site.url("/download.html");
-    let session = driver.attach(&url).map_err(|e| format!("attach: {e}"))?;
+    let session = driver
+        .attach(&url, None)
+        .map_err(|e| format!("attach: {e}"))?;
     load(&session, &url)?;
     let page = marker(&session)?;
     if page != "download" {
@@ -524,7 +530,7 @@ fn capability(driver: &mut Driver, site: &Site, dir: &Path) -> Result<Vec<Verdic
 /// event channel.
 fn csp(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>, String> {
     let session = driver
-        .attach("about:blank")
+        .attach("about:blank", None)
         .map_err(|e| format!("attach: {e}"))?;
     session
         .call("Log.enable", json!({}))
@@ -592,7 +598,7 @@ fn network(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>
     let console = driver.transport().subscribe("Runtime.consoleAPICalled");
     let thrown = driver.transport().subscribe("Runtime.exceptionThrown");
     let session = driver
-        .attach("about:blank")
+        .attach("about:blank", None)
         .map_err(|e| format!("attach: {e}"))?;
     session
         .call("Network.enable", json!({}))
@@ -703,7 +709,9 @@ fn network(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>
 /// accessibility tree says about a hidden element.
 fn cascade(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>, String> {
     let url = site.url("/cascade.html");
-    let session = driver.attach(&url).map_err(|e| format!("attach: {e}"))?;
+    let session = driver
+        .attach(&url, None)
+        .map_err(|e| format!("attach: {e}"))?;
     load(&session, &url)?;
     let page = marker(&session)?;
     if page != "cascade" {
@@ -876,7 +884,9 @@ fn cascade(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>
 /// refuses.
 fn sequential(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdict>, String> {
     let url = site.url("/jar.html");
-    let first = driver.attach(&url).map_err(|e| format!("attach: {e}"))?;
+    let first = driver
+        .attach(&url, None)
+        .map_err(|e| format!("attach: {e}"))?;
     load(&first, &url)?;
     let page = marker(&first)?;
     if page != "jar" {
@@ -907,7 +917,9 @@ fn sequential(driver: &mut Driver, site: &Site, _dir: &Path) -> Result<Vec<Verdi
     driver
         .close_target(&first)
         .map_err(|e| format!("the first close: {e}"))?;
-    let second = driver.attach(&url).map_err(|e| format!("re-attach: {e}"))?;
+    let second = driver
+        .attach(&url, None)
+        .map_err(|e| format!("re-attach: {e}"))?;
     load(&second, &url)?;
     let retained = second
         .evaluate("document.cookie")

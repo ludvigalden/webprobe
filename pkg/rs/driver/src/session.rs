@@ -84,14 +84,21 @@ impl Session {
     }
 }
 
-/// Create a target at `url`, attach to it with `flatten`, and enable
-/// the domains the driver runs on: `Runtime` and `Page` on both classes,
-/// `Log` where layout exists. Explicit attach, not auto-attach.
-pub fn attach(transport: &Transport, url: &str, class: Class) -> Result<Session, Error> {
+/// Create a target at `url` inside `context` (a browser context id),
+/// attach to it with `flatten`, and enable the domains the driver runs
+/// on: `Runtime` and `Page` on both classes, `Log` where layout exists.
+/// Explicit attach, not auto-attach.
+pub fn attach(
+    transport: &Transport,
+    url: &str,
+    class: Class,
+    context: Option<&str>,
+) -> Result<Session, Error> {
     let created = transport.call(
         <CreateTargetParams as Command>::METHOD,
         command_value(&CreateTargetParams {
             url: url.to_owned(),
+            browser_context_id: context.map(str::to_owned),
             ..CreateTargetParams::default()
         })?,
         None,
