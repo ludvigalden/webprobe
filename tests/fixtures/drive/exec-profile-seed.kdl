@@ -1,0 +1,15 @@
+// A persistent profile seeded: the reused path is the document's own
+// `reuse`, and the run plants one cookie with a lifetime, so only a
+// profile that survives its browser can carry it to the next run.
+probe "profile-seed" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        persistent-profile "reuse"
+        page {
+            goto "/"
+            eval "document.cookie = 'wpjar=1; path=/; max-age=3600'; document.cookie" as=jar reason="plant a cookie that outlives the browser"
+            expect "${jar}" contains "wpjar"
+        }
+    }
+}

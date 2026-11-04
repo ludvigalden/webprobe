@@ -508,5 +508,11 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
                 .secrets_bound
                 .map_or(Value::Null, |bound| Value::int(i64::from(bound))),
         ),
+        (
+            "jar_fingerprint".to_owned(),
+            summary.jar_fingerprint.as_ref().map_or(Value::Null, |jar| {
+                Value::List(jar.iter().map(|entry| Value::str(entry.clone())).collect())
+            }),
+        ),
     ])
 }

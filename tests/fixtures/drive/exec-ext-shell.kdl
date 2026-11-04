@@ -1,0 +1,14 @@
+// An extension document against a headless-shell build: the shell
+// loads no extensions, so the run refuses by name before any lease.
+probe "ext-shell" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        extension "tests/fixtures/drive/ext/hello"
+        page {
+            goto "/"
+            text "testid=marker" as=mark
+            expect "${mark}" eq "loaded-by-extension"
+        }
+    }
+}

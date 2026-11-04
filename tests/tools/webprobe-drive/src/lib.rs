@@ -249,6 +249,21 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("tmpfs="))
                 .and_then(|mib| mib.parse::<u64>().ok()),
             skip_record: row.options.iter().any(|o| o == "skip-record"),
+            seed: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("seed="))
+                .map(str::to_owned),
+            newer_marker: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("newer-marker="))
+                .map(str::to_owned),
+            tls: row.options.iter().any(|o| o == "tls=1"),
+            scratch_root: row.options.iter().any(|o| o == "root=scratch"),
+            certs: row.options.iter().any(|o| o == "certs=1"),
+            shell_stub: row.options.iter().any(|o| o == "shell-stub=1"),
+            profiles_clean: row.options.iter().any(|o| o == "profiles-clean=1"),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -320,6 +335,25 @@ struct Case {
     /// Skip the run-tree checks: a case whose failure is that the run
     /// tree itself could not be written judges only its exit and code.
     skip_record: bool,
+    /// A document run to seed state before the judged run; it must
+    /// exit 0.
+    seed: Option<String>,
+    /// Rewrite this persistent profile's version marker to a newer
+    /// browser between the seed and the judged run.
+    newer_marker: Option<String>,
+    /// Serve one self-signed TLS origin the doc reaches as `{{TLS}}`.
+    tls: bool,
+    /// Run with the case's scratch as the document root, holding the
+    /// extension tree and certificate material its documents name.
+    scratch_root: bool,
+    /// Generate a client certificate, key and CA under `certs/`.
+    certs: bool,
+    /// Pass an executable stub named like a headless-shell build as
+    /// the browser override.
+    shell_stub: bool,
+    /// The profile tree under the state home must hold nothing once
+    /// the run is over.
+    profiles_clean: bool,
 }
 
 fn drive(
@@ -496,6 +530,8 @@ fn identity(grant: &webprobe_lease::Grant<'_>, browser: &Browser) -> Result<Iden
             binary: &browser.binary,
             class: browser.class,
             home: Path::new("/nonexistent"),
+            user_data_dir: Path::new("/nonexistent"),
+            extension: None,
             version: None,
         };
         let line = webprobe_driver::launch::version_probe(grant, &cfg)
@@ -513,10 +549,13 @@ fn connect(
     browser: &Browser,
     home: &Path,
 ) -> Result<Driver, DriverError> {
+    let profile = home.join("profile");
     let cfg = LaunchConfig {
         binary: &browser.binary,
         class: browser.class,
         home,
+        user_data_dir: &profile,
+        extension: None,
         version: browser.version.as_deref(),
     };
     let who = identity(grant, browser).map_err(DriverError::Protocol)?;
@@ -920,13 +959,28 @@ fn journey(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(), String>
         if browser.class == Class::Light {
             port_below_ephemeral(&endpoint)?;
         }
-        let close = {
+        let (close, exit) = {
             driver.close_target(&session).map_err(|e| e.to_string())?;
             let teardown = driver.close();
-            teardown.close.close_ms
+            (teardown.close.close_ms, teardown.exit)
         };
-        if close == 0 {
-            return Err("the websocket close recorded no duration".to_owned());
+        // The light class is signalled, so the websocket close
+        // handshake is its graceful record. The full class closes
+        // itself over CDP first — the flush a reused profile needs —
+        // and its graceful record is the browser's own clean exit.
+        match browser.class {
+            Class::Light => {
+                if close == 0 {
+                    return Err("the websocket close recorded no duration".to_owned());
+                }
+            }
+            _ => {
+                if exit != Some(0) {
+                    return Err(format!(
+                        "the browser self-closed with {exit:?}, not a clean exit 0"
+                    ));
+                }
+            }
         }
         println!(
             "  journey: {} class over {} to {}, {count} pid(s) in scope, close {close} ms",
@@ -964,8 +1018,11 @@ fn sigstop(browser: &Browser, dir: &Path) -> Result<(), String> {
     let (grant, scope) = granted(dir, browser.class)?;
     let home = home(dir)?;
     let driven = (|| -> Result<(), String> {
-        let spawned = webprobe_driver::launch::start(&grant, &launch_cfg(browser, &home))
-            .map_err(|e| e.to_string())?;
+        let spawned = webprobe_driver::launch::start(
+            &grant,
+            &launch_cfg(browser, &home, &home.join("profile")),
+        )
+        .map_err(|e| e.to_string())?;
         let pid = spawned.pid;
         let who = identity(&grant, browser)?;
         let mut driver = spawned.connect(who).map_err(|e| e.to_string())?;
@@ -994,11 +1051,13 @@ fn sigstop(browser: &Browser, dir: &Path) -> Result<(), String> {
     no_processes(&browser.pattern())
 }
 
-fn launch_cfg<'a>(browser: &'a Browser, home: &'a Path) -> LaunchConfig<'a> {
+fn launch_cfg<'a>(browser: &'a Browser, home: &'a Path, profile: &'a Path) -> LaunchConfig<'a> {
     LaunchConfig {
         binary: &browser.binary,
         class: browser.class,
         home,
+        user_data_dir: profile,
+        extension: None,
         version: browser.version.as_deref(),
     }
 }
@@ -1028,8 +1087,11 @@ fn crashed_mid_connect(browser: &Browser, dir: &Path) -> Result<(), String> {
     let (grant, scope) = granted(dir, browser.class)?;
     let home = home(dir)?;
     let driven = (|| -> Result<(), String> {
-        let mut spawned = webprobe_driver::launch::start(&grant, &launch_cfg(browser, &home))
-            .map_err(|e| e.to_string())?;
+        let mut spawned = webprobe_driver::launch::start(
+            &grant,
+            &launch_cfg(browser, &home, &home.join("profile")),
+        )
+        .map_err(|e| e.to_string())?;
         let pid = spawned.pid;
         let (_, address) = spawned.endpoint().map_err(|e| e.to_string())?;
         let until = Instant::now() + READY;
@@ -1071,8 +1133,11 @@ fn crashed_mid_run(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(),
     let home = home(dir)?;
     let page = Page::serve(&fixtures.join("page.html"))?;
     let driven = (|| -> Result<(), String> {
-        let spawned = webprobe_driver::launch::start(&grant, &launch_cfg(browser, &home))
-            .map_err(|e| e.to_string())?;
+        let spawned = webprobe_driver::launch::start(
+            &grant,
+            &launch_cfg(browser, &home, &home.join("profile")),
+        )
+        .map_err(|e| e.to_string())?;
         let pid = spawned.pid;
         let who = identity(&grant, browser)?;
         let mut driver = spawned.connect(who).map_err(|e| e.to_string())?;
@@ -1241,6 +1306,214 @@ impl Drop for Unmount {
     }
 }
 
+/// One self-signed TLS origin: a certificate minted into the case's
+/// scratch, `openssl s_server` serving one document from it. The only
+/// origin the https cases may reach, so its certificate is nobody's
+/// real one.
+struct Tls {
+    origin: String,
+    child: std::process::Child,
+}
+
+impl Tls {
+    fn start(dir: &Path) -> Result<Self, String> {
+        let at = dir.join("tls");
+        fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        let docs = dir.join("tlsdoc");
+        fs::create_dir_all(&docs).map_err(|e| format!("{}: {e}", docs.display()))?;
+        fs::write(
+            docs.join("index.html"),
+            "<!doctype html><html><body><span data-testid=\"tls\">tls-ok</span></body></html>\n",
+        )
+        .map_err(|e| format!("{}: {e}", docs.join("index.html").display()))?;
+        let run = |args: &[&str]| -> Result<(), String> {
+            let done = Command::new("/usr/bin/openssl")
+                .args(args)
+                .current_dir(&at)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            match done {
+                Ok(status) if status.success() => Ok(()),
+                other => Err(format!(
+                    "openssl {}: {other:?}",
+                    args.first().unwrap_or(&"")
+                )),
+            }
+        };
+        run(&[
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            "key.pem",
+            "-out",
+            "cert.pem",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+        ])?;
+        // A free loopback port, probed by binding and letting go; the
+        // server then binds it for the case's life.
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("the port: {e}"))?
+            .port();
+        drop(listener);
+        let child = Command::new("/usr/bin/openssl")
+            .arg("s_server")
+            .arg("-accept")
+            .arg(format!("127.0.0.1:{port}"))
+            .arg("-key")
+            .arg(at.join("key.pem"))
+            .arg("-cert")
+            .arg(at.join("cert.pem"))
+            .arg("-WWW")
+            .arg("-quiet")
+            .current_dir(&docs)
+            // A server of the case's life, never an interactive one:
+            // its stdin is null so it never waits on the harness's.
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("openssl s_server: {e}"))?;
+        let mut tls = Self {
+            origin: format!("https://127.0.0.1:{port}"),
+            child,
+        };
+        // Readiness is the server accepting a connection: the TLS
+        // handshake itself is the run's to make, over chromium. One
+        // bounded poll, never an unbounded wait.
+        let started = std::time::Instant::now();
+        loop {
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(_) => return Ok(tls),
+                Err(error) => {
+                    if let Ok(Some(status)) = tls.child.try_wait() {
+                        return Err(format!("openssl s_server exited with {status}"));
+                    }
+                    if started.elapsed() >= Duration::from_secs(30) {
+                        return Err(format!(
+                            "the tls origin never accepted a connection in 30 s \
+                             (last: {error})"
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(250));
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Tls {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Copy a fixture tree into the scratch root a case runs under.
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let target = to.join(entry.file_name());
+        if entry.path().is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// A client certificate, its key and its CA, minted into `at` for a
+/// client-cert case's documents to name.
+fn make_certs(at: &Path) -> Result<(), String> {
+    fs::create_dir_all(at).map_err(|e| format!("{}: {e}", at.display()))?;
+    let run = |args: &[&str]| -> Result<(), String> {
+        let done = Command::new("/usr/bin/openssl")
+            .args(args)
+            .current_dir(at)
+            .status();
+        match done {
+            Ok(status) if status.success() => Ok(()),
+            other => Err(format!(
+                "openssl {}: {other:?}",
+                args.first().unwrap_or(&"")
+            )),
+        }
+    };
+    run(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=webprobe-drive-ca",
+    ])?;
+    run(&[
+        "req",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "client.key",
+        "-out",
+        "client.csr",
+        "-subj",
+        "/CN=webprobe-drive-client",
+    ])?;
+    run(&[
+        "x509",
+        "-req",
+        "-in",
+        "client.csr",
+        "-CA",
+        "ca.pem",
+        "-CAkey",
+        "ca.key",
+        "-days",
+        "1",
+        "-out",
+        "client.pem",
+    ])?;
+    Ok(())
+}
+
+/// Rewrite a persistent profile's `Local State` version marker to a
+/// browser no managed install will ever name, so the next run refuses
+/// the profile by name.
+fn bump_marker(profile: &Path) -> Result<(), String> {
+    let path = profile.join("Local State");
+    let mut value: Value = serde_json::from_str(
+        &fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))?;
+    value
+        .as_object_mut()
+        .ok_or("the Local State is no object")?
+        .insert("webprobe".to_owned(), json!({ "chromium": "9999.0.0.0" }));
+    fs::write(
+        &path,
+        serde_json::to_vec(&value).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("{}: {e}", path.display()))
+}
+
 /// One exec case: run the real binary against a served loopback
 /// page, judge its exit code, its named codes and its run tree.
 /// The document's `{{CLASS}}` and `{{BASE}}` are rewritten per case.
@@ -1263,8 +1536,8 @@ fn exec_case(
     let doc = doc.replace("{{BASE}}", page.url.trim_end_matches('/'));
     // A tmpfs case puts the run tree on a filesystem too small for
     // the captured artifact: the shot's write fails on real i/o,
-    // leaving a truncated file, while the browser's own home stays on
-    // the general temporary directory.
+    // leaving a truncated file. The profile tree is symlinked off the
+    // tmpfs, so the browser still fits.
     let mounted = case.tmpfs.map(|mib| {
         let at = dir.join("tiny");
         fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
@@ -1286,13 +1559,15 @@ fn exec_case(
     let _unmount = mounted.as_ref().map(|at| Unmount(at.clone()));
     let state = mounted.clone().unwrap_or_else(|| dir.join("state"));
     fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
-    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
-    let mut command = Command::new(binary);
-    command.arg("run");
-    command.arg("--format").arg(&case.format);
-    for arg in &case.args {
-        command.arg(arg);
+    if mounted.is_some() {
+        let off = dir.join("profiles-real");
+        fs::create_dir_all(&off).map_err(|e| format!("{}: {e}", off.display()))?;
+        fs::create_dir_all(state.join("webprobe"))
+            .map_err(|e| format!("{}: {e}", state.join("webprobe").display()))?;
+        std::os::unix::fs::symlink(&off, state.join("webprobe").join("profiles"))
+            .map_err(|e| format!("{}: {e}", state.join("webprobe").join("profiles").display()))?;
     }
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     // The canonical fixtures dir, three levels up the repo root the
     // serve documents name their fixture sites under.
     let canonical = fixtures
@@ -1303,37 +1578,128 @@ fn exec_case(
         .nth(3)
         .ok_or("the fixtures path names no repo root")?
         .to_path_buf();
-    command.arg("--root").arg(&repo);
-    if !case.class {
-        command.arg("--light-binary").arg(light);
+    // A scratch-root case runs with the scratch as its document root,
+    // holding the extension tree and the generated certificate material
+    // its documents name by host path.
+    let root = if case.scratch_root {
+        copy_tree(&canonical.join("ext"), &dir.join("ext"))?;
+        copy_tree(&canonical.join("site"), &dir.join("site"))?;
+        if case.certs {
+            make_certs(&dir.join("certs"))?;
+        }
+        dir.to_path_buf()
+    } else {
+        repo
+    };
+    // A TLS case serves one self-signed origin; the doc reaches it as
+    // `{{TLS}}`.
+    let tls = if case.tls {
+        Some(Tls::start(dir)?)
+    } else {
+        None
+    };
+    let doc = doc.replace("{{TLS}}", tls.as_ref().map_or("", |tls| &tls.origin));
+    // One run of the binary over one document; every case's judged run
+    // is its own doc, a seed run having gone before it when the case
+    // names one.
+    let mut extra_args = case.args.clone();
+    if case.shell_stub {
+        let stub = dir.join("chrome-headless-shell");
+        fs::write(&stub, "#!/bin/sh\nexit 0\n").map_err(|e| format!("{}: {e}", stub.display()))?;
+        set_executable(&stub)?;
+        extra_args.push("--browser-path".to_owned());
+        extra_args.push(stub.to_string_lossy().into_owned());
     }
-    command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", home)
-        .env("XDG_STATE_HOME", &state);
-    for (name, value) in &case.envs {
-        command.env(name, value);
+    let invoke = |doc: &str| -> Result<(std::process::Output, String), String> {
+        let mut command = Command::new(binary);
+        command.arg("run");
+        command.arg("--format").arg(&case.format);
+        for arg in &extra_args {
+            command.arg(arg);
+        }
+        command.arg("--root").arg(&root);
+        if !case.class {
+            command.arg("--light-binary").arg(light);
+        }
+        command
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &state);
+        if case.class {
+            command.env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+        }
+        for (name, value) in &case.envs {
+            command.env(name, value);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|e| format!("{binary}: {e}"))?;
+        let mut stdin = child.stdin.take().ok_or("the child's stdin is not piped")?;
+        let text = doc.to_owned();
+        let fed = std::thread::spawn(move || stdin.write_all(text.as_bytes()).map(|_| ()));
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("{binary}: {e}"))?;
+        let _ = fed.join();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok((output, stderr))
+    };
+    if let Some(seed) = &case.seed {
+        let seed_doc = fs::read_to_string(fixtures.join(format!("exec-{seed}.kdl")))
+            .map_err(|e| format!("the seed document: {e}"))?;
+        let seed_doc = seed_doc.replace("{{CLASS}}", class);
+        let seed_doc = seed_doc.replace("{{BASE}}", page.url.trim_end_matches('/'));
+        let seed_doc = seed_doc.replace("{{TLS}}", tls.as_ref().map_or("", |tls| &tls.origin));
+        let (output, stderr) = invoke(&seed_doc)?;
+        match output.status.code() {
+            Some(0) => {}
+            other => {
+                return Err(format!("the seed run exited {other:?}: {stderr}"));
+            }
+        }
+        if let Some(profile) = &case.newer_marker {
+            bump_marker(&root.join(profile))?;
+        }
     }
-    if case.class {
-        command.env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+    // The run trees standing before the judged run: a seed run's tree
+    // goes before the record checks, so they judge the judged run
+    // alone.
+    let runs_root = state.join("webprobe").join("runs");
+    let standing: Vec<PathBuf> = fs::read_dir(&runs_root)
+        .map(|entries| entries.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    let (output, stderr) = invoke(&doc)?;
+    drop(tls);
+    for prior in standing {
+        if prior.is_dir() {
+            let _ = fs::remove_dir_all(&prior);
+        }
     }
-    command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("{binary}: {e}"))?;
-    let mut stdin = child.stdin.take().ok_or("the child's stdin is not piped")?;
-    let fed = std::thread::spawn(move || stdin.write_all(doc.as_bytes()).map(|_| ()));
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("{binary}: {e}"))?;
-    let _ = fed.join();
-    let stderr = String::from_utf8_lossy(&output.stderr);
     let want = case.exit.ok_or("an exec case names exit=")?;
     match output.status.code() {
         Some(code) if code == want => {}
         other => return Err(format!("exit {other:?}, want {want}; stderr {stderr:?}")),
+    }
+    if case.profiles_clean {
+        let profiles = state.join("webprobe").join("profiles");
+        let left: Vec<String> = fs::read_dir(&profiles)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !left.is_empty() {
+            return Err(format!(
+                "the profile tree holds {} after the run: {}",
+                left.len(),
+                left.join(", ")
+            ));
+        }
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
     for code in &case.codes {

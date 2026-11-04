@@ -92,6 +92,12 @@ pub(crate) fn run(
     let defaults_before = default_roots();
 
     let stdin = stdin_bytes(case, &dir)?;
+    // A `certs=1` case mints the client certificate material its
+    // client-cert document names: self-signed, into the case's own
+    // suite copy, never committed.
+    if case.option("certs") == Some("1") {
+        mint_certs(&suite.join("run").join("cert"))?;
+    }
     let (mut cwd, mut args) = arguments(case, &dir)?;
     if let Some(hex) = case.option("cwd-byte") {
         cwd = byte_named(&dir, hex)?;
@@ -254,6 +260,68 @@ pub(crate) fn make_dir(path: &Path) -> Result<(), String> {
         .mode(0o700)
         .create(path)
         .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Mint a self-signed CA and client pair into `at`, the certificate
+/// material a `certs=1` case's document names by host path.
+fn mint_certs(at: &Path) -> Result<(), String> {
+    make_dir(at)?;
+    let run = |args: &[&str]| -> Result<(), String> {
+        let done = std::process::Command::new("/usr/bin/openssl")
+            .args(args)
+            .current_dir(at)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        match done {
+            Ok(status) if status.success() => Ok(()),
+            other => Err(format!(
+                "openssl {}: {other:?}",
+                args.first().unwrap_or(&"")
+            )),
+        }
+    };
+    run(&[
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=webprobe-fixtures-ca",
+    ])?;
+    run(&[
+        "req",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-keyout",
+        "client.key",
+        "-out",
+        "client.csr",
+        "-subj",
+        "/CN=webprobe-fixtures-client",
+    ])?;
+    run(&[
+        "x509",
+        "-req",
+        "-in",
+        "client.csr",
+        "-CA",
+        "ca.pem",
+        "-CAkey",
+        "ca.key",
+        "-days",
+        "1",
+        "-out",
+        "client.pem",
+    ])
 }
 
 pub(crate) fn sha256(bytes: &[u8]) -> String {

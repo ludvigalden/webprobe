@@ -1,0 +1,18 @@
+// The extension pair on a persistent profile: the unpacked extension's
+// content script marks every page it touches, and the reused profile
+// carries the pair across runs. Both runs of the case run this same
+// document.
+probe "ext-pair" {
+    class {{CLASS}}
+    serve "site" as=site
+    base "${site}"
+    context {
+        persistent-profile "reuse"
+        extension "ext/hello"
+        page {
+            goto "exec.html"
+            text "testid=marker" as=mark
+            expect "${mark}" eq "loaded-by-extension"
+        }
+    }
+}

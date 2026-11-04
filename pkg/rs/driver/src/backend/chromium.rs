@@ -2,7 +2,7 @@
 //! it chooses and names in `DevToolsActivePort`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
@@ -13,20 +13,36 @@ const READY_CAP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(200);
 
 /// The chromium arguments: headless, an ephemeral debug port named in
-/// the port file, a per-run profile; the binary itself is the program.
-/// `--no-sandbox` is passed only when the caller runs as root, where
-/// chromium's sandbox cannot work; the run record declares the posture
-/// either way.
-pub(crate) fn argv(home: &Path) -> (Vec<String>, Option<&'static str>) {
+/// the port file, the caller's profile directory, and the unpacked
+/// extension the document named, loaded through `--load-extension`
+/// (branded Chrome dropped the switch; Chrome for Testing and Chromium
+/// keep it). `--no-sandbox` is passed only when the caller runs as
+/// root, where chromium's sandbox cannot work; the run record declares
+/// the posture either way.
+pub(crate) fn argv(
+    user_data_dir: &Path,
+    extension: Option<&Path>,
+) -> (Vec<String>, Option<&'static str>) {
     let mut argv = vec![
         "--headless=new".to_owned(),
         "--remote-debugging-port=0".to_owned(),
-        format!("--user-data-dir={}", profile(home).display()),
+        format!("--user-data-dir={}", user_data_dir.display()),
         // `*.localhost` is loopback by construction, never by resolver
         // luck: the mapping pins every such host to loopback, ports
         // untouched.
         "--host-resolver-rules=MAP *.localhost 127.0.0.1".to_owned(),
     ];
+    if let Some(dir) = extension {
+        // The three switches, as the extension-testing stack passes
+        // them: since Chrome 126 a bare `--load-extension` mounts an
+        // ephemeral copy that injects nothing, and
+        // `--enable-unsafe-extension-debugging` is what makes it a real
+        // install. `--disable-extensions-except` keeps the profile's
+        // own blocklist from dismissing the unpacked directory.
+        argv.push("--enable-unsafe-extension-debugging".to_owned());
+        argv.push(format!("--disable-extensions-except={}", dir.display()));
+        argv.push(format!("--load-extension={}", dir.display()));
+    }
     let sandbox = if is_root() {
         argv.push("--no-sandbox".to_owned());
         "no-sandbox-euid0"
@@ -34,12 +50,6 @@ pub(crate) fn argv(home: &Path) -> (Vec<String>, Option<&'static str>) {
         "default"
     };
     (argv, Some(sandbox))
-}
-
-/// The per-run profile directory chromium is told to use; its
-/// `DevToolsActivePort` names the debug endpoint once it binds.
-pub(crate) fn profile(home: &Path) -> PathBuf {
-    home.join("profile")
 }
 
 /// The endpoint once chromium names it: the port file's first line is

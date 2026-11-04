@@ -22,6 +22,6 @@ pub use declare::{CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, FULL, Identity, LIGHT};
 pub use error::Error;
 pub use geometry::Shot;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
-pub use page::{BrowserDriver, CdpPage, ListField, PageError, Scroll};
+pub use page::{BrowserDriver, CdpPage, ContextPolicy, ListField, PageError, Scroll};
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};
 pub use waits::GuardEvent;

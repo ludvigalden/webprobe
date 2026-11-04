@@ -1,0 +1,21 @@
+// The same page with service workers blocked: the worker still
+// registers and reaches `activated` through its own transitions, but
+// every request of the page bypasses it, so the marked fetch answers
+// from the network.
+probe "sw-block" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        service-workers block
+        page {
+            goto "sw.html"
+            retry-until every-ms=500 max=30 {
+                text "testid=sw-state" as=state
+                until "${state}" eq "activated"
+            }
+            text "testid=sw-served" as=final
+            expect "${final}" eq "from-net"
+        }
+    }
+}

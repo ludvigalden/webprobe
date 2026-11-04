@@ -1,0 +1,14 @@
+// The reused profile read back: the page plants nothing, so the cookie
+// can only have come from the profile the seed run left behind.
+probe "profile-reuse" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        persistent-profile "reuse"
+        page {
+            goto "/"
+            eval "document.cookie" as=jar reason="read the profile's own jar"
+            expect "${jar}" contains "wpjar"
+        }
+    }
+}

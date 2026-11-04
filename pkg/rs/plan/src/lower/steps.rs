@@ -25,7 +25,14 @@ const CONTEXT_OPTIONS: &[&str] = &[
 ];
 
 /// Options of the browser process itself: one run, one process.
-const PROCESS_OPTIONS: &[&str] = &["persistent-profile", "extension", "client-cert"];
+/// `ignore-https-errors` is one browser-wide certificate posture, so a
+/// context that did not opt in must never inherit another's.
+const PROCESS_OPTIONS: &[&str] = &[
+    "persistent-profile",
+    "extension",
+    "client-cert",
+    "ignore-https-errors",
+];
 
 /// What may stand in a matrix with no page around it.
 const PAGELESS: &[&str] = &[
@@ -446,7 +453,7 @@ pub(super) fn lifecycle(lowering: &mut Lowering<'_, '_>, probe: At) {
             lowering.refuse(
                 Code::ProcessOptionMismatch,
                 at,
-                "every context of a run shares one browser process, so `persistent-profile`, `extension` and `client-cert` must be identical in each".to_owned(),
+                "every context of a run shares one browser process, so `persistent-profile`, `extension`, `client-cert` and `ignore-https-errors` must be identical in each".to_owned(),
             );
         }
     }

@@ -63,6 +63,8 @@ serve-dir-missing.kdl                2    serve-dir-missing
 shadow.kdl                           2    rebinding
 static-vacuous.kdl                   2    static-vacuous
 step-outside-page.kdl                2    step-outside-page
+persistent-profile-light.kdl        2    full-only-under-light
+extension-light.kdl                2    full-only-under-light
 sw-allow-under-light.kdl            2    full-only-under-light
 sw-block-under-light.kdl            2    full-only-under-light
 tol.kdl                              2    tol-without-approx

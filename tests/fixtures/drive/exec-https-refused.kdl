@@ -1,0 +1,12 @@
+// The same self-signed origin without the flag: the navigation fails
+// on the certificate, and the run fails closed on it.
+probe "https-refused" {
+    class {{CLASS}}
+    context {
+        page {
+            goto "{{TLS}}/index.html"
+            text "testid=tls" as=mark
+            expect "${mark}" eq "tls-ok"
+        }
+    }
+}

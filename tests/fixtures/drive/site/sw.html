@@ -1,0 +1,21 @@
+<!doctype html><html><head><title>sw fixture</title></head><body>
+<span data-testid="sw-state">registering</span>
+<span data-testid="sw-served">unset</span>
+<script>
+const state = document.querySelector('[data-testid="sw-state"]');
+const served = document.querySelector('[data-testid="sw-served"]');
+navigator.serviceWorker.register('sw.js').then(reg => {
+    // The state marker follows the worker's own `statechange`
+    // transitions; `ready` is never consulted.
+    const worker = reg.installing || reg.waiting || reg.active;
+    worker.addEventListener('statechange', () => { state.textContent = worker.state; });
+    state.textContent = worker.state;
+});
+navigator.serviceWorker.addEventListener('controllerchange', probe);
+async function probe() {
+    const answer = await fetch('probed.txt', { cache: 'no-store' });
+    served.textContent = await answer.text();
+}
+addEventListener('load', probe);
+</script>
+</body></html>

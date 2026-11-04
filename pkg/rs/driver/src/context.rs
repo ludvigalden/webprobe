@@ -82,14 +82,18 @@ pub(crate) struct DownloadWatch {
 impl CdpPage {
     /// Open the run's next browser context. Sequential contexts each
     /// create, and dispose at their end, their own: the jar and storage
-    /// partition belong to the context, never to the run.
+    /// partition belong to the context, never to the run. A
+    /// persistent-profile run instead uses the browser's own default
+    /// context — the reused profile's jar is the jar the run shares.
     pub(crate) fn open_context_impl(&mut self) -> Result<(), PageError> {
         if self.context.is_some() || self.session.is_some() || !self.parked.is_empty() {
             return Err(PageError::Backend(Error::Protocol(
                 "a context opened while another is live".into(),
             )));
         }
-        self.context = Some(self.driver.create_context().map_err(backend)?);
+        if !self.shared_profile {
+            self.context = Some(self.driver.create_context().map_err(backend)?);
+        }
         Ok(())
     }
 
@@ -118,6 +122,7 @@ impl CdpPage {
             self.init_scripts.clear();
             self.viewport = None;
             self.download = None;
+            self.policy = crate::page::ContextPolicy::default();
             if let Err(error) = self.driver.dispose_context(&context) {
                 first.get_or_insert(error);
             }
@@ -129,7 +134,7 @@ impl CdpPage {
     /// `name` names. The context's routes, extra headers and viewport
     /// apply at open. Returns whether an existing page was re-entered.
     pub(crate) fn open_page_named(&mut self, name: Option<&str>) -> Result<bool, PageError> {
-        if self.context.is_none() {
+        if self.context.is_none() && !self.shared_profile {
             return Err(PageError::Backend(Error::Protocol(
                 "a page opened with no context".into(),
             )));
@@ -148,10 +153,12 @@ impl CdpPage {
         if self.session.is_some() || !self.parked.is_empty() {
             self.gate(Capability::MultiPageContext)?;
         }
-        let context = self.context.clone().unwrap_or_default();
+        // A shared-profile run opens its pages in the browser's own
+        // default context, whose jar is the reused profile's.
+        let context = self.context.clone();
         let session = self
             .driver
-            .attach("about:blank", Some(&context))
+            .attach("about:blank", context.as_deref())
             .map_err(backend)?;
         self.session = Some(session);
         self.current_name = name.map(str::to_owned);
@@ -173,7 +180,29 @@ impl CdpPage {
         if let Some((width, height, dpr)) = self.viewport.clone() {
             self.apply_viewport(width, height, dpr.as_deref())?;
         }
+        self.apply_policy()?;
         Ok(false)
+    }
+
+    /// The context's policy, on the page's own session: certificate
+    /// failures ignored, requests bypassing the controlling service
+    /// worker, from this page on.
+    fn apply_policy(&mut self) -> Result<(), PageError> {
+        let policy = self.policy;
+        let session = self
+            .session
+            .as_ref()
+            .ok_or_else(|| PageError::Backend(Error::Protocol("no page for the policy".into())))?;
+        if policy.ignore_https_errors {
+            let params =
+                crate::protocol::security::SetIgnoreCertificateErrorsParams { ignore: true };
+            session.command(&params).map_err(backend)?;
+        }
+        if policy.block_service_workers {
+            let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
+            session.command(&params).map_err(backend)?;
+        }
+        Ok(())
     }
 
     /// Park the current page, when one is current, and make the parked
@@ -341,6 +370,7 @@ impl CdpPage {
     }
 
     /// Clear the context's jar, or one cookie of it by name.
+    /// Clear the context's jar, or one cookie of it by name.
     pub(crate) fn clear_cookies_impl(&mut self, name: Option<&str>) -> Result<(), PageError> {
         self.gate(Capability::CookieJar)?;
         self.with_jar(|session| {
@@ -350,6 +380,56 @@ impl CdpPage {
             };
             call.map_err(backend).map(|_| ())
         })
+    }
+
+    /// The browser's own default-context jar, read browser-wide through
+    /// `Storage.getCookies`: no page, no created context, the jar the
+    /// reused profile itself holds.
+    pub(crate) fn profile_jar_impl(&mut self) -> Result<Vec<CookieRecord>, PageError> {
+        self.gate(Capability::CookieJar)?;
+        let params = serde_json::to_value(crate::protocol::storage::GetCookiesParams::default())
+            .map_err(|error| backend(Error::Protocol(error.to_string())))?;
+        let read = self
+            .driver
+            .transport()
+            .call(
+                "Storage.getCookies",
+                params,
+                None,
+                crate::session::CALL_TIMEOUT,
+            )
+            .map_err(backend)?;
+        let mut cookies = Vec::new();
+        for cookie in read
+            .get("cookies")
+            .and_then(Json::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            let text = |key: &str| {
+                cookie
+                    .get(key)
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            cookies.push(CookieRecord {
+                name: text("name"),
+                value: text("value"),
+                domain: text("domain"),
+                path: text("path"),
+                secure: cookie
+                    .get("secure")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
+                http_only: cookie
+                    .get("httpOnly")
+                    .and_then(Json::as_bool)
+                    .unwrap_or(false),
+                same_site: text("sameSite"),
+            });
+        }
+        Ok(cookies)
     }
 
     /// One storage area of the current page's origin, key to value.

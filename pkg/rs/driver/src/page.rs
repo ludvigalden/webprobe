@@ -81,6 +81,12 @@ pub trait BrowserDriver {
     fn open_context(&mut self) -> Result<(), PageError>;
     /// Close the current context and every page it holds.
     fn close_context(&mut self) -> Result<(), PageError>;
+    /// A persistent-profile run shares the browser's own default
+    /// context instead of creating one: the reused profile's jar is the
+    /// jar the run reads and writes.
+    fn enable_shared_profile(&mut self);
+    /// The policy every page of the next context runs under.
+    fn set_context_policy(&mut self, policy: ContextPolicy);
     /// Attach the page's target. Called before the page's first
     /// browser-touching step, so a page whose steps never reach a
     /// driver call never attaches.
@@ -235,6 +241,10 @@ pub trait BrowserDriver {
     fn write_cookie(&mut self, cookie: &crate::context::CookieWrite) -> Result<(), PageError>;
     /// Clear the context's jar, or one cookie of it by name.
     fn clear_cookies(&mut self, name: Option<&str>) -> Result<(), PageError>;
+    /// The browser's own default-context jar, read browser-wide: the
+    /// jar a persistent-profile run leaves behind in the reused
+    /// profile. No page is needed or opened.
+    fn profile_jar(&mut self) -> Result<Vec<crate::context::CookieRecord>, PageError>;
     /// One storage area of the current page's origin, key to value.
     fn read_storage(
         &mut self,
@@ -328,6 +338,25 @@ pub struct CdpPage {
     /// it could not be when it could not.
     pub(crate) net: Option<crate::waits::NetWatch>,
     pub(crate) net_error: Option<String>,
+    /// A persistent-profile run shares the browser's own default
+    /// context: its jar is the reused profile's, so no context is
+    /// created or disposed.
+    pub(crate) shared_profile: bool,
+    /// The current context's policy, applied to every page it opens.
+    pub(crate) policy: ContextPolicy,
+}
+
+/// What a context asks of the browser for every page it opens. Both
+/// fields are per-session commands, so two contexts of one browser may
+/// differ.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ContextPolicy {
+    /// `ignore-https-errors`: server-certificate failures are ignored
+    /// for this context's pages.
+    pub ignore_https_errors: bool,
+    /// `service-workers block`: every request of this context's pages
+    /// bypasses the controlling service worker.
+    pub block_service_workers: bool,
 }
 
 impl CdpPage {
@@ -349,6 +378,8 @@ impl CdpPage {
             watch: Vec::new(),
             net: None,
             net_error: None,
+            shared_profile: false,
+            policy: ContextPolicy::default(),
         }
     }
 
@@ -592,6 +623,14 @@ impl BrowserDriver for CdpPage {
 
     fn close_context(&mut self) -> Result<(), PageError> {
         self.close_context_impl()
+    }
+
+    fn enable_shared_profile(&mut self) {
+        self.shared_profile = true;
+    }
+
+    fn set_context_policy(&mut self, policy: ContextPolicy) {
+        self.policy = policy;
     }
 
     fn open_page(&mut self) -> Result<(), PageError> {
@@ -1327,6 +1366,10 @@ impl BrowserDriver for CdpPage {
 
     fn clear_cookies(&mut self, name: Option<&str>) -> Result<(), PageError> {
         self.clear_cookies_impl(name)
+    }
+
+    fn profile_jar(&mut self) -> Result<Vec<crate::context::CookieRecord>, PageError> {
+        self.profile_jar_impl()
     }
 
     fn read_storage(

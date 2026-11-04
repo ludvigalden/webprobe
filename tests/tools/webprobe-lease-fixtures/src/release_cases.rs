@@ -1004,10 +1004,13 @@ pub(crate) fn child_guarded_chromium(args: &[String]) -> ExitCode {
                 .map_err(|e| e.to_string())?
                 .dir()
                 .to_path_buf();
+            let profile = home.join("profile");
             let cfg = webprobe_driver::LaunchConfig {
                 binary: &binary,
                 class: Class::Full,
                 home: &home,
+                user_data_dir: &profile,
+                extension: None,
                 version: Some(&version),
             };
             let identity = webprobe_driver::Identity::of(Class::Full, &version);

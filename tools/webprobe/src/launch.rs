@@ -4,7 +4,7 @@
 //! whole.
 
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -31,38 +31,96 @@ pub(crate) fn drive(
     shared: &Shared,
     emitter: &mut Terminal,
 ) -> Result<Vetted, Failure> {
-    let home = home_dir(accepted.tree.id(), shared)?;
+    let process = &accepted.program.process;
+    // The run's one browser home: per-run, private, removed on every
+    // way out. Its profile directory is fresh beside it unless the
+    // document named a reused path, which stays the caller's.
+    let root = profile_root(accepted.tree.id(), shared)?;
+    let home = root.join("home");
+    let user_data_dir = match &process.persistent_profile {
+        Some(spelled) => {
+            let profile = accepted.root.join(spelled);
+            clear_singletons(&profile)?;
+            profile
+        }
+        None => root.join("profile"),
+    };
+    let extension = process
+        .extension
+        .as_ref()
+        .map(|spelled| accepted.root.join(spelled));
     let cfg = LaunchConfig {
         binary: &resolved.path,
         class: resolved.class,
         home: &home,
+        user_data_dir: &user_data_dir,
+        extension: extension.as_deref(),
         version: resolved.version(),
     };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
-    // The staged home goes on every way out. A browser helper can
-    // outlive the close by a moment and hold the directory, so the
-    // removal is retried briefly before it is an infrastructure
-    // failure.
-    let removed = remove_home(&home);
-    interrupt::lock(shared).staged.retain(|dir| *dir != home);
+    // The staged tree goes on every way out, whatever the profile it
+    // holds: a reused profile is outside it and survives.
+    let removed = remove_tree(&root);
+    interrupt::lock(shared).staged.retain(|dir| *dir != root);
     flush(shared, emitter);
     let outcome = driven?;
-    removed.map_err(|error| Failure::infra(format!("launch: {}: {error}", home.display())))?;
+    removed.map_err(|error| Failure::infra(format!("launch: {}: {error}", root.display())))?;
     Ok(outcome)
 }
 
-/// Remove the staged browser home, retrying while a straggler helper
+/// The per-run browser tree under the state home:
+/// `$state/webprobe/profiles/<runid>/`, private, holding the browser's
+/// isolated `home` and its fresh `profile` directory when the run
+/// reused none. Both go on every way out.
+fn profile_root(runid: &str, shared: &Shared) -> Result<PathBuf, Failure> {
+    let root = crate::input::state_home()?
+        .join("webprobe")
+        .join("profiles")
+        .join(runid);
+    interrupt::lock(shared).staged.push(root.clone());
+    make_private(&root)?;
+    make_private(&root.join("home"))?;
+    Ok(root)
+}
+
+/// The run's own home/profile tree, retried while a straggler helper
 /// keeps a file open inside it.
-fn remove_home(home: &std::path::Path) -> Result<(), std::io::Error> {
-    let mut last = fs::remove_dir_all(home);
+fn remove_tree(dir: &std::path::Path) -> Result<(), std::io::Error> {
+    let mut last = fs::remove_dir_all(dir);
     for _ in 0..10 {
-        if last.is_ok() || !home.exists() {
+        if last.is_ok() || !dir.exists() {
             return last;
         }
         std::thread::sleep(Duration::from_millis(200));
-        last = fs::remove_dir_all(home);
+        last = fs::remove_dir_all(dir);
     }
     last
+}
+
+/// The singleton artifacts a closed chromium leaves in its profile:
+/// on reuse they hand the next start to a dead instance, which exits
+/// before it ever binds a port. None runs when a launch is prepared.
+fn clear_singletons(profile: &std::path::Path) -> Result<(), Failure> {
+    for name in [
+        "SingletonLock",
+        "SingletonSocket",
+        "SingletonCookie",
+        "DevToolsActivePort",
+    ] {
+        let path = profile.join(name);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => fs::remove_file(&path)
+                .map_err(|error| Failure::infra(format!("launch: {}: {error}", path.display())))?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Failure::infra(format!(
+                    "launch: {}: {error}",
+                    path.display()
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The serves, the launch, the execution and the teardown, in order:
@@ -266,6 +324,14 @@ fn browser(
     // slot and end the scope. It runs on the failure paths too.
     let teardown = page.into_driver().close();
     let _ = teardown;
+    // The reused profile's version marker is written only once the
+    // browser that ran on it is gone, so it never races the profile's
+    // own writes.
+    if let Some(version) = resolved.version()
+        && let Some(spelled) = &accepted.program.process.persistent_profile
+    {
+        mark_profile(&accepted.root.join(spelled), version)?;
+    }
     stop_sampler(sampler, shared)?;
     executed
 }
@@ -289,16 +355,43 @@ fn launch_observed(driver: &webprobe_driver::Driver, class: Class) -> Value {
     })
 }
 
-/// The browser's home for this launch: private, outside the run tree,
-/// and removed on every way out (a signal removes it as staged).
-fn home_dir(runid: &str, shared: &Shared) -> Result<PathBuf, Failure> {
-    let home = std::env::temp_dir().join(format!("webprobe-browser-{runid}"));
-    interrupt::lock(shared).staged.push(home.clone());
+/// One directory, created private whatever the umask.
+fn make_private(dir: &std::path::Path) -> Result<(), Failure> {
     fs::DirBuilder::new()
+        .recursive(true)
         .mode(0o700)
-        .create(&home)
-        .map_err(|error| Failure::infra(format!("launch: {}: {error}", home.display())))?;
-    Ok(home)
+        .create(dir)
+        .and_then(|()| fs::set_permissions(dir, fs::Permissions::from_mode(0o700)))
+        .map_err(|error| Failure::infra(format!("launch: {}: {error}", dir.display())))
+}
+
+/// Record in a reused profile's `Local State` which browser wrote it,
+/// after that browser has been torn down, so a later run with an older
+/// binary refuses the profile instead of corrupting it.
+pub(crate) fn mark_profile(profile: &std::path::Path, version: &str) -> Result<(), Failure> {
+    let path = profile.join("Local State");
+    let mut value = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|error| Failure::infra(format!("launch: {}: {error}", path.display())))?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(error) => {
+            return Err(Failure::infra(format!(
+                "launch: {}: {error}",
+                path.display()
+            )));
+        }
+    };
+    let marked = value
+        .as_object_mut()
+        .ok_or_else(|| Failure::infra(format!("launch: {} is no object", path.display())))?;
+    marked.insert(
+        "webprobe".to_owned(),
+        serde_json::json!({ "chromium": version }),
+    );
+    let bytes =
+        serde_json::to_vec(&value).map_err(|error| Failure::infra(format!("launch: {error}")))?;
+    fs::write(&path, bytes)
+        .map_err(|error| Failure::infra(format!("launch: {}: {error}", path.display())))
 }
 
 fn stop_sampler(sampler: Result<Sampler, Failure>, shared: &Shared) -> Result<(), Failure> {

@@ -1,13 +1,15 @@
-//! Per-run managed policy for a client-certificate run. The browser
-//! reads policy only from a machine-wide path, which is never written
-//! and has no settled per-run view yet, so every such run is refused.
+//! Per-run managed policy for a client-certificate run: the browser
+//! reads policy only from a machine-wide path that is never written, so
+//! every such run is refused. The certificate is provisioned first.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
+use webprobe_plan::ClientCertRecord;
 use webprobe_report::Code;
 
 use super::resolve::Resolved;
@@ -21,6 +23,12 @@ pub(crate) const LOCK: &str = "mtls.lock";
 pub(crate) const RUNS: &str = "policy-runs";
 /// The directory a browser reads managed policy from.
 const MANAGED: &str = "managed";
+/// The NSS tools provisioning needs, and the packages that carry them.
+const TOOLS: &[(&str, &str)] = &[
+    ("certutil", "libnss3-tools"),
+    ("pk12util", "libnss3-tools"),
+    ("openssl", "openssl"),
+];
 
 /// The kernel switch that keeps a non-root process from creating the
 /// private mount namespace a per-run policy view needs.
@@ -29,8 +37,16 @@ const USERNS_SYSCTL_PATH: &str = "/proc/sys/kernel/apparmor_restrict_unprivilege
 
 /// Prepare the per-run policy for `resolved` and stop by name. The
 /// install lock is taken first and released on return; the per-run
-/// directory is created exclusively and removed again. Always a refusal.
-pub(crate) fn prepare(resolved: &Resolved, runid: &str, shared: &Shared) -> Failure {
+/// directory is created exclusively and removed again; the client
+/// certificate is provisioned into the run's own browser home, which is
+/// removed with it. Always a refusal.
+pub(crate) fn prepare(
+    resolved: &Resolved,
+    runid: &str,
+    shared: &Shared,
+    records: &[ClientCertRecord],
+    root: &Path,
+) -> Failure {
     let refused = |why: String| Failure::coded(Code::PolicyWriteRefused, why);
     let (Some(version_dir), Some(policy_path)) = (&resolved.version_dir, &resolved.policy_path)
     else {
@@ -57,6 +73,7 @@ pub(crate) fn prepare(resolved: &Resolved, runid: &str, shared: &Shared) -> Fail
         Ok(dir) => dir,
         Err(failure) => return failure,
     };
+    let provisioned = provision(shared, runid, records, root);
     let removed = remove(version_dir, &run_dir, shared);
     let reason = if unprivileged() {
         format!(
@@ -72,10 +89,268 @@ pub(crate) fn prepare(resolved: &Resolved, runid: &str, shared: &Shared) -> Fail
              visible there, so nothing is launched"
         )
     };
-    match removed {
-        Ok(()) => refused(reason),
-        Err(why) => refused(format!("{reason}; and {why}")),
+    match provisioned {
+        Ok(note) => match removed {
+            Ok(()) => refused(format!("{reason}; {note}")),
+            Err(why) => refused(format!("{reason}; {note}; and {why}")),
+        },
+        Err(failure) => match removed {
+            Ok(()) => failure,
+            Err(why) => Failure::coded(
+                Code::PolicyWriteRefused,
+                format!("{why}; nothing is launched"),
+            ),
+        },
     }
+}
+
+/// Provision the run's client certificates into an NSS database under
+/// the run's own browser home. The home is removed again on every way
+/// out; a failed step leaves no half-built scratch behind.
+fn provision(
+    shared: &Shared,
+    runid: &str,
+    records: &[ClientCertRecord],
+    root: &Path,
+) -> Result<String, Failure> {
+    let tools = tools()?;
+    for record in records {
+        if record
+            .passphrase
+            .as_deref()
+            .is_some_and(|word| word.contains("${"))
+        {
+            return Err(Failure::coded(
+                Code::PolicyWriteRefused,
+                "a `client-cert` passphrase is interpolated, but provisioning runs before any \
+                 value is bound; nothing is launched"
+                    .to_owned(),
+            ));
+        }
+    }
+    // The per-run browser tree, staged like the launch's own so a
+    // signal removes it too; only its `home` is ever written.
+    let tree = crate::input::state_home()?
+        .join("webprobe")
+        .join("profiles")
+        .join(runid);
+    let home = tree.join("home");
+    let cleanup = |tree: &Path| {
+        let removed = fs::remove_dir_all(tree);
+        interrupt::lock(shared).staged.retain(|dir| dir != tree);
+        removed
+    };
+    let nssdb = home.join(".pki").join("nssdb");
+    if let Err(error) = DirBuilder::new().recursive(true).mode(0o700).create(&nssdb) {
+        return Err(Failure::coded(
+            Code::PolicyWriteRefused,
+            format!("{}: {error}; nothing is launched", nssdb.display()),
+        ));
+    }
+    interrupt::lock(shared).staged.push(tree.clone());
+    let db = format!("sql:{}", nssdb.display());
+    let mut imported = Vec::new();
+    let outcome = (|| -> Result<(), Failure> {
+        run(
+            &tools,
+            &home,
+            &["certutil", "-N", "-d", &db, "--empty-password"],
+        )?;
+        for (at, record) in records.iter().enumerate() {
+            if let Some(ca) = &record.ca_file {
+                let ca = root.join(ca);
+                if !ca.is_file() {
+                    return Err(provision_failed(
+                        &home,
+                        format!("{} is not a file under the document root", ca.display()),
+                    ));
+                }
+                let nickname = format!("webprobe-ca-{at}");
+                run(
+                    &tools,
+                    &home,
+                    &[
+                        "certutil",
+                        "-A",
+                        "-t",
+                        "CT,C,C",
+                        "-n",
+                        &nickname,
+                        "-i",
+                        &ca.to_string_lossy(),
+                        "-d",
+                        &db,
+                    ],
+                )?;
+            }
+            let cert = root.join(&record.cert_file);
+            let key = root.join(&record.key_file);
+            for file in [&cert, &key] {
+                if !file.is_file() {
+                    return Err(provision_failed(
+                        &home,
+                        format!("{} is not a file under the document root", file.display()),
+                    ));
+                }
+            }
+            if record.passphrase.is_some() {
+                return Err(Failure::coded(
+                    Code::PolicyWriteRefused,
+                    "a `client-cert` passphrase needs the policy-realization leg, whose \
+                     importer can carry one without putting it on a command line; nothing is \
+                     launched"
+                        .to_owned(),
+                ));
+            }
+            let p12 = home.join("client.p12");
+            let nickname = format!("webprobe-client-{at}");
+            run(
+                &tools,
+                &home,
+                &[
+                    "openssl",
+                    "pkcs12",
+                    "-export",
+                    "-in",
+                    &cert.to_string_lossy(),
+                    "-inkey",
+                    &key.to_string_lossy(),
+                    "-name",
+                    &nickname,
+                    "-passout",
+                    "pass:",
+                    "-out",
+                    &p12.to_string_lossy(),
+                ],
+            )?;
+            run(
+                &tools,
+                &home,
+                &[
+                    "pk12util",
+                    "-i",
+                    &p12.to_string_lossy(),
+                    "-d",
+                    &db,
+                    "-K",
+                    "",
+                    "-W",
+                    "",
+                ],
+            )?;
+            imported.push(record.origin.clone());
+        }
+        Ok(())
+    })();
+    // The tree goes away whatever the imports did; a failure names it.
+    if let Err(error) = cleanup(&tree) {
+        let why = format!("removing {}: {error}", tree.display());
+        return match outcome {
+            Ok(()) => Err(Failure::coded(
+                Code::PolicyWriteRefused,
+                format!("{why}; nothing is launched"),
+            )),
+            Err(failure) => Err(failure),
+        };
+    }
+    outcome.map(|()| {
+        if imported.is_empty() {
+            "no client certificate was written to provision".to_owned()
+        } else {
+            format!(
+                "nss provisioning imported the client certificate of {} into the per-run home, \
+                 which is removed again with this refusal",
+                imported.join(", ")
+            )
+        }
+    })
+}
+
+/// The failure of one provisioning step: the half-built scratch is
+/// already gone by the time the message is built, and the refusal names
+/// the step.
+fn provision_failed(home: &Path, why: String) -> Failure {
+    Failure::coded(
+        Code::PolicyWriteRefused,
+        format!(
+            "nss provisioning into {} failed: {why}; the half-built home was removed and \
+             nothing is launched",
+            home.display()
+        ),
+    )
+}
+
+/// The tools on PATH, by name; the missing ones and their packages are
+/// named in the refusal.
+fn tools() -> Result<[PathBuf; 3], Failure> {
+    let mut found = [PathBuf::new(), PathBuf::new(), PathBuf::new()];
+    let missing: Vec<&str> = TOOLS
+        .iter()
+        .enumerate()
+        .filter(|(at, (tool, _))| match which(tool) {
+            Some(path) => {
+                found[*at] = path;
+                false
+            }
+            None => true,
+        })
+        .map(|(_, (tool, _))| *tool)
+        .collect();
+    if missing.is_empty() {
+        return Ok(found);
+    }
+    let mut packages: Vec<&str> = TOOLS
+        .iter()
+        .filter(|(tool, _)| missing.contains(tool))
+        .map(|(_, package)| *package)
+        .collect();
+    packages.sort_unstable();
+    packages.dedup();
+    Err(Failure::coded(
+        Code::NssToolsMissing,
+        format!(
+            "the NSS tools {} are missing from PATH (packages {}), so the client certificate \
+             cannot be provisioned; nothing is launched",
+            missing.join(", "),
+            packages.join(", ")
+        ),
+    ))
+}
+
+/// The first executable `tool` on PATH.
+fn which(tool: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(tool))
+        .find(|candidate| candidate.is_file())
+}
+
+/// One provisioning command, inside the browser home it builds. A
+/// nonzero exit or a spawn failure is the named provisioning failure.
+fn run(tools: &[PathBuf; 3], home: &Path, argv: &[&str]) -> Result<(), Failure> {
+    let (tool, rest) = (argv[0], &argv[1..]);
+    let binary = match tool {
+        "certutil" => &tools[0],
+        "pk12util" => &tools[1],
+        _ => &tools[2],
+    };
+    let output = Command::new(binary)
+        .args(rest)
+        .current_dir(home)
+        .output()
+        .map_err(|error| provision_failed(home, format!("{} {tool}: {error}", binary.display())))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(provision_failed(
+        home,
+        format!(
+            "{} {tool} exited with {}: {}",
+            binary.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+    ))
 }
 
 /// Take the install's client-certificate lock without waiting.

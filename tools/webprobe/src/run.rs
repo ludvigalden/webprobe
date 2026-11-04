@@ -217,10 +217,103 @@ fn launched(
             &resolved,
             accepted.tree.id(),
             shared,
+            &accepted.program.process.client_certs,
+            &accepted.root,
         ));
     }
+    preflight(&resolved, accepted)?;
     leased(accepted, wait_timeout_ms, shared, emitter)?;
     crate::launch::drive(&resolved, accepted, policy, shared, emitter)
+}
+
+/// What the document's process options demand of the resolved binary
+/// and the reused profile it names, checked before the queue so no
+/// grant is held for a run that cannot launch as written.
+fn preflight(resolved: &resolve::Resolved, accepted: &Accepted) -> Result<(), Failure> {
+    let process = &accepted.program.process;
+    if process.extension.is_some() && headless_shell(&resolved.path) {
+        return Err(Failure::coded(
+            Code::BinaryLacksExtensions,
+            format!(
+                "{} is a headless-shell build, which loads no extensions, so the document's \
+                 `extension` cannot run; nothing is launched",
+                resolved.path.display()
+            ),
+        ));
+    }
+    let Some(spelled) = &process.persistent_profile else {
+        return Ok(());
+    };
+    let profile = accepted.root.join(spelled);
+    let Some(version) = resolved.version() else {
+        return Ok(());
+    };
+    match profile_version(&profile) {
+        Ok(Some(written)) if newer(&written, version) => Err(Failure::coded(
+            Code::ProfileVersionNewer,
+            format!(
+                "{} was written by {} but this run would use {}, and a newer browser's profile \
+                 is never opened by an older one; nothing is launched",
+                profile.display(),
+                written,
+                version
+            ),
+        )),
+        Ok(_) => Ok(()),
+        Err(why) => Err(Failure::coded(Code::ProfileVersionNewer, why)),
+    }
+}
+
+/// Whether the binary is a headless-shell build, by its own file name:
+/// the only form that reaches a run today is an override the caller
+/// named; the managed variant carries the same spelling.
+fn headless_shell(path: &std::path::Path) -> bool {
+    path.file_name()
+        .map(|name| {
+            let name = name.to_string_lossy().to_ascii_lowercase();
+            name.contains("headless-shell") || name.contains("headless_shell")
+        })
+        .unwrap_or(false)
+}
+
+/// The browser version the reused profile's `Local State` records as
+/// having written it, from the marker webprobe keeps there. `Ok(None)`
+/// when no marker stands; a marker that cannot be read or parsed is an
+/// error, never a silent pass.
+fn profile_version(profile: &std::path::Path) -> Result<Option<String>, String> {
+    let path = profile.join("Local State");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    match value.get("webprobe").and_then(|mark| mark.get("chromium")) {
+        None => Ok(None),
+        Some(serde_json::Value::String(version)) => Ok(Some(version.clone())),
+        Some(_) => Err(format!(
+            "{} holds a webprobe marker that names no version",
+            path.display()
+        )),
+    }
+}
+
+/// Whether `written` is a newer dotted version than `running`.
+fn newer(written: &str, running: &str) -> bool {
+    let part = |version: &str| {
+        version
+            .split('.')
+            .map(|piece| piece.parse::<u64>().unwrap_or(0))
+            .collect::<Vec<_>>()
+    };
+    let (written, running) = (part(written), part(running));
+    for (left, right) in written.iter().zip(running.iter()) {
+        if left != right {
+            return left > right;
+        }
+    }
+    written.len() > running.len() && written[running.len()..].iter().any(|piece| *piece > 0)
 }
 
 /// Amend the run record with the launch and write it.

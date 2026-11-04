@@ -32,12 +32,17 @@ const VERSION_MAX: u64 = 4096;
 const STOP_GRACE: Duration = Duration::from_secs(5);
 
 /// What a launch needs: the resolved binary, its class, the staged home
-/// (0o700, the caller's to create and remove), and the version the
+/// (0o700, the caller's to create and remove), the user-data-dir the
+/// browser runs its profile in (a fresh per-run directory or a reused
+/// caller path, both the caller's to place), the unpacked extension
+/// directory to load when the document named one, and the version the
 /// resolution named, when it named one.
 pub struct LaunchConfig<'a> {
     pub binary: &'a Path,
     pub class: Class,
     pub home: &'a Path,
+    pub user_data_dir: &'a Path,
+    pub extension: Option<&'a Path>,
     pub version: Option<&'a str>,
 }
 
@@ -63,11 +68,11 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
             (lightpanda::argv(port), None, Readiness::FixedPort(port))
         }
         _ => {
-            let (args, sandbox) = chromium::argv(cfg.home);
+            let (args, sandbox) = chromium::argv(cfg.user_data_dir, cfg.extension);
             (
                 args,
                 sandbox,
-                Readiness::PortFile(chromium::profile(cfg.home)),
+                Readiness::PortFile(cfg.user_data_dir.to_path_buf()),
             )
         }
     };
@@ -324,16 +329,36 @@ impl Driver {
         &self.transport
     }
 
-    /// The whole teardown, in order: close every target, close the
-    /// websocket gracefully and join the reader, then stop the child.
-    /// Each step is bounded; a step that fails does not stop the next,
-    /// because the caller's grant release — which ends the whole scope —
-    /// must still find this teardown done. Release happens after this
-    /// returns.
+    /// The whole teardown, in order: close every target, ask the
+    /// browser to close itself gracefully (a chromium that is merely
+    /// signalled exits without flushing its profile, so a reused
+    /// profile would lose its jar), close the websocket gracefully and
+    /// join the reader, then stop the child. Each step is bounded; a
+    /// step that fails does not stop the next, because the caller's
+    /// grant release — which ends the whole scope — must still find
+    /// this teardown done. Release happens after this returns.
     pub fn close(mut self) -> Teardown {
         self.finished = true;
         while let Some(target) = self.targets.pop() {
             let _ = close_target(&self.transport, &target);
+        }
+        if self.class != Class::Light {
+            let _ = self.transport.call(
+                "Browser.close",
+                serde_json::json!({}),
+                None,
+                Duration::from_secs(5),
+            );
+            // The graceful close flushes the profile; the wait for it
+            // is bounded, and the signal path below still ends a
+            // browser that ignored the request.
+            let started = Instant::now();
+            while started.elapsed() < STOP_GRACE {
+                match self.child.try_wait() {
+                    Ok(Some(_)) => break,
+                    _ => std::thread::sleep(Duration::from_millis(20)),
+                }
+            }
         }
         let close = self.transport.close(CLOSE_BOUND);
         let exit = stop(&mut self.child);

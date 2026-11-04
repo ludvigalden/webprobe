@@ -1,0 +1,14 @@
+// The planting run for the fresh-profile case: this run keeps no
+// profile of its own, so its cookie dies with its browser and the
+// next fresh run can never see it.
+probe "profile-plant" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        page {
+            goto "/"
+            eval "document.cookie = 'wpjar=1; path=/; max-age=3600'; document.cookie" as=jar reason="plant a cookie that outlives nothing"
+            expect "${jar}" contains "wpjar"
+        }
+    }
+}

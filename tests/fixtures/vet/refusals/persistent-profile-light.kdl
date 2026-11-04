@@ -1,0 +1,1 @@
+probe "b" { class light; context { persistent-profile "frags"; page { goto "https://a.test/"; expect "1" eq 1 } } }

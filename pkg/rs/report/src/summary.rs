@@ -50,6 +50,10 @@ pub struct RunMeta {
     pub leak_scan: Option<LeakScan>,
     /// How many secrets were bound; never their names or values.
     pub secrets_bound: Option<u32>,
+    /// The reused profile's jar, names and domains only, never values:
+    /// what a persistent profile carried out of the run. `None` for
+    /// every run that reused no profile.
+    pub jar_fingerprint: Option<Vec<String>>,
 }
 
 /// The run-level tallies.
@@ -135,6 +139,8 @@ pub struct Summary {
     pub input_sha256: Option<String>,
     pub leak_scan: Option<LeakScan>,
     pub secrets_bound: Option<u32>,
+    /// The reused profile's jar fingerprint, names and domains only.
+    pub jar_fingerprint: Option<Vec<String>>,
 }
 
 impl Run {
@@ -256,6 +262,7 @@ impl Run {
             input_sha256: meta.input_sha256,
             leak_scan: meta.leak_scan,
             secrets_bound: meta.secrets_bound,
+            jar_fingerprint: meta.jar_fingerprint,
         };
         Ok((verdict, summary))
     }

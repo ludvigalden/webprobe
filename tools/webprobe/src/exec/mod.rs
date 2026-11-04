@@ -321,7 +321,14 @@ pub(crate) fn execute(
         started: Instant::now(),
         executed: false,
         contexts: 0,
+        persistent: program.process.persistent_profile.is_some(),
+        ignore_https_errors: program.process.ignore_https_errors,
     };
+    // A persistent profile is the browser's own default context: its
+    // jar is the reused profile's, shared by every context of the run.
+    if interp.persistent {
+        interp.driver.enable_shared_profile();
+    }
     for limit in limits {
         interp.report.declare(*limit);
     }
@@ -377,6 +384,11 @@ struct Interp<'a> {
     /// How many context blocks the walk is inside; a page with none
     /// around it opens its own implicit context.
     contexts: usize,
+    /// The run reuses a caller-supplied profile: its jar is disclosed
+    /// in the verdict, names and domains only.
+    persistent: bool,
+    /// The `ignore-https-errors` flag every context wrote identically.
+    ignore_https_errors: bool,
 }
 
 impl Interp<'_> {
@@ -445,6 +457,14 @@ impl Interp<'_> {
         let started = Instant::now();
         let info = info(step);
         if implicit {
+            // A page with no context of its own opens an implicit one,
+            // whose policy carries the run's process-wide flag and no
+            // service-worker stance.
+            self.driver
+                .set_context_policy(webprobe_driver::ContextPolicy {
+                    ignore_https_errors: self.ignore_https_errors,
+                    block_service_workers: false,
+                });
             if let Err(error) = self.driver.open_context() {
                 let detail = self.detail(&info);
                 return self.failed(error, &info, detail, started);
@@ -586,11 +606,23 @@ impl Interp<'_> {
             | Step::Glob { .. }
             | Step::Env { .. } => self.value(step),
             Step::Print { .. } => self.print(step),
-            Step::Context { children, .. } => {
+            Step::Context {
+                children,
+                service_workers,
+                ..
+            } => {
                 self.scopes.push(BTreeMap::new());
                 self.contexts += 1;
                 // The context's browser side opens before its first step
                 // and closes after its last, on every way out.
+                self.driver
+                    .set_context_policy(webprobe_driver::ContextPolicy {
+                        ignore_https_errors: self.ignore_https_errors,
+                        block_service_workers: matches!(
+                            service_workers,
+                            Some(webprobe_kdl::types::ServiceWorkers::Block)
+                        ),
+                    });
                 let opened = self.driver.open_context();
                 let flow = match opened {
                     Err(error) => {
@@ -3457,6 +3489,22 @@ impl Interp<'_> {
             LeakScan::Clean
         });
         meta.secrets_bound = Some(bound);
+        // A persistent profile leaves with the run's own jar state; the
+        // verdict discloses what it carries by name and domain only,
+        // never a value, so the fingerprint has nothing to redact.
+        if self.persistent {
+            let cookies = self
+                .driver
+                .profile_jar()
+                .map_err(|error| Failure::infra(format!("the profile jar: {error}")))?;
+            let mut jar: Vec<String> = cookies
+                .iter()
+                .map(|cookie| format!("{}@{}", cookie.name, cookie.domain))
+                .collect();
+            jar.sort();
+            jar.dedup();
+            meta.jar_fingerprint = Some(jar);
+        }
         let (verdict, summary) = self
             .report
             .summary(meta)

@@ -44,6 +44,11 @@ const GRANT: &str = "Grant";
 const GRANT_CTOR: &str = "new";
 const REQUEST: &str = "request";
 const LAUNCH: &str = "launch";
+/// The one product file whose import of `std::process::Command` is
+/// admitted outside the launch: the NSS provisioning helpers run
+/// before the lease a refused client-cert run never takes, so no
+/// grant exists to hold.
+const TOOL_SITE: &str = "tools/webprobe/src/browsers/policy.rs";
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image.
@@ -897,6 +902,7 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
     };
     // Every way to start a process sits inside the launch.
     let mut sited = 0usize;
+    let mut tools = 0usize;
     let mut threads = 0usize;
     for src in product {
         let mut hits: Vec<(usize, String)> = Vec::new();
@@ -931,6 +937,12 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
             }
             if in_launch(src, at) {
                 sited += 1;
+            } else if src.name.ends_with(TOOL_SITE) && word == "process::Command" {
+                // The one admitted import: the NSS tool helpers a
+                // refused client-cert run runs before any grant exists
+                // to hold. Pinned by path, counted, and planted against
+                // everywhere else.
+                tools += 1;
             } else {
                 problems.push(format!(
                     "{}:{}: {word} outside {LAUNCH}",
@@ -947,6 +959,7 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
         Ok(format!(
             "one {GRANT} (private, no {}), one crate-private {ctor} called beside the one {REQUEST}, \
              one {LAUNCH}(&{GRANT}) holding all {sited} launch primitive(s) in {} product file(s); \
+             {tools} tool primitive(s) in the nss provisioning site; \
              {threads} thread spawn(s) elsewhere",
             FORBIDDEN_TRAITS.join("/"),
             product.len()

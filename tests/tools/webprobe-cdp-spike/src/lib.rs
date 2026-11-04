@@ -341,6 +341,10 @@ fn lab(browser: &Browser, dir: &Path) -> Result<Lab, String> {
         binary: &browser.binary,
         class: Class::Light,
         home: &home,
+        // The light backend ignores the profile; the field names where
+        // a full-class browser would keep it.
+        user_data_dir: &home,
+        extension: None,
         version: browser.version.as_deref(),
     };
     let identity = match browser.version.as_deref() {

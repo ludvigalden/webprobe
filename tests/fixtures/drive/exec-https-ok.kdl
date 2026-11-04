@@ -1,0 +1,13 @@
+// A self-signed origin, trusted for this context alone: the navigation
+// passes and the page reads back.
+probe "https-ok" {
+    class {{CLASS}}
+    context {
+        ignore-https-errors
+        page {
+            goto "{{TLS}}/index.html"
+            text "testid=tls" as=mark
+            expect "${mark}" eq "tls-ok"
+        }
+    }
+}

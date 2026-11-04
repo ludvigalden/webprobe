@@ -1,0 +1,13 @@
+// A client-certificate run: the certificate is provisioned into the
+// per-run NSS home, and the run still refuses on the policy leg, so
+// nothing is launched.
+probe "cert" {
+    class {{CLASS}}
+    context {
+        client-cert "https://device.example.test" cert-file="certs/client.pem" key-file="certs/client.key" ca-file="certs/ca.pem"
+        page {
+            goto "https://device.example.test/"
+            expect "1" eq 1
+        }
+    }
+}

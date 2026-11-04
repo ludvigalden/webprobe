@@ -8,7 +8,7 @@ use webprobe_kdl::Item;
 use webprobe_kdl::Value;
 use webprobe_kdl::types::{
     Button, ElementState, ExternalMode, FieldKind, FileFormat, GuardMode, LoadState, Op, Order,
-    ScrollTo, SelectBy, Show,
+    ScrollTo, SelectBy, ServiceWorkers, Show,
 };
 
 use crate::lower::Lowering;
@@ -54,6 +54,8 @@ pub enum Step {
     Context {
         site: Site,
         name: Option<String>,
+        /// The context's `service-workers` policy, when it wrote one.
+        service_workers: Option<ServiceWorkers>,
         children: Vec<Step>,
     },
     Page {
@@ -761,17 +763,48 @@ impl Default for Guards {
     }
 }
 
+/// One `client-cert` record, as provisioning consumes it. The paths
+/// stay spelled relative to the document root; the caller resolves
+/// them, the plan having checked containment.
+#[derive(Clone, Debug)]
+pub struct ClientCertRecord {
+    pub site: Site,
+    pub origin: String,
+    pub cert_file: String,
+    pub key_file: String,
+    pub ca_file: Option<String>,
+    pub passphrase: Option<String>,
+}
+
+/// The options of the run's one browser process: identical in every
+/// context (the lowering refuses a mismatch), extracted from the
+/// context bodies they were written in and applied by the caller at
+/// resolution and launch, never as steps.
+#[derive(Clone, Debug, Default)]
+pub struct ProcessOptions {
+    /// The caller-supplied reused profile path, relative to the
+    /// document root; `None` means the run's fresh per-run profile.
+    pub persistent_profile: Option<String>,
+    /// The unpacked extension directory, relative to the document root.
+    pub extension: Option<String>,
+    /// The `ignore-https-errors` flag as the contexts wrote it.
+    pub ignore_https_errors: bool,
+    pub client_certs: Vec<ClientCertRecord>,
+}
+
 /// The executable body of an accepted document, with the header facts
 /// execution needs that the verdict does not: its `base`, the `serve`
 /// roots whose origins bind before the first step, the `param`
 /// records bound before the first step from `--set` or their defaults,
-/// and the `guard` tripwires the run watches under.
+/// the `guard` tripwires the run watches under, and the process
+/// options its one browser process is launched with.
 #[derive(Clone, Debug, Default)]
 pub struct Program {
     pub base: Option<String>,
     pub serves: Vec<Serve>,
     pub params: Vec<Param>,
     pub guards: Guards,
+    pub process: ProcessOptions,
     pub body: Vec<Step>,
 }
 
@@ -793,10 +826,19 @@ const HEADER: &[&str] = &[
     "import",
 ];
 
+/// The node names whose typed values configure the browser process or
+/// the context it opens, so they never become steps.
+const PROCESS_NODES: &[&str] = &[
+    "persistent-profile",
+    "extension",
+    "client-cert",
+    "ignore-https-errors",
+];
+
 /// The executable program of a lowered document: the entry probe's (or
 /// fragment document's) body with every `include` expanded at its site,
-/// and the header's `serve` roots, resolved by the caller, beside the
-/// `base`.
+/// the header's `serve` roots, resolved by the caller, beside the
+/// `base`, and the process options of the run's one browser.
 pub(crate) fn build(
     lowering: &Lowering<'_, '_>,
     base: Option<String>,
@@ -814,6 +856,10 @@ pub(crate) fn build(
             })
             .collect(),
     };
+    let mut process = ProcessOptions::default();
+    for (at, item) in lowering.items() {
+        collect_process(lowering, at, item, &mut process);
+    }
     let mut body = Vec::new();
     let mut params = Vec::new();
     for start in starts {
@@ -842,7 +888,38 @@ pub(crate) fn build(
         serves,
         params,
         guards,
+        process,
         body,
+    }
+}
+
+/// Fold one item into the process options it configures. The lowering
+/// has already refused a mismatch between contexts, so the last value
+/// read is every context's value.
+fn collect_process(lowering: &Lowering<'_, '_>, at: At, item: &Item, process: &mut ProcessOptions) {
+    let text = |path: &webprobe_kdl::types::HostPath| path.as_str().to_owned();
+    match item {
+        Item::PersistentProfile(option) => {
+            process.persistent_profile = Some(text(&option.path));
+        }
+        Item::Extension(option) => {
+            process.extension = Some(text(&option.path));
+        }
+        Item::Flag(flag) if lowering.forest.node(at).name == "ignore-https-errors" => {
+            process.ignore_https_errors = flag.enabled;
+        }
+        Item::ClientCert(cert) => process.client_certs.push(ClientCertRecord {
+            site: lowering.forest.node(at).site.clone(),
+            origin: cert.origin.as_str().to_owned(),
+            cert_file: text(&cert.cert_file),
+            key_file: text(&cert.key_file),
+            ca_file: cert.ca_file.as_ref().map(text),
+            passphrase: cert
+                .passphrase
+                .as_ref()
+                .map(|word| word.as_str().to_owned()),
+        }),
+        _ => {}
     }
 }
 
@@ -851,7 +928,11 @@ pub(crate) fn build(
 fn child_of(lowering: &Lowering<'_, '_>, at: At, into: &mut Vec<Step>) {
     let node = lowering.forest.node(at);
     let name = node.name.clone();
-    if name == "fragment" || HEADER.contains(&name.as_str()) {
+    if name == "fragment"
+        || name == "service-workers"
+        || HEADER.contains(&name.as_str())
+        || PROCESS_NODES.contains(&name.as_str())
+    {
         return;
     }
     if name == "include"
@@ -911,6 +992,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
         ("context", _) => Step::Context {
             site,
             name: name_arg(lowering),
+            service_workers: service_workers(lowering, at),
             children: children(lowering, at),
         },
         ("page", _) => Step::Page {
@@ -1839,12 +1921,33 @@ fn children(lowering: &Lowering<'_, '_>, at: At) -> Vec<Step> {
             node: child,
         };
         let name = lowering.forest.node(child_at).name.as_str();
-        if name == "axis" || name == "until" {
+        if name == "axis"
+            || name == "until"
+            || name == "service-workers"
+            || PROCESS_NODES.contains(&name)
+        {
             continue;
         }
         child_of(lowering, child_at, &mut built);
     }
     built
+}
+
+/// The context's own `service-workers` policy, from its typed child;
+/// the lowering has refused anything but one per context before pages.
+fn service_workers(lowering: &Lowering<'_, '_>, at: At) -> Option<ServiceWorkers> {
+    for child in lowering.forest.node(at).children.clone() {
+        let child_at = At {
+            doc: at.doc,
+            node: child,
+        };
+        if lowering.forest.node(child_at).name == "service-workers"
+            && let Some(Item::SwPolicy(policy)) = lowering.forest.node(child_at).item
+        {
+            return Some(policy.policy);
+        }
+    }
+    None
 }
 
 fn label(label: Option<&webprobe_kdl::types::Label>) -> Option<String> {

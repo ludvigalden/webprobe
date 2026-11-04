@@ -1,0 +1,13 @@
+// A fresh profile keeps nothing: the seed run's cookie died with its
+// own browser, and this run's page plants nothing itself.
+probe "profile-fresh" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        page {
+            goto "/"
+            eval "document.cookie" as=jar reason="read a jar that holds nothing"
+            expect "${jar}" not-contains "wpjar"
+        }
+    }
+}
