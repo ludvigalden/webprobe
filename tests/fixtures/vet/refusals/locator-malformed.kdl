@@ -1,1 +1,1 @@
-probe "b" { page { goto "https://a.test/"; click "role=Button"; fill "label=\"Email" "x"; click "role=button[name=\"x\""; expect "1" eq 1 } }
+probe "b" { page { goto "https://a.test/"; click "role=Button"; fill "label=\"Email" "x"; click "role=button[name=\"x\""; click "role=button[name~=/Save/]"; click "label~=/mail/"; click "text~=/cont/"; expect "1" eq 1 } }
