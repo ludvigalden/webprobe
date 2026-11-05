@@ -4078,6 +4078,8 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
     let code = match error {
         PageError::LocatorZero(_) => Code::LocatorZero,
         PageError::LocatorAmbiguous(_, _) => Code::LocatorAmbiguous,
+        PageError::LocatorOrdinalRange(_, _, _) => Code::LocatorOrdinalRange,
+        PageError::LocatorAxScope(_, _) => Code::LocatorAxScope,
         PageError::AttrAbsent(_, _) => Code::AttrAbsent,
         PageError::FieldAbsent(_, _) => Code::FieldAbsent,
         PageError::ValueAbsent(_) => Code::ValueAbsent,

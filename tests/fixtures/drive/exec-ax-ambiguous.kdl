@@ -1,0 +1,11 @@
+// Two visible buttons answer one unnamed role: the locator names the
+// count it refused to choose from. The aria-hidden third never counts.
+probe "exec-ax-ambiguous" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "role=button" as=both
+        expect "${both}" eq "unreachable"
+    }
+}

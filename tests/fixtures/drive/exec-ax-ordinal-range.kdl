@@ -1,0 +1,11 @@
+// An ordinal beyond the match count is an execution error naming the
+// true count: three list items, the fourth asked for.
+probe "exec-ax-ordinal-range" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "role=listitem~4" as=fourth
+        expect "${fourth}" eq "unreachable"
+    }
+}

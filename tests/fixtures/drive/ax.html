@@ -1,0 +1,32 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>ax fixture</title>
+  </head>
+  <body>
+    <h1 id="head">Accessibility fixture</h1>
+    <p id="status" role="status">Kod skickad</p>
+    <button id="save" type="button">Save draft</button>
+    <button id="send" type="button">Send report</button>
+    <button id="ghost" type="button" aria-hidden="true">Send report</button>
+    <label for="mail">E-postadress</label>
+    <input id="mail" type="text" value="" />
+    <label><input type="checkbox" id="terms" /> accept the terms</label>
+    <ul id="items">
+      <li>alpha</li>
+      <li>beta</li>
+      <li>gamma</li>
+    </ul>
+    <p id="fill-log"></p>
+    <p id="click-log"></p>
+    <script>
+      document.getElementById("mail").addEventListener("input", function () {
+        document.getElementById("fill-log").textContent = "mail:" + this.value;
+      });
+      document.getElementById("send").addEventListener("click", function () {
+        document.getElementById("click-log").textContent = "send+";
+      });
+    </script>
+  </body>
+</html>

@@ -78,6 +78,26 @@ impl Session {
         self.call(C::METHOD, params)
     }
 
+    /// The no-filter accessibility inventory of the page's document:
+    /// the flat subtree `Accessibility.queryAXTree` answers for the
+    /// document root, ignored nodes included. Callers filter and match
+    /// client-side; chromium answers nothing without a node, so the
+    /// document root names the scope on every backend.
+    pub fn ax_inventory(&self) -> Result<Vec<crate::protocol::accessibility::AxNode>, Error> {
+        let document = self.call("DOM.getDocument", json!({ "depth": 0 }))?;
+        let root = document
+            .pointer("/root/nodeId")
+            .cloned()
+            .ok_or_else(|| Error::Protocol("DOM.getDocument named no root node".to_owned()))?;
+        let answered = self.call("Accessibility.queryAXTree", json!({ "nodeId": root }))?;
+        let nodes = answered
+            .get("nodes")
+            .cloned()
+            .ok_or_else(|| Error::Protocol("queryAXTree answered no nodes".to_owned()))?;
+        serde_json::from_value(nodes)
+            .map_err(|error| Error::Protocol(format!("the ax inventory: {error}")))
+    }
+
     /// The events of one method, for this session only.
     pub fn subscribe(&self, method: &str) -> std::sync::mpsc::Receiver<crate::transport::Event> {
         self.transport.subscribe(method)

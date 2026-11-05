@@ -181,10 +181,9 @@ impl CdpPage {
             return self.wait_stable(target, timeout);
         }
         self.gate(Capability::Dom)?;
-        let script = self.state_script(target)?;
         let started = Instant::now();
         loop {
-            let read = self.evaluate_json(&script)?;
+            let read = self.state_probe(target)?;
             if state_held(state, &read) {
                 return Ok(elapsed_ms(started));
             }
@@ -202,15 +201,12 @@ impl CdpPage {
     /// `wait <target> stable`: the bounding box unchanged across two
     /// samples a frame window apart. Real geometry, so full only.
     fn wait_stable(&mut self, target: &str, timeout: Duration) -> Result<u64, PageError> {
-        let read = self.act_on(
-            target,
-            "const r=e.getBoundingClientRect();\
-             return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height,n:n});",
-        )?;
+        let body = "const r=e.getBoundingClientRect();\
+             return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height,n:n});";
         let started = Instant::now();
         let mut last = None;
         loop {
-            let sample = self.evaluate_json(&read)?;
+            let sample = self.act_eval(target, body)?;
             self.resolved(target, &sample)?;
             if let Some(before) = last.clone()
                 && sample == before
@@ -230,26 +226,48 @@ impl CdpPage {
         }
     }
 
+    /// The cascade and input and focus facts of one element: the body
+    /// every state probe runs, over the bound `e` — document-free, so
+    /// the css floor's script and the AX read share it verbatim.
+    const STATE_BODY: &'static str = "const cs=e.ownerDocument.defaultView.getComputedStyle(e);\
+             let v=e.isConnected&&cs.display!=='none'\
+             &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
+             for(let p=e.parentElement;v&&p;p=p.parentElement){\
+             const s=e.ownerDocument.defaultView.getComputedStyle(p);\
+             if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){v=false;break;}}\
+             return JSON.stringify({a:e.isConnected?1:0,v:v?1:0,\
+             en:e.disabled===false||e.disabled===undefined?1:0,\
+             f:e.ownerDocument.activeElement===e?1:0});";
+
     /// The one-shot state probe of an element: its match, then the
     /// cascade and the input and focus facts. Zero and fewer-than-ordinal
     /// matches are observations, not errors — a wait polls through them.
+    /// The css floor re-runs its selector each poll; an AX target
+    /// re-resolves the tree each poll, so an element that appears later
+    /// is found either way.
+    fn state_probe(&mut self, target: &str) -> Result<Json, PageError> {
+        if self.is_ax(target) {
+            return match self.ax_soft_pick(target)? {
+                None => Ok(json!({ "z": 1 })),
+                Some((backend, count)) => self.ax_body(backend, count, Self::STATE_BODY),
+            };
+        }
+        let script = self.state_script(target)?;
+        self.evaluate_json(&script)
+    }
+
+    /// The floor's one-shot state probe script, over the current
+    /// document's selector match.
     fn state_script(&self, target: &str) -> Result<String, PageError> {
         let (_, selector, ordinal) = self.parts(target)?;
         let at = ordinal.unwrap_or(1);
         Ok(format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
              if(l.length<{at})return JSON.stringify({{z:1}});\
-             const e=l[{index}];const cs=D.defaultView.getComputedStyle(e);\
-             let v=e.isConnected&&cs.display!=='none'\
-             &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
-             for(let p=e.parentElement;v&&p;p=p.parentElement){{\
-             const s=D.defaultView.getComputedStyle(p);\
-             if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){{v=false;break;}}}}\
-             return JSON.stringify({{a:e.isConnected?1:0,v:v?1:0,\
-             en:e.disabled===false||e.disabled===undefined?1:0,\
-             f:D.activeElement===e?1:0}});}})()",
+             const e=l[{index}];{body}}})()",
             doc = self.doc_expr(),
             index = at - 1,
+            body = Self::STATE_BODY,
         ))
     }
 
@@ -306,6 +324,40 @@ impl CdpPage {
         timeout: Duration,
     ) -> Result<u64, PageError> {
         self.gate(Capability::Animations)?;
+        let started = Instant::now();
+        loop {
+            let read = self.animations_probe(within)?;
+            if read.get("s").and_then(Json::as_i64) == Some(1) {
+                return Ok(elapsed_ms(started));
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "settled animations".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// The one-shot animation-settlement probe: every animation of the
+    /// document, or of the one subtree `within` names. The AX target
+    /// re-resolves each poll, as the floor's selector re-runs.
+    fn animations_probe(&mut self, within: Option<&str>) -> Result<Json, PageError> {
+        if let Some(within) = within
+            && self.is_ax(within)
+        {
+            let (backend, _) = self.ax_single(within)?;
+            return self.ax_body(
+                backend,
+                1,
+                "if(!document.getAnimations)return JSON.stringify({s:1,n:0});\
+                 let a=document.getAnimations()\
+                 .filter(function(x){return x.effect&&x.effect.target&&e.contains(x.effect.target);});\
+                 const s=a.every(function(x){const p=x.playState;return p==='finished'||p==='idle';});\
+                 return JSON.stringify({s:s?1:0,n:a.length});",
+            );
+        }
         let scope = match within {
             Some(within) => {
                 let (_, selector, _) = self.parts(within)?;
@@ -323,20 +375,7 @@ impl CdpPage {
              const s=a.every(function(x){{const p=x.playState;return p==='finished'||p==='idle';}});\
              return JSON.stringify({{s:s?1:0,n:a.length}});}})()"
         );
-        let started = Instant::now();
-        loop {
-            let read = self.evaluate_json(&script)?;
-            if read.get("s").and_then(Json::as_i64) == Some(1) {
-                return Ok(elapsed_ms(started));
-            }
-            if started.elapsed() >= timeout {
-                return Err(PageError::TimedOut(
-                    "settled animations".to_owned(),
-                    timeout.as_millis() as u64,
-                ));
-            }
-            std::thread::sleep(POLL);
-        }
+        self.evaluate_json(&script)
     }
 
     /// `wait-fonts`: the document's FontFaceSet reports `loaded`. A

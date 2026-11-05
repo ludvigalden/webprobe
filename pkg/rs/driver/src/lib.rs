@@ -1,6 +1,7 @@
 //! One CDP driver behind one abstraction. Its only class-dependent
 //! state is a declared capability set.
 
+mod ax;
 mod backend;
 mod context;
 mod declare;

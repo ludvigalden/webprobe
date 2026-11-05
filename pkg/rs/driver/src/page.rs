@@ -1,7 +1,7 @@
-//! The page surface of the driver: one trait the interpreter runs
-//! steps over, and its CDP implementation on one attached target. The
-//! locator floor is `css=` and `testid=`; other kinds refuse by name
-//! instead of resolving something weaker.
+//! The page surface: one trait the interpreter runs steps over, its
+//! CDP implementation on one attached target. css=/testid= resolve
+//! through selectors; role=/label= through the accessibility tree;
+//! other kinds refuse by name.
 
 use std::time::Duration;
 
@@ -26,6 +26,10 @@ pub enum PageError {
     LocatorZero(String),
     #[error("the locator {0:?} matched {1} elements, not one")]
     LocatorAmbiguous(String, usize),
+    #[error("the locator {0:?} asked for the ordinal ~{1} of {2} matched elements")]
+    LocatorOrdinalRange(String, u64, usize),
+    #[error("the role/label locator {0:?} cannot resolve {1}")]
+    LocatorAxScope(String, String),
     #[error("the element that {0:?} matched has no attribute {1:?}")]
     AttrAbsent(String, String),
     #[error("the {0:?} field of one item of {1:?} matched nothing")]
@@ -477,9 +481,10 @@ impl CdpPage {
         Ok((quoted, ordinal))
     }
 
-    /// A script that binds `e` to the one element a locator matches and
-    /// runs `body`, which returns a JSON string; zero and ambiguous
-    /// matches answer the markers the read path uses.
+    /// A script that binds `e` to the one element a css=/testid=
+    /// locator matches and runs `body`, which returns a JSON string;
+    /// zero and ambiguous matches answer the markers the read path
+    /// uses.
     pub(crate) fn act_on(&self, target: &str, body: &str) -> Result<String, PageError> {
         let (_, selector, ordinal) = self.parts(target)?;
         let at = ordinal.unwrap_or(1);
@@ -493,6 +498,19 @@ impl CdpPage {
             ambiguous = ordinal.is_none(),
             index = at - 1,
         ))
+    }
+
+    /// Resolve one target and run `body` over its single match: the
+    /// css floor through the marker script, `role=`/`label=` through
+    /// the AX read with the verdicts already fired. The answer is the
+    /// body's JSON; a floor answer keeps its markers for `resolved`.
+    pub(crate) fn act_eval(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
+        if self.is_ax(target) {
+            let (backend, count) = self.ax_single(target)?;
+            return self.ax_body(backend, count, body);
+        }
+        let script = self.act_on(target, body)?;
+        self.evaluate_json(&script)
     }
 
     /// The z/a markers a resolution script answered, as the error they
@@ -513,6 +531,10 @@ impl CdpPage {
     /// Prove a locator matches exactly one element, ahead of a dispatch
     /// that cannot see the count itself.
     pub(crate) fn single(&mut self, target: &str) -> Result<(), PageError> {
+        if self.is_ax(target) {
+            self.ax_single(target)?;
+            return Ok(());
+        }
         let script = self.act_on(target, "return JSON.stringify({n:n});")?;
         let read = self.evaluate_json(&script)?;
         self.resolved(target, &read)
@@ -522,6 +544,10 @@ impl CdpPage {
     /// document: the DOM domain in the main document, a resolved remote
     /// object inside frames.
     pub(crate) fn node_id(&mut self, target: &str) -> Result<i64, PageError> {
+        if self.is_ax(target) {
+            let (backend, _) = self.ax_single(target)?;
+            return self.ax_node(backend);
+        }
         self.single(target)?;
         let (_, quoted, _) = self.parts(target)?;
         // The frame path resolves a remote object instead of walking
@@ -590,12 +616,11 @@ impl CdpPage {
     /// coordinate dispatch: a click at an off-screen centre would be
     /// clamped to the viewport and hit nothing.
     pub(crate) fn scroll_into_view(&mut self, target: &str) -> Result<(), PageError> {
-        let script = self.act_on(
+        self.act_eval(
             target,
             "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
              else e.scrollIntoView({block:'center'});             return JSON.stringify({done:1});",
         )?;
-        self.evaluate_json(&script)?;
         Ok(())
     }
 
@@ -604,7 +629,7 @@ impl CdpPage {
     /// rect inside a frame is frame-viewport relative, so the frame
     /// offsets accumulate up the frame chain.
     pub(crate) fn center(&mut self, target: &str) -> Result<(f64, f64), PageError> {
-        let script = self.act_on(
+        let read = self.act_eval(
             target,
             "const r=e.getBoundingClientRect();let x=r.x+r.width/2,y=r.y+r.height/2;\
              let w=e.ownerDocument.defaultView;\
@@ -612,7 +637,6 @@ impl CdpPage {
              const f=w.frameElement.getBoundingClientRect();x+=f.left;y+=f.top;w=w.parent;}\
              return JSON.stringify({x:x,y:y});",
         )?;
-        let read = self.evaluate_json(&script)?;
         self.resolved(target, &read)?;
         let at = |key: &str| {
             read.get(key).and_then(Json::as_f64).ok_or_else(|| {
@@ -623,8 +647,105 @@ impl CdpPage {
     }
 }
 
+/// The per-item cell extractors of a list read, as one script
+/// fragment: each pushes one cell of `row` for `item`.
+impl CdpPage {
+    fn list_cells(&self, fields: &[ListField]) -> Result<String, PageError> {
+        let mut cells = String::new();
+        for field in fields {
+            let scope = match &field.of {
+                Some(of) => {
+                    let (_, inner, _) = self.parts(of)?;
+                    format!("e=>e.querySelector({inner})")
+                }
+                None => "e=>e".to_owned(),
+            };
+            let extract = match field.kind {
+                FieldKind::Text => {
+                    "(function(e){const t=e.textContent;return t===null?null:t.replace(/\\s+/g,\" \").trim();})".to_owned()
+                }
+                FieldKind::Html => "(function(e){return e.innerHTML;})".to_owned(),
+                FieldKind::Value => {
+                    "(function(e){return e.value===undefined?null:String(e.value);})".to_owned()
+                }
+                FieldKind::Attr => {
+                    let name = serde_json::to_string(
+                        field.attr_name.as_deref().unwrap_or_default(),
+                    )
+                    .map_err(|error| {
+                        PageError::Backend(Error::Protocol(format!("the attribute name: {error}")))
+                    })?;
+                    format!("(function(e){{return e.getAttribute({name});}})")
+                }
+                FieldKind::Style => {
+                    let property = serde_json::to_string(
+                        field.attr_name.as_deref().unwrap_or(&field.name),
+                    )
+                    .map_err(|error| {
+                        PageError::Backend(Error::Protocol(format!("the style property: {error}")))
+                    })?;
+                    format!(
+                        "(function(e){{const v=document.defaultView\
+                         .getComputedStyle(e).getPropertyValue({property}).trim();\
+                         return v===''?null:v;}})"
+                    )
+                }
+            };
+            cells.push_str(&format!(
+                "row.push((function(e){{const s=({scope})(e);\
+                 return s===null?null:({extract})(s);}})(item));"
+            ));
+        }
+        Ok(cells)
+    }
+
+    /// The focus fact `body` answers over one locator's match: zero and
+    /// several hold nothing, an ordinal picks its own match or nothing
+    /// — the marker script's own answer, never a resolution error.
+    fn focus_held_over(&mut self, target: &str, body: &str) -> Result<bool, PageError> {
+        if !self.is_ax(target) {
+            let script = self.act_on(target, body)?;
+            return Ok(self
+                .evaluate_json(&script)?
+                .get("v")
+                .and_then(Json::as_bool)
+                .unwrap_or(false));
+        }
+        let (matched, ordinal) = self.ax_backends(target)?;
+        let pick = match ordinal {
+            None => (matched.len() == 1).then(|| matched[0]),
+            Some(at) => matched.get(at as usize - 1).copied(),
+        };
+        match pick {
+            None => Ok(false),
+            Some(backend) => {
+                let read = self.ax_body(backend, matched.len() as u64, body)?;
+                Ok(read.get("v").and_then(Json::as_bool).unwrap_or(false))
+            }
+        }
+    }
+}
+
 fn backend(error: Error) -> PageError {
     PageError::Backend(error)
+}
+
+/// One list row's cells as text: a string as itself, a number or flag
+/// as its spelling, anything else an absent cell.
+fn list_row_of(row: &Json) -> Vec<Option<String>> {
+    row.as_array()
+        .map(|cells| {
+            cells
+                .iter()
+                .map(|cell| match cell {
+                    Json::String(text) => Some(text.clone()),
+                    Json::Number(number) => Some(number.to_string()),
+                    Json::Bool(flag) => Some(flag.to_string()),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl BrowserDriver for CdpPage {
@@ -775,6 +896,10 @@ impl BrowserDriver for CdpPage {
     }
 
     fn count(&mut self, locator: &str) -> Result<u64, PageError> {
+        if self.is_ax(locator) {
+            let (matched, _) = self.ax_soft(locator)?;
+            return Ok(matched.len() as u64);
+        }
         let (selector, _) = self.selector(locator)?;
         let script = format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
@@ -788,8 +913,6 @@ impl BrowserDriver for CdpPage {
     }
 
     fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError> {
-        let (_, selector, ordinal) = self.parts(locator)?;
-        let at = ordinal.unwrap_or(1);
         let read = match kind {
             ElementKind::Text => {
                 "(function(e){const t=e.textContent;return t===null?null:t.replace(/\\s+/g,\" \").trim();})"
@@ -803,17 +926,10 @@ impl BrowserDriver for CdpPage {
             }
         };
         let script = format!(
-            "(function(){{const D={doc};const l=D.querySelectorAll({selector});const n=l.length;\
-             if(n===0)return JSON.stringify({{z:1,n:n}});\
-             if({ordinal_is_none}&&n>1)return JSON.stringify({{a:1,n:n}});\
-             if(n<{at})return JSON.stringify({{z:1,n:n}});\
-             const v=({read})(l[{index}]);\
-             return JSON.stringify(v===null?{{v:null,n:n}}:{{v:v,n:n}});}})()",
-            doc = self.doc_expr(),
-            ordinal_is_none = ordinal.is_none(),
-            index = at - 1,
+            "const v=({read})(e);\
+             return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
-        let read = self.evaluate_json(&script)?;
+        let read = self.act_eval(locator, &script)?;
         self.resolved(locator, &read)?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
@@ -823,24 +939,14 @@ impl BrowserDriver for CdpPage {
     }
 
     fn read_attr(&mut self, locator: &str, name: &str) -> Result<String, PageError> {
-        let (_, selector, ordinal) = self.parts(locator)?;
-        let at = ordinal.unwrap_or(1);
+        let attribute = serde_json::to_string(name).map_err(|error| {
+            PageError::Backend(Error::Protocol(format!("the attribute name: {error}")))
+        })?;
         let script = format!(
-            "(function(){{const D={doc};const l=D.querySelectorAll({selector});const n=l.length;\
-             if(n===0)return JSON.stringify({{z:1,n:n}});\
-             if({ordinal_is_none}&&n>1)return JSON.stringify({{a:1,n:n}});\
-             if(n<{at})return JSON.stringify({{z:1,n:n}});\
-             const v=l[{index}].getAttribute({attribute});\
-             return JSON.stringify(v===null?{{v:null,n:n}}:{{v:v,n:n}});}})()",
-            doc = self.doc_expr(),
-            ordinal_is_none = ordinal.is_none(),
-            index = at - 1,
-            attribute = serde_json::to_string(name).map_err(|error| {
-                PageError::Backend(Error::Protocol(format!("the attribute name: {error}")))
-            })?,
+            "const v=e.getAttribute({attribute});\
+             return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
-        let read = self.evaluate_json(&script)?;
-        self.resolved(locator, &read)?;
+        let read = self.act_eval(locator, &script)?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
             _ => Err(PageError::AttrAbsent(locator.to_owned(), name.to_owned())),
@@ -861,52 +967,33 @@ impl BrowserDriver for CdpPage {
         {
             self.gate(Capability::Layout)?;
         }
-        let (_, root, _) = self.parts(locator)?;
-        let mut cells = String::new();
+        // A field's `of` locator resolves inside each item, a scope the
+        // page-wide accessibility tree cannot hold.
         for field in fields {
-            let scope = match &field.of {
-                Some(of) => {
-                    let (_, inner, _) = self.parts(of)?;
-                    format!("e=>e.querySelector({inner})")
-                }
-                None => "e=>e".to_owned(),
-            };
-            let extract = match field.kind {
-                FieldKind::Text => {
-                    "(function(e){const t=e.textContent;return t===null?null:t.replace(/\\s+/g,\" \").trim();})".to_owned()
-                }
-                FieldKind::Html => "(function(e){return e.innerHTML;})".to_owned(),
-                FieldKind::Value => {
-                    "(function(e){return e.value===undefined?null:String(e.value);})".to_owned()
-                }
-                FieldKind::Attr => {
-                    let name = serde_json::to_string(
-                        field.attr_name.as_deref().unwrap_or_default(),
-                    )
-                    .map_err(|error| {
-                        PageError::Backend(Error::Protocol(format!("the attribute name: {error}")))
-                    })?;
-                    format!("(function(e){{return e.getAttribute({name});}})")
-                }
-                FieldKind::Style => {
-                    let property = serde_json::to_string(
-                        field.attr_name.as_deref().unwrap_or(&field.name),
-                    )
-                    .map_err(|error| {
-                        PageError::Backend(Error::Protocol(format!("the style property: {error}")))
-                    })?;
-                    format!(
-                        "(function(e){{const v=document.defaultView\
-                         .getComputedStyle(e).getPropertyValue({property}).trim();\
-                         return v===''?null:v;}})"
-                    )
-                }
-            };
-            cells.push_str(&format!(
-                "row.push((function(e){{const s=({scope})(e);\
-                 return s===null?null:({extract})(s);}})(item));"
-            ));
+            if let Some(of) = &field.of
+                && self.is_ax(of)
+            {
+                return Err(PageError::LocatorAxScope(
+                    of.clone(),
+                    "as a list field's `of` locator".to_owned(),
+                ));
+            }
         }
+        if self.is_ax(locator) {
+            // Zero matches is the empty list, exactly as the floor's.
+            let (matched, count) = self.ax_soft(locator)?;
+            let take = limit.map_or(matched.len(), |limit| (limit as usize).min(matched.len()));
+            let cells = self.list_cells(fields)?;
+            let mut rows = Vec::new();
+            for backend in &matched[..take] {
+                let item = "const item=e;const row=[];{cells}return JSON.stringify(row);";
+                let read = self.ax_body(*backend, count, &item.replace("{cells}", &cells))?;
+                rows.push(list_row_of(&read));
+            }
+            return Ok(rows);
+        }
+        let (_, root, _) = self.parts(locator)?;
+        let cells = self.list_cells(fields)?;
         let limit = limit.map_or_else(|| "Infinity".to_owned(), |limit| limit.to_string());
         let script = format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({root});const out=[];\
@@ -921,24 +1008,7 @@ impl BrowserDriver for CdpPage {
                 "the list read answered no rows".into(),
             )));
         };
-        Ok(rows
-            .iter()
-            .map(|row| {
-                row.as_array()
-                    .map(|cells| {
-                        cells
-                            .iter()
-                            .map(|cell| match cell {
-                                Json::String(text) => Some(text.clone()),
-                                Json::Number(number) => Some(number.to_string()),
-                                Json::Bool(flag) => Some(flag.to_string()),
-                                _ => None,
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            })
-            .collect())
+        Ok(rows.iter().map(list_row_of).collect())
     }
 
     fn read_style(
@@ -1032,14 +1102,11 @@ impl BrowserDriver for CdpPage {
             Ok(format!("fillNode {target}"))
         } else {
             let value = quote(value)?;
-            let script = self.act_on(
-                target,
-                "e.focus();e.value=VALUE;\
+            let body = "e.focus();e.value=VALUE;\
                  e.dispatchEvent(new Event('input',{bubbles:true}));\
                  e.dispatchEvent(new Event('change',{bubbles:true}));\
-                 return JSON.stringify({v:VALUE});",
-            )?;
-            self.evaluate_json(&script.replace("VALUE", &value))?;
+                 return JSON.stringify({v:VALUE});";
+            self.act_eval(target, &body.replace("VALUE", &value))?;
             Ok(format!("filled {target}"))
         }
     }
@@ -1084,8 +1151,7 @@ impl BrowserDriver for CdpPage {
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let script = self.act_on(target, "e.focus();return JSON.stringify({done:1});")?;
-        self.evaluate_json(&script)?;
+        self.act_eval(target, "e.focus();return JSON.stringify({done:1});")?;
         Ok(format!("focused {target}"))
     }
 
@@ -1100,8 +1166,7 @@ impl BrowserDriver for CdpPage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        let script = self.act_on(target, "return JSON.stringify({c:!!e.checked});")?;
-        let read = self.evaluate_json(&script)?;
+        let read = self.act_eval(target, "return JSON.stringify({c:!!e.checked});")?;
         let checked = read.get("c").and_then(Json::as_bool).unwrap_or(false);
         // The desired state is `!uncheck`; only a box not in it is
         // clicked.
@@ -1148,6 +1213,26 @@ impl BrowserDriver for CdpPage {
         } else {
             self.gate(Capability::Dom)?;
         }
+        if let Some(target) = &scroll.target
+            && self.is_ax(target)
+        {
+            // The matched element scrolls itself; the floor's script
+            // shape cannot name an element the selector never could.
+            let (backend, _) = self.ax_single(target)?;
+            let action = match (scroll.x, scroll.y, scroll.to) {
+                (x, y, None) => format!("e.scrollBy({},{});", x.unwrap_or(0), y.unwrap_or(0)),
+                (_, _, Some(to)) => match to {
+                    ScrollTo::Top => "e.scrollTo(0,0);".to_owned(),
+                    ScrollTo::Bottom => "e.scrollTo(0,e.scrollHeight);".to_owned(),
+                },
+            };
+            self.ax_body(
+                backend,
+                1,
+                &format!("{action}return JSON.stringify({{done:1}});"),
+            )?;
+            return Ok(format!("scrolled {target}"));
+        }
         let (scope, on) = match &scroll.target {
             Some(target) => (self.element_expr(target)?, format!(" {target}")),
             None => ("null".to_owned(), String::new()),
@@ -1182,9 +1267,7 @@ impl BrowserDriver for CdpPage {
              return JSON.stringify({{v:o.value}});}}}}\
              return JSON.stringify({{z:1,n:1}});"
         );
-        let script = self.act_on(target, &body)?;
-        let script = script.replace("WANT", &quote(option)?);
-        let read = self.evaluate_json(&script)?;
+        let read = self.act_eval(target, &body.replace("WANT", &quote(option)?))?;
         self.resolved(target, &read)
             .map_err(|_| PageError::LocatorZero(format!("an option {option:?} of {target}")))?;
         Ok(read
@@ -1255,8 +1338,7 @@ impl BrowserDriver for CdpPage {
             "e.remove();return JSON.stringify({done:1});"
         };
         for target in targets {
-            let script = self.act_on(target, action)?;
-            self.evaluate_json(&script)?;
+            self.act_eval(target, action)?;
         }
         Ok(format!(
             "{} {} element(s)",
@@ -1268,20 +1350,19 @@ impl BrowserDriver for CdpPage {
     fn set_attr(&mut self, target: &str, name: &str, value: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let action = "e.setAttribute(NAME,VALUE);return JSON.stringify({done:1});";
-        let script = self.act_on(target, action)?;
-        let script = script
-            .replace("NAME", &quote(name)?)
-            .replace("VALUE", &quote(value)?);
-        self.evaluate_json(&script)?;
+        self.act_eval(
+            target,
+            &action
+                .replace("NAME", &quote(name)?)
+                .replace("VALUE", &quote(value)?),
+        )?;
         Ok(format!("{name}={value} on {target}"))
     }
 
     fn remove_attr(&mut self, target: &str, name: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let action = "e.removeAttribute(NAME);return JSON.stringify({done:1});";
-        let script = self.act_on(target, action)?;
-        let script = script.replace("NAME", &quote(name)?);
-        self.evaluate_json(&script)?;
+        self.act_eval(target, &action.replace("NAME", &quote(name)?))?;
         Ok(format!("{name} off {target}"))
     }
 
@@ -1293,26 +1374,14 @@ impl BrowserDriver for CdpPage {
     ) -> Result<bool, PageError> {
         self.gate(Capability::Dom)?;
         let held = match (target, within) {
-            (Some(target), _) => {
-                let script = self.act_on(
-                    target,
-                    "return JSON.stringify({v:document.activeElement===e});",
-                )?;
-                self.evaluate_json(&script)?
-                    .get("v")
-                    .and_then(Json::as_bool)
-                    .unwrap_or(false)
-            }
-            (None, Some(within)) => {
-                let script = self.act_on(
-                    within,
-                    "return JSON.stringify({v:e.contains(document.activeElement)});",
-                )?;
-                self.evaluate_json(&script)?
-                    .get("v")
-                    .and_then(Json::as_bool)
-                    .unwrap_or(false)
-            }
+            (Some(target), _) => self.focus_held_over(
+                target,
+                "return JSON.stringify({v:document.activeElement===e});",
+            )?,
+            (None, Some(within)) => self.focus_held_over(
+                within,
+                "return JSON.stringify({v:e.contains(document.activeElement)});",
+            )?,
             (None, None) => self
                 .evaluate_json(
                     "(function(){return JSON.stringify({v:document.activeElement\
@@ -1327,6 +1396,25 @@ impl BrowserDriver for CdpPage {
 
     fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
+        if self.is_ax(target) {
+            let (backend, _) = self.ax_single(target)?;
+            let read = self.ax_body(
+                backend,
+                1,
+                "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
+            )?;
+            if read.get("v").and_then(Json::as_bool) != Some(true) {
+                return Err(PageError::LocatorZero(format!("{target} as a frame")));
+            }
+            // The frame expression must reach the same element across
+            // later evaluations, so the one retained handle parks on
+            // the page under its frame depth.
+            let index = self.frames.len();
+            self.ax_keep(backend, index)?;
+            self.frames
+                .push(format!("window.__webprobeKeep[{index}].contentDocument"));
+            return Ok(());
+        }
         let script = self.act_on(
             target,
             "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",

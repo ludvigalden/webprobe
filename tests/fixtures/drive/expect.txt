@@ -27,6 +27,16 @@ exec-serve-occupied              mode=exec doc=serve-occupied exit=4 codes=serve
 exec-fail-expect                 mode=exec doc=fail-expect exit=1 witness=1
 exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero witness=3
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous
+# The accessibility-tree locators: role and label resolve over the
+# queryAXTree inventory with every match decided in Rust — exact by
+# default, substring and regex by modifier, the ignored nodes filtered
+# client-side, label restricted to the labellable roles, the ordinal in
+# document order. Full class only: light refuses them at vet until the
+# cross-class spike flips the class table.
+exec-ax-locators-full            mode=exec doc=ax-locators class=full exit=0 page=ax.html
+exec-ax-zero-full                mode=exec doc=ax-zero class=full exit=3 codes=locator-zero page=ax.html
+exec-ax-ambiguous-full           mode=exec doc=ax-ambiguous class=full exit=3 codes=locator-ambiguous page=ax.html
+exec-ax-ordinal-range-full       mode=exec doc=ax-ordinal-range class=full exit=3 codes=locator-ordinal-range page=ax.html
 exec-attr-absent                 mode=exec doc=attr-absent exit=3 codes=attr-absent
 exec-vacuous                     mode=exec doc=vacuous exit=5 witness=5
 exec-console-light               mode=exec doc=console exit=0 page=console-lines.html

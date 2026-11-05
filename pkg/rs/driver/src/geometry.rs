@@ -131,24 +131,42 @@ impl CdpPage {
     pub(crate) fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
         self.gate(Capability::Layout)?;
         let mut selectors = String::new();
+        let mut matched: Vec<String> = Vec::new();
         for locator in elide {
-            let (_, quoted, _) = self.parts(locator)?;
-            selectors.push_str(&format!("{quoted},"));
+            if self.is_ax(locator) {
+                // An elide locator that matches nothing elides nothing,
+                // the same as an empty selector.
+                let (backends, _) = self.ax_soft(locator)?;
+                for backend in backends {
+                    matched.push(self.ax_object(backend)?);
+                }
+            } else {
+                let (_, quoted, _) = self.parts(locator)?;
+                selectors.push_str(&format!("{quoted},"));
+            }
         }
         let selectors = format!("[{selectors}]");
-        let script = format!(
-            "(function(){{const skip={{}};\
-             for(const s of {selectors}){{for(const e of document.querySelectorAll(s)){{skip[e]=1;}}}}\
+        let sum = "const skip={};\
+             for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip[e]=1;}}\
+             for(const e of matched){skip[e]=1;}\
              let sum=0;const shifts=window.__webprobeShifts||[];\
-             for(const entry of shifts){{\
+             for(const entry of shifts){\
              if(entry.h)continue;\
              let elided=false;\
-             for(const node of (entry.s||[])){{\
-             if(node&&(skip[node]===1)){{elided=true;break;}}}}\
-             if(!elided)sum+=entry.v;}}\
-             return JSON.stringify({{cls:sum}});}})()"
-        );
-        let read = self.evaluate_json(&script)?;
+             for(const node of (entry.s||[])){\
+             if(node&&(skip[node]===1)){elided=true;break;}}\
+             if(!elided)sum+=entry.v;}\
+             return JSON.stringify({cls:sum});"
+            .replace("{selectors}", &selectors);
+        let read = if matched.is_empty() {
+            let script = format!("(function(){{const matched=[];{sum}}})()");
+            self.evaluate_json(&script)?
+        } else {
+            // The matched elements join as the call's own arguments:
+            // membership needs their identity, and no handle stays
+            // behind on the page.
+            self.ax_call_over(&matched, &sum)?
+        };
         read.get("cls").and_then(Json::as_f64).ok_or_else(|| {
             PageError::Backend(Error::Protocol("the cls read answered no score".into()))
         })
@@ -307,6 +325,22 @@ impl CdpPage {
     where
         T: serde::de::DeserializeOwned,
     {
+        if self.is_ax(target) {
+            let (matched, count) = if all {
+                self.ax_every(target)?
+            } else {
+                let (backend, count) = self.ax_single(target)?;
+                (vec![backend], count)
+            };
+            let mut answers = Vec::new();
+            for backend in matched {
+                answers.push(self.ax_body(backend, count, body)?);
+            }
+            let read = json!({ "v": answers });
+            return serde_json::from_value(read["v"].clone()).map_err(|error| {
+                PageError::Backend(Error::Protocol(format!("the read: {error}")))
+            });
+        }
         let (_, selector, ordinal) = self.parts(target)?;
         let script = format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});const N=l.length;\

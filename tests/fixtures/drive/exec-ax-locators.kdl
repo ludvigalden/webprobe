@@ -1,0 +1,36 @@
+// The role/label resolution journey on the full class: exact, substring
+// and regex name matching; the labellable-role label; the ordinal in
+// document order; and the aria-hidden duplicate that client-side
+// ignored filtering must drop, or the exact-name button read would be
+// the ambiguous one.
+probe "exec-ax-locators" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "role=heading" as=heading
+        expect "${heading}" eq "Accessibility fixture"
+        text "role=button[name=\"Save draft\"]" as=save
+        expect "${save}" eq "Save draft" label="exact name"
+        text "role=button[name~=\"SEND\"]" as=send
+        expect "${send}" eq "Send report" label="substring name, case-insensitive"
+        text "role=button[name=/re.ort/]" as=send-again
+        expect "${send-again}" eq "Send report" label="regex name, unanchored"
+        text "role=button[name=\"Send report\"]" as=one-send
+        expect "${one-send}" eq "Send report" label="the aria-hidden duplicate never matches"
+        text "label=\"E-postadress\"" as=mail
+        expect "${mail}" eq "" label="a labelled textbox reads"
+        fill "label=\"E-postadress\"" "user@example.test"
+        text "css=#fill-log" as=filled
+        expect "${filled}" eq "mail:user@example.test" label="the labelled element receives input"
+        count "role=listitem" as=items
+        expect "${items}" eq "3"
+        text "role=listitem~2" as=second
+        expect "${second}" eq "beta" label="ordinal in document order"
+        text "role=status" as=status
+        expect "${status}" eq "Kod skickad" label="an unnamed role"
+        click "role=button[name=\"Send report\"]"
+        text "css=#click-log" as=clicked
+        expect "${clicked}" eq "send+" label="the matched element is interactable"
+    }
+}

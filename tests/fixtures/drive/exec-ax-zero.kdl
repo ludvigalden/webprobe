@@ -1,0 +1,12 @@
+// A label that names a heading's text still matches nothing: label is
+// restricted to the labellable roles, so a name another role carries
+// never answers.
+probe "exec-ax-zero" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "label=\"Accessibility fixture\"" as=absent
+        expect "${absent}" eq "unreachable"
+    }
+}

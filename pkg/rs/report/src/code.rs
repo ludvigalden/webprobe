@@ -50,6 +50,10 @@ codes! {
         "a single-element locator matched no element";
     LocatorAmbiguous => "locator-ambiguous", Error,
         "a single-element locator matched more than one element";
+    LocatorOrdinalRange => "locator-ordinal-range", Error,
+        "a locator ordinal beyond the count its locator matched, naming the count";
+    LocatorAxScope => "locator-ax-scope", Error,
+        "a role or label locator used where the accessibility tree cannot scope it";
     AttrAbsent => "attr-absent", Error,
         "the element exists but lacks the attribute read";
     ValueAbsent => "value-absent", Error,
