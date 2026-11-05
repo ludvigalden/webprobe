@@ -26,8 +26,8 @@ pub(crate) const CASES: &[(&str, Case)] = &[
     ("contexts", contexts),
 ];
 
-/// The verdicts recorded against the verified nightly; the binding leg
-/// asserts every case against exactly these.
+/// The verdicts recorded against the verified managed build; the
+/// binding leg asserts every case against exactly these.
 pub(crate) fn recorded(case: &str) -> &'static [(&'static str, bool)] {
     match case {
         "tripwire" => &[
@@ -54,7 +54,10 @@ pub(crate) fn recorded(case: &str) -> &'static [(&'static str, bool)] {
             ("load-burst-reported", true),
             ("post-load-fetch-reported", true),
             ("console-error-observable", true),
-            ("exception-thrown-observable", false),
+            // Present on the verified build; the nightly override never
+            // emits Runtime.exceptionThrown, which the divergence leg
+            // reports.
+            ("exception-thrown-observable", true),
         ],
         "cascade" => &[
             ("cascade-display", true),

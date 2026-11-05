@@ -340,11 +340,6 @@ pub(crate) fn execute(
     if interp.class == "light" && !matches!(interp.guards.csp_violation, GuardMode::Off) {
         interp.declare_limit(Limitation::CspUnobservableOnLight);
     }
-    // Uncaught exceptions are likewise: recorded against the verified
-    // nightly, which answers no Runtime.exceptionThrown.
-    if interp.class == "light" && !matches!(interp.guards.page_error, GuardMode::Off) {
-        interp.declare_limit(Limitation::PageErrorsUnobservableOnLight);
-    }
     interp.seed(program, origins, sets);
     interp.body(&program.body)?;
     interp.finish()

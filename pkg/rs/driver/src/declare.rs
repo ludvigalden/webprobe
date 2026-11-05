@@ -42,15 +42,15 @@ pub const FULL: Declaration = declare(&[
 
 const _: () = assert!(FULL.all_yes(), "the full class declares every capability");
 
-/// The light class: lightpanda, as verified at revision 63665f81. DOM and
-/// script without layout or paint.
+/// The light class: lightpanda, as verified at 1.0.2 (the managed
+/// default). DOM and script without layout or paint.
 pub const LIGHT: Declaration = declare(&[
     (Dom, Yes),
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
     // Fetch.enable is accepted but intercepts nothing on the verified
-    // nightly: a route-aborted script still runs (recorded probe,
+    // build: a route-aborted script still runs (recorded probe,
     // 2026-11-04). An accepted reply is not behaviour.
     (FetchRouting, No),
     (CookieJar, Yes),
@@ -63,23 +63,22 @@ pub const LIGHT: Declaration = declare(&[
     (CertIgnore, Yes),
     // No ServiceWorker domain exists and navigator.serviceWorker is
     // absent on the verified build: there is nothing to block. Recorded
-    // against 63665f81 by the light capability probes.
+    // against 1.0.2 by the light capability probes.
     (SwBlock, No),
     // navigator.serviceWorker is absent; a registration cannot even be
-    // attempted. Recorded against 63665f81 by the light capability
-    // probes.
+    // attempted. Recorded against 1.0.2 by the light capability probes.
     (SwRegister, No),
     // Browser.setDownloadBehavior is accepted, but no file ever lands:
-    // an accepted reply is not behaviour. Recorded against 63665f81 by
+    // an accepted reply is not behaviour. Recorded against 1.0.2 by
     // the light capability probes.
     (Downloads, No),
     // queryAXTree answers by node id and marks a display:none subtree
-    // ignored — recorded against 63665f81 — but the cross-class locator
+    // ignored — recorded against 1.0.2 — but the cross-class locator
     // comparison it exists for has not been made, so support stays
     // pending that recorded verification.
     (AxTree, Pending),
     // No Log, console or loadingFailed event observes a content-security
-    // policy violation on the verified build. Recorded against 63665f81
+    // policy violation on the verified build. Recorded against 1.0.2
     // by the light capability probes.
     (CspEvents, No),
     (Layout, No),
@@ -94,15 +93,16 @@ pub const LIGHT: Declaration = declare(&[
     (PersistentProfile, No),
     (Extensions, No),
     (ClientCert, No),
-    // The layout-API tripwire was proven on 63665f81 (isolated-world
-    // wrap, addBinding round-trip) and again when the product form was
-    // landed: a wrapped eval answers JSON, a layout read refuses.
+    // The layout-API tripwire was proven on the verified light build
+    // (isolated-world wrap, addBinding round-trip) and again when the
+    // product form was landed: a wrapped eval answers JSON, a layout
+    // read refuses.
     (EvalScript, Yes),
 ]);
 
-/// The conservative light set: the 63665f81 declaration with its
-/// pending entries floored — every verified light revision's worst
-/// case in one. Recompute whenever a revision is verified or retired.
+/// The conservative light set: the 1.0.2 declaration with its pending
+/// entries floored — every verified light revision's worst case in
+/// one. Recompute whenever a revision is verified or retired.
 pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Dom, Yes),
     (Js, Yes),
@@ -178,10 +178,7 @@ const _: () = assert!(
 /// declaration follows the binary, never the class declared for it: a
 /// lightpanda under a full declaration still refuses what only a
 /// rendering engine has.
-const VERIFIED: &[(&str, Declaration)] = &[
-    ("1.0.0-nightly.6736+63665f81", LIGHT),
-    ("156.0.8078.73", FULL),
-];
+const VERIFIED: &[(&str, Declaration)] = &[("1.0.2", LIGHT), ("156.0.8078.73", FULL)];
 
 /// The declaration a verified version was recorded against.
 fn recorded(version: &str) -> Option<Declaration> {

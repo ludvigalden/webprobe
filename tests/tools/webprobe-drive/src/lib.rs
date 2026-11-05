@@ -21,10 +21,10 @@ use webprobe_lease::{
     locate_with, now_ms,
 };
 
-/// The nightly lightpanda, the light default unless `--light` says
-/// otherwise; always by path, because an older build shadows it on
-/// PATH.
-const LIGHT_DEFAULT: &str = "/mnt/devbox/bin/lightpanda";
+/// The nightly lightpanda, the retired revision the unknown-override
+/// case runs: an explicit override whose version matches no verified
+/// revision. Always by path, because an older build shadows it on PATH.
+const NIGHTLY: &str = "/mnt/devbox/bin/lightpanda";
 /// Where the kernel names its ephemeral port window; a serve port the
 /// driver picked must lie below it.
 const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
@@ -98,8 +98,10 @@ impl Browser {
 }
 
 /// The suite entry point: flags, the manifest, every case in order.
+/// `--light` names an explicit light override; without it every light
+/// case runs the managed install, the class's default.
 pub fn run() -> ExitCode {
-    let mut light = LIGHT_DEFAULT.to_owned();
+    let mut light = String::new();
     let mut binary = String::new();
     let mut fixtures = PathBuf::from("tests/fixtures/drive");
     let mut only = String::new();
@@ -461,8 +463,8 @@ fn drive(
     result
 }
 
-/// The browser a case drives: the managed chromium for the full class,
-/// the named lightpanda for the light class.
+/// The browser a case drives: the managed install for the full class
+/// and, unless `--light` named an override, for the light class too.
 fn browser(full: bool, light: &str) -> Result<Browser, String> {
     if full {
         let (binary, version) = managed("chromium")?;
@@ -472,15 +474,20 @@ fn browser(full: bool, light: &str) -> Result<Browser, String> {
             version: Some(version),
         });
     }
-    let binary = PathBuf::from(light);
-    match binary.is_file() {
-        true => Ok(Browser {
-            binary,
-            class: Class::Light,
-            version: None,
-        }),
-        false => Err(format!("{} is not a file; pass --light", light)),
-    }
+    let (binary, version) = if light.is_empty() {
+        managed("lightpanda")?
+    } else {
+        let binary = PathBuf::from(light);
+        if !binary.is_file() {
+            return Err(format!("{} is not a file; pass --light", light));
+        }
+        (binary, String::new())
+    };
+    Ok(Browser {
+        binary,
+        class: Class::Light,
+        version: (!version.is_empty()).then_some(version),
+    })
 }
 
 /// A managed install's binary and version through its `current`
@@ -1255,9 +1262,10 @@ fn crashed_mid_run(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(),
     no_processes(&browser.pattern())
 }
 
-/// An override whose version matches no verified revision: the run
-/// proceeds on the conservative set, says so in run.json, and still
-/// stops at the first node without an executor.
+/// An override whose version matches no verified revision: the retired
+/// nightly, run through `webprobe run` to exit 4 at its first provider
+/// call — no transport answers it — with the conservative light set
+/// and its note in `run.json`.
 fn unknown_light(
     binary: &str,
     fixtures: &Path,
@@ -1267,10 +1275,26 @@ fn unknown_light(
     if binary.is_empty() {
         return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
     }
-    let (managed, version) = managed("lightpanda")?;
-    let copy = dir.join("lightpanda-copy");
-    fs::copy(&managed, &copy).map_err(|e| format!("{}: {e}", managed.display()))?;
-    set_executable(&copy)?;
+    let override_path = PathBuf::from(NIGHTLY);
+    if !override_path.is_file() {
+        return Err(format!(
+            "{} is not a file; the unknown-override case runs the retired nightly",
+            override_path.display()
+        ));
+    }
+    // The override's own version line is the oracle the run's identity
+    // must name, verbatim and unverified.
+    let probed = Command::new(&override_path)
+        .arg("version")
+        .output()
+        .map_err(|e| format!("{} version: {e}", override_path.display()))?;
+    let version = String::from_utf8_lossy(&probed.stdout).trim().to_owned();
+    if version.is_empty() {
+        return Err(format!(
+            "{} version printed nothing",
+            override_path.display()
+        ));
+    }
     let root = dir.join("root");
     fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
     let doc = fs::read(fixtures.join("light.kdl")).map_err(|e| e.to_string())?;
@@ -1282,7 +1306,7 @@ fn unknown_light(
     let mut command = Command::new(binary);
     command
         .args(["run", "--light-binary"])
-        .arg(&copy)
+        .arg(&override_path)
         .arg("--root")
         .arg(&root)
         .env_clear()
@@ -1738,17 +1762,15 @@ fn exec_case(
             command.arg(arg);
         }
         command.arg("--root").arg(&root);
-        if !case.class {
+        if !case.class && !light.is_empty() {
             command.arg("--light-binary").arg(light);
         }
         command
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
-            .env("XDG_STATE_HOME", &state);
-        if case.class {
-            command.env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
-        }
+            .env("XDG_STATE_HOME", &state)
+            .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
         for (name, value) in &case.envs {
             command.env(name, value);
         }
@@ -1950,6 +1972,40 @@ fn exec_case(
         .ok_or("run.json names no exit_code")?;
     if record_exit != json!(want) {
         return Err(format!("run.json exit_code {record_exit:?} is not {want}"));
+    }
+    // The default light leg resolves the managed install: every light
+    // run's record names it, its identity verified against the pinned
+    // revision, speaking the light declaration. An explicit --light
+    // override stands outside this witness.
+    if light.is_empty() && record["browser"]["class"].as_str() == Some("light") {
+        let launch = &record["browser"]["launch"];
+        if !launch.is_null() {
+            let (_, version) = managed("lightpanda")?;
+            let browser = &record["browser"];
+            if browser["source"].as_str() != Some("managed") {
+                return Err(format!(
+                    "a default light run resolved source {:?}, not the managed install",
+                    browser["source"]
+                ));
+            }
+            if browser["version"].as_str() != Some(version.as_str()) {
+                return Err(format!(
+                    "a default light run resolved version {:?}, not the managed {version:?}",
+                    browser["version"]
+                ));
+            }
+            let identity = &launch["identity"];
+            if identity["verified"].as_bool() != Some(true) {
+                return Err(format!(
+                    "the default light identity {identity:?} claims no verification"
+                ));
+            }
+            if identity["declaration"].as_str() != Some("light") {
+                return Err(format!(
+                    "the default light identity {identity:?} speaks not the light declaration"
+                ));
+            }
+        }
     }
     if let Some(count) = case.serves {
         check_serves(&record, count)?;
@@ -2268,17 +2324,15 @@ fn live_command(
         command.arg(arg);
     }
     command.arg("--root").arg(&repo);
-    if !case.class {
+    if !case.class && !light.is_empty() {
         command.arg("--light-binary").arg(light);
     }
     command
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
-        .env("XDG_STATE_HOME", &state);
-    if case.class {
-        command.env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
-    }
+        .env("XDG_STATE_HOME", &state)
+        .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
     for (name, value) in &case.envs {
         command.env(name, value);
     }
@@ -2623,6 +2677,9 @@ fn released_clean(record: &Value, light: &str, case: &Case) -> Result<(), String
     let pattern = if case.class {
         let (binary, _) = managed("chromium")?;
         binary.display().to_string()
+    } else if light.is_empty() {
+        let (binary, _) = managed("lightpanda")?;
+        format!("{} serve", binary.display())
     } else {
         format!("{light} serve")
     };
@@ -3041,11 +3098,11 @@ fn hold_policy_run(
     for arg in extra_args {
         command.arg(arg);
     }
+    command.arg("--root").arg(root);
+    if !light.is_empty() {
+        command.arg("--light-binary").arg(light);
+    }
     command
-        .arg("--root")
-        .arg(root)
-        .arg("--light-binary")
-        .arg(light)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", home)

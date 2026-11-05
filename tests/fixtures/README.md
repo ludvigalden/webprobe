@@ -614,11 +614,13 @@ install is a loud failure, never an elision.
 
 `drive/` is the real-browser work-test suite, run by
 `tests/tools/webprobe-drive`. Unlike every suite above it drives real
-browsers: the full class resolves the managed chromium through its
-`current` symlink, the light class runs the binary `--light` names (the
-nightly lightpanda at `/mnt/devbox/bin/lightpanda` by default), and a
-missing browser — or a missing `--binary webprobe` where a case needs
-the real binary — is a loud suite failure, never a skip. Every browser
+browsers: both classes resolve their managed install through its
+`current` symlink by default, and a missing browser — or a missing
+`--binary webprobe` where a case needs the real binary — is a loud
+suite failure, never a skip. (`--light` names an explicit light
+override; nothing passes one by default, so the light leg runs the
+managed build and its record is checked to name the managed source,
+the verified identity and the light declaration.) Every browser
 goes through the lease's `launch` under a real grant with a scope, and
 `/usr/bin/pgrep` is the second instrument for the teardown checks. The
 cases: a journey per class (connect proven by `Browser.getVersion`,
@@ -630,11 +632,12 @@ checks the serve port lies below the kernel's ephemeral window); a
 SIGSTOPped full browser whose bounded close and whole-scope release
 still end with an empty scope; a light browser killed while the
 handshake stalls and one killed while a call waits, both failing
-`backend-crashed` by name; and an override built from the managed
-lightpanda, whose version matches no verified revision, run through
-`webprobe run` to exit 4 at its first provider call — no transport
-answers it — with the conservative light set
-and its note in `run.json`. The exec cases run whole documents
+`backend-crashed` by name; and the retired nightly lightpanda
+(`/mnt/devbox/bin/lightpanda`), an explicit override whose version
+matches no verified revision, run through `webprobe run` to exit 4 at
+its first provider call — no transport answers it — with the
+conservative light set and its note in `run.json`. The exec cases run
+whole documents
 through the real binary against loopback pages; the `witness=` rows
 are the exit-row census, one real-browser witness per reachable exit
 row: a FAIL (1), a locator-zero error (3), a browser killed mid-drive

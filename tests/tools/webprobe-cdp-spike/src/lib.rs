@@ -1,6 +1,6 @@
 //! The lightpanda capability probes: one behaviour per case, driven
 //! over the driver's own CDP transport against a leased light binary.
-//! The binding leg asserts recorded verdicts; the managed leg compares.
+//! The managed leg asserts recorded verdicts; the nightly leg compares.
 
 use std::fs;
 use std::io::{Read as _, Write as _};
@@ -19,9 +19,10 @@ use webprobe_lease::{
 
 mod cases;
 
-/// The nightly lightpanda the verdicts are recorded against; always by
+/// The nightly lightpanda the divergence leg drives: an explicit
+/// override whose revision the verification table retired; always by
 /// path, because an older build shadows it on PATH.
-const LIGHT_DEFAULT: &str = "/mnt/devbox/bin/lightpanda";
+const NIGHTLY_DEFAULT: &str = "/mnt/devbox/bin/lightpanda";
 
 /// One suite verdict line; the run exits 1 on any binding-leg failure.
 #[derive(Default)]
@@ -80,10 +81,10 @@ impl Browser {
 
 /// The suite entry point: flags, both binaries, every case in order.
 pub fn run() -> ExitCode {
-    let mut light = LIGHT_DEFAULT.to_owned();
+    let mut nightly = NIGHTLY_DEFAULT.to_owned();
     let mut fixtures = PathBuf::from("tests/fixtures/spike");
     let mut only: Vec<String> = Vec::new();
-    let mut skip_managed = false;
+    let mut skip_nightly = false;
     let mut words: std::vec::IntoIter<String> =
         std::env::args().skip(1).collect::<Vec<_>>().into_iter();
     while let Some(word) = words.next() {
@@ -92,35 +93,41 @@ pub fn run() -> ExitCode {
             None => format!("cdp-spike: {flag} wants a value"),
         };
         match word.as_str() {
-            "--light" => light = value("--light", &mut words),
+            "--nightly" => nightly = value("--nightly", &mut words),
             "--fixtures" => fixtures = PathBuf::from(value("--fixtures", &mut words)),
             "--only" => only.push(value("--only", &mut words)),
-            "--no-managed" => skip_managed = true,
+            "--no-nightly" => skip_nightly = true,
             other => {
                 eprintln!("webprobe-cdp-spike: unknown flag {other:?}");
                 return ExitCode::from(2);
             }
         }
     }
-    let binding = Browser {
-        binary: PathBuf::from(&light),
-        version: None,
-        must_verify: true,
-        label: "nightly",
+    let binding = match managed_lightpanda() {
+        Ok(managed) => managed,
+        Err(why) => {
+            eprintln!("webprobe-cdp-spike: {why}");
+            return ExitCode::from(2);
+        }
     };
-    if !binding.binary.is_file() {
-        eprintln!("webprobe-cdp-spike: {} is not a file; pass --light", light);
-        return ExitCode::from(2);
-    }
-    let managed = match skip_managed {
+    let nightly_leg = match skip_nightly {
         true => None,
-        false => match managed_lightpanda() {
-            Ok(managed) => Some(managed),
-            Err(why) => {
-                eprintln!("webprobe-cdp-spike: {why}");
+        false => {
+            let binary = PathBuf::from(&nightly);
+            if !binary.is_file() {
+                eprintln!(
+                    "webprobe-cdp-spike: {} is not a file; pass --nightly or --no-nightly",
+                    nightly
+                );
                 return ExitCode::from(2);
             }
-        },
+            Some(Browser {
+                binary,
+                version: None,
+                must_verify: false,
+                label: "nightly",
+            })
+        }
     };
     let mut report = Report::default();
     for (name, case) in cases::CASES {
@@ -128,13 +135,13 @@ pub fn run() -> ExitCode {
             continue;
         }
         report.check(
-            &format!("{name}-nightly"),
+            &format!("{name}-managed"),
             run_case(name, *case, &binding, &fixtures, true),
         );
-        if let Some(managed) = &managed {
+        if let Some(nightly) = &nightly_leg {
             report.check(
-                &format!("{name}-managed"),
-                run_case(name, *case, managed, &fixtures, false),
+                &format!("{name}-nightly"),
+                run_case(name, *case, nightly, &fixtures, false),
             );
         }
     }
@@ -142,7 +149,7 @@ pub fn run() -> ExitCode {
 }
 
 /// One case on one binary: the lab, the case, the teardown, and (on the
-/// binding leg) the verdict comparison. The managed leg fails only on
+/// binding leg) the verdict comparison. The nightly leg fails only on
 /// operational errors; verdict divergence is the evidence it gathers.
 fn run_case(
     name: &str,
@@ -269,7 +276,7 @@ fn managed_lightpanda() -> Result<Browser, String> {
     Ok(Browser {
         binary,
         version: Some(version),
-        must_verify: false,
+        must_verify: true,
         label: "managed",
     })
 }
@@ -283,9 +290,9 @@ fn scratch(name: &str) -> Result<PathBuf, String> {
 }
 
 /// A leased browser with a scope, connected and proved, in `dir`'s own
-/// ledger. The identity the probe resolves must match the binary's
-/// standing: a verified revision for the nightly, the conservative set
-/// for the managed build.
+/// ledger. The resolved identity must match the binary's standing:
+/// verified for the managed build, the conservative set for the
+/// retired nightly override.
 fn lab(browser: &Browser, dir: &Path) -> Result<Lab, String> {
     let ledger: &'static webprobe_lease::Ledger = Box::leak(Box::new(
         locate_with(

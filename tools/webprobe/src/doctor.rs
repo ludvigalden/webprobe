@@ -485,27 +485,29 @@ fn kind_checks(
     KindChecks { checks, current }
 }
 
-/// A kind with nothing installed. Light runs use the given lightpanda
-/// by default, so an absent managed one is expected; an absent chromium
-/// stops every full run that names no override.
+/// A kind with nothing installed. Both classes resolve their managed
+/// install by default, so an absent one stops that class's runs when
+/// no override is given; the shell variant is flag-selected only, so
+/// its absence is expected.
 fn absent_check(kind: Kind, overridden: bool) -> Check {
     let name = format!("current:{}", kind.spelling());
     let why = format!("absent: no {} is installed", kind.spelling());
     match kind {
         _ if overridden => Check::ok(name, format!("{why}; the given override is used instead")),
-        Kind::Lightpanda => Check::ok(
-            name,
-            format!(
-                "{why}; light runs take --light-binary or {}",
-                resolve::LIGHT_BINARY_ENV
-            ),
-        ),
         Kind::HeadlessShell => Check::ok(
             name,
             format!(
                 "{why}; runs select it only through --variant headless-shell or {}, never \
                  automatically",
                 resolve::VARIANT_ENV
+            ),
+        ),
+        Kind::Lightpanda => Check::fail(
+            name,
+            Some(Code::LightpandaMissing.spelling()),
+            format!(
+                "{why} and no override is given, so `run` on class light would stop; install one \
+                 with `webprobe browsers install --lightpanda` or pass --light-binary"
             ),
         ),
         Kind::Chromium => Check::fail(

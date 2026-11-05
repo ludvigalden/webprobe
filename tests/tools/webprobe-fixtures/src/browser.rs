@@ -77,8 +77,9 @@ pub(crate) fn arrange(
         let source = match spec {
             // The CDP-speaking stand-in this tool re-executes.
             "cdpstub" => Some(cdp_stub(scratch, stub, None, arranged.trace.as_deref())?),
-            // The same stand-in answering a light nightly's version line,
-            // so a full-declared run resolves a lightpanda declaration.
+            // The same stand-in answering the verified light build's
+            // version line, so a full-declared run resolves a lightpanda
+            // declaration.
             "cdpstub-light" => Some(cdp_stub(
                 scratch,
                 stub,

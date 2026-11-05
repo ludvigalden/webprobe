@@ -1,14 +1,13 @@
 # The real-browser work tests. Every case drives a real browser
-# through the lease and the CDP driver: the full class resolves the
-# managed chromium install, the light class runs the binary --light
-# names (the nightly lightpanda by default). A missing browser, or a
-# missing webprobe binary where a case needs one, is a loud suite
-# failure, never a skip. Cases run in order, each in its own scratch.
-# The exec cases run the real webprobe binary end to end against a
-# loopback fixture page: the document's {{CLASS}} and {{BASE}} are
-# rewritten per case, the run tree is inspected (exit code, named
-# codes, executed checks, per-step durations), and each output
-# encoding is exercised once.
+# through the lease and the CDP driver: both classes resolve their
+# managed install by default (an explicit --light names a light
+# override). A missing browser, or a missing webprobe binary where a
+# case needs one, is a loud suite failure, never a skip. Cases run in
+# order, each in its own scratch. The exec cases run the real webprobe
+# binary end to end against a loopback fixture page: the document's
+# {{CLASS}} and {{BASE}} are rewritten per case, the run tree is
+# inspected (exit code, named codes, executed checks, per-step
+# durations), and each output encoding is exercised once.
 #
 # case                        options
 drive-full-journey                class=full
@@ -74,6 +73,7 @@ exec-wait-timeout-full           mode=exec doc=wait-timeout class=full exit=3 co
 exec-animations-full             mode=exec doc=animations class=full exit=0 page=waits.html
 exec-guard-console-light         mode=exec doc=guard-console exit=1 page=console-error.html stdout=guard/console
 exec-guard-page-error-full       mode=exec doc=guard-page-error class=full exit=1 page=page-error.html stdout=guard/page-error
+exec-guard-page-error-light      mode=exec doc=guard-page-error class=light exit=1 page=page-error.html stdout=guard/page-error
 exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
 exec-guard-csp-light             mode=exec doc=guard-csp exit=0 page=csp.html limits=csp-unobservable-on-light
 exec-guard-external              mode=exec doc=guard-external exit=4 codes=driver-unavailable page=exec.html stdout=external

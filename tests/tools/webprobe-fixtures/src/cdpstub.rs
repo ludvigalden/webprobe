@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 use tungstenite::{Message, accept};
 
 /// The identity the light stand-in answers `--version` with: the one
-/// verified nightly revision.
-const NIGHTLY: &str = "1.0.0-nightly.6736+63665f81";
+/// verified light version, the managed default.
+const LIGHT_VERSION: &str = "1.0.2";
 
 /// Run the stand-in; `args` are the browser argv after the mode word.
 /// A `--webprobe-fixture-trace=<path>` argument names the file every
@@ -39,8 +39,8 @@ pub fn main(mode: &str, args: &[String]) -> ExitCode {
     }
     let chromium = match mode {
         "chromium" => true,
-        // The chromium launch shape answering a light nightly's version
-        // line: the plan/driver skew a full-declared run can be fed.
+        // The chromium launch shape answering the light version line:
+        // the plan/driver skew a full-declared run can be fed.
         "chromium-light" => true,
         "lightpanda" => false,
         other => {
@@ -49,18 +49,18 @@ pub fn main(mode: &str, args: &[String]) -> ExitCode {
         }
     };
     // The version form answers the line the identity reads; the skew
-    // mode names the verified light nightly as a chromium would.
+    // mode names the verified light version as a chromium would.
     if args
         .iter()
         .any(|arg| arg == "--version" || (!chromium && arg == "version"))
     {
-        let light_nightly = mode == "chromium-light";
+        let light_line = mode == "chromium-light";
         println!(
             "{}",
-            match (chromium, light_nightly) {
-                (_, true) => format!("lightpanda {NIGHTLY}"),
+            match (chromium, light_line) {
+                (_, true) => format!("lightpanda {LIGHT_VERSION}"),
                 (true, _) => "Fixture Chromium stand-in".to_owned(),
-                _ => format!("lightpanda {NIGHTLY}"),
+                _ => format!("lightpanda {LIGHT_VERSION}"),
             }
         );
         return ExitCode::SUCCESS;

@@ -1,5 +1,5 @@
 probe "exec-guard-page-error" {
-    class full
+    class {{CLASS}}
     base "{{BASE}}"
     guard page-error=fail
     page {
