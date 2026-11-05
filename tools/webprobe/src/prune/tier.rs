@@ -3,6 +3,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::str::FromStr;
@@ -61,6 +62,52 @@ pub(crate) fn ulid_name(name: &str) -> Option<Ulid> {
     Ulid::from_str(name)
         .ok()
         .filter(|id| id.to_string() == name)
+}
+
+/// What a run tree's own liveness lock (`run.lock`, held by a vet for
+/// its lifetime) proved about a run the ledger could not answer for.
+/// Only a free lock plus a final record proves death, judged by the
+/// caller; everything else stays unknown, never dead.
+#[derive(Debug)]
+pub(crate) enum RunLock {
+    /// The lock is held: the run lives.
+    Live,
+    /// The lock was free: whoever held it is gone.
+    Dead,
+    /// The lock could not be probed; why names the failure.
+    Unknown(String),
+}
+
+/// Probe the run tree's `run.lock` without creating or changing
+/// anything. A free lock is released at once, when the probe's own
+/// descriptor closes.
+pub(crate) fn run_lock(dir: &Path) -> RunLock {
+    let path = dir.join("run.lock");
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) => return RunLock::Unknown(format!("{}: {error}", path.display())),
+    };
+    match file.metadata() {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return RunLock::Unknown(format!("{}: not a regular file", path.display())),
+        Err(error) => return RunLock::Unknown(format!("{}: {error}", path.display())),
+    }
+    // SAFETY: the descriptor is open for the duration of the call.
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc == 0 {
+        RunLock::Dead
+    } else {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            RunLock::Live
+        } else {
+            RunLock::Unknown(format!("{}: {error}", path.display()))
+        }
+    }
 }
 
 /// What a final record says about the run's end.

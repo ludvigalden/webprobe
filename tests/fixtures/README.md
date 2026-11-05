@@ -199,7 +199,9 @@ through the binary by `fault/` (below), not only at the crate seam.
 Every run directory a case leaves must hold `events.ndjson`,
 `result.json` and `run.json`, each opening with `schemaVersion` 1 (on
 every ndjson line), and `run.json` must report the exit the process
-returned. A final `run.json` carries `finished_at_ms`, a wall-clock
+returned. A vet's run directory also holds `run.lock`, its liveness
+lock, held for the vet's lifetime and free once the process has
+exited. A final `run.json` carries `finished_at_ms`, a wall-clock
 time at or after the start its run id encodes. A case that leaves a run
 directory also runs at `--format ndjson --level trace` and
 `--format json --level trace`; the stream must equal `events.ndjson`
@@ -237,7 +239,13 @@ run by the same tool after the vet and report suites; its options are
 listed at the head of `prune/expect.txt`. Each case seeds a runs root
 under its own `XDG_STATE_HOME` and lays out its own ledger, in which a
 seeded run is proved dead (a free grant lock), live (a grant the harness
-holds for the whole run) or unknown (no lock file at all). The binary
+holds for the whole run) or unknown (no lock file at all). A vet run
+holds no grant, so its liveness is its own `run.lock`: the vet kinds
+seed a finished vet (a free `run.lock` beside the final `run.json`),
+a live vet (a `run.lock` the harness holds for the whole run) and an
+interrupted one (a free lock but no verdict, which stays refused), and
+`pre=vet:` runs a real `webprobe vet` whose run directory the case then
+plans over. The binary
 runs once, at `--format ndjson` unless the case asks for text, and the
 plan's tiers are read from the verdict's `entries` and `pinned` lists.
 Afterwards exactly the seeds a case names as gone are gone; everything

@@ -406,18 +406,33 @@ fn judge(entries: &mut [Entry], ledger: &webprobe_lease::Ledger, policy: &Policy
             Probed::Live => {
                 entry.why = "its grant is held".to_owned();
             }
-            Probed::Unknown { why } => {
-                entry.why = format!("liveness unknown: {why}");
-            }
+            // A run the ledger cannot answer for keeps only its own
+            // liveness: a free `run.lock` plus a final record proves
+            // death, and nothing else ever does.
+            Probed::Unknown { why } => match tier::run_lock(&entry.path) {
+                tier::RunLock::Live => {
+                    entry.why = "its run lock is held".to_owned();
+                }
+                tier::RunLock::Unknown(lock) => {
+                    entry.why = format!("liveness unknown: {why}; run.lock: {lock}");
+                }
+                tier::RunLock::Dead => {
+                    let start = entry.start_ms.unwrap_or(0);
+                    match tier::ended(&entry.path, &entry.name, start) {
+                        Ok(ended) => recorded(entry, policy, start, ended),
+                        Err(no_verdict) => {
+                            entry.why = format!(
+                                "liveness unknown: the run lock is free but run.json holds no \
+                                 verdict: {no_verdict}"
+                            );
+                        }
+                    }
+                }
+            },
             Probed::Dead => {
                 let start = entry.start_ms.unwrap_or(0);
                 match tier::ended(&entry.path, &entry.name, start) {
-                    Ok(ended) => {
-                        entry.finish_ms = Some(ended.finish_ms);
-                        let (tier, why) = tier::judged(policy, start, ended);
-                        entry.tier = tier;
-                        entry.why = why;
-                    }
+                    Ok(ended) => recorded(entry, policy, start, ended),
                     Err(why) if start > policy.now_ms => {
                         entry.tier = Tier::Fresh;
                         entry.why = format!("dated in the future; {why}");
@@ -434,6 +449,14 @@ fn judge(entries: &mut [Entry], ledger: &webprobe_lease::Ledger, policy: &Policy
             }
         }
     }
+}
+
+/// Tier a run whose death is proved by the record it left.
+fn recorded(entry: &mut Entry, policy: &tier::Policy, start_ms: u64, ended: tier::Ended) {
+    entry.finish_ms = Some(ended.finish_ms);
+    let (tier, why) = tier::judged(policy, start_ms, ended);
+    entry.tier = tier;
+    entry.why = why;
 }
 
 /// The pinned tree, listed so an operator sees it; never candidates

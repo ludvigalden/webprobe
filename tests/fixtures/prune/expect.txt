@@ -10,15 +10,21 @@
 #     default 48h), exit its recorded exit code (default 0). Kinds:
 #     dead (a finished run whose grant lock is free), live (a grant the
 #     harness holds for the whole run), unknown (never granted: no lock
-#     file), duration (no finished_at_ms; start plus duration_ms),
-#     noclock (neither clock), interim (no final exit code), legacy (a
-#     vet-<millis>-<pid> directory), escape (a symlink to a run-shaped
-#     directory outside the root), linkout (a dead run holding a symlink
-#     that points outside it), immutable (a dead run with a child made
-#     immutable, so deleting it fails without relying on permissions)
+#     file), vet (a finished vet: a free run.lock beside the final
+#     record, no grant lock), vetlive (a run.lock the harness holds for
+#     the whole run, as a live vet does), vetinterim (a free run.lock
+#     but no verdict), duration (no finished_at_ms; start plus
+#     duration_ms), noclock (neither clock), interim (no final exit
+#     code), legacy (a vet-<millis>-<pid> directory), escape (a symlink
+#     to a run-shaped directory outside the root), linkout (a dead run
+#     holding a symlink that points outside it), immutable (a dead run
+#     with a child made immutable, so deleting it fails without relying
+#     on permissions)
 # seed-many=N       N more unknown runs
 # pre=pin:label     run `runs pin` on the seed first (must exit 0)
 # pre=prune-log:    leave an earlier prune log in the runs root
+# pre=vet:label     run a real `webprobe vet` first (must exit 0); the
+#                   run directory it leaves is registered as the seed
 # ledger=file       a file where the ledger directory belongs
 # args="..."        the arguments; @label is the seed's directory name
 # tier=label:tier   the plan puts the seed in that tier (pinned: in
@@ -47,6 +53,15 @@ fresh-floor-narrows     0  seed=young/dead/3h args="prune --older-than 2h" tier=
 logs-are-not-entries    0  seed=old/dead/10d pre=prune-log: args="prune" entries=1 stdout="'logs':1"
 advisory                0  seed-many=1001 args="prune" advisory=yes entries=1001 stdout="soft ceiling"
 
+# Vet runs. A vet holds `run.lock` for its lifetime, so a free lock plus
+# a final run.json proves it dead; a held lock is live, and a verdict-
+# less dir stays unknown and refused. The pre=vet case runs a real vet.
+vet-real-fresh          0  pre=vet:real args="prune" tier=real:fresh entries=1
+vet-reclaimable-dry     0  seed=old/vet/10d args="prune --older-than 2d" tier=old:reclaimable stdout="'action':'delete'"
+vet-fresh-window        0  seed=young/vet/2h args="prune" tier=young:fresh
+vet-live-refused        0  seed=av/vetlive args="prune --older-than 2d" tier=av:live entries=1
+vet-no-verdict-refused  0  seed=iv/vetinterim/10d seed=old/vet/10d args="prune --older-than 2d" tier=iv:live tier=old:reclaimable
+
 # Apply. A selector is required for any deletion; every apply logs.
 apply-no-selector       0  seed=old/dead/10d seed=legacy/legacy args="prune --apply" log=yes log-has="'event':'plan'" stdout="no selector"
 apply-older-than        0  seed=live/live seed=unknown/unknown seed=fresh/dead/2h seed=future/dead/-2h seed=failed/dead/3d/3 seed=legacy/legacy seed=old/dead/10d seed=old2/dead/9d args="prune --apply --older-than 2d" gone=old gone=old2 log=yes log-has="'event':'deleted'" tier=old:reclaimable tier=failed:recent-failure
@@ -55,6 +70,7 @@ apply-keep-last         0  seed=a/dead/10d seed=b/dead/9d seed=c/dead/8d seed=li
 apply-max-bytes-zero    0  seed=a/dead/10d seed=b/dead/9d seed=fresh/dead/1h args="prune --apply --max-bytes 0" gone=a gone=b log=yes
 apply-max-bytes-roomy   0  seed=a/dead/10d seed=b/dead/9d args="prune --apply --max-bytes 1000000000" log=yes stdout="deleted 0 of 2"
 apply-link-not-followed 0  seed=link/linkout/10d args="prune --apply --older-than 2d" gone=link log=yes
+apply-vet-finished      0  seed=old/vet/10d seed=av/vetlive args="prune --apply --older-than 2d" gone=old log=yes log-has="'event':'deleted'" tier=old:reclaimable tier=av:live
 
 # Fail closed: containment, the ledger and a failed delete exit 4.
 escape-dry-run          4  seed=esc/escape/10d seed=old/dead/10d args="prune --older-than 2d" stderr="containment failed"

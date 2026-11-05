@@ -2,11 +2,12 @@
 //! directory holds, the document root, and the root-anchored read copy.
 
 use std::borrow::Cow;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kdlith_parse::{Event, Parser, Value};
 use serde_json::json;
@@ -93,6 +94,42 @@ fn verify(path: &Path, digest: &str) -> Result<(), Failure> {
             path.display()
         )))
     }
+}
+
+/// The liveness lock a vet holds for its whole lifetime: an exclusive
+/// flock on `run.lock` in the run tree, so prune can tell a live vet
+/// from a finished one without any ledger. The file is created once and
+/// never renamed or rewritten, so the flock always pins the inode a
+/// prober opens. A concurrent probe holds the lock only for an instant;
+/// anything longer is a holder this run cannot displace, so it fails
+/// closed and names the file.
+pub(crate) fn hold_run_lock(tree: &RunTree) -> Result<File, Failure> {
+    let path = tree.path().join("run.lock");
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o666)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&path)
+        .map_err(|error| persisted(&format!("{}: {error}", path.display())))?;
+    for _ in 0..50 {
+        // SAFETY: the descriptor is open for the duration of the call.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            return Ok(file);
+        }
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::EWOULDBLOCK) {
+            return Err(persisted(&format!("{}: {error}", path.display())));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    Err(persisted(&format!(
+        "{}: another process holds the run's liveness lock",
+        path.display()
+    )))
 }
 
 fn persisted(detail: &str) -> Failure {

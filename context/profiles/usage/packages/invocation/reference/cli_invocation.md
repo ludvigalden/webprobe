@@ -123,7 +123,11 @@ production pins.
 `webprobe prune` and `webprobe browsers prune` are dry runs by default;
 `--apply` acts, and `--apply` without a selector deletes nothing. Every
 candidate is containment-checked before anything is deleted, and
-anything live or of unknown liveness is refused, never removed. An
+anything live or of unknown liveness is refused, never removed. A
+leased run's liveness is its grant's lock; a vet run holds none, so it
+locks its own run directory (`run.lock`) for its lifetime instead, and
+prune proves a vet dead only when that lock is free and its `run.json`
+holds a verdict. An
 unusable ledger is an infrastructure failure (exit 4). `webprobe prune`
 tiers finished runs by age and outcome, never touches pinned runs, and
 writes a log of every apply. `webprobe browsers prune` keeps the

@@ -34,6 +34,9 @@ pub(crate) struct Run {
     /// Lease events already recorded, still owed to the terminal.
     pub(crate) pending: Vec<Event>,
     pub(crate) tree: Option<RunTree>,
+    /// The run tree's liveness lock, held by a vet for its lifetime so
+    /// prune never mistakes it for a finished run.
+    pub(crate) run_lock: Option<fs::File>,
     pub(crate) provenance: Option<input::Provenance>,
     pub(crate) limits: Vec<Limitation>,
     /// The read copy while it exists. Whoever takes it removes it, so
@@ -94,6 +97,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         fault: None,
         pending: Vec::new(),
         tree: None,
+        run_lock: None,
         provenance: None,
         limits: Vec::new(),
         read_copy: None,

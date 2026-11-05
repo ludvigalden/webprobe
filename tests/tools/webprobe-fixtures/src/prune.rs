@@ -151,9 +151,11 @@ struct Seed {
     kind: String,
 }
 
-/// A grant the harness holds for the length of one case.
+/// A grant or a run-tree lock the harness holds for the length of one
+/// case, proving its seed live.
 struct Held {
     grant: Option<Grant<'static>>,
+    lock: Option<fs::File>,
 }
 
 impl Drop for Held {
@@ -161,7 +163,39 @@ impl Drop for Held {
         if let Some(grant) = self.grant.take() {
             let _ = grant.release(&mut |_| {});
         }
+        // The file's descriptor closes, releasing the flock.
+        self.lock.take();
     }
+}
+
+/// Hold a run tree's `run.lock` exclusively for the rest of the case,
+/// as a live vet does for its whole lifetime.
+fn hold_run_lock(dir: &Path, held: &mut Vec<Held>) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = dir.join("run.lock");
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o666)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // SAFETY: the descriptor is open for the duration of the call.
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        return Err(format!(
+            "{}: flock: {}",
+            path.display(),
+            std::io::Error::last_os_error()
+        ));
+    }
+    held.push(Held {
+        grant: None,
+        lock: Some(file),
+    });
+    Ok(())
 }
 
 fn now_ms() -> u64 {
@@ -328,11 +362,35 @@ fn seed(
             run_dir(&runs.join(&id), &record(&id))?;
             id
         }
+        "vet" => {
+            // A finished vet: its own `run.lock` stands free beside the
+            // final record, and no grant lock exists at all.
+            run_dir(&runs.join(&id), &record(&id))?;
+            write(&runs.join(&id).join("run.lock"), b"")?;
+            id
+        }
+        "vetlive" => {
+            run_dir(&runs.join(&id), &record(&id))?;
+            hold_run_lock(&runs.join(&id), held)?;
+            id
+        }
+        "vetinterim" => {
+            // An interrupted vet: the lock is free but no verdict was
+            // recorded, so liveness stays unknown.
+            let mut r = record(&id);
+            r["exit_code"] = serde_json::Value::Null;
+            run_dir(&runs.join(&id), &r)?;
+            write(&runs.join(&id).join("run.lock"), b"")?;
+            id
+        }
         "live" => {
             let grant = hold(ledger, outside)?;
             id = grant.id().to_string();
             run_dir(&runs.join(&id), &record(&id))?;
-            held.push(Held { grant: Some(grant) });
+            held.push(Held {
+                grant: Some(grant),
+                lock: None,
+            });
             id
         }
         "legacy" => {
@@ -488,6 +546,44 @@ fn invoke(binary: &Path, env: &Env, args: &[String]) -> Result<Ran, String> {
     })
 }
 
+/// Run the binary once with `document` on stdin, as a vet is invoked.
+fn invoke_stdin(binary: &Path, env: &Env, args: &[String], document: &[u8]) -> Result<Ran, String> {
+    use std::io::Write as _;
+    let started = Instant::now();
+    let mut child = Command::new(binary)
+        .args(args)
+        .current_dir(&env.home)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &env.home)
+        .env("TMPDIR", &env.tmp)
+        .env("XDG_STATE_HOME", &env.state)
+        .env("WEBPROBE_LEDGER", &env.ledger)
+        .env("LANG", "C")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("spawn {}: {e}", binary.display()))?;
+    {
+        let mut stdin = child
+            .stdin
+            .take()
+            .unwrap_or_else(|| unreachable!("the child was spawned with a piped stdin"));
+        // EPIPE only means the child ended before reading it all.
+        let _ = stdin.write_all(document);
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("wait {}: {e}", binary.display()))?;
+    Ok(Ran {
+        exit: output.status.code(),
+        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        ms: started.elapsed().as_millis(),
+    })
+}
+
 struct Env {
     home: PathBuf,
     tmp: PathBuf,
@@ -565,7 +661,47 @@ fn one(binary: &Path, case: &Case, dir: &Path) -> Result<(String, Vec<String>), 
             Some(("prune-log", "")) | Some(("prune-log", _)) => {
                 write(&runs.join("prune-1.ndjson"), b"{}\n")?;
             }
-            _ => return Err(format!("pre={pre} is not pin:<label> or prune-log:")),
+            Some(("vet", label)) => {
+                let document = b"probe \"prune-vet\" {\n    class light\n    page {\n        goto \"https://a.test/\"\n        expect \"1\" eq 1\n    }\n}\n";
+                let ran = invoke_stdin(binary, &env, &["vet".to_owned()], document)?;
+                if ran.exit != Some(0) {
+                    return Err(format!(
+                        "pre=vet:{label} exited {:?}: {}",
+                        ran.exit,
+                        ran.stderr.trim()
+                    ));
+                }
+                // The run directory the vet just left, registered under
+                // the label for tier= and gone= assertions.
+                let known: Vec<String> = seeds.iter().map(|s| s.name.clone()).collect();
+                let mut found = Vec::new();
+                for entry in fs::read_dir(&runs).map_err(|e| format!("{}: {e}", runs.display()))? {
+                    let name = entry
+                        .map_err(|e| format!("{}: {e}", runs.display()))?
+                        .file_name()
+                        .to_string_lossy()
+                        .into_owned();
+                    if !known.contains(&name) {
+                        found.push(name);
+                    }
+                }
+                let [name] = found.as_slice() else {
+                    return Err(format!(
+                        "pre=vet:{label}: {} new run directories, expected one",
+                        found.len()
+                    ));
+                };
+                seeds.push(Seed {
+                    label: label.to_owned(),
+                    name: name.clone(),
+                    kind: "vet".to_owned(),
+                });
+            }
+            _ => {
+                return Err(format!(
+                    "pre={pre} is not pin:<label>, prune-log: or vet:<label>"
+                ));
+            }
         }
     }
     match case.one("ledger") {
