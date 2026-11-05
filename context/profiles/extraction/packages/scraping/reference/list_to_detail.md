@@ -1,7 +1,6 @@
-# List-to-detail loops (draft spec)
+# List-to-detail loops
 
-This page is a draft spec: webprobe is not built yet, and spellings may
-change. The full pattern document is `examples/list_to_detail.kdl`.
+The full pattern document is `examples/list_to_detail.kdl`.
 
 Read a list of links, check that it is not empty, then visit each link
 and read its detail:

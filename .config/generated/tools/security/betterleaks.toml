@@ -13,8 +13,8 @@
 # editing here: a direct edit inside the generated tree is flagged by
 # sync and never silently overwritten.
 
-title = 'secret and policy scan'
 minVersion = 'v2.0.0-rc.1'
+title = 'secret and policy scan'
 
 [extend]
 useDefault = true

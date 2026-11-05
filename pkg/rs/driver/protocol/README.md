@@ -9,17 +9,7 @@ rewrites them.
   `8b7f1d955017db8633ecae04cdfa194f731c9eff` ("Roll protocol to
   r1707781", npm `devtools-protocol@0.0.1707781`):
   <https://github.com/ChromeDevTools/devtools-protocol/tree/8b7f1d955017db8633ecae04cdfa194f731c9eff>.
-  The full-file sha256 values:
-
-  | File                               | sha256                                                             |
-  | ---------------------------------- | ------------------------------------------------------------------ |
-  | `browser_protocol.json` (upstream) | `d489df1f09c3370368ab974d78daa801af09da4f3859941925382c80e74a1d61` |
-  | `js_protocol.json` (upstream)      | `a149807d24d43d462bc6f07368d3e54fb690e9170d801d8cccbd646565c42d2f` |
-
-  The r1707781 domains here are verified domain-equivalent, modulo
-  descriptions and the `binary` type, to chromium `156.0.8078.73` for
-  every vendored domain; there is no snapshot at that exact revision.
-
+  Their full-file sha256 values are below.
 - `lightpanda.json` — the light backend's own `LP` domain
   (`clickNode`, `fillNode`), written in the upstream shape after
   `src/cdp/domains/lp.zig` in the lightpanda source at commit
@@ -29,6 +19,15 @@ rewrites them.
 - `lightpanda-methods.txt` — the vendored commands that backend
   dispatches, from the same commit's `src/cdp/domains/*.zig` dispatch
   tables, intersected with the subset.
+
+The r1707781 domains here are verified domain-equivalent, modulo
+descriptions and the `binary` type, to chromium `156.0.8078.73` for
+every vendored domain; there is no snapshot at that exact revision.
+
+| File                               | sha256                                                             |
+| ---------------------------------- | ------------------------------------------------------------------ |
+| `browser_protocol.json` (upstream) | `d489df1f09c3370368ab974d78daa801af09da4f3859941925382c80e74a1d61` |
+| `js_protocol.json` (upstream)      | `a149807d24d43d462bc6f07368d3e54fb690e9170d801d8cccbd646565c42d2f` |
 
 Which domains, commands, events and types are vendored is defined in
 one place: the allowlist in the xtask `cdp` task. Every domain's types

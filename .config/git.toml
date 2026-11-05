@@ -21,7 +21,9 @@ schema_version = 1
 #
 # Cargo.lock is committed deliberately (workspace dependencies are
 # exact-pinned and builds must be reproducible offline): the bare-name
-# include pin rescues it from the root /*.
+# include pin rescues it from the root /*. The taplo mirrored override
+# (.config/toml/.taplo.toml) needs its own pin: the managed deny
+# pattern `.taplo.toml` is unanchored and would hide it anywhere.
 
 [include]
 patterns = [
@@ -41,6 +43,7 @@ patterns = [
   "schema/**",
   "context/**",
   "taplo.toml",
+  ".config/toml/.taplo.toml",
   "README.md",
   "LICENSE",
 ]

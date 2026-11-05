@@ -1,6 +1,7 @@
-// Draft illustration: webprobe is designed but not built, and the
-// spellings may still change. `inbox` is a provider the consumer
-// declares in its own provider manifest; webprobe ships none.
+// Pattern document; accepts at `webprobe vet`. `inbox` is a provider the
+// consumer declares in its own provider manifest; webprobe ships none,
+// and no provider transport is built yet, so the `provider` step fails
+// closed with exit 4 if this document is run today.
 probe "sign-in" {
     class full
     base "http://127.0.0.1:${port}"

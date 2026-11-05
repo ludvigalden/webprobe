@@ -1,4 +1,4 @@
-# Document anatomy (draft spec)
+# Document anatomy
 
 A document has one root `probe` node. Header items sit directly under
 it; steps sit inside `page` blocks, optionally grouped in `context`

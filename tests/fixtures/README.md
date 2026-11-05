@@ -38,6 +38,18 @@ The options are:
 - `fsize=<blocks>` runs the binary under a file-size limit of that many
   512-byte blocks, with `SIGXFSZ` ignored, so a larger write fails for
   real.
+- `fault=entropy|clock` loads the harness-built preload library through
+  `LD_PRELOAD`, armed by `WEBPROBE_FIXTURES_FAULT`: `entropy` makes
+  `getrandom` refuse the run id's 10-byte read with `ENOSYS`, `clock`
+  makes `CLOCK_REALTIME` read before the epoch. The library is compiled
+  from `fault/preload.rs` by `rustc` into the run's scratch directory,
+  so the suite needs `rustc` on `PATH`; the product gets no
+  fault-injection switch of its own.
+- `probe-broken=pressure` runs the binary in a private mount namespace
+  with the PSI tree hidden by a tmpfs, so the vet probe's read of
+  `/proc/pressure/memory` genuinely fails. The namespace is the
+  harness's, never the product's, and needs `unshare` and mount
+  privileges, which the root suite run has.
 - `unpersisted=<file,…>` names run-tree record files that must be
   absent, and that `run.json` must list under `unpersisted`.
 - `run-json=` gives text `run.json` must contain.
@@ -180,6 +192,8 @@ case's `issued-ids`, and whatever stood at the case's ledger path,
 nothing included, must stand there byte for byte afterwards. A `run`
 id is minted by the ledger and must be issued there exactly once; a
 `run` whose ledger cannot mint exits 4 by name with no run directory.
+Both mint refusals and the probe's unreadable input are witnessed
+through the binary by `fault/` (below), not only at the crate seam.
 
 Every run directory a case leaves must hold `events.ndjson`,
 `result.json` and `run.json`, each opening with `schemaVersion` 1 (on
@@ -193,6 +207,16 @@ and `result.json` byte for byte.
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
 first.
+
+`fault/` witnesses vet's own infrastructure refusals through the real
+binary: the run id's mint (`ledger-entropy`, `ledger-clock`, both uncoded
+exit 4) stops the run before the document is read, and the reservation
+probe's `probe-unreadable` names the `/proc` file it could not read,
+after a document that would otherwise vet clean. The entropy and clock
+failures cannot be constructed from the filesystem, so the harness
+faults them at the dynamic-link boundary (`fault=` above); the probe
+failure is a real read failure inside a private mount namespace
+(`probe-broken=` above).
 
 Under `class light`, a step whose capability the light class has not had
 verified is refused `capability-unverified-under-light`; it clears when

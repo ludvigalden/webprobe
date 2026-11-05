@@ -1,4 +1,4 @@
-# Browser classes (draft spec)
+# Browser classes
 
 | Class   | Engine                                             | Use it for                                                                                                                                        |
 | ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -90,10 +90,10 @@ it is a refusal. The install root can be moved with
 ## No substitution
 
 If the host cannot provide the resolved class, the run fails with an
-infrastructure exit (4) that names the missing backend —
-`driver-unavailable` while the full-class driver is not yet shipped.
-webprobe never downgrades full to light, never upgrades light to full,
-and never falls back silently.
+infrastructure exit (4) that names the missing backend — for example
+`browser-install-missing` when no managed full-class build is installed
+and no override is configured. webprobe never downgrades full to
+light, never upgrades light to full, and never falls back silently.
 
 A `client-cert` step on `class full` refuses with
 `policy-write-refused` until the per-run policy mechanism lands; the

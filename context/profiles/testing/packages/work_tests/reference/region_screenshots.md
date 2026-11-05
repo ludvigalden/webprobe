@@ -1,4 +1,4 @@
-# Region screenshots (draft spec)
+# Region screenshots
 
 Screenshots and pixel reads need the full class; under `class light`
 they are refused at vet (exit 2), because the light engine does not

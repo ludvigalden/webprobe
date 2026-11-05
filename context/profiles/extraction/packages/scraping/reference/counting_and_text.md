@@ -1,7 +1,6 @@
-# Counting and text extraction (draft spec)
+# Counting and text extraction
 
-This page is a draft spec: webprobe is not built yet, and spellings may
-change. The exit codes it refers to are defined in the usage profile's
+This page describes the executing CLI; the exit codes it refers to are defined in the usage profile's
 `exit_codes.md`.
 
 ## Counting

@@ -1,5 +1,4 @@
-// DRAFT example: the webprobe vocabulary may still change and the tool
-// does not exist yet. Pipe to `webprobe vet` once it does.
+// Example document; accepts at `webprobe vet` against the built binary.
 probe "minimal" {
     class light
     base "https://example.test"

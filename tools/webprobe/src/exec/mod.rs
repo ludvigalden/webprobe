@@ -1152,8 +1152,7 @@ impl Interp<'_> {
                     .driver
                     .read_style(&target, props, pseudo.as_deref(), *all)
                     .map(|rows| {
-                        let rows: Vec<Row> =
-                            rows.into_iter().map(|fields| Row::Record(fields)).collect();
+                        let rows: Vec<Row> = rows.into_iter().map(Row::Record).collect();
                         one_or_all(rows, *all)
                     }),
                 Err(why) => {

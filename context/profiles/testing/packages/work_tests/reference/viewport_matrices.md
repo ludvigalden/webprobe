@@ -1,16 +1,14 @@
-# Viewport matrices (draft spec)
+# Viewport matrices
 
 A `matrix` runs its body once per cell of the cross product of its
 axes. Each axis binds a read-only variable inside the body, and every
-result line carries the cell, for example `[width=320 scheme=dark]`.
+result line carries the cell, for example `[width=320]`.
 
 ```kdl
-matrix label="width x scheme" {
+matrix label="widths" {
     axis width 320 768 1280 1920
-    axis scheme "light" "dark"
     page {
         viewport "${width}" 900
-        emulate color-scheme="${scheme}"
         goto "/"
         overflow-x as=ov
         expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
@@ -20,15 +18,18 @@ matrix label="width x scheme" {
 
 - **Axes are just names and values.** The matrix sets nothing by
   itself: steps in the body apply each axis — `viewport` for widths,
-  heights and `dpr=`, `emulate` for `color-scheme=`,
-  `reduced-motion=`, `media=`, `locale=` and `timezone=`.
+  heights and `dpr=`, `emulate` for `locale=` and `timezone=`. The
+  `emulate` media forms (`color-scheme=`, `reduced-motion=`, `media=`)
+  are refused by the document reader until the upstream fix is pinned:
+  a matrix over them cannot run yet.
 - **Every axis must be read.** An axis that no step in the body
   references is refused at vet; it would multiply cells that test
   nothing.
 - **Where a matrix sits.** Under `probe` or `context` its body is
   pages; inside a page its body is steps.
 - **Cells are expanded before the lease.** The full set of cells is
-  known at vet, and `webprobe explain` lists it.
+  known at vet; `webprobe explain`, which will list it, is not built
+  yet.
 - **All cells run.** A FAIL or an execution error ends only its own
   cell; the remaining cells still run, and the summary reports per
   cell. An infrastructure failure ends the whole run.

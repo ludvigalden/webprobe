@@ -1,4 +1,4 @@
-# CLI invocation (draft spec)
+# CLI invocation
 
 The input is always one KDL document on stdin. webprobe reads stdin
 itself, bounded by a size cap, and writes the bytes to `input.kdl` in
@@ -12,9 +12,9 @@ written, is an infrastructure failure (exit 4), never a run.
 | --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | `webprobe vet`                                      | validate the document and its plan; every refusal happens here                                                                | no              |
 | `webprobe run`                                      | validate, queue for a lease, execute, report, release                                                                         | yes             |
-| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin (see `js_packages.md`)                                              | yes             |
-| `webprobe explain`                                  | print the resolved plan: steps, class, variables                                                                              | no              |
-| `webprobe schema`                                   | print the document schema                                                                                                     | no              |
+| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin — not built yet (see `js_packages.md`)                              | yes             |
+| `webprobe explain`                                  | print the resolved plan: steps, class, variables — not built yet                                                              | no              |
+| `webprobe schema`                                   | print the document schema — not built yet                                                                                     | no              |
 | `webprobe doctor`                                   | read-only report on the managed installs, overrides, policy state, the ledger and the runs root; any failing check exits 4    | no              |
 | `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium or lightpanda build, downloading it or adopting a pre-downloaded `--artifact` | no              |
 | `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                         | no              |
@@ -33,18 +33,19 @@ else `/tmp/webprobe`.
 
 ## Flags on `run`
 
-| Flag                                 | Effect                                                                                                                 |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`                                        |
-| `--root DIR`                         | the document root for imports and host-file reads                                                                      |
-| `--class light\|full`                | treated exactly like a `class` declaration; conflicting with the document's own declaration is a refusal               |
-| `--format text\|ndjson\|json`        | the output encoding (default `text`)                                                                                   |
-| `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                                  |
-| `--bail`                             | stop at the first FAIL instead of running every matrix cell                                                            |
-| `--providers FILE`                   | the provider manifest (see `providers.md`)                                                                             |
-| `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                     |
-| `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                    |
-| `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`) |
+| Flag                                 | Effect                                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`; repeatable, last wins                                     |
+| `--root DIR`                         | the document root for imports and host-file reads                                                                                          |
+| `--class light\|full`                | treated exactly like a `class` declaration; it raises a light document to full, and a value that would lower a declared class is a refusal |
+| `--format text\|ndjson\|json`        | the output encoding (default `text`)                                                                                                       |
+| `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                                                      |
+| `--bail`                             | stop at the first non-passing matrix cell instead of running every cell; the cells left unrun are declared elisions                        |
+| `--lease-timeout DURATION`           | how long to wait in the queue for a lease (`ms`, `s` or `m`; default `10m`)                                                                |
+| `--providers FILE`                   | the provider manifest (see `providers.md`) — draft, not built yet; a provider call fails closed with exit 4                                |
+| `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                         |
+| `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                        |
+| `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`)                     |
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot

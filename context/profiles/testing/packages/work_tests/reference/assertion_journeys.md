@@ -1,4 +1,4 @@
-# Assertion journeys (draft spec)
+# Assertion journeys
 
 A journey drives the page through a user flow and asserts at each
 stage. The vocabulary — locators, the comparison grammar, variables —

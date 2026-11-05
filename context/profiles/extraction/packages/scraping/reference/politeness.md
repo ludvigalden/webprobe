@@ -1,7 +1,4 @@
-# Politeness (draft spec)
-
-This page is a draft spec: webprobe is not built yet, and spellings may
-change.
+# Politeness
 
 Extraction often runs against sites you do not own, so keep load and
 scope deliberate.

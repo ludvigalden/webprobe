@@ -1,4 +1,4 @@
-# Fail-closed expectations (draft spec)
+# Fail-closed expectations
 
 Write tests that cannot pass by accident, and read results the same
 way. The exit table, its precedence and the vacuity rules are defined

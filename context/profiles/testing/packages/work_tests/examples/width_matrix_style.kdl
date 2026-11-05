@@ -1,15 +1,15 @@
-// Draft illustration: webprobe is designed but not built, and the
-// spellings may still change. Layout reads need the full class, which
-// is also the default when `class` is omitted.
+// Pattern document; accepts at `webprobe vet` against the built
+// binary. Layout reads need the full class, which is also the default
+// when `class` is omitted. A matrix over the `emulate` media forms
+// (color-scheme and friends) is not possible yet: the document reader
+// refuses those properties until the upstream fix is pinned.
 probe "nav-pill" {
     class full
     base "https://app.example.test"
-    matrix label="width x scheme" {
+    matrix label="widths" {
         axis width 320 768 1280 1920
-        axis scheme "light" "dark"
         page {
             viewport "${width}" 900
-            emulate color-scheme="${scheme}"
             goto "/"
             wait-fonts
             overflow-x as=ov

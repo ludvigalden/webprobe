@@ -1,5 +1,4 @@
-// Draft illustration: webprobe does not exist yet, and node, property and
-// field spellings may change during implementation.
+// Pattern document; accepts at `webprobe vet` against the built binary.
 probe "archive-headings" {
     class light
     param url "https://news.example.test/archive"

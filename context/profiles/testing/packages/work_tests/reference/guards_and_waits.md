@@ -1,4 +1,4 @@
-# Guards and waits (draft spec)
+# Guards and waits
 
 Two kinds of steps keep a test honest without being checks
 themselves: **guards**, which watch the whole run in the background,

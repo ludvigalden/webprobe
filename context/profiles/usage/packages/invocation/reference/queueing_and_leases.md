@@ -1,4 +1,4 @@
-# Queueing and leases (draft spec)
+# Queueing and leases
 
 webprobe never starts a browser without a live lease, for either class.
 Leases are granted from one host-wide queue that webprobe alone

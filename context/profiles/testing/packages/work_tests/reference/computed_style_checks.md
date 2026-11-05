@@ -1,4 +1,4 @@
-# Computed-style and geometry checks (draft spec)
+# Computed-style and geometry checks
 
 These reads depend on real layout, so they need the full class. A
 document that declares `class light` and uses one is refused at vet

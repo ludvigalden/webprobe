@@ -1,0 +1,12 @@
+# Vet's own infrastructure refusals, each constructed through the real
+# binary rather than only at the crate seam. The run id's kernel
+# entropy and wall clock are faulted through the preload interposer
+# (`fault=`); the reservation probe's `/proc` read fails inside a
+# private mount namespace that hides the PSI tree (`probe-broken=`).
+# The mint cases stop before the document is read, so their documents
+# are never parsed; the probe case's document would otherwise vet
+# clean, so exit 4 shows the probe refusal itself.
+# case              exit  codes  options
+mint-entropy.kdl     4     -     fault=entropy stderr="run id: ledger-entropy"
+mint-clock.kdl       4     -     fault=clock stderr="run id: ledger-clock"
+probe-pressure.kdl   4     -     probe-broken=pressure stderr="probe-unreadable: /proc/pressure/memory"

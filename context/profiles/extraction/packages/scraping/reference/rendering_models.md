@@ -1,7 +1,6 @@
-# Rendering models (draft spec)
+# Rendering models
 
-This page is a draft spec: webprobe is not built yet, and spellings may
-change. The wait steps are defined in the usage profile's
+The wait steps are defined in the usage profile's
 `document_anatomy.md`.
 
 `goto` returns when the page's `load` event fires. Whether the content

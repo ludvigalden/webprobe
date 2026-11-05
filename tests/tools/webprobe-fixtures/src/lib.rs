@@ -133,12 +133,13 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .filter(|case| cli.only.as_deref().is_none_or(|p| case.name.starts_with(p)))
         .collect();
     let scratch = scratch_root()?;
+    let fault_so = compile_fault_preload(&suite, &selected, &scratch)?;
     let mut passed = 0;
     let mut defect_cases = Vec::new();
     let mut per_category: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (index, case) in selected.iter().enumerate() {
         let dir = scratch.join(format!("case-{index:03}"));
-        let outcome = one(&binary, &suite, case, &dir);
+        let outcome = one(&binary, &fault_so, &suite, case, &dir);
         let tally = per_category.entry(&case.category).or_default();
         tally.0 += 1;
         match outcome {
@@ -237,6 +238,43 @@ fn suite(cli: &Cli) -> Result<bool, String> {
 /// The default ledger roots; every case points the binary elsewhere.
 const REAL_LEDGER_ROOTS: [&str; 2] = ["/run/webprobe", "/tmp/webprobe"];
 
+/// Compile the suite's fault-injection preload library when any
+/// selected case injects one: `rustc` turns the committed support
+/// file into the `LD_PRELOAD` library the cases arm, built into the
+/// run's scratch and never checked in.
+fn compile_fault_preload(
+    suite: &Path,
+    selected: &[&Case],
+    scratch: &Path,
+) -> Result<Option<PathBuf>, String> {
+    if !selected.iter().any(|case| case.option("fault").is_some()) {
+        return Ok(None);
+    }
+    let source = suite.join("fault").join("preload.rs");
+    let output = scratch.join("libwebprobe_fault_preload.so");
+    let built = std::process::Command::new("rustc")
+        .arg("--edition=2024")
+        .arg("--crate-type=cdylib")
+        .arg("-o")
+        .arg(&output)
+        .arg(&source)
+        .output()
+        .map_err(|error| format!("rustc (the fault cases need it): {error}"))?;
+    if !built.status.success() {
+        return Err(format!(
+            "rustc {}: {}",
+            source.display(),
+            String::from_utf8_lossy(&built.stderr)
+        ));
+    }
+    println!(
+        "fault preload {} from {}",
+        output.display(),
+        source.display()
+    );
+    Ok(Some(output))
+}
+
 /// The encodings and levels, as the command line spells them. The
 /// harness transcribes them rather than importing the product's.
 const FORMATS: [&str; 3] = ["text", "ndjson", "json"];
@@ -245,11 +283,17 @@ const LEVELS: [&str; 4] = ["quiet", "steps", "trace", "debug"];
 /// Run one case in `dir` and compare. `Ok` carries a short note. A case
 /// marked `levels=all` runs at every format and level, each in its own
 /// scratch, and every run must meet the same expectation.
-fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
+fn one(
+    binary: &Path,
+    fault_so: &Option<PathBuf>,
+    suite: &Path,
+    case: &Case,
+    dir: &Path,
+) -> Result<String, String> {
     match case.option("levels") {
         None => {
-            let note = one_at(binary, suite, case, dir, &[]).1?;
-            records_at_trace(binary, suite, case, dir)?;
+            let note = one_at(binary, fault_so, suite, case, dir, &[]).1?;
+            records_at_trace(binary, fault_so, suite, case, dir)?;
             Ok(note)
         }
         Some("all") => {
@@ -264,7 +308,7 @@ fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, S
                         "--level".to_owned(),
                         level.to_owned(),
                     ];
-                    let (exit, verdict) = one_at(binary, suite, case, &at, &flags);
+                    let (exit, verdict) = one_at(binary, fault_so, suite, case, &at, &flags);
                     let exit = exit.map_or("signal".to_owned(), |code| code.to_string());
                     exits.push(format!("{format}/{level}={exit}"));
                     if let Err(why) = verdict {
@@ -285,12 +329,21 @@ fn one(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<String, S
 /// Rerun a case that leaves a run tree at ndjson/trace and json/trace,
 /// so each stream is compared byte for byte with its record file. A
 /// `levels=all` case covers both within its twelve runs.
-fn records_at_trace(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Result<(), String> {
+fn records_at_trace(
+    binary: &Path,
+    fault_so: &Option<PathBuf>,
+    suite: &Path,
+    case: &Case,
+    dir: &Path,
+) -> Result<(), String> {
     // A case that pins its run directories, its argv, its file-size
-    // limit or its signal runs no comparison: those are its subject.
+    // limit, its fault injection or its signal runs no comparison:
+    // those are its subject.
     if case.option("runs").is_some()
         || case.option("args").is_some()
         || case.option("fsize").is_some()
+        || case.option("fault").is_some()
+        || case.option("probe-broken").is_some()
         || case.option("signal").is_some()
         || case.exit == 6
     {
@@ -305,7 +358,7 @@ fn records_at_trace(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Res
             "trace".to_owned(),
         ];
         let at = dir.join(format!("{format}-trace"));
-        if let Err(why) = one_at(binary, suite, case, &at, &flags).1 {
+        if let Err(why) = one_at(binary, fault_so, suite, case, &at, &flags).1 {
             problems.push(format!("{format}/trace: {why}"));
         }
     }
@@ -320,6 +373,7 @@ fn records_at_trace(binary: &Path, suite: &Path, case: &Case, dir: &Path) -> Res
 /// comparison against the expectation.
 fn one_at(
     binary: &Path,
+    fault_so: &Option<PathBuf>,
     suite: &Path,
     case: &Case,
     dir: &Path,
@@ -329,7 +383,7 @@ fn one_at(
     if let Err(why) = run::copy_tree(suite, &copy) {
         return (None, Err(why));
     }
-    match run::run(binary, &copy, case, dir, extra) {
+    match run::run(binary, fault_so.as_deref(), &copy, case, dir, extra) {
         Ok(observed) => (observed.exit, compare(case, &observed, &copy, extra)),
         Err(why) => (None, Err(why)),
     }

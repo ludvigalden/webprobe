@@ -1,7 +1,10 @@
 title: webprobe
 description: >-
   Executes browser work tests and scrapes declared as one KDL document on
-  stdin — draft spec; the tool is not yet built.
+  stdin. The vet, run, browsers, prune, runs and doctor verbs are built
+  and run documents against a leased browser of either class; the
+  session and explain verbs and the provider transport are not built yet
+  and stay marked draft in the profiles.
 path: github.com/ludvigalden/webprobe
 name: webprobe
 requires: []

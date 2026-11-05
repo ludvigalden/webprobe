@@ -2,26 +2,28 @@
 description: >-
   How to invoke webprobe and read its results — the CLI and stdin contract,
   document anatomy, browser classes, queueing and leases, output and
-  verbosity, exit codes, providers, and the JavaScript packages. Draft
-  spec: the webprobe binary does not exist yet.
+  verbosity, exit codes, providers, and the JavaScript packages. The CLI's
+  built verbs run documents on both classes; the provider transport and
+  the JavaScript packages stay draft.
 binds_to_depth: main...
 agents:
   document_vetter:
     description: >-
-      PENDING — the webprobe binary does not exist yet. Checks that a
-      webprobe document is valid before it is run, by piping it to
-      `webprobe vet` and reporting the diagnostics and the literal exit
-      code; never requests a browser.
+      Checks that a webprobe document is valid before it is run, by
+      piping it to `webprobe vet` and reporting the diagnostics and the
+      literal exit code; never requests a browser.
     agent_depth: objective
 ---
 
-# webprobe usage (draft spec)
+# webprobe usage
 
-**Status: draft spec.** webprobe is designed but not built. The design
-is settled, but nothing in this package describes a working binary:
-verb, flag, node and field spellings may still change during
-implementation. Do not report a webprobe run as evidence until the
-binary exists and the run actually happened.
+`webprobe vet` and `webprobe run` are built and execute documents
+against a leased browser of either class; so are `browsers`, `prune`,
+`runs pin` and `doctor`. The spellings they accept are fixed by the
+schema and proven by the tool's own fixture suites. Not built yet, and
+draft where described: the `session` and `explain` verbs, the provider
+transport (a provider call today fails closed with exit 4
+`provider-unreachable`), and the JavaScript packages.
 
 webprobe reads one KDL document on stdin, validates it, queues for and
 leases a browser, executes the document's steps, prints a result per
@@ -40,7 +42,7 @@ Read on demand:
 - the host-wide queue, resource-budget admission, leases and progress output — `reference/queueing_and_leases.md`
 - encodings, verbosity levels, the per-step record and redaction — `reference/output_and_verbosity.md`
 - the exit codes, their precedence, vacuity and elisions — `reference/exit_codes.md`
-- consumer-supplied providers (OTP codes, inbox reads, database queries) — `reference/providers.md`
-- driving webprobe from JavaScript and vitest, and `webprobe session` — `reference/js_packages.md`
+- consumer-supplied providers (OTP codes, inbox reads, database queries) — `reference/providers.md` (draft: no transport yet)
+- driving webprobe from JavaScript and vitest, and `webprobe session` — `reference/js_packages.md` (draft: not published)
 
 A minimal example document is in `examples/minimal.kdl`.

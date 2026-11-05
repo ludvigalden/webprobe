@@ -4,3 +4,6 @@ layout = 'tree'
 [environments]
 disabled = []
 forced = []
+
+[lint_configs]
+enabled = true

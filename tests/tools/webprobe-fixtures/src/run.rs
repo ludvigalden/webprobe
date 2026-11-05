@@ -38,6 +38,7 @@ pub(crate) struct Observed {
 /// to the case's argv.
 pub(crate) fn run(
     binary: &Path,
+    fault_so: Option<&Path>,
     suite: &Path,
     case: &Case,
     scratch: &Path,
@@ -116,6 +117,17 @@ pub(crate) fn run(
         .env("PATH", "/usr/bin:/bin")
         .env("TMPDIR", &tmp)
         .env("LANG", "C");
+    if let Some(mode) = case.option("fault") {
+        let so = fault_so.ok_or_else(|| format!("fault={mode} has no fault-preload library"))?;
+        let mode = match mode {
+            "entropy" | "clock" => mode,
+            other => return Err(format!("fault={other} is not entropy or clock")),
+        };
+        // The interposer arm itself, and the mode it refuses with.
+        command
+            .env("LD_PRELOAD", so)
+            .env("WEBPROBE_FIXTURES_FAULT", mode);
+    }
     if let Some(value) = &ledger_env {
         command.env("WEBPROBE_LEDGER", value);
     }
@@ -357,6 +369,28 @@ pub(crate) fn command_for(binary: &Path, case: &Case, args: &[String]) -> Result
             shell
         }
     };
+    // A private mount namespace with the PSI tree hidden, so the vet
+    // probe's read of /proc/pressure/memory genuinely fails. The
+    // product never enters a namespace itself; only this harness run
+    // does, and the mount cannot escape the namespace.
+    if let Some(broken) = case.option("probe-broken") {
+        if broken != "pressure" {
+            return Err(format!("probe-broken={broken} is not pressure"));
+        }
+        let mut unshared = Command::new("/usr/bin/unshare");
+        unshared
+            .args([
+                "--mount",
+                "--propagation",
+                "private",
+                "/bin/sh",
+                "-c",
+                "mount -t tmpfs none /proc/pressure && exec \"$0\" \"$@\"",
+            ])
+            .arg(binary)
+            .args(args);
+        return Ok(unshared);
+    }
     command.args(args);
     Ok(command)
 }

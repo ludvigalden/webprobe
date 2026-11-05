@@ -1,7 +1,6 @@
-# Light-class preference (draft spec)
+# Light-class preference
 
-This page is a draft spec: webprobe is not built yet, and spellings may
-change. The full class rule and the per-step list are in the usage
+The full class rule and the per-step list are in the usage
 profile's `browser_classes.md`.
 
 ## Start with light

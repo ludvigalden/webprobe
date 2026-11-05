@@ -1,0 +1,8 @@
+probe "fault-probe" {
+    class light
+    reserve memory-mib=64
+    page {
+        goto "https://a.test/"
+        expect "1" eq 1
+    }
+}

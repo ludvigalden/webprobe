@@ -1,7 +1,6 @@
-# Scraping patterns (draft spec)
+# Scraping patterns
 
-This page is a draft spec: webprobe is not built yet, and spellings may
-change. The read steps, locators and `show=` values are defined in the
+The read steps, locators and `show=` values are defined in the
 usage profile's `document_anatomy.md`.
 
 ## Reads

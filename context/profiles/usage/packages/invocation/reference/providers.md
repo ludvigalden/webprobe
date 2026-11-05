@@ -5,7 +5,9 @@ the one-time code just sent to an address, the newest message in a test
 inbox, a row in the application's database. A **provider** answers such
 a question. Providers are supplied by the consumer; webprobe ships
 none, knows no provider names, and defines only the call and the wire
-format.
+format. This page stays draft: no provider transport is built yet, so
+the `provider` step above is accepted at `webprobe vet` but a `run`
+fails closed at it with exit 4 (`provider-unreachable`).
 
 ## Calling a provider
 

@@ -1,4 +1,4 @@
-# Output and verbosity (draft spec)
+# Output and verbosity
 
 Two independent settings. The **encoding** decides how events are
 written; the **level** decides which events are written. Any encoding
