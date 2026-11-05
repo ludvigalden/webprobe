@@ -1,0 +1,13 @@
+// The negative control of the mTLS journey: the same certificate-
+// requesting origin, no `client-cert` to select one, so the handshake
+// never completes and the navigation fails by name.
+probe "cert-mtls-none" {
+    class full
+    context {
+        ignore-https-errors
+        page {
+            goto "{{TLS}}/index.html"
+            expect "1" eq 1
+        }
+    }
+}

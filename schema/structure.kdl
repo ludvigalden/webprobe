@@ -66,6 +66,7 @@ schema webprobe version="0" {
         children client-cert
         children ignore-https-errors
         children extension
+        children force-extension
         children persistent-profile
         children service-workers
         children init-script

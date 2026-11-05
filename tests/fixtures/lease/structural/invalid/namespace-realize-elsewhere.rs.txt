@@ -1,0 +1,14 @@
+// expect-invalid: no-namespace
+// The realization site's own shape — namespace entry and a bind mount —
+// in any file but the lease's one launch: still a violation, because
+// the allowance is pinned to one path.
+pub(crate) fn bind_over(source: &Path, target: &Path) -> std::io::Result<()> {
+    // SAFETY: flags and NUL-terminated paths only.
+    if unsafe { libc::unshare(libc::CLONE_NEWNS) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if unsafe { libc::mount(std::ptr::null(), std::ptr::null(), std::ptr::null(), libc::MS_BIND, std::ptr::null()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}

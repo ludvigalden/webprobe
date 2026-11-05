@@ -13,6 +13,7 @@ use webprobe_driver::{CdpPage, Error as DriverError, Identity, LaunchConfig};
 use webprobe_lease::Class;
 use webprobe_report::{Code, Limitation};
 
+use crate::browsers::realize::Realized;
 use crate::browsers::resolve::Resolved;
 use crate::exec;
 use crate::interrupt::{self, Shared};
@@ -23,13 +24,16 @@ use crate::{Accepted, Failure, Terminal, Vetted};
 /// execute the accepted program, tear the browser down, and return the
 /// run's verdict. The launch record is written once the proof holds,
 /// before any step runs; the teardown happens while the grant is still
-/// in the slot, so its release ends an empty scope.
+/// in the slot, so its release ends an empty scope. A realized policy
+/// carries its bind mounts into the launch's private namespace; the
+/// caller keeps the realization alive until this returns.
 pub(crate) fn drive(
     resolved: &Resolved,
     accepted: &Accepted,
     policy: &crate::run::RunPolicy,
     shared: &Shared,
     emitter: &mut Terminal,
+    realized: Option<&Realized>,
 ) -> Result<Vetted, Failure> {
     let process = &accepted.program.process;
     // The run's one browser home: per-run, private, removed on every
@@ -45,10 +49,15 @@ pub(crate) fn drive(
         }
         None => root.join("profile"),
     };
-    let extension = process
-        .extension
-        .as_ref()
-        .map(|spelled| accepted.root.join(spelled));
+    let extension = match &process.extension {
+        Some(webprobe_plan::ExtensionMode::Unpacked(spelled)) => Some(accepted.root.join(spelled)),
+        // A forced extension arrives through the browser's policy, not
+        // a load switch; realize wrote it before the queue. The enum is
+        // non-exhaustive across the crate boundary, so a future mode
+        // lands here as no load switch either.
+        _ => None,
+    };
+    let mounts = realized.map(|run| run.binds.clone()).unwrap_or_default();
     let cfg = LaunchConfig {
         binary: &resolved.path,
         class: resolved.class,
@@ -56,6 +65,7 @@ pub(crate) fn drive(
         user_data_dir: &user_data_dir,
         extension: extension.as_deref(),
         version: resolved.version(),
+        mounts: &mounts,
     };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
     // The staged tree goes on every way out, whatever the profile it

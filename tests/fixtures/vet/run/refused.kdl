@@ -1,8 +1,11 @@
 probe "run-refused" {
     class light
-    page {
-        goto "https://site.example.test/"
-        eval "document.title" reason="title read" as=t
-        expect "${t}" contains "Example"
+    context {
+        init-script "window.__probe = 1" reason="page marker"
+        page {
+            goto "https://site.example.test/"
+            eval "document.title" reason="title read" as=t
+            expect "${t}" contains "Example"
+        }
     }
 }

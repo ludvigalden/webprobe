@@ -35,8 +35,9 @@ const STOP_GRACE: Duration = Duration::from_secs(5);
 /// (0o700, the caller's to create and remove), the user-data-dir the
 /// browser runs its profile in (a fresh per-run directory or a reused
 /// caller path, both the caller's to place), the unpacked extension
-/// directory to load when the document named one, and the version the
-/// resolution named, when it named one.
+/// directory to load when the document named one, the version the
+/// resolution named, when it named one, and the bind mounts of a
+/// realized per-run policy, empty for a run that realized none.
 pub struct LaunchConfig<'a> {
     pub binary: &'a Path,
     pub class: Class,
@@ -44,6 +45,7 @@ pub struct LaunchConfig<'a> {
     pub user_data_dir: &'a Path,
     pub extension: Option<&'a Path>,
     pub version: Option<&'a str>,
+    pub mounts: &'a [(std::path::PathBuf, std::path::PathBuf)],
 }
 
 impl LaunchConfig<'_> {
@@ -64,6 +66,13 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
     let scope = grant.scope().ok_or(Error::LaunchWithoutGrant)?;
     let (args, sandbox, readiness) = match cfg.class {
         Class::Light => {
+            if !cfg.mounts.is_empty() {
+                return Err(Error::Protocol(
+                    "the light class realizes no per-run policy, so a launch naming mounts \
+                     cannot be a light one"
+                        .to_owned(),
+                ));
+            }
             let port = lightpanda::pick_port(&grant.id().to_string())?;
             (lightpanda::argv(port), None, Readiness::FixedPort(port))
         }
@@ -82,7 +91,8 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
         argv.extend(args.iter().cloned());
         argv
     };
-    let child = webprobe_lease::launch(grant, program(cfg.binary, cfg.home, &args))
+    let launched = program(cfg.binary, cfg.home, &args).mounts(cfg.mounts.to_vec());
+    let child = webprobe_lease::launch(grant, launched)
         .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     let pid = child.id();
     let cgroup = read_cgroup(pid)?;

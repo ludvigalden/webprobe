@@ -1,6 +1,7 @@
-//! Per-run managed policy for a client-certificate run: the browser
-//! reads policy only from a machine-wide path that is never written, so
-//! every such run is refused. The certificate is provisioned first.
+//! Per-run managed policy realization (rung 1): as uid 0, the browser
+//! reads the per-run policy over the install's recorded path inside a
+//! private mount namespace, so `/etc` is never written; a caller not
+//! root keeps refusing by name.
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io;
@@ -9,20 +10,22 @@ use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use webprobe_plan::ClientCertRecord;
+use webprobe_plan::{ClientCertRecord, ForcedExtensionRecord};
 use webprobe_report::Code;
 
 use super::resolve::Resolved;
 use crate::Failure;
 use crate::interrupt::{self, Shared};
 
-/// The per-install lock that serializes client-certificate runs of one
-/// version; never unlinked.
+/// The per-install lock that serializes policy runs of one version;
+/// never unlinked.
 pub(crate) const LOCK: &str = "mtls.lock";
 /// Where each run's policy directory lives inside the version.
 pub(crate) const RUNS: &str = "policy-runs";
 /// The directory a browser reads managed policy from.
 const MANAGED: &str = "managed";
+/// The name the per-run policy file carries inside `managed`.
+const POLICY_FILE: &str = "webprobe.json";
 /// The NSS tools provisioning needs, and the packages that carry them.
 const TOOLS: &[(&str, &str)] = &[
     ("certutil", "libnss3-tools"),
@@ -35,84 +38,179 @@ const TOOLS: &[(&str, &str)] = &[
 pub(crate) const USERNS_SYSCTL: &str = "kernel.apparmor_restrict_unprivileged_userns";
 const USERNS_SYSCTL_PATH: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
-/// Prepare the per-run policy for `resolved` and stop by name. The
-/// install lock is taken first and released on return; the per-run
-/// directory is created exclusively and removed again; the client
-/// certificate is provisioned into the run's own browser home, which is
-/// removed with it. Always a refusal.
+/// One run's realized policy: the install's lock held for the run, the
+/// per-run policy dir with its file written, and the mounts the
+/// launch carries. Dropping it removes the per-run dir (and
+/// `policy-runs` once empty) and releases the lock; the launch's
+/// private namespace ends with the browser, so no mount outlives it.
+pub(crate) struct Realized {
+    _lock: File,
+    version_dir: PathBuf,
+    run_dir: PathBuf,
+    shared: Shared,
+    /// Bind mounts, source over target, for the launch's child.
+    pub(crate) binds: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Realize the per-run policy for `resolved` or stop by name. The
+/// install lock is held until the returned [`Realized`] drops; the
+/// client certificates are provisioned into the run's own browser home,
+/// which is staged for the run's teardown. A failed step removes every
+/// half-built piece before the refusal.
 pub(crate) fn prepare(
     resolved: &Resolved,
     runid: &str,
     shared: &Shared,
     records: &[ClientCertRecord],
+    forced: Option<&ForcedExtensionRecord>,
     root: &Path,
-) -> Failure {
+) -> Result<Realized, Failure> {
     let refused = |why: String| Failure::coded(Code::PolicyWriteRefused, why);
     let (Some(version_dir), Some(policy_path)) = (&resolved.version_dir, &resolved.policy_path)
     else {
-        return refused(match resolved.version_dir {
+        return Err(refused(match resolved.version_dir {
             None => "a client certificate needs a managed install to hold its per-run policy; \
                      a browser override has none, so nothing is launched"
                 .to_owned(),
             Some(_) => "the install records no policy path, so a per-run policy has nowhere \
                         to be read from; nothing is launched"
                 .to_owned(),
-        });
+        }));
     };
     if !Path::new(policy_path).is_absolute() {
-        return refused(format!(
+        return Err(refused(format!(
             "the install records the policy path `{policy_path}`, which is not absolute; \
              nothing is launched"
-        ));
+        )));
     }
-    let _lock = match take_lock(&version_dir.join(LOCK)) {
-        Ok(lock) => lock,
-        Err(failure) => return failure,
-    };
-    let run_dir = match create(version_dir, runid, shared) {
-        Ok(dir) => dir,
-        Err(failure) => return failure,
-    };
-    let provisioned = provision(shared, runid, records, root);
-    let removed = remove(version_dir, &run_dir, shared);
-    let reason = if unprivileged() {
-        format!(
+    let lock = take_lock(&version_dir.join(LOCK))?;
+    if unprivileged() {
+        return Err(refused(format!(
             "a non-root caller cannot give the browser a private view of {policy_path}: a \
              private mount namespace needs root on this host ({USERNS_SYSCTL}={}); nothing is \
              written there and nothing is launched",
             userns_setting()
-        )
-    } else {
-        format!(
-            "the browser reads managed policy only from {policy_path}, which is never written; \
-             policy realization awaits the ladder decision on how a per-run policy becomes \
-             visible there, so nothing is launched"
-        )
-    };
-    match provisioned {
-        Ok(note) => match removed {
-            Ok(()) => refused(format!("{reason}; {note}")),
-            Err(why) => refused(format!("{reason}; {note}; and {why}")),
-        },
-        Err(failure) => match removed {
-            Ok(()) => failure,
-            Err(why) => Failure::coded(
-                Code::PolicyWriteRefused,
-                format!("{why}; nothing is launched"),
-            ),
-        },
+        )));
+    }
+    let run_dir = create(version_dir, runid, shared)?;
+    let outcome = (|| -> Result<Vec<(PathBuf, PathBuf)>, Failure> {
+        write_policy(&run_dir, records, forced)?;
+        if !records.is_empty() {
+            provision(shared, runid, records, root)?;
+        }
+        binds_for(&run_dir, policy_path)
+    })();
+    match outcome {
+        Ok(binds) => Ok(Realized {
+            _lock: lock,
+            version_dir: version_dir.clone(),
+            run_dir,
+            shared: shared.clone(),
+            binds,
+        }),
+        Err(failure) => {
+            let _ = remove(version_dir, &run_dir, shared);
+            Err(failure)
+        }
     }
 }
 
+impl Drop for Realized {
+    fn drop(&mut self) {
+        let _ = remove(&self.version_dir, &self.run_dir, &self.shared);
+    }
+}
+
+/// The bind mounts the run's browser launch carries: the per-run
+/// `managed` dir over the read path, and — when the host has none — a
+/// per-run shadow tree over the read path's nearest existing ancestor,
+/// inside the namespace only.
+fn binds_for(run_dir: &Path, policy_path: &str) -> Result<Vec<(PathBuf, PathBuf)>, Failure> {
+    let refused = |why: String| Failure::coded(Code::PolicyWriteRefused, why);
+    let target = Path::new(policy_path);
+    let managed = run_dir.join(MANAGED);
+    if target.is_dir() {
+        return Ok(vec![(managed, target.to_path_buf())]);
+    }
+    let Some(over) = target
+        .ancestors()
+        .skip(1)
+        .find(|ancestor| ancestor.is_dir())
+        .map(Path::to_path_buf)
+    else {
+        return Err(refused(format!(
+            "{policy_path} has no existing ancestor to carry a per-run shadow of it; nothing \
+             is launched"
+        )));
+    };
+    let shadow = run_dir.join("shadow");
+    make(&shadow).map_err(|error| refused(format!("{}: {error}", shadow.display())))?;
+    let below = target
+        .strip_prefix(&over)
+        .map_err(|error| refused(format!("{policy_path}: {error}")))?;
+    let mut at = shadow.clone();
+    for part in below.components() {
+        at.push(part);
+        make(&at).map_err(|error| refused(format!("{}: {error}", at.display())))?;
+    }
+    // The ancestor's own entries are mirrored as empty directories, so
+    // nothing under it is read from or written to the host.
+    let entries =
+        fs::read_dir(&over).map_err(|error| refused(format!("{}: {error}", over.display())))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| refused(format!("{}: {error}", over.display())))?;
+        let mirror = shadow.join(entry.file_name());
+        if !mirror.exists() {
+            make(&mirror).map_err(|error| refused(format!("{}: {error}", mirror.display())))?;
+        }
+    }
+    Ok(vec![(shadow, over), (managed, target.to_path_buf())])
+}
+
+/// Write the per-run policy file: `AutoSelectCertificateForUrls` for
+/// the client certificates and `ExtensionInstallForcelist` for a forced
+/// extension, one file, both keys when both are named.
+fn write_policy(
+    run_dir: &Path,
+    records: &[ClientCertRecord],
+    forced: Option<&ForcedExtensionRecord>,
+) -> Result<(), Failure> {
+    let refused = |why: String| Failure::coded(Code::PolicyWriteRefused, why);
+    let mut policy = serde_json::Map::new();
+    if !records.is_empty() {
+        let selects: Vec<String> = records
+            .iter()
+            .map(|record| serde_json::json!({ "pattern": record.origin, "filter": {} }).to_string())
+            .collect();
+        policy.insert(
+            "AutoSelectCertificateForUrls".to_owned(),
+            serde_json::Value::Array(selects.into_iter().map(serde_json::Value::String).collect()),
+        );
+    }
+    if let Some(forced) = forced {
+        policy.insert(
+            "ExtensionInstallForcelist".to_owned(),
+            serde_json::json!([format!("{};{}", forced.id, forced.update_url)]),
+        );
+    }
+    let path = run_dir.join(MANAGED).join(POLICY_FILE);
+    let text = serde_json::Value::Object(policy).to_string();
+    fs::write(&path, text.as_bytes())
+        .map_err(|error| refused(format!("{}: {error}; nothing is launched", path.display())))?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644))
+        .map_err(|error| refused(format!("{}: {error}; nothing is launched", path.display())))?;
+    Ok(())
+}
+
 /// Provision the run's client certificates into an NSS database under
-/// the run's own browser home. The home is removed again on every way
-/// out; a failed step leaves no half-built scratch behind.
+/// the run's own browser home, the tree the launch stages and removes
+/// with the run. A failed step removes the half-built tree first.
 fn provision(
     shared: &Shared,
     runid: &str,
     records: &[ClientCertRecord],
     root: &Path,
-) -> Result<String, Failure> {
+) -> Result<(), Failure> {
     let tools = tools()?;
     for record in records {
         if record
@@ -149,12 +247,12 @@ fn provision(
     }
     interrupt::lock(shared).staged.push(tree.clone());
     let db = format!("sql:{}", nssdb.display());
-    let mut imported = Vec::new();
     let outcome = (|| -> Result<(), Failure> {
         run(
             &tools,
             &home,
             &["certutil", "-N", "-d", &db, "--empty-password"],
+            &[],
         )?;
         for (at, record) in records.iter().enumerate() {
             if let Some(ca) = &record.ca_file {
@@ -181,6 +279,7 @@ fn provision(
                         "-d",
                         &db,
                     ],
+                    &[],
                 )?;
             }
             let cert = root.join(&record.cert_file);
@@ -193,36 +292,30 @@ fn provision(
                     ));
                 }
             }
-            if record.passphrase.is_some() {
-                return Err(Failure::coded(
-                    Code::PolicyWriteRefused,
-                    "a `client-cert` passphrase needs the policy-realization leg, whose \
-                     importer can carry one without putting it on a command line; nothing is \
-                     launched"
-                        .to_owned(),
-                ));
-            }
+            // The p12 hop: an empty-password p12 is imported straight;
+            // a passphrase-carrying key is decrypted through `env:VAR`,
+            // so the passphrase never rides a command line.
             let p12 = home.join("client.p12");
             let nickname = format!("webprobe-client-{at}");
-            run(
-                &tools,
-                &home,
-                &[
-                    "openssl",
-                    "pkcs12",
-                    "-export",
-                    "-in",
-                    &cert.to_string_lossy(),
-                    "-inkey",
-                    &key.to_string_lossy(),
-                    "-name",
-                    &nickname,
-                    "-passout",
-                    "pass:",
-                    "-out",
-                    &p12.to_string_lossy(),
-                ],
-            )?;
+            let passphrase = record.passphrase.as_deref().unwrap_or("");
+            let env = if record.passphrase.is_some() {
+                vec![("WEBPROBE_CERT_PASSPHRASE".to_owned(), passphrase.to_owned())]
+            } else {
+                Vec::new()
+            };
+            let cert_text = cert.to_string_lossy().into_owned();
+            let key_text = key.to_string_lossy().into_owned();
+            let p12_text = p12.to_string_lossy().into_owned();
+            let mut export_args: Vec<&str> = vec![
+                "openssl", "pkcs12", "-export", "-in", &cert_text, "-inkey", &key_text, "-name",
+                &nickname, "-passout", "pass:", "-out", &p12_text,
+            ];
+            if record.passphrase.is_some() {
+                let at = export_args.len() - 4;
+                export_args.insert(at, "-passin");
+                export_args.insert(at + 1, "env:WEBPROBE_CERT_PASSPHRASE");
+            }
+            run(&tools, &home, &export_args, &env)?;
             run(
                 &tools,
                 &home,
@@ -237,33 +330,22 @@ fn provision(
                     "-W",
                     "",
                 ],
+                &[],
             )?;
-            imported.push(record.origin.clone());
         }
         Ok(())
     })();
-    // The tree goes away whatever the imports did; a failure names it.
-    if let Err(error) = cleanup(&tree) {
-        let why = format!("removing {}: {error}", tree.display());
-        return match outcome {
-            Ok(()) => Err(Failure::coded(
+    if outcome.is_err() {
+        // The tree goes away whatever the imports did; a failure names
+        // the step, and no half-built home is left behind.
+        if let Err(error) = cleanup(&tree) {
+            return Err(Failure::coded(
                 Code::PolicyWriteRefused,
-                format!("{why}; nothing is launched"),
-            )),
-            Err(failure) => Err(failure),
-        };
-    }
-    outcome.map(|()| {
-        if imported.is_empty() {
-            "no client certificate was written to provision".to_owned()
-        } else {
-            format!(
-                "nss provisioning imported the client certificate of {} into the per-run home, \
-                 which is removed again with this refusal",
-                imported.join(", ")
-            )
+                format!("removing {}: {error}; nothing is launched", tree.display()),
+            ));
         }
-    })
+    }
+    outcome
 }
 
 /// The failure of one provisioning step: the half-built scratch is
@@ -326,17 +408,26 @@ fn which(tool: &str) -> Option<PathBuf> {
 }
 
 /// One provisioning command, inside the browser home it builds. A
-/// nonzero exit or a spawn failure is the named provisioning failure.
-fn run(tools: &[PathBuf; 3], home: &Path, argv: &[&str]) -> Result<(), Failure> {
+/// nonzero exit or a spawn failure is the named provisioning failure;
+/// `env` carries a passphrase, never argv.
+fn run(
+    tools: &[PathBuf; 3],
+    home: &Path,
+    argv: &[&str],
+    env: &[(String, String)],
+) -> Result<(), Failure> {
     let (tool, rest) = (argv[0], &argv[1..]);
     let binary = match tool {
         "certutil" => &tools[0],
         "pk12util" => &tools[1],
         _ => &tools[2],
     };
-    let output = Command::new(binary)
-        .args(rest)
-        .current_dir(home)
+    let mut command = Command::new(binary);
+    command.args(rest).current_dir(home);
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let output = command
         .output()
         .map_err(|error| provision_failed(home, format!("{} {tool}: {error}", binary.display())))?;
     if output.status.success() {
@@ -378,8 +469,7 @@ fn take_lock(path: &Path) -> Result<File, Failure> {
         return Err(Failure::coded(
             Code::MtlsInstallBusy,
             format!(
-                "{} is held by another client-certificate run of this install; nothing is \
-                 launched",
+                "{} is held by another policy run of this install; nothing is launched",
                 path.display()
             ),
         ));

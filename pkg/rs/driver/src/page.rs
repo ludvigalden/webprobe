@@ -40,6 +40,8 @@ pub enum PageError {
     ScreenshotFailed(String),
     #[error("the eval script threw: {0}")]
     EvalFailed(String),
+    #[error("the eval read layout through {0}, which class light has not")]
+    EvalLayoutRead(String),
     #[error("the navigation failed: {0}")]
     NavigationFailed(String),
     #[error("{0} did not happen within {1} ms")]

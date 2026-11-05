@@ -19,9 +19,10 @@ and a verifying agent apply them.
   on an empty string; mark a genuinely optional element
   `optional=#true` and accept the counted elision.
 - **Layout checks need full.** Never route a geometry or style read
-  through `eval` to dodge the class rule: `eval` is refused under
-  `class light`, and the light engine's layout numbers are placeholders
-  anyway.
+  through `eval` to dodge the class rule: under `class light` the
+  layout tripwire refuses the step (`tripwire-layout-read`) the moment
+  the script reads a layout API, and the light engine's layout numbers
+  are placeholders anyway.
 - **Forbid what a suite must not contain.** `forbid eval`,
   `forbid duration-waits`, `forbid optional` make those constructs vet
   refusals for that document.

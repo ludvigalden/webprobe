@@ -1,6 +1,7 @@
-// A client-certificate run: the certificate is provisioned into the
-// per-run NSS home, and the run still refuses on the policy leg, so
-// nothing is launched.
+// A client-certificate run against an origin that cannot resolve: the
+// per-run policy is realized and the certificate provisioned into the
+// run's NSS home before the queue, and the run fails at its
+// navigation, leaving no debris.
 probe "cert" {
     class {{CLASS}}
     context {

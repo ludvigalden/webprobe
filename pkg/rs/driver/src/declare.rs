@@ -35,6 +35,9 @@ pub const FULL: Declaration = declare(&[
     (PersistentProfile, Yes),
     (Extensions, Yes),
     (ClientCert, Yes),
+    // `eval` under the layout tripwire: the read of a layout API inside
+    // an eval refuses the step instead of answering faux numbers.
+    (EvalScript, Yes),
 ]);
 
 const _: () = assert!(FULL.all_yes(), "the full class declares every capability");
@@ -91,6 +94,10 @@ pub const LIGHT: Declaration = declare(&[
     (PersistentProfile, No),
     (Extensions, No),
     (ClientCert, No),
+    // The layout-API tripwire was proven on 63665f81 (isolated-world
+    // wrap, addBinding round-trip) and again when the product form was
+    // landed: a wrapped eval answers JSON, a layout read refuses.
+    (EvalScript, Yes),
 ]);
 
 /// The conservative light set: the 63665f81 declaration with its
@@ -124,6 +131,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (PersistentProfile, No),
     (Extensions, No),
     (ClientCert, No),
+    (EvalScript, Yes),
 ]);
 
 /// The conservative set for the full class: every verified revision to
@@ -156,6 +164,9 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     (PersistentProfile, Yes),
     (Extensions, Yes),
     (ClientCert, Yes),
+    // `eval` under the layout tripwire: the read of a layout API inside
+    // an eval refuses the step instead of answering faux numbers.
+    (EvalScript, Yes),
 ]);
 
 const _: () = assert!(

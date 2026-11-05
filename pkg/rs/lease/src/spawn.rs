@@ -28,9 +28,10 @@ impl Stream {
     }
 }
 
-/// A program to start under a grant: its path, arguments, environment
-/// and streams. Callers describe the child; only [`launch`] turns the
-/// description into a process, so no other code builds one.
+/// A program to start under a grant: its path, arguments, environment,
+/// streams, and the bind mounts its child needs. Callers describe the
+/// child; only [`launch`] turns the description into a process, so no
+/// other code builds one.
 #[derive(Clone, Debug)]
 pub struct Program {
     path: PathBuf,
@@ -39,6 +40,10 @@ pub struct Program {
     env: Option<Vec<(OsString, OsString)>>,
     /// Standard input, output and error, in descriptor order.
     streams: [Stream; 3],
+    /// Bind mounts, source over target, applied inside a private mount
+    /// namespace the child enters between fork and exec. Empty means no
+    /// namespace.
+    mounts: Vec<(PathBuf, PathBuf)>,
 }
 
 impl Program {
@@ -50,6 +55,7 @@ impl Program {
             args: Vec::new(),
             env: None,
             streams: [Stream::Inherit; 3],
+            mounts: Vec::new(),
         }
     }
 
@@ -91,6 +97,17 @@ impl Program {
         self
     }
 
+    /// Enter a private mount namespace in the child and bind each
+    /// `source` over its `target` inside it: the mounts are visible to
+    /// the child and its descendants only, and end with them. The
+    /// child's namespace is created after it joins the grant's scope,
+    /// so nothing it runs is ever outside the budget. Linux only; a
+    /// program naming mounts on another platform refuses to start.
+    pub fn mounts(mut self, pairs: Vec<(PathBuf, PathBuf)>) -> Self {
+        self.mounts = pairs;
+        self
+    }
+
     pub fn path(&self) -> &std::path::Path {
         &self.path
     }
@@ -112,6 +129,7 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
     if let Some(env) = &program.env {
         command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
     }
+    let mount_pairs = program.mounts.clone();
     let program = program.path;
     let failed = |why: String| Error::Launch {
         program: program.clone(),
@@ -129,10 +147,15 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
         };
         let procs = CString::new(scope.procs_file().as_os_str().as_bytes())
             .map_err(|e| failed(e.to_string()))?;
-        // SAFETY: the hook calls only open, write and close, which are
-        // async-signal-safe and allocate nothing.
+        let mounts = program_mounts(&mount_pairs).map_err(failed)?;
+        // SAFETY: the hook calls only open, write, close, unshare and
+        // mount, which are async-signal-safe and allocate nothing; the
+        // mount paths were converted before the fork.
         unsafe {
-            command.pre_exec(move || join_scope(&procs));
+            command.pre_exec(move || {
+                join_scope(&procs)?;
+                private_mounts(&mounts)
+            });
         }
         command
             .spawn()
@@ -140,6 +163,11 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
     }
     #[cfg(target_os = "macos")]
     {
+        if !program.mounts.is_empty() {
+            return Err(failed(
+                "a private mount namespace is linux-only; this program names mounts".to_string(),
+            ));
+        }
         let _ = grant;
         let mut child = command.spawn().map_err(|e| failed(e.to_string()))?;
         // The child runs briefly at normal priority; a failed demotion
@@ -175,4 +203,65 @@ fn join_scope(procs: &std::ffi::CStr) -> std::io::Result<()> {
         libc::close(fd);
         if written == 1 { Ok(()) } else { Err(error) }
     }
+}
+
+/// The mount pairs as the child's hook consumes them: converted here,
+/// where allocation is allowed, so the hook itself never allocates.
+#[cfg(target_os = "linux")]
+fn program_mounts(
+    pairs: &[(PathBuf, PathBuf)],
+) -> Result<Vec<(std::ffi::CString, std::ffi::CString)>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    pairs
+        .iter()
+        .map(|(source, target)| {
+            let one = std::ffi::CString::new(source.as_os_str().as_bytes())
+                .map_err(|e| format!("{}: {e}", source.display()))?;
+            let two = std::ffi::CString::new(target.as_os_str().as_bytes())
+                .map_err(|e| format!("{}: {e}", target.display()))?;
+            Ok((one, two))
+        })
+        .collect()
+}
+
+/// Enters a private mount namespace and binds each source over its
+/// target inside it. Runs in the forked, single-threaded child after
+/// it joined the scope; the namespace ends with the child, and no
+/// mount happens in the caller's.
+#[cfg(target_os = "linux")]
+fn private_mounts(mounts: &[(std::ffi::CString, std::ffi::CString)]) -> std::io::Result<()> {
+    if mounts.is_empty() {
+        return Ok(());
+    }
+    // SAFETY: unshare and mount take only flags and NUL-terminated
+    // strings; no allocation and no locks between fork and exec.
+    unsafe {
+        if libc::unshare(libc::CLONE_NEWNS) != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let root = b"/\0";
+        if libc::mount(
+            std::ptr::null(),
+            root.as_ptr().cast(),
+            std::ptr::null(),
+            libc::MS_REC | libc::MS_PRIVATE,
+            std::ptr::null(),
+        ) != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        for (source, target) in mounts {
+            if libc::mount(
+                source.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND,
+                std::ptr::null(),
+            ) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(())
 }

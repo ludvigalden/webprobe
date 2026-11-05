@@ -4,9 +4,9 @@
 
 use super::Item;
 use crate::types::{
-    Blur, ClearCookies, Click, ClientCert, Emulate, ExtraHeaders, Fill, Flag, MousePath, PathOpt,
-    Press, RemoveAttr, Route, Scroll, Select, SetAttr, SetCookie, SwPolicy, Target, Targets,
-    Upload, Viewport, Wheel,
+    Blur, ClearCookies, Click, ClientCert, Emulate, ExtraHeaders, Fill, Flag, ForcedExtension,
+    MousePath, PathOpt, Press, RemoveAttr, Route, Scroll, Select, SetAttr, SetCookie, SwPolicy,
+    Target, Targets, Upload, Viewport, Wheel,
 };
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
@@ -61,6 +61,7 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
         ::kdlith_engine::read_fields(fields).map(Item::Extension)
     })
     .node("extension"),
+    ::kdlith_engine::Handler::record::<ForcedExtension>(),
     ::kdlith_engine::Handler::record_with::<PathOpt>(|fields| {
         ::kdlith_engine::read_fields(fields).map(Item::PersistentProfile)
     })

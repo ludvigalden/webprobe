@@ -353,6 +353,14 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct ForcedExtension {
+        "id" => id: String,
+        "update-url" => update_url: String,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct SwPolicy {
         "policy" => policy: ServiceWorkers,
     }
@@ -395,5 +403,6 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <ClientCert as ::kdlith_engine::Shaped>::SHAPE,
     <Flag as ::kdlith_engine::Shaped>::SHAPE,
     <PathOpt as ::kdlith_engine::Shaped>::SHAPE,
+    <ForcedExtension as ::kdlith_engine::Shaped>::SHAPE,
     <SwPolicy as ::kdlith_engine::Shaped>::SHAPE,
 ];

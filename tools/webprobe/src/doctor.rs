@@ -16,15 +16,16 @@ use webprobe_report::{Code, Exit, Format, Value, VerdictRecord};
 use crate::Failure;
 use crate::browsers::info::Info;
 use crate::browsers::resolve::{self, Overrides};
-use crate::browsers::{self, CFT_LINUX_POLICY, CURRENT, GOOGLE_LINUX_POLICY, policy, probe, root};
+use crate::browsers::{self, CFT_LINUX_POLICY, CURRENT, GOOGLE_LINUX_POLICY, probe, realize, root};
 use crate::interrupt::{self, Shared};
 use crate::manifest::{Kind, Manifest, Os};
 use crate::prune::{self, contain, log};
 
 /// The shipped client-certificate behaviour, stated as it is.
-const CLIENT_CERT: &str = "client-cert on class full refuses with policy-write-refused; policy \
-                           realization awaits the ladder decision on how a per-run policy becomes \
-                           visible to the browser";
+const CLIENT_CERT: &str = "client-cert on class full realizes a per-run policy as root: the \
+                           browser enters a private mount namespace and reads the per-run policy \
+                           over the install's recorded path; a caller that is not root refuses \
+                           with policy-write-refused";
 
 #[derive(Args)]
 pub(crate) struct DoctorArgs {
@@ -729,7 +730,7 @@ fn current_check(
 fn policy_checks(kind: Kind, version: &str, dir: &Path, info: Option<&Info>) -> Vec<Check> {
     let kind = kind.spelling();
     let mut checks = vec![mtls_check(kind, version, dir)];
-    let runs = dir.join(policy::RUNS);
+    let runs = dir.join(realize::RUNS);
     let debris = format!("policy-runs:{kind}/{version}");
     checks.push(match fs::symlink_metadata(&runs) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -788,7 +789,7 @@ fn policy_checks(kind: Kind, version: &str, dir: &Path, info: Option<&Info>) -> 
 /// lock is never taken, so a concurrent run never sees doctor hold it.
 fn mtls_check(kind: &str, version: &str, dir: &Path) -> Check {
     let name = format!("mtls-lock:{kind}/{version}");
-    let path = dir.join(policy::LOCK);
+    let path = dir.join(realize::LOCK);
     let meta = match fs::symlink_metadata(&path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Check::ok(
@@ -883,8 +884,8 @@ fn client_cert_check() -> Check {
         code: None,
         reason: format!(
             "{CLIENT_CERT}; host: {}={}, {}, {}, uid {uid}{}",
-            policy::USERNS_SYSCTL,
-            policy::userns_setting(),
+            realize::USERNS_SYSCTL,
+            realize::userns_setting(),
             ranges("/etc/subuid"),
             ranges("/etc/subgid"),
             user.map(|u| format!(" ({u})")).unwrap_or_default()

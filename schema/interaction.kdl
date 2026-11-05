@@ -275,6 +275,13 @@ schema webprobe version="0" {
             field path HostPath
         }
 
+        // One forced extension: the browser policy installs it from the
+        // update url, so no unpacked directory is loaded.
+        object ForcedExtension {
+            field id String
+            field update-url String
+        }
+
         object SwPolicy {
             field policy ServiceWorkers
         }
@@ -542,6 +549,12 @@ schema webprobe version="0" {
     node extension role=record type=PathOpt {
         parents context
         field path arg=0
+    }
+
+    node force-extension role=record type=ForcedExtension {
+        parents context
+        field id arg=0
+        field update-url property=update-url
     }
 
     node persistent-profile role=record type=PathOpt {

@@ -805,6 +805,26 @@ pub struct ClientCertRecord {
     pub passphrase: Option<String>,
 }
 
+/// How the run's one extension arrives: an unpacked directory loaded
+/// by the launch, or one the browser's policy installs from an update
+/// url.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ExtensionMode {
+    /// The unpacked extension directory, relative to the document root.
+    Unpacked(String),
+    /// The forced extension the browser policy installs.
+    Forced(ForcedExtensionRecord),
+}
+
+/// One forced extension: its browser-policy id and the update url the
+/// policy installs it from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForcedExtensionRecord {
+    pub id: String,
+    pub update_url: String,
+}
+
 /// The options of the run's one browser process: identical in every
 /// context (the lowering refuses a mismatch), extracted from the
 /// context bodies they were written in and applied by the caller at
@@ -814,8 +834,8 @@ pub struct ProcessOptions {
     /// The caller-supplied reused profile path, relative to the
     /// document root; `None` means the run's fresh per-run profile.
     pub persistent_profile: Option<String>,
-    /// The unpacked extension directory, relative to the document root.
-    pub extension: Option<String>,
+    /// The extension the run loads, unpacked or policy-forced.
+    pub extension: Option<ExtensionMode>,
     /// The `ignore-https-errors` flag as the contexts wrote it.
     pub ignore_https_errors: bool,
     pub client_certs: Vec<ClientCertRecord>,
@@ -969,6 +989,7 @@ const STRUCTURAL: &[&str] = &[
     // Process and context options.
     "persistent-profile",
     "extension",
+    "force-extension",
     "client-cert",
     "ignore-https-errors",
     "service-workers",
@@ -1128,7 +1149,13 @@ fn collect_process(lowering: &Lowering<'_, '_>, at: At, item: &Item, process: &m
             process.persistent_profile = Some(text(&option.path));
         }
         Item::Extension(option) => {
-            process.extension = Some(text(&option.path));
+            process.extension = Some(ExtensionMode::Unpacked(text(&option.path)));
+        }
+        Item::ForcedExtension(forced) => {
+            process.extension = Some(ExtensionMode::Forced(ForcedExtensionRecord {
+                id: forced.id.as_str().to_owned(),
+                update_url: forced.update_url.as_str().to_owned(),
+            }));
         }
         Item::Flag(flag) if lowering.forest.node(at).name == "ignore-https-errors" => {
             process.ignore_https_errors = flag.enabled;

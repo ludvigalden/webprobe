@@ -224,6 +224,9 @@ impl CdpPage {
 
     /// `eval`: run one script and answer its JSON text. The size bound
     /// is the caller's to judge; the time bound rides the deadline.
+    /// Under the light class the script runs inside the layout-API
+    /// tripwire: a layout read inside it refuses the step instead of
+    /// answering a number no layout engine produced.
     pub(crate) fn eval_script(
         &mut self,
         script: &str,
@@ -233,7 +236,11 @@ impl CdpPage {
         let quoted = serde_json::to_string(script).map_err(|error| {
             PageError::Backend(Error::Protocol(format!("the eval script: {error}")))
         })?;
-        let expression = format!("JSON.stringify(eval({quoted}))");
+        let expression = if self.light() {
+            format!("JSON.stringify({})", crate::tripwire::wrap(&quoted))
+        } else {
+            format!("JSON.stringify(eval({quoted}))")
+        };
         let page = self.page_mut()?.clone();
         let answer = page
             .call_within(
@@ -249,6 +256,11 @@ impl CdpPage {
                 .or_else(|| details.get("text"))
                 .and_then(Json::as_str)
                 .unwrap_or("an unnamed exception");
+            if self.light()
+                && let Some(api) = crate::tripwire::tripped(text)
+            {
+                return Err(PageError::EvalLayoutRead(api));
+            }
             return Err(PageError::EvalFailed(text.to_owned()));
         }
         match answer.pointer("/result/value") {

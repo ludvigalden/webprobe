@@ -19,7 +19,7 @@ pub use class::{Class, ClassSource};
 pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{LowerError, Plan, ReserveDecl, lower};
 pub use program::{
-    Axis, ClientCertRecord, Cond, ElementKind, Field, Guards, History, Param, ProcessOptions,
-    Program, Row, Step, TargetVerb,
+    Axis, ClientCertRecord, Cond, ElementKind, ExtensionMode, Field, ForcedExtensionRecord, Guards,
+    History, Param, ProcessOptions, Program, Row, Step, TargetVerb,
 };
 pub use refusal::{Code, Refusal, Site};

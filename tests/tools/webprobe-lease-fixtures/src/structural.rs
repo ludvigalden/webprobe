@@ -48,7 +48,7 @@ const LAUNCH: &str = "launch";
 /// admitted outside the launch: the NSS provisioning helpers run
 /// before the lease a refused client-cert run never takes, so no
 /// grant exists to hold.
-const TOOL_SITE: &str = "tools/webprobe/src/browsers/policy.rs";
+const TOOL_SITE: &str = "tools/webprobe/src/browsers/realize.rs";
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image.
@@ -71,9 +71,12 @@ const LAUNCHERS: &[&str] = &[
 
 /// The trees the no-namespace contract covers: the binary and every
 /// library crate. Nothing there may create or enter a namespace or
-/// mount, so a per-run browser policy can never be realized by the
-/// product as a side effect.
+/// mount, except the one realization site named below.
 const NAMESPACE_SOURCES: &[&str] = &["pkg/rs", "tools/webprobe"];
+/// The single sanctioned namespace site: the one launch. Its namespace
+/// spellings are counted in the census, never skipped silently, and
+/// the same spellings in any other product file stay a violation.
+const NAMESPACE_ALLOWED: &str = "pkg/rs/lease/src/spawn.rs";
 /// The spellings that create or enter a namespace, or mount. Matched
 /// on the raw text, comments and literals included: a command line
 /// naming `unshare` is as much a namespace as the syscall.
@@ -211,6 +214,12 @@ pub(crate) fn run(report: &mut Report) {
             .map(|census| {
                 println!("  no-namespace: {census}");
             }),
+    );
+    report.check(
+        "namespace-allowance",
+        namespace_allowance().map(|census| {
+            println!("  namespace-allowance: {census}");
+        }),
     );
     report.check(
         "lease-code-census",
@@ -1118,6 +1127,32 @@ fn lease_code_census() -> Result<String, String> {
     ))
 }
 
+/// The one sanctioned namespace site is load-bearing: it exists, sits
+/// inside the scanned trees, and holds the namespace spellings the
+/// census counted. An emptied or renamed allowance fails here instead
+/// of passing silently.
+fn namespace_allowance() -> Result<String, String> {
+    let path = Path::new(NAMESPACE_ALLOWED);
+    let source = load(path).map_err(|why| format!("the allowance drifted: {why}"))?;
+    let mut counted = 0usize;
+    for word in NAMESPACE_WORDS {
+        counted += words(&source.raw, word, 0, source.raw.len()).len();
+    }
+    let called = NAMESPACE_CALL.trim_end_matches('(');
+    counted += words(&source.raw, called, 0, source.raw.len())
+        .into_iter()
+        .filter(|at| source.raw[at + called.len()..].starts_with('('))
+        .count();
+    if counted == 0 {
+        return Err(format!(
+            "{NAMESPACE_ALLOWED} holds no namespace spelling: the allowance covers nothing"
+        ));
+    }
+    Ok(format!(
+        "{NAMESPACE_ALLOWED} carries {counted} namespace spelling(s), counted in the scan"
+    ))
+}
+
 /// Every Rust source under the no-namespace trees; an empty tree is a
 /// vacuous scan, never a pass.
 fn namespace_sources() -> Result<Vec<Source>, String> {
@@ -1132,14 +1167,30 @@ fn namespace_sources() -> Result<Vec<Source>, String> {
     Ok(all)
 }
 
-/// No source names a namespace or mount primitive. Returns a census
-/// line on success.
+/// No source outside the one realization site names a namespace or
+/// mount primitive. The site's own spellings are counted, so an
+/// emptied allowance is visible in the census, never silent. Returns a
+/// census line on success.
 fn no_namespace(sources: &[Source]) -> Result<String, String> {
     if sources.is_empty() {
         return Err("no sources: the scan is vacuous".to_string());
     }
     let mut problems = Vec::new();
+    let mut allowed = 0usize;
+    let mut covered = false;
     for src in sources {
+        if src.name == NAMESPACE_ALLOWED {
+            covered = true;
+            for word in NAMESPACE_WORDS {
+                allowed += words(&src.raw, word, 0, src.raw.len()).len();
+            }
+            let called = NAMESPACE_CALL.trim_end_matches('(');
+            allowed += words(&src.raw, called, 0, src.raw.len())
+                .into_iter()
+                .filter(|at| src.raw[at + called.len()..].starts_with('('))
+                .count();
+            continue;
+        }
         for word in NAMESPACE_WORDS {
             for at in words(&src.raw, word, 0, src.raw.len()) {
                 problems.push(format!("{}:{}: {word}", src.name, src.line(at)));
@@ -1153,7 +1204,12 @@ fn no_namespace(sources: &[Source]) -> Result<String, String> {
         }
     }
     if problems.is_empty() {
-        Ok(format!("{} files, no namespace or mount", sources.len()))
+        let _ = covered;
+        Ok(format!(
+            "{} files, no namespace or mount outside the one realization site \
+             ({NAMESPACE_ALLOWED}: {allowed} spelling(s))",
+            sources.len()
+        ))
     } else {
         Err(problems.join("; "))
     }

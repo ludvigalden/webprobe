@@ -1,0 +1,16 @@
+// `eval` under the light class: the answer is JSON like any other, and
+// the layout-API tripwire brackets every use — a read refuses the step
+// instead of answering faux numbers, and every use is an elision.
+probe "exec-eval-light" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        eval "1 + 1" reason="arithmetic" as=sum
+        expect "${sum}" eq "2"
+        eval "({title: document.title})" reason="a record answer" as=meta
+        expect "${meta.title}" eq "exec fixture"
+        eval "({children: document.querySelectorAll('.item').length})" reason="a dom count" as=dom
+        expect "${dom.children}" eq "3"
+    }
+}

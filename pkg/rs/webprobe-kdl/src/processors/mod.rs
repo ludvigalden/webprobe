@@ -24,12 +24,12 @@ use crate::types::{
     AttrRead, Base, Blur, BoxRead, ClassDecl, ClearCookies, Click, ClientCert, ClosePage, ClsRead,
     Comparison, ConsoleRead, ConstFrom, CookiesRead, Count, ElementRead, Emulate, EnvRead, Eval,
     ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet, ExtraHeaders, Fill, Flag, Forbid,
-    FragmentDef, Glob, Goto, Guard, HistoryNav, HitTest, Http, Include, InitScript, Let, ListRead,
-    MousePath, OverflowRead, PageRead, Param, PathOpt, Pixels, Press, Print, ProviderCall,
-    ProviderDecl, ReadFile, RemoveAttr, Reserve, Root, Route, Screenshot, Scroll, Select, Serve,
-    SetAttr, SetCookie, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts, Upload,
-    Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle,
-    WaitUrl, Wheel,
+    ForcedExtension, FragmentDef, Glob, Goto, Guard, HistoryNav, HitTest, Http, Include,
+    InitScript, Let, ListRead, MousePath, OverflowRead, PageRead, Param, PathOpt, Pixels, Press,
+    Print, ProviderCall, ProviderDecl, ReadFile, RemoveAttr, Reserve, Root, Route, Screenshot,
+    Scroll, Select, Serve, SetAttr, SetCookie, StorageRead, StyleRead, SwPolicy, Target, Targets,
+    Timeouts, Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad,
+    WaitNetworkIdle, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -81,6 +81,7 @@ item_type! {
         ClientCert => ClientCert,
         Flag => Flag,
         PathOpt => Extension | PersistentProfile,
+        ForcedExtension => ForcedExtension,
         SwPolicy => SwPolicy,
         WaitFor => WaitFor,
         WaitLoad => WaitLoad,

@@ -25,8 +25,9 @@ needs:
 - computed style, element boxes, overflow, natural image size or layout
   shift, including a `list` field of kind `style`;
 - hover, touch, wheel or coordinate input;
-- `eval` or `init-script`, which run page script whose layout reads
-  webprobe cannot see;
+- `init-script`, which runs page script whose effects webprobe cannot
+  see (`eval` runs under light inside the layout tripwire, but a
+  layout read inside it refuses the step);
 - more than one page in a context;
 - applied colour-scheme, reduced-motion or media emulation.
 

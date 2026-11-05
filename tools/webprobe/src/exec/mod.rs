@@ -4090,6 +4090,15 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::HitTestEmpty(_, _) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
         PageError::EvalFailed(_) => Code::EvalFailed,
+        PageError::EvalLayoutRead(api) => {
+            return Some((
+                Code::TripwireLayoutRead,
+                format!(
+                    "the eval read layout through {api}, which the light class has not; the \
+                     step refuses rather than answer a number no layout engine produced"
+                ),
+            ));
+        }
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::Backend(_) => return None,

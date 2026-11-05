@@ -4,6 +4,7 @@ probe "run-full-cert" {
     context {
         client-cert "https://site.example.test" cert-file="cert/client.pem" key-file="cert/client.key"
         page {
+            provider inbox otp as=code
             goto "/"
             text "css=h1" as=title
             expect "${title}" contains "Example"

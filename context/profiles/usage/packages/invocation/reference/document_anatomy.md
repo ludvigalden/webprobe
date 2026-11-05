@@ -61,7 +61,8 @@ A `context` owns the cookie jar, storage and context options. Several
 pages in one context share the jar, and `http` requests use it too. A
 bare `page` gets an implicit context. Context options include the
 client-certificate and browser-profile forms: `client-cert`,
-`persistent-profile`, `extension`, `service-workers` and
+`persistent-profile`, `extension`, `force-extension`,
+`service-workers` and
 `ignore-https-errors`. Teardown runs whatever the outcome.
 
 ## Steps

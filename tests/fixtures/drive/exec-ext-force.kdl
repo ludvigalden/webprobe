@@ -1,0 +1,25 @@
+// One forced extension: the run's per-run policy installs it from the
+// update url the case serves over plain http, and its content script
+// marks the pages of the browser's own default context. The reload
+// loop gives the asynchronous install time; the marker read is the
+// witness.
+probe "ext-force" {
+    class full
+    serve "site" as=site
+    base "${site}"
+    context {
+        persistent-profile "force-reuse"
+        force-extension "{{EXTID}}" update-url="{{EXTURL}}"
+        page {
+            goto "exec.html"
+            repeat 15 {
+                reload
+                wait "testid=heading" visible timeout-ms=5000
+                count "testid=marker" as=n
+                until "${n}" eq "1"
+            }
+            text "testid=marker" as=final
+            expect "${final}" eq "loaded-by-extension"
+        }
+    }
+}

@@ -324,7 +324,13 @@ fn install(
         "binary_sha256": crate::run::sha256(&bytes),
         "installed_at_ms": 1,
         "branding": if chromium { Some("google") } else { None },
-        "policy_path": if chromium { Some("/etc/opt/chrome/policies/managed") } else { None },
+        "policy_path": if chromium {
+            // The corrected read path an install records today: absent
+            // on the host, so a realized run carries the shadow bind.
+            Some("/etc/opt/chrome_for_testing/policies/managed")
+        } else {
+            None
+        },
         "probe_output": format!("fixture {version}"),
         "probe_grant": "01JAZ3X8Y4ZK7Q2M9V5N6P8R0T",
     });

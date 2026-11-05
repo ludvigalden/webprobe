@@ -1,0 +1,10 @@
+probe "force" {
+    class full
+    context {
+        force-extension "not-a-policy-id" update-url="ftp://updates.example/ext"
+        page {
+            goto "https://site.example.test/"
+            expect "1" eq 1
+        }
+    }
+}

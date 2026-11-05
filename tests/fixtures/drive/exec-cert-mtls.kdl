@@ -1,0 +1,17 @@
+// A certificate-requesting origin: the run's per-run policy selects
+// the client certificate, the browser presents it inside its private
+// mount namespace, and the page reads back. The negative control is
+// the same origin without a `client-cert`: the handshake demands one,
+// so the navigation fails.
+probe "cert-mtls" {
+    class full
+    context {
+        client-cert "{{TLS}}" cert-file="certs/client.pem" key-file="certs/client.key" ca-file="certs/ca.pem"
+        ignore-https-errors
+        page {
+            goto "{{TLS}}/index.html"
+            text "testid=tls" as=mark
+            expect "${mark}" eq "tls-ok"
+        }
+    }
+}

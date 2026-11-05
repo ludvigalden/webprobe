@@ -266,9 +266,16 @@ fn launched(
         provenance.set_browser(resolved.record());
     })?;
     // Before the queue, like resolution: a run that cannot get its
-    // policy holds no grant.
-    if accepted.client_cert && accepted.class != Class::Light {
-        if resolved.is_headless_shell() {
+    // policy holds no grant. Root callers get the rung-1 realization
+    // and the install lock it holds for the run; a caller that is not
+    // root is refused by name inside it.
+    let mut realized = None;
+    let forced = match &accepted.program.process.extension {
+        Some(webprobe_plan::ExtensionMode::Forced(record)) => Some(record.clone()),
+        _ => None,
+    };
+    if (accepted.client_cert || forced.is_some()) && accepted.class != Class::Light {
+        if accepted.client_cert && resolved.is_headless_shell() {
             return Err(Failure::coded(
                 Code::BinaryLacksClientCert,
                 format!(
@@ -278,17 +285,45 @@ fn launched(
                 ),
             ));
         }
-        return Err(crate::browsers::policy::prepare(
+        if forced.is_some() {
+            if resolved.is_headless_shell() {
+                return Err(Failure::coded(
+                    Code::BinaryLacksExtensions,
+                    format!(
+                        "{} is a headless-shell build, which loads no extensions, so the \
+                         document's `force-extension` cannot run; nothing is launched",
+                        resolved.path.display()
+                    ),
+                ));
+            }
+            if resolved.version_dir.is_none() {
+                return Err(Failure::coded(
+                    Code::PolicyWriteRefused,
+                    "a forced extension needs a managed install to hold its per-run policy; a \
+                     browser override has none, so nothing is launched"
+                        .to_owned(),
+                ));
+            }
+        }
+        realized = Some(crate::browsers::realize::prepare(
             &resolved,
             accepted.tree.id(),
             shared,
             &accepted.program.process.client_certs,
+            forced.as_ref(),
             &accepted.root,
-        ));
+        )?);
     }
     preflight(&resolved, accepted)?;
     leased(accepted, wait_timeout_ms, shared, emitter)?;
-    crate::launch::drive(&resolved, accepted, policy, shared, emitter)
+    crate::launch::drive(
+        &resolved,
+        accepted,
+        policy,
+        shared,
+        emitter,
+        realized.as_ref(),
+    )
 }
 
 /// What the document's process options demand of the resolved binary

@@ -37,10 +37,13 @@ check on light would pass or fail on made-up numbers. So:
   modifiers, coordinate scrolling, and `emulate color-scheme=`,
   `reduced-motion=` or `media=` (light accepts these settings without
   applying them);
-- `eval` and `init-script` run arbitrary page script whose layout reads
-  webprobe cannot see. Under `class light` both are refused;
-- `client-cert`, `extension` and `persistent-profile` are refused under
-  light, because the light engine supports none of them;
+- `init-script` runs arbitrary page script whose effects webprobe
+  cannot see, and is refused under `class light`. `eval` runs under
+  light inside the layout-API tripwire described below, so a layout
+  read inside it refuses the step;
+- `client-cert`, `extension`, `force-extension` and
+  `persistent-profile` are refused under light, because the light
+  engine supports none of them;
 - on light, a context holds a single page, so documents with several
   pages in one context need full.
 
@@ -78,7 +81,8 @@ and `--variant headless-shell` never combines with `--browser-path` or
 with a light document. The shell renders and captures like the full
 build, but it loads no extensions and runs no persistent profiles or
 client-certificate policy: a document naming `extension`,
-`client-cert` or `persistent-profile` is refused by name
+`force-extension`, `client-cert` or `persistent-profile` is refused
+by name
 (`binary-lacks-extensions`, `binary-lacks-client-cert`,
 `binary-lacks-persistent-profile`) before any lease — a refusal, never
 a downgrade to another build.
@@ -95,15 +99,27 @@ infrastructure exit (4) that names the missing backend — for example
 and no override is configured. webprobe never downgrades full to
 light, never upgrades light to full, and never falls back silently.
 
-A `client-cert` step on `class full` refuses with
-`policy-write-refused` until the per-run policy mechanism lands; the
-refusal names the reason and never falls back to a run without the
-certificate. `webprobe doctor` reports the same state as a `limited`
-line rather than a failure.
+A `client-cert` on `class full` realizes a per-run browser policy as
+root: the browser enters a private mount namespace and reads the
+per-run policy over the install's recorded path, so nothing under
+`/etc` is written and no mount outlives the browser. A caller that is
+not root is refused with `policy-write-refused`, which names the
+kernel switch that stands in the way; there is never a fallback to a
+run without the certificate. The same mechanism force-installs an
+extension: `force-extension <id> update-url=<url>` writes the
+`ExtensionInstallForcelist` policy, and the browser installs the
+extension from the update url — a forced extension's content scripts
+run only in the browser's own default context, so the run must also
+name a `persistent-profile`. `webprobe doctor` reports the host inputs
+of the realization as a `limited` line rather than a failure.
+
+`eval` runs under `class light` inside a layout-API tripwire: the
+answer is JSON like any other, and a layout read inside the script
+refuses the step (`tripwire-layout-read`) instead of answering numbers
+no layout engine produced. `init-script` stays refused under `class
+light` (`opaque-under-light`).
 
 ## Open
 
-Whether `eval` may run under `class light` once a guard against layout
-reads is proven, and whether several sequential pages can share a
-light context, are open. Until they are settled, both stay refused as
-above.
+Whether several sequential pages can share a light context is open;
+until it is settled, it stays refused as above.

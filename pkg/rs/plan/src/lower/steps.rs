@@ -19,6 +19,7 @@ const CONTEXT_OPTIONS: &[&str] = &[
     "client-cert",
     "ignore-https-errors",
     "extension",
+    "force-extension",
     "persistent-profile",
     "service-workers",
     "init-script",
@@ -30,6 +31,7 @@ const CONTEXT_OPTIONS: &[&str] = &[
 const PROCESS_OPTIONS: &[&str] = &[
     "persistent-profile",
     "extension",
+    "force-extension",
     "client-cert",
     "ignore-https-errors",
 ];
@@ -104,6 +106,22 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
         Item::ConsoleRead(read) if read.optional => not_applicable(lowering, at, "console"),
         Item::CookiesRead(read) if read.optional && read.name.is_none() => {
             not_applicable(lowering, at, "cookies");
+        }
+        Item::ForcedExtension(forced) => {
+            let id = forced.id.as_str();
+            let url = forced.update_url.as_str();
+            let id_ok = id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte));
+            let url_ok = url.starts_with("http://") || url.starts_with("https://");
+            if !id_ok || !url_ok {
+                lowering.refuse(
+                    Code::ExtensionForceInvalid,
+                    at,
+                    format!(
+                        "a `force-extension` takes the policy's 32-letter id and an http(s) \
+                         update url; this one gives id {id:?} and update url {url:?}"
+                    ),
+                );
+            }
         }
         Item::SetCookie(set) if set.url.is_none() && set.domain.is_none() => {
             lowering.refuse(
@@ -467,9 +485,25 @@ pub(super) fn lifecycle(lowering: &mut Lowering<'_, '_>, probe: At) {
             lowering.refuse(
                 Code::ProcessOptionMismatch,
                 at,
-                "every context of a run shares one browser process, so `persistent-profile`, `extension`, `client-cert` and `ignore-https-errors` must be identical in each".to_owned(),
+                "every context of a run shares one browser process, so `persistent-profile`, `extension`, `force-extension`, `client-cert` and `ignore-https-errors` must be identical in each".to_owned(),
             );
         }
+    }
+    // A forced extension's content scripts run only in the browser's
+    // own default context; in a created context nothing injects, and a
+    // silent non-injection is never a passing run.
+    let mut forced = Vec::new();
+    let mut profiles = Vec::new();
+    collect(lowering, probe, "force-extension", &mut forced);
+    collect(lowering, probe, "persistent-profile", &mut profiles);
+    if let (Some(at), true) = (forced.first(), profiles.is_empty()) {
+        lowering.refuse(
+            Code::ExtensionForceInvalid,
+            *at,
+            "a forced extension's content scripts run only in the browser's own default \
+             context, so the run must also name a `persistent-profile`"
+                .to_owned(),
+        );
     }
 }
 
@@ -523,14 +557,21 @@ fn options(lowering: &mut Lowering<'_, '_>, context: At) {
                 );
             }
             if PROCESS_OPTIONS.contains(&name.as_str()) && name != "client-cert" {
-                if seen.contains(&name) {
+                // An unpacked and a forced extension are the run's one
+                // extension in two spellings; either form twice is the
+                // same repeat.
+                let option = match name.as_str() {
+                    "extension" | "force-extension" => "extension".to_owned(),
+                    other => other.to_owned(),
+                };
+                if seen.contains(&option) {
                     lowering.refuse(
                         Code::ProcessOptionRepeated,
                         at,
                         format!("`{name}` is written twice in one context"),
                     );
                 }
-                seen.push(name);
+                seen.push(option);
             }
         }
     }

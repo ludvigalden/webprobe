@@ -125,6 +125,10 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(&["context"])
         .record()
         .ty("PathOpt"),
+    NodeShape::new("force-extension")
+        .under(&["context"])
+        .record()
+        .ty("ForcedExtension"),
     NodeShape::new("persistent-profile")
         .under(&["context"])
         .record()

@@ -42,6 +42,9 @@ retry-until-condition.kdl           2    KDLITH-BND002,KDLITH-BND004
 maybe-unbound.kdl                    2    unbound-variable
 navigation-only.kdl                  2    static-vacuous
 opaque-init-script.kdl               2    opaque-under-light
+extension-force-invalid.kdl          2    extension-force-invalid
+extension-force-no-profile.kdl       2    extension-force-invalid
+extension-force-twice.kdl            2    process-option-repeated
 optional-na.kdl                      2    optional-not-applicable
 optional-na-list.kdl                 2    optional-not-applicable
 page-closed.kdl                      2    page-closed

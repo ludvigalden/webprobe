@@ -71,6 +71,7 @@ const DOWNLOADS: Capabilities = one(Capability::Downloads);
 const HOVER_ELEMENT: Capabilities = one(Capability::HoverElement);
 const POINTER_COORDINATE: Capabilities = one(Capability::PointerCoordinate);
 const CLIENT_CERT: Capabilities = one(Capability::ClientCert);
+const EVAL_SCRIPT: Capabilities = one(Capability::EvalScript);
 const EXTENSIONS: Capabilities = one(Capability::Extensions);
 const PERSISTENT_PROFILE: Capabilities = one(Capability::PersistentProfile);
 const ANIMATIONS: Capabilities = one(Capability::Animations);
@@ -148,6 +149,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("client-cert", Need::Flags(CLIENT_CERT)),
     ("ignore-https-errors", Need::Flags(CERT_IGNORE)),
     ("extension", Need::Flags(EXTENSIONS)),
+    ("force-extension", Need::Flags(EXTENSIONS)),
     ("persistent-profile", Need::Flags(PERSISTENT_PROFILE)),
     ("service-workers", Need::Form),
     // Waits.
@@ -195,7 +197,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("header", Need::None),
     ("response", Need::Flags(NETWORK_EVENTS)),
     // Escape hatches.
-    ("eval", Need::Opaque(JS)),
+    ("eval", Need::Flags(DOM_JS.union(EVAL_SCRIPT))),
     ("init-script", Need::Opaque(JS)),
     // The provider manifest.
     ("provider-spec", Need::None),

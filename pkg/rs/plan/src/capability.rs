@@ -53,6 +53,7 @@ capabilities! {
     PersistentProfile => "persistent-profile",
     Extensions => "extensions",
     ClientCert => "client-cert",
+    EvalScript => "eval-script",
 }
 
 const COUNT: usize = Capability::ALL.len();

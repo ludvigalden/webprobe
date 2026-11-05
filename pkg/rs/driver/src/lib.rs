@@ -15,6 +15,7 @@ pub mod page;
 pub mod protocol;
 pub mod session;
 pub mod transport;
+mod tripwire;
 mod waits;
 
 pub use context::{CookieRecord, CookieWrite, ResponseRecord, RouteRule};

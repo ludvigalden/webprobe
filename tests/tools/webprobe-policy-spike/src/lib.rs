@@ -205,6 +205,67 @@ fn legs(
     removed
 }
 
+/// The legs that run while the per-run policy stands bound: the
+/// sandbox posture, the policy-bound load at the recorded path, and the
+/// strace leg that observes which path the build reads. Returns the
+/// managed read path strace observed.
+#[allow(clippy::too_many_arguments)]
+fn recorded_legs(
+    install: &Install,
+    granted: &Granted<'_>,
+    scratch: &Path,
+    material: &tls::Material,
+    policy: &install::PolicyRun,
+    findings: &mut Findings,
+) -> Result<Option<String>, String> {
+    let recorded = install.policy_path.clone();
+    let leg = Leg::new("c-sandbox", scratch, material)?;
+    leg.write_policy(policy)?;
+    let launched = leg.load(install, granted, false, None)?;
+    leg.print(&launched)?;
+    println!(
+        "(c) without --no-sandbox under uid 0: {}",
+        if launched.presented() {
+            "the page loaded; --no-sandbox is NOT required"
+        } else if launched.stderr_has("Running as root without --no-sandbox is not supported") {
+            "REQUIRED: the browser refuses to start as root without --no-sandbox"
+        } else {
+            "the page did not load; see the literal stderr above"
+        }
+    );
+    leg.finish()?;
+
+    let leg = Leg::new("a1-recorded-path", scratch, material)?;
+    leg.write_policy(policy)?;
+    let launched = leg.load(install, granted, true, None)?;
+    let log = leg.print(&launched)?;
+    findings.recorded_path = verdict(&launched, &log);
+    println!(
+        "(a1) policy bound at the recorded {}: {}",
+        recorded.display(),
+        findings.recorded_path
+    );
+    leg.finish()?;
+
+    let leg = Leg::new("d-read-path", scratch, material)?;
+    leg.write_policy(policy)?;
+    let trace = scratch.join("d-read-path.strace");
+    let launched = leg.load(install, granted, true, Some(&trace))?;
+    leg.print(&launched)?;
+    let (paths, managed) = browser::policy_paths(&trace)?;
+    println!("(d) policy paths the browser touched (strace -f, unique):");
+    for line in paths {
+        println!("  {line}");
+    }
+    println!(
+        "(d) managed policy read path: {} (INSTALL_INFO records {})",
+        managed.as_deref().unwrap_or("none observed"),
+        recorded.display()
+    );
+    leg.finish()?;
+    Ok(managed)
+}
+
 fn bound_legs(
     install: &Install,
     granted: &Granted<'_>,
@@ -213,60 +274,37 @@ fn bound_legs(
     policy: &install::PolicyRun,
     findings: &mut Findings,
 ) -> Result<(), String> {
-    // Bind 1: the per-run dir over the path INSTALL_INFO records.
+    // Bind 1: the per-run dir over the path INSTALL_INFO records. A
+    // recorded path the host does not carry (the corrected CfT read
+    // path) is bound through the same shadow tree the read-path leg
+    // uses, so nothing under /etc is created.
     let recorded = install.policy_path.clone();
-    let read_path = bound(&policy.managed, &recorded, || {
-        let leg = Leg::new("c-sandbox", scratch, material)?;
-        leg.write_policy(policy)?;
-        let launched = leg.load(install, granted, false, None)?;
-        leg.print(&launched)?;
-        println!(
-            "(c) without --no-sandbox under uid 0: {}",
-            if launched.presented() {
-                "the page loaded; --no-sandbox is NOT required"
-            } else if launched.stderr_has("Running as root without --no-sandbox is not supported") {
-                "REQUIRED: the browser refuses to start as root without --no-sandbox"
-            } else {
-                "the page did not load; see the literal stderr above"
-            }
-        );
-        leg.finish()?;
+    let read_path = if recorded.is_dir() {
+        bound(&policy.managed, &recorded, || {
+            recorded_legs(install, granted, scratch, material, policy, &mut *findings)
+        })?
+    } else {
+        let (over, tree) = policy.shadow(&recorded)?;
+        let inner = recorded.clone();
+        let moved = &mut *findings;
+        bound(&tree, &over, move || {
+            bound(&policy.managed, &inner, || {
+                recorded_legs(install, granted, scratch, material, policy, &mut *moved)
+            })
+        })?
+    };
 
-        let leg = Leg::new("a1-recorded-path", scratch, material)?;
-        leg.write_policy(policy)?;
-        let launched = leg.load(install, granted, true, None)?;
-        let log = leg.print(&launched)?;
-        findings.recorded_path = verdict(&launched, &log);
-        println!(
-            "(a1) policy bound at the recorded {}: {}",
-            recorded.display(),
-            findings.recorded_path
-        );
-        leg.finish()?;
-
-        let leg = Leg::new("d-read-path", scratch, material)?;
-        leg.write_policy(policy)?;
-        let trace = scratch.join("d-read-path.strace");
-        let launched = leg.load(install, granted, true, Some(&trace))?;
-        leg.print(&launched)?;
-        let (paths, managed) = browser::policy_paths(&trace)?;
-        println!("(d) policy paths the browser touched (strace -f, unique):");
-        for line in paths {
-            println!("  {line}");
-        }
-        println!(
-            "(d) managed policy read path: {} (INSTALL_INFO records {})",
-            managed.as_deref().unwrap_or("none observed"),
-            recorded.display()
-        );
-        leg.finish()?;
-        Ok(managed)
-    })?;
+    // When the install records the path the build reads (the corrected
+    // CfT record), bind 1 already proved the policy-selected
+    // certificate and bind 2 has no second path to bind.
+    if read_path.is_none() || read_path.as_deref() == Some(recorded.to_str().unwrap_or("")) {
+        findings.green = findings.recorded_path.starts_with("GREEN");
+    }
 
     // Bind 2: the path the build was seen to read. It does not exist on
     // the host, so a per-run tree carrying it is bound over its nearest
     // existing ancestor, inside this namespace only.
-    if let Some(read_path) = read_path.map(PathBuf::from)
+    if let Some(read_path) = read_path.clone().map(PathBuf::from)
         && read_path != recorded
     {
         let (over, tree) = policy.shadow(&read_path)?;

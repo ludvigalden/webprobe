@@ -108,6 +108,8 @@ codes! {
         "a browser-process option that differs between the run's contexts";
     ProcessOptionRepeated => "process-option-repeated",
         "a browser-process option written twice in one context";
+    ExtensionForceInvalid => "extension-force-invalid",
+        "a `force-extension` whose id or update url is not one the browser policy accepts";
     PageClosed => "page-closed",
         "a page used or closed after it was closed";
     PageUnknown => "page-unknown",

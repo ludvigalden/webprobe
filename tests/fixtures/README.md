@@ -161,14 +161,15 @@ does a lightpanda reachable only on `PATH`; a relative, missing,
 non-executable or directory override exits 4 `browser-path-missing`
 (full) or `lightpanda-missing` (light); an override resolving into a
 shared cache exits 4 `browser-path-shared-cache`; none of these
-leases. A full run presenting a client certificate stops before the
-queue: a held `mtls.lock` exits 4 `mtls-install-busy`; a path standing
-where its per-run policy directory goes exits 4 `policy-write-refused`;
-otherwise the directory is created, removed again, and the run exits 4
-`policy-write-refused` because no mechanism makes the policy visible
-to the browser yet, naming the kernel switch for a caller that is not
-root; an override has no install to hold the policy and is refused
-the same way; a light run presenting one stays refused at vet. A refusal never leases, a queue timeout exits 4
+leases. A full run presenting a client certificate realizes its
+per-run policy before the queue: a held `mtls.lock` exits 4
+`mtls-install-busy`; a path standing where its per-run policy
+directory goes exits 4 `policy-write-refused`; a caller that is not
+root exits 4 `policy-write-refused`, naming the kernel switch that
+stands in the way; an override has no install to hold the policy and
+is refused the same way; a root caller's run carries the per-run
+policy into the browser's private mount namespace and leases; a light
+run presenting one stays refused at vet. A refusal never leases, a queue timeout exits 4
 `lease-timeout`, a bad `--lease-timeout` is usage, and a ledger that
 is a file, a relative override or a log with a reused id stops the run
 with exit 4 `ledger-unusable`, `ledger-override-invalid` or `id-reuse`. SIGINT and

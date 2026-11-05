@@ -3,7 +3,7 @@
 //! as the second instrument). A missing binary is a loud failure.
 
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -13,6 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use webprobe_driver::session::Session;
 use webprobe_driver::{Driver, Error as DriverError, Identity, LaunchConfig};
 use webprobe_lease::{
@@ -264,6 +265,9 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("newer-marker="))
                 .map(str::to_owned),
             tls: row.options.iter().any(|o| o == "tls=1"),
+            mtls: row.options.iter().any(|o| o == "mtls=1"),
+            concurrent_mtls: row.options.iter().any(|o| o == "concurrent-mtls=1"),
+            ext_force: row.options.iter().any(|o| o == "ext-force=1"),
             scratch_root: row.options.iter().any(|o| o == "root=scratch"),
             certs: row.options.iter().any(|o| o == "certs=1"),
             shell_stub: row.options.iter().any(|o| o == "shell-stub=1"),
@@ -391,6 +395,17 @@ struct Case {
     newer_marker: Option<String>,
     /// Serve one self-signed TLS origin the doc reaches as `{{TLS}}`.
     tls: bool,
+    /// The TLS origin also demands and verifies a client certificate
+    /// the run's policy selects; the case audits `/etc` around it.
+    mtls: bool,
+    /// Run a first copy of the judged document in the background, wait
+    /// for the install's policy lock to be held, and judge the second
+    /// run's `mtls-install-busy` refusal against the first's green.
+    concurrent_mtls: bool,
+    /// Pack the committed extension into a CRX, serve its update
+    /// manifest over plain http, and reach both as `{{EXTID}}` and
+    /// `{{EXTURL}}`.
+    ext_force: bool,
     /// Run with the case's scratch as the document root, holding the
     /// extension tree and certificate material its documents name.
     scratch_root: bool,
@@ -590,6 +605,7 @@ fn identity(grant: &webprobe_lease::Grant<'_>, browser: &Browser) -> Result<Iden
             user_data_dir: Path::new("/nonexistent"),
             extension: None,
             version: None,
+            mounts: &[],
         };
         let line = webprobe_driver::launch::version_probe(grant, &cfg)
             .and_then(|probe| probe.line())
@@ -614,6 +630,7 @@ fn connect(
         user_data_dir: &profile,
         extension: None,
         version: browser.version.as_deref(),
+        mounts: &[],
     };
     let who = identity(grant, browser).map_err(DriverError::Protocol)?;
     webprobe_driver::launch::start(grant, &cfg).and_then(|spawned| spawned.connect(who))
@@ -1116,6 +1133,7 @@ fn launch_cfg<'a>(browser: &'a Browser, home: &'a Path, profile: &'a Path) -> La
         user_data_dir: profile,
         extension: None,
         version: browser.version.as_deref(),
+        mounts: &[],
     }
 }
 
@@ -1364,16 +1382,16 @@ impl Drop for Unmount {
 }
 
 /// One self-signed TLS origin: a certificate minted into the case's
-/// scratch, `openssl s_server` serving one document from it. The only
-/// origin the https cases may reach, so its certificate is nobody's
-/// real one.
+/// scratch, `openssl s_server` serving one document from it. With
+/// `verify` it also demands a client certificate, so only a
+/// policy-selected one loads a page.
 struct Tls {
     origin: String,
     child: std::process::Child,
 }
 
 impl Tls {
-    fn start(dir: &Path) -> Result<Self, String> {
+    fn start(dir: &Path, verify: Option<&Path>) -> Result<Self, String> {
         let at = dir.join("tls");
         fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
         let docs = dir.join("tlsdoc");
@@ -1422,7 +1440,8 @@ impl Tls {
             .map_err(|e| format!("the port: {e}"))?
             .port();
         drop(listener);
-        let child = Command::new("/usr/bin/openssl")
+        let mut server = Command::new("/usr/bin/openssl");
+        server
             .arg("s_server")
             .arg("-accept")
             .arg(format!("127.0.0.1:{port}"))
@@ -1431,7 +1450,16 @@ impl Tls {
             .arg("-cert")
             .arg(at.join("cert.pem"))
             .arg("-WWW")
-            .arg("-quiet")
+            .arg("-quiet");
+        if let Some(ca) = verify {
+            server
+                .arg("-Verify")
+                .arg("1")
+                .arg("-verify_return_error")
+                .arg("-CAfile")
+                .arg(ca);
+        }
+        let child = server
             .current_dir(&docs)
             // A server of the case's life, never an interactive one:
             // its stdin is null so it never waits on the harness's.
@@ -1649,14 +1677,40 @@ fn exec_case(
     } else {
         repo
     };
-    // A TLS case serves one self-signed origin; the doc reaches it as
-    // `{{TLS}}`.
-    let tls = if case.tls {
-        Some(Tls::start(dir)?)
+    // A TLS case serves one self-signed origin as `{{TLS}}`; an mTLS
+    // case's origin also demands a client certificate, and the case
+    // audits `/etc` around the run.
+    let audit = if case.mtls {
+        Some(EtcAudit::before()?)
+    } else {
+        None
+    };
+    let tls = if case.tls || case.mtls {
+        let verify = case
+            .mtls
+            .then(|| dir.join("certs").join("ca.pem"))
+            .filter(|ca| ca.is_file());
+        Some(Tls::start(dir, verify.as_deref())?)
     } else {
         None
     };
     let doc = doc.replace("{{TLS}}", tls.as_ref().map_or("", |tls| &tls.origin));
+    // A force-install case packs the extension into a CRX, derives its
+    // policy id from the packing key, and serves the update manifest
+    // over plain http as `{{EXTID}}` and `{{EXTURL}}`.
+    let ext_force = if case.ext_force {
+        Some(ExtForce::start(dir, &canonical.join("ext").join("hello"))?)
+    } else {
+        None
+    };
+    let doc = doc.replace(
+        "{{EXTID}}",
+        ext_force.as_ref().map_or("", |served| &served.id),
+    );
+    let doc = doc.replace(
+        "{{EXTURL}}",
+        ext_force.as_ref().map_or("", |served| &served.manifest_url),
+    );
     // One run of the binary over one document; every case's judged run
     // is its own doc, a seed run having gone before it when the case
     // names one.
@@ -1713,6 +1767,39 @@ fn exec_case(
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         Ok((output, stderr))
     };
+    // A concurrency case holds one full copy of the judged document in
+    // the background: the install's policy lock stands held while the
+    // judged run refuses `mtls-install-busy` by name, and the
+    // background run must still finish green.
+    let holder = if case.concurrent_mtls {
+        let holder_doc = doc.clone();
+        let holder_binary = binary.to_owned();
+        let holder_args = extra_args
+            .iter()
+            .map(|arg| arg.to_owned())
+            .collect::<Vec<String>>();
+        let holder_root = root.to_string_lossy().into_owned();
+        let holder_home = home.to_string_lossy().into_owned();
+        let holder_state = state.to_string_lossy().into_owned();
+        let holder_format = case.format.clone();
+        let holder_light = light.to_owned();
+        let run = std::thread::spawn(move || {
+            hold_policy_run(
+                &holder_binary,
+                &holder_doc,
+                &holder_args,
+                &holder_root,
+                &holder_home,
+                &holder_state,
+                &holder_format,
+                &holder_light,
+            )
+        });
+        wait_policy_lock_held()?;
+        Some(run)
+    } else {
+        None
+    };
     if let Some(seed) = &case.seed {
         let seed_doc = fs::read_to_string(fixtures.join(format!("exec-{seed}.kdl")))
             .map_err(|e| format!("the seed document: {e}"))?;
@@ -1738,7 +1825,22 @@ fn exec_case(
         .map(|entries| entries.flatten().map(|e| e.path()).collect())
         .unwrap_or_default();
     let (output, stderr) = invoke(&doc)?;
+    if let Some(holder) = holder {
+        let (held, held_err) = holder
+            .join()
+            .map_err(|_| "the background run's thread panicked".to_string())??;
+        match held.status.code() {
+            Some(0) => {}
+            other => {
+                return Err(format!("the background run exited {other:?}: {held_err}"));
+            }
+        }
+    }
+    drop(ext_force);
     drop(tls);
+    if let Some(audit) = audit {
+        audit.after()?;
+    }
     for prior in standing {
         if prior.is_dir() {
             let _ = fs::remove_dir_all(&prior);
@@ -2624,4 +2726,344 @@ fn signal(pid: u32, signal: i32) -> Result<(), String> {
     } else {
         Err(std::io::Error::last_os_error().to_string())
     }
+}
+
+/// The `/etc` audit around an mTLS case's judged run: the pinned
+/// listing must be byte-identical, the host's pinned policy file
+/// keeps its checksum, and neither policy path keeps a mount.
+struct EtcAudit {
+    before: Vec<u8>,
+    devbox: Option<(PathBuf, String)>,
+}
+
+/// The two read paths a policy run could ever bind over.
+const POLICY_PATHS: &[&str] = &[
+    "/etc/opt/chrome/policies/managed",
+    "/etc/opt/chrome_for_testing/policies/managed",
+];
+
+impl EtcAudit {
+    fn before() -> Result<Self, String> {
+        let devbox = PathBuf::from("/etc/devbox-e2e.json");
+        let devbox = if devbox.is_file() {
+            let sum = Command::new("/usr/bin/sha256sum")
+                .arg(&devbox)
+                .output()
+                .map_err(|e| format!("sha256sum: {e}"))?;
+            if !sum.status.success() {
+                return Err("sha256sum of /etc/devbox-e2e.json failed".to_owned());
+            }
+            Some((devbox, String::from_utf8_lossy(&sum.stdout).into_owned()))
+        } else {
+            None
+        };
+        Ok(Self {
+            before: find_etc()?,
+            devbox,
+        })
+    }
+
+    fn after(self) -> Result<(), String> {
+        let after = find_etc()?;
+        if after != self.before {
+            return Err("/etc changed across the run: the pinned listing differs".to_owned());
+        }
+        if let Some((path, was)) = &self.devbox {
+            let check = Command::new("/usr/bin/sha256sum")
+                .arg("-c")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("sha256sum -c: {e}"))?;
+            check
+                .stdin
+                .as_ref()
+                .ok_or("sha256sum -c has no stdin")?
+                .write_all(was.as_bytes())
+                .map_err(|e| format!("sha256sum -c: {e}"))?;
+            let done = check
+                .wait_with_output()
+                .map_err(|e| format!("sha256sum -c: {e}"))?;
+            if !done.status.success() {
+                return Err(format!("{} changed across the run", path.display()));
+            }
+        }
+        for path in POLICY_PATHS {
+            let found = Command::new("/usr/bin/findmnt")
+                .arg(path)
+                .status()
+                .map_err(|e| format!("findmnt {path}: {e}"))?;
+            if found.code() != Some(1) {
+                return Err(format!(
+                    "findmnt {path} exited {:?}, not 1: a mount may be left",
+                    found.code()
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `/etc` as a pinned listing: `/usr/bin/find` only, because the PATH
+/// shim's listing is not evidence.
+fn find_etc() -> Result<Vec<u8>, String> {
+    let listed = Command::new("/usr/bin/find")
+        .arg("/etc")
+        .arg("-xdev")
+        .arg("-printf")
+        .arg("%p %s %T@ %m\n")
+        .output()
+        .map_err(|e| format!("/usr/bin/find /etc: {e}"))?;
+    if !listed.status.success() {
+        return Err("the pinned find of /etc failed".to_owned());
+    }
+    let mut lines: Vec<Vec<u8>> = listed
+        .stdout
+        .split(|byte| *byte == b'\n')
+        .map(|line| line.to_vec())
+        .collect();
+    lines.sort_unstable();
+    Ok(lines.join(&b'\n'))
+}
+
+/// One served update manifest and CRX: the committed extension packed
+/// by the managed browser itself, its policy id derived from the
+/// packing key, and a plain-http server bound to loopback for the
+/// case's life.
+struct ExtForce {
+    id: String,
+    manifest_url: String,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ExtForce {
+    fn start(dir: &Path, extension: &Path) -> Result<Self, String> {
+        let (binary, _) = managed("chromium")?;
+        let at = dir.join("extforce");
+        fs::create_dir_all(&at).map_err(|e| format!("{}: {e}", at.display()))?;
+        // Pack from a scratch copy: the CRX lands beside the directory
+        // it was packed from, and the committed tree is never written.
+        let source = at.join("hello");
+        copy_tree(extension, &source)?;
+        let extension = source.as_path();
+        let key = at.join("key.pem");
+        let packed = at.join("ext.crx");
+        let run = |args: &[&str]| -> Result<(), String> {
+            let done = Command::new("/usr/bin/openssl")
+                .args(args)
+                .current_dir(&at)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("openssl {}: {e}", args[0]))?;
+            if done.status.success() {
+                return Ok(());
+            }
+            Err(format!(
+                "openssl {}: {}",
+                args[0],
+                String::from_utf8_lossy(&done.stderr).trim()
+            ))
+        };
+        run(&["genrsa", "-out", key.to_string_lossy().as_ref(), "2048"])?;
+        // The packer is the browser itself: the CRX it writes is the
+        // CRX its updater accepts, and the key it embeds is the key the
+        // id derives from.
+        let packed_run = Command::new(&binary)
+            .arg(format!("--pack-extension={}", extension.display()))
+            .arg(format!("--pack-extension-key={}", key.display()))
+            .arg("--no-sandbox")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("{}: {e}", binary.display()))?;
+        if !packed_run.status.success() {
+            return Err(format!(
+                "packing {} failed: {}",
+                extension.display(),
+                String::from_utf8_lossy(&packed_run.stderr).trim()
+            ));
+        }
+        fs::rename(extension.with_extension("crx"), &packed)
+            .map_err(|e| format!("{}: {e}", packed.display()))?;
+        run(&[
+            "rsa",
+            "-in",
+            key.to_string_lossy().as_ref(),
+            "-pubout",
+            "-outform",
+            "DER",
+            "-out",
+            at.join("pub.der").to_string_lossy().as_ref(),
+        ])?;
+        let der = fs::read(at.join("pub.der"))
+            .map_err(|e| format!("{}: {e}", at.join("pub.der").display()))?;
+        let digest = Sha256::digest(&der);
+        let id: String = digest
+            .iter()
+            .take(16)
+            .flat_map(|byte| [byte >> 4, byte & 0xf])
+            .map(|nibble| (b'a' + nibble) as char)
+            .collect();
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("the port: {e}"))?
+            .port();
+        let origin = format!("http://127.0.0.1:{port}");
+        let manifest = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <gupdate xmlns=\"http://www.google.com/update2/response\" protocol=\"2.0\">\n\
+             \x20 <app appid=\"{id}\">\n\
+             \x20   <updatecheck codebase=\"{origin}/ext.crx\" version=\"1.0\" />\n\
+             \x20 </app>\n\
+             </gupdate>\n"
+        );
+        let manifest_url = format!("{origin}/updates.xml");
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flagged = std::sync::Arc::clone(&stop);
+        let crx = fs::read(&packed).map_err(|e| format!("{}: {e}", packed.display()))?;
+        std::thread::spawn(move || serve_updates(listener, manifest, crx, flagged));
+        Ok(Self {
+            id,
+            manifest_url,
+            stop,
+        })
+    }
+}
+
+impl Drop for ExtForce {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Serve the update manifest and the CRX until the case ends; each
+/// response is whole and unbuffered, so the updater reads what it
+/// asked for.
+fn serve_updates(
+    listener: TcpListener,
+    manifest: String,
+    crx: Vec<u8>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    let crx = std::sync::Arc::new(crx);
+    loop {
+        if stop.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut request = [0u8; 2048];
+        let read = stream.read(&mut request).unwrap_or(0);
+        let text = String::from_utf8_lossy(&request[..read]).into_owned();
+        let path = text
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or_default()
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        let (kind, body) = if path.starts_with("/updates.xml") {
+            ("application/xml", manifest.clone().into_bytes())
+        } else if path.starts_with("/ext.crx") {
+            ("application/octet-stream", (*crx).clone())
+        } else {
+            ("text/plain", Vec::new())
+        };
+        let head = format!(
+            "HTTP/1.0 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&body);
+        let _ = stream.flush();
+    }
+}
+
+/// Wait, bounded, until the install's policy lock stands held by the
+/// background run: the lock is the run's `mtls.lock`, probed with
+/// `flock -n`, which never takes it.
+fn wait_policy_lock_held() -> Result<(), String> {
+    let (_, version) = managed("chromium")?;
+    let lock = browsers_home()?
+        .join("chromium")
+        .join(&version)
+        .join("mtls.lock");
+    let started = std::time::Instant::now();
+    loop {
+        let probed = Command::new("/usr/bin/flock")
+            .arg("-n")
+            .arg(&lock)
+            .arg("-c")
+            .arg("true")
+            .status()
+            .map_err(|e| format!("flock {}: {e}", lock.display()))?;
+        match probed.code() {
+            Some(1) => return Ok(()),
+            Some(0) => {}
+            other => {
+                return Err(format!(
+                    "flock -n {} exited {other:?}, not 0 or 1",
+                    lock.display()
+                ));
+            }
+        }
+        if started.elapsed() >= Duration::from_secs(60) {
+            return Err(format!(
+                "{} was never held: the background run never reached its policy",
+                lock.display()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// The background copy of a concurrency case's judged document: the
+/// same command shape the judged run uses, on its own thread, so the
+/// install's policy lock stands held while the judged run refuses.
+#[allow(clippy::too_many_arguments)]
+fn hold_policy_run(
+    binary: &str,
+    doc: &str,
+    extra_args: &[String],
+    root: &str,
+    home: &str,
+    state: &str,
+    format: &str,
+    light: &str,
+) -> Result<(std::process::Output, String), String> {
+    let mut command = Command::new(binary);
+    command.arg("run").arg("--format").arg(format);
+    for arg in extra_args {
+        command.arg(arg);
+    }
+    command
+        .arg("--root")
+        .arg(root)
+        .arg("--light-binary")
+        .arg(light)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home)
+        .env("XDG_STATE_HOME", state)
+        .env("WEBPROBE_BROWSERS_HOME", browsers_home()?)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| format!("{binary}: {e}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or("the background run's stdin is not piped")?;
+    let text = doc.to_owned();
+    std::thread::spawn(move || stdin.write_all(text.as_bytes()).map(|_| ()));
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("{binary}: {e}"))?;
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    Ok((output, stderr))
 }
