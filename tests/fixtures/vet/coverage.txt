@@ -1,9 +1,12 @@
 # Every plan refusal code maps to the fixture that shows it. A code an
 # earlier stage always refuses first is listed with `via=<code>`: its
 # fixture shows the earlier refusal, and the plan check stays as a
-# second line of defence that the binary cannot reach.
+# second line of defence that the binary cannot reach. A code no
+# document can produce today is listed with `retired=<date>`: its plan
+# guard stays armed — the first capability re-marked pending under
+# light reaches it again — and the row must return to a fixture then.
 # code                         fixture                                             options
-capability-unverified-under-light  refusals/ax-locator-under-light.kdl
+capability-unverified-under-light  retired=2026-11-06
 full-only-under-light          refusals/full-only-under-light.kdl
 class-conflict                 run/class-conflict.kdl
 opaque-under-light             refusals/opaque-init-script.kdl

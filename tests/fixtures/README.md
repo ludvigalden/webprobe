@@ -209,7 +209,9 @@ and `result.json` byte for byte.
 
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
-first.
+first. `retired=<date>` marks a code no document can produce today:
+its plan guard stays armed, and the row must return to a fixture the
+moment a capability is re-marked pending under light.
 
 `fault/` witnesses vet's own infrastructure refusals through the real
 binary: the run id's mint (`ledger-entropy`, `ledger-clock`, both uncoded
@@ -222,8 +224,11 @@ failure is a real read failure inside a private mount namespace
 (`probe-broken=` above).
 
 Under `class light`, a step whose capability the light class has not had
-verified is refused `capability-unverified-under-light`; it clears when
-the verification is recorded and the flag is declared.
+verified is refused `capability-unverified-under-light`. No capability
+is pending today — the cross-class locator comparison passed with zero
+resolution differences on 2026-11-06, so role and label locators are
+verified on light — so the code's coverage row is retired; the plan
+guard stays armed for the next capability marked pending.
 
 The `reserve` refusals compare the declared values against the lease
 crate's class defaults (light 64 MiB / 300 mc, full 640 MiB / 1250 mc,

@@ -31,12 +31,17 @@ exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=lo
 # queryAXTree inventory with every match decided in Rust — exact by
 # default, substring and regex by modifier, the ignored nodes filtered
 # client-side, label restricted to the labellable roles, the ordinal in
-# document order. Full class only: light refuses them at vet until the
-# cross-class spike flips the class table.
+# document order. Both classes run them: the cross-class comparison
+# passed with zero resolution differences on the journey locator set,
+# so the light class carries them verified (managed lightpanda 1.0.2).
 exec-ax-locators-full            mode=exec doc=ax-locators class=full exit=0 page=ax.html
+exec-ax-locators-light           mode=exec doc=ax-locators class=light exit=0 page=ax.html
 exec-ax-zero-full                mode=exec doc=ax-zero class=full exit=3 codes=locator-zero page=ax.html
+exec-ax-zero-light               mode=exec doc=ax-zero class=light exit=3 codes=locator-zero page=ax.html
 exec-ax-ambiguous-full           mode=exec doc=ax-ambiguous class=full exit=3 codes=locator-ambiguous page=ax.html
+exec-ax-ambiguous-light          mode=exec doc=ax-ambiguous class=light exit=3 codes=locator-ambiguous page=ax.html
 exec-ax-ordinal-range-full       mode=exec doc=ax-ordinal-range class=full exit=3 codes=locator-ordinal-range page=ax.html
+exec-ax-ordinal-range-light      mode=exec doc=ax-ordinal-range class=light exit=3 codes=locator-ordinal-range page=ax.html
 # The DOM-kinded locators: text= matches over the document's
 # normalised textContent — one definition with the text read, the same
 # matcher the AX kinds share — and focused over document.activeElement

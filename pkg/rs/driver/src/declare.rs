@@ -3,7 +3,7 @@
 
 use webprobe_lease::Class;
 use webprobe_plan::Capability::*;
-use webprobe_plan::Support::{No, Pending, Yes};
+use webprobe_plan::Support::{No, Yes};
 use webprobe_plan::{Declaration, declare};
 
 /// The full class: a rendering chromium.
@@ -72,11 +72,11 @@ pub const LIGHT: Declaration = declare(&[
     // an accepted reply is not behaviour. Recorded against 1.0.2 by
     // the light capability probes.
     (Downloads, No),
-    // queryAXTree answers by node id and marks a display:none subtree
-    // ignored — recorded against 1.0.2 — but the cross-class locator
-    // comparison it exists for has not been made, so support stays
-    // pending that recorded verification.
-    (AxTree, Pending),
+    // queryAXTree answers by node id and marks display:none subtrees
+    // ignored, and the cross-class locator comparison passed with zero
+    // differences on 2026-11-06: role and label resolve on light,
+    // recorded against 1.0.2.
+    (AxTree, Yes),
     // No Log, console or loadingFailed event observes a content-security
     // policy violation on the verified build. Recorded against 1.0.2
     // by the light capability probes.
@@ -118,7 +118,10 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (SwBlock, No),
     (SwRegister, No),
     (Downloads, No),
-    (AxTree, No),
+    // 1.0.2, the only verified light revision, declares AxTree Yes, so
+    // the worst case across verified revisions is Yes: an unverified
+    // override runs role and label locators too.
+    (AxTree, Yes),
     (CspEvents, No),
     (Layout, No),
     (Paint, No),

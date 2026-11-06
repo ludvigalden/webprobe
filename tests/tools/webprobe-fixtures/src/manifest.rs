@@ -32,6 +32,8 @@ pub(crate) struct Coverage {
     pub(crate) fixture: String,
     /// The earlier-stage code the fixture shows instead, if any.
     pub(crate) via: Option<String>,
+    /// The date a retired row stopped being producible, if it did.
+    pub(crate) retired: Option<String>,
 }
 
 /// One reachability ledger row: an exit row or precedence pair and how
@@ -122,6 +124,20 @@ pub(crate) fn coverage(suite: &Path) -> Result<Vec<Coverage>, String> {
     let mut out = Vec::new();
     for (line, fields) in rows(&path)? {
         let at = format!("{}:{line}", path.display());
+        if let [code, retired] = fields.as_slice()
+            && let Some(date) = retired.strip_prefix("retired=")
+        {
+            if date.is_empty() {
+                return Err(format!("{at}: retired= names no date"));
+            }
+            out.push(Coverage {
+                code: code.clone(),
+                fixture: String::new(),
+                via: None,
+                retired: Some(date.to_owned()),
+            });
+            continue;
+        }
         let (code, fixture, via) = match fields.as_slice() {
             [code, fixture] => (code, fixture, None),
             [code, fixture, via] => {
@@ -136,6 +152,7 @@ pub(crate) fn coverage(suite: &Path) -> Result<Vec<Coverage>, String> {
             code: code.clone(),
             fixture: fixture.clone(),
             via,
+            retired: None,
         });
     }
     Ok(out)

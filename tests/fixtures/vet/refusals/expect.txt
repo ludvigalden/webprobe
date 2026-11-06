@@ -1,6 +1,5 @@
 # Plan refusals: each document reads cleanly and is refused by a plan rule.
 # case                              exit  codes                                options
-ax-locator-under-light.kdl          2    capability-unverified-under-light
 axis-not-literal.kdl                2    axis-not-literal
 animations-under-light.kdl           2    full-only-under-light
 capture-only.kdl                     2    static-vacuous                       levels=all

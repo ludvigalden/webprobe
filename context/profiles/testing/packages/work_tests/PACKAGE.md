@@ -50,6 +50,7 @@ Read on demand:
 - page, element and region screenshots, and pixel reads — `reference/region_screenshots.md`
 - background guards, condition waits, the capped duration wait, and elision discipline — `reference/guards_and_waits.md`
 - what makes a run pass, fail, error or count as vacuous, and how to report it — `reference/fail_closed_expectations.md`
+- porting Playwright-style locator lookups: the exact default, the `~=` migration, and the class semantics — `reference/migrating_from_playwright.md`
 
 To run work tests from a vitest suite instead of the CLI, use the
 `@ludvigalden/webprobe-vitest` package (not yet published; see the

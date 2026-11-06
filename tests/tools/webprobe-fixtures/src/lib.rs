@@ -215,11 +215,13 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     for case in &defect_cases {
         println!("known upstream defect, asserted as refused: {case}");
     }
+    let retired = coverage.iter().filter(|row| row.retired.is_some()).count();
     println!(
-        "refusal codes: {} declared, {} with a fixture ({} through an earlier stage)",
+        "refusal codes: {} declared, {} with a fixture ({} through an earlier stage, {} retired)",
         codes.len(),
-        coverage.len(),
-        coverage.iter().filter(|row| row.via.is_some()).count()
+        coverage.len() - retired,
+        coverage.iter().filter(|row| row.via.is_some()).count(),
+        retired
     );
     for failure in &failures {
         println!("failure: {failure}");
@@ -528,7 +530,8 @@ fn census(
 }
 
 /// Every declared refusal code has a coverage row whose fixture is a
-/// case expecting that code, or the earlier-stage code it names.
+/// case expecting that code, the earlier-stage code it names, or a
+/// `retired=<date>` marker saying no document can produce it today.
 fn covered(codes: &[String], coverage: &[Coverage], cases: &[Case]) -> Vec<String> {
     let mut failures = Vec::new();
     let declared: BTreeSet<&str> = codes.iter().map(String::as_str).collect();
@@ -549,6 +552,11 @@ fn covered(codes: &[String], coverage: &[Coverage], cases: &[Case]) -> Vec<Strin
             failures.push(format!("coverage: refusal code {code} has no fixture"));
             continue;
         };
+        // A retired row needs no fixture: its guard is armed but no
+        // document can produce the code today.
+        if row.retired.is_some() {
+            continue;
+        }
         let want = row.via.as_deref().unwrap_or(code);
         let case = cases.iter().find(|case| {
             let doc = Path::new(&case.category).join(case.option("doc").unwrap_or(&case.id));

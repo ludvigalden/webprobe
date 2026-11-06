@@ -1,4 +1,4 @@
-// The role/label resolution journey on the full class: exact, substring
+// The role/label resolution journey on both classes: exact, substring
 // and regex name matching; the labellable-role label; the ordinal in
 // document order; and the aria-hidden duplicate that client-side
 // ignored filtering must drop, or the exact-name button read would be

@@ -118,6 +118,16 @@ regular expression. A trailing `~<n>` picks the n-th match (1-based).
 A single-element step whose locator matches nothing, or more than one
 element without `~<n>`, is an execution error — never a silent first
 match. `count` and `list` accept any number of matches, including zero.
+Role and label locators resolve over the accessibility tree on both
+classes. Two semantics hold on both: a live region (`role=status`,
+`role=alert`) has an empty accessible name, so a name predicate on it
+matches nothing — read its content through the unnamed role or a
+`text=` locator — and a role token is matched as spelled, so only real
+ARIA roles resolve the same way on both classes (an unknown token is
+emitted verbatim by the light engine and remapped to `generic` by the
+full one). Porting Playwright-style lookups, whose name matching
+defaults to substring, is covered in the testing profile's
+`migrating_from_playwright.md`.
 
 ## Variables
 
