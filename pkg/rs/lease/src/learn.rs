@@ -205,7 +205,7 @@ fn half_up(prev: u64, sample: u64) -> u64 {
     u64::try_from(sum.div_ceil(2)).unwrap_or(u64::MAX)
 }
 
-fn ignored(path: &Path, e: &Error) -> Ignored {
+pub(crate) fn ignored(path: &Path, e: &Error) -> Ignored {
     Ignored {
         path: path.to_path_buf(),
         code: e.code(),
@@ -215,7 +215,7 @@ fn ignored(path: &Path, e: &Error) -> Ignored {
 
 /// The file's bytes, `None` when absent. A symlink, a non-file or an
 /// oversized file is an error, never followed or buffered.
-fn learn_bytes(path: &Path) -> Result<Option<Vec<u8>>, Error> {
+pub(crate) fn learn_bytes(path: &Path) -> Result<Option<Vec<u8>>, Error> {
     let io = |why: std::io::Error| Error::Io {
         path: path.to_path_buf(),
         why,

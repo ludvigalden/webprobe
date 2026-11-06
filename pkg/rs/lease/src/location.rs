@@ -258,6 +258,17 @@ pub struct Inspected {
     pub present: bool,
 }
 
+/// What opening the chain's present root found: the settled root, and
+/// the ledger over it — `None` when the root does not exist yet. A
+/// returned ledger is never laid out, so holding one writes nothing.
+#[derive(Debug)]
+pub struct Opened {
+    /// The root the chain settles on.
+    pub root: PathBuf,
+    /// The root as a ledger; `None` when nothing stands there yet.
+    pub ledger: Option<Ledger>,
+}
+
 /// Walks the same chain as [`locate`] and judges each root the same
 /// way, but creates, widens and writes nothing: a missing root, layout
 /// directory or shared file only has to be creatable. The answer is the
@@ -268,6 +279,36 @@ pub fn inspect() -> Result<Inspected, Error> {
 
 /// [`inspect`] through explicit candidates and a probe seam.
 pub fn inspect_with(candidates: &Candidates, probe: &dyn FsProbe) -> Result<Inspected, Error> {
+    walk(candidates, probe).map(|found| found.inspected)
+}
+
+/// Opens the chain's present root as a ledger, without creating,
+/// widening or writing anything: every check [`locate`] makes on an
+/// existing root, and a missing root is only reported, never made. The
+/// answer names the root the chain settled on even when no ledger
+/// stands there yet.
+pub fn open_present() -> Result<Opened, Error> {
+    open_present_with(&Candidates::from_env(), &StatfsProbe)
+}
+
+/// [`open_present`] through explicit candidates and a probe seam.
+pub fn open_present_with(candidates: &Candidates, probe: &dyn FsProbe) -> Result<Opened, Error> {
+    walk(candidates, probe).map(|found| Opened {
+        root: found.inspected.root,
+        ledger: found.ledger,
+    })
+}
+
+/// What one walk of the chain found: the settled root, whether it
+/// stands there, and — when it does — the ledger over it, constructed
+/// but never laid out.
+struct Found {
+    inspected: Inspected,
+    ledger: Option<Ledger>,
+}
+
+/// The chain walk every read-only entry point shares.
+fn walk(candidates: &Candidates, probe: &dyn FsProbe) -> Result<Found, Error> {
     if let Some(value) = &candidates.override_env {
         let path = Path::new(value);
         if !path.is_absolute() {
@@ -280,6 +321,9 @@ pub fn inspect_with(candidates: &Candidates, probe: &dyn FsProbe) -> Result<Insp
     if let Some(run) = &candidates.run_root {
         match look(run, Shape::Nested, probe) {
             Ok(found) => return Ok(found),
+            // An existing-but-unusable root is a refusal, never a
+            // fall-through to the weaker root; only a root that cannot
+            // come to exist moves the chain on.
             Err(RootFail::Refused(e)) => return Err(e),
             Err(RootFail::CannotExist(_)) => {}
         }
@@ -291,7 +335,7 @@ pub fn inspect_with(candidates: &Candidates, probe: &dyn FsProbe) -> Result<Insp
 }
 
 /// [`open_root`]'s judgement without its effects.
-fn look(path: &Path, shape: Shape, probe: &dyn FsProbe) -> Result<Inspected, RootFail> {
+fn look(path: &Path, shape: Shape, probe: &dyn FsProbe) -> Result<Found, RootFail> {
     match fs::symlink_metadata(path) {
         Ok(md) => {
             let ft = md.file_type();
@@ -310,9 +354,12 @@ fn look(path: &Path, shape: Shape, probe: &dyn FsProbe) -> Result<Inspected, Roo
             verify_trusted(path, &md)?;
             verify_not_network(path, probe)?;
             look_layout(path, shape.layout(&md))?;
-            Ok(Inspected {
-                root: path.to_path_buf(),
-                present: true,
+            Ok(Found {
+                inspected: Inspected {
+                    root: path.to_path_buf(),
+                    present: true,
+                },
+                ledger: Some(Ledger::new(path, shape.layout(&md))),
             })
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -329,9 +376,12 @@ fn look(path: &Path, shape: Shape, probe: &dyn FsProbe) -> Result<Inspected, Roo
                 }));
             }
             verify_not_network(parent, probe)?;
-            Ok(Inspected {
-                root: path.to_path_buf(),
-                present: false,
+            Ok(Found {
+                inspected: Inspected {
+                    root: path.to_path_buf(),
+                    present: false,
+                },
+                ledger: None,
             })
         }
         Err(e) => Err(RootFail::Refused(Error::Unusable {

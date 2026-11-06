@@ -10,10 +10,12 @@ mod interrupt;
 mod launch;
 mod lease;
 pub mod manifest;
+mod probe;
 mod progress;
 mod prune;
 mod run;
 mod serve;
+mod status;
 
 use std::path::{Path, PathBuf};
 
@@ -126,6 +128,12 @@ enum Command {
     /// Check, read-only, the installs, overrides, policy state, ledger
     /// and runs root a run depends on; any failing check exits 4
     Doctor(doctor::DoctorArgs),
+    /// Report, read-only, the ledger, queue, budget and learn files a
+    /// run would use; the answer is printed before any non-zero exit
+    Status(status::StatusArgs),
+    /// Probe, read-only, each grant's liveness three ways: alive, stale
+    /// or gone
+    Probe(probe::ProbeArgs),
 }
 
 /// The output flags `vet` and `run` share.
@@ -174,6 +182,8 @@ pub fn run() -> Exit {
             Some(verb) if verb == "prune" => interrupt::lock(shared).verb = "prune",
             Some(verb) if verb == "runs" => interrupt::lock(shared).verb = "runs pin",
             Some(verb) if verb == "doctor" => interrupt::lock(shared).verb = "doctor",
+            Some(verb) if verb == "status" => interrupt::lock(shared).verb = "status",
+            Some(verb) if verb == "probe" => interrupt::lock(shared).verb = "probe",
             Some(verb) if verb == "browsers" => {
                 interrupt::lock(shared).verb = browsers::verb_label(words.next().as_deref());
             }
@@ -187,6 +197,8 @@ pub fn run() -> Exit {
                 Command::Prune(args) => prune::prune(args, shared),
                 Command::Runs(args) => prune::runs(args, shared),
                 Command::Doctor(args) => doctor::doctor(args, shared),
+                Command::Status(args) => status::status(args, shared),
+                Command::Probe(args) => probe::probe(args, shared),
             },
             Err(error) => usage(&error, shared),
         }

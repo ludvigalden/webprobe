@@ -210,6 +210,7 @@ fn checked(
     }
     checks.push(client_cert_check());
     checks.push(ledger_check());
+    checks.extend(reconcile_checks());
     checks.push(runs_root_check());
     if args.launch {
         for current in &currents {
@@ -996,6 +997,305 @@ fn runs_root_check() -> Check {
         ));
     }
     Check::ok(NAME, reason)
+}
+
+/// The lease reconciliation section: browsers outside any live grant
+/// or scope, per-user slice splits, and ignored learn files. Findings
+/// are report-only; only an unreadable dependency fails.
+fn reconcile_checks() -> Vec<Check> {
+    vec![reconcile_browsers(), reconcile_slices(), reconcile_learn()]
+}
+
+/// The ledger opened read-only, with its survey, or the refusal that
+/// stopped it.
+fn surveyed() -> Result<Option<webprobe_lease::Survey>, webprobe_lease::Error> {
+    let opened = webprobe_lease::open_present()?;
+    match opened.ledger {
+        None => Ok(None),
+        Some(ledger) => {
+            let survey = ledger.survey();
+            Ok(Some(survey))
+        }
+    }
+}
+
+/// Managed-install browsers running outside every live grant scope.
+/// Attribution is the executable's containment under the install root;
+/// an unreadable `/proc/<pid>/exe` is counted, never covered.
+fn reconcile_browsers() -> Check {
+    const NAME: &str = "reconcile:browsers";
+    let live: Vec<String> = match surveyed() {
+        Err(e) => {
+            return Check::fail(
+                NAME,
+                Some(e.code()),
+                format!("{e}; the live grant scopes are unknown"),
+            );
+        }
+        Ok(None) => Vec::new(),
+        Ok(Some(survey)) => {
+            if let Some(e) = survey.errors.first() {
+                return Check::fail(
+                    NAME,
+                    Some(e.code()),
+                    format!("the ledger does not read back: {e}"),
+                );
+            }
+            survey
+                .grants
+                .iter()
+                .filter(|g| g.liveness == webprobe_lease::Probed::Live)
+                .filter_map(|g| g.record.cgroup_path.clone())
+                .collect()
+        }
+    };
+    let root_real = root::install_root()
+        .ok()
+        .and_then(|root| contain::real_dir(&root).ok().flatten());
+    let Some(root_real) = root_real else {
+        return Check::ok(
+            NAME,
+            "the install root does not exist or is unusable, so no managed browser can be \
+             attributed; the install-root check reports why",
+        );
+    };
+    let mut outside = Vec::new();
+    let mut unattributed = 0usize;
+    let entries = match fs::read_dir("/proc") {
+        Ok(entries) => entries,
+        Err(error) => {
+            return Check::fail(NAME, None, format!("/proc: {error}"));
+        }
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let pid = name.to_string_lossy().into_owned();
+        let mut exe = match fs::read_link(format!("/proc/{pid}/exe")) {
+            Ok(exe) => exe,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+                ) =>
+            {
+                // Gone already, or owned by a user this one may not
+                // inspect: counted, never guessed at.
+                unattributed += usize::from(error.kind() == io::ErrorKind::PermissionDenied);
+                continue;
+            }
+            Err(error) => {
+                return Check::fail(NAME, None, format!("/proc/{pid}/exe: {error}"));
+            }
+        };
+        if let Some(stripped) = exe
+            .to_string_lossy()
+            .strip_suffix(" (deleted)")
+            .map(str::to_owned)
+        {
+            exe = PathBuf::from(stripped);
+        }
+        let resolved = match exe.canonicalize() {
+            Ok(resolved) => resolved,
+            Err(_) => continue,
+        };
+        if !resolved.starts_with(&root_real) {
+            continue;
+        }
+        let cgroup = match fs::read_to_string(format!("/proc/{pid}/cgroup")) {
+            Ok(text) => text,
+            Err(_) => {
+                unattributed += 1;
+                continue;
+            }
+        };
+        let mut unified = cgroup.lines().filter_map(|l| l.strip_prefix("0::"));
+        let rel = match (unified.next(), unified.next()) {
+            (Some(rel), None) => rel.trim_start_matches('/').to_owned(),
+            _ => {
+                unattributed += 1;
+                continue;
+            }
+        };
+        if !live
+            .iter()
+            .any(|scope| scope.trim_start_matches('/') == rel)
+        {
+            outside.push(format!("pid {pid} ({}) in /{rel}", resolved.display()));
+        }
+    }
+    let coverage = if unattributed > 0 {
+        format!(
+            "; {unattributed} processes could not be attributed (an unreadable \
+             /proc/<pid>/exe), so the audit covers what this user may see"
+        )
+    } else {
+        String::new()
+    };
+    if outside.is_empty() {
+        return Check::ok(
+            NAME,
+            format!("no managed-install browser process runs outside a live grant scope{coverage}"),
+        );
+    }
+    Check::ok(
+        NAME,
+        format!(
+            "{} managed-install browser process(es) run outside every live grant or scope: {}; \
+             nothing is stopped — report only{coverage}",
+            outside.len(),
+            outside.join(", ")
+        ),
+    )
+}
+
+/// Every `webprobe.slice` under the cgroup hierarchy. More than one is
+/// the per-user split: kernel enforcement is per slice while admission
+/// stays host-wide.
+fn reconcile_slices() -> Check {
+    const NAME: &str = "reconcile:slices";
+    const DEPTH: usize = 12;
+    const VISIT_CAP: usize = 8192;
+    let root = webprobe_lease::ProcRoots::host()
+        .cgroup_root()
+        .to_path_buf();
+    let mut found = Vec::new();
+    let mut stack = vec![(root.clone(), 0usize)];
+    let mut visited = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        visited += 1;
+        if visited > VISIT_CAP {
+            return Check::fail(
+                NAME,
+                None,
+                format!(
+                    "the cgroup tree under {} holds more than {VISIT_CAP} cgroups; the walk \
+                     stopped rather than under-report",
+                    root.display()
+                ),
+            );
+        }
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                return Check::fail(NAME, None, format!("{}: {error}", dir.display()));
+            }
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if !is_dir {
+                continue;
+            }
+            let name = entry.file_name();
+            if name == webprobe_lease::SLICE {
+                let limits = |file: &str| match fs::read_to_string(path.join(file)) {
+                    Ok(text) => Ok(text.trim().to_owned()),
+                    Err(error) => Err(format!("{}: {error}", path.join(file).display())),
+                };
+                let memory = match limits("memory.max") {
+                    Ok(memory) => memory,
+                    Err(why) => return Check::fail(NAME, None, why),
+                };
+                let cpu = match limits("cpu.max") {
+                    Ok(cpu) => cpu,
+                    Err(why) => return Check::fail(NAME, None, why),
+                };
+                found.push(format!(
+                    "{} (memory.max {memory}, cpu.max {cpu})",
+                    path.display()
+                ));
+            } else if depth < DEPTH {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    found.sort();
+    match found.len() {
+        0 => Check::ok(
+            NAME,
+            format!(
+                "no {} exists under {} yet; the first leased run creates it",
+                webprobe_lease::SLICE,
+                root.display()
+            ),
+        ),
+        1 => Check::ok(
+            NAME,
+            format!(
+                "one {} hosts every grant scope: {}",
+                webprobe_lease::SLICE,
+                found[0]
+            ),
+        ),
+        n => Check::ok(
+            NAME,
+            format!(
+                "{n} {} instances split kernel enforcement per user while admission stays \
+                 host-wide: {}; report only",
+                webprobe_lease::SLICE,
+                found.join(", ")
+            ),
+        ),
+    }
+}
+
+/// Learn files that a run would ignore, with why. A learn file's own
+/// invalidity is by-design non-blocking, so it is reported, never a
+/// failure; only an unreadable ledger fails.
+fn reconcile_learn() -> Check {
+    const NAME: &str = "reconcile:learn";
+    match surveyed() {
+        Err(e) => Check::fail(
+            NAME,
+            Some(e.code()),
+            format!("{e}; the learn files cannot be read"),
+        ),
+        Ok(None) => Check::ok(NAME, "no ledger exists yet, so there are no learn files"),
+        Ok(Some(survey)) => {
+            if let Some(e) = survey.errors.first() {
+                return Check::fail(
+                    NAME,
+                    Some(e.code()),
+                    format!("the ledger does not read back: {e}"),
+                );
+            }
+            let ignored: Vec<String> = survey
+                .learn
+                .iter()
+                .filter_map(|file| match &file.state {
+                    webprobe_lease::LearnState::Ignored(why) => Some(format!(
+                        "{} ({}: {})",
+                        file.path.display(),
+                        why.code,
+                        why.why
+                    )),
+                    webprobe_lease::LearnState::Valid(_) => None,
+                })
+                .collect();
+            if ignored.is_empty() {
+                return Check::ok(
+                    NAME,
+                    format!(
+                        "{} learn file(s), every one a valid record",
+                        survey.learn.len()
+                    ),
+                );
+            }
+            Check::ok(
+                NAME,
+                format!(
+                    "{} learn file(s); {} would be ignored and never used, left exactly as \
+                     found: {}",
+                    survey.learn.len(),
+                    ignored.len(),
+                    ignored.join(", ")
+                ),
+            )
+        }
+    }
 }
 
 /// The install-time version probe of one current build, under a class

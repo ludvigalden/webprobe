@@ -162,34 +162,9 @@ impl Fence<'_> {
     /// One read-only probe: the lock is opened without creating it and
     /// released at once when it was free.
     pub(crate) fn probe_lock(&mut self, kind: RecordKind, id: &str) -> Probed {
-        let unknown = |why: String| Probed::Unknown { why };
-        let path = match self.ledger.lock_path(kind, id) {
-            Ok(path) => path,
-            Err(e) => return unknown(e.to_string()),
-        };
-        let file = match fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(&path)
-        {
-            Ok(file) => file,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                return unknown(format!(
-                    "{}: no lock file; liveness is unprovable",
-                    path.display()
-                ));
-            }
-            Err(e) => return unknown(format!("{}: {e}", path.display())),
-        };
-        match file.metadata() {
-            Ok(meta) if meta.is_file() => {}
-            Ok(_) => return unknown(format!("{}: not a regular file", path.display())),
-            Err(e) => return unknown(format!("{}: {e}", path.display())),
-        }
-        match try_lock(&file) {
-            Ok(Liveness::Live) => Probed::Live,
-            Ok(Liveness::Dead) => Probed::Dead,
-            Err(e) => unknown(format!("{}: {e}", path.display())),
+        match self.ledger.lock_path(kind, id) {
+            Ok(path) => probe_lock_at(&path),
+            Err(e) => Probed::Unknown { why: e.to_string() },
         }
     }
 
@@ -237,6 +212,37 @@ impl Fence<'_> {
             }
             Err(why) => Err(Error::Io { path: lock, why }),
         }
+    }
+}
+
+/// One read-only probe of the lock file at `path`, fence-free: opened
+/// without creating it and released at once when it was free. Anything
+/// that cannot be proved is unknown, never dead.
+pub(crate) fn probe_lock_at(path: &Path) -> Probed {
+    let unknown = |why: String| Probed::Unknown { why };
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return unknown(format!(
+                "{}: no lock file; liveness is unprovable",
+                path.display()
+            ));
+        }
+        Err(e) => return unknown(format!("{}: {e}", path.display())),
+    };
+    match file.metadata() {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return unknown(format!("{}: not a regular file", path.display())),
+        Err(e) => return unknown(format!("{}: {e}", path.display())),
+    }
+    match try_lock(&file) {
+        Ok(Liveness::Live) => Probed::Live,
+        Ok(Liveness::Dead) => Probed::Dead,
+        Err(e) => unknown(format!("{}: {e}", path.display())),
     }
 }
 

@@ -71,3 +71,40 @@ A lease request that can never fit, or that waits past its timeout, is
 an infrastructure failure (exit 4), never a run without a browser.
 Missing kernel support for the budget, an unusable queue directory and
 a failed browser launch are infrastructure failures too.
+
+## Inspecting the queue
+
+Two read-only verbs watch the queue without joining it. Neither takes
+or releases a lease, and neither creates the ledger; both exit 0 on a
+machine where no ledger exists yet.
+
+`webprobe status` prints one view of the ledger `run` would use: every
+grant with its id, class, reservation, age and holder label, whether
+its holder is still alive; the queue depth; the budget snapshot
+(host, effective and budget memory and CPU, memory pressure); and the
+learn files, valid or ignored. In `--format json` the whole answer is
+one document, printed before the process exits, so a non-zero exit
+never hides what could be read: an entry that cannot be read is
+omitted from its list, named as an error line, and the exit is 4.
+
+`webprobe probe` answers one question per grant, three ways:
+
+- `alive` — the holder's liveness lock is held and the grant's cgroup
+  scope holds processes;
+- `stale` — the holder lives, but nothing runs in its scope;
+- `gone` — the holder's lock is free; the next lease round reclaims
+  the grant.
+
+A grant that cannot be probed — an unreadable record, lock or
+`cgroup.procs` — is omitted from the answer and named in the exit (4);
+an unreadable lock is never reported as `gone`. `--grant ID` probes
+one grant; repeat it for several.
+
+`webprobe doctor` adds a lease reconciliation section, all of it
+report-only: managed-install browser processes running outside every
+live grant or scope (nothing is stopped — they are named, with pid,
+executable and cgroup), every `webprobe.slice` instance under the
+cgroup hierarchy, where more than one means kernel enforcement is
+split per user while admission stays host-wide, and learn files a run
+would ignore, with the reason. A finding never fails a check; an
+input the section cannot read does.

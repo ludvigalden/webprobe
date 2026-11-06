@@ -68,6 +68,11 @@ impl ProcRoots {
             cgroup: cgroup.into(),
         }
     }
+
+    /// The cgroup-v2 hierarchy root this source reads.
+    pub fn cgroup_root(&self) -> &Path {
+        &self.cgroup
+    }
 }
 
 /// A pressure reading in hundredths of a percent, exactly as the kernel

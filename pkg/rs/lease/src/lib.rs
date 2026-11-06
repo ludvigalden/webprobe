@@ -16,6 +16,7 @@ mod queue;
 mod record;
 mod reserve;
 mod spawn;
+mod survey;
 mod usage;
 
 pub use admit::{
@@ -35,7 +36,8 @@ pub use learn::{Folded, Ignored, LearnKey, Learned, Sample};
 pub use liveness::{Held, Liveness, Probed, Reap, RecordKind, never_unlinked};
 pub use location::{
     Candidates, ENV_OVERRIDE, FENCE, FsKind, FsProbe, ISSUED_IDS, Inspected, Layout, Ledger,
-    NEXT_TICKET, SeamProbe, StatfsProbe, USAGE_HISTORY, inspect, inspect_with, locate, locate_with,
+    NEXT_TICKET, Opened, SeamProbe, StatfsProbe, USAGE_HISTORY, inspect, inspect_with, locate,
+    locate_with, open_present, open_present_with,
 };
 pub use probe::{
     Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, HostProbe, Pressure,
@@ -52,6 +54,7 @@ pub use queue::{
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 pub use reserve::{Declared, LEARN_MIN_RUNS, Origin, Reservation, resolve};
 pub use spawn::{Program, Stream, launch};
+pub use survey::{GrantView, LearnState, LearnView, Survey, TicketView, scope_pids};
 pub use usage::{STALE_MS, UsageEntry, WINDOW_MS};
 
 use std::io;

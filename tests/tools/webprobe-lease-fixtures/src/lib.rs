@@ -14,6 +14,7 @@ pub mod record_cases;
 pub mod release_cases;
 pub mod scan;
 pub mod structural;
+pub mod survey_cases;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
@@ -140,6 +141,7 @@ pub fn main() -> ExitCode {
         Some("__fresh") => mint_cases::child_fresh(&args[1..]),
         Some("__probe") => probe_cases::child_probe(&args[1..]),
         Some("__learn") => learn_cases::child_learn(&args[1..]),
+        Some("__survey-hold") => ExitCode::from(survey_cases::holder_child(&args[1..])),
         Some("__queue") => queue_cases::child_queue(&args[1..]),
         Some("__over") => cgroup_cases::child_over(&args[1..]),
         Some("__hog") => cgroup_cases::child_hog(&args[1..]),
@@ -170,6 +172,7 @@ fn run_suite(keep: bool) -> ExitCode {
     probe_cases::run(&mut report, &scratch);
     admit_cases::run(&mut report, &scratch);
     learn_cases::run(&mut report, &scratch);
+    survey_cases::run(&mut report, &scratch);
     queue_cases::run(&mut report, &scratch);
     cgroup_cases::run(&mut report, &scratch);
     release_cases::run(&mut report, &scratch);
