@@ -1,0 +1,29 @@
+# The spike coverage list: every role/label locator the cross-class
+# locator diff measures, one per line, <state> <locator>. The states
+# are the four captured portal pages plus the exotic-role page; the
+# locators are the sign-in journey's own role/label surface in the
+# webprobe spelling, with the substring forms the corpus's migration
+# will produce, and the exotic corpus roles on their own page.
+#
+# gate:        the locator's cross-class match lists are compared and
+#              any difference fails the diff (states signed-out through
+#              signed-in, plus the exotic corpus roles)
+# observation: the emitted role field is compared to learn the
+#              unknown-role fallback; a difference is recorded, never
+#              silently, but the bogus token is no corpus spelling and
+#              gates nothing
+signed-out	label="E-postadress"	gate
+signed-out	role=button[name="Skicka kod"]	gate
+code-sent	label="Engångskod"	gate
+code-sent	role=status	gate
+code-sent	role=status[name~="Om adressen"]	gate
+wrong-code	role=alert	gate
+signed-in	role=heading[name="Du är inloggad"]	gate
+signed-in	label~="E-post"	gate
+signed-in	role=button[name~="Logga"]	gate
+exotic-roles	role=alert	gate
+exotic-roles	role=status	gate
+exotic-roles	role=navigation	gate
+exotic-roles	role=group	gate
+exotic-roles	role=radio	gate
+exotic-roles	role=wombat	observation

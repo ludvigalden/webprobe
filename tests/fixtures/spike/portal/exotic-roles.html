@@ -1,0 +1,22 @@
+<!doctype html>
+<!-- The exotic explicit-role page: the corpus's role set beyond
+     button/link/heading, each element carrying its role as an explicit
+     attribute, plus one bogus role token. The emitted role field of
+     every element is compared across the browser classes; the bogus
+     token learns each backend's unknown-role fallback. -->
+<html lang="sv">
+<head><meta charset="utf-8"><title>Exotiska roller</title></head>
+<body>
+<main>
+  <div role="alert" data-testid="exotic-alert">Något gick fel.</div>
+  <div role="status" data-testid="exotic-status">Sparat.</div>
+  <nav role="navigation" data-testid="exotic-navigation"><a href="#ett">Ett</a></nav>
+  <div role="group" data-testid="exotic-group"><button type="button">Inre</button></div>
+  <div role="radiogroup" data-testid="exotic-radiogroup">
+    <div role="radio" aria-checked="true" data-testid="exotic-radio-first">Första</div>
+    <div role="radio" aria-checked="false" data-testid="exotic-radio-second">Andra</div>
+  </div>
+  <div role="wombat" data-testid="exotic-bogus">Påhittad roll.</div>
+</main>
+</body>
+</html>

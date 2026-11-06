@@ -18,6 +18,7 @@ use webprobe_lease::{
 };
 
 mod cases;
+mod diff;
 
 /// The nightly lightpanda the divergence leg drives: an explicit
 /// override whose revision the verification table retired; always by
@@ -65,6 +66,7 @@ impl Report {
 /// A light binary the suite drives, and how its identity is learned.
 struct Browser {
     binary: PathBuf,
+    class: Class,
     /// The version a managed install's record names; `None` for the
     /// nightly override, whose `version` line carries the identity.
     version: Option<String>,
@@ -77,14 +79,26 @@ impl Browser {
     fn word(&self) -> &'static str {
         self.label
     }
+
+    /// The pgrep pattern for this browser's leftovers; the full-class
+    /// binary is named by its whole path.
+    fn pattern(&self) -> String {
+        match self.class {
+            Class::Light => format!("{} serve", self.binary.display()),
+            _ => self.binary.display().to_string(),
+        }
+    }
 }
 
 /// The suite entry point: flags, both binaries, every case in order.
+/// `--locator-diff` runs the cross-class locator diff instead of the
+/// capability cases: both managed classes in one measurement.
 pub fn run() -> ExitCode {
     let mut nightly = NIGHTLY_DEFAULT.to_owned();
     let mut fixtures = PathBuf::from("tests/fixtures/spike");
     let mut only: Vec<String> = Vec::new();
     let mut skip_nightly = false;
+    let mut locator_diff = false;
     let mut words: std::vec::IntoIter<String> =
         std::env::args().skip(1).collect::<Vec<_>>().into_iter();
     while let Some(word) = words.next() {
@@ -97,11 +111,15 @@ pub fn run() -> ExitCode {
             "--fixtures" => fixtures = PathBuf::from(value("--fixtures", &mut words)),
             "--only" => only.push(value("--only", &mut words)),
             "--no-nightly" => skip_nightly = true,
+            "--locator-diff" => locator_diff = true,
             other => {
                 eprintln!("webprobe-cdp-spike: unknown flag {other:?}");
                 return ExitCode::from(2);
             }
         }
+    }
+    if locator_diff {
+        return diff::run(&fixtures);
     }
     let binding = match managed_lightpanda() {
         Ok(managed) => managed,
@@ -123,6 +141,7 @@ pub fn run() -> ExitCode {
             }
             Some(Browser {
                 binary,
+                class: Class::Light,
                 version: None,
                 must_verify: false,
                 label: "nightly",
@@ -226,7 +245,7 @@ fn run_case(
         if scope.exists() {
             return Err(format!("scope {} outlived the release", scope.display()));
         }
-        no_processes(&format!("{} serve", browser.binary.display()))
+        no_processes(&browser.pattern())
     })();
     println!(
         "  {} {} finished in {} ms",
@@ -238,11 +257,11 @@ fn run_case(
     driven
 }
 
-/// A managed lightpanda install's binary and version through its
-/// `current` symlink; a missing install is a loud failure.
-fn managed_lightpanda() -> Result<Browser, String> {
-    let root = match std::env::var_os("WEBPROBE_BROWSERS_HOME") {
-        Some(home) => PathBuf::from(home),
+/// The managed installs' root, from the same environment the run
+/// resolution reads.
+fn browsers_home() -> Result<PathBuf, String> {
+    match std::env::var_os("WEBPROBE_BROWSERS_HOME") {
+        Some(home) => Ok(PathBuf::from(home)),
         None => {
             let base = match std::env::var_os("XDG_DATA_HOME") {
                 Some(dir) if Path::new(&dir).is_absolute() => PathBuf::from(dir),
@@ -252,14 +271,24 @@ fn managed_lightpanda() -> Result<Browser, String> {
                 .join(".local")
                 .join("share"),
             };
-            base.join("webprobe").join("browsers")
+            Ok(base.join("webprobe").join("browsers"))
         }
-    };
-    let current = root.join("lightpanda").join("current");
+    }
+}
+
+/// One managed install's binary and version through its `current`
+/// symlink and record; a missing or wrongly-kindred install is a loud
+/// failure, exactly as the run resolution refuses it.
+fn managed(kind: &str, class: Class, label: &'static str) -> Result<Browser, String> {
+    let root = browsers_home()?;
+    let current = root.join(kind).join("current");
     let info = fs::read_to_string(current.join("INSTALL_INFO"))
         .map_err(|e| format!("{}: {e}", current.join("INSTALL_INFO").display()))?;
     let info: serde_json::Value =
         serde_json::from_str(&info).map_err(|e| format!("{}: {e}", current.display()))?;
+    if info.get("kind").and_then(serde_json::Value::as_str) != Some(kind) {
+        return Err(format!("{} records the wrong kind", current.display()));
+    }
     let name = info
         .get("binary")
         .and_then(serde_json::Value::as_str)
@@ -275,10 +304,23 @@ fn managed_lightpanda() -> Result<Browser, String> {
     }
     Ok(Browser {
         binary,
+        class,
         version: Some(version),
         must_verify: true,
-        label: "managed",
+        label,
     })
+}
+
+/// A managed lightpanda install's browser: the verified 1.0.2 the
+/// light class resolves by default.
+fn managed_lightpanda() -> Result<Browser, String> {
+    managed("lightpanda", Class::Light, "managed")
+}
+
+/// A managed chromium install's browser: the full variant the full
+/// class resolves by default.
+fn managed_chromium() -> Result<Browser, String> {
+    managed("chromium", Class::Full, "chromium")
 }
 
 /// A fresh scratch directory for one case.
@@ -291,7 +333,7 @@ fn scratch(name: &str) -> Result<PathBuf, String> {
 
 /// A leased browser with a scope, connected and proved, in `dir`'s own
 /// ledger. The resolved identity must match the binary's standing:
-/// verified for the managed build, the conservative set for the
+/// verified for the managed builds, the conservative set for the
 /// retired nightly override.
 fn lab(browser: &Browser, dir: &Path) -> Result<Lab, String> {
     let ledger: &'static webprobe_lease::Ledger = Box::leak(Box::new(
@@ -319,8 +361,14 @@ fn lab(browser: &Browser, dir: &Path) -> Result<Lab, String> {
     )
     .map_err(|e| e.to_string())?;
     let id = ledger.mint().map_err(|e| e.to_string())?;
-    let request = Request::new(96, 250).ok_or("a zero request")?;
-    let req = LeaseRequest::new(id, Class::Light, request, "cdp-spike", "/nonexistent/run")
+    // The class's own defaults, the sizes a run's reservation resolves
+    // to when its document declares none.
+    let request = Request::new(
+        browser.class.default_mem_mib(),
+        browser.class.default_millicores(),
+    )
+    .ok_or("a zero request")?;
+    let req = LeaseRequest::new(id, browser.class, request, "cdp-spike", "/nonexistent/run")
         .with_wait_timeout_ms(2_000);
     let probes = Probes::new(Source::host(), parent.cpu_stat());
     let mut sink = |_: &webprobe_lease::Progress| {};
@@ -346,7 +394,7 @@ fn lab(browser: &Browser, dir: &Path) -> Result<Lab, String> {
         .map_err(|e| format!("{}: {e}", home.display()))?;
     let cfg = webprobe_driver::LaunchConfig {
         binary: &browser.binary,
-        class: Class::Light,
+        class: browser.class,
         home: &home,
         // The light backend ignores the profile; the field names where
         // a full-class browser would keep it.
@@ -356,7 +404,7 @@ fn lab(browser: &Browser, dir: &Path) -> Result<Lab, String> {
         mounts: &[],
     };
     let identity = match browser.version.as_deref() {
-        Some(version) => webprobe_driver::Identity::of(Class::Light, version),
+        Some(version) => webprobe_driver::Identity::of(browser.class, version),
         None => {
             let line = webprobe_driver::launch::version_probe(&grant, &cfg)
                 .and_then(|probe| probe.line())
@@ -445,35 +493,71 @@ impl Site {
         }
         let download = fs::read(fixtures.join("payload.txt"))
             .map_err(|e| format!("{}: {e}", fixtures.join("payload.txt").display()))?;
-        let listener =
-            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| format!("the port: {e}"))?
-            .port();
-        listener
-            .set_nonblocking(true)
-            .map_err(|e| format!("the listener: {e}"))?;
-        let stop = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&stop);
-        let thread = thread::spawn(move || {
-            while !flag.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((stream, _)) => answer(stream, &bodies, &download),
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        thread::sleep(Duration::from_millis(20));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Ok(Self {
-            base: format!("http://127.0.0.1:{port}"),
-            stop,
-            thread: Some(thread),
-        })
+        spawn(bodies, Some(download))
     }
 
+    /// Serve every `*.html` page of one directory under its own name;
+    /// nothing outside the directory resolves.
+    pub fn serve_dir(dir: &Path) -> Result<Self, String> {
+        let mut names: Vec<String> = Vec::new();
+        for entry in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let name = entry
+                .map_err(|e| format!("{}: {e}", dir.display()))?
+                .file_name()
+                .to_string_lossy()
+                .into_owned();
+            if name.ends_with(".html") {
+                names.push(name);
+            }
+        }
+        names.sort();
+        if names.is_empty() {
+            return Err(format!("{} holds no html pages", dir.display()));
+        }
+        let mut bodies = Vec::new();
+        for name in names {
+            let bytes = fs::read(dir.join(&name))
+                .map_err(|e| format!("{}: {e}", dir.join(&name).display()))?;
+            bodies.push((name.clone(), bytes));
+        }
+        spawn(bodies, None)
+    }
+}
+
+/// Bind the loopback port and answer requests from `bodies` until the
+/// site is dropped.
+fn spawn(bodies: Vec<(String, Vec<u8>)>, download: Option<Vec<u8>>) -> Result<Site, String> {
+    let download = download.unwrap_or_default();
+    let listener =
+        TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
+    let port = listener
+        .local_addr()
+        .map_err(|e| format!("the port: {e}"))?
+        .port();
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("the listener: {e}"))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let thread = thread::spawn(move || {
+        while !flag.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => answer(stream, &bodies, &download),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    Ok(Site {
+        base: format!("http://127.0.0.1:{port}"),
+        stop,
+        thread: Some(thread),
+    })
+}
+
+impl Site {
     pub fn url(&self, path: &str) -> String {
         format!("{}{path}", self.base)
     }

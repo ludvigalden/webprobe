@@ -90,30 +90,100 @@ fn backends(
 ) -> Result<Vec<i64>, PageError> {
     let mut matched = Vec::new();
     for node in nodes {
-        if node.ignored {
-            continue;
-        }
-        let Some(backend) = node.backend_dom_node_id else {
-            continue;
-        };
-        let held = match &target.locator {
-            AxLocator::Role { role, name } => {
-                value_text(&node.role) == *role
-                    && match name {
-                        None => true,
-                        Some(want) => name_matches(want, &value_text(&node.name))?,
-                    }
-            }
-            AxLocator::Label { label } => {
-                LABELLABLE.contains(&value_text(&node.role).as_str())
-                    && name_matches(label, &value_text(&node.name))?
-            }
-        };
-        if held {
-            matched.push(backend);
+        if let Some(found) = ax_match(node, target)? {
+            matched.push(found.backend);
         }
     }
     Ok(matched)
+}
+
+/// One matched accessibility node, as a cross-class measurement tool
+/// reads it: the backend id execution would act on, with the node's
+/// own role and computed name.
+#[derive(Clone, Debug)]
+pub struct AxMatch {
+    pub backend: i64,
+    pub role: String,
+    pub name: String,
+}
+
+/// The product's own `role=`/`label=` matching over a supplied
+/// inventory: the same parse, ignored filtering, role equality, name
+/// matcher and labellable set execution resolves those locators with.
+/// Exposed so cross-class measurement tools apply this matcher instead
+/// of re-implementing it; the page-level scope refusals (frames) do
+/// not apply, because the caller owns the page it measured, and the
+/// ordinal is deliberately ignored: the measurement reads the whole
+/// match list, not the one element an ordinal would pick.
+pub fn matches_over(
+    target: &str,
+    nodes: &[crate::protocol::accessibility::AxNode],
+) -> Result<Vec<AxMatch>, PageError> {
+    let parsed = parse_ax_target(target)?;
+    let mut matched = Vec::new();
+    for node in nodes {
+        if let Some(found) = ax_match(node, &parsed)? {
+            matched.push(found);
+        }
+    }
+    Ok(matched)
+}
+
+/// The parsed `role=`/`label=` locator, refusing the other kinds.
+fn parse_ax_target(target: &str) -> Result<AxTarget, PageError> {
+    let parsed = webprobe_plan::parse_locator(target).map_err(|_| {
+        PageError::LocatorUnsupported(target.split('=').next().unwrap_or_default().to_owned())
+    })?;
+    match parsed {
+        Locator::Role {
+            role,
+            name,
+            ordinal,
+        } => Ok(AxTarget {
+            locator: AxLocator::Role { role, name },
+            ordinal,
+        }),
+        Locator::Label { label, ordinal } => Ok(AxTarget {
+            locator: AxLocator::Label { label },
+            ordinal,
+        }),
+        other => Err(PageError::LocatorUnsupported(kind_of(&other).to_owned())),
+    }
+}
+
+/// Whether one node answers the target, and the match it yields.
+fn ax_match(
+    node: &crate::protocol::accessibility::AxNode,
+    target: &AxTarget,
+) -> Result<Option<AxMatch>, PageError> {
+    if node.ignored {
+        return Ok(None);
+    }
+    let Some(backend) = node.backend_dom_node_id else {
+        return Ok(None);
+    };
+    let role = value_text(&node.role);
+    let name = value_text(&node.name);
+    let held = match &target.locator {
+        AxLocator::Role {
+            role: want,
+            name: want_name,
+        } => {
+            role == *want
+                && match want_name {
+                    None => true,
+                    Some(want) => name_matches(want, &name)?,
+                }
+        }
+        AxLocator::Label { label } => {
+            LABELLABLE.contains(&role.as_str()) && name_matches(label, &name)?
+        }
+    };
+    Ok(held.then_some(AxMatch {
+        backend,
+        role,
+        name,
+    }))
 }
 
 impl CdpPage {
@@ -128,31 +198,14 @@ impl CdpPage {
 
     /// The parsed AX target, refusing the scopes the tree cannot hold.
     fn ax_target(&self, target: &str) -> Result<AxTarget, PageError> {
-        let parsed = webprobe_plan::parse_locator(target).map_err(|_| {
-            PageError::LocatorUnsupported(target.split('=').next().unwrap_or_default().to_owned())
-        })?;
-        let locator = match parsed {
-            Locator::Role {
-                role,
-                name,
-                ordinal,
-            } => AxTarget {
-                locator: AxLocator::Role { role, name },
-                ordinal,
-            },
-            Locator::Label { label, ordinal } => AxTarget {
-                locator: AxLocator::Label { label },
-                ordinal,
-            },
-            other => return Err(PageError::LocatorUnsupported(kind_of(&other).to_owned())),
-        };
+        let parsed = parse_ax_target(target)?;
         if !self.frames.is_empty() {
             return Err(PageError::LocatorAxScope(
                 target.to_owned(),
                 "inside an in-frame block".to_owned(),
             ));
         }
-        Ok(locator)
+        Ok(parsed)
     }
 
     /// The AX matches of one target: the inventory read, then the

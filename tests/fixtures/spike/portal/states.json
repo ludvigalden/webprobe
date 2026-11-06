@@ -1,0 +1,25 @@
+{
+  "signed-out": {
+    "lang": "sv",
+    "title": "Skerry",
+    "stylesheets": 2,
+    "heading": "Logga in",
+    "labelText": "E-postadress",
+    "inputType": "email",
+    "buttonText": "Skicka kod"
+  },
+  "code-sent": {
+    "status": "Om adressen hör till ett konto har vi skickat en kod dit. Koden gäller i 10 minuter.",
+    "codeFieldType": null
+  },
+  "wrong-code": {
+    "alert": "Koden godtogs inte. Kontrollera koden eller begär en ny.",
+    "alertColor": "rgb(168, 38, 45)"
+  },
+  "signed-in": {
+    "heading": "Du är inloggad",
+    "organisation": "Södra båtklubb",
+    "roles": "Medlem",
+    "signInFormGone": true
+  }
+}
