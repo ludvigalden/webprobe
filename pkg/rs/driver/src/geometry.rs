@@ -140,6 +140,10 @@ impl CdpPage {
                 for backend in backends {
                     matched.push(self.ax_object(backend)?);
                 }
+            } else if self.is_dom(locator) {
+                for object in self.dom_soft_objects(locator)? {
+                    matched.push(object);
+                }
             } else {
                 let (_, quoted, _) = self.parts(locator)?;
                 selectors.push_str(&format!("{quoted},"));
@@ -335,6 +339,24 @@ impl CdpPage {
             let mut answers = Vec::new();
             for backend in matched {
                 answers.push(self.ax_body(backend, count, body)?);
+            }
+            let read = json!({ "v": answers });
+            return serde_json::from_value(read["v"].clone()).map_err(|error| {
+                PageError::Backend(Error::Protocol(format!("the read: {error}")))
+            });
+        }
+        if self.is_dom(target) {
+            let (objects, count) = if all {
+                let objects = self.dom_soft_objects(target)?;
+                let count = objects.len() as u64;
+                (objects, count)
+            } else {
+                let (object, count) = self.dom_single_object(target)?;
+                (vec![object], count)
+            };
+            let mut answers = Vec::new();
+            for object in &objects {
+                answers.push(self.object_body(object, count, body)?);
             }
             let read = json!({ "v": answers });
             return serde_json::from_value(read["v"].clone()).map_err(|error| {

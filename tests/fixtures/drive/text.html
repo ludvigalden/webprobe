@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>text fixture</title>
+  </head>
+  <body>
+    <h1 id="head">Text fixture</h1>
+    <p id="norm">Hello   world</p>
+    <ul id="items">
+      <li>alpha</li>
+      <li>beta</li>
+      <li>gamma</li>
+    </ul>
+    <div id="pane">
+      <p id="hint">Panel</p>
+      <button id="save" type="button">Save draft</button>
+      <input id="mail" type="text" value="" />
+    </div>
+    <button id="send" type="button">Send report</button>
+    <p id="logs"></p>
+    <script>
+      document.getElementById("mail").addEventListener("input", function () {
+        document.getElementById("logs").textContent = "mail:" + this.value;
+      });
+      document.getElementById("send").addEventListener("click", function () {
+        document.getElementById("logs").textContent = "send+";
+      });
+    </script>
+  </body>
+</html>

@@ -64,8 +64,9 @@ fn folded(text: &str) -> String {
 
 /// Whether a computed name answers the matcher: exact is whole-string
 /// and case-sensitive, `~=` a substring of the normalised text, `/re/`
-/// an unanchored regular expression.
-fn name_matches(want: &Match, name: &str) -> Result<bool, PageError> {
+/// an unanchored regular expression. One vocabulary across name, label
+/// and text — the `text=` locator matches through this same function.
+pub(crate) fn name_matches(want: &Match, name: &str) -> Result<bool, PageError> {
     let held = match want {
         Match::Exact(text) => name.trim() == *text,
         Match::Contains(text) => folded(name).contains(&folded(text)),
@@ -211,16 +212,6 @@ impl CdpPage {
         Ok((matched, count))
     }
 
-    /// The one match a soft poll reads, its ordinal honoured: none
-    /// while the element is not there yet or the ordinal outruns the
-    /// matches — an observation, not an error.
-    pub(crate) fn ax_soft_pick(&mut self, target: &str) -> Result<Option<(i64, u64)>, PageError> {
-        let (matched, ordinal) = self.ax_backends(target)?;
-        let count = matched.len() as u64;
-        let at = ordinal.unwrap_or(1) as usize;
-        Ok(matched.get(at - 1).map(|only| (*only, count)))
-    }
-
     /// The remote object of one matched backend node.
     pub(crate) fn ax_object(&mut self, backend: i64) -> Result<String, PageError> {
         let page = self.session()?;
@@ -261,9 +252,8 @@ impl CdpPage {
     }
 
     /// Run `body` — a script fragment seeing `e` and `n` — over one
-    /// matched AX element. A body that answers a JSON string parses as
-    /// the read paths' marker objects; one that answers a raw value
-    /// arrives as that value.
+    /// matched AX element: the shared object runner over its remote
+    /// object.
     pub(crate) fn ax_body(
         &mut self,
         backend: i64,
@@ -271,58 +261,7 @@ impl CdpPage {
         body: &str,
     ) -> Result<Json, PageError> {
         let object = self.ax_object(backend)?;
-        let out = self
-            .session()?
-            .call(
-                "Runtime.callFunctionOn",
-                json!({
-                    "functionDeclaration": format!("function(e,n){{{body}}}"),
-                    "objectId": object,
-                    "arguments": [ { "objectId": object }, { "value": count } ],
-                    "returnByValue": true,
-                }),
-            )
-            .map_err(PageError::Backend)?;
-        if let Some(details) = out.get("exceptionDetails") {
-            let text = details
-                .get("exception")
-                .and_then(|exception| exception.get("description"))
-                .or_else(|| details.get("text"))
-                .and_then(Json::as_str)
-                .unwrap_or("an unnamed exception");
-            return Err(PageError::Backend(Error::Protocol(format!(
-                "the read over the matched element threw: {text}"
-            ))));
-        }
-        match out.pointer("/result/value") {
-            Some(Json::String(text)) => serde_json::from_str(text)
-                .map_err(|error| PageError::Backend(Error::Protocol(format!("the read: {error}")))),
-            Some(other) => Ok(other.clone()),
-            None => Err(PageError::Backend(Error::Protocol(
-                "the read over the matched element answered no value".into(),
-            ))),
-        }
-    }
-
-    /// Park one matched element on the page under a stable index: the
-    /// one handle a later evaluation must reach again, as an
-    /// `in-frame` document expression.
-    pub(crate) fn ax_keep(&mut self, backend: i64, index: usize) -> Result<(), PageError> {
-        let object = self.ax_object(backend)?;
-        self.session()?
-            .call(
-                "Runtime.callFunctionOn",
-                json!({
-                    "functionDeclaration": format!(
-                        "function(){{(window.__webprobeKeep=window.__webprobeKeep||[])[{index}]=this;}}"
-                    ),
-                    "objectId": object,
-                    "arguments": [],
-                    "returnByValue": true,
-                }),
-            )
-            .map_err(PageError::Backend)?;
-        Ok(())
+        self.object_body(&object, count, body)
     }
 
     /// Run one function in the page's main world with the matched

@@ -5,6 +5,7 @@ mod ax;
 mod backend;
 mod context;
 mod declare;
+mod dom;
 mod error;
 mod geometry;
 mod interact;

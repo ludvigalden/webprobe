@@ -1,0 +1,11 @@
+// An ordinal past the count its locator matched is the execution
+// error locator-ordinal-range, naming the true count.
+probe "exec-text-ordinal-range" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "text~=\"beta\"~5" as=spread
+        expect "${spread}" eq "unreachable"
+    }
+}

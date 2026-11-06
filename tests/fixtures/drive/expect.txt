@@ -37,6 +37,27 @@ exec-ax-locators-full            mode=exec doc=ax-locators class=full exit=0 pag
 exec-ax-zero-full                mode=exec doc=ax-zero class=full exit=3 codes=locator-zero page=ax.html
 exec-ax-ambiguous-full           mode=exec doc=ax-ambiguous class=full exit=3 codes=locator-ambiguous page=ax.html
 exec-ax-ordinal-range-full       mode=exec doc=ax-ordinal-range class=full exit=3 codes=locator-ordinal-range page=ax.html
+# The DOM-kinded locators: text= matches over the document's
+# normalised textContent — one definition with the text read, the same
+# matcher the AX kinds share — and focused over document.activeElement
+# with containment, never a window read. Both classes run them. A
+# substring's match set is every subtree that holds it, so ambiguity
+# is loud and the ordinal disambiguates; zero is a value in count, an
+# optional miss a declared elision, a wait's several-match the
+# immediate error the bound never absorbs, and a text locator as a
+# list field's `of` sub-locator refuses by name.
+exec-text-locators-light         mode=exec doc=text-locators class=light exit=0 page=text.html elisions=optional_misses:1
+exec-text-locators-full          mode=exec doc=text-locators class=full exit=0 page=text.html elisions=optional_misses:1
+exec-focused-locators-light      mode=exec doc=focused-locators class=light exit=0 page=text.html
+exec-focused-locators-full       mode=exec doc=focused-locators class=full exit=0 page=text.html
+exec-text-zero                   mode=exec doc=text-zero exit=3 codes=locator-zero page=text.html
+exec-text-ambiguous              mode=exec doc=text-ambiguous exit=3 codes=locator-ambiguous page=text.html
+exec-text-ordinal-range          mode=exec doc=text-ordinal-range exit=3 codes=locator-ordinal-range page=text.html
+exec-focused-zero                mode=exec doc=focused-zero exit=3 codes=locator-zero page=text.html
+exec-text-wait-timeout-light     mode=exec doc=text-wait-timeout class=light exit=3 codes=step-timeout page=text.html
+exec-text-wait-timeout-full      mode=exec doc=text-wait-timeout class=full exit=3 codes=step-timeout page=text.html
+exec-wait-ambiguous              mode=exec doc=wait-ambiguous exit=3 codes=locator-ambiguous page=text.html
+exec-text-scope                  mode=exec doc=text-scope exit=3 codes=locator-scope page=text.html
 exec-attr-absent                 mode=exec doc=attr-absent exit=3 codes=attr-absent
 exec-vacuous                     mode=exec doc=vacuous exit=5 witness=5
 exec-console-light               mode=exec doc=console exit=0 page=console-lines.html

@@ -1,0 +1,29 @@
+// The text locator journey on both classes: exact matching over the
+// whitespace-normalised textContent — the same definition the text
+// read answers — the substring's whole-subtree match set with its
+// ordinal, an interaction over a matched element, zero as a value in
+// count, and an optional miss as the declared elision the journey
+// ends on.
+probe "exec-text-locators" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "text=\"Save draft\"" as=save
+        expect "${save}" eq "Save draft" label="exact text, one match"
+        text "text=\"Hello world\"" as=norm
+        expect "${norm}" eq "Hello world" label="source whitespace normalises"
+        text "text=\"beta\"" as=beta
+        expect "${beta}" eq "beta" label="a leaf's exact text"
+        count "text~=\"beta\"" as=spread
+        expect "${spread}" eq "4" label="a substring matches every subtree that holds it"
+        text "text~=\"beta\"~4" as=fourth
+        expect "${fourth}" eq "beta" label="the ordinal picks the leaf in document order"
+        click "text=\"Send report\""
+        text "css=#logs" as=clicked
+        expect "${clicked}" eq "send+" label="the matched element is interactable"
+        count "text=\"Absent\"" as=zero
+        expect "${zero}" eq "0" label="zero is a value in count"
+        text "text=\"Absent\"" optional=#true as=missed
+    }
+}

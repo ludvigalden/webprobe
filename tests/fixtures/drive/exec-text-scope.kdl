@@ -1,0 +1,14 @@
+// A text locator as a list field's `of` sub-locator refuses by name:
+// its matches resolve webprobe-side over the page's inventory, a
+// scope the per-item read cannot hold.
+probe "exec-text-scope" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=ul" as=rows {
+            field "leaf" text of="text~=\"beta\""
+        }
+        expect "1" eq 1
+    }
+}

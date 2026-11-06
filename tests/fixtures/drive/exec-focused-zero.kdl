@@ -1,0 +1,11 @@
+// Nothing holding focus makes the bare `focused` locator the
+// execution error locator-zero.
+probe "exec-focused-zero" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "focused" as=nobody
+        expect "${nobody}" eq "unreachable"
+    }
+}

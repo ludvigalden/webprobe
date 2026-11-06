@@ -1,0 +1,30 @@
+// The focused locators on both classes: `focused` resolves
+// document.activeElement — nothing at load, the focused field once
+// focused — and `focused within` the containment of the resolved
+// container, never a window-level read.
+probe "exec-focused-locators" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        count "focused" as=at-load
+        expect "${at-load}" eq "0" label="nothing holds focus at load"
+        focus "css=#mail"
+        count "focused" as=held
+        expect "${held}" eq "1"
+        attr "focused" "id" as=fid
+        expect "${fid}" eq "mail" label="focused resolves the active element"
+        count "focused within css=#pane" as=in-pane
+        expect "${in-pane}" eq "1" label="containment inside the pane"
+        focus "css=#send"
+        count "focused within css=#pane" as=out-pane
+        expect "${out-pane}" eq "0" label="an active element outside matches nothing"
+        expect-focused within="css=#pane" none=#true
+        focus "text=\"Save draft\""
+        expect-focused within="css=#pane"
+        fill "css=#mail" "user@example.test"
+        focus "css=#mail"
+        value "focused" as=typed
+        expect "${typed}" eq "user@example.test" label="a read over the focused locator"
+    }
+}

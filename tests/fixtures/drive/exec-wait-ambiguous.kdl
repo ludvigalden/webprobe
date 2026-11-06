@@ -1,0 +1,11 @@
+// A wait whose locator matches several errors at once — the bound is
+// never waited out and no match is silently picked.
+probe "exec-wait-ambiguous" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "text~=\"beta\"" visible timeout-ms=8000
+        expect "1" eq 1
+    }
+}

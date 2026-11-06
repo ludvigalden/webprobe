@@ -1,0 +1,12 @@
+// A wait over a text locator polls through zero matches to its bound;
+// exhaustion is the timeout error, and the run's passing check after
+// the wait still runs nowhere — the wait fails the run first.
+probe "exec-text-wait-timeout" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "text=\"Never shown\"" visible timeout-ms=600
+        expect "1" eq 1
+    }
+}

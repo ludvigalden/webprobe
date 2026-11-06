@@ -184,6 +184,15 @@ impl CdpPage {
         let started = Instant::now();
         loop {
             let read = self.state_probe(target)?;
+            // Ambiguity errors at once: a locator that matches several
+            // never waits its bound out, and never silently picks one.
+            // `amb`, not `a` — the state body's own `a` is attached.
+            if read.get("amb").is_some() {
+                return Err(PageError::LocatorAmbiguous(
+                    target.to_owned(),
+                    read.get("n").and_then(Json::as_u64).unwrap_or_default() as usize,
+                ));
+            }
             if state_held(state, &read) {
                 return Ok(elapsed_ms(started));
             }
@@ -242,14 +251,25 @@ impl CdpPage {
     /// The one-shot state probe of an element: its match, then the
     /// cascade and the input and focus facts. Zero and fewer-than-ordinal
     /// matches are observations, not errors — a wait polls through them.
-    /// The css floor re-runs its selector each poll; an AX target
-    /// re-resolves the tree each poll, so an element that appears later
-    /// is found either way.
+    /// A several match is the marker `amb`, which the poll loop raises
+    /// at once. The css floor re-runs its selector each poll; an AX
+    /// target re-resolves the tree each poll; a DOM kind re-reads its
+    /// inventory — an element that appears later is found either way.
     fn state_probe(&mut self, target: &str) -> Result<Json, PageError> {
         if self.is_ax(target) {
-            return match self.ax_soft_pick(target)? {
+            let (matched, ordinal) = self.ax_backends(target)?;
+            if ordinal.is_none() && matched.len() > 1 {
+                return Ok(json!({ "amb": 1, "n": matched.len() }));
+            }
+            return match matched.first() {
                 None => Ok(json!({ "z": 1 })),
-                Some((backend, count)) => self.ax_body(backend, count, Self::STATE_BODY),
+                Some(&backend) => self.ax_body(backend, matched.len() as u64, Self::STATE_BODY),
+            };
+        }
+        if self.is_dom(target) {
+            return match self.dom_soft_pick(target)? {
+                None => Ok(json!({ "z": 1 })),
+                Some((object, count)) => self.object_body(&object, count, Self::STATE_BODY),
             };
         }
         let script = self.state_script(target)?;
@@ -263,9 +283,11 @@ impl CdpPage {
         let at = ordinal.unwrap_or(1);
         Ok(format!(
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
+             if(!{plain}&&l.length>1)return JSON.stringify({{amb:1,n:l.length}});\
              if(l.length<{at})return JSON.stringify({{z:1}});\
              const e=l[{index}];{body}}})()",
             doc = self.doc_expr(),
+            plain = ordinal.is_some(),
             index = at - 1,
             body = Self::STATE_BODY,
         ))
@@ -341,15 +363,15 @@ impl CdpPage {
     }
 
     /// The one-shot animation-settlement probe: every animation of the
-    /// document, or of the one subtree `within` names. The AX target
-    /// re-resolves each poll, as the floor's selector re-runs.
+    /// document, or of the one subtree `within` names. An AX or DOM
+    /// target resolves each poll, as the floor's selector re-runs.
     fn animations_probe(&mut self, within: Option<&str>) -> Result<Json, PageError> {
         if let Some(within) = within
-            && self.is_ax(within)
+            && (self.is_ax(within) || self.is_dom(within))
         {
-            let (backend, _) = self.ax_single(within)?;
-            return self.ax_body(
-                backend,
+            let (object, _) = self.single_object(within)?;
+            return self.object_body(
+                &object,
                 1,
                 "if(!document.getAnimations)return JSON.stringify({s:1,n:0});\
                  let a=document.getAnimations()\

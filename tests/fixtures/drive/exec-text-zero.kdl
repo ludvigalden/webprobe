@@ -1,0 +1,11 @@
+// A text locator that matches nothing is the execution error
+// locator-zero — never a silent pass.
+probe "exec-text-zero" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "text=\"Absent\"" as=missing
+        expect "${missing}" eq "unreachable"
+    }
+}

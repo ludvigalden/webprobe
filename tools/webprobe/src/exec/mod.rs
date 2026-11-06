@@ -4080,6 +4080,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::LocatorAmbiguous(_, _) => Code::LocatorAmbiguous,
         PageError::LocatorOrdinalRange(_, _, _) => Code::LocatorOrdinalRange,
         PageError::LocatorAxScope(_, _) => Code::LocatorAxScope,
+        PageError::LocatorDomScope(_, _) => Code::LocatorDomScope,
         PageError::AttrAbsent(_, _) => Code::AttrAbsent,
         PageError::FieldAbsent(_, _) => Code::FieldAbsent,
         PageError::ValueAbsent(_) => Code::ValueAbsent,

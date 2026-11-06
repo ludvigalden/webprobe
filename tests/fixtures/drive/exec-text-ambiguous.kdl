@@ -1,0 +1,11 @@
+// A substring every subtree holder matches is the execution error
+// locator-ambiguous, naming the count.
+probe "exec-text-ambiguous" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "text~=\"beta\"" as=spread
+        expect "${spread}" eq "unreachable"
+    }
+}
