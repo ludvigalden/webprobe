@@ -1,0 +1,18 @@
+// A signal window, then a step that errors: left alone the run would
+// end 3; the signal lands mid-drive, and the interrupt outranks the
+// error, so the run ends 130.
+probe "pair-signal-error" {
+    class light
+    wait-cap 5000 reason="hold past the ordinary cap for the census window"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" contains "fixture"
+        repeat 2 {
+            wait-at-least 5000 reason="a window the signal lands in mid-drive"
+        }
+        text "css=#absent" as=missing
+        expect "${missing}" eq "unreachable"
+    }
+}

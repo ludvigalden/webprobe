@@ -1,0 +1,13 @@
+// One failed check recorded first, then a step that errors and aborts
+// the rest: the error class outranks the fail, so the run ends 3.
+probe "pair-error-fail" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" eq "no such heading"
+        text "css=#absent" as=missing
+        expect "${missing}" eq "unreachable"
+    }
+}

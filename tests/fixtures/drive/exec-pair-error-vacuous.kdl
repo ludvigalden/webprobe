@@ -1,0 +1,12 @@
+// An errored step with no check ever executed: the run would be
+// vacuous without the error, and the error class outranks vacuity, so
+// the run ends 3.
+probe "pair-error-vacuous" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=#absent" as=missing
+        expect "${missing}" eq "unreachable"
+    }
+}

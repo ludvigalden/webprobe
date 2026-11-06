@@ -1,0 +1,17 @@
+// A signal window, then the vacuous tail: left alone no check ever
+// executes and the run would end 5; the signal lands mid-drive, and
+// the interrupt outranks vacuity, so the run ends 130.
+probe "pair-signal-vacuous" {
+    class light
+    wait-cap 5000 reason="hold past the ordinary cap for the census window"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        repeat 2 {
+            wait-at-least 5000 reason="a window the signal lands in mid-drive"
+        }
+        goto "http://127.0.0.1:9/unreachable" optional=#true timeout-ms=2000
+        expect "${heading}" eq "Exec fixture"
+    }
+}

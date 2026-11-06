@@ -1,0 +1,12 @@
+// A passing check beside a failed one: the fail class outranks the
+// pass, so the run ends 1.
+probe "pair-fail-pass" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" contains "fixture"
+        expect "${heading}" eq "no such heading"
+    }
+}

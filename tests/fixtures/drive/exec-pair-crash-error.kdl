@@ -1,0 +1,19 @@
+// A kill window, then a step that errors: left alone the run would
+// end 3; the browser dies mid-drive, the next browser-touching step
+// learns the crash, and the infra class outranks the error, so the run
+// ends 4.
+probe "pair-crash-error" {
+    class light
+    wait-cap 5000 reason="hold past the ordinary cap for the census window"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" contains "fixture"
+        repeat 2 {
+            wait-at-least 5000 reason="a window the kill lands in mid-drive"
+        }
+        text "css=#absent" as=missing
+        expect "${missing}" eq "unreachable"
+    }
+}

@@ -212,6 +212,28 @@ exec-launch-failed-full          mode=exec doc=pass class=full exit=4 codes=back
 exec-lease-timeout-light         mode=exec-lease-timeout doc=pass exit=4 codes=lease-timeout args=--lease-timeout,3s
 exec-sigint-mid-run              mode=exec-signal doc=signal signal=INT exit=130 witness=130
 exec-sigterm-mid-run             mode=exec-signal doc=signal signal=TERM exit=143 witness=143
+# The precedence pairs: documents that hold both conditions of a pair
+# in one real run and end at the winner's exit. The error pairs mix a
+# passing or failed check — or no executed check at all, where vacuity
+# is the outranked class — with a locator-zero step after it; the plain
+# pairs put a failed check beside a passing one and a vacuous tail
+# after completed actions. The signal pairs hold a mid-drive window and
+# then end in the error, fail or vacuous shape the interrupt outranks;
+# the crash pairs hold the same window before the step that would end
+# 3, 1 or 5 and instead learns the crash by name. One pair stays
+# replayed: a fail with no executed check arises only from a leak-scan
+# hit, which no designed run produces.
+exec-pair-error-pass             mode=exec doc=pair-error-pass exit=3 codes=locator-zero
+exec-pair-error-fail             mode=exec doc=pair-error-fail exit=3 codes=locator-zero
+exec-pair-error-vacuous          mode=exec doc=pair-error-vacuous exit=3 codes=locator-zero
+exec-pair-fail-pass              mode=exec doc=pair-fail-pass exit=1
+exec-pair-vacuous-pass           mode=exec doc=pair-vacuous-pass exit=5
+exec-pair-signal-error           mode=exec-signal doc=pair-signal-error signal=INT exit=130
+exec-pair-signal-fail            mode=exec-signal doc=pair-signal-fail signal=INT exit=130
+exec-pair-signal-vacuous         mode=exec-signal doc=pair-signal-vacuous signal=INT exit=130
+exec-pair-crash-error            mode=exec-crash doc=pair-crash-error exit=4 codes=backend-crashed
+exec-pair-crash-fail             mode=exec-crash doc=pair-crash-fail exit=4 codes=backend-crashed
+exec-pair-crash-vacuous          mode=exec-crash doc=pair-crash-vacuous exit=4 codes=backend-crashed
 # The chromium AX-tree enablement cost: enable the Accessibility
 # domain on a loaded page and take its full tree, recording the
 # latencies and the scope's memory before, after and at peak.

@@ -1,0 +1,13 @@
+// One passing check, then a step that errors: the error class outranks
+// the pass, so the run ends 3 while a check did execute.
+probe "pair-error-pass" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" contains "fixture"
+        text "css=#absent" as=missing
+        expect "${missing}" eq "unreachable"
+    }
+}
