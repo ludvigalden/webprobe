@@ -137,6 +137,37 @@ fn routed(dir: &Path) -> Result<(), String> {
                         return Err(format!("{at}: stderr is not empty"));
                     }
                 }
+                // Agent mode keeps stdout to verdict lines and one
+                // summary object; progress is the same stderr chatter
+                // the text encoding prints.
+                Format::Agent => {
+                    let want: Vec<&str> = if live {
+                        want_text.iter().map(String::as_str).collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let err_lines: Vec<&str> = err.lines().collect();
+                    if err_lines != want {
+                        return Err(format!("{at}: stderr {err_lines:?}, want {want:?}"));
+                    }
+                    let document: serde_json::Value = serde_json::from_str(
+                        out.lines()
+                            .next_back()
+                            .ok_or(format!("{at}: stdout is empty"))?,
+                    )
+                    .map_err(|e| format!("{at}: the last line is not the summary object: {e}"))?;
+                    if document["schemaVersion"] != serde_json::json!(1)
+                        || document["code"] != serde_json::json!(0)
+                        || document["failing"] != serde_json::json!([])
+                    {
+                        return Err(format!("{at}: summary object {document}"));
+                    }
+                    if out.lines().count() != 1 {
+                        return Err(format!(
+                            "{at}: progress-free stdout carries more than the summary object"
+                        ));
+                    }
+                }
                 _ => return Err(format!("{at}: a format this case does not know")),
             }
             census.push(at);

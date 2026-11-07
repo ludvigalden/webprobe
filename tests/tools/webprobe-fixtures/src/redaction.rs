@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use crate::manifest::Case;
 use crate::run;
 
-const FORMATS: [&str; 3] = ["text", "ndjson", "json"];
+const FORMATS: [&str; 4] = ["text", "ndjson", "json", "agent"];
 const LEVELS: [&str; 4] = ["quiet", "steps", "trace", "debug"];
 
 /// The infra exit a run takes when redaction itself fails: the funnel
@@ -272,7 +272,7 @@ pub(crate) fn one(
 
     if problems.is_empty() {
         Ok(format!(
-            "  exit {} with {} form(s) clean at 12 combinations",
+            "  exit {} with {} form(s) clean at 16 combinations",
             case.exit,
             oracle.forms.len()
         ))

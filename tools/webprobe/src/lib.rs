@@ -200,7 +200,7 @@ pub(crate) struct Output {
 
 pub(crate) fn format_of(word: &str) -> Result<Format, String> {
     Format::from_spelling(word)
-        .ok_or_else(|| format!("invalid value `{word}`: expected one of text, ndjson, json"))
+        .ok_or_else(|| format!("invalid value `{word}`: expected one of text, ndjson, json, agent"))
 }
 
 fn level_of(word: &str) -> Result<Level, String> {

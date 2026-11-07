@@ -38,7 +38,7 @@ else `/tmp/webprobe`.
 | `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`; repeatable, last wins                                     |
 | `--root DIR`                         | the document root for imports and host-file reads                                                                                          |
 | `--class light\|full`                | treated exactly like a `class` declaration; it raises a light document to full, and a value that would lower a declared class is a refusal |
-| `--format text\|ndjson\|json`        | the output encoding (default `text`)                                                                                                       |
+| `--format text\|ndjson\|json\|agent` | the output encoding (default `text`; `agent` prints compact per-step verdict lines and one summary JSON object)                            |
 | `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                                                      |
 | `--bail`                             | stop at the first non-passing matrix cell instead of running every cell; the cells left unrun are declared elisions                        |
 | `--lease-timeout DURATION`           | how long to wait in the queue for a lease (`ms`, `s` or `m`; default `10m`)                                                                |

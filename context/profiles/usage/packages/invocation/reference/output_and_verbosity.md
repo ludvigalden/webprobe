@@ -25,6 +25,24 @@ works with any level. Both come from the command line only.
 - **`json`**: one document at the end of the run with the summary and
   every retained step record. Use it when a program wants a single
   parse.
+- **`agent`**: one compact line per step on stdout — path, label,
+  verdict, duration — and one final summary JSON object that closes
+  the stream:
+
+  ```text
+  page:main/3   primary button ok 12ms
+  page:main/4   button height FAIL 5ms :: 40 ge 44 :: artifact=/…/artifacts/page-main-4.png
+  {"schemaVersion":1,"code":1,"exit":"fail","reason":"fail (step 4)",…}
+  ```
+
+  A FAIL or error line carries its code, the actual and expected
+  operands and any artifact paths inline, so one read of stdout
+  replaces a diagnosis round. The summary object carries the exit code,
+  the check counts, one entry per failing step (with its expected and
+  actual operands and artifacts), the run and queue durations, and the
+  artifact paths. Queue, lease and other note lines go to stderr, so
+  stdout is only step lines and the summary object. Redaction holds as
+  in every encoding.
 
 ## Levels (`--level`)
 

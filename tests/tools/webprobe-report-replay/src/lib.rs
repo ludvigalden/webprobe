@@ -32,10 +32,10 @@ directory under $XDG_STATE_HOME/webprobe-report-replay/runs/, and exits
 with the verdict's code. $XDG_STATE_HOME must be set; there is no
 fallback location. A script or run directory problem exits 125.
 
-With --format (text, ndjson, json) and --level (quiet, steps, trace,
-debug), stdout and stderr carry the run's events through the report
-crate's emitter instead of the verdict record; the run directory still
-receives the record.
+With --format (text, ndjson, json, agent) and --level (quiet, steps,
+trace, debug), stdout and stderr carry the run's events through the
+report crate's emitter instead of the verdict record; the run directory
+still receives the record.
 
 Script lines (`#` starts a comment):
   step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME] [path=P]

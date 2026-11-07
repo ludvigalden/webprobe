@@ -119,6 +119,14 @@ impl<O: Write, E: Write> Emitter<O, E> {
                 }
                 Ok(())
             }
+            // The agent summary object closes the stream, so the events
+            // it aggregates are held here, not streamed as the verdict.
+            Format::Agent => {
+                if crate::agent::retains(&event) {
+                    self.retained.push(event.clone());
+                }
+                crate::agent::encode(&event, &mut self.out, &mut self.err)
+            }
         }
     }
 
@@ -155,6 +163,9 @@ impl<O: Write, E: Write> Emitter<O, E> {
             writeln!(self.out, "{document}")?;
         } else if self.format == Format::Ndjson {
             crate::json::write_ndjson(&verdict, &mut self.out)?;
+        } else if self.format == Format::Agent {
+            let line = crate::agent::summary_line(&verdict, &self.retained);
+            writeln!(self.out, "{line}")?;
         } else {
             crate::text::encode(&verdict, &mut self.out, &mut self.err)?;
         }

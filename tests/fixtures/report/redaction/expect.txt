@@ -1,4 +1,4 @@
-# Redaction: every script binds secrets, replays at all twelve format
+# Redaction: every script binds secrets, replays at all sixteen format
 # x level combinations, and no secret byte (literal, URL-encoded or
 # base64) may appear in any output or scratch file. The harness derives
 # the scan forms from the script's own secret declarations. The two

@@ -36,7 +36,7 @@ pub(crate) fn document_bytes(verdict: &Event, retained: &[Event]) -> Vec<u8> {
 }
 
 /// The schema version stamped ahead of an object's own fields.
-fn versioned(object: String) -> String {
+pub(crate) fn versioned(object: String) -> String {
     let fields = &object[1..object.len() - 1];
     let separator = if fields.is_empty() { "" } else { "," };
     format!("{{\"schemaVersion\":{SCHEMA_VERSION}{separator}{fields}}}")
@@ -304,7 +304,7 @@ impl Object {
 }
 
 /// A value as JSON.
-fn encode_value(value: &Value) -> String {
+pub(crate) fn encode_value(value: &Value) -> String {
     match value {
         Value::Null => "null".to_owned(),
         Value::Bool(value) => value.to_string(),

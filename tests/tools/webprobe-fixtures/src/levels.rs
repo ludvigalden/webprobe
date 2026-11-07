@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use crate::manifest::Case;
 use crate::run;
 
-const FORMATS: [&str; 3] = ["text", "ndjson", "json"];
+const FORMATS: [&str; 4] = ["text", "ndjson", "json", "agent"];
 const LEVELS: [&str; 4] = ["quiet", "steps", "trace", "debug"];
 
 /// The level table, transcribed by hand from the design: the grades
@@ -198,6 +198,16 @@ pub(crate) fn one(
         text_streams(level, &admitted, text_out, text_err, ndjson, &mut problems);
         progress_payloads(level, &progress, ndjson, text_err, &mut problems);
         queue_summary(level, queued.as_ref(), json, &mut problems);
+        let (agent_out, agent_err) = &per_format["agent"];
+        agent_streams(
+            level,
+            case,
+            &admitted,
+            agent_out,
+            agent_err,
+            queued.as_ref(),
+            &mut problems,
+        );
     }
     for grade in GRADES {
         if !events.iter().any(|e| e.grade == grade) {
@@ -208,7 +218,7 @@ pub(crate) fn one(
     }
     if problems.is_empty() {
         Ok(format!(
-            "  exit {} at 12 combinations; {}",
+            "  exit {} at 16 combinations; {}",
             case.exit,
             census.join(" ")
         ))
@@ -297,6 +307,88 @@ fn text_streams(
                 "ndjson/{level}: the {name} record does not carry its value and show={show}"
             ));
         }
+    }
+}
+
+/// The agent streams: stdout is only step lines and one final summary
+/// object; every other admitted event is a stderr line. The object
+/// carries the exit, the declared queue time and one failing entry per
+/// admitted FAIL or error step.
+fn agent_streams(
+    level: &str,
+    case: &Case,
+    admitted: &[&Expected],
+    stdout: &str,
+    stderr: &str,
+    queued: Option<&(u64, String)>,
+    problems: &mut Vec<String>,
+) {
+    let steps = admitted
+        .iter()
+        .filter(|e| e.kind == "step")
+        .collect::<Vec<_>>();
+    let failing = admitted
+        .iter()
+        .filter(|e| e.kind == "step" && e.grade == "step-failing")
+        .count();
+    let mut lines = stdout.lines().rev();
+    let Some(object) = lines.next() else {
+        problems.push(format!("agent/{level}: stdout is empty"));
+        return;
+    };
+    let document: serde_json::Value = match serde_json::from_str(object) {
+        Ok(document) => document,
+        Err(error) => {
+            problems.push(format!("agent/{level}: the last line is not JSON: {error}"));
+            return;
+        }
+    };
+    if document["schemaVersion"] != serde_json::json!(1) {
+        problems.push(format!(
+            "agent/{level}: the object carries no schema version"
+        ));
+    }
+    if document["code"].as_i64() != Some(i64::from(case.exit)) {
+        problems.push(format!(
+            "agent/{level}: code {} (expected {})",
+            document["code"], case.exit
+        ));
+    }
+    let want_failing = serde_json::json!(failing);
+    if document["failing"].as_array().map(Vec::len) != Some(failing) {
+        problems.push(format!(
+            "agent/{level}: failing {} (the script admits {want_failing})",
+            document["failing"]
+        ));
+    }
+    let want_queued = serde_json::json!(queued.map_or(0, |(ms, _)| *ms));
+    if document["durations"]["queued_ms"] != want_queued {
+        problems.push(format!(
+            "agent/{level}: durations.queued_ms {} (the script gives {want_queued})",
+            document["durations"]["queued_ms"]
+        ));
+    }
+    let before: Vec<&str> = lines.collect::<Vec<_>>().into_iter().rev().collect();
+    if before.len() != steps.len() {
+        problems.push(format!(
+            "agent/{level}: {} stdout lines before the object, expected {}",
+            before.len(),
+            steps.len()
+        ));
+    }
+    if before
+        .iter()
+        .any(|line| line.starts_with("queue ") || line.starts_with("lease "))
+    {
+        problems.push(format!("agent/{level}: a queue or lease line is on stdout"));
+    }
+    let err_lines: Vec<&str> = stderr.lines().collect();
+    let other = admitted.len() - steps.len();
+    if err_lines.len() != other {
+        problems.push(format!(
+            "agent/{level}: {} stderr lines, expected {other} note and progress lines",
+            err_lines.len()
+        ));
     }
 }
 

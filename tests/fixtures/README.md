@@ -333,7 +333,7 @@ exit is transcribed by hand from the precedence order
 `6 > 2 > 130/143 > 4 > 3 > 1 > 5 > 0` and never taken from a run.
 Precedence rows carry `row=<code>` or `pair=<higher>><lower>`.
 
-Each `levels/` script is replayed at all twelve `--format` ×
+Each `levels/` script is replayed at all sixteen `--format` ×
 `--level` combinations through the report crate's emitter. The exit
 must be the same at every combination, and the event kinds each level
 writes must equal the level table, transcribed by hand into the
@@ -347,7 +347,12 @@ harness:
 | `debug` | `console`, `cdp`, `driver` |
 
 The `json` document carries no `queue` or `lease` events, and the text
-encoding writes them to stderr only. A `progress` line is the
+encoding writes them to stderr only. The `agent` encoding keeps stdout
+to one compact line per step (path, label, verdict, duration; a FAIL
+or error appends its code, actual and expected operands and artifact
+paths inline) followed by one summary JSON object carrying the exit,
+the counts, one entry per failing step, the durations and the artifact
+paths; every note and progress line goes to stderr. A `progress` line is the
 structured queue or lease payload: in `ndjson` its object carries
 `type`, `event` and exactly the fields the line gives (`position`,
 `aheadOf[{label, purpose, class}]` and `budget`, null unless the budget
@@ -364,7 +369,7 @@ with 125. The replay prints `queue <outcome> queued_ms=<n>`. A capture's text li
 must exercise every grade in the table.
 
 Each `redaction/` script is replayed once for its verdict record and
-then at all twelve `--format` × `--level` combinations. The oracle is
+then at all sixteen `--format` × `--level` combinations. The oracle is
 the script's own `secret` lines: the harness computes each value's
 literal, URL-encoded and base64 forms with its own encoders and scans
 stdout, stderr and every file the run left under its scratch (the

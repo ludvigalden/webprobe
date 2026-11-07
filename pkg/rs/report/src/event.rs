@@ -216,18 +216,19 @@ pub enum Format {
     Text,
     Ndjson,
     Json,
+    Agent,
 }
 
 impl Format {
     /// Every format, in flag order.
-    pub const ALL: [Format; 3] = [Format::Text, Format::Ndjson, Format::Json];
+    pub const ALL: [Format; 4] = [Format::Text, Format::Ndjson, Format::Json, Format::Agent];
 
     /// The format when no flag names one.
     pub const DEFAULT: Format = Format::Text;
 
     /// The format as spelled on the command line.
     pub fn spelling(self) -> &'static str {
-        ["text", "ndjson", "json"][self as usize]
+        ["text", "ndjson", "json", "agent"][self as usize]
     }
 
     /// The format a spelling names, or `None`.

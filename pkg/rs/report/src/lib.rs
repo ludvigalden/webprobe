@@ -3,6 +3,7 @@
 //! The exit table, precedence order and code vocabulary are data; step
 //! records and the run summary never feed the exit code.
 
+mod agent;
 mod code;
 mod consistency;
 mod emitter;
