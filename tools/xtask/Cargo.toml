@@ -10,10 +10,12 @@ workspace = true
 
 [dependencies]
 clap = { workspace = true }
+flate2 = { workspace = true }
 kdlith-codegen = { workspace = true }
 kdlith-engine = { workspace = true }
 md-5 = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+tar = { workspace = true }
 ureq = { workspace = true }
 webprobe = { path = "../webprobe" }

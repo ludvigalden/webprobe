@@ -12,6 +12,8 @@ cargo run -p xtask -- manifest --check  # check its form offline
 cargo run -p xtask -- cdp             # rewrite pkg/rs/driver/src/protocol
 cargo run -p xtask -- cdp --check     # fail on any drift
 cargo run -p xtask -- cdp --vendor    # re-extract the subset (network)
+cargo run -p xtask -- release         # build + package the release archive
+cargo run -p xtask -- release --check # validate the release surface offline
 ```
 
 ## regen
@@ -110,3 +112,35 @@ pinned artifact URL, no `latest`, no duplicate `(kind, os, arch,
 version)`, and the canonical text. `--file` checks another file; the
 fixtures under `tests/fixtures/manifest` use it. To change a pin, edit
 the version constants in `src/manifest.rs` and rerun the task.
+
+## release
+
+`release` builds the `webprobe` binary in the release profile and
+packages it under cargo's target directory (`dist/`): the deterministic
+`webprobe-<version>-<triple>.tar.gz`, its `.sha256` sidecar, and the
+rendered Homebrew formula for the channel the version routes to.
+
+The version is the workspace's own version (the task inherits it), and
+the built binary must answer `--version` with it — a binary naming
+anything else never ships. The channel comes from the version's shape:
+plain `MAJOR.MINOR.PATCH` is stable and renders `formulae/webprobe.rb`;
+`-beta.N` is beta and renders `formulae/webprobe-beta.rb`. A release
+touches exactly one formula; stable publishes from `main`, beta from
+`beta`.
+
+The archive is byte-deterministic: one `webprobe` entry, mode 0755,
+uid/gid 0, the release commit's committer timestamp as mtime, and a
+pinned gzip level — the same commit packs to the same checksum.
+
+The task stops at packaging. Tagging, pushing, the GitHub release, and
+the tap update (`ludvigalden/homebrew-webprobe`, created by the owner
+at the first tagged release) are operator actions; the task performs
+none of them.
+
+`--check` validates offline: the version shape, the resolvable host
+triple, and both formula templates' marker slots. `--target TRIPLE`
+builds for an explicit rustc target (the darwin cross legs,
+`aarch64-apple-darwin` and `x86_64-apple-darwin`); a host without the
+target's toolchain fails the build loudly. No darwin artifact has been
+produced or verified — the legs are established, not executed, until a
+macOS build host runs them.

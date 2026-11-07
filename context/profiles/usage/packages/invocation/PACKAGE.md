@@ -2,9 +2,10 @@
 description: >-
   How to invoke webprobe and read its results — the CLI and stdin contract,
   document anatomy, browser classes, queueing and leases, output and
-  verbosity, exit codes, providers, and the JavaScript packages. The CLI's
-  built verbs run documents on both classes and serve provider steps over
-  both transports; the JavaScript packages stay draft.
+  verbosity, exit codes, providers, the JavaScript packages, and how the
+  binary is distributed. The CLI's built verbs run documents on both
+  classes and serve provider steps over both transports; the JavaScript
+  packages stay draft.
 binds_to_depth: main...
 agents:
   document_vetter:
@@ -45,5 +46,6 @@ Read on demand:
 - the exit codes, their precedence, vacuity and elisions — `reference/exit_codes.md`
 - consumer-supplied providers (OTP codes, inbox reads, database queries) — `reference/providers.md`
 - driving webprobe from JavaScript and vitest, and `webprobe session` — `reference/js_packages.md` (draft: not published)
+- release archives, channels, the Homebrew tap, and the shared queue directory's administrator recipe — `reference/distribution.md`
 
 A minimal example document is in `examples/minimal.kdl`.
