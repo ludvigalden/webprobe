@@ -1,0 +1,9 @@
+{
+	"extends": "../tsconfig.base.json",
+	"compilerOptions": {
+		"paths": {
+			"@ludvigalden/webprobe-core": ["../core/src/index.ts"]
+		}
+	},
+	"include": ["src", "../core/src"]
+}

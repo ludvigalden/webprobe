@@ -1,14 +1,32 @@
-# JavaScript packages and sessions (draft spec)
+# JavaScript packages and sessions
 
 Two TypeScript packages drive the same binary from JavaScript. They are
-**not published yet**: today they are private workspace packages inside
-the webprobe repository, and the npm names below are reserved for a
-future publishing plan.
+**not published to npm**: they are private workspace packages inside
+the webprobe repository, at `pkg/es/core` and `pkg/es/vitest`, and the
+npm names below are reserved for a future publishing plan.
 
 | Package         | Reserved npm name              | Use                                                              |
 | --------------- | ------------------------------ | ---------------------------------------------------------------- |
 | `pkg/es/core`   | `@ludvigalden/webprobe-core`   | resolve the binary, one-shot runs, live sessions, typed outcomes |
 | `pkg/es/vitest` | `@ludvigalden/webprobe-vitest` | turn documents and sessions into vitest tests                    |
+
+## Installing the private packages
+
+Until publishing is scheduled, consumers install the packages
+directly from the webprobe repository. The package-manager posture
+measured across the consumer corpus: the pnpm-workspace consumers
+(`packageManager` pnpm, private workspaces) add them as a git
+dependency (`pnpm add @ludvigalden/webprobe-core
+github:ludvigalden/webprobe#<tag>`) or link a local checkout
+(`pnpm link` / `link:` in dev) while iterating; the npm-based
+consumer uses the same git dependency spelling (`npm install
+github:ludvigalden/webprobe#<tag>`) or `npm link`. No consumer
+registry is required and nothing is published.
+
+`@ludvigalden/webprobe-vitest` carries `vitest` as a peer dependency:
+the consumer's own vitest install runs the suites. The packages ship
+TypeScript source (their `exports` map points at `src/*.ts`), so the
+consumer's test transform compiles them; there is no build step.
 
 ## Finding the binary
 
@@ -95,7 +113,8 @@ the options answer provider calls over the session callback (see
 - `sessionSuite(name, options, body)` opens one session for the suite,
   and `step(name, fn)` maps each segment to a test. A step that executed
   no check fails unless it is declared as setup.
-- Elisions are attached to each test as annotations.
+- Elisions ride each command's result and every failure message that
+  a step with elisions produces.
 
 These suites run a real binary against real pages: they are work tests,
 not mocked unit tests.
@@ -104,4 +123,4 @@ not mocked unit tests.
 
 Publish under `@ludvigalden/webprobe-*`, with per-platform binary
 packages such as `@ludvigalden/webprobe-linux-arm64`. The plain
-`@ludvigalden/webprobe` name is reserved for later use.
+@ludvigalden/webprobe name is reserved for later use.

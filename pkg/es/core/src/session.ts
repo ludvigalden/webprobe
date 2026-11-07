@@ -1,0 +1,781 @@
+// The `webprobe session` client: one NDJSON wire, one lease for the
+// session's life, released when this process or the pipe dies —
+// stdin EOF is the release contract.
+
+import { type ChildProcess, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+import {
+	ProtocolError,
+	ResultContractError,
+	WebprobeError,
+	WebprobeSpawnError,
+	WebprobeTimeoutError,
+} from "./errors";
+import type { StepRecord } from "./events";
+import { stepOf } from "./events";
+import { isSecret, type Secret } from "./kdl";
+import type { Outcome } from "./outcome";
+import { outcomeOf } from "./outcome";
+import type { ResolveOptions } from "./resolve";
+import { resolveBinary } from "./resolve";
+import type { Level } from "./run";
+
+/** Any value a provider may answer with. */
+export type Value = string | number | boolean | null;
+
+/** One provider the session's client serves over the callback transport. */
+export type ProviderHandler = (
+	op: string,
+	input: Record<string, Value>,
+	context: { signal: AbortSignal },
+) => Promise<Value | Secret>;
+
+/** A passthrough wire event (queue, lease, class, flow, accepted, step). */
+export interface SessionEvent {
+	readonly type: string;
+	readonly id: string | null;
+	readonly fields: Record<string, unknown>;
+}
+
+/** The lease the session holds. */
+export interface GrantInfo {
+	readonly id: string;
+	readonly class: string;
+	readonly reservation: {
+		readonly memoryMib: number;
+		readonly millicores: number;
+	};
+}
+
+/** One command's counts and elisions, as its result carried them. */
+export interface CommandCounts {
+	readonly checks: {
+		readonly executed: number;
+		readonly ok: number;
+		readonly fail: number;
+		readonly warn: number;
+		readonly error: number;
+		readonly notRun: number;
+	};
+}
+
+/** What one session command decided. */
+export interface CommandResult {
+	readonly id: string;
+	readonly outcome: Outcome;
+	readonly checks: CommandCounts | null;
+	readonly elisions: {
+		durationWaits: number;
+		optionalMisses: number;
+		evalUses: number;
+		cellsSkipped: number;
+	} | null;
+	readonly bindings: string[];
+	readonly refusals: string[];
+	readonly reason: string;
+	readonly durationMs: number;
+	readonly vars: Record<string, string> | null;
+	readonly steps: StepRecord[];
+}
+
+/** The end-of-session summary event. */
+export interface SessionSummary {
+	readonly exitCode: number;
+	readonly exitName: string;
+	readonly precedenceReason: string;
+	readonly commands: {
+		readonly total: number;
+		readonly byStatus: Readonly<Record<string, number>>;
+	};
+	readonly leakScan: string | null;
+	readonly checksExecuted: number;
+}
+
+/** Options for {@link openSession}. */
+export interface SessionOptions extends ResolveOptions {
+	class?: "light" | "full";
+	reserve?: { memoryMib?: number; cores?: number };
+	root?: string;
+	label?: string;
+	level?: Level;
+	/** The session's wall-clock budget, sent as the init timeout. */
+	timeoutMs: number;
+	/** The default per-command timeout (default 120000 ms). */
+	commandTimeoutMs?: number;
+	/** Provider names this client serves over the callback transport. */
+	providers?: Record<string, ProviderHandler>;
+	/** Every event, for queue/step/flow passthrough. */
+	onEvent?: (event: SessionEvent) => void;
+}
+
+/** A live session: one browser, one lease, serial commands. */
+export interface Session {
+	readonly grant: GrantInfo;
+	readonly artifacts: string;
+	run(
+		kdl: string,
+		options?: {
+			set?: Record<string, string | number | boolean | Secret>;
+			timeoutMs?: number;
+			signal?: AbortSignal;
+		},
+	): Promise<CommandResult>;
+	op(
+		name: string,
+		args: Record<string, unknown>,
+		options?: { as?: string; timeoutMs?: number },
+	): Promise<CommandResult>;
+	vars(...names: string[]): Promise<Record<string, string>>;
+	close(): Promise<SessionSummary>;
+	[Symbol.asyncDispose](): Promise<void>;
+}
+
+const DEFAULT_COMMAND_TIMEOUT_MS = 120_000;
+const KILL_GRACE_MS = 5000;
+const CLOSE_TIMEOUT_MS = 30_000;
+
+/** Open one session; resolves on `ready` (the lease is held, the browser is up). */
+export async function openSession(options: SessionOptions): Promise<Session> {
+	const binary = await resolveBinary(options);
+	const child = spawn(binary.path, ["session"], {
+		stdio: ["pipe", "pipe", "pipe"],
+	});
+	// Belt-and-braces: the pipe, not this handler, is the release
+	// contract (the child is not detached, so the OS closes stdin when
+	// this process dies by any cause).
+	process.on("exit", closeStdinOf(child));
+	const wire = new WireClient(child);
+	const hello = await wire.next("hello", options.timeoutMs);
+	const versions = hello["versions"];
+	if (!Array.isArray(versions) || !versions.includes(1)) {
+		await wire.teardown();
+		throw new ProtocolError(
+			`hello offers versions ${JSON.stringify(versions)}, not 1`,
+		);
+	}
+	const init: Record<string, unknown> = {
+		v: 1,
+		id: "init",
+		type: "init",
+		version: 1,
+		providers: Object.keys(options.providers ?? {}),
+		timeout_ms: options.timeoutMs,
+	};
+	if (options.class !== undefined) init["class"] = options.class;
+	if (options.reserve !== undefined) {
+		init["reserve"] = {
+			memory_mib: options.reserve.memoryMib,
+			cores: options.reserve.cores,
+		};
+	}
+	if (options.root !== undefined) init["root"] = options.root;
+	if (options.label !== undefined) init["label"] = options.label;
+	if (options.level !== undefined) init["level"] = options.level;
+	const session = new LiveSession(child, wire, options);
+	wire.send(init);
+	// A refused init answers with a `result` for the init id, not a
+	// `ready`; surface its refusals instead of waiting out the timeout.
+	const refused = new Promise<never>((_, reject) => {
+		wire.listen((type, id, fields) => {
+			if (type === "result" && id === "init") {
+				const refusals = Array.isArray(fields["refusals"])
+					? fields["refusals"].map(String).join("; ")
+					: String(fields["reason"] ?? "the session refused the init");
+				reject(new WebprobeError(`init refused: ${refusals}`));
+			}
+		});
+	});
+	const ready = await Promise.race([
+		wire.next("ready", options.timeoutMs),
+		refused,
+	]);
+	const grant = ready["grant"];
+	const artifacts = ready["artifacts"];
+	if (
+		typeof grant !== "object" ||
+		grant === null ||
+		typeof artifacts !== "string"
+	) {
+		await wire.teardown();
+		throw new ResultContractError(
+			"the ready event names no grant or artifacts",
+		);
+	}
+	session.opened(grantOf(grant as Record<string, unknown>), artifacts);
+	return session;
+}
+
+function grantOf(grant: Record<string, unknown>): GrantInfo {
+	const id = grant["id"];
+	const cls = grant["class"];
+	const reservation = grant["reservation"];
+	if (
+		typeof id !== "string" ||
+		typeof cls !== "string" ||
+		typeof reservation !== "object" ||
+		reservation === null
+	) {
+		throw new ResultContractError("the ready event's grant is malformed");
+	}
+	const memory = (reservation as Record<string, unknown>)["memory_mib"];
+	const cores = (reservation as Record<string, unknown>)["millicores"];
+	if (typeof memory !== "number" || typeof cores !== "number") {
+		throw new ResultContractError("the ready event's reservation is malformed");
+	}
+	return {
+		id,
+		class: cls,
+		reservation: { memoryMib: memory, millicores: cores },
+	};
+}
+
+/** The child's stdin; the spawn always asks for a pipe. */
+function stdinOf(child: ChildProcess): import("node:stream").Writable {
+	const stream = child.stdin;
+	if (stream === null) {
+		throw new WebprobeSpawnError(
+			[child.spawnfile],
+			"the session's stdin pipe is gone",
+		);
+	}
+	return stream;
+}
+
+function closeStdinOf(child: ChildProcess): () => void {
+	return () => {
+		child.stdin?.end();
+	};
+}
+
+/** The reading half of the wire: lines in, events out, by type. */
+class WireClient {
+	private seq = 0;
+	private readonly waiters: {
+		type: string;
+		resolve: (fields: Record<string, unknown>) => void;
+		reject: (error: Error) => void;
+		timer: NodeJS.Timeout;
+	}[] = [];
+	private readonly listeners: ((
+		type: string,
+		id: string | null,
+		fields: Record<string, unknown>,
+	) => void)[] = [];
+	private ended: Error | null = null;
+
+	constructor(private readonly child: ChildProcess) {
+		const stdout = child.stdout;
+		if (stdout === null) {
+			throw new WebprobeSpawnError(
+				[child.spawnfile],
+				"the session's stdout pipe is gone",
+			);
+		}
+		const lines = createInterface({ input: stdout });
+		lines.on("line", (line) => this.onLine(line));
+		child.on("close", (code) => {
+			this.fail(
+				new ProtocolError(`the session process exited (${String(code)})`),
+			);
+		});
+		child.on("error", (cause) => {
+			this.fail(new WebprobeSpawnError([this.child.spawnfile], cause));
+		});
+	}
+
+	onLine(line: string): void {
+		if (line.trim() === "") return;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(line);
+		} catch {
+			this.fail(new ProtocolError(`a line is not JSON: ${line.slice(0, 120)}`));
+			return;
+		}
+		if (typeof parsed !== "object" || parsed === null) {
+			this.fail(new ProtocolError("a line is not an object"));
+			return;
+		}
+		const event = parsed as Record<string, unknown>;
+		if (event["v"] !== 1) {
+			this.fail(
+				new ProtocolError(`an event carries v ${String(event["v"])}, not 1`),
+			);
+			return;
+		}
+		const seq = event["seq"];
+		if (typeof seq !== "number" || seq !== this.seq + 1) {
+			this.fail(
+				new ProtocolError(
+					`an event carries seq ${String(seq)}, expected ${this.seq + 1}`,
+				),
+			);
+			return;
+		}
+		this.seq = seq;
+		const type = event["type"];
+		const id = event["id"];
+		if (typeof type !== "string" || (id !== null && typeof id !== "string")) {
+			this.fail(
+				new ProtocolError("an event names no type or carries a bad id"),
+			);
+			return;
+		}
+		for (const listener of [...this.listeners]) {
+			listener(type, id, event);
+		}
+		const waiter = this.waiters.find((entry) => entry.type === type);
+		if (waiter) {
+			clearTimeout(waiter.timer);
+			this.waiters.splice(this.waiters.indexOf(waiter), 1);
+			waiter.resolve(event);
+		}
+		if (type === "protocol_error") {
+			this.fail(
+				new ProtocolError(
+					String(event["reason"] ?? "the session reported a protocol error"),
+				),
+			);
+		}
+	}
+
+	/** Await the next event of one type, with a timeout. */
+	next(type: string, timeoutMs: number): Promise<Record<string, unknown>> {
+		return new Promise((resolve, reject) => {
+			const timer = setTimeout(() => {
+				const entry = this.waiters.find((candidate) => candidate.type === type);
+				if (entry) this.waiters.splice(this.waiters.indexOf(entry), 1);
+				reject(new WebprobeTimeoutError(timeoutMs));
+			}, timeoutMs);
+			this.waiters.push({ type, resolve, reject, timer });
+		});
+	}
+
+	listen(
+		listener: (
+			type: string,
+			id: string | null,
+			fields: Record<string, unknown>,
+		) => void,
+	): void {
+		this.listeners.push(listener);
+	}
+
+	send(message: Record<string, unknown>): void {
+		stdinOf(this.child).write(`${JSON.stringify(message)}\n`);
+	}
+
+	/** End the session: close stdin (the release path) and kill on grace. */
+	teardown(): Promise<void> {
+		return new Promise((resolve) => {
+			try {
+				this.child.stdin?.end();
+			} catch {
+				// Already gone.
+			}
+			const kill = setTimeout(() => this.child.kill("SIGKILL"), KILL_GRACE_MS);
+			this.child.on("close", () => {
+				clearTimeout(kill);
+				resolve();
+			});
+			// A dead child never fires close again if it already ended.
+			if (this.child.killed || this.child.exitCode !== null) {
+				clearTimeout(kill);
+				resolve();
+			}
+		});
+	}
+
+	private fail(error: Error): void {
+		if (this.ended) return;
+		this.ended = error;
+		for (const waiter of this.waiters.splice(0)) {
+			clearTimeout(waiter.timer);
+			waiter.reject(error);
+		}
+		for (const listener of this.listeners.splice(0)) {
+			listener("__ended__", null, { error });
+		}
+	}
+}
+
+class LiveSession implements Session {
+	grant: GrantInfo = {
+		id: "",
+		class: "",
+		reservation: { memoryMib: 0, millicores: 0 },
+	};
+	artifacts = "";
+	private ordinal = 0;
+	private fatal: Outcome | null = null;
+	private readonly pending = new Map<
+		string,
+		{
+			resolve: (result: CommandResult) => void;
+			reject: (error: Error) => void;
+			steps: StepRecord[];
+			timer: NodeJS.Timeout;
+		}
+	>();
+	private summary: SessionSummary | null = null;
+
+	constructor(
+		private readonly child: ChildProcess,
+		private readonly wire: WireClient,
+		private readonly options: SessionOptions,
+	) {
+		wire.listen((type, id, fields) => this.onEvent(type, id, fields));
+	}
+
+	opened(grant: GrantInfo, artifacts: string): void {
+		this.grant = grant;
+		this.artifacts = artifacts;
+	}
+
+	private onEvent(
+		type: string,
+		id: string | null,
+		fields: Record<string, unknown>,
+	): void {
+		if (type === "__ended__") {
+			const error = fields["error"];
+			for (const entry of this.pending.values()) {
+				clearTimeout(entry.timer);
+				entry.reject(
+					error instanceof Error
+						? error
+						: new ProtocolError("the session ended"),
+				);
+			}
+			this.pending.clear();
+			return;
+		}
+		this.options.onEvent?.({ type, id, fields });
+		if (type === "step" && id !== null) {
+			const entry = this.pending.get(id);
+			if (entry) {
+				entry.steps.push(stepOf(fields));
+			}
+			return;
+		}
+		if (type === "provider_call") {
+			void this.answer(fields);
+			return;
+		}
+		if (type === "result" && id !== null) {
+			const entry = this.pending.get(id);
+			if (!entry) {
+				void this.wire.teardown();
+				return;
+			}
+			clearTimeout(entry.timer);
+			this.pending.delete(id);
+			const result = commandResult(id, fields, entry.steps);
+			entry.resolve(result);
+			if (result.outcome.kind === "infra") {
+				this.fatal = result.outcome;
+			}
+			return;
+		}
+		if (type === "summary") {
+			this.summary = summaryOf(fields);
+		}
+	}
+
+	private async answer(fields: Record<string, unknown>): Promise<void> {
+		const call = fields["call"];
+		const provider = fields["provider"];
+		const op = fields["op"];
+		const deadline = fields["deadline_ms"];
+		const handler = this.options.providers?.[String(provider)];
+		if (
+			typeof call !== "string" ||
+			typeof op !== "string" ||
+			handler === undefined
+		) {
+			this.wire.send({
+				v: 1,
+				type: "provide",
+				call: String(call ?? ""),
+				ok: false,
+				error: {
+					code: "no-handler",
+					message: `no handler serves provider ${String(provider)}`,
+				},
+			});
+			return;
+		}
+		const input: Record<string, Value> = {};
+		const raw = fields["input"];
+		if (typeof raw === "object" && raw !== null) {
+			for (const [name, value] of Object.entries(
+				raw as Record<string, unknown>,
+			)) {
+				if (
+					value !== null &&
+					typeof value !== "string" &&
+					typeof value !== "number" &&
+					typeof value !== "boolean"
+				) {
+					this.wire.send({
+						v: 1,
+						type: "provide",
+						call,
+						ok: false,
+						error: { code: "bad-input", message: `input ${name} is no scalar` },
+					});
+					return;
+				}
+				input[name] = value;
+			}
+		}
+		const signal = AbortSignal.timeout(
+			typeof deadline === "number" ? deadline : 30_000,
+		);
+		try {
+			const value = await handler(op, input, { signal });
+			this.wire.send({
+				v: 1,
+				type: "provide",
+				call,
+				ok: true,
+				value: isSecret(value) ? value.value : value,
+				secret: isSecret(value),
+			});
+		} catch (cause) {
+			this.wire.send({
+				v: 1,
+				type: "provide",
+				call,
+				ok: false,
+				error: { code: "handler-failed", message: String(cause) },
+			});
+		}
+	}
+
+	private async command(
+		message: Record<string, unknown>,
+		timeoutMs: number | undefined,
+	): Promise<CommandResult> {
+		if (this.fatal !== null) {
+			const name =
+				this.fatal.kind === "infra" ? this.fatal.name : this.fatal.kind;
+			throw new WebprobeError(`the session is gone (infra: ${name})`);
+		}
+		this.ordinal += 1;
+		const id = `c${this.ordinal}`;
+		const budget =
+			timeoutMs ?? this.options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+		const result = await new Promise<CommandResult>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				// Cancel at the next step boundary, then escalate: a session
+				// that answers no cancel is torn down.
+				this.wire.send({
+					v: 1,
+					id: `t${this.ordinal}`,
+					type: "cancel",
+					target: id,
+				});
+				setTimeout(() => {
+					const entry = this.pending.get(id);
+					if (entry) {
+						this.pending.delete(id);
+						void this.wire.teardown();
+						entry.reject(new WebprobeTimeoutError(budget));
+					}
+				}, KILL_GRACE_MS).unref();
+			}, budget);
+			this.pending.set(id, { resolve, reject, steps: [], timer });
+			this.wire.send({ v: 1, id, ...message });
+		});
+		if (result.outcome.kind === "infra") {
+			this.fatal = result.outcome;
+		}
+		return result;
+	}
+
+	run(
+		kdl: string,
+		options?: {
+			set?: Record<string, string | number | boolean | Secret>;
+			timeoutMs?: number;
+			signal?: AbortSignal;
+		},
+	): Promise<CommandResult> {
+		const set: Record<string, unknown> = {};
+		for (const [name, value] of Object.entries(options?.set ?? {})) {
+			set[name] = isSecret(value)
+				? { secret: true, value: value.value }
+				: value;
+		}
+		return this.command({ type: "run", kdl, set }, options?.timeoutMs);
+	}
+
+	op(
+		name: string,
+		args: Record<string, unknown>,
+		options?: { as?: string; timeoutMs?: number },
+	): Promise<CommandResult> {
+		const message: Record<string, unknown> = { type: "op", op: name, args };
+		if (options?.as !== undefined) message["as"] = options.as;
+		return this.command(message, options?.timeoutMs);
+	}
+
+	async vars(...names: string[]): Promise<Record<string, string>> {
+		const result = await this.command({ type: "vars", names }, undefined);
+		if (result.vars === null) {
+			throw new ResultContractError("a vars result named no vars");
+		}
+		return result.vars;
+	}
+
+	async close(): Promise<SessionSummary> {
+		this.wire.send({ v: 1, id: `c${this.ordinal + 1}`, type: "close" });
+		const summary = this.summary;
+		if (summary) {
+			await this.wire.teardown();
+			return summary;
+		}
+		const awaited = await this.wire.next("summary", CLOSE_TIMEOUT_MS);
+		const parsed = summaryOf(awaited);
+		await this.wire.teardown();
+		return parsed;
+	}
+
+	async [Symbol.asyncDispose](): Promise<void> {
+		await this.close().catch(() => undefined);
+	}
+}
+
+/** One `result` event as a typed command result. */
+function commandResult(
+	id: string,
+	fields: Record<string, unknown>,
+	steps: StepRecord[],
+): CommandResult {
+	const status = fields["status"];
+	const code = fields["code"];
+	const reason =
+		fields["precedence_reason"] ?? fields["reason"] ?? fields["refusals"];
+	if (typeof status !== "string" || typeof code !== "number") {
+		throw new ResultContractError("a result event names no status or code");
+	}
+	const refusals = Array.isArray(fields["refusals"])
+		? fields["refusals"].map(String)
+		: [];
+	const leak = typeof fields["leak"] === "boolean" ? fields.leak : false;
+	const outcome = outcomeOf(code, {
+		leak,
+		diagnostics: refusals,
+		reason: typeof reason === "string" ? reason : "",
+		name: typeof reason === "string" ? reason : "",
+	});
+	const counts = fields["counts"];
+	const elisions = fields["elisions"];
+	const vars = fields["vars"];
+	return {
+		id,
+		outcome,
+		checks:
+			typeof counts === "object" && counts !== null
+				? countsOf(counts as Record<string, unknown>)
+				: null,
+		elisions:
+			typeof elisions === "object" && elisions !== null
+				? elisionsOf(elisions as Record<string, unknown>)
+				: null,
+		bindings: Array.isArray(fields["bindings"])
+			? fields["bindings"].map(String)
+			: [],
+		refusals,
+		reason: typeof reason === "string" ? reason : "",
+		durationMs:
+			typeof fields["duration_ms"] === "number" ? fields["duration_ms"] : 0,
+		vars:
+			typeof vars === "object" && vars !== null
+				? Object.fromEntries(
+						Object.entries(vars as Record<string, unknown>).map(
+							([name, value]) => [name, String(value)],
+						),
+					)
+				: null,
+		steps,
+	};
+}
+
+function countsOf(counts: Record<string, unknown>): CommandCounts | null {
+	const checks = counts["checks"];
+	if (typeof checks !== "object" || checks === null) return null;
+	const of = (key: string): number => {
+		const value = (checks as Record<string, unknown>)[key];
+		return typeof value === "number" ? value : 0;
+	};
+	return {
+		checks: {
+			executed: of("executed"),
+			ok: of("ok"),
+			fail: of("fail"),
+			warn: of("warn"),
+			error: of("error"),
+			notRun: of("not_run"),
+		},
+	};
+}
+
+function elisionsOf(
+	elisions: Record<string, unknown>,
+): CommandResult["elisions"] {
+	const of = (key: string): number => {
+		const value = elisions[key];
+		return typeof value === "number" ? value : 0;
+	};
+	return {
+		durationWaits: of("duration_waits"),
+		optionalMisses: of("optional_misses"),
+		evalUses: of("eval_uses"),
+		cellsSkipped: of("matrix_cells_skipped"),
+	};
+}
+
+function summaryOf(fields: Record<string, unknown>): SessionSummary {
+	const exitCode = fields["exit_code"];
+	const exitName = fields["exit_name"];
+	if (typeof exitCode !== "number" || typeof exitName !== "string") {
+		throw new ResultContractError("the summary names no exit code");
+	}
+	const commands = fields["commands"];
+	const byStatus =
+		typeof commands === "object" &&
+		commands !== null &&
+		typeof (commands as Record<string, unknown>)["by_status"] === "object"
+			? ((commands as Record<string, unknown>)["by_status"] as Record<
+					string,
+					number
+				>)
+			: {};
+	return {
+		exitCode,
+		exitName,
+		precedenceReason:
+			typeof fields["precedence_reason"] === "string"
+				? fields["precedence_reason"]
+				: "",
+		commands: {
+			total:
+				typeof commands === "object" &&
+				commands !== null &&
+				typeof (commands as Record<string, unknown>)["total"] === "number"
+					? ((commands as Record<string, unknown>)["total"] as number)
+					: 0,
+			byStatus,
+		},
+		leakScan:
+			typeof fields["leak_scan"] === "string" ? fields["leak_scan"] : null,
+		checksExecuted:
+			typeof fields["counts"] === "object" && fields["counts"] !== null
+				? (countsOf(fields["counts"] as Record<string, unknown>)?.checks
+						.executed ?? 0)
+				: 0,
+	};
+}

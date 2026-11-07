@@ -3,8 +3,10 @@ schema_version = 1
 # Gitignore generation rules for the webprobe repository, following the
 # kdlith and ctxmod shape: a deliberately narrow committed surface under
 # a deny-by-default root. Committed classes: Rust source (library crates
-# under pkg/rs/, the CLI under tools/), the fixture harness and its
-# fixture suite (tests/), the Cargo manifests, the root TOML formatter
+# under pkg/rs/, the CLI under tools/), the TypeScript workspace under
+# pkg/es/ (workspace manifests, the pnpm lockfile, compiler config and
+# TypeScript sources; node_modules stays hidden), the fixture harness and
+# its fixture suite (tests/), the Cargo manifests, the root TOML formatter
 # config (taplo.toml), the committed consumer context module (context/:
 # module.yaml, the usage/testing/extraction profiles, their packages),
 # README.md, and the LICENSE. The KDL schema tree (schema/) is included
@@ -32,6 +34,13 @@ patterns = [
   ".cargo/config.toml",
   "pkg/rs/*/Cargo.toml",
   "pkg/rs/*/src/**",
+  "pkg/es/package.json",
+  "pkg/es/pnpm-workspace.yaml",
+  "pkg/es/pnpm-lock.yaml",
+  "pkg/es/tsconfig.base.json",
+  "pkg/es/*/package.json",
+  "pkg/es/*/tsconfig.json",
+  "pkg/es/*/src/**",
   "tools/*/Cargo.toml",
   "tools/*/src/**",
   "tests/tools/*/Cargo.toml",

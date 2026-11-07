@@ -5,7 +5,7 @@
 # by the sync drift report instead, never by this stamp.
 version=1
 input:deps.toml=e0f90ebcb0a1ae87d3d07d7db2a0e11a7cf2dfd48926e5cee2e8d6fdee2072ef
-input:git.toml=190f276ad70b2ae724bda89fbda6f7ffbcf681cb674ec805044e3a06f5c14fda
+input:git.toml=d856cf447e8265f690d87e2309700d5e76296b437eb2d99846f7b1bc1142f907
 input:lint.toml=31462b92de97c81dbed0bf0c2aa91e60ae3ac318735f1f88b34dfd69b3c85986
 input:project.toml=8b324276a4e1727d339c701c8476b06fc0e964a033345e6c363f28c85f2f27ad
 manifest=70f8f878bad2a1083e3f2c68e25dec8fc4b79ba7c7ba641e4d17a5f19ee9f32b
