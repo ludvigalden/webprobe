@@ -280,6 +280,19 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("signal="))
                 .map(str::to_owned)
                 .unwrap_or_default(),
+            statuses: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("statuses="))
+                .map(|list| list.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
+            events: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("events="))
+                .map(|list| list.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
+            overflow: row.options.iter().any(|o| o == "overflow=1"),
             profiles_clean: row.options.iter().any(|o| o == "profiles-clean=1"),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
@@ -424,6 +437,13 @@ struct Case {
     /// The profile tree under the state home must hold nothing once
     /// the run is over.
     profiles_clean: bool,
+    /// The `result` statuses a session case expects, in order.
+    statuses: Vec<String>,
+    /// The event types a session case expects, in order.
+    events: Vec<String>,
+    /// Feed one line past the session's 16 MiB cap before the input
+    /// ends, and expect the `input_too_large` exit.
+    overflow: bool,
 }
 
 fn drive(
@@ -444,6 +464,7 @@ fn drive(
         "exec-signal" => exec_signal(binary, light, fixtures, &dir, case, name),
         "exec-crash" => exec_crash(binary, light, fixtures, &dir, case, name),
         "exec-lease-timeout" => exec_lease_timeout(binary, light, fixtures, &dir, case, name),
+        "session" => session_case(binary, light, fixtures, &dir, case, name),
         "ax-cost" => ax_cost(fixtures, &dir, name),
         "serve" => serve_journey(binary, fixtures, &dir),
         "serve-occupied" => serve_occupied(binary, fixtures, &dir),
@@ -2410,6 +2431,186 @@ fn spawn_live(mut command: Command, doc: &str) -> Result<LiveRun, String> {
         lines: out_recv,
         stderr: err_recv,
     })
+}
+
+/// One session case: feed the real binary the case's NDJSON
+/// commands (`{{BASE}}`/`{{CLASS}}` rewritten), then judge the
+/// exit, the wire's event order and the run tree's record.
+fn session_case(
+    binary: &str,
+    light: &str,
+    fixtures: &Path,
+    dir: &Path,
+    case: &Case,
+    name: &str,
+) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
+    }
+    let state = dir.join("state");
+    fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let canonical = fixtures
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", fixtures.display()))?;
+    let repo = canonical
+        .ancestors()
+        .nth(3)
+        .ok_or("the fixtures path names no repo root")?
+        .to_path_buf();
+    let page = Page::serve(&fixtures.join(&case.page))?;
+    let base = page.url.trim_end_matches('/');
+    let class = if case.class { "full" } else { "light" };
+    let path = repo
+        .join("tests/fixtures/session")
+        .join(format!("{}.ndjson", case.doc));
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = text.replace("{{BASE}}", base).replace("{{CLASS}}", class);
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    if case.overflow {
+        let pad = "x".repeat(17 * 1024 * 1024);
+        lines.insert(
+            lines.len().saturating_sub(1),
+            format!("{{\"v\":1,\"id\":\"big\",\"type\":\"run\",\"kdl\":\"{pad}\"}}"),
+        );
+    }
+    let mut command = Command::new(binary);
+    command.arg("session");
+    if !case.class && !light.is_empty() {
+        command.arg("--light-binary").arg(light);
+    }
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("XDG_STATE_HOME", &state)
+        .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+    for (name, value) in &case.envs {
+        command.env(name, value);
+    }
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().map_err(|e| format!("the session: {e}"))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or("the session's stdin is not piped")?;
+    {
+        let feed = lines.clone();
+        thread::spawn(move || {
+            for line in feed {
+                let _ = stdin.write_all(line.as_bytes());
+                let _ = stdin.write_all(b"\n");
+            }
+        });
+    }
+    let mut stdout = String::new();
+    let mut stderr = String::new();
+    {
+        let out = child
+            .stdout
+            .take()
+            .ok_or("the session's stdout is not piped")?;
+        let err = child
+            .stderr
+            .take()
+            .ok_or("the session's stderr is not piped")?;
+        let mut out = out;
+        let mut err = err;
+        out.read_to_string(&mut stdout)
+            .map_err(|e| format!("the session's stdout: {e}"))?;
+        err.read_to_string(&mut stderr)
+            .map_err(|e| format!("the session's stderr: {e}"))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|e| format!("the session's exit: {e}"))?;
+    let exit = status.code();
+    let want = case.exit.unwrap_or(0);
+    if exit != Some(want) {
+        return Err(format!(
+            "exit {exit:?}, want {want}; stderr {stderr:?}, stdout tail {:?}",
+            stdout.lines().last()
+        ));
+    }
+    // Every event line is one JSON object; the stream's types and the
+    // results' statuses are judged in order.
+    let mut events: Vec<String> = Vec::new();
+    let mut statuses: Vec<String> = Vec::new();
+    let mut summary_exit: Option<i64> = None;
+    for line in stdout.lines() {
+        let value: Value = serde_json::from_str(line)
+            .map_err(|e| format!("the wire line {line:?} is not JSON: {e}"))?;
+        let kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("the wire line {line:?} names no type"))?
+            .to_owned();
+        if kind == "result"
+            && let Some(status) = value.get("status").and_then(Value::as_str)
+        {
+            statuses.push(status.to_owned());
+        }
+        if kind == "summary" {
+            summary_exit = value.get("exit_code").and_then(Value::as_i64);
+        }
+        events.push(kind);
+    }
+    if events.first().map(String::as_str) != Some("hello") {
+        return Err(format!(
+            "the first event is {:?}, not hello",
+            events.first()
+        ));
+    }
+    // The named events appear, in order, among the stream's own order.
+    let mut at = 0;
+    for wanted in &case.events {
+        let found = events[at..]
+            .iter()
+            .position(|kind| kind == wanted)
+            .map(|found| found + at)
+            .ok_or_else(|| format!("no {wanted} event follows position {at}: {events:?}"))?;
+        at = found + 1;
+    }
+    if statuses != case.statuses {
+        return Err(format!(
+            "result statuses {statuses:?}, want {:?}",
+            case.statuses
+        ));
+    }
+    // A secret the case binds must reach neither stream.
+    for value in &case.secret {
+        if stdout.contains(value.as_str()) || stderr.contains(value.as_str()) {
+            return Err(format!("the secret {value:?} reached a stream"));
+        }
+    }
+    // The wire's summary exit agrees with the process exit, and the
+    // run tree's record carries the same code: no summary may claim an
+    // exit the process did not return.
+    if let Some(summary) = summary_exit {
+        if summary != i64::from(want) {
+            return Err(format!(
+                "the summary names exit {summary}, the process exited {want}"
+            ));
+        }
+    }
+    if !case.skip_record {
+        let record = run_record(&state.join("webprobe").join("runs"))?;
+        if record.get("exit_code") != Some(&json!(want)) {
+            return Err(format!(
+                "run.json exit_code {:?} is not {want}",
+                record.get("exit_code")
+            ));
+        }
+    }
+    drop(page);
+    println!(
+        "  {name}: session exit {want} over {} wire events",
+        events.len()
+    );
+    Ok(())
 }
 
 /// Every descendant pid of `pid`, breadth-first through every task's

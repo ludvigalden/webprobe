@@ -63,7 +63,7 @@ pub(crate) fn create_tree(id: &str) -> Result<RunTree, Failure> {
 /// never recorded in `issued-ids`. Missing entropy or clock still stops
 /// either verb by name.
 pub(crate) fn mint_id(verb: &str) -> Result<String, Failure> {
-    if verb == "run" {
+    if verb == "run" || verb == "session" {
         return crate::lease::ledger()
             .and_then(webprobe_lease::Ledger::mint)
             .map(|id| id.to_string())

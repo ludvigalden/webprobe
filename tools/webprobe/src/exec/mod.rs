@@ -259,6 +259,46 @@ pub(crate) struct Execution<'a> {
     pub(crate) secrets: SecretVault,
 }
 
+/// The session-scope bindings a segment sees and leaves: every top-level
+/// capture, `let` and `run` `set` value, held across commands with their
+/// secrecy. The interpreter owns the value type; the session module
+/// holds this opaquely.
+#[derive(Default)]
+pub(crate) struct SessionScope {
+    bindings: BTreeMap<String, (Val, bool)>,
+}
+
+impl SessionScope {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn names(&self) -> Vec<String> {
+        self.bindings.keys().cloned().collect()
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.bindings.contains_key(name)
+    }
+
+    /// Bind one string value; the caller has already refused a rebind.
+    pub(crate) fn bind(&mut self, name: &str, value: &str, secret: bool) {
+        self.bindings.insert(
+            name.to_owned(),
+            (Val::Scalar(Scalar::Str(value.to_owned())), secret),
+        );
+    }
+
+    /// The binding's rendered value, for `vars` read-back.
+    pub(crate) fn rendered(&self, name: &str) -> Option<String> {
+        self.bindings.get(name).map(|(value, _)| value.render())
+    }
+
+    pub(crate) fn secret(&self, name: &str) -> bool {
+        self.bindings.get(name).is_some_and(|(_, secret)| *secret)
+    }
+}
+
 /// Execute `execution.program` over `driver` and decide the run. The
 /// walk stays between the launch proof and the teardown, so the browser
 /// is torn down by the caller on every way out.
@@ -323,6 +363,8 @@ pub(crate) fn execute(
         contexts: 0,
         persistent: program.process.persistent_profile.is_some(),
         ignore_https_errors: program.process.ignore_https_errors,
+        session: None,
+        seeded: BTreeSet::new(),
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -343,6 +385,107 @@ pub(crate) fn execute(
     interp.seed(program, origins, sets);
     interp.body(&program.body)?;
     interp.finish()
+}
+
+/// Execute one session segment over the session's live driver, seeded
+/// with the session's bindings and leaving in `scope` every name the
+/// segment bound at its top level. The session's default context and
+/// default page persist past the segment; a client cancellation or the
+/// session deadline aborts the walk at the next step boundary.
+pub(crate) fn execute_segment(
+    execution: &Execution<'_>,
+    driver: &mut dyn BrowserDriver,
+    scope: &mut SessionScope,
+) -> Result<Vetted, Failure> {
+    let Execution {
+        program,
+        shared,
+        runid,
+        class,
+        class_source,
+        queued_ms,
+        limits,
+        root,
+        downloads,
+        shots,
+        secrets,
+        ..
+    } = execution;
+    if !matches!(
+        program.guards.external,
+        ExternalMode::Allow | ExternalMode::Record
+    ) {
+        return Err(Failure::coded(
+            Code::DriverUnavailable,
+            format!(
+                "`guard external={}` has no executor yet, so no step runs",
+                external_spelling(program.guards.external)
+            ),
+        ));
+    }
+    let seeded: BTreeMap<String, Val> = scope
+        .bindings
+        .iter()
+        .map(|(name, (value, _))| (name.clone(), value.clone()))
+        .collect();
+    let secret_names: BTreeSet<String> = scope
+        .bindings
+        .iter()
+        .filter(|(_, (_, secret))| *secret)
+        .map(|(name, _)| name.clone())
+        .collect();
+    let seeded_names: BTreeSet<String> = seeded.keys().cloned().collect();
+    let mut interp = Interp {
+        shared,
+        driver,
+        base: program.base.clone(),
+        class: (*class).to_owned(),
+        guards: program.guards,
+        report: webprobe_report::Run::new(),
+        events: Vec::new(),
+        scopes: vec![seeded],
+        secret_names,
+        vault: secrets.clone(),
+        groups: Vec::new(),
+        cell: None,
+        bail: false,
+        root: root.clone(),
+        downloads: downloads.clone(),
+        shots: shots.clone(),
+        shot_seq: 0,
+        runid: runid.to_string(),
+        class_source: (*class_source).to_owned(),
+        queued_ms: *queued_ms,
+        started: Instant::now(),
+        executed: false,
+        contexts: 0,
+        persistent: false,
+        ignore_https_errors: program.process.ignore_https_errors,
+        session: Some(SessionMode {
+            default_context: true,
+        }),
+        seeded: seeded_names,
+    };
+    for limit in limits {
+        interp.report.declare(*limit);
+    }
+    if matches!(interp.guards.external, ExternalMode::Record) {
+        interp.declare_limit(Limitation::ExternalRequestsUnrecorded);
+    }
+    if interp.class == "light" && !matches!(interp.guards.csp_violation, GuardMode::Off) {
+        interp.declare_limit(Limitation::CspUnobservableOnLight);
+    }
+    let walked = interp.body(&program.body);
+    interp.harvest(scope);
+    walked?;
+    interp.finish()
+}
+
+/// What a session segment runs under: the interpreter keeps the
+/// session's default context open past the segment instead of closing
+/// it with the page block that opened it.
+struct SessionMode {
+    default_context: bool,
 }
 
 struct Interp<'a> {
@@ -384,6 +527,11 @@ struct Interp<'a> {
     persistent: bool,
     /// The `ignore-https-errors` flag every context wrote identically.
     ignore_https_errors: bool,
+    /// The session modes, `None` for a one-shot walk.
+    session: Option<SessionMode>,
+    /// The names a segment was seeded with, so its harvest keeps only
+    /// what it bound itself.
+    seeded: BTreeSet<String>,
 }
 
 impl Interp<'_> {
@@ -451,7 +599,13 @@ impl Interp<'_> {
         let implicit = self.contexts == 0;
         let started = Instant::now();
         let info = info(step);
-        if implicit {
+        // In a session the default context stays open past the segment:
+        // the first implicit page opens it, later ones re-enter it.
+        let mut opened = false;
+        if implicit
+            && !(self.session.as_ref().is_some_and(|m| m.default_context)
+                && self.driver.context_live())
+        {
             // A page with no context of its own opens an implicit one,
             // whose policy carries the run's process-wide flag and no
             // service-worker stance.
@@ -464,6 +618,7 @@ impl Interp<'_> {
                 let detail = self.detail(&info);
                 return self.failed(error, &info, detail, started);
             }
+            opened = true;
         }
         let flow = match self.driver.open_named_page(name) {
             Err(error) => {
@@ -481,7 +636,7 @@ impl Interp<'_> {
                 flow
             }
         };
-        if implicit {
+        if implicit && opened && !self.session.as_ref().is_some_and(|m| m.default_context) {
             let closed = self.driver.close_context();
             match (flow, closed) {
                 (Ok(flow), Ok(())) => Ok(flow),
@@ -3239,10 +3394,33 @@ impl Interp<'_> {
     }
 
     fn interrupted(&self) -> Result<(), Failure> {
-        crate::interrupt::lock(self.shared)
-            .fault
-            .take()
-            .map_or(Ok(()), Err)
+        let mut run = crate::interrupt::lock(self.shared);
+        if let Some(fault) = run.fault.take() {
+            return Err(fault);
+        }
+        if run.session_deadline {
+            return Err(Failure::session_timeout());
+        }
+        if let Some(target) = run.session_cancel.take() {
+            return Err(Failure::session_cancelled(&target));
+        }
+        Ok(())
+    }
+
+    /// Carry the segment's top-level bindings into the session scope:
+    /// every name the walk bound beyond the ones it was seeded with,
+    /// with the secrecy the walk marked them by.
+    fn harvest(&mut self, scope: &mut SessionScope) {
+        let Some(frame) = self.scopes.first() else {
+            return;
+        };
+        for (name, value) in frame {
+            if self.seeded.contains(name) {
+                continue;
+            }
+            let secret = self.secret_names.contains(name);
+            scope.bindings.insert(name.clone(), (value.clone(), secret));
+        }
     }
 
     /// Bind one name in the innermost scope, registering a secret with

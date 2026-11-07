@@ -156,7 +156,7 @@ impl Subset {
 
 /// Verbs that never execute a check cannot produce fail, error or
 /// vacuous; every other verb uses the whole table.
-pub const SUBSETS: [Subset; 9] = [
+pub const SUBSETS: [Subset; 10] = [
     Subset {
         verb: "vet",
         exits: &[
@@ -243,6 +243,22 @@ pub const SUBSETS: [Subset; 9] = [
         exits: &[
             Exit::Pass,
             Exit::Infra,
+            Exit::Usage,
+            Exit::Sigint,
+            Exit::Sigterm,
+        ],
+    },
+    // A session is judged over every command it ran: fail, error and
+    // vacuous all arise. A refused command never touched the browser,
+    // so its refusal stays per-command and the session never exits 2.
+    Subset {
+        verb: "session",
+        exits: &[
+            Exit::Pass,
+            Exit::Fail,
+            Exit::Error,
+            Exit::Infra,
+            Exit::Vacuous,
             Exit::Usage,
             Exit::Sigint,
             Exit::Sigterm,

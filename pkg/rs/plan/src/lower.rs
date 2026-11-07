@@ -134,6 +134,29 @@ pub fn lower(
     light: &Declaration,
     command_line: Option<Class>,
 ) -> Result<Plan, LowerError> {
+    lower_document(reading, root, light, command_line, true)
+}
+
+/// Lower one session segment: the same rules as a document, except a
+/// segment may execute no check at all — setup segments are the normal
+/// session shape, and vacuity is judged over the session, not the
+/// segment.
+pub fn lower_segment(
+    reading: &Reading<Item>,
+    root: &Path,
+    light: &Declaration,
+    command_line: Option<Class>,
+) -> Result<Plan, LowerError> {
+    lower_document(reading, root, light, command_line, false)
+}
+
+fn lower_document(
+    reading: &Reading<Item>,
+    root: &Path,
+    light: &Declaration,
+    command_line: Option<Class>,
+    refuse_vacuous: bool,
+) -> Result<Plan, LowerError> {
     if reading.failed() {
         return Err(LowerError::Inconsistent(
             "lowering needs a reading that did not fail".to_owned(),
@@ -185,7 +208,7 @@ pub fn lower(
     let client_cert = expanded
         .iter()
         .any(|at| matches!(forest.node(*at).item, Some(Item::ClientCert(_))));
-    if check_sites == 0 {
+    if refuse_vacuous && check_sites == 0 {
         let entry = &forest.docs[0];
         let site = match lowering.probe() {
             Some(probe) => forest.node(probe).site.clone(),

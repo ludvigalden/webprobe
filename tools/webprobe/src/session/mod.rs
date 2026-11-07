@@ -1,0 +1,782 @@
+//! The `session` verb: NDJSON commands in, events out, one lease
+//! and one browser for the session's life, released on close, end
+//! of input, a broken pipe, a signal or a crash.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use clap::Args;
+use serde_json::json;
+use webprobe_driver::{CdpPage, Identity, LaunchConfig};
+use webprobe_lease::Class;
+use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
+
+use crate::browsers::resolve::{self, Overrides};
+use crate::interrupt::{self, Shared};
+use crate::lease::Sampler;
+use crate::run::{LEASE_TIMEOUT_MAX_MS, LeaseStart};
+use crate::session::commands::{Abort, Runner, Status, session_exit};
+use crate::session::events::Wire;
+use crate::session::protocol::{In, Msg};
+use crate::{Failure, input};
+
+mod commands;
+mod events;
+mod lower;
+mod protocol;
+
+/// The session's wall-clock default: half an hour.
+const TIMEOUT_DEFAULT_MS: u64 = 30 * 60 * 1000;
+
+/// How long the command loop waits on the reader between checks of the
+/// deadline and the wire.
+const POLL: Duration = Duration::from_millis(200);
+
+#[derive(Args)]
+pub(crate) struct SessionArgs {
+    /// How long to wait in the queue for a lease: a positive whole
+    /// number with a unit, `ms`, `s` or `m`
+    #[arg(long, value_name = "DURATION", value_parser = timeout_of, default_value = "10m")]
+    lease_timeout: u64,
+    /// Launch this chromium for `class full` instead of the managed
+    /// install; an absolute path, never inside a shared browser cache.
+    /// Defaults to `WEBPROBE_BROWSER_PATH`
+    #[arg(long, value_name = "PATH")]
+    browser_path: Option<PathBuf>,
+    /// Launch this lightpanda for `class light` instead of the managed
+    /// install; an absolute path. Defaults to `WEBPROBE_LIGHT_BINARY`
+    #[arg(long, value_name = "PATH")]
+    light_binary: Option<PathBuf>,
+    /// Which chromium build `class full` runs: `full` (the default) or
+    /// `headless-shell`, never chosen automatically. Default
+    /// `WEBPROBE_VARIANT`
+    #[arg(long, value_name = "VARIANT", value_parser = crate::browsers::variant_of)]
+    variant: Option<crate::browsers::Variant>,
+}
+
+/// One lease-timeout spelling in milliseconds.
+fn timeout_of(word: &str) -> Result<u64, String> {
+    let split = word
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(word.len());
+    let (digits, unit) = word.split_at(split);
+    let scale = match unit {
+        "ms" => 1,
+        "s" => 1000,
+        "m" => 60_000,
+        _ => {
+            return Err(format!(
+                "invalid value `{word}`: expected a number and ms, s or m"
+            ));
+        }
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(scale))
+        .filter(|ms| (1..=LEASE_TIMEOUT_MAX_MS).contains(ms))
+        .ok_or_else(|| format!("invalid value `{word}`: expected more than zero and at most 24h"))
+}
+
+/// Run one session. The wire's `hello` precedes any read of stdin; the
+/// first command must be `init`; the loop ends on `close`, end of
+/// input, a violation or the deadline, each of which releases the
+/// grant and exits by the session's own table.
+pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
+    let started = Instant::now();
+    let mut wire = Wire::new();
+    let vault = interrupt::lock(shared).secrets.clone();
+    // hello, before stdin is read.
+    let _ = wire.event(
+        "hello",
+        None,
+        json!({
+            "versions": [1],
+            "webprobe": env!("CARGO_PKG_VERSION"),
+            "schema": schema_digest(),
+            "capabilities": ["kdl", "ops"],
+        }),
+        &vault,
+    );
+    // The reader runs for the session's life; commands are serial, so
+    // lines queue behind the running command.
+    let (send, recv) = std::sync::mpsc::channel::<Msg>();
+    let watched = std::sync::Arc::clone(shared);
+    let reader = thread::Builder::new()
+        .name("webprobe-session".to_owned())
+        .spawn(move || protocol::read(&watched, send))
+        .map_err(|error| Failure::infra(format!("session: the reader: {error}")));
+    if let Err(failure) = reader {
+        eprintln!("webprobe: {}", failure.message);
+        return decide(shared, Exit::Infra, &failure.message, None);
+    }
+    // The first line must be init.
+    let init = match recv.recv() {
+        Ok(Msg::Command(command)) => match *command {
+            In::Init {
+                id,
+                version,
+                class,
+                reserve,
+                root,
+                label,
+                providers,
+                level,
+                timeout_ms,
+            } => Init {
+                id,
+                version,
+                class,
+                reserve,
+                root,
+                label,
+                providers,
+                level,
+                timeout_ms,
+            },
+            other => {
+                let reason = format!(
+                    "the first command is {}, not init",
+                    kind_of(&Msg::Command(Box::new(other)))
+                );
+                return protocol_end(shared, &mut wire, &reason, 1);
+            }
+        },
+        Ok(Msg::Eof) => return protocol_end(shared, &mut wire, "end of input before init", 0),
+        Ok(Msg::Violation { reason, line }) => {
+            return protocol_end(shared, &mut wire, &reason, line);
+        }
+        Ok(Msg::Overflow { line }) => {
+            // A line past the cap is `input_too_large`: infra, never
+            // truncation and never a plain usage error.
+            let vault = interrupt::lock(shared).secrets.clone();
+            let _ = wire.event(
+                "protocol_error",
+                None,
+                json!({
+                    "reason": "input_too_large: a line exceeded the cap",
+                    "line": line,
+                    "code": "input-too-large"
+                }),
+                &vault,
+            );
+            return decide(
+                shared,
+                Exit::Infra,
+                "input_too_large: a line exceeded the cap",
+                None,
+            );
+        }
+        Err(_) => {
+            return protocol_end(
+                shared,
+                &mut wire,
+                "the session's reader ended before init",
+                0,
+            );
+        }
+    };
+    run_session(shared, &mut wire, init, args, recv, started)
+}
+
+/// One `init`, its framing checked by the reader.
+struct Init {
+    id: String,
+    version: u64,
+    class: Option<String>,
+    reserve: Option<(Option<u64>, Option<u64>)>,
+    root: Option<String>,
+    label: Option<String>,
+    providers: Vec<String>,
+    level: Option<String>,
+    timeout_ms: Option<u64>,
+}
+
+/// The session past `init`: validate the rest, take the lease, launch
+/// the browser once, then serve commands until one of the ends.
+fn run_session(
+    shared: &Shared,
+    wire: &mut Wire,
+    init: Init,
+    args: SessionArgs,
+    recv: Receiver<Msg>,
+    started: Instant,
+) -> Exit {
+    let vault = interrupt::lock(shared).secrets.clone();
+    if init.version != 1 {
+        let reason = format!("init version {} is not among [1]", init.version);
+        return protocol_end(shared, wire, &reason, 1);
+    }
+    // The interim until the callback transport lands: a client that
+    // claims providers cannot be served by this build.
+    if !init.providers.is_empty() {
+        let reason = format!(
+            "init claims providers [{}], but no provider transport is wired into this build",
+            init.providers.join(", ")
+        );
+        return protocol_end(shared, wire, &reason, 1);
+    }
+    let lease_class = match init.class.as_deref() {
+        None | Some("full") => Class::Full,
+        Some("light") => Class::Light,
+        Some(other) => {
+            let reason = format!("init class {other:?} is neither light nor full");
+            return protocol_end(shared, wire, &reason, 1);
+        }
+    };
+    let level = match init.level.as_deref() {
+        None => Level::DEFAULT,
+        Some(word) => match Level::from_spelling(word) {
+            Some(level) => level,
+            None => {
+                let reason = format!("init level {word:?} is none of quiet, steps, trace, debug");
+                return protocol_end(shared, wire, &reason, 1);
+            }
+        },
+    };
+    let root = match &init.root {
+        Some(spelled) => match std::path::Path::new(spelled).canonicalize() {
+            Ok(root) if root.is_dir() => root,
+            _ => {
+                let reason = format!("init root {spelled:?} does not name a directory");
+                return protocol_end(shared, wire, &reason, 1);
+            }
+        },
+        None => match std::env::current_dir() {
+            Ok(cwd) => cwd,
+            Err(error) => {
+                let reason = format!("session: the working directory: {error}");
+                eprintln!("webprobe: {reason}");
+                return decide(shared, Exit::Infra, &reason, None);
+            }
+        },
+    };
+    // The reservation: raise-only, within the budget.
+    let declared = match init.reserve {
+        None => webprobe_lease::Declared::default(),
+        Some((memory_mib, cores)) => {
+            let budget = match webprobe_lease::probe_host(&webprobe_lease::Source::host()) {
+                Ok(probe) => probe.admission.budget,
+                Err(error) => {
+                    let failure = crate::lease::lease_failure(error);
+                    eprintln!("webprobe: {}", failure.message);
+                    return decide(shared, Exit::Infra, &failure.message, None);
+                }
+            };
+            let millicores = cores.map(|cores| cores.saturating_mul(1000));
+            if let Some(memory) = memory_mib
+                && (memory < lease_class.default_mem_mib()
+                    || u128::from(memory) << 20 > u128::from(budget.memory_bytes))
+            {
+                return refused(
+                    shared,
+                    wire,
+                    &init.id,
+                    "init reserve memory_mib is below the class default or above the budget",
+                );
+            }
+            if let Some(cores) = millicores
+                && (cores < lease_class.default_millicores() || cores > budget.millicores)
+            {
+                return refused(
+                    shared,
+                    wire,
+                    &init.id,
+                    "init reserve cores is below the class default or above the budget",
+                );
+            }
+            webprobe_lease::Declared {
+                mem_mib: memory_mib,
+                millicores,
+            }
+        }
+    };
+    let timeout_ms = init.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS);
+
+    // The run tree the session's records live in.
+    let id = match input::mint_id("session") {
+        Ok(id) => id,
+        Err(failure) => return infra(shared, &failure),
+    };
+    let tree = match input::create_tree(&id) {
+        Ok(tree) => tree,
+        Err(failure) => return infra(shared, &failure),
+    };
+    {
+        let mut run = interrupt::lock(shared);
+        run.tree = Some(tree.clone());
+        run.provenance = Some(input::Provenance::open(&tree, "session"));
+        let secrets = run.secrets.clone();
+        run.recorder = Some(interrupt::recorder(&secrets));
+        if let Some(provenance) = run.provenance.as_mut() {
+            provenance.set_class(lease_class.spelling(), "session");
+        }
+        if let (Some(provenance), Some(held)) = (run.provenance.as_ref(), run.tree.as_ref()) {
+            if let Err(failure) = crate::write_record(held, provenance) {
+                return infra(shared, &failure);
+            }
+        }
+    }
+    // Resolve the class's binary before the queue, like a run.
+    let variant = match variant_or_usage(args.variant) {
+        Ok(variant) => variant,
+        Err(reason) => {
+            crate::decide_usage(shared, &reason);
+            eprintln!("webprobe: {reason}");
+            return Exit::Usage;
+        }
+    };
+    let overrides = Overrides {
+        browser_path: args.browser_path,
+        light_binary: args.light_binary,
+        variant,
+    };
+    let resolved = match resolve::resolve(lease_class, &overrides) {
+        Ok((resolved, lock)) => {
+            // The managed install's in-use lock outlives the grant: it
+            // drops only after the deciding release below.
+            let _inuse = lock;
+            resolved
+        }
+        Err(failure) => return infra(shared, &failure),
+    };
+    if let Err(failure) = crate::run::record(shared, |provenance| {
+        provenance.set_browser(resolved.record());
+    }) {
+        return infra(shared, &failure);
+    }
+    // The lease: the queue and lease events ride the wire.
+    let start = LeaseStart {
+        class: lease_class,
+        declared,
+        // A learn key needs a digest-shaped digest; the session has no
+        // one document, so its key covers its label and its tree.
+        digest: input::sha256(
+            format!(
+                "session\0{}\0{}",
+                tree.id(),
+                init.label.as_deref().unwrap_or("")
+            )
+            .as_bytes(),
+        ),
+        tree: tree.clone(),
+        verb: "session",
+        purpose: init.label.clone().unwrap_or_else(|| tree.id().to_owned()),
+    };
+    {
+        let mut drain = |events: Vec<Event>| {
+            // The recorder already holds these: lease recording emits to
+            // both the tree and the pending list this drains.
+            for event in events {
+                wire.note(&event, &vault);
+            }
+        };
+        if let Err(failure) = crate::run::leased(&start, args.lease_timeout, shared, &mut drain) {
+            return infra(shared, &failure);
+        }
+    }
+    // The browser, launched once for the session's life.
+    let launched = launch(&resolved, &tree, shared);
+    let (page, sampler) = match launched {
+        Ok(launched) => launched,
+        Err(failure) => return infra(shared, &failure),
+    };
+    // ready: the grant is held and the browser is up.
+    let grant = {
+        let run = interrupt::lock(shared);
+        match &run.lease {
+            crate::lease::Slot::Granted(holding) => json!({
+                "id": holding.grant.id().to_string(),
+                "class": lease_class.spelling(),
+                "reservation": {
+                    "memory_mib": holding.grant.record().reservation_mem_mib,
+                    "millicores": holding.grant.record().reservation_millicores,
+                },
+            }),
+            _ => json!(null),
+        }
+    };
+    let _ = wire.event(
+        "ready",
+        Some(&init.id),
+        json!({
+            "grant": grant,
+            "artifacts": tree.path().to_string_lossy(),
+        }),
+        &vault,
+    );
+    // The deadline watchdog: it only flags; the interpreter and the
+    // loop read the flag.
+    {
+        let watched = std::sync::Arc::clone(shared);
+        let _ = thread::Builder::new()
+            .name("webprobe-deadline".to_owned())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(timeout_ms));
+                interrupt::lock(&watched).session_deadline = true;
+            });
+    }
+    // The command loop.
+    let (class_word, plan_class) = match lease_class {
+        Class::Light => ("light", webprobe_plan::Class::Light),
+        Class::Full => ("full", webprobe_plan::Class::Full),
+    };
+    let queued_ms = interrupt::lock(shared).queued_ms;
+    let mut runner = Runner {
+        shared,
+        wire,
+        tree: tree.clone(),
+        root,
+        class_word,
+        plan_class,
+        level,
+        page: Some(page),
+        table: lower::table(),
+        scope: crate::exec::SessionScope::new(),
+        ordinal: 0,
+        records: Vec::new(),
+        report: webprobe_report::Run::new(),
+        events: Vec::new(),
+        checks_executed: 0,
+    };
+    let mut abort = Abort::None;
+    loop {
+        if interrupt::arrived() {
+            // The watcher records and ends the process; this thread
+            // leaves it to.
+            interrupt::yield_to_watcher();
+        }
+        if runner.wire.broken().is_some() {
+            abort = Abort::SignalLike;
+            break;
+        }
+        if interrupt::lock(shared).session_deadline {
+            abort = Abort::Deadline;
+            break;
+        }
+        match recv.recv_timeout(POLL) {
+            Ok(Msg::Command(command)) => match *command {
+                In::Init { .. } => {
+                    abort = Abort::Protocol("init arrives twice".to_owned());
+                    break;
+                }
+                In::Run { id, kdl, set } => {
+                    if runner.run(&id, &kdl, &set) == Status::Infra {
+                        // Session-fatal: the summary and release still
+                        // run, and the records carry the infra.
+                        break;
+                    }
+                }
+                In::Op {
+                    id,
+                    op,
+                    args,
+                    children,
+                } => {
+                    if runner.op(&id, &op, &args, &children) == Status::Infra {
+                        break;
+                    }
+                }
+                In::Vars { id, names } => {
+                    runner.vars(&id, &names);
+                }
+                In::Cancel { id, target } => {
+                    // The reader applied the cancel against the running
+                    // command, whose result then said interrupted; the
+                    // ids are kept here only so the arm names them.
+                    let _ = (id, target);
+                }
+                In::Close => break,
+            },
+            Ok(Msg::Eof) => {
+                abort = Abort::SignalLike;
+                break;
+            }
+            Ok(Msg::Violation { reason, .. }) => {
+                abort = Abort::Protocol(reason);
+                break;
+            }
+            Ok(Msg::Overflow { .. }) => {
+                abort = Abort::InputTooLarge;
+                break;
+            }
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => {
+                // The reader ended without a word: treat its silence
+                // as end of input, never as a free continuation.
+                abort = Abort::SignalLike;
+                break;
+            }
+        }
+    }
+    finish(
+        shared, runner, abort, sampler, queued_ms, class_word, started,
+    )
+}
+
+/// One session end: emit what the end owes (a protocol error when the
+/// channel desynchronised), the summary, the teardown, the release and
+/// the records, and return the session's exit.
+fn finish(
+    shared: &Shared,
+    mut runner: Runner<'_>,
+    abort: Abort,
+    sampler: Result<Sampler, Failure>,
+    queued_ms: u64,
+    class_word: &str,
+    started: Instant,
+) -> Exit {
+    let vault = interrupt::lock(shared).secrets.clone();
+    if let Abort::Protocol(reason) = &abort {
+        let _ = runner.wire.event(
+            "protocol_error",
+            None,
+            json!({ "reason": reason, "line": 0 }),
+            &vault,
+        );
+    }
+    if matches!(abort, Abort::InputTooLarge) {
+        let _ = runner.wire.event(
+            "protocol_error",
+            None,
+            json!({
+                "reason": "input_too_large: a line exceeded the cap",
+                "line": 0,
+                "code": "input-too-large"
+            }),
+            &vault,
+        );
+    }
+    // The browser tears down whole, while the grant is still held.
+    // The teardown's report rides the run tree, like a run's does.
+    let teardown = runner.page.take().map(|page| page.into_driver().close());
+    let _ = teardown;
+    let stopped = sampler.and_then(Sampler::stop);
+    // The session's exit over every command and the end condition.
+    let (exit, reason) = session_exit(&runner.records, runner.checks_executed, &abort);
+    let meta = RunMeta::session(
+        runner.tree.id().to_owned(),
+        Some(class_word.to_owned()),
+        Some("session".to_owned()),
+        started.elapsed().as_millis() as u64,
+        queued_ms,
+        Some(webprobe_report::QueueOutcome::Granted),
+        Some(runner.tree.path().to_path_buf()),
+    );
+    match runner.summary_body(exit, &reason, meta) {
+        Ok(body) => {
+            let _ = runner.wire.event("summary", None, body, &vault);
+        }
+        Err(why) => eprintln!("webprobe: {why}"),
+    }
+    let exit = match stopped {
+        Ok(()) => exit,
+        Err(failure) => {
+            eprintln!("webprobe: {}", failure.message);
+            // A failed teardown is infrastructure: it outranks every
+            // lower exit by the table's own order.
+            if exit.rank() > Exit::Infra.rank() {
+                Exit::Infra
+            } else {
+                exit
+            }
+        }
+    };
+    decide(shared, exit, &reason, Some(&mut runner))
+}
+
+/// Launch the session's browser once: one private home and profile,
+/// under the held grant, proven over CDP.
+fn launch(
+    resolved: &resolve::Resolved,
+    tree: &RunTree,
+    shared: &Shared,
+) -> Result<(CdpPage, Result<Sampler, Failure>), Failure> {
+    let root = crate::launch::profile_root(tree.id(), shared)?;
+    let cfg = LaunchConfig {
+        binary: &resolved.path,
+        class: resolved.class,
+        home: &root.join("home"),
+        user_data_dir: &root.join("profile"),
+        extension: None,
+        version: resolved.version(),
+        mounts: &[],
+    };
+    let outcome = launch_within(resolved, &cfg, shared);
+    // The staged tree goes on every way out.
+    let removed = remove_tree(&root);
+    interrupt::lock(shared).staged.retain(|dir| *dir != root);
+    let failed =
+        |error: std::io::Error| Failure::infra(format!("launch: {}: {error}", root.display()));
+    match outcome {
+        Ok(launched) => {
+            removed.map_err(failed)?;
+            Ok(launched)
+        }
+        Err(failure) => {
+            let _ = removed.map_err(failed);
+            Err(failure)
+        }
+    }
+}
+
+/// The run's own browser tree removal, retried while a straggler
+/// helper keeps a file open inside it.
+fn remove_tree(dir: &std::path::Path) -> Result<(), std::io::Error> {
+    crate::launch::remove_tree(dir)
+}
+
+/// The spawn, proof and connect, mirroring the run's launch without
+/// the serve and profile machinery a session's header never names.
+fn launch_within(
+    resolved: &resolve::Resolved,
+    cfg: &LaunchConfig<'_>,
+    shared: &Shared,
+) -> Result<(CdpPage, Result<Sampler, Failure>), Failure> {
+    let (spawned, probe) = {
+        let run = interrupt::lock(shared);
+        let crate::lease::Slot::Granted(holding) = &run.lease else {
+            return Err(crate::launch::without_grant());
+        };
+        let spawned = webprobe_driver::launch::start(&holding.grant, cfg)
+            .map_err(crate::launch::driver_failure)?;
+        let probe = match resolved.version() {
+            Some(_) => None,
+            None => Some(
+                webprobe_driver::launch::version_probe(&holding.grant, cfg)
+                    .map_err(crate::launch::driver_failure)?,
+            ),
+        };
+        (spawned, probe)
+    };
+    let identity = match (cfg.named_identity(), probe) {
+        (Some(identity), _) => identity,
+        (None, Some(probe)) => {
+            let line = probe.line().map_err(crate::launch::driver_failure)?;
+            Identity::from_line(resolved.class, &line)
+        }
+        (None, None) => {
+            return Err(Failure::infra(
+                "launch: an override's identity was never probed".to_owned(),
+            ));
+        }
+    };
+    let sampler = Sampler::start(shared);
+    let connected = spawned.connect(identity);
+    let driver = match connected {
+        Ok(driver) => driver,
+        Err(error) => {
+            let stopped = sampler.and_then(Sampler::stop);
+            stopped?;
+            return Err(crate::launch::driver_failure(error));
+        }
+    };
+    let observed = crate::launch::launch_observed(&driver, resolved.class);
+    crate::run::record_launch(shared, observed)?;
+    Ok((CdpPage::new(driver), sampler))
+}
+
+/// The schema digest the hello event carries: one sha256 over every
+/// schema document, in load order.
+fn schema_digest() -> String {
+    let mut all = Vec::new();
+    for (name, text) in crate::document::SCHEMA {
+        all.extend_from_slice(name.as_bytes());
+        all.push(0);
+        all.extend_from_slice(text.as_bytes());
+        all.push(0);
+    }
+    input::sha256(&all)
+}
+
+fn variant_or_usage(
+    flag: Option<crate::browsers::Variant>,
+) -> Result<Option<crate::browsers::Variant>, String> {
+    if let Some(variant) = flag {
+        return Ok(Some(variant));
+    }
+    match std::env::var(resolve::VARIANT_ENV) {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!(
+            "{} is not valid Unicode: expected full or headless-shell",
+            resolve::VARIANT_ENV
+        )),
+        Ok(value) => crate::browsers::variant_of(&value)
+            .map(Some)
+            .map_err(|why| format!("{}: {why}", resolve::VARIANT_ENV)),
+    }
+}
+
+/// A protocol violation before anything is held: the wire says it, the
+/// verdict records it, the process exits 6.
+fn protocol_end(shared: &Shared, wire: &mut Wire, reason: &str, line: u64) -> Exit {
+    let vault = interrupt::lock(shared).secrets.clone();
+    let _ = wire.event(
+        "protocol_error",
+        None,
+        json!({ "reason": reason, "line": line }),
+        &vault,
+    );
+    decide(shared, Exit::Usage, reason, None)
+}
+
+/// A refused `init` reservation: the client sees a refused result and
+/// the session exits 2.
+fn refused(shared: &Shared, wire: &mut Wire, id: &str, reason: &str) -> Exit {
+    let vault = interrupt::lock(shared).secrets.clone();
+    let _ = wire.event(
+        "result",
+        Some(id),
+        json!({ "status": "invalid", "code": 2, "reason": reason }),
+        &vault,
+    );
+    decide(shared, Exit::Invalid, reason, None)
+}
+
+/// An infrastructure end before the loop.
+fn infra(shared: &Shared, failure: &Failure) -> Exit {
+    eprintln!("webprobe: {}", failure.message);
+    decide(shared, Exit::Infra, &failure.message, None)
+}
+
+/// Decide the session's verdict, release the lease and persist the
+/// records. `runner` is present when the run tree holds a session
+/// worth recording.
+fn decide(shared: &Shared, exit: Exit, reason: &str, runner: Option<&mut Runner<'_>>) -> Exit {
+    let mut verdict = VerdictRecord::new(exit)
+        .with_reason(reason.to_owned())
+        .with_field("verb", Value::str("session"));
+    if let Some(tree) = interrupt::lock(shared).tree.as_ref() {
+        verdict = verdict.with_field("runid", Value::str(tree.id()));
+    }
+    if let Some(runner) = runner {
+        verdict = verdict.with_field("commands", Value::int(runner.records.len() as i64));
+    }
+    let mut run = interrupt::lock(shared);
+    let mut said = crate::lease::release_lease(&mut run);
+    said.extend(crate::persist(&mut run, &mut verdict));
+    run.verdict = Some(verdict);
+    for message in said {
+        eprintln!("webprobe: {message}");
+    }
+    exit
+}
+
+/// The wire's name for one message's command type.
+fn kind_of(message: &Msg) -> &'static str {
+    match message {
+        Msg::Command(command) => match **command {
+            In::Init { .. } => "init",
+            In::Run { .. } => "run",
+            In::Op { .. } => "op",
+            In::Vars { .. } => "vars",
+            In::Cancel { .. } => "cancel",
+            In::Close => "close",
+        },
+        Msg::Eof => "end of input",
+        Msg::Violation { .. } => "a violation",
+        Msg::Overflow { .. } => "an oversized line",
+    }
+}

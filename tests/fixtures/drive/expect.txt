@@ -243,3 +243,18 @@ exec-pair-crash-vacuous          mode=exec-crash doc=pair-crash-vacuous exit=4 c
 # domain on a loaded page and take its full tree, recording the
 # latencies and the scope's memory before, after and at peak.
 ax-cost-full                     mode=ax-cost class=full
+
+# The session wire: one lease and one browser for the session's life,
+# commands in, NDJSON events out, judged through the real binary. The
+# case files live in tests/fixtures/session; a case whose last line is
+# not close ends at end of input, the abort path that exits 130.
+session-journey-light      mode=session doc=journey-light exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass,pass
+session-journey-full       mode=session doc=journey-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
+session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
+session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
+session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
+session-init-refused       mode=session doc=init-refused exit=2 skip-record statuses=invalid
+session-init-providers     mode=session doc=init-providers exit=6 skip-record
+session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol_error statuses=pass
+session-eof-release        mode=session doc=eof-release exit=130 events=hello,ready,summary
+session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 events=hello,ready,protocol_error

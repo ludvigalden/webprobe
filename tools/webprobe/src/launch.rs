@@ -82,7 +82,7 @@ pub(crate) fn drive(
 /// `$state/webprobe/profiles/<runid>/`, private, holding the browser's
 /// isolated `home` and its fresh `profile` directory when the run
 /// reused none. Both go on every way out.
-fn profile_root(runid: &str, shared: &Shared) -> Result<PathBuf, Failure> {
+pub(crate) fn profile_root(runid: &str, shared: &Shared) -> Result<PathBuf, Failure> {
     let root = crate::input::state_home()?
         .join("webprobe")
         .join("profiles")
@@ -95,7 +95,7 @@ fn profile_root(runid: &str, shared: &Shared) -> Result<PathBuf, Failure> {
 
 /// The run's own home/profile tree, retried while a straggler helper
 /// keeps a file open inside it.
-fn remove_tree(dir: &std::path::Path) -> Result<(), std::io::Error> {
+pub(crate) fn remove_tree(dir: &std::path::Path) -> Result<(), std::io::Error> {
     let mut last = fs::remove_dir_all(dir);
     for _ in 0..10 {
         if last.is_ok() || !dir.exists() {
@@ -257,10 +257,7 @@ fn browser(
     let (spawned, probe) = {
         let run = interrupt::lock(shared);
         let Slot::Granted(holding) = &run.lease else {
-            return Err(Failure::coded(
-                Code::LaunchWithoutGrant,
-                "no grant is held for the launch".to_owned(),
-            ));
+            return Err(without_grant());
         };
         let spawned =
             webprobe_driver::launch::start(&holding.grant, cfg).map_err(driver_failure)?;
@@ -347,7 +344,7 @@ fn browser(
 }
 
 /// The launch record: what the connected browser proved about itself.
-fn launch_observed(driver: &webprobe_driver::Driver, class: Class) -> Value {
+pub(crate) fn launch_observed(driver: &webprobe_driver::Driver, class: Class) -> Value {
     let identity = driver.identity();
     json!({
         "argv": driver.argv,
@@ -437,6 +434,15 @@ fn serve_failure(error: webprobe_ext::serve::Error) -> Failure {
         _ => return Failure::infra(format!("serve: {error}")),
     };
     Failure::coded(code, error.to_string())
+}
+
+/// The launch-without-grant failure: the one place the binary maps
+/// the code, beside the driver that raises it.
+pub(crate) fn without_grant() -> Failure {
+    Failure::coded(
+        Code::LaunchWithoutGrant,
+        "no grant is held for the launch".to_owned(),
+    )
 }
 
 /// The driver's failures onto the exit table: the named backend codes

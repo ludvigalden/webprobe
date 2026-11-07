@@ -15,6 +15,7 @@ mod progress;
 mod prune;
 mod run;
 mod serve;
+mod session;
 mod status;
 
 use std::path::{Path, PathBuf};
@@ -44,6 +45,14 @@ const LEVEL_ENV: &str = "WEBPROBE_LEVEL";
 /// The files every run tree declares: each is present or the run is not
 /// green.
 const RUN_RECORDS: [&str; 3] = ["events.ndjson", "result.json", "run.json"];
+
+/// How a session command ended outside its own records.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionAbort {
+    Cancelled,
+    Deadline,
+    No,
+}
 
 /// A verb that stopped short: the exit it maps to, the named code when
 /// one exists, and what to tell the caller.
@@ -86,6 +95,41 @@ impl Failure {
             exit: Exit::Invalid,
             code: None,
             message,
+        }
+    }
+
+    /// The session's wall-clock budget ran out under a running command.
+    /// The session maps this to exit 3 itself, so the exit here only
+    /// keeps the failure out of the pass class.
+    pub(crate) fn session_timeout() -> Self {
+        Self {
+            exit: Exit::Error,
+            code: None,
+            message: "session-timeout: the session's wall-clock budget ran out".to_owned(),
+        }
+    }
+
+    /// The session's client cancelled the running command at a step
+    /// boundary. The command's result is `interrupted`, not a session
+    /// exit; the exit here only marks the class.
+    pub(crate) fn session_cancelled(target: &str) -> Self {
+        Self {
+            exit: Exit::Sigint,
+            code: None,
+            message: format!("cancelled: the client cancelled `{target}`"),
+        }
+    }
+
+    /// Classify a segment failure the session owns specially: a client
+    /// cancellation or the session deadline abort one command without
+    /// ending the session.
+    pub(crate) fn session_abort(failure: &Failure) -> SessionAbort {
+        if failure.message.starts_with("cancelled: ") {
+            SessionAbort::Cancelled
+        } else if failure.message.starts_with("session-timeout: ") {
+            SessionAbort::Deadline
+        } else {
+            SessionAbort::No
         }
     }
 
@@ -134,6 +178,9 @@ enum Command {
     /// Probe, read-only, each grant's liveness three ways: alive, stale
     /// or gone
     Probe(probe::ProbeArgs),
+    /// Run NDJSON commands against one leased browser for the session's
+    /// life, releasing the grant on close, end of input or signal
+    Session(session::SessionArgs),
 }
 
 /// The output flags `vet` and `run` share.
@@ -184,6 +231,7 @@ pub fn run() -> Exit {
             Some(verb) if verb == "doctor" => interrupt::lock(shared).verb = "doctor",
             Some(verb) if verb == "status" => interrupt::lock(shared).verb = "status",
             Some(verb) if verb == "probe" => interrupt::lock(shared).verb = "probe",
+            Some(verb) if verb == "session" => interrupt::lock(shared).verb = "session",
             Some(verb) if verb == "browsers" => {
                 interrupt::lock(shared).verb = browsers::verb_label(words.next().as_deref());
             }
@@ -199,6 +247,7 @@ pub fn run() -> Exit {
                 Command::Doctor(args) => doctor::doctor(args, shared),
                 Command::Status(args) => status::status(args, shared),
                 Command::Probe(args) => probe::probe(args, shared),
+                Command::Session(args) => session::session(args, shared),
             },
             Err(error) => usage(&error, shared),
         }

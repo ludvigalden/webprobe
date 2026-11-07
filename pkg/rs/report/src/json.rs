@@ -56,6 +56,18 @@ fn document_bare(verdict: &Event, retained: &[Event]) -> String {
     doc
 }
 
+/// One event as an ndjson object line, without the newline or the
+/// schema-version prefix: the framing another wire adds around it.
+pub fn bare_object(event: &Event) -> String {
+    event_object(event)
+}
+
+/// The run summary as one JSON object, the same encoding the verdict
+/// event nests, for a wire that frames it itself.
+pub fn summary_object(summary: &crate::summary::Summary) -> String {
+    encode_value(&summary_value(summary))
+}
+
 /// One event as an ndjson object line, without the newline. Queue and
 /// lease events are inlined here; the json document drops them.
 pub(crate) fn event_object(event: &Event) -> String {

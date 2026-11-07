@@ -234,6 +234,22 @@ impl CdpPage {
         self.session.is_some() && self.current_name.is_none()
     }
 
+    /// Park the current page, when one is current, keeping its name,
+    /// frames and watches for the re-entry that restores it.
+    pub(crate) fn park_current_impl(&mut self) {
+        if let Some(session) = self.session.take() {
+            self.parked.push(Parked {
+                name: self.current_name.take(),
+                session,
+                frames: std::mem::take(&mut self.frames),
+                pointer: self.pointer,
+                watch: std::mem::take(&mut self.watch),
+                net: self.net.take(),
+                net_error: self.net_error.take(),
+            });
+        }
+    }
+
     /// Close one named page of the current context.
     pub(crate) fn close_named_page_impl(&mut self, name: &str) -> Result<(), PageError> {
         if self.current_name.as_deref() == Some(name) {

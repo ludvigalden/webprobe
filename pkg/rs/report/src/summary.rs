@@ -143,6 +143,37 @@ pub struct Summary {
     pub jar_fingerprint: Option<Vec<String>>,
 }
 
+impl RunMeta {
+    /// The meta a session's whole-run summary runs under: identity,
+    /// timing, the queue outcome and the artifacts' home. The run
+    /// verb fills its own fields directly; the leak and secret counts
+    /// arrive later, mutation-style.
+    pub fn session(
+        runid: String,
+        class: Option<String>,
+        class_source: Option<String>,
+        duration_ms: u64,
+        queued_ms: u64,
+        queue_outcome: Option<QueueOutcome>,
+        artifact_dir: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            runid,
+            class,
+            class_source,
+            duration_ms,
+            queued_ms,
+            queue_outcome,
+            grant: None,
+            artifact_dir,
+            input_sha256: None,
+            leak_scan: None,
+            secrets_bound: None,
+            jar_fingerprint: None,
+        }
+    }
+}
+
 impl Run {
     /// The summary for this run, with the verdict computed alongside it.
     pub fn summary(&self, meta: RunMeta) -> Result<(Verdict, Summary), Unclassifiable> {

@@ -53,6 +53,15 @@ pub(crate) struct Run {
     /// The decided verdict, or its latest amendment. Every condition
     /// the run observed is in it, so an interrupted record lists them.
     pub(crate) verdict: Option<VerdictRecord>,
+    /// The command a session is executing now, for the reader thread's
+    /// `cancel` handling; `None` outside a session or between commands.
+    pub(crate) session_running: Option<String>,
+    /// The command a session's client cancelled at the next step
+    /// boundary, set by the reader thread, taken by the interpreter.
+    pub(crate) session_cancel: Option<String>,
+    /// The session's wall-clock budget ran out; the running command
+    /// aborts at its next step boundary.
+    pub(crate) session_deadline: bool,
     /// The run returned its exit; a later signal changes nothing.
     pub(crate) finished: bool,
 }
@@ -105,6 +114,9 @@ pub(crate) fn install() -> Result<Shared, String> {
         recorder: None,
         secrets: SecretVault::new(),
         verdict: None,
+        session_running: None,
+        session_cancel: None,
+        session_deadline: false,
         finished: false,
     }));
     let mask = handled()?;

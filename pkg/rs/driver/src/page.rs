@@ -102,6 +102,10 @@ pub trait BrowserDriver {
     fn enable_shared_profile(&mut self);
     /// The policy every page of the next context runs under.
     fn set_context_policy(&mut self, policy: ContextPolicy);
+    /// Whether a context (or a live page of one) stands: an open
+    /// context, a current page or a parked page. A session that keeps
+    /// one context across commands asks this before opening another.
+    fn context_live(&self) -> bool;
     /// Attach the page's target. Called before the page's first
     /// browser-touching step, so a page whose steps never reach a
     /// driver call never attaches.
@@ -114,6 +118,11 @@ pub trait BrowserDriver {
     fn close_page(&mut self) -> Result<(), PageError>;
     /// Close one named page of the current context.
     fn close_named_page(&mut self, name: &str) -> Result<(), PageError>;
+    /// Park the current page, when one is current, keeping it live for
+    /// re-entry by name; a session does this between segments so the
+    /// next segment's default page restores instead of attaching a
+    /// second target under the same name.
+    fn park_current(&mut self);
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError>;
     fn history(
@@ -890,6 +899,10 @@ impl BrowserDriver for CdpPage {
         self.policy = policy;
     }
 
+    fn context_live(&self) -> bool {
+        self.context.is_some() || self.session.is_some() || !self.parked.is_empty()
+    }
+
     fn open_page(&mut self) -> Result<(), PageError> {
         if self.session.is_none() {
             self.open_named_page(None)?;
@@ -920,6 +933,10 @@ impl BrowserDriver for CdpPage {
 
     fn close_named_page(&mut self, name: &str) -> Result<(), PageError> {
         self.close_named_page_impl(name)
+    }
+
+    fn park_current(&mut self) {
+        self.park_current_impl();
     }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {

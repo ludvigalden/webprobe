@@ -17,7 +17,7 @@ use crate::interrupt::{self, Shared};
 
 /// The schema definition documents, by file name. kdlith loads
 /// definitions from disk only, so they are written out before loading.
-const SCHEMA: [(&str, &str); 14] = [
+pub(crate) const SCHEMA: [(&str, &str); 14] = [
     ("webprobe.kdl", include_str!("../../../schema/webprobe.kdl")),
     ("header.kdl", include_str!("../../../schema/header.kdl")),
     (

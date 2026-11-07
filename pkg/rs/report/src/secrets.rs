@@ -132,6 +132,12 @@ impl SecretVault {
         redact_event(event, &self.lock())
     }
 
+    /// Redact one free text against the registry as it stands, the
+    /// same funnel an event's fields pass.
+    pub fn redact(&self, text: &mut String) -> Result<(), RedactionFailed> {
+        self.lock().redact_text(text)
+    }
+
     /// The leak scan over rendered events: each is scrubbed, rendered,
     /// and read back for secret bytes. Returns how many events still
     /// held a secret form, so a hit fails the run.

@@ -1,0 +1,352 @@
+//! The session wire's framing: bounded line reading on a
+//! dedicated thread, command parsing, and the violations.
+
+use std::collections::HashSet;
+use std::io::{BufRead, Read};
+use std::sync::mpsc::Sender;
+
+use serde_json::Value;
+
+use crate::interrupt::{self, Shared};
+
+/// The most bytes one command line may hold: kdlith's per-document
+/// source cap, so a fragment never exceeds what the reader would read.
+pub(super) const LINE_CAP: usize = 16 * 1024 * 1024;
+
+/// The longest a command id may be.
+const ID_MAX: usize = 128;
+
+/// One command off the wire, framing-checked.
+#[derive(Clone, Debug)]
+pub(super) enum In {
+    Init {
+        id: String,
+        version: u64,
+        class: Option<String>,
+        reserve: Option<(Option<u64>, Option<u64>)>,
+        root: Option<String>,
+        label: Option<String>,
+        providers: Vec<String>,
+        level: Option<String>,
+        timeout_ms: Option<u64>,
+    },
+    Run {
+        id: String,
+        kdl: String,
+        set: Vec<(String, String, bool)>,
+    },
+    Op {
+        id: String,
+        op: String,
+        args: Vec<(String, Value)>,
+        children: Vec<Value>,
+    },
+    Vars {
+        id: String,
+        names: Vec<String>,
+    },
+    Cancel {
+        id: String,
+        target: String,
+    },
+    /// The id was framing-checked on the way in; nothing after the
+    /// loop reads it.
+    Close,
+}
+
+/// What the reader thread hands the session loop.
+pub(super) enum Msg {
+    Command(Box<In>),
+    /// The client closed its side: the contract's release path.
+    Eof,
+    /// A protocol violation: the session exits 6 once it has released.
+    Violation {
+        reason: String,
+        line: u64,
+    },
+    /// A line past the cap: `input_too_large`, never truncation.
+    Overflow {
+        line: u64,
+    },
+}
+
+/// Read stdin's lines on this thread, forever: the session ends when
+/// the channel closes or the input does. A cancel for the command now
+/// running is applied at once (the interpreter reads it at its next
+/// step boundary); a cancel for anything else is a violation, and any
+/// violation or overflow also cancels a running command, which the
+/// wire says is aborted.
+pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
+    let mut stdin = std::io::stdin().lock();
+    let mut reader = std::io::BufReader::new(stdin.by_ref());
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut line_no = 0_u64;
+    loop {
+        line_no += 1;
+        let mut line = String::new();
+        let read = bounded_line(&mut reader, &mut line);
+        match read {
+            Ok(0) => {
+                let _ = send.send(Msg::Eof);
+                return;
+            }
+            Ok(_) => {}
+            Err(()) => {
+                let _ = send.send(Msg::Overflow { line: line_no });
+                return;
+            }
+        }
+        let message = match parse(&line, &mut seen, shared) {
+            Ok(message) => message,
+            Err(reason) => Msg::Violation {
+                reason,
+                line: line_no,
+            },
+        };
+        let violation = matches!(message, Msg::Violation { .. } | Msg::Overflow { .. });
+        let is_cancel =
+            matches!(&message, Msg::Command(command) if matches!(**command, In::Cancel { .. }));
+        if violation || is_cancel {
+            // A desynchronised channel or a cancel stops the walk.
+            let running = interrupt::lock(shared).session_running.clone();
+            if let Some(running) = running {
+                interrupt::lock(shared).session_cancel = Some(running);
+            }
+        }
+        if send.send(message).is_err() {
+            return;
+        }
+    }
+}
+
+/// One line, refused past the cap. `Ok(0)` is end of input; `Err(())`
+/// is a line longer than the cap, which the caller must refuse exactly
+/// as loudly as a read failure it cannot diagnose further.
+fn bounded_line(reader: &mut impl BufRead, line: &mut String) -> Result<usize, ()> {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut ended = false;
+    while !ended {
+        let (take, newline) = {
+            let available = reader.fill_buf().map_err(|_| ())?;
+            if available.is_empty() {
+                return if bytes.is_empty() {
+                    Ok(0)
+                } else {
+                    // End of input without the newline: the line still
+                    // counts.
+                    line.push_str(&String::from_utf8_lossy(&bytes));
+                    Ok(bytes.len())
+                };
+            }
+            match available.iter().position(|byte| *byte == b'\n') {
+                Some(at) => (at + 1, true),
+                None => (available.len(), false),
+            }
+        };
+        if take > 0 && bytes.len() + take > LINE_CAP {
+            return Err(());
+        }
+        {
+            let available = reader.fill_buf().map_err(|_| ())?;
+            let piece = if newline {
+                &available[..take - 1]
+            } else {
+                &available[..take]
+            };
+            bytes.extend_from_slice(piece);
+        }
+        reader.consume(take);
+        ended = newline;
+    }
+    line.push_str(&String::from_utf8_lossy(&bytes));
+    Ok(bytes.len())
+}
+
+/// Parse and framing-check one line. Every command carries `v` and a
+/// client-unique `id`; a reused id is a violation.
+fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg, String> {
+    if line.trim().is_empty() {
+        return Err("an empty line is no command".to_owned());
+    }
+    let value: Value = serde_json::from_str(line).map_err(|error| format!("not JSON: {error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "a command is one JSON object".to_owned())?;
+    let version = object.get("v").and_then(Value::as_i64);
+    if version != Some(1) {
+        return Err(format!("v is {version:?}, not 1"));
+    }
+    let kind = object
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "the command names no type".to_owned())?
+        .to_owned();
+    if kind == "provide" {
+        // No provider call is ever outstanding in this build: the
+        // callback transport is not wired into it.
+        return Err("provide names no outstanding provider call".to_owned());
+    }
+    if kind == "cancel" {
+        // A cancel is judged against the running command, not the
+        // seen-id set; its own id still must be fresh.
+        let id = id_of(object)?;
+        let target = object
+            .get("target")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "cancel names no target".to_owned())?
+            .to_owned();
+        let running = interrupt::lock(shared).session_running.clone();
+        return match running {
+            Some(running) if running == target => {
+                if !seen.insert(id.clone()) {
+                    return Err(format!("the id {id:?} was already used"));
+                }
+                Ok(Msg::Command(Box::new(In::Cancel { id, target })))
+            }
+            _ => Err(format!(
+                "cancel names {target:?}, which is not the running command"
+            )),
+        };
+    }
+    let id = id_of(object)?;
+    if !seen.insert(id.clone()) {
+        return Err(format!("the id {id:?} was already used"));
+    }
+    let command = match kind.as_str() {
+        "init" => In::Init {
+            id,
+            version: object
+                .get("version")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "init names no version".to_owned())?,
+            class: object
+                .get("class")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            reserve: match object.get("reserve") {
+                None => None,
+                Some(entry) => {
+                    let entry = entry
+                        .as_object()
+                        .ok_or_else(|| "reserve is no object".to_owned())?;
+                    Some((
+                        entry.get("memory_mib").and_then(Value::as_u64),
+                        entry.get("cores").and_then(Value::as_u64),
+                    ))
+                }
+            },
+            root: object
+                .get("root")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            label: object
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            providers: object
+                .get("providers")
+                .and_then(Value::as_array)
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            level: object
+                .get("level")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            timeout_ms: object.get("timeout_ms").and_then(Value::as_u64),
+        },
+        "run" => In::Run {
+            kdl: object
+                .get("kdl")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "run names no kdl".to_owned())?
+                .to_owned(),
+            set: set_of(object.get("set"))?,
+            id,
+        },
+        "op" => In::Op {
+            op: object
+                .get("op")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "op names no op".to_owned())?
+                .to_owned(),
+            args: match object.get("args") {
+                None => Vec::new(),
+                Some(Value::Object(map)) => map
+                    .into_iter()
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect(),
+                Some(_) => return Err("op args is no object".to_owned()),
+            },
+            children: object
+                .get("children")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+            id,
+        },
+        "vars" => In::Vars {
+            names: object
+                .get("names")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "vars names no names".to_owned())?
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            id,
+        },
+        "close" => In::Close,
+        other => return Err(format!("no command type is named {other:?}")),
+    };
+    Ok(Msg::Command(Box::new(command)))
+}
+
+/// The command id: a string of at most [`ID_MAX`] bytes.
+fn id_of(object: &serde_json::Map<String, Value>) -> Result<String, String> {
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "the command names no id".to_owned())?;
+    if id.is_empty() {
+        return Err("the command's id is empty".to_owned());
+    }
+    if id.len() > ID_MAX {
+        return Err(format!("the command's id is longer than {ID_MAX} bytes"));
+    }
+    Ok(id.to_owned())
+}
+
+/// One `set` map: name to value, or the secret envelope.
+fn set_of(set: Option<&Value>) -> Result<Vec<(String, String, bool)>, String> {
+    let Some(set) = set else {
+        return Ok(Vec::new());
+    };
+    let map = set
+        .as_object()
+        .ok_or_else(|| "set is no object".to_owned())?;
+    let mut out = Vec::new();
+    for (name, value) in map {
+        let (value, secret) = match value {
+            Value::String(text) => (text.clone(), false),
+            Value::Number(number) => (number.to_string(), false),
+            Value::Bool(flag) => (flag.to_string(), false),
+            Value::Object(envelope) => {
+                let secret = envelope.get("secret").and_then(Value::as_bool) == Some(true);
+                let text = envelope
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| format!("set {name:?} envelopes no value"))?;
+                (text.to_owned(), secret)
+            }
+            _ => return Err(format!("set {name:?} holds no value that binds")),
+        };
+        out.push((name.clone(), value, secret));
+    }
+    Ok(out)
+}

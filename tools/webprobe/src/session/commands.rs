@@ -1,0 +1,643 @@
+//! The session's commands: one segment's way from the wire to a
+//! per-command result, the session scope it binds into, and the whole
+//! session's records the exit and summary come from.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use serde_json::{Value, json};
+use webprobe_driver::{BrowserDriver as _, CdpPage};
+use webprobe_kdl::{Item, Reading};
+use webprobe_plan::{FORBIDDEN, PROBE_LEVEL};
+use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, SecretVault};
+
+use crate::exec;
+use crate::interrupt::{self, Shared};
+use crate::session::events::Wire;
+use crate::session::lower::{self, OpTable};
+use crate::{Failure, Vetted};
+
+/// One command's decided outcome, as the wire reports it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Status {
+    Pass,
+    Fail,
+    Invalid,
+    Error,
+    Infra,
+    Vacuous,
+    Interrupted,
+}
+
+impl Status {
+    fn spelling(self) -> &'static str {
+        match self {
+            Status::Pass => "pass",
+            Status::Fail => "fail",
+            Status::Invalid => "invalid",
+            Status::Error => "error",
+            Status::Infra => "infra",
+            Status::Vacuous => "vacuous",
+            Status::Interrupted => "interrupted",
+        }
+    }
+
+    fn code(self) -> i64 {
+        match self {
+            Status::Pass => 0,
+            Status::Fail => 1,
+            Status::Invalid => 2,
+            Status::Error => 3,
+            Status::Infra => 4,
+            Status::Vacuous => 5,
+            Status::Interrupted => 130,
+        }
+    }
+
+    /// What the session's own exit takes from this command: an invalid
+    /// segment counts as an error (it never ran what it intended), a
+    /// client-canceled one as nothing.
+    fn weighs(self) -> Option<Exit> {
+        match self {
+            Status::Infra => Some(Exit::Infra),
+            Status::Error | Status::Invalid => Some(Exit::Error),
+            Status::Fail => Some(Exit::Fail),
+            Status::Pass | Status::Vacuous | Status::Interrupted => None,
+        }
+    }
+}
+
+/// One command's record, for the session's summary and exit.
+pub(super) struct CommandRecord {
+    pub(super) id: String,
+    pub(super) status: Status,
+    pub(super) reason: String,
+}
+
+/// Everything a command runs against: the live page, the session
+/// scope, the run tree and the whole-session records.
+pub(super) struct Runner<'a> {
+    pub(super) shared: &'a Shared,
+    pub(super) wire: &'a mut Wire,
+    pub(super) tree: RunTree,
+    pub(super) root: PathBuf,
+    /// The session's class as the interpreter spells it.
+    pub(super) class_word: &'static str,
+    pub(super) plan_class: webprobe_plan::Class,
+    pub(super) level: Level,
+    /// The session's page, `None` once the browser has torn down.
+    pub(super) page: Option<CdpPage>,
+    pub(super) table: OpTable,
+    pub(super) scope: exec::SessionScope,
+    pub(super) ordinal: u64,
+    pub(super) records: Vec<CommandRecord>,
+    /// Every step record the session ran, for its own summary.
+    pub(super) report: webprobe_report::Run,
+    /// Every event the session recorded, for the end-of-session leak
+    /// scan.
+    pub(super) events: Vec<Event>,
+    /// Checks that reached evaluation across the whole session.
+    pub(super) checks_executed: usize,
+}
+
+impl Runner<'_> {
+    /// The secret registry every emitter and the scan share.
+    fn vault(&self) -> SecretVault {
+        interrupt::lock(self.shared).secrets.clone()
+    }
+
+    /// Record one report event in the run tree and, when the wire
+    /// carries its kind, on the wire.
+    fn record(&mut self, event: &Event) {
+        {
+            let mut run = interrupt::lock(self.shared);
+            if let Some(recorder) = run.recorder.as_mut() {
+                let _ = recorder.emit(event.clone());
+            }
+        }
+        self.events.push(event.clone());
+        self.wire.note(event, &self.vault());
+    }
+
+    /// One `run` command: bind its `set` values, then the segment
+    /// pipeline.
+    pub(super) fn run(&mut self, id: &str, kdl: &str, set: &[(String, String, bool)]) -> Status {
+        for (name, value, secret) in set {
+            if self.scope.contains(name) {
+                return self.invalid(id, &[format!("`{name}` is already bound in this session")]);
+            }
+            if *secret {
+                self.vault()
+                    .bind(name, webprobe_report::SecretSource::Param, value);
+            }
+            self.scope.bind(name, value, *secret);
+        }
+        self.segment(id, kdl)
+    }
+
+    /// One `op` command: lower the typed op to its KDL node, then the
+    /// segment pipeline over the lowered text.
+    pub(super) fn op(
+        &mut self,
+        id: &str,
+        op: &str,
+        args: &[(String, Value)],
+        children: &[Value],
+    ) -> Status {
+        match lower::op(&self.table, op, args, children) {
+            Ok(text) => self.segment(id, &text),
+            Err(error) => self.invalid(id, &[format!("op {op:?}: {error}")]),
+        }
+    }
+
+    /// One `vars` command: read bindings back, their secrets redacted.
+    pub(super) fn vars(&mut self, id: &str, names: &[String]) -> Status {
+        let vault = self.vault();
+        let mut values = serde_json::Map::new();
+        for name in names {
+            let Some(rendered) = self.scope.rendered(name) else {
+                return self.invalid(id, &[format!("`{name}` is not bound in this session")]);
+            };
+            // Every value passes the funnel: a binding the walk
+            // derived from a secret carries its bytes without the
+            // scope marking it, and the registry knows the derived
+            // forms.
+            let mut shown = rendered.clone();
+            let _ = vault.redact(&mut shown);
+            values.insert(name.clone(), json!(shown));
+        }
+        self.result(
+            id,
+            Status::Pass,
+            "read".to_owned(),
+            json!({ "vars": Value::Object(values) }),
+            0,
+        );
+        Status::Pass
+    }
+
+    /// The segment pipeline both `run` and `op` walk: persist, accept,
+    /// vet against the session's root, execute against the live
+    /// browser, and decide the command.
+    fn segment(&mut self, id: &str, text: &str) -> Status {
+        self.ordinal += 1;
+        let started = Instant::now();
+        let name = format!("{:04}-{}.kdl", self.ordinal, file_word(id));
+        // The segment persists before it is vetted, whatever it holds.
+        let path = self.tree.path().join("session").join(&name);
+        if let Err(error) = persist(&path, text.as_bytes()) {
+            return self.infra(
+                id,
+                Failure::coded(
+                    Code::PersistenceFailed,
+                    format!("{}: {error}", path.display()),
+                ),
+                started,
+            );
+        }
+        let _ = self.wire.event(
+            "accepted",
+            Some(id),
+            json!({ "kdl": text, "path": format!("session/{name}") }),
+            &self.vault(),
+        );
+        // The segment's shape: nothing the implicit probe fixed, and
+        // bare page-level steps inside the session's default page.
+        let top = match lower::top_level(text) {
+            Ok(top) => top,
+            Err(why) => return self.invalid(id, &[format!("the segment does not parse: {why}")]),
+        };
+        if let Some(forbidden) = top.iter().find(|name| FORBIDDEN.contains(&name.as_str())) {
+            return self.invalid(
+                id,
+                &[format!(
+                    "a segment may not carry `{forbidden}`: the session's probe header is fixed"
+                )],
+            );
+        }
+        let implicit_page = top.iter().any(|name| !PROBE_LEVEL.contains(&name.as_str()));
+        let wrapper = webprobe_plan::wrap(text, &self.scope.names(), implicit_page);
+        // The read copy kdlith reads, in the session's root so the
+        // segment's imports resolve there.
+        let copy = self.root.join(format!(
+            ".webprobe-input-{}-{}.kdl",
+            self.tree.id(),
+            self.ordinal
+        ));
+        // The copy's slot discipline: the slot holds the path from
+        // before the file exists until after it is removed, but the
+        // run lock is never held across the read itself — the reader
+        // takes it for its own staging.
+        interrupt::lock(self.shared).read_copy = Some(copy.clone());
+        let read = stage(&copy, wrapper.as_bytes())
+            .map_err(|error| {
+                Failure::coded(
+                    Code::PersistenceFailed,
+                    format!("{}: {error}", copy.display()),
+                )
+            })
+            .and_then(|()| crate::document::read(&copy, self.tree.id(), self.shared));
+        let reading = {
+            let removal = interrupt::lock(self.shared)
+                .read_copy
+                .take()
+                .map(|path| fs::remove_file(&path));
+            match removal {
+                Some(Err(error)) => Err(Failure::coded(
+                    Code::PersistenceFailed,
+                    format!("{}: {error}", copy.display()),
+                )),
+                _ => read,
+            }
+        };
+        let reading = match reading {
+            Ok(reading) => reading,
+            Err(failure) => return self.infra(id, failure, started),
+        };
+        if reading.failed() {
+            return self.invalid(id, &refusals_of(&reading));
+        }
+        let lowered = webprobe_plan::lower_segment(
+            &reading,
+            &self.root,
+            &webprobe_driver::LIGHT,
+            Some(self.plan_class),
+        );
+        let program = match lowered {
+            Ok(plan) => plan.program().clone(),
+            Err(webprobe_plan::LowerError::Refused(refusals)) => {
+                let said: Vec<String> = refusals
+                    .iter()
+                    .map(|refusal| {
+                        format!(
+                            "{}:{}: {}: {}",
+                            refusal.site.line,
+                            refusal.site.column,
+                            refusal.code.spelling(),
+                            refusal.message
+                        )
+                    })
+                    .collect();
+                return self.invalid(id, &said);
+            }
+            Err(other) => {
+                return self.infra(id, Failure::infra(format!("vet: {other:?}")), started);
+            }
+        };
+        let (queued_ms, limits) = {
+            let run = interrupt::lock(self.shared);
+            (run.queued_ms, run.limits.clone())
+        };
+        let execution = exec::Execution {
+            program: &program,
+            shared: self.shared,
+            runid: self.tree.id(),
+            class: self.class_word,
+            class_source: "session",
+            queued_ms,
+            limits,
+            origins: Vec::new(),
+            sets: &[],
+            bail: false,
+            root: self.root.clone(),
+            downloads: self.tree.path().join("downloads"),
+            shots: self.tree.path().join("shots"),
+            secrets: self.vault(),
+        };
+        interrupt::lock(self.shared).session_running = Some(id.to_owned());
+        let walked = match self.page.as_mut() {
+            Some(page) => exec::execute_segment(&execution, page, &mut self.scope),
+            None => Err(Failure::infra("the session's browser is gone".to_owned())),
+        };
+        interrupt::lock(self.shared).session_running = None;
+        if let Some(page) = self.page.as_mut() {
+            page.park_current();
+        }
+        let elapsed = elapsed_ms(started);
+        match walked {
+            Ok(vetted) => {
+                let status = self.stream(id, &vetted);
+                let body = self.result_body(&vetted);
+                self.result(id, status, status.spelling().to_owned(), body, elapsed);
+                if let Some(summary) = vetted.verdict.summary() {
+                    self.checks_executed += summary.counts.checks.executed();
+                }
+                status
+            }
+            Err(failure) => {
+                let status = match Failure::session_abort(&failure) {
+                    crate::SessionAbort::Cancelled | crate::SessionAbort::Deadline => {
+                        Status::Interrupted
+                    }
+                    crate::SessionAbort::No => Status::Infra,
+                };
+                let message = failure.message.clone();
+                self.result(
+                    id,
+                    status,
+                    message.clone(),
+                    json!({ "precedence_reason": message }),
+                    elapsed,
+                );
+                status
+            }
+        }
+    }
+
+    /// Stream a walked segment's events, then decide its status from
+    /// the exit function over its records: a segment that ran steps
+    /// but no checks is a pass, not a vacuity.
+    fn stream(&mut self, id: &str, vetted: &Vetted) -> Status {
+        let vault = self.vault();
+        for event in &vetted.events {
+            match event {
+                Event::Step(step) => {
+                    if self.level.admits(event.grade()) {
+                        self.wire.step(id, step, &vault);
+                    }
+                    {
+                        let mut run = interrupt::lock(self.shared);
+                        if let Some(recorder) = run.recorder.as_mut() {
+                            let _ = recorder.emit(event.clone());
+                        }
+                    }
+                    self.events.push(event.clone());
+                    self.report.push((**step).clone());
+                }
+                other @ (Event::Note(_) | Event::Progress(_)) => {
+                    self.record(other);
+                }
+                other => {
+                    let mut run = interrupt::lock(self.shared);
+                    if let Some(recorder) = run.recorder.as_mut() {
+                        let _ = recorder.emit(other.clone());
+                    }
+                    self.events.push(other.clone());
+                }
+            }
+        }
+        let verdict = &vetted.verdict;
+        match verdict.exit() {
+            Exit::Pass => Status::Pass,
+            Exit::Fail => Status::Fail,
+            Exit::Error => Status::Error,
+            Exit::Infra => Status::Infra,
+            Exit::Vacuous => {
+                // A setup segment that executed no check is a pass with
+                // zero checks; only a segment that ran no step at all
+                // is vacuous.
+                let steps = verdict.summary().map_or(0, |summary| summary.counts.steps);
+                if steps > 0 {
+                    Status::Pass
+                } else {
+                    Status::Vacuous
+                }
+            }
+            _ => Status::Infra,
+        }
+    }
+
+    /// The `result` payload of a walked segment: its own counts,
+    /// elisions and bindings, per the wire.
+    fn result_body(&mut self, vetted: &Vetted) -> Value {
+        let Some(summary) = vetted.verdict.summary() else {
+            return json!({ "bindings": self.scope.names() });
+        };
+        let checks = summary.counts.checks;
+        let elisions = summary.elisions;
+        json!({
+            "counts": {
+                "checks": {
+                    "executed": checks.executed(),
+                    "ok": checks.ok(),
+                    "fail": checks.fail(),
+                    "warn": checks.warn(),
+                    "error": checks.error(),
+                    "not_run": checks.not_run(),
+                }
+            },
+            "elisions": {
+                "duration_waits": elisions.duration_waits,
+                "optional_misses": elisions.optional_misses,
+                "eval_uses": elisions.eval_uses,
+                "matrix_cells_skipped": elisions.cells_skipped,
+            },
+            "bindings": self.scope.names(),
+            "precedence_reason": vetted.verdict.reason(),
+        })
+    }
+
+    /// Emit one command's result, the last event for its id, and
+    /// record it for the session's own exit.
+    fn result(&mut self, id: &str, status: Status, reason: String, extra: Value, duration_ms: u64) {
+        let mut body = json!({
+            "status": status.spelling(),
+            "code": status.code(),
+            "duration_ms": duration_ms,
+        });
+        if let (Some(target), Some(source)) = (body.as_object_mut(), extra.as_object()) {
+            for (name, value) in source {
+                target.insert(name.clone(), value.clone());
+            }
+        }
+        let _ = self.wire.event("result", Some(id), body, &self.vault());
+        self.records.push(CommandRecord {
+            id: id.to_owned(),
+            status,
+            reason,
+        });
+    }
+
+    /// A command the session refused before the browser: its result is
+    /// `invalid`, and the refusals ride it.
+    fn invalid(&mut self, id: &str, refusals: &[String]) -> Status {
+        self.result(
+            id,
+            Status::Invalid,
+            format!("{} refusals", refusals.len()),
+            json!({ "refusals": refusals }),
+            0,
+        );
+        Status::Invalid
+    }
+
+    /// A command the infrastructure failed: session-fatal, so the
+    /// caller ends the session after this result.
+    fn infra(&mut self, id: &str, failure: Failure, started: Instant) -> Status {
+        let message = failure.message.clone();
+        let duration = elapsed_ms(started);
+        self.result(
+            id,
+            Status::Infra,
+            message.clone(),
+            json!({ "reason": message }),
+            duration,
+        );
+        Status::Infra
+    }
+
+    /// The end-of-session summary event's body: the whole session's
+    /// records through the summary encoder, the exit the session
+    /// actually takes, and the command counts beside them.
+    pub(super) fn summary_body(
+        &mut self,
+        exit: Exit,
+        reason: &str,
+        meta: RunMeta,
+    ) -> Result<Value, String> {
+        let vault = self.vault();
+        let bound = vault.len() as u32;
+        let hits = vault
+            .scan(&self.events)
+            .map_err(|_| "secret bytes survived redaction".to_owned())?;
+        self.report.leak_hits(hits);
+        let leak = if bound == 0 {
+            webprobe_report::LeakScan::NotApplicable
+        } else if hits > 0 {
+            webprobe_report::LeakScan::Hit(hits)
+        } else {
+            webprobe_report::LeakScan::Clean
+        };
+        let mut meta = meta;
+        meta.leak_scan = Some(leak);
+        meta.secrets_bound = Some(bound);
+        let (_, summary) = self
+            .report
+            .summary(meta)
+            .map_err(|why| format!("the outcome model refused the session: {why}"))?;
+        let mut body: Value = serde_json::from_str(&webprobe_report::summary_object(&summary))
+            .map_err(|error| error.to_string())?;
+        body["exit_code"] = json!(exit.code());
+        body["exit_name"] = json!(exit.name());
+        body["precedence_reason"] = json!(reason);
+        let mut by_status = serde_json::Map::new();
+        for record in &self.records {
+            let spelling = record.status.spelling();
+            let count = by_status.get(spelling).and_then(Value::as_i64).unwrap_or(0);
+            by_status.insert(spelling.to_owned(), json!(count + 1));
+        }
+        body["commands"] = json!({
+            "total": self.records.len(),
+            "by_status": Value::Object(by_status),
+        });
+        Ok(body)
+    }
+}
+
+/// How the session's command loop ended.
+#[derive(Clone, Debug)]
+pub(super) enum Abort {
+    None,
+    Protocol(String),
+    InputTooLarge,
+    SignalLike,
+    Deadline,
+}
+
+/// The session's exit over every command's outcome: a protocol
+/// violation outranks everything, an abort at the client's end of input
+/// counts as a signal, and the fail-closed ladder decides the rest. A
+/// session that executed no check anywhere is vacuous, never green.
+pub(super) fn session_exit(
+    records: &[CommandRecord],
+    checks_executed: usize,
+    abort: &Abort,
+) -> (Exit, String) {
+    let mut raised: Vec<(Exit, String)> = Vec::new();
+    match abort {
+        Abort::None => {}
+        Abort::Protocol(reason) => raised.push((Exit::Usage, reason.clone())),
+        Abort::InputTooLarge => raised.push((
+            Exit::Infra,
+            "input_too_large: a line exceeded the cap".to_owned(),
+        )),
+        Abort::SignalLike => raised.push((
+            Exit::Sigint,
+            "interrupted at the client's end of input".to_owned(),
+        )),
+        Abort::Deadline => raised.push((Exit::Error, "session-timeout".to_owned())),
+    }
+    for record in records {
+        if let Some(exit) = record.status.weighs() {
+            raised.push((exit, format!("cmd {}: {}", record.id, record.reason)));
+        }
+    }
+    if checks_executed == 0 {
+        raised.push((
+            Exit::Vacuous,
+            "no check executed across the session".to_owned(),
+        ));
+    }
+    raised
+        .into_iter()
+        .min_by_key(|(exit, _)| exit.rank())
+        .unwrap_or((Exit::Pass, String::new()))
+}
+
+/// A command id as one path word.
+fn file_word(id: &str) -> String {
+    let mut word = String::new();
+    for character in id.chars() {
+        if character.is_ascii_alphanumeric() || character == '-' || character == '_' {
+            word.push(character);
+        } else {
+            word.push('_');
+        }
+    }
+    if word.is_empty() {
+        word.push('_');
+    }
+    word
+}
+
+/// Write bytes durably to a new file.
+fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    if let Some(dir) = path.parent() {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Create the read copy kdlith reads.
+fn stage(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// A refused read's diagnostics, one line each.
+fn refusals_of(reading: &Reading<Item>) -> Vec<String> {
+    reading
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| {
+            format!(
+                "{}:{}: {}: {}",
+                diagnostic.line.unwrap_or(0),
+                diagnostic.col.unwrap_or(0),
+                diagnostic.code.as_str(),
+                diagnostic.message.as_deref().unwrap_or("")
+            )
+        })
+        .collect()
+}
+
+fn elapsed_ms(started: Instant) -> u64 {
+    started.elapsed().as_millis() as u64
+}
