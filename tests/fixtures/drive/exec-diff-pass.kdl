@@ -1,0 +1,11 @@
+probe "exec-diff-pass" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" eq "Exec fixture"
+        count "css=li.item" as=items
+        expect "${items}" eq "3"
+    }
+}

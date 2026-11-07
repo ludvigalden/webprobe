@@ -252,6 +252,11 @@ exec-pair-signal-vacuous         mode=exec-signal doc=pair-signal-vacuous signal
 exec-pair-crash-error            mode=exec-crash doc=pair-crash-error exit=4 codes=backend-crashed
 exec-pair-crash-fail             mode=exec-crash doc=pair-crash-fail exit=4 codes=backend-crashed
 exec-pair-crash-vacuous          mode=exec-crash doc=pair-crash-vacuous exit=4 codes=backend-crashed
+# The diff verb over two real captured runs: one passing document and
+# one failing on the same step paths, captured back to back against one
+# served page, then compared — changed 1, identical 0, absent operand
+# 2, single operand 6.
+drive-diff                       mode=diff doc=diff exit=0
 # The chromium AX-tree enablement cost: enable the Accessibility
 # domain on a loaded page and take its full tree, recording the
 # latencies and the scope's memory before, after and at peak.

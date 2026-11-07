@@ -1,0 +1,6 @@
+# The same steps with a duration wait elided on the action: the elision
+# tallies move, nothing else does.
+step ok expect path=page:main/1 node=expect ms=4
+step ok - path=page:main/2 node=goto ms=12
+elision duration-wait 10 reason=steady
+step ok expect path=page:main/3 node=expect value=3 expected=eq:3 ms=3

@@ -156,7 +156,7 @@ impl Subset {
 
 /// Verbs that never execute a check cannot produce fail, error or
 /// vacuous; every other verb uses the whole table.
-pub const SUBSETS: [Subset; 10] = [
+pub const SUBSETS: [Subset; 11] = [
     Subset {
         verb: "vet",
         exits: &[
@@ -259,6 +259,21 @@ pub const SUBSETS: [Subset; 10] = [
             Exit::Error,
             Exit::Infra,
             Exit::Vacuous,
+            Exit::Usage,
+            Exit::Sigint,
+            Exit::Sigterm,
+        ],
+    },
+    // A diff judges two captured runs: it finds differences (fail) or
+    // none (pass), and a run artifact it cannot read is invalid, never
+    // a degraded comparison.
+    Subset {
+        verb: "diff",
+        exits: &[
+            Exit::Pass,
+            Exit::Fail,
+            Exit::Invalid,
+            Exit::Infra,
             Exit::Usage,
             Exit::Sigint,
             Exit::Sigterm,

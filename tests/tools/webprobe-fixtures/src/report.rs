@@ -19,7 +19,7 @@ const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
 const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 
 /// The fixture sets the suite must hold, each non-empty.
-const SETS: [&str; 10] = [
+const SETS: [&str; 11] = [
     "precedence",
     "absent-target",
     "example-c",
@@ -30,6 +30,7 @@ const SETS: [&str; 10] = [
     "redaction",
     "persistence",
     "queue",
+    "diff",
 ];
 
 /// The replay tool's own failure, which is also how it refuses a run
@@ -70,8 +71,10 @@ pub(crate) struct Outcome {
 
 /// Census the suite and ledger, then replay the selected cases, each in
 /// its own scratch directory under `scratch`.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn suite(
     replay: &Path,
+    binary: &Path,
     dir: &Path,
     vet: &[Case],
     only: Option<&str>,
@@ -102,7 +105,7 @@ pub(crate) fn suite(
     let mut per_set: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     for (index, case) in selected.iter().enumerate() {
         let case_dir = scratch.join(format!("report-{index:03}"));
-        let outcome = one(replay, dir, case, &case_dir);
+        let outcome = one(replay, binary, dir, case, &case_dir);
         let tally = per_set.entry(case.category.clone()).or_default();
         tally.0 += 1;
         match outcome {
@@ -133,13 +136,22 @@ pub(crate) fn suite(
 
 /// Replay one script with a fenced environment whose state home is the
 /// case's scratch, and compare the exit, cause and stdout.
-fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String, String> {
+fn one(
+    replay: &Path,
+    binary: &Path,
+    dir: &Path,
+    case: &Case,
+    scratch: &Path,
+) -> Result<String, String> {
     let script = dir.join(&case.category).join(&case.id);
     if case.category == "levels" {
         return crate::levels::one(replay, &script, case, scratch);
     }
     if case.category == "redaction" {
         return crate::redaction::one(replay, &script, case, scratch);
+    }
+    if case.category == "diff" {
+        return diff_one(binary, replay, dir, case, scratch);
     }
     let state = scratch.join("state");
     let tmp = scratch.join("tmp");
@@ -232,6 +244,152 @@ fn one(replay: &Path, dir: &Path, case: &Case, scratch: &Path) -> Result<String,
     } else {
         let first = stderr.lines().next().unwrap_or("");
         Err(format!("{}; stderr: {first}", problems.join("; ")))
+    }
+}
+
+/// The run directory one replay left. Each side gets its own state
+/// home, so a script replayed twice still names exactly one directory.
+fn replayed(
+    replay: &Path,
+    case: &Case,
+    scratch: &Path,
+    script: &Path,
+    tag: &str,
+) -> Result<PathBuf, String> {
+    let state = scratch.join(format!("state-{tag}"));
+    let tmp = scratch.join(format!("tmp-{tag}"));
+    run::make_dir(&state)?;
+    run::make_dir(&tmp)?;
+    let args = [script.to_string_lossy().into_owned()];
+    let mut command = run::command_for(replay, case, &args)?;
+    let output = command
+        .current_dir(scratch)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", &tmp)
+        .env("HOME", scratch)
+        .env("XDG_STATE_HOME", &state)
+        .env("LANG", "C")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("spawn {}: {error}", replay.display()))?;
+    if !output.status.success() && output.status.code() != Some(1) {
+        return Err(format!(
+            "the replay of {} exited {:?}: {}",
+            script.display(),
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr)
+                .lines()
+                .next()
+                .unwrap_or("")
+        ));
+    }
+    let runs = state.join("webprobe-report-replay").join("runs");
+    let mut dirs: Vec<PathBuf> = fs::read_dir(&runs)
+        .map_err(|error| format!("{}: {error}", runs.display()))?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .collect();
+    match dirs.len() {
+        1 => Ok(dirs.pop().unwrap_or_else(|| scratch.to_path_buf())),
+        other => Err(format!(
+            "{other} replay directories under {}, want 1",
+            runs.display()
+        )),
+    }
+}
+
+/// One diff case: replay the two scripts into real run directories,
+/// then run the binary's `diff` over them and judge its exit and its
+/// stdout needles.
+fn diff_one(
+    binary: &Path,
+    replay: &Path,
+    dir: &Path,
+    case: &Case,
+    scratch: &Path,
+) -> Result<String, String> {
+    let a_script = dir.join("diff").join(case.option("a").unwrap_or(&case.id));
+    let b_script = dir.join("diff").join(
+        case.option("b")
+            .unwrap_or(case.option("a").unwrap_or(&case.id)),
+    );
+    let a = replayed(replay, case, scratch, &a_script, "a")?;
+    let mut operands = vec![a.to_string_lossy().into_owned()];
+    if case.option("operands") != Some("1") {
+        let second = match case.option("path") {
+            Some(named) => named.to_owned(),
+            None => {
+                let b = replayed(replay, case, scratch, &b_script, "b")?;
+                if let Some(what) = case.option("corrupt") {
+                    corrupt(&b, what)?;
+                }
+                if case.option("absent") == Some("run.json")
+                    && let Err(error) = fs::remove_file(b.join("run.json"))
+                {
+                    return Err(format!("{}: {error}", b.join("run.json").display()));
+                }
+                b.to_string_lossy().into_owned()
+            }
+        };
+        operands.push(second);
+    }
+    let args: Vec<String> = std::iter::once("diff".to_owned()).chain(operands).collect();
+    let mut command = run::command_for(binary, case, &args)?;
+    let output = command
+        .current_dir(scratch)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("TMPDIR", scratch)
+        .env("HOME", scratch)
+        .env("LANG", "C")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("spawn {}: {error}", binary.display()))?;
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let mut problems = Vec::new();
+    if output.status.code() != Some(case.exit) {
+        problems.push(format!(
+            "exit {} (expected {})",
+            output
+                .status
+                .code()
+                .map_or("-".to_owned(), |code| code.to_string()),
+            case.exit
+        ));
+    }
+    if let Some(needle) = case.option("stdout")
+        && !stdout.contains(needle)
+    {
+        problems.push(format!("stdout lacks {needle:?}"));
+    }
+    if let Some(needle) = case.option("stdout-lacks")
+        && stdout.contains(needle)
+    {
+        problems.push(format!("stdout holds {needle:?}"));
+    }
+    if problems.is_empty() {
+        Ok(format!("  exit {}", case.exit))
+    } else {
+        Err(format!(
+            "{}; stdout {:?}, stderr {:?}",
+            problems.join("; "),
+            stdout.lines().next().unwrap_or(""),
+            stderr.lines().next().unwrap_or("")
+        ))
+    }
+}
+
+/// Break one run record the case names, so the diff meets a malformed
+/// artifact instead of a healthy one.
+fn corrupt(b: &Path, what: &str) -> Result<(), String> {
+    match what {
+        "result" => {
+            let path = b.join("result.json");
+            fs::write(&path, b"{ not json").map_err(|error| format!("{}: {error}", path.display()))
+        }
+        other => Err(format!("corrupt={other} names no known record")),
     }
 }
 
@@ -355,7 +513,7 @@ fn census(dir: &Path, cases: &[Case]) -> Result<Vec<String>, String> {
                 case.name
             ));
         }
-        if matches!(case.exit, 0 | 5) && skips_a_cell(dir, case)? {
+        if case.category != "diff" && matches!(case.exit, 0 | 5) && skips_a_cell(dir, case)? {
             failures.push(format!(
                 "{}: a run with a skipped cell expects exit {}; a skip follows a \
                  failure, an error or an infrastructure failure and never passes",
@@ -364,6 +522,15 @@ fn census(dir: &Path, cases: &[Case]) -> Result<Vec<String>, String> {
         }
     }
     failures.extend(pairs(cases));
+    // A diff case's operand scripts are fixtures too: they count by
+    // their a= and b= options, not by their case ids.
+    for case in cases.iter().filter(|case| case.category == "diff") {
+        for key in ["a", "b"] {
+            if let Some(named) = case.option(key) {
+                listed.insert(dir.join("diff").join(named));
+            }
+        }
+    }
     for set in SETS {
         let set_dir = dir.join(set);
         let Ok(entries) = fs::read_dir(&set_dir) else {

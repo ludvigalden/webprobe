@@ -497,6 +497,7 @@ fn drive(
     let result = match case.mode.as_str() {
         "unknown-light" => unknown_light(binary, fixtures, &dir, &case.stderr_has),
         "exec" => exec_case(binary, light, fixtures, &dir, case, name),
+        "diff" => diff_case(binary, light, fixtures, &dir, case, name),
         "exec-signal" => exec_signal(binary, light, fixtures, &dir, case, name),
         "exec-crash" => exec_crash(binary, light, fixtures, &dir, case, name),
         "exec-lease-timeout" => exec_lease_timeout(binary, light, fixtures, &dir, case, name),
@@ -2876,6 +2877,174 @@ fn exec_signal(
         "  {name}: exit {} mid-drive with the grant released",
         which.1
     );
+    Ok(())
+}
+
+/// One diff case: two real runs against one served page — one passing,
+/// one failing on the same step paths — then the binary's diff verb
+/// over both, the identical pair, an absent operand and the one-operand
+/// usage error.
+fn diff_case(
+    binary: &str,
+    light: &str,
+    fixtures: &Path,
+    dir: &Path,
+    case: &Case,
+    name: &str,
+) -> Result<(), String> {
+    if binary.is_empty() {
+        return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
+    }
+    let class = if case.class { "full" } else { "light" };
+    let page = Page::serve(&fixtures.join(&case.page))?;
+    let base = page.url.trim_end_matches('/').to_owned();
+    let state = dir.join("state");
+    fs::create_dir_all(&state).map_err(|e| format!("{}: {e}", state.display()))?;
+    let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
+    let canonical = fixtures
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", fixtures.display()))?;
+    let repo = canonical
+        .ancestors()
+        .nth(3)
+        .ok_or("the fixtures path names no repo root")?
+        .to_path_buf();
+    let doc_of = |which: &str| -> Result<String, String> {
+        let doc = fs::read_to_string(fixtures.join(format!("exec-diff-{which}.kdl")))
+            .map_err(|e| format!("the {which} document: {e}"))?;
+        Ok(doc.replace("{{CLASS}}", class).replace("{{BASE}}", &base))
+    };
+    let invoke = |doc: &str| -> Result<(std::process::Output, String), String> {
+        let mut command = Command::new(binary);
+        command
+            .arg("run")
+            .arg("--root")
+            .arg(&repo)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .env("XDG_STATE_HOME", &state)
+            .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+        if !case.class && !light.is_empty() {
+            command.arg("--light-binary").arg(light);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().map_err(|e| format!("{binary}: {e}"))?;
+        let mut stdin = child.stdin.take().ok_or("the child's stdin is not piped")?;
+        let text = doc.to_owned();
+        let fed = std::thread::spawn(move || stdin.write_all(text.as_bytes()).map(|_| ()));
+        let output = child
+            .wait_with_output()
+            .map_err(|e| format!("{binary}: {e}"))?;
+        let _ = fed.join();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        Ok((output, stderr))
+    };
+    let (pass, stderr) = invoke(&doc_of("pass")?)?;
+    match pass.status.code() {
+        Some(0) => {}
+        other => return Err(format!("the passing run exited {other:?}: {stderr}")),
+    }
+    let (fail, stderr) = invoke(&doc_of("fail")?)?;
+    match fail.status.code() {
+        Some(1) => {}
+        other => return Err(format!("the failing run exited {other:?}: {stderr}")),
+    }
+    drop(page);
+    // The two run trees, told apart by the exit their records name.
+    let runs = state.join("webprobe").join("runs");
+    let trees: Vec<PathBuf> = fs::read_dir(&runs)
+        .map_err(|e| format!("{}: {e}", runs.display()))?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    let exit_of = |tree: &Path| -> Result<i64, String> {
+        let text = fs::read_to_string(tree.join("run.json"))
+            .map_err(|e| format!("{}: {e}", tree.join("run.json").display()))?;
+        let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        value
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| format!("{} names no exit_code", tree.display()))
+    };
+    let a = trees
+        .iter()
+        .find(|tree| exit_of(tree) == Ok(0))
+        .ok_or("no passing run tree under the state home")?
+        .clone();
+    let b = trees
+        .iter()
+        .find(|tree| exit_of(tree) == Ok(1))
+        .ok_or("no failing run tree under the state home")?
+        .clone();
+    let diff = |args: &[&str]| -> Result<(std::process::Output, String, String), String> {
+        let mut command = Command::new(binary);
+        command
+            .arg("diff")
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin");
+        let output = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("{binary} diff: {e}"))?;
+        Ok((
+            output.clone(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ))
+    };
+    let a_s = a.to_string_lossy().into_owned();
+    let b_s = b.to_string_lossy().into_owned();
+    let (out, stdout, stderr) = diff(&[&a_s, &b_s])?;
+    match out.status.code() {
+        Some(1) => {}
+        other => {
+            return Err(format!(
+                "the changed diff exited {other:?}; stdout {stdout:?}, stderr {stderr:?}"
+            ));
+        }
+    }
+    if !stdout.contains("change page/") || !stdout.contains("→ FAIL") {
+        return Err(format!(
+            "the changed diff lacks its verdict-change line: {stdout:?}"
+        ));
+    }
+    if !stdout.contains("exit 0 pass → 1 fail") {
+        return Err(format!("the changed diff lacks its exit delta: {stdout:?}"));
+    }
+    let (out, stdout, stderr) = diff(&[&a_s, &a_s])?;
+    match out.status.code() {
+        Some(0) => {}
+        other => {
+            return Err(format!(
+                "the identical diff exited {other:?}; stdout {stdout:?}, stderr {stderr:?}"
+            ));
+        }
+    }
+    if !stdout.contains("no differences") {
+        return Err(format!(
+            "the identical diff reports differences: {stdout:?}"
+        ));
+    }
+    let absent = runs.join("no-such-run");
+    let absent_s = absent.to_string_lossy().into_owned();
+    let (out, _stdout, _stderr) = diff(&[&a_s, &absent_s])?;
+    match out.status.code() {
+        Some(2) => {}
+        other => return Err(format!("the absent-operand diff exited {other:?}")),
+    }
+    let (out, _stdout, _stderr) = diff(&[&a_s])?;
+    match out.status.code() {
+        Some(6) => {}
+        other => return Err(format!("the one-operand diff exited {other:?}")),
+    }
+    println!("  {name}: two captured runs diffed; changed 1, identical 0, absent 2, usage 6");
     Ok(())
 }
 

@@ -288,8 +288,13 @@ artifact <name> <text...>               # a text artifact in the run directory
 artifact-bytes <name> <count>           # a text artifact of <count> filler bytes
 ```
 
-Step options `node=`, `value=`, `show=` and `report=yes` set the
-record's presentation fields; they never change the verdict.
+Step options `node=`, `label=`, `value=`, `expected=OP:VALUE[:TOL]`,
+`show=` and `report=yes` set the record's presentation fields; they
+never change the verdict. Beside its verdict printout, the replay's run
+directory receives the three record files a real run leaves
+(`events.ndjson` and `result.json` through the report crate's own
+trace-level recorder, and a final `run.json`), so a replayed run can be
+compared by `webprobe diff` like a captured one.
 
 A status is `ok`, `FAIL`, `warn`, `error` or `not-run`; a not-run
 `cause` is `branch`, `aborted-page` or `bail`. Besides the verdict, the
@@ -320,7 +325,7 @@ never a pass-through.
 The sets are `precedence/` (every exit row and every ordered pair of
 the eight condition classes), `absent-target/`, `example-c/`,
 `vacuity/`, `elisions/`, `cells/`, `levels/`, `redaction/`,
-`persistence/` and `queue/`. Their `expect.txt` rows read
+`persistence/`, `queue/` and `diff/`. Their `expect.txt` rows read
 `case exit cause [options]`, where `cause` is the code behind the
 winning condition or `-`. Options `sites=`, `not-run=`, `waits=`,
 `optional=`, `eval=`, `skipped=` and `limits=` must equal the text
@@ -367,6 +372,15 @@ never beside `lease-timeout`; a script that breaks this is refused
 with 125. The replay prints `queue <outcome> queued_ms=<n>`. A capture's text line follows its
 `show=`, while its `ndjson` record keeps the value and `show`. A script
 must exercise every grade in the table.
+
+In `diff/`, each case replays its two operand scripts (`a=` and `b=`,
+the latter defaulting to `a=`) into run directories through the replay
+tool, then runs the real binary's `webprobe diff` over both trees and
+judges its exit and stdout needles. The cases cover the same pair (exit
+0), a verdict change with operand deltas (exit 1), missing and extra
+steps (exit 1), an elision-count delta (exit 1), a corrupted
+`result.json` and a removed `run.json` (exit 2), an operand naming no
+run (exit 2) and a single operand (usage, exit 6).
 
 Each `redaction/` script is replayed once for its verdict record and
 then at all sixteen `--format` × `--level` combinations. The oracle is

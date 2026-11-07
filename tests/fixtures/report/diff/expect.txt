@@ -1,0 +1,22 @@
+# The diff cases: two outcome scripts replayed into run directories by
+# the replay tool (which records the same events.ndjson, result.json
+# and run.json a real run leaves), then compared by the real binary's
+# `webprobe diff`. a= and b= name the scripts (b= defaults to a=, two
+# separate replays of the same outcome); operands=1 runs the diff with
+# a single operand (usage); corrupt=result rewrites b's result.json
+# into garbage; absent=run.json removes b's run.json; path= replaces b
+# with a literal operand. stdout= names a needle the diff stdout must
+# hold; stdout-lacks= one it must not.
+#
+# case                  exit codes options
+same-run                0    -     a=same.outcome
+changed-verdict         1    -     a=same.outcome b=changed.outcome stdout="change page:main/3 ok → FAIL"
+operand-deltas          1    -     a=same.outcome b=changed.outcome stdout="delta  page:main/3 observed 3 → 4"
+exit-and-count-deltas   1    -     a=same.outcome b=changed.outcome stdout="exit 0 pass → 1 fail"
+missing-step            1    -     a=same.outcome b=apart.outcome stdout="missing page:main/3"
+extra-step              1    -     a=same.outcome b=apart.outcome stdout="extra page:main/4"
+elision-delta           1    -     a=same.outcome b=elided.outcome stdout="elisions duration-waits 0 → 1"
+malformed-result        2    -     a=same.outcome b=changed.outcome corrupt=result stdout="malformed JSON"
+absent-run-record       2    -     a=same.outcome b=changed.outcome absent=run.json stdout="run.json"
+absent-run              2    -     a=same.outcome path=no-such-run stdout="no-such-run"
+one-operand-usage       6    -     a=same.outcome operands=1

@@ -20,6 +20,7 @@ written, is an infrastructure failure (exit 4), never a run.
 | `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                         | no              |
 | `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                               | no              |
 | `webprobe runs pin ID`                              | copy a finished run into a `pinned/` tree that `prune` never touches                                                          | no              |
+| `webprobe diff RUN-A RUN-B`                         | compare two captured runs' step results, aligned by step path; read-only over the run trees                                   | no              |
 
 Run `webprobe vet` before handing a document to `run`. An invalid
 document is refused before any browser is requested, and `vet` exits
@@ -92,6 +93,24 @@ could not be written fails the run (exit 4, `persistence-failed`); a
 missing file never passes silently. A refused document still exits 2:
 the refusal outranks the infrastructure failure, and `run.json` names
 what did not land.
+
+## Comparing two runs
+
+`webprobe diff <run-a> <run-b>` compares two captured runs over their
+records alone — no browser, no lease, nothing written. Each operand is
+a run id (resolved under the runs root) or a run directory path. Steps
+align by their stable step path; the report carries, per step, whether
+the verdict held (`same`) or moved (`change old → new`), the observed
+and expected operand deltas on checks, and the steps only one side
+holds (`missing`, `extra`), beside the run-level exit, class, check
+count and elision-count deltas. Every encoding carries the same
+records: the text encoding prints the per-step table, `ndjson` and
+`json` carry them as structured fields, and `agent` prints the summary
+object. Step durations are presentation, not verdicts, so two runs of
+the same document differ in nothing. `diff` exits 0 when the runs
+agree, 1 when they differ, 2 when a run artifact is absent, unreadable
+or malformed (an interim `run.json`, a missing `result.json`, or two
+records naming different exits), and 6 on command-line misuse.
 
 ## Browsers
 

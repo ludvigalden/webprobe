@@ -10,6 +10,7 @@ mod emitter;
 mod event;
 mod exit;
 mod json;
+mod load;
 mod outcome;
 mod progress;
 mod record;
@@ -23,6 +24,7 @@ pub use emitter::{Emitter, Recorded};
 pub use event::{Event, Format, Grade, Kind, Level, NoteKind, Refusal, Value, VerdictRecord};
 pub use exit::{Exit, HELP_AND_VERSION, PRECEDENCE, Row, SUBSETS, Subset, TABLE};
 pub use json::{bare_object, summary_object};
+pub use load::{Captured, CapturedCounts, CapturedElisions, CapturedStep, LoadError, capture};
 pub use outcome::{Cause, Check, Condition, Counts, Run, Status, Step, Unclassifiable, Verdict};
 pub use progress::{Ahead, LeaseProgress, Progress, QueueOutcome, QueueProgress};
 pub use record::{

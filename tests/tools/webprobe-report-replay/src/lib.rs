@@ -32,6 +32,11 @@ directory under $XDG_STATE_HOME/webprobe-report-replay/runs/, and exits
 with the verdict's code. $XDG_STATE_HOME must be set; there is no
 fallback location. A script or run directory problem exits 125.
 
+The run directory also receives the record files a real run leaves:
+events.ndjson, result.json (both through the report crate's own
+recorder, at trace level) and a final run.json — so a replayed run can
+be compared by `webprobe diff` like a captured one.
+
 With --format (text, ndjson, json, agent) and --level (quiet, steps,
 trace, debug), stdout and stderr carry the run's events through the
 report crate's emitter instead of the verdict record; the run directory
@@ -56,6 +61,7 @@ Script lines (`#` starts a comment):
   artifact <name> <text...>                     (a text artifact in the run directory)
   artifact-bytes <name> <count>                 (a text artifact of <count> filler bytes)
   step options for presentation: node=N value=V show=S report=yes
+      label=L expected=OP:VALUE[:TOL]
 ";
 
 /// Parse the arguments, replay the script and exit with its code.
@@ -157,6 +163,7 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
         .summary(meta)
         .map_err(|error| error.to_string())?;
     let record = render(&verdict, &summary, scan_result.count());
+    record_files(&tree, &script, &secrets, &verdict, &summary)?;
     // The funnel's own record is scanned before anything is printed: a
     // secret in it means the funnel failed, which is infra, never a
     // pass-through.
@@ -207,6 +214,52 @@ fn queue_meta(script: &script::Script) -> RunMeta {
         meta.queue_outcome = Some(outcome);
     }
     meta
+}
+
+/// Write the record files a real run leaves, through the report crate's
+/// own recorder: the trace-level `events.ndjson`, the `result.json`
+/// document, and a final `run.json`. A replayed run is then diffable
+/// exactly like a captured one.
+fn record_files(
+    tree: &RunTree,
+    script: &script::Script,
+    secrets: &Secrets,
+    verdict: &Verdict,
+    summary: &Summary,
+) -> Result<(), String> {
+    let mut recorder = Emitter::new(
+        Format::Ndjson,
+        Level::Trace,
+        std::io::sink(),
+        std::io::sink(),
+        secrets.clone(),
+    )
+    .recording();
+    for event in script.events() {
+        recorder
+            .emit(event)
+            .map_err(|error| format!("the recording funnel: {error}"))?;
+    }
+    let recorded = recorder
+        .records(Event::verdict(VerdictRecord::from_summary(
+            verdict, summary,
+        )))
+        .map_err(|error| format!("the recording: {error}"))?;
+    tree.write("events.ndjson", &recorded.events)
+        .and_then(|()| tree.write("result.json", &recorded.result))
+        .map_err(|error| error.to_string())?;
+    let run = serde_json::json!({
+        "schemaVersion": 1,
+        "runid": tree.id(),
+        "verb": "replay",
+        "exit_code": verdict.exit().code(),
+        "exit_name": verdict.exit().name(),
+        "verdict": verdict.precedence_reason(),
+    });
+    let mut bytes = serde_json::to_vec_pretty(&run).map_err(|error| error.to_string())?;
+    bytes.push(b'\n');
+    tree.write("run.json", &bytes)
+        .map_err(|error| error.to_string())
 }
 
 fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {

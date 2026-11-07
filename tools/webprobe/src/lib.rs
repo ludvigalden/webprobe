@@ -2,6 +2,7 @@
 
 mod browsers;
 mod cores;
+mod diff;
 mod doctor;
 mod document;
 mod exec;
@@ -181,6 +182,9 @@ enum Command {
     /// Run NDJSON commands against one leased browser for the session's
     /// life, releasing the grant on close, end of input or signal
     Session(session::SessionArgs),
+    /// Compare two captured runs' step results, aligned by step path;
+    /// read-only over the run trees
+    Diff(diff::DiffArgs),
 }
 
 /// The output flags `vet` and `run` share.
@@ -232,6 +236,7 @@ pub fn run() -> Exit {
             Some(verb) if verb == "status" => interrupt::lock(shared).verb = "status",
             Some(verb) if verb == "probe" => interrupt::lock(shared).verb = "probe",
             Some(verb) if verb == "session" => interrupt::lock(shared).verb = "session",
+            Some(verb) if verb == "diff" => interrupt::lock(shared).verb = "diff",
             Some(verb) if verb == "browsers" => {
                 interrupt::lock(shared).verb = browsers::verb_label(words.next().as_deref());
             }
@@ -248,6 +253,7 @@ pub fn run() -> Exit {
                 Command::Status(args) => status::status(args, shared),
                 Command::Probe(args) => probe::probe(args, shared),
                 Command::Session(args) => session::session(args, shared),
+                Command::Diff(args) => diff::diff(args, shared),
             },
             Err(error) => usage(&error, shared),
         }

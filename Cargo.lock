@@ -1026,11 +1026,15 @@ dependencies = [
 [[package]]
 name = "webprobe-report"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "webprobe-report-replay"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "webprobe-report",
 ]
 

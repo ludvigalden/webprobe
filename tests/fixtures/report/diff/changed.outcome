@@ -1,0 +1,5 @@
+# The same paths, the third check false: one verdict change with both
+# operands moving beside it.
+step ok expect path=page:main/1 node=expect ms=4
+step ok - path=page:main/2 node=goto ms=12
+step FAIL expect path=page:main/3 node=expect value=4 expected=eq:4 ms=3

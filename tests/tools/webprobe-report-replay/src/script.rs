@@ -1,7 +1,7 @@
 //! The outcome script: one step, cell, condition or declaration per line.
 
 use webprobe_report::{
-    Ahead, Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event,
+    Ahead, Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event, Expected,
     LeaseProgress, Limitation, NotRunCause, NoteKind, Progress, QueueOutcome, QueueProgress, Run,
     SecretSource, Secrets, Show, SkipReason, Status, Step,
 };
@@ -213,7 +213,20 @@ fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
             Some(("as", name)) => detail.capture = Some(Capture::new(name, "string", false)),
             Some(("path", path)) => detail.path = path.to_owned(),
             Some(("node", node)) => detail.node = node.to_owned(),
+            Some(("label", label)) => detail.label = Some(label.to_owned()),
             Some(("value", value)) => detail.observed = Some(value.to_owned()),
+            Some(("expected", operand)) => {
+                // `op:value` or `op:value:tol`.
+                let parts: Vec<&str> = operand.splitn(3, ':').collect();
+                let [op, value, rest @ ..] = parts.as_slice() else {
+                    return Err(format!("expected operand {operand:?} is not op:value"));
+                };
+                detail.expected = Some(Expected::new(
+                    (*op).to_owned(),
+                    (*value).to_owned(),
+                    rest.first().map(|tol| (*tol).to_owned()),
+                ));
+            }
             Some(("show", show)) => {
                 detail.show = Some(
                     Show::ALL

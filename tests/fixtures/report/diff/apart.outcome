@@ -1,0 +1,4 @@
+# The third step moved to a fourth path: one step missing, one extra.
+step ok expect path=page:main/1 node=expect ms=4
+step ok - path=page:main/2 node=goto ms=12
+step ok expect path=page:main/4 node=expect ms=2

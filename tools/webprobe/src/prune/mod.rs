@@ -22,6 +22,7 @@ use log::Log;
 use tier::{Policy, Tier};
 
 pub(crate) use pin::{RunsArgs, runs};
+pub(crate) use tier::ulid_name;
 
 /// Above either ceiling a plan says so; nothing is removed for it.
 pub(crate) const SOFT_CEILING_BYTES: u64 = 2 << 30;

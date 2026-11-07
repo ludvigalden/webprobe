@@ -5,5 +5,8 @@ edition.workspace = true
 rust-version.workspace = true
 autotests = false
 
+[dependencies]
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

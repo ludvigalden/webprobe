@@ -166,6 +166,7 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     }
     let report = report::suite(
         &replay,
+        &binary,
         &report_suite,
         &cases,
         cli.only.as_deref(),
