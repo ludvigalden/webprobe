@@ -1,0 +1,11 @@
+probe "exec-provider-echo" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        provider echo echo as=answer {
+            input text "hi"
+        }
+        expect "${answer.word}" eq "text=hi"
+    }
+}

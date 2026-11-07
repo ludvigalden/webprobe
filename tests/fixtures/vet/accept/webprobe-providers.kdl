@@ -1,0 +1,6 @@
+provider-spec inbox {
+    command "unreachable.py"
+}
+provider-spec recorder {
+    command "unreachable.py"
+}

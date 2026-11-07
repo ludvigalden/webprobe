@@ -1,0 +1,9 @@
+probe "exec-provider-unknown" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        provider echo bogus as=none
+        expect "1" eq "1"
+    }
+}

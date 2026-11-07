@@ -66,7 +66,20 @@ exec-text-scope                  mode=exec doc=text-scope exit=3 codes=locator-s
 exec-attr-absent                 mode=exec doc=attr-absent exit=3 codes=attr-absent
 exec-vacuous                     mode=exec doc=vacuous exit=5 witness=5
 exec-console-light               mode=exec doc=console exit=0 page=console-lines.html
-exec-provider                    mode=exec doc=provider exit=4 codes=provider-unreachable
+# The provider transports: the undeclared refusal at vet, then the
+# subprocess legs over the fixture providers (echo, slow, crash,
+# bad-json), the discovery orders, and the session callback.
+exec-provider                    mode=exec doc=provider exit=2 codes=provider-undeclared
+exec-provider-echo               mode=exec doc=provider-echo class=light exit=0 providers=echo.kdl
+exec-provider-echo-env           mode=exec doc=provider-echo class=light exit=0 providers-env=echo.kdl
+exec-provider-echo-root          mode=exec doc=provider-echo class=light exit=0 providers-root=echo.kdl
+exec-provider-secret             mode=exec doc=provider-secret class=light exit=0 providers=echo.kdl secret=493021
+exec-provider-fail               mode=exec doc=provider-fail class=light exit=3 codes=provider-op-failed providers=echo.kdl
+exec-provider-unknown            mode=exec doc=provider-unknown class=light exit=3 codes=provider-op-unknown providers=echo.kdl
+exec-provider-timeout            mode=exec doc=provider-timeout class=light exit=4 codes=provider-timeout providers=slow.kdl
+exec-provider-crash              mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash.kdl
+exec-provider-crash-mid-call     mode=exec doc=provider-crash class=light exit=4 codes=provider-unreachable providers=crash-mid-call.kdl
+exec-provider-bad-json           mode=exec doc=provider-bad-json class=light exit=4 codes=provider-unreachable providers=bad-json.kdl
 exec-pass-ndjson                 mode=exec doc=pass class=light exit=0 format=ndjson
 exec-pass-json                   mode=exec doc=pass class=full exit=0 format=json
 # The control-flow vocabulary on light: every form once, both `if`
@@ -254,7 +267,8 @@ session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
 session-init-refused       mode=session doc=init-refused exit=2 skip-record statuses=invalid
-session-init-providers     mode=session doc=init-providers exit=6 skip-record
+session-provider-callback       mode=session doc=provider-callback exit=0 events=hello,ready,provider_call,step,result,summary statuses=pass provide={"word":"text=hi"}
+session-provider-timeout        mode=session doc=provider-callback-timeout exit=4 events=hello,ready,provider_call,result,summary statuses=infra
 session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol_error statuses=pass
 session-eof-release        mode=session doc=eof-release exit=130 events=hello,ready,summary
 session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 events=hello,ready,protocol_error

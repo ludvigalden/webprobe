@@ -1,0 +1,7 @@
+probe "provider-manifest-broken" {
+    class light
+    page {
+        provider broken echo as=x
+        expect "${x}" eq "1"
+    }
+}

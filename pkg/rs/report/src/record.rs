@@ -367,6 +367,9 @@ pub struct Detail {
     pub duration_ms: Option<u64>,
     /// The resolved browser class name.
     pub class: Option<String>,
+    /// Which transport served a `provider` step: `"subprocess"` or
+    /// `"callback"`. `None` on every other step.
+    pub provider_via: Option<&'static str>,
 }
 
 /// One matrix cell, named by its coordinates.

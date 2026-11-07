@@ -100,6 +100,68 @@ pub(crate) fn read(entry: &Path, run_id: &str, shared: &Shared) -> Result<Readin
         .map_err(|error| Failure::infra(format!("reader: {error}")))
 }
 
+/// One provider manifest: its declarations, with the line each was
+/// written at. The `providers` profile is bound explicitly, so a
+/// manifest the flag or environment named is read wherever it lives.
+/// A reading that reports diagnostics is a manifest the run refuses,
+/// not an infra failure: the messages ride the refusals.
+pub(crate) fn read_manifest(
+    entry: &Path,
+    run_id: &str,
+    shared: &Shared,
+) -> Result<(Vec<webprobe_provider::manifest::RawDecl>, Vec<String>), Failure> {
+    let schema = SchemaDir::create(run_id, shared)?;
+    let extensions = Extensions::standard().with_resolver(LAYERED);
+    let definition = load(
+        &[schema.entry().as_path()],
+        &extensions,
+        CheckScope::Complete,
+    )
+    .map_err(|records| schema_failure(&records))?;
+    let typed = reader(&definition).map_err(|records| schema_failure(&records))?;
+    let reading = typed
+        .with_profile("providers")
+        .collect(&[entry])
+        .map_err(|error| Failure::infra(format!("manifest reader: {error}")))?;
+    let mut problems = Vec::new();
+    if reading.failed() {
+        for diagnostic in reading.diagnostics() {
+            problems.push(format!(
+                "{}:{}: {}: {}",
+                diagnostic.line.unwrap_or(0),
+                diagnostic.col.unwrap_or(0),
+                diagnostic.code.as_str(),
+                diagnostic.message.as_deref().unwrap_or("")
+            ));
+        }
+    }
+    let mut decls = Vec::new();
+    for item in reading.items() {
+        if let webprobe_kdl::TypedItem::Declaration { value, .. } = item
+            && let Item::ProviderDecl(decl) = value
+        {
+            decls.push(webprobe_provider::manifest::RawDecl {
+                name: decl.name.as_str().to_owned(),
+                command: decl.command.clone(),
+                env_pass: decl.env_pass.clone().unwrap_or_default(),
+                timeout_ms: decl.timeout_ms,
+                secret_ops: decl
+                    .secret_ops
+                    .clone()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|op| op.as_str().to_owned())
+                    .collect(),
+                ops: decl
+                    .ops
+                    .clone()
+                    .map(|ops| ops.into_iter().map(|op| op.as_str().to_owned()).collect()),
+            });
+        }
+    }
+    Ok((decls, problems))
+}
+
 /// A schema the binary carries that does not compile is a broken build.
 fn schema_failure(records: &[DiagnosticRecord]) -> Failure {
     let first = records

@@ -106,6 +106,8 @@ codes! {
         "an `eval` under `class light` read layout";
     ProviderOpFailed => "provider-op-failed", Error,
         "a provider returned a well-formed error for its operation";
+    ProviderOpUnknown => "provider-op-unknown", Error,
+        "an operation the provider did not declare among its ops";
     DynamicVacuous => "dynamic-vacuous", Vacuous,
         "check sites exist but no check executed";
     Sigint => "sigint", Sigint,
@@ -182,6 +184,8 @@ codes! {
         "stdin exceeded the input size limit";
     ProviderUnreachable => "provider-unreachable", Infra,
         "a provider timed out, was unreachable, or broke the protocol";
+    ProviderTimeout => "provider-timeout", Infra,
+        "a provider call exceeded its per-call timeout";
     RedactionFailed => "redaction-failed", Infra,
         "redaction or the secret leak scan failed internally";
 }

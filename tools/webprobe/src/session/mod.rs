@@ -11,7 +11,7 @@ use clap::Args;
 use serde_json::json;
 use webprobe_driver::{CdpPage, Identity, LaunchConfig};
 use webprobe_lease::Class;
-use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
+use webprobe_report::{Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
 
 use crate::browsers::resolve::{self, Overrides};
 use crate::interrupt::{self, Shared};
@@ -96,7 +96,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             "versions": [1],
             "webprobe": env!("CARGO_PKG_VERSION"),
             "schema": schema_digest(),
-            "capabilities": ["kdl", "ops"],
+            "capabilities": ["kdl", "ops", "providers.callback"],
         }),
         &vault,
     );
@@ -145,6 +145,14 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             }
         },
         Ok(Msg::Eof) => return protocol_end(shared, &mut wire, "end of input before init", 0),
+        Ok(Msg::Answered) => {
+            return protocol_end(
+                shared,
+                &mut wire,
+                "a provide answer arrived before init, naming no call",
+                0,
+            );
+        }
         Ok(Msg::Violation { reason, line }) => {
             return protocol_end(shared, &mut wire, &reason, line);
         }
@@ -207,15 +215,6 @@ fn run_session(
     let vault = interrupt::lock(shared).secrets.clone();
     if init.version != 1 {
         let reason = format!("init version {} is not among [1]", init.version);
-        return protocol_end(shared, wire, &reason, 1);
-    }
-    // The interim until the callback transport lands: a client that
-    // claims providers cannot be served by this build.
-    if !init.providers.is_empty() {
-        let reason = format!(
-            "init claims providers [{}], but no provider transport is wired into this build",
-            init.providers.join(", ")
-        );
         return protocol_end(shared, wire, &reason, 1);
     }
     let lease_class = match init.class.as_deref() {
@@ -440,6 +439,11 @@ fn run_session(
         report: webprobe_report::Run::new(),
         events: Vec::new(),
         checks_executed: 0,
+        claims: init.providers,
+        manifest: None,
+        manifest_tried: false,
+        subprocess: None,
+        provider_seq: 0,
     };
     let mut abort = Abort::None;
     loop {
@@ -494,6 +498,7 @@ fn run_session(
                 abort = Abort::SignalLike;
                 break;
             }
+            Ok(Msg::Answered) => continue,
             Ok(Msg::Violation { reason, .. }) => {
                 abort = Abort::Protocol(reason);
                 break;
@@ -549,6 +554,10 @@ fn finish(
             &vault,
         );
     }
+    // The providers stop before the browser tears down: each process's
+    // stdin closes and its captured stderr passes the scrubber while
+    // the run tree still stands to hold the redacted log.
+    runner.end_providers();
     // The browser tears down whole, while the grant is still held.
     // The teardown's report rides the run tree, like a run's does.
     let teardown = runner.page.take().map(|page| page.into_driver().close());
@@ -776,6 +785,7 @@ fn kind_of(message: &Msg) -> &'static str {
             In::Close => "close",
         },
         Msg::Eof => "end of input",
+        Msg::Answered => "a provide answer",
         Msg::Violation { .. } => "a violation",
         Msg::Overflow { .. } => "an oversized line",
     }

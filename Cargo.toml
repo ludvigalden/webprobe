@@ -5,6 +5,7 @@ members = [
   "pkg/rs/ext",
   "pkg/rs/lease",
   "pkg/rs/plan",
+  "pkg/rs/provider",
   "pkg/rs/report",
   "pkg/rs/webprobe-kdl",
   "tests/tools/webprobe-lease-fixtures",

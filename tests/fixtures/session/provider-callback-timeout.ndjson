@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","providers":["echo"]}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\nprovider echo echo timeout-ms=600 as=answer\nexpect \"1\" eq \"1\""}

@@ -1,0 +1,10 @@
+# Provider refusals: the undeclared name, the unusable manifest
+# (a command leaving the root, an absolute program, a document the
+# schema refuses), and `optional=#true` where no absence can land. A
+# root= option points a case at its manifest tree under manifests/.
+# case                            exit  codes
+provider-undeclared.kdl          2    provider-undeclared
+provider-manifest-escape.kdl     2    provider-manifest-invalid   root=manifests/escape
+provider-manifest-absolute.kdl   2    provider-manifest-invalid   root=manifests/absolute
+provider-manifest-broken.kdl     2    provider-manifest-invalid   root=manifests/broken
+provider-optional.kdl            2    optional-not-applicable

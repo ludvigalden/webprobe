@@ -59,6 +59,9 @@ pub(super) enum Msg {
     Command(Box<In>),
     /// The client closed its side: the contract's release path.
     Eof,
+    /// A `provide` answer the reader routed to the waiting provider
+    /// call; the loop only notes that the line was no command.
+    Answered,
     /// A protocol violation: the session exits 6 once it has released.
     Violation {
         reason: String,
@@ -182,9 +185,28 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
         .ok_or_else(|| "the command names no type".to_owned())?
         .to_owned();
     if kind == "provide" {
-        // No provider call is ever outstanding in this build: the
-        // callback transport is not wired into it.
-        return Err("provide names no outstanding provider call".to_owned());
+        // An answer, judged against the call the interpreter holds;
+        // anything else is a desynchronised channel.
+        let call = object
+            .get("call")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "provide names no call".to_owned())?
+            .to_owned();
+        let sender = {
+            let run = interrupt::lock(shared);
+            match &run.provider_answer {
+                Some((pending, sender)) if *pending == call => sender.clone(),
+                _ => {
+                    return Err(format!(
+                        "provide names {call:?}, which is no outstanding provider call"
+                    ));
+                }
+            }
+        };
+        return match sender.send(value) {
+            Ok(()) => Ok(Msg::Answered),
+            Err(_) => Err("the provider call this answer names is gone".to_owned()),
+        };
     }
     if kind == "cancel" {
         // A cancel is judged against the running command, not the

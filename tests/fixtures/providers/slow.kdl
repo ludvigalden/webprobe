@@ -1,0 +1,4 @@
+provider-spec slow {
+    command "slow.py"
+    timeout-ms 600
+}

@@ -1,0 +1,6 @@
+provider-spec echo {
+    command "echo.py"
+    timeout-ms 15000
+    ops echo otp fail
+    secret-ops otp
+}

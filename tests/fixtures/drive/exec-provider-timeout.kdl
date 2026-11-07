@@ -1,0 +1,9 @@
+probe "exec-provider-timeout" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        provider slow echo as=none
+        expect "1" eq "1"
+    }
+}

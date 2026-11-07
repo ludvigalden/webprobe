@@ -442,6 +442,9 @@ pub(crate) struct Accepted {
     pub(crate) root: PathBuf,
     /// The executable program.
     pub(crate) program: webprobe_plan::Program,
+    /// The validated provider manifest the run's provider steps serve,
+    /// when one was discovered.
+    pub(crate) manifest: Option<webprobe_provider::manifest::Manifest>,
 }
 
 /// Run one vet. The level shapes only the terminal; the run tree gets
@@ -452,7 +455,7 @@ fn vet(output: Output, shared: &Shared) -> Exit {
         return Exit::Usage;
     };
     let vault = interrupt::lock(shared).secrets.clone();
-    let outcome = vet_document(root, shared, None).map(|(vetted, _)| vetted);
+    let outcome = vet_document(root, shared, None, None).map(|(vetted, _)| vetted);
     let (events, mut said) = decide(outcome, shared);
     for message in said.drain(..) {
         eprintln!("webprobe: {message}");
@@ -733,6 +736,7 @@ pub(crate) fn vet_document(
     root: Option<PathBuf>,
     shared: &Shared,
     class: Option<webprobe_plan::Class>,
+    providers_flag: Option<PathBuf>,
 ) -> Result<(Vetted, Option<Accepted>), Failure> {
     let verb = interrupt::lock(shared).verb;
     let bytes = input::read_stdin()?;
@@ -826,10 +830,21 @@ pub(crate) fn vet_document(
     match webprobe_plan::lower(&reading, &root, &webprobe_driver::LIGHT, class) {
         Ok(plan) => {
             let reserve_events = vet_reservation(&plan, &shown)?;
-            if !reserve_events.is_empty() {
-                let count = reserve_events.len();
+            let (provider_events, manifest) = vet_providers(
+                plan.program(),
+                &root,
+                providers_flag.as_deref(),
+                &[],
+                &shown,
+                shared,
+                runid.as_str(),
+            )?;
+            let mut refusals = reserve_events;
+            refusals.extend(provider_events);
+            if !refusals.is_empty() {
+                let count = refusals.len();
                 let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
-                let events = reserve_events;
+                let events = refusals;
                 return Ok((Vetted { events, verdict }, None));
             }
             let (source, class) = match plan.class_source() {
@@ -868,6 +883,7 @@ pub(crate) fn vet_document(
                 client_cert: plan.client_cert(),
                 root: root.clone(),
                 program: plan.program().clone(),
+                manifest,
             };
             Ok((Vetted { events, verdict }, Some(accepted)))
         }
@@ -1011,6 +1027,111 @@ fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event
         }
     }
     Ok(events)
+}
+
+/// The document's provider steps against what serves them: the
+/// session claims (empty for a one-shot) and the discovered
+/// manifest. An undeclared name and an unusable manifest are
+/// refusals before the lease.
+#[allow(clippy::too_many_arguments)]
+fn vet_providers(
+    program: &webprobe_plan::Program,
+    root: &Path,
+    flag: Option<&Path>,
+    claims: &[String],
+    shown: &Path,
+    shared: &Shared,
+    runid: &str,
+) -> Result<(Vec<Event>, Option<webprobe_provider::manifest::Manifest>), Failure> {
+    use webprobe_provider::manifest::Source;
+    let calls = exec::provider_calls(&program.body);
+    let source = webprobe_provider::manifest::discover(flag, root);
+    let mut events = Vec::new();
+    let mut manifest_failed = false;
+    let manifest = match &source {
+        None => None,
+        Some(source) => {
+            let explicit = !matches!(source, Source::Root(_));
+            if calls.is_empty() && !explicit {
+                None
+            } else {
+                match load_manifest(source, root, shared, runid) {
+                    Ok(manifest) => Some(manifest),
+                    Err(why) => {
+                        manifest_failed = true;
+                        events.push(Event::refusal(Refusal::new(
+                            source.path().to_string_lossy(),
+                            0,
+                            0,
+                            webprobe_plan::Code::ProviderManifestInvalid.spelling(),
+                            why,
+                        )));
+                        None
+                    }
+                }
+            }
+        }
+    };
+    // A failed manifest already refused the run; piling undeclared
+    // names under it would name a second cause for one fault.
+    if manifest_failed {
+        return Ok((events, None));
+    }
+    let mut declared: Vec<String> = claims.to_vec();
+    if let Some(manifest) = &manifest {
+        declared.extend(manifest.names());
+    }
+    for (name, site) in &calls {
+        if !declared.iter().any(|declared| declared == name) {
+            let message = if source.is_some() {
+                format!(
+                    "`provider {name}` names a provider no session claim or manifest entry \
+                     declares"
+                )
+            } else {
+                format!(
+                    "`provider {name}` names a provider no session claim declares and no \
+                     manifest was found to declare: pass --providers, set \
+                     WEBPROBE_PROVIDERS, or write webprobe-providers.kdl under the root"
+                )
+            };
+            events.push(Event::refusal(Refusal::new(
+                if Path::new(&site.path) == shown {
+                    "<stdin>".to_owned()
+                } else {
+                    site.path.clone()
+                },
+                site.line,
+                site.column,
+                webprobe_plan::Code::ProviderUndeclared.spelling(),
+                message.replace(&*shown.to_string_lossy(), "<stdin>"),
+            )));
+        }
+    }
+    Ok((events, manifest))
+}
+
+/// Read and validate one manifest: its document through the generated
+/// reader, its declarations against the containment rules. Every
+/// failure is one message the refusal carries.
+pub(crate) fn load_manifest(
+    source: &webprobe_provider::manifest::Source,
+    root: &Path,
+    shared: &Shared,
+    runid: &str,
+) -> Result<webprobe_provider::manifest::Manifest, String> {
+    let path = source.path();
+    let where_ = path.to_string_lossy();
+    let (decls, problems) = crate::document::read_manifest(path, runid, shared)
+        .map_err(|failure| format!("{where_}: the manifest reader failed: {}", failure.message))?;
+    if !problems.is_empty() {
+        return Err(format!("{where_}: {}", problems.join("; ")));
+    }
+    if decls.is_empty() {
+        return Err(format!("{where_}: the manifest declares no provider"));
+    }
+    webprobe_provider::manifest::validate(source, root, &decls)
+        .map_err(|problems| format!("{where_}: {}", problems.join("; ")))
 }
 
 /// The lease's class for the plan's.

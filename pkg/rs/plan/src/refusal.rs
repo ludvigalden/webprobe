@@ -142,6 +142,10 @@ codes! {
         "a `reserve` field below the class default";
     ReserveExceedsBudget => "reserve-exceeds-budget",
         "a `reserve` field above the effective resource budget";
+    ProviderUndeclared => "provider-undeclared",
+        "a provider name no session claim or manifest entry declares";
+    ProviderManifestInvalid => "provider-manifest-invalid",
+        "a provider manifest that cannot be read, parsed or contained";
 }
 
 impl fmt::Display for Code {

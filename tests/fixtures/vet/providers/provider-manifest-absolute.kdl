@@ -1,0 +1,7 @@
+probe "provider-manifest-absolute" {
+    class light
+    page {
+        provider absolute echo as=x
+        expect "${x}" eq "1"
+    }
+}

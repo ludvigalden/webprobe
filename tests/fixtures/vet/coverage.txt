@@ -58,4 +58,6 @@ locator-predicate              refusals/locator-predicate.kdl
 locator-regex                  refusals/locator-regex.kdl
 reserve-exceeds-budget         refusals/reserve-exceeds.kdl
 under-reserve                  refusals/reserve-under.kdl
+provider-undeclared             providers/provider-undeclared.kdl
+provider-manifest-invalid       providers/provider-manifest-escape.kdl
 static-vacuous                 refusals/static-vacuous.kdl

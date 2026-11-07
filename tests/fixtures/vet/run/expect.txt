@@ -2,11 +2,11 @@
 # lease under the run id, attach the grant's scope, launch the binary
 # once under the grant, drive it over CDP and execute the document's
 # steps. The suite is hermetic: the served page does not exist, so its
-# documents begin with a `provider` call — no provider transport
-# exists, so a run that launches stops there, exiting 4
+# documents begin with a `provider` call served by the root's manifest,
+# whose `inbox` provider is a fixture script that dies before its
+# hello — a run that launches stops there, exiting 4
 # `provider-unreachable` and naming the provider. The real-browser
-# execution lives in the drive
-# suite. A binary that cannot be resolved is refused by name before
+# execution lives in the drive suite. A binary that cannot be resolved is refused by name before
 # the queue, so such a run never leases. A launched case drives a real
 # CDP proof: the stand-in is `cdpstub` (this suite's own binary, bound
 # to loopback, answering `Browser.getVersion`; chromium names its port

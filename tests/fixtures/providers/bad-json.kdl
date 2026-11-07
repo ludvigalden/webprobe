@@ -1,0 +1,3 @@
+provider-spec bad-json {
+    command "bad-json.py"
+}

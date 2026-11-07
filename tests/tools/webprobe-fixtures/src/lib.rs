@@ -517,9 +517,11 @@ fn census(
             let support = path.components().any(|part| {
                 matches!(
                     part.as_os_str().to_str(),
-                    Some("frags" | "many" | "sub" | "outside")
+                    Some("frags" | "many" | "sub" | "outside" | "manifests")
                 )
-            });
+            }) || path
+                .file_name()
+                .is_some_and(|name| name == "webprobe-providers.kdl");
             let is_doc = path.extension().is_some_and(|ext| ext == "kdl");
             if is_doc && !kind.is_symlink() && !support && !used.contains(&path) {
                 failures.push(format!("{} is in no expect.txt", path.display()));

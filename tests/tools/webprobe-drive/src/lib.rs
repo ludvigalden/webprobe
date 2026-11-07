@@ -3,7 +3,7 @@
 //! as the second instrument). A missing binary is a loud failure.
 
 use std::fs;
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -294,6 +294,30 @@ pub fn run() -> ExitCode {
                 .unwrap_or_default(),
             overflow: row.options.iter().any(|o| o == "overflow=1"),
             profiles_clean: row.options.iter().any(|o| o == "profiles-clean=1"),
+            providers: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("providers="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            providers_env: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("providers-env="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            providers_root: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("providers-root="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            provide: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("provide="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -444,6 +468,18 @@ struct Case {
     /// Feed one line past the session's 16 MiB cap before the input
     /// ends, and expect the `input_too_large` exit.
     overflow: bool,
+    /// A committed provider manifest, `tests/fixtures/providers/<name>`,
+    /// passed as `--providers`.
+    providers: String,
+    /// The same manifest, passed as `$WEBPROBE_PROVIDERS`.
+    providers_env: String,
+    /// The same manifest, copied to the scratch root as
+    /// `webprobe-providers.kdl` with the fixture scripts beside it, and
+    /// the run rooted there: the root-default discovery leg.
+    providers_root: String,
+    /// The JSON value a session case answers every `provider_call`
+    /// with: the harness responds mid-stream, as a client would.
+    provide: String,
 }
 
 fn drive(
@@ -1345,12 +1381,18 @@ fn unknown_light(
         .map_err(|e| format!("{binary}: {e}"))?;
     let _ = fed.join();
     let stderr = String::from_utf8_lossy(&output.stderr);
+    // The document's base is unreachable by design, so the run ends at
+    // its navigation: the launch, the identity and the limitation are
+    // all recorded before the first step runs.
     match output.status.code() {
-        Some(4) => {}
-        other => return Err(format!("exit {other:?}, want 4; stderr {stderr:?}")),
+        Some(3) => {}
+        other => return Err(format!("exit {other:?}, want 3; stderr {stderr:?}")),
     }
-    if !stderr.contains("provider-unreachable") {
-        return Err(format!("stderr lacks the refusal: {stderr:?}"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    if !stdout.contains("goto") || !stdout.contains("step-timeout") {
+        return Err(format!(
+            "stdout lacks the bounded navigation failure: {stdout:?}"
+        ));
     }
     if !stderr.contains(stderr_word) {
         return Err(format!("stderr lacks {stderr_word:?}: {stderr:?}"));
@@ -1383,7 +1425,7 @@ fn unknown_light(
     if !limits.iter().any(|l| l == "unverified-browser-identity") {
         return Err(format!("limitations {limits:?} lack the identity note"));
     }
-    println!("  unknown-light: {version} override conservative, noted, exit 4 at the seam");
+    println!("  unknown-light: {version} override conservative, noted, exit 3 at navigation");
     Ok(())
 }
 
@@ -1710,9 +1752,11 @@ fn exec_case(
         .ok_or("the fixtures path names no repo root")?
         .to_path_buf();
     // A scratch-root case runs with the scratch as its document root,
-    // holding the extension tree and the generated certificate material
-    // its documents name by host path.
-    let root = if case.scratch_root {
+    // holding the extension tree and certificate material its
+    // documents name. A providers-root case plants the root-default
+    // manifest and the fixture provider scripts there.
+    let provider_fixtures = repo.join("tests").join("fixtures").join("providers");
+    let mut root = if case.scratch_root {
         copy_tree(&canonical.join("ext"), &dir.join("ext"))?;
         copy_tree(&canonical.join("site"), &dir.join("site"))?;
         if case.certs {
@@ -1722,6 +1766,22 @@ fn exec_case(
     } else {
         repo
     };
+    if !case.providers_root.is_empty() {
+        let manifest = provider_fixtures.join(&case.providers_root);
+        fs::copy(&manifest, dir.join("webprobe-providers.kdl"))
+            .map_err(|e| format!("{}: {e}", manifest.display()))?;
+        let scripts = fs::read_dir(&provider_fixtures)
+            .map_err(|e| format!("{}: {e}", provider_fixtures.display()))?;
+        for script in scripts.flatten() {
+            let path = script.path();
+            if path.extension().is_some_and(|ext| ext == "py") {
+                let to = dir.join(script.file_name());
+                fs::copy(&path, &to).map_err(|e| format!("{}: {e}", to.display()))?;
+                set_executable(&to)?;
+            }
+        }
+        root = dir.to_path_buf();
+    }
     // A TLS case serves one self-signed origin as `{{TLS}}`; an mTLS
     // case's origin also demands a client certificate, and the case
     // audits `/etc` around the run.
@@ -1760,6 +1820,15 @@ fn exec_case(
     // is its own doc, a seed run having gone before it when the case
     // names one.
     let mut extra_args = case.args.clone();
+    if !case.providers.is_empty() {
+        extra_args.push("--providers".to_owned());
+        extra_args.push(
+            provider_fixtures
+                .join(&case.providers)
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
     if case.shell_stub {
         let stub = dir.join("chrome-headless-shell");
         fs::write(&stub, "#!/bin/sh\nexit 0\n").map_err(|e| format!("{}: {e}", stub.display()))?;
@@ -1794,6 +1863,15 @@ fn exec_case(
             .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
         for (name, value) in &case.envs {
             command.env(name, value);
+        }
+        if !case.providers_env.is_empty() {
+            command.env(
+                "WEBPROBE_PROVIDERS",
+                provider_fixtures
+                    .join(&case.providers_env)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
         }
         command
             .stdin(Stdio::piped())
@@ -2497,32 +2575,96 @@ fn session_case(
         .stdin
         .take()
         .ok_or("the session's stdin is not piped")?;
-    {
-        let feed = lines.clone();
-        thread::spawn(move || {
-            for line in feed {
-                let _ = stdin.write_all(line.as_bytes());
-                let _ = stdin.write_all(b"\n");
-            }
-        });
-    }
     let mut stdout = String::new();
     let mut stderr = String::new();
-    {
+    if case.provide.is_empty() {
+        {
+            let feed = lines.clone();
+            thread::spawn(move || {
+                for line in feed {
+                    let _ = stdin.write_all(line.as_bytes());
+                    let _ = stdin.write_all(b"\n");
+                }
+            });
+        }
+        {
+            let out = child
+                .stdout
+                .take()
+                .ok_or("the session's stdout is not piped")?;
+            let err = child
+                .stderr
+                .take()
+                .ok_or("the session's stderr is not piped")?;
+            let mut out = out;
+            let mut err = err;
+            out.read_to_string(&mut stdout)
+                .map_err(|e| format!("the session's stdout: {e}"))?;
+            err.read_to_string(&mut stderr)
+                .map_err(|e| format!("the session's stderr: {e}"))?;
+        }
+    } else {
+        // A client that answers its providers: the input feeds up
+        // front (commands queue), and a reader thread answers each
+        // `provider_call` the wire emits with the case's value.
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(stdin));
+        {
+            let feed = lines.clone();
+            let writer = std::sync::Arc::clone(&shared);
+            thread::spawn(move || {
+                let mut writer = writer.lock().unwrap();
+                for line in feed {
+                    let _ = writer.write_all(line.as_bytes());
+                    let _ = writer.write_all(b"\n");
+                }
+            });
+        }
         let out = child
             .stdout
             .take()
             .ok_or("the session's stdout is not piped")?;
-        let err = child
-            .stderr
-            .take()
-            .ok_or("the session's stderr is not piped")?;
-        let mut out = out;
-        let mut err = err;
-        out.read_to_string(&mut stdout)
-            .map_err(|e| format!("the session's stdout: {e}"))?;
-        err.read_to_string(&mut stderr)
-            .map_err(|e| format!("the session's stderr: {e}"))?;
+        let answer = case.provide.clone();
+        let writer = std::sync::Arc::clone(&shared);
+        let read = thread::spawn(move || {
+            let mut text = String::new();
+            let mut reader = std::io::BufReader::new(out);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if line.contains("\"type\":\"provider_call\"")
+                            && let Ok(value) = serde_json::from_str::<Value>(line.trim())
+                            && let Some(call) = value.get("call").and_then(Value::as_str)
+                        {
+                            let provide = format!(
+                                "{{\"v\":1,\"type\":\"provide\",\"call\":\"{call}\",\
+                                 \"ok\":true,\"value\":{answer}}}\n"
+                            );
+                            if let Ok(mut writer) = writer.lock() {
+                                let _ = writer.write_all(provide.as_bytes());
+                            }
+                        }
+                        text.push_str(&line);
+                    }
+                    Err(_) => break,
+                }
+            }
+            text
+        });
+        {
+            let err = child
+                .stderr
+                .take()
+                .ok_or("the session's stderr is not piped")?;
+            let mut err = err;
+            err.read_to_string(&mut stderr)
+                .map_err(|e| format!("the session's stderr: {e}"))?;
+        }
+        stdout = read
+            .join()
+            .map_err(|_| "the session's stdout reader panicked".to_string())?;
     }
     let status = child
         .wait()
@@ -2585,6 +2727,11 @@ fn session_case(
         if stdout.contains(value.as_str()) || stderr.contains(value.as_str()) {
             return Err(format!("the secret {value:?} reached a stream"));
         }
+    }
+    // A callback-served provider names its transport in the step
+    // record, so the wire shows which channel answered.
+    if !case.provide.is_empty() && !stdout.contains("\"provider_via\":\"callback\"") {
+        return Err("no step record carries provider_via=callback".to_owned());
     }
     // The wire's summary exit agrees with the process exit, and the
     // run tree's record carries the same code: no summary may claim an

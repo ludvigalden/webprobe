@@ -59,6 +59,10 @@ pub(crate) struct Run {
     /// The command a session's client cancelled at the next step
     /// boundary, set by the reader thread, taken by the interpreter.
     pub(crate) session_cancel: Option<String>,
+    /// The provider call a session's interpreter blocks on, with the
+    /// channel the reader thread routes the client's `provide` answer
+    /// onto; set by the interpreter, taken back when the call ends.
+    pub(crate) provider_answer: Option<(String, std::sync::mpsc::Sender<serde_json::Value>)>,
     /// The session's wall-clock budget ran out; the running command
     /// aborts at its next step boundary.
     pub(crate) session_deadline: bool,
@@ -116,6 +120,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         verdict: None,
         session_running: None,
         session_cancel: None,
+        provider_answer: None,
         session_deadline: false,
         finished: false,
     }));

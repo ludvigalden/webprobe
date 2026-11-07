@@ -101,6 +101,20 @@ pub(super) struct Runner<'a> {
     pub(super) events: Vec<Event>,
     /// Checks that reached evaluation across the whole session.
     pub(super) checks_executed: usize,
+    /// The provider names the client claimed at init; a claim wins over
+    /// any manifest entry.
+    pub(super) claims: Vec<String>,
+    /// The discovered, validated manifest, loaded on the first segment
+    /// that calls a provider.
+    pub(super) manifest: Option<webprobe_provider::manifest::Manifest>,
+    /// Whether discovery already ran; a root with no manifest stays
+    /// that way, and every provider call is then undeclared.
+    pub(super) manifest_tried: bool,
+    /// The manifest-served subprocess host, built when a manifest
+    /// loads; one process per provider for the session's life.
+    pub(super) subprocess: Option<webprobe_provider::subprocess::Subprocess<'a>>,
+    /// The provider call ids minted so far, `p1`, `p2`, ….
+    pub(super) provider_seq: u64,
 }
 
 impl Runner<'_> {
@@ -287,11 +301,67 @@ impl Runner<'_> {
                 return self.infra(id, Failure::infra(format!("vet: {other:?}")), started);
             }
         };
+        // The segment's provider calls against the client's claims and
+        // the discovered manifest — the session's vet is per command,
+        // but the refusal is the same one a run sees before its lease.
+        let calls = exec::provider_calls(&program.body);
+        if !calls.is_empty() {
+            if !self.manifest_tried {
+                self.manifest_tried = true;
+                if let Some(source) = webprobe_provider::manifest::discover(None, &self.root) {
+                    match crate::load_manifest(&source, &self.root, self.shared, self.tree.id()) {
+                        Ok(manifest) => {
+                            let vault = self.vault();
+                            self.subprocess = Some(webprobe_provider::subprocess::Subprocess::new(
+                                manifest.clone(),
+                                Box::new(crate::launch::GrantLauncher {
+                                    shared: self.shared,
+                                }),
+                                self.tree.path().join("logs"),
+                                Box::new(move |text: &mut String| {
+                                    let _ = vault.redact(text);
+                                }),
+                            ));
+                            self.manifest = Some(manifest);
+                        }
+                        Err(why) => {
+                            return self.invalid(id, &[format!("the provider manifest: {why}")]);
+                        }
+                    }
+                }
+            }
+            let mut declared = self.claims.clone();
+            if let Some(manifest) = &self.manifest {
+                declared.extend(manifest.names());
+            }
+            let undeclared: Vec<String> = calls
+                .iter()
+                .filter(|(name, _)| !declared.iter().any(|entry| entry == name))
+                .map(|(name, site)| {
+                    format!(
+                        "{}:{}: provider-undeclared: `provider {name}` names a provider no \
+                         session claim or manifest entry declares",
+                        site.line, site.column
+                    )
+                })
+                .collect();
+            if !undeclared.is_empty() {
+                return self.invalid(id, &undeclared);
+            }
+        }
         let (queued_ms, limits) = {
             let run = interrupt::lock(self.shared);
             (run.queued_ms, run.limits.clone())
         };
-        let execution = exec::Execution {
+        let vault = self.vault();
+        let mut callback = CallbackHost {
+            shared: self.shared,
+            wire: &mut *self.wire,
+            claims: &self.claims,
+            subprocess: self.subprocess.as_mut(),
+            seq: &mut self.provider_seq,
+        };
+        let mut execution = exec::Execution {
             program: &program,
             shared: self.shared,
             runid: self.tree.id(),
@@ -305,11 +375,12 @@ impl Runner<'_> {
             root: self.root.clone(),
             downloads: self.tree.path().join("downloads"),
             shots: self.tree.path().join("shots"),
-            secrets: self.vault(),
+            secrets: vault,
+            providers: Some(&mut callback),
         };
         interrupt::lock(self.shared).session_running = Some(id.to_owned());
         let walked = match self.page.as_mut() {
-            Some(page) => exec::execute_segment(&execution, page, &mut self.scope),
+            Some(page) => exec::execute_segment(&mut execution, page, &mut self.scope),
             None => Err(Failure::infra("the session's browser is gone".to_owned())),
         };
         interrupt::lock(self.shared).session_running = None;
@@ -535,6 +606,96 @@ pub(super) enum Abort {
     InputTooLarge,
     SignalLike,
     Deadline,
+}
+
+/// The session's provider transport: a claimed name goes to the client
+/// (one `provider_call` event, the command blocked on the `provide`
+/// answer); every other declared name to the subprocess host.
+struct CallbackHost<'a, 'l> {
+    shared: &'a Shared,
+    wire: &'a mut Wire,
+    claims: &'a [String],
+    subprocess: Option<&'a mut webprobe_provider::subprocess::Subprocess<'l>>,
+    seq: &'a mut u64,
+}
+
+impl webprobe_provider::Host for CallbackHost<'_, '_> {
+    fn call(&mut self, call: webprobe_provider::Call<'_>) -> webprobe_provider::Outcome {
+        if !self.claims.iter().any(|claim| claim == call.provider) {
+            return match self.subprocess.as_deref_mut() {
+                Some(subprocess) => subprocess.call(call),
+                None => webprobe_provider::Outcome::Unreachable(format!(
+                    "the provider `{}` is neither claimed nor in a manifest",
+                    call.provider
+                )),
+            };
+        }
+        *self.seq += 1;
+        let id = format!("p{}", self.seq);
+        let (send, recv) = std::sync::mpsc::channel::<Value>();
+        interrupt::lock(self.shared).provider_answer = Some((id.clone(), send));
+        let input: serde_json::Map<String, Value> = call.input.iter().cloned().collect();
+        // The event belongs to the running command; the lock ends
+        // before the wire writes, which may block.
+        let command = interrupt::lock(self.shared).session_running.clone();
+        let payload = json!({
+            "call": id,
+            "provider": call.provider,
+            "op": call.op,
+            "input": Value::Object(input),
+            "deadline_ms": call.timeout_ms,
+        });
+        // The inputs reach the client in clear — the client is the
+        // provider here, the one party that needs them; the event never
+        // enters the run tree's records.
+        let vault = SecretVault::new();
+        if self
+            .wire
+            .event("provider_call", command.as_deref(), payload, &vault)
+            .is_err()
+        {
+            interrupt::lock(self.shared).provider_answer = None;
+            return webprobe_provider::Outcome::Unreachable(
+                "the session's wire broke carrying the provider call".to_owned(),
+            );
+        }
+        let deadline = Instant::now() + std::time::Duration::from_millis(call.timeout_ms);
+        // `recv_deadline` is unstable; the remaining time is the stable
+        // spelling of the same bound, and `recv_timeout` never wakes
+        // spuriously.
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let answered = if remaining.is_zero() {
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        } else {
+            recv.recv_timeout(remaining)
+        };
+        interrupt::lock(self.shared).provider_answer = None;
+        match answered {
+            Ok(answer) => webprobe_provider::callback::outcome_of(&id, answer),
+            Err(_) => webprobe_provider::Outcome::Timeout(format!(
+                "the client answered no provide for `{}` within {} ms",
+                call.provider, call.timeout_ms
+            )),
+        }
+    }
+
+    fn via(&self, provider: &str) -> &'static str {
+        if self.claims.iter().any(|claim| claim == provider) {
+            "callback"
+        } else {
+            "subprocess"
+        }
+    }
+}
+
+impl Runner<'_> {
+    /// Stop the session's provider subprocesses and scrub their logs,
+    /// while the run tree still stands to hold the redacted log.
+    pub(super) fn end_providers(&mut self) {
+        if let Some(host) = self.subprocess.as_mut() {
+            host.finish();
+        }
+    }
 }
 
 /// The session's exit over every command's outcome: a protocol

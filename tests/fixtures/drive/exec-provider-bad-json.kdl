@@ -1,0 +1,9 @@
+probe "exec-provider-bad-json" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        provider bad-json echo as=none
+        expect "1" eq "1"
+    }
+}

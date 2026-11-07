@@ -107,6 +107,9 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
         Item::CookiesRead(read) if read.optional && read.name.is_none() => {
             not_applicable(lowering, at, "cookies");
         }
+        Item::ProviderCall(call) if call.optional => {
+            not_applicable(lowering, at, "provider");
+        }
         Item::ForcedExtension(forced) => {
             let id = forced.id.as_str();
             let url = forced.update_url.as_str();

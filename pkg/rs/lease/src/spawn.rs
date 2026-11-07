@@ -40,6 +40,10 @@ pub struct Program {
     env: Option<Vec<(OsString, OsString)>>,
     /// Standard input, output and error, in descriptor order.
     streams: [Stream; 3],
+    /// An open descriptor the child's stderr is dup2'd onto, between
+    /// joining the scope and exec; the caller keeps the file open
+    /// through [`launch`]. Overrides `streams[2]`.
+    stderr_fd: Option<i32>,
     /// Bind mounts, source over target, applied inside a private mount
     /// namespace the child enters between fork and exec. Empty means no
     /// namespace.
@@ -55,6 +59,7 @@ impl Program {
             args: Vec::new(),
             env: None,
             streams: [Stream::Inherit; 3],
+            stderr_fd: None,
             mounts: Vec::new(),
         }
     }
@@ -97,6 +102,17 @@ impl Program {
         self
     }
 
+    /// Send the child's standard error onto `file`'s descriptor: the
+    /// dup2 runs in the child after it joins the grant's scope, before
+    /// its program starts. The caller keeps the file open through
+    /// [`launch`]; the descriptor's close-on-exec flag is the caller's
+    /// to set.
+    pub fn stderr_file(mut self, file: &std::fs::File) -> Self {
+        use std::os::fd::AsRawFd;
+        self.stderr_fd = Some(file.as_raw_fd());
+        self
+    }
+
     /// Enter a private mount namespace in the child and bind each
     /// `source` over its `target` inside it: the mounts are visible to
     /// the child and its descendants only, and end with them. The
@@ -130,6 +146,7 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
         command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
     }
     let mount_pairs = program.mounts.clone();
+    let stderr_fd = program.stderr_fd;
     let program = program.path;
     let failed = |why: String| Error::Launch {
         program: program.clone(),
@@ -148,12 +165,19 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
         let procs = CString::new(scope.procs_file().as_os_str().as_bytes())
             .map_err(|e| failed(e.to_string()))?;
         let mounts = program_mounts(&mount_pairs).map_err(failed)?;
-        // SAFETY: the hook calls only open, write, close, unshare and
-        // mount, which are async-signal-safe and allocate nothing; the
-        // mount paths were converted before the fork.
+        // SAFETY: the hook calls only open, write, close, dup2, unshare
+        // and mount, which are async-signal-safe and allocate nothing;
+        // the mount paths were converted before the fork.
         unsafe {
             command.pre_exec(move || {
                 join_scope(&procs)?;
+                if let Some(fd) = stderr_fd {
+                    // SAFETY: a plain descriptor number the caller kept
+                    // open for exactly this dup2.
+                    if libc::dup2(fd, libc::STDERR_FILENO) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
                 private_mounts(&mounts)
             });
         }
@@ -163,12 +187,20 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
     }
     #[cfg(target_os = "macos")]
     {
-        if !program.mounts.is_empty() {
+        if !mount_pairs.is_empty() {
             return Err(failed(
                 "a private mount namespace is linux-only; this program names mounts".to_string(),
             ));
         }
         let _ = grant;
+        if let Some(fd) = stderr_fd {
+            use std::os::fd::FromRawFd;
+            // SAFETY: the descriptor belongs to the caller, who keeps
+            // its file open through this call; the wrapper never drops
+            // it. `Stdio::from(&File)` dups it.
+            let borrowed = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+            command.stderr(std::process::Stdio::from(&*borrowed));
+        }
         let mut child = command.spawn().map_err(|e| failed(e.to_string()))?;
         // The child runs briefly at normal priority; a failed demotion
         // ends it rather than letting it run unthrottled.

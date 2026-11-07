@@ -1,0 +1,9 @@
+probe "exec-provider-fail" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "/"
+        provider echo fail as=none
+        expect "1" eq "1"
+    }
+}

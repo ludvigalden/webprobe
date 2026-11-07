@@ -257,6 +257,10 @@ pub(crate) struct Execution<'a> {
     pub(crate) shots: PathBuf,
     /// The secret registry every emitter and the leak scan share.
     pub(crate) secrets: SecretVault,
+    /// How a `provider` step is served. `None` when nothing declared a
+    /// provider — vet refused every provider step before the lease, so
+    /// dispatch holds only the fail-closed name.
+    pub(crate) providers: Option<&'a mut dyn webprobe_provider::Host>,
 }
 
 /// The session-scope bindings a segment sees and leaves: every top-level
@@ -303,7 +307,7 @@ impl SessionScope {
 /// walk stays between the launch proof and the teardown, so the browser
 /// is torn down by the caller on every way out.
 pub(crate) fn execute(
-    execution: &Execution<'_>,
+    execution: &mut Execution<'_>,
     driver: &mut dyn BrowserDriver,
 ) -> Result<Vetted, Failure> {
     let Execution {
@@ -321,6 +325,7 @@ pub(crate) fn execute(
         downloads,
         shots,
         secrets,
+        providers,
     } = execution;
     // `guard external=block` claims request handling no executor
     // performs yet; `allow` is the one mode the truth already
@@ -365,6 +370,7 @@ pub(crate) fn execute(
         ignore_https_errors: program.process.ignore_https_errors,
         session: None,
         seeded: BTreeSet::new(),
+        providers: providers.take(),
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -393,7 +399,7 @@ pub(crate) fn execute(
 /// default page persist past the segment; a client cancellation or the
 /// session deadline aborts the walk at the next step boundary.
 pub(crate) fn execute_segment(
-    execution: &Execution<'_>,
+    execution: &mut Execution<'_>,
     driver: &mut dyn BrowserDriver,
     scope: &mut SessionScope,
 ) -> Result<Vetted, Failure> {
@@ -409,6 +415,7 @@ pub(crate) fn execute_segment(
         downloads,
         shots,
         secrets,
+        providers,
         ..
     } = execution;
     if !matches!(
@@ -465,6 +472,7 @@ pub(crate) fn execute_segment(
             default_context: true,
         }),
         seeded: seeded_names,
+        providers: providers.take(),
     };
     for limit in limits {
         interp.report.declare(*limit);
@@ -488,7 +496,10 @@ struct SessionMode {
     default_context: bool,
 }
 
-struct Interp<'a> {
+/// The interpreter's own lifetime (`'a`: what it borrows for the whole
+/// walk) and the shorter one the provider host borrows under (`'p`:
+/// the caller's dispatch scope).
+struct Interp<'a, 'p> {
     shared: &'a Shared,
     driver: &'a mut dyn BrowserDriver,
     base: Option<String>,
@@ -532,9 +543,11 @@ struct Interp<'a> {
     /// The names a segment was seeded with, so its harvest keeps only
     /// what it bound itself.
     seeded: BTreeSet<String>,
+    /// How a `provider` step is served, when the caller wired one.
+    providers: Option<&'p mut dyn webprobe_provider::Host>,
 }
 
-impl Interp<'_> {
+impl Interp<'_, '_> {
     /// Bind the header's params and serve origins before the first
     /// step. A param the caller neither set nor gave a default stays
     /// unbound: using it is a run-time error, never an empty value.
@@ -672,21 +685,124 @@ impl Interp<'_> {
         }
     }
 
-    /// `provider <name> <op>`: a consumer-owned provider call. No
-    /// provider transport exists in this build, so the call is refused
-    /// by name — the outcome D8 gives a provider that cannot be
-    /// reached — and no step of the run executes past it.
+    /// `provider <name> <op>`: a consumer-owned provider call over the
+    /// caller-wired transport. The value binds to `as=`; a
+    /// well-formed `ok:false` is a step error, an unreachable or
+    /// timed-out provider infrastructure.
     fn provider(&mut self, step: &Step) -> Result<Flow, Failure> {
-        let Step::Provider { provider, op, .. } = step else {
+        let Step::Provider {
+            provider,
+            op,
+            inputs,
+            ..
+        } = step
+        else {
             return Ok(Flow::Next);
         };
-        Err(Failure::coded(
-            Code::ProviderUnreachable,
-            format!(
-                "the provider `{provider}` cannot be reached, so `{op}` never runs: \
-                 no provider transport is wired into this build"
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let mut input = Vec::new();
+        for (name, value) in inputs {
+            let value = match value {
+                KdlValue::String(text) => match self.interp(text) {
+                    Ok(text) => serde_json::Value::String(text),
+                    Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+                },
+                KdlValue::Number(spelled) => serde_json::from_str(spelled)
+                    .unwrap_or_else(|_| serde_json::Value::String(spelled.clone())),
+                KdlValue::Bool(flag) => serde_json::Value::Bool(*flag),
+                KdlValue::Null => serde_json::Value::Null,
+                _ => {
+                    return self.error_flow(
+                        detail,
+                        &info,
+                        Code::UnsetVariable,
+                        "the provider input is not a scalar".to_owned(),
+                    );
+                }
+            };
+            input.push((name.clone(), value));
+        }
+        let Some(host) = self.providers.as_deref_mut() else {
+            // Nothing declared this provider and vet let the document
+            // through anyway: the call refuses by name, never a value.
+            return Err(self.provider_infra(
+                detail,
+                Code::ProviderUnreachable,
+                format!(
+                    "the provider `{provider}` cannot be reached: no transport is wired for it"
+                ),
+            ));
+        };
+        let via = host.via(provider);
+        detail.provider_via = Some(via);
+        let call = webprobe_provider::Call {
+            provider,
+            op,
+            input,
+            timeout_ms: info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS),
+            run: &self.runid,
+            step: &detail.path,
+        };
+        let outcome = host.call(call);
+        match outcome {
+            webprobe_provider::Outcome::Value(value, answer_secret) => {
+                let secret = info.secret || answer_secret;
+                let value = json_value(&value);
+                detail.observed = Some(value.render());
+                if let Some(into) = info.capture.as_deref() {
+                    detail.capture = Some(Capture::new(into, info.name.clone(), secret));
+                    let source = secret.then_some(SecretSource::Provider);
+                    self.bind(into, value, source);
+                }
+                detail.duration_ms = Some(elapsed_ms(started));
+                let reporting = info.show != SchemaShow::None;
+                if reporting {
+                    detail.show = Some(show_report(info.show));
+                }
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if reporting {
+                    record = record.reporting();
+                }
+                self.record(record);
+                Ok(Flow::Next)
+            }
+            webprobe_provider::Outcome::Failed { code, message } => self.error_flow(
+                detail,
+                &info,
+                Code::ProviderOpFailed,
+                format!("the provider answered `{code}`: {message}"),
             ),
-        ))
+            webprobe_provider::Outcome::OpUnknown { op, ops } => self.error_flow(
+                detail,
+                &info,
+                Code::ProviderOpUnknown,
+                format!(
+                    "the provider declares the ops [{}], and `{op}` is not among them",
+                    ops.join(", ")
+                ),
+            ),
+            webprobe_provider::Outcome::Timeout(why) => {
+                Err(self.provider_infra(detail, Code::ProviderTimeout, why))
+            }
+            webprobe_provider::Outcome::Unreachable(why) => {
+                Err(self.provider_infra(detail, Code::ProviderUnreachable, why))
+            }
+        }
+    }
+
+    /// An infrastructure failure at a provider step: the step records
+    /// its error, then the failure ends the run by name.
+    fn provider_infra(&mut self, mut detail: Detail, code: Code, message: String) -> Failure {
+        detail.observed = Some(message.clone());
+        detail.duration_ms = Some(0);
+        self.record(
+            Record::new(Status::Error, None)
+                .with_detail(detail)
+                .with_code(code),
+        );
+        Failure::coded(code, message)
     }
 
     /// One step. Infrastructure failures end the run; step errors are
@@ -3756,6 +3872,32 @@ fn info(step: &Step) -> Info {
 
 fn is_container(step: &Step) -> bool {
     children_of(step).is_some() || matches!(step, Step::If { .. })
+}
+
+/// Every `provider` step a body of steps holds, each name with the site
+/// it was written at: the names a vet checks against the session's
+/// claims and the manifest, before the lease.
+pub(crate) fn provider_calls(steps: &[Step]) -> Vec<(String, Site)> {
+    fn walk(steps: &[Step], found: &mut Vec<(String, Site)>) {
+        for step in steps {
+            if let Step::Provider { site, provider, .. } = step {
+                found.push((provider.clone(), site.clone()));
+            }
+            if let Some(children) = children_of(step) {
+                walk(children, found);
+            }
+            if let Step::If {
+                then, otherwise, ..
+            } = step
+            {
+                walk(then, found);
+                walk(otherwise, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(steps, &mut found);
+    found
 }
 
 fn children_of(step: &Step) -> Option<&[Step]> {

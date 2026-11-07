@@ -2,7 +2,6 @@ probe "drive-unknown-light" {
     class light
     base "https://site.example.test"
     page {
-        provider inbox otp as=code
         goto "/"
         text "css=h1" as=title
         expect "${title}" contains "Example"

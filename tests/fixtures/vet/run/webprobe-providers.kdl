@@ -1,0 +1,3 @@
+provider-spec inbox {
+    command "unreachable.py"
+}

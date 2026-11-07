@@ -1,5 +1,5 @@
 description: >-
   Validate a webprobe document read from stdin without leasing a browser
   (`webprobe vet`; exit 0 valid, 2 refused, 4 infrastructure, 6 usage).
-entrypoint: ["webprobe", "vet"]
+entrypoint: ['webprobe', 'vet']
 read_only: true

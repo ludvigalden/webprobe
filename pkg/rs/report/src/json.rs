@@ -175,6 +175,9 @@ pub(crate) fn event_object(event: &Event) -> String {
                     .map_or(Value::Null, |ms| Value::int(ms as i64)),
             );
             object.field("class", Value::opt_str(detail.class.as_deref()));
+            if let Some(via) = detail.provider_via {
+                object.field("provider_via", Value::str(via));
+            }
             if let Some(cause) = step.not_run_cause() {
                 object.field("not_run", Value::str(cause.spelling()));
             }

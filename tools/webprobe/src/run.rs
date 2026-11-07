@@ -51,6 +51,11 @@ pub(crate) struct RunArgs {
     /// repeatable, last wins
     #[arg(long = "set", value_name = "NAME=VALUE", value_parser = set_of)]
     sets: Vec<(String, String)>,
+    /// The provider manifest the document's `provider` steps serve,
+    /// overriding `$WEBPROBE_PROVIDERS` and the document root's own
+    /// `webprobe-providers.kdl`
+    #[arg(long, value_name = "FILE")]
+    providers: Option<PathBuf>,
     /// Stop at the first non-passing matrix cell instead of running
     /// every cell; the cells left unrun are declared elisions
     #[arg(long)]
@@ -170,7 +175,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     // A managed version's in-use lock outlives the grant: it is dropped
     // only after the decision below has released the lease.
     let mut inuse = None;
-    let outcome = match crate::vet_document(root, shared, args.class) {
+    let outcome = match crate::vet_document(root, shared, args.class, args.providers) {
         Err(failure) => Err(failure),
         Ok((vetted, None)) => Ok(vetted),
         Ok((vetted, Some(accepted))) => {

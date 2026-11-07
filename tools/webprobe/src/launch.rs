@@ -308,7 +308,25 @@ fn browser(
     crate::run::record_launch(shared, observed)?;
     let queued_ms = interrupt::lock(shared).queued_ms;
     let secrets = interrupt::lock(shared).secrets.clone();
-    let execution = exec::Execution {
+    // The manifest-served provider host, when the run accepted a
+    // manifest: one process per provider, lazily started under the
+    // grant, stopped and its logs scrubbed before the teardown.
+    let mut providers = accepted.manifest.as_ref().map(|manifest| {
+        let vault = secrets.clone();
+        webprobe_provider::subprocess::Subprocess::new(
+            manifest.clone(),
+            Box::new(GrantLauncher { shared }),
+            accepted.tree.path().join("logs"),
+            Box::new(move |text: &mut String| {
+                let _ = vault.redact(text);
+            }),
+        )
+    });
+    let hosted: Option<&mut dyn webprobe_provider::Host> = match providers.as_mut() {
+        Some(host) => Some(host),
+        None => None,
+    };
+    let mut execution = exec::Execution {
         program: &accepted.program,
         shared,
         runid: accepted.tree.id(),
@@ -323,9 +341,13 @@ fn browser(
         downloads: accepted.tree.path().join("downloads"),
         shots: accepted.tree.path().join("shots"),
         secrets,
+        providers: hosted,
     };
     let mut page = CdpPage::new(driver);
-    let executed = exec::execute(&execution, &mut page);
+    let executed = exec::execute(&mut execution, &mut page);
+    if let Some(host) = providers.as_mut() {
+        host.finish();
+    }
     // The whole teardown — targets closed, websocket closed gracefully,
     // reader joined, child stopped — before the grant can leave the
     // slot and end the scope. It runs on the failure paths too.
@@ -443,6 +465,22 @@ pub(crate) fn without_grant() -> Failure {
         Code::LaunchWithoutGrant,
         "no grant is held for the launch".to_owned(),
     )
+}
+
+/// How a provider subprocess starts: under the run's held grant, like
+/// the browser, inside its scope — the one spawn the lease owns.
+pub(crate) struct GrantLauncher<'a> {
+    pub(crate) shared: &'a Shared,
+}
+
+impl webprobe_provider::subprocess::Launcher for GrantLauncher<'_> {
+    fn launch(&self, program: webprobe_lease::Program) -> Result<std::process::Child, String> {
+        let run = interrupt::lock(self.shared);
+        let Slot::Granted(holding) = &run.lease else {
+            return Err("no grant is held for the provider".to_owned());
+        };
+        webprobe_lease::launch(&holding.grant, program).map_err(|error| error.to_string())
+    }
 }
 
 /// The driver's failures onto the exit table: the named backend codes
