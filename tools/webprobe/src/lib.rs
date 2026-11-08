@@ -194,12 +194,37 @@ pub(crate) struct Output {
     /// under; overrides the header's `root`
     #[arg(long, value_name = "DIR")]
     pub(crate) root: Option<PathBuf>,
+    /// The engine `class full` runs beside the class: `chromium` (the
+    /// default), `firefox` or `webkit`, never chosen automatically. A
+    /// light document refuses an engine. Default `WEBPROBE_ENGINE`
+    #[arg(long, value_name = "ENGINE", value_parser = crate::browsers::engine_of)]
+    pub(crate) engine: Option<crate::browsers::Engine>,
     /// The output encoding
     #[arg(long, value_parser = format_of, default_value = Format::DEFAULT.spelling())]
     pub(crate) format: Format,
     /// The verbosity level; defaults to `WEBPROBE_LEVEL`, then `steps`
     #[arg(long, value_parser = level_of)]
     pub(crate) level: Option<Level>,
+}
+
+/// The engine, the `--engine` flag before the `WEBPROBE_ENGINE`
+/// environment value; absent when neither is given. An unusable
+/// environment value is usage, never ignored.
+pub(crate) fn engine_flag_or_env(
+    flag: Option<crate::browsers::Engine>,
+) -> Result<crate::browsers::Engine, String> {
+    if let Some(engine) = flag {
+        return Ok(engine);
+    }
+    match std::env::var(crate::browsers::resolve::ENGINE_ENV) {
+        Err(std::env::VarError::NotPresent) => Ok(crate::browsers::Engine::Chromium),
+        Err(std::env::VarError::NotUnicode(_)) => Err(format!(
+            "{} is not valid Unicode: expected chromium, firefox or webkit",
+            crate::browsers::resolve::ENGINE_ENV
+        )),
+        Ok(value) => crate::browsers::engine_of(&value)
+            .map_err(|why| format!("{}: {why}", crate::browsers::resolve::ENGINE_ENV)),
+    }
 }
 
 pub(crate) fn format_of(word: &str) -> Result<Format, String> {
@@ -461,7 +486,14 @@ fn vet(output: Output, shared: &Shared) -> Exit {
         return Exit::Usage;
     };
     let vault = interrupt::lock(shared).secrets.clone();
-    let outcome = vet_document(root, shared, None, None).map(|(vetted, _)| vetted);
+    let outcome = match engine_flag_or_env(output.engine) {
+        Ok(engine) => vet_document(root, shared, None, None, engine).map(|(vetted, _)| vetted),
+        Err(message) => {
+            decide_usage(shared, &message);
+            eprintln!("webprobe: {message}");
+            return Exit::Usage;
+        }
+    };
     let (events, mut said) = decide(outcome, shared);
     for message in said.drain(..) {
         eprintln!("webprobe: {message}");
@@ -743,6 +775,7 @@ pub(crate) fn vet_document(
     shared: &Shared,
     class: Option<webprobe_plan::Class>,
     providers_flag: Option<PathBuf>,
+    engine: crate::browsers::Engine,
 ) -> Result<(Vetted, Option<Accepted>), Failure> {
     let verb = interrupt::lock(shared).verb;
     let bytes = input::read_stdin()?;
@@ -833,7 +866,13 @@ pub(crate) fn vet_document(
         let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
         return Ok((Vetted { events, verdict }, None));
     }
-    match webprobe_plan::lower(&reading, &root, &webprobe_driver::LIGHT, class) {
+    match webprobe_plan::lower(
+        &reading,
+        &root,
+        &webprobe_driver::LIGHT,
+        class,
+        engine.declaration(),
+    ) {
         Ok(plan) => {
             let reserve_events = vet_reservation(&plan, &shown)?;
             let (provider_events, manifest) = vet_providers(
@@ -862,7 +901,7 @@ pub(crate) fn vet_document(
                 provenance.set_class(&class, source);
             }
             let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
-            let verdict = VerdictRecord::new(Exit::Pass)
+            let mut verdict = VerdictRecord::new(Exit::Pass)
                 .with_reason(format!(
                     "accepted: {} check sites, {} imports, wait cap {} ms",
                     plan.check_sites(),
@@ -876,6 +915,9 @@ pub(crate) fn vet_document(
                 .with_field("check_sites", Value::int(plan.check_sites() as i64))
                 .with_field("imports", Value::int(plan.imports() as i64))
                 .with_field("wait_cap_ms", Value::int(plan.wait_cap_ms() as i64));
+            if engine != crate::browsers::Engine::Chromium {
+                verdict = verdict.with_field("engine", Value::str(engine.spelling()));
+            }
             let accepted = Accepted {
                 class: lease_class(plan.class()),
                 class_source: match plan.class_source() {

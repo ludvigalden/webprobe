@@ -167,15 +167,24 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
             return Exit::Usage;
         }
     };
+    let engine = match crate::engine_flag_or_env(args.output.engine) {
+        Ok(engine) => engine,
+        Err(message) => {
+            crate::decide_usage(shared, &message);
+            eprintln!("webprobe: {message}");
+            return Exit::Usage;
+        }
+    };
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
         variant,
+        engine,
     };
-    // A managed version's in-use lock outlives the grant: it is dropped
-    // only after the decision below has released the lease.
+    // An engine under a light class is refused by the plan's engine
+    // pass inside vet, one named refusal whatever made the class light.
     let mut inuse = None;
-    let outcome = match crate::vet_document(root, shared, args.class, args.providers) {
+    let outcome = match crate::vet_document(root, shared, args.class, args.providers, engine) {
         Err(failure) => Err(failure),
         Ok((vetted, None)) => Ok(vetted),
         Ok((vetted, Some(accepted))) => {
@@ -258,6 +267,25 @@ fn launched(
                  with --browser-path; name one binary, not both"
                     .to_owned(),
             ));
+        }
+    }
+    // An engine beside the class is the same shape of choice: it
+    // selects the engine kind's managed install, never an override,
+    // and never a chromium variant spelling.
+    if overrides.engine != crate::browsers::Engine::Chromium {
+        if resolve::given(Class::Full, overrides).is_some() {
+            return Err(Failure::usage(format!(
+                "--engine {} selects the managed install, so it cannot combine with \
+                 --browser-path; name one binary, not both",
+                overrides.engine.spelling()
+            )));
+        }
+        if overrides.variant.is_some() {
+            return Err(Failure::usage(format!(
+                "--engine {} names an engine build, so it cannot combine with --variant, which \
+                 names a chromium one",
+                overrides.engine.spelling()
+            )));
         }
     }
     let resolved = match resolve::resolve(accepted.class, overrides) {

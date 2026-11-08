@@ -173,6 +173,7 @@ fn checked(
         browser_path: args.browser_path.clone(),
         light_binary: args.light_binary.clone(),
         variant: None,
+        engine: crate::browsers::Engine::Chromium,
     };
     let mut checks = vec![path_check()];
     let mut usable_override = [false; 2];
@@ -197,10 +198,10 @@ fn checked(
                 let overridden = match kind {
                     Kind::Chromium => usable_override[0],
                     Kind::Lightpanda => usable_override[1],
-                    // An override never substitutes for the variant:
-                    // a run that selects the shell resolves this kind
-                    // and nothing else.
-                    Kind::HeadlessShell => false,
+                    // An override never substitutes for the variant or
+                    // an engine: a run that selects the shell or an
+                    // engine resolves that kind and nothing else.
+                    _ => false,
                 };
                 let found = kind_checks(root_real.as_deref(), kind, &manifest, overridden);
                 checks.extend(found.checks);
@@ -503,6 +504,14 @@ fn absent_check(kind: Kind, overridden: bool) -> Check {
                 resolve::VARIANT_ENV
             ),
         ),
+        Kind::Firefox | Kind::Webkit => Check::ok(
+            name,
+            format!(
+                "{why}; runs select it only through --engine {} or {}, never automatically",
+                kind.spelling(),
+                resolve::ENGINE_ENV
+            ),
+        ),
         Kind::Lightpanda => Check::fail(
             name,
             Some(Code::LightpandaMissing.spelling()),
@@ -525,7 +534,9 @@ fn absent_check(kind: Kind, overridden: bool) -> Check {
 fn missing_code(kind: Kind) -> Code {
     match kind {
         Kind::Lightpanda => Code::LightpandaMissing,
-        Kind::Chromium | Kind::HeadlessShell => Code::BrowserInstallMissing,
+        Kind::Chromium | Kind::HeadlessShell | Kind::Firefox | Kind::Webkit => {
+            Code::BrowserInstallMissing
+        }
     }
 }
 
@@ -601,7 +612,9 @@ fn install_check(
                     Some(GOOGLE_LINUX_POLICY) | Some(CFT_LINUX_POLICY)
                 )
         }
-        Kind::Lightpanda => info.branding.is_none() && info.policy_path.is_none(),
+        Kind::Lightpanda | Kind::Firefox | Kind::Webkit => {
+            info.branding.is_none() && info.policy_path.is_none()
+        }
     };
     if !recognised {
         return Err(Failure::coded(
@@ -1305,7 +1318,7 @@ fn launch_check(current: &Current, shared: &Shared, emitter: &mut crate::Termina
     let name = format!("launch:{}/{}", current.kind.spelling(), current.version);
     let class = match current.kind {
         Kind::Lightpanda => Class::Light,
-        Kind::Chromium | Kind::HeadlessShell => Class::Full,
+        _ => Class::Full,
     };
     let (resolved, _inuse) = match resolve::managed(class, current.kind) {
         Ok(found) => found,

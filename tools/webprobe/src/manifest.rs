@@ -20,7 +20,7 @@ const MANIFEST_KEYS: [&str; 3] = ["schemaVersion", "provenance", "entries"];
 const ENTRY_KEYS: [&str; 9] = [
     "kind", "os", "arch", "version", "revision", "url", "sha256", "size", "branding",
 ];
-const PROVENANCE_KEYS: [&str; 8] = [
+const PROVENANCE_KEYS: [&str; 12] = [
     "built",
     "chromium_source",
     "chromium_sha256",
@@ -29,6 +29,10 @@ const PROVENANCE_KEYS: [&str; 8] = [
     "headless_shell_source",
     "lightpanda_source",
     "lightpanda_sha256",
+    "firefox_source",
+    "webkit_source",
+    "playwright_sha256",
+    "webkit_macos",
 ];
 
 /// Parse the embedded manifest.
@@ -75,7 +79,9 @@ impl std::error::Error for ManifestError {}
 
 /// The browser an entry installs. The headless shell is its own kind,
 /// not a variant of chromium: it installs beside `chromium/` under its
-/// own directory and is selected only by an explicit variant.
+/// own directory and is selected only by an explicit variant. Firefox
+/// and WebKit are engine kinds: full-class renderers selected beside
+/// the class through `--engine`, each its own install directory.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -85,10 +91,22 @@ pub enum Kind {
     /// branding discipline, a lighter headless-only binary.
     HeadlessShell,
     Lightpanda,
+    /// The pinned playwright CDN Firefox build, the `--engine firefox`
+    /// full-class renderer.
+    Firefox,
+    /// The pinned playwright CDN WebKit build, the `--engine webkit`
+    /// full-class renderer.
+    Webkit,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 3] = [Kind::Chromium, Kind::HeadlessShell, Kind::Lightpanda];
+    pub const ALL: [Kind; 5] = [
+        Kind::Chromium,
+        Kind::HeadlessShell,
+        Kind::Lightpanda,
+        Kind::Firefox,
+        Kind::Webkit,
+    ];
 
     /// Whether the kind is a Chrome for Testing chromium build, which
     /// carries a revision and a branding.
@@ -101,6 +119,8 @@ impl Kind {
             Kind::Chromium => "chromium",
             Kind::HeadlessShell => "headless-shell",
             Kind::Lightpanda => "lightpanda",
+            Kind::Firefox => "firefox",
+            Kind::Webkit => "webkit",
         }
     }
 
@@ -173,8 +193,11 @@ impl Branding {
 }
 
 /// The one URL an entry may name: the full Chrome for Testing zip, the
-/// Chrome for Testing headless-shell zip, or the bare lightpanda release
-/// asset, for exactly this version.
+/// Chrome for Testing headless-shell zip, the bare lightpanda release
+/// asset, or the pinned playwright CDN engine zip, for exactly this
+/// version. The engine builds are keyed by playwright's build revision,
+/// not by the browser version, so the revision is pinned beside the
+/// version as a constant of the manifest build.
 pub fn artifact_url(kind: Kind, os: Os, arch: Arch, version: &str) -> String {
     match kind {
         Kind::Chromium | Kind::HeadlessShell => {
@@ -195,6 +218,45 @@ pub fn artifact_url(kind: Kind, os: Os, arch: Arch, version: &str) -> String {
                 os.spelling()
             )
         }
+        Kind::Firefox | Kind::Webkit => {
+            let (engine, revision) = match kind {
+                Kind::Firefox => ("firefox", FIREFOX_BUILD),
+                _ => ("webkit", WEBKIT_BUILD),
+            };
+            format!(
+                "{PLAYWRIGHT_CDN_ORIGIN}/{engine}/{revision}/{engine}-{}.zip",
+                playwright_platform(kind, os, arch)
+            )
+        }
+    }
+}
+
+/// The playwright CDN builds the engine entries pin.
+const PLAYWRIGHT_CDN_ORIGIN: &str = "https://cdn.playwright.dev/dbazure/download/playwright/builds";
+/// The Firefox build of playwright 1.65.0's browsers.json.
+const FIREFOX_BUILD: &str = "1572";
+/// The WebKit build of playwright 1.65.0's browsers.json (the linux
+/// revision; the mac revision is overridden and macos stays unpinned).
+const WEBKIT_BUILD: &str = "2388";
+
+/// Playwright's name for an engine platform.
+fn playwright_platform(kind: Kind, os: Os, arch: Arch) -> &'static str {
+    let arch = match arch {
+        Arch::Arm64 => "-arm64",
+        Arch::X64 => "",
+    };
+    match (kind, os, arch) {
+        (Kind::Firefox, Os::Linux, "") => "ubuntu-24.04",
+        (Kind::Firefox, Os::Linux, "-arm64") => "ubuntu-24.04-arm64",
+        (Kind::Firefox, Os::Macos, "") => "mac",
+        (Kind::Firefox, Os::Macos, "-arm64") => "mac-arm64",
+        // WebKit's mac zips are macOS-version-specific and ride an
+        // overridden revision; no macos webkit build is pinned, so this
+        // spelling is never the expected URL of a pinned entry.
+        (Kind::Webkit, Os::Linux, "") => "ubuntu-24.04",
+        (Kind::Webkit, Os::Linux, "-arm64") => "ubuntu-24.04-arm64",
+        (Kind::Webkit, Os::Macos, _) => "mac-unpinned",
+        _ => "unreachable",
     }
 }
 
@@ -492,6 +554,13 @@ fn entry(index: usize, value: &Value, origin: Origin) -> Result<Entry, ManifestE
         os.spelling(),
         arch.spelling()
     );
+    if matches!((kind, os), (Kind::Webkit, Os::Macos)) {
+        return Err(ManifestError::at(
+            &at,
+            "no macos webkit build is pinned: playwright overrides the mac revision with \
+             macOS-version-specific zips whose browserVersion publishes no recordable fact",
+        ));
+    }
 
     let version = text("version")?;
     if version.to_ascii_lowercase().contains("latest") {

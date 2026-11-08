@@ -188,11 +188,97 @@ const _: () = assert!(
     "the conservative full set is every capability"
 );
 
+/// The firefox engine at the pinned build 159.0. Every entry is `No`:
+/// no capability of this engine has been verified through webprobe's
+/// driver, and an unverified capability is refused, never assumed. The
+/// `No`s record absent verification, not absent capability — each flips
+/// to its recorded fact when the engine's driver surface lands.
+pub const FIREFOX: Declaration = declare(&[
+    (Dom, No),
+    (Js, No),
+    (ConsoleEvents, No),
+    (NetworkEvents, No),
+    (FetchRouting, No),
+    (CookieJar, No),
+    (InputElement, No),
+    (Keyboard, No),
+    (EmulationViewport, No),
+    (EmulationEnvironment, No),
+    (CertIgnore, No),
+    (SwBlock, No),
+    (SwRegister, No),
+    (Downloads, No),
+    (AxTree, No),
+    (CspEvents, No),
+    (Layout, No),
+    (Paint, No),
+    (MediaEmulation, No),
+    (Animations, No),
+    (HoverElement, No),
+    (PointerCoordinate, No),
+    (ScrollCoordinate, No),
+    (MultiPageContext, No),
+    (PersistentProfile, No),
+    (Extensions, No),
+    (ClientCert, No),
+    (EvalScript, No),
+    (TextZoom, No),
+]);
+
+/// The webkit engine at the pinned build (the binary's own version
+/// channel prints WPE WebKit 2.55.0). Every entry is `No`, for the same
+/// reason as firefox's: recorded absent verification, not absent
+/// capability.
+pub const WEBKIT: Declaration = declare(&[
+    (Dom, No),
+    (Js, No),
+    (ConsoleEvents, No),
+    (NetworkEvents, No),
+    (FetchRouting, No),
+    (CookieJar, No),
+    (InputElement, No),
+    (Keyboard, No),
+    (EmulationViewport, No),
+    (EmulationEnvironment, No),
+    (CertIgnore, No),
+    (SwBlock, No),
+    (SwRegister, No),
+    (Downloads, No),
+    (AxTree, No),
+    (CspEvents, No),
+    (Layout, No),
+    (Paint, No),
+    (MediaEmulation, No),
+    (Animations, No),
+    (HoverElement, No),
+    (PointerCoordinate, No),
+    (ScrollCoordinate, No),
+    (MultiPageContext, No),
+    (PersistentProfile, No),
+    (Extensions, No),
+    (ClientCert, No),
+    (EvalScript, No),
+    (TextZoom, No),
+]);
+
+/// The conservative firefox set: no firefox revision has a verified
+/// entry, so the worst case is the all-No declaration itself.
+pub const CONSERVATIVE_FIREFOX: Declaration = FIREFOX;
+
+/// The conservative webkit set: no webkit revision has a verified
+/// entry, so the worst case is the all-No declaration itself.
+pub const CONSERVATIVE_WEBKIT: Declaration = WEBKIT;
+
 /// The versions the declarations were recorded against. The
 /// declaration follows the binary, never the class declared for it: a
 /// lightpanda under a full declaration still refuses what only a
 /// rendering engine has.
-const VERIFIED: &[(&str, Declaration)] = &[("1.0.2", LIGHT), ("156.0.8078.73", FULL)];
+const VERIFIED: &[(&str, Declaration)] = &[
+    ("1.0.2", LIGHT),
+    ("156.0.8078.73", FULL),
+    ("159.0", FIREFOX),
+    ("2.55.0", WEBKIT),
+];
 
 /// The declaration a verified version was recorded against.
 fn recorded(version: &str) -> Option<Declaration> {
@@ -261,9 +347,21 @@ impl Identity {
                 _ => "conservative-full",
             };
         }
-        match self.declaration(class) {
-            LIGHT => "light",
-            _ => "full",
-        }
+        // The name follows the recorded version, never the value: two
+        // engines can carry byte-identical declarations, and only the
+        // version they were recorded against tells them apart.
+        name_of(&self.version).unwrap_or("full")
+    }
+}
+
+/// The name a verified version's declaration prints as; one row per
+/// `VERIFIED` entry, the pairing the table's own order keeps honest.
+fn name_of(version: &str) -> Option<&'static str> {
+    match version {
+        "1.0.2" => Some("light"),
+        "156.0.8078.73" => Some("full"),
+        "159.0" => Some("firefox"),
+        "2.55.0" => Some("webkit"),
+        _ => None,
     }
 }

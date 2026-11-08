@@ -23,7 +23,10 @@ mod waits;
 
 pub use ax::{AxMatch, matches_over};
 pub use context::{CookieRecord, CookieWrite, ResponseRecord, RouteRule};
-pub use declare::{CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, FULL, Identity, LIGHT};
+pub use declare::{
+    CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
+    FULL, Identity, LIGHT, WEBKIT,
+};
 pub use error::Error;
 pub use geometry::Shot;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};

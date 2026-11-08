@@ -185,14 +185,18 @@ pub enum LowerError {
 /// is the light class's capability declaration, consulted only when the
 /// effective class is light. `command_line` is the class the command
 /// line declared: it raises a light document to full, and a value that
-/// would lower a declared class is refused.
+/// would lower a declared class is refused. `engine` is the engine the
+/// command line selected besides the class (`--engine firefox`,
+/// `--engine webkit`): its spelling and capability declaration, `None`
+/// for the default chromium engine.
 pub fn lower(
     reading: &Reading<Item>,
     root: &Path,
     light: &Declaration,
     command_line: Option<Class>,
+    engine: Option<(&str, &Declaration)>,
 ) -> Result<Plan, LowerError> {
-    lower_document(reading, root, light, command_line, true)
+    lower_document(reading, root, light, command_line, engine, true)
 }
 
 /// Lower one session segment: the same rules as a document, except a
@@ -205,7 +209,7 @@ pub fn lower_segment(
     light: &Declaration,
     command_line: Option<Class>,
 ) -> Result<Plan, LowerError> {
-    lower_document(reading, root, light, command_line, false)
+    lower_document(reading, root, light, command_line, None, false)
 }
 
 fn lower_document(
@@ -213,6 +217,7 @@ fn lower_document(
     root: &Path,
     light: &Declaration,
     command_line: Option<Class>,
+    engine: Option<(&str, &Declaration)>,
     refuse_vacuous: bool,
 ) -> Result<Plan, LowerError> {
     if reading.failed() {
@@ -256,6 +261,7 @@ fn lower_document(
     let expanded = lowering.expand()?;
     lowering.axes(&expanded);
     lowering.classes(&header, &expanded, light);
+    lowering.engines(&header, &expanded, engine);
     lowering.forbidden(&header, &expanded);
     steps::check(&mut lowering, &header);
     scope::check(&mut lowering)?;
@@ -708,6 +714,65 @@ impl<'r> Lowering<'_, 'r> {
             && let Some(probe) = self.probe()
         {
             steps::light_cardinality(self, probe);
+        }
+    }
+
+    /// The engine the command line selected beside the class. Engines
+    /// are full-class renderers, so an engine under an effective light
+    /// class is a refusal; under full, every reached step is judged
+    /// against the engine's declaration.
+    fn engines(&mut self, header: &Header, expanded: &[At], engine: Option<(&str, &Declaration)>) {
+        let Some((name, declaration)) = engine else {
+            return;
+        };
+        if header.class == Class::Light {
+            let site = header
+                .class_site
+                .clone()
+                .or_else(|| {
+                    self.probe()
+                        .map(|probe| self.forest.node(probe).site.clone())
+                })
+                .unwrap_or_else(|| {
+                    let entry = &self.forest.docs[0];
+                    entry.nodes.first().map_or_else(
+                        || crate::refusal::Site::new(&entry.path, 1, 1),
+                        |node| node.site.clone(),
+                    )
+                });
+            self.refusals.push(
+                Code::EngineUnderLight,
+                &site,
+                format!(
+                    "`--engine {name}` names a full-class engine, but the document runs on class \
+                     light; the light engine is lightpanda alone and has no engine axis"
+                ),
+            );
+            return;
+        }
+        for at in expanded {
+            let node = self.forest.node(*at);
+            let step = node.name.clone();
+            let locators = steps::locator_needs(&step, node);
+            let needs = match class::needs(&step, node.item) {
+                Need::Flags(needs) => needs.union(locators),
+                Need::Opaque(needs) => needs.union(locators),
+                Need::None | Need::Form => locators,
+            };
+            let (no, pending) = declaration.missing(needs);
+            if no.is_empty() && pending.is_empty() {
+                continue;
+            }
+            let missing = spelled(no.union(pending));
+            self.refuse(
+                Code::EngineLacksCapability,
+                *at,
+                format!(
+                    "`{step}` in this form needs {missing}, which the {name} engine's declaration \
+                     does not carry; an engine capability is declared only from recorded driver \
+                     facts, so the step runs on the default chromium engine or not at all"
+                ),
+            );
         }
     }
 

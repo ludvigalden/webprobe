@@ -1,0 +1,7 @@
+probe "engine-lacks-capability" {
+    page {
+        goto "https://site.example.test/"
+        text "css=h1" as=title
+        expect "${title}" ne ""
+    }
+}

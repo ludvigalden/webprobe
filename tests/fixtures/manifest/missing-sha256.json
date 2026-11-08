@@ -8,7 +8,11 @@
     "chromium_playwright_cdn": "https://cdn.playwright.dev/builds/cft/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip answers 307 with the same https://storage.googleapis.com/chrome-for-testing-public object as its location; the manifest pins that object directly",
     "headless_shell_source": "Chrome for Testing headless shell 156.0.8078.73 (revision 1706539), the chrome-headless-shell-<platform>.zip build of the same release, pinned from https://storage.googleapis.com/chrome-for-testing-public beside the full build and listed in the same version document; installable only through browsers install --variant headless-shell and runnable only through an explicit variant selection",
     "lightpanda_source": "lightpanda 1.0.2 release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/1.0.2: pinned and installable, not the light-class default",
-    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size"
+    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size",
+    "firefox_source": "fixture",
+    "webkit_source": "fixture",
+    "playwright_sha256": "fixture",
+    "webkit_macos": "fixture"
   },
   "entries": [
     {

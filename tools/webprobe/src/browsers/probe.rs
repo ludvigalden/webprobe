@@ -41,6 +41,15 @@ impl<'a> Target<'a> {
 /// How long the probe may take before it is killed and refused.
 const PROBE_TIMEOUT_MS: u64 = 30_000;
 const PROBE_POLL_MS: u64 = 50;
+
+/// The arguments the version probe passes the binary, per kind.
+fn probe_arguments(kind: Kind) -> &'static [&'static str] {
+    match kind {
+        Kind::Lightpanda => &["version"],
+        Kind::Webkit => &["--headless", "--version"],
+        _ => &["--version"],
+    }
+}
 /// A version line is short; anything longer is not one.
 const OUTPUT_MAX_BYTES: u64 = 4096;
 /// The grant covers only the probe.
@@ -70,12 +79,14 @@ pub(crate) fn version(
     let ran = grant.and_then(|grant| {
         let home = staging.join("home");
         crate::browsers::root::make_dirs(&home)?;
-        let argument = match entry.kind {
-            Kind::Lightpanda => "version",
-            _ => "--version",
-        };
-        let program = Program::new(binary)
-            .arg(argument)
+        let mut program = Program::new(binary);
+        // The webkit launcher needs --headless to select the WPE build,
+        // the only one whose version form runs without a display; the
+        // recorded fact is its own `WPE WebKit <version>` line.
+        for argument in probe_arguments(entry.kind) {
+            program = program.arg(argument);
+        }
+        let program = program
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
@@ -100,7 +111,9 @@ pub(crate) fn version(
     }
     let expected_prefix = match entry.kind {
         Kind::Chromium | Kind::HeadlessShell => Some("Google Chrome for Testing "),
-        _ => None,
+        Kind::Firefox => Some("Mozilla Firefox "),
+        Kind::Webkit => Some("WPE WebKit "),
+        Kind::Lightpanda => None,
     };
     let line = output.trim();
     let named = line.split_whitespace().any(|token| token == entry.version);
@@ -109,10 +122,7 @@ pub(crate) fn version(
         return Err(unverifiable(format!(
             "`{} {}` printed {line:?}, which does not name {}",
             binary.display(),
-            match entry.kind {
-                Kind::Lightpanda => "version",
-                _ => "--version",
-            },
+            probe_arguments(entry.kind).join(" "),
             entry.label
         )));
     }

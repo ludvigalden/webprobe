@@ -1,14 +1,18 @@
 {
   "schemaVersion": 1,
   "provenance": {
-    "built": "2026-11-04",
+    "built": "2026-11-08",
     "chromium_source": "Chrome for Testing stable 156.0.8078.73 (revision 1706539), pinned directly from https://storage.googleapis.com/chrome-for-testing-public: the full chrome-<platform>.zip build; the revision and every URL are confirmed against the version document https://googlechromelabs.github.io/chrome-for-testing/156.0.8078.73.json",
     "chromium_sha256": "computed by the manifest build over each downloaded artifact and cross-checked against the GCS x-goog-hash md5; Chrome for Testing publishes no sha256, and the md5 is a build-time check only, never trusted at install",
     "chromium_linux_arm64": "re-verified present on 2026-10-28: the linux-arm64 artifact answers 200 and the version document lists it; the earlier premise that Chrome for Testing ships no linux-arm64 build is stale, so the rule to use Chrome for Testing wherever it exists applies to linux-arm64 too",
     "chromium_playwright_cdn": "https://cdn.playwright.dev/builds/cft/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip answers 307 with the same https://storage.googleapis.com/chrome-for-testing-public object as its location; the manifest pins that object directly",
     "headless_shell_source": "Chrome for Testing headless shell 156.0.8078.73 (revision 1706539), the chrome-headless-shell-<platform>.zip build of the same release, pinned from https://storage.googleapis.com/chrome-for-testing-public beside the full build and listed in the same version document; installable only through browsers install --variant headless-shell and runnable only through an explicit variant selection",
     "lightpanda_source": "lightpanda 1.0.2 release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/1.0.2: pinned and installable, not the light-class default",
-    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size"
+    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size",
+    "firefox_source": "playwright CDN pinned Firefox build 1572 (playwright 1.65.0 browsers.json, browserVersion 159.0, confirmed by the binary's own Mozilla Firefox 159.0 version line), pinned from https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572: the firefox-<platform>.zip builds; installable only through browsers install --engine firefox and runnable only through an explicit engine selection; Firefox is MPL-2.0",
+    "webkit_source": "playwright CDN pinned WebKit build 2388 (playwright 1.65.0 browsers.json, browserVersion 27.2; the binary's own headless version channel prints WPE WebKit 2.55.0, which is the recorded pin), pinned from https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388: the webkit-ubuntu-24.04.zip builds; installable only through browsers install --engine webkit; WebKit is LGPL-2.1/BSD-2-Clause family licensing and the playwright build scripts are Apache-2.0",
+    "playwright_sha256": "computed by the manifest build over each downloaded engine artifact; the playwright CDN publishes no checksums, and every sha256 here is over the bytes as downloaded",
+    "webkit_macos": "no macos webkit build is pinned: playwright overrides the mac revision (mac14 and mac14-arm64 to build 2251) with macOS-version-specific zips whose browserVersion publishes no recordable fact; the macos pin lands when a fact exists"
   },
   "entries": [
     {
@@ -134,6 +138,60 @@
       "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-x86_64-macos",
       "sha256": "91a775ecc67937d8d79c1b1a315748e52157804f18f629c6e1c6332a46255fc6",
       "size": 97165009
+    },
+    {
+      "kind": "firefox",
+      "os": "linux",
+      "arch": "arm64",
+      "version": "159.0",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-ubuntu-24.04-arm64.zip",
+      "sha256": "0c60e94f3095eb5503dda490ab0ae5d338783a94511ed6fb410c2d7fdcbe29f9",
+      "size": 113722149
+    },
+    {
+      "kind": "firefox",
+      "os": "linux",
+      "arch": "x64",
+      "version": "159.0",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-ubuntu-24.04.zip",
+      "sha256": "189ce3e09c61776010ab8a7cbffaa016b8b1914d3c9b50cb5ab6d0c5db4c368f",
+      "size": 118965377
+    },
+    {
+      "kind": "firefox",
+      "os": "macos",
+      "arch": "arm64",
+      "version": "159.0",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-mac-arm64.zip",
+      "sha256": "9691b4a07405d8faf8a44f6378d66db480d36159d9e9c4ed1d6066687697e1f2",
+      "size": 112874057
+    },
+    {
+      "kind": "firefox",
+      "os": "macos",
+      "arch": "x64",
+      "version": "159.0",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-mac.zip",
+      "sha256": "f31ac41e6450c5c9040fc7290f3da8a6a5f5672b0075f18b37cbd28fbf95ad36",
+      "size": 121215360
+    },
+    {
+      "kind": "webkit",
+      "os": "linux",
+      "arch": "arm64",
+      "version": "2.55.0",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04-arm64.zip",
+      "sha256": "745b2ece12ec4934fd5f3c1f4542689fa67686367ac496e6a883a84fc1d8ac97",
+      "size": 102621731
+    },
+    {
+      "kind": "webkit",
+      "os": "linux",
+      "arch": "x64",
+      "version": "2.55.0",
+      "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04.zip",
+      "sha256": "4375ca56620d92f4bc8710b6f0cddc8afd2f50c4cca616a50355d63d715c7803",
+      "size": 106098367
     }
   ]
 }

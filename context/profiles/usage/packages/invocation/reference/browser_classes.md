@@ -99,6 +99,31 @@ An invalid override is never silently replaced by the managed install:
 it is a refusal. The install root can be moved with
 `WEBPROBE_BROWSERS_HOME` (see `cli_invocation.md`).
 
+### The engine axis
+
+Beside the class, `--engine chromium|firefox|webkit` selects which
+full-class renderer a document runs; `chromium` is the default, exactly
+as `--variant` selects which chromium build. The engine is orthogonal
+to the class: firefox and webkit are rendering engines (class `full`),
+and the light engine is lightpanda alone, so a document that runs on
+`class light` refuses any other engine spelling (`engine-under-light`)
+and `--engine` never combines with `--browser-path` or `--variant`.
+The document's own `class` header stays class-only — an engine is
+selected on the command line (`--engine` or `WEBPROBE_ENGINE`), never
+declared in the document.
+
+`browsers install --engine firefox` and `browsers install --engine
+webkit` install the pinned playwright CDN builds beside chromium under
+their own `firefox/` and `webkit/` directories, checksum-pinned like
+every manifest entry. Each engine carries its own capability
+declaration, recorded from driver facts — never probed, never assumed —
+and until an engine's facts are recorded, every capability it has not
+declared is a vet refusal naming the engine and the capability
+(`engine-lacks-capability`): an engine document fails closed rather
+than running on unverified capabilities. The engine's install answers
+`browsers list` and `browsers prune --kind firefox|webkit` like any
+other install, and `webprobe doctor` checks it the same way.
+
 ## No substitution
 
 If the host cannot provide the resolved class, the run fails with an

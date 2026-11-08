@@ -8,3 +8,5 @@ latest-version.json        1     `latest` is never a pin
 http-url.json              1     is not https
 zero-size.json             1     size is not a positive integer byte count
 shell-wrong-url.json       1     is not the pinned artifact URL
+engine-wrong-url.json      1     is not the pinned artifact URL
+webkit-macos.json          1     no macos webkit build is pinned

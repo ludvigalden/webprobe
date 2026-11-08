@@ -59,6 +59,64 @@ impl Variant {
     }
 }
 
+const CHROMIUM: &str = "chromium";
+const FIREFOX: &str = "firefox";
+const WEBKIT: &str = "webkit";
+
+/// One `--engine` spelling: the engines there are, `chromium` the
+/// default. Engines are full-class renderers; the light engine is
+/// lightpanda alone and has no engine spelling.
+pub(crate) fn engine_of(word: &str) -> Result<Engine, String> {
+    match word {
+        CHROMIUM => Ok(Engine::Chromium),
+        FIREFOX => Ok(Engine::Firefox),
+        WEBKIT => Ok(Engine::Webkit),
+        other => Err(format!(
+            "invalid value `{other}`: expected `{CHROMIUM}`, `{FIREFOX}` or `{WEBKIT}`"
+        )),
+    }
+}
+
+/// Which engine a run or install selects beside the class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Engine {
+    /// The default: the managed Chrome for Testing build, whose variant
+    /// `--variant` still selects.
+    #[default]
+    Chromium,
+    Firefox,
+    Webkit,
+}
+
+impl Engine {
+    pub(crate) fn spelling(self) -> &'static str {
+        match self {
+            Engine::Chromium => CHROMIUM,
+            Engine::Firefox => FIREFOX,
+            Engine::Webkit => WEBKIT,
+        }
+    }
+
+    /// The kind this engine installs and runs under class full.
+    pub(crate) fn kind(self, variant: Variant) -> Kind {
+        match self {
+            Engine::Chromium => variant.kind(),
+            Engine::Firefox => Kind::Firefox,
+            Engine::Webkit => Kind::Webkit,
+        }
+    }
+
+    /// The capability declaration pair the vet pass consults, `None`
+    /// for the default engine whose classes carry their own.
+    pub(crate) fn declaration(self) -> Option<(&'static str, &'static webprobe_plan::Declaration)> {
+        match self {
+            Engine::Chromium => None,
+            Engine::Firefox => Some(("firefox", &webprobe_driver::FIREFOX)),
+            Engine::Webkit => Some(("webkit", &webprobe_driver::WEBKIT)),
+        }
+    }
+}
+
 /// Where Google-branded builds read managed policy on Linux.
 pub(crate) const GOOGLE_LINUX_POLICY: &str = "/etc/opt/chrome/policies/managed";
 
@@ -101,6 +159,10 @@ struct InstallArgs {
     /// shell only through the same variant spelling
     #[arg(long, value_name = "VARIANT", value_parser = variant_of)]
     variant: Option<Variant>,
+    /// The engine to install: `chromium` (the default), `firefox` or
+    /// `webkit`. A run selects an engine only through the same spelling
+    #[arg(long, value_name = "ENGINE", value_parser = engine_of, default_value = "chromium")]
+    engine: Engine,
     /// Read the pins from this manifest instead of the one built into
     /// webprobe. Its artifacts must be local `file://` paths, and
     /// WEBPROBE_BROWSERS_HOME must name the install root; meant for
@@ -231,11 +293,23 @@ fn select<'m>(manifest: &'m Manifest, args: &InstallArgs) -> Result<&'m Entry, F
             "--variant names a chromium build, so it cannot combine with --lightpanda".to_owned(),
         ));
     }
+    if args.lightpanda && args.engine != Engine::Chromium {
+        return Err(Failure::usage(format!(
+            "--engine {} names a full-class engine, so it cannot combine with --lightpanda",
+            args.engine.spelling()
+        )));
+    }
+    if args.variant.is_some() && args.engine != Engine::Chromium {
+        return Err(Failure::usage(format!(
+            "--variant names a chromium build, so it cannot combine with --engine {}",
+            args.engine.spelling()
+        )));
+    }
     let (os, arch) = host_platform()?;
-    let kind = match (args.lightpanda, args.variant) {
-        (true, _) => Kind::Lightpanda,
-        (false, Some(variant)) => variant.kind(),
-        (false, None) => Kind::Chromium,
+    let kind = if args.lightpanda {
+        Kind::Lightpanda
+    } else {
+        args.engine.kind(args.variant.unwrap_or(Variant::Full))
     };
     let candidates: Vec<&Entry> = manifest
         .entries()
@@ -387,6 +461,23 @@ fn stage_and_publish(
             copy_executable(&artifact, &tree.join(&binary))?;
             (binary, None)
         }
+        Kind::Firefox => {
+            extract::unzip(&artifact, &tree)?;
+            // The zip's top directory is `firefox/` on every platform;
+            // the mac build wraps the binary in Nightly.app.
+            let binary = match entry.os() {
+                Os::Linux => "firefox/firefox",
+                Os::Macos => "firefox/Nightly.app/Contents/MacOS/firefox",
+            }
+            .to_owned();
+            (binary, None)
+        }
+        Kind::Webkit => {
+            extract::unzip(&artifact, &tree)?;
+            // The zip has no top directory: the launcher script sits at
+            // its root and dispatches to the bundled MiniBrowser.
+            ("pw_run.sh".to_owned(), None)
+        }
     };
     fs::remove_file(&artifact).map_err(|error| io_failure(&artifact, &error))?;
     let binary_path = tree.join(&binary);
@@ -424,7 +515,7 @@ fn stage_and_publish(
         variant: match entry.kind() {
             Kind::Chromium => Some(FULL.to_owned()),
             Kind::HeadlessShell => Some(HEADLESS_SHELL.to_owned()),
-            Kind::Lightpanda => None,
+            Kind::Lightpanda | Kind::Firefox | Kind::Webkit => None,
         },
         version: entry.version().to_owned(),
         revision: entry.revision().map(str::to_owned),

@@ -8,6 +8,8 @@
 # code                         fixture                                             options
 capability-unverified-under-light  retired=2026-11-06
 full-only-under-light          refusals/full-only-under-light.kdl
+engine-under-light             class/engine-under-light.kdl
+engine-lacks-capability        class/engine-lacks-capability.kdl
 class-conflict                 run/class-conflict.kdl
 opaque-under-light             refusals/opaque-init-script.kdl
 extension-force-invalid        refusals/extension-force-invalid.kdl

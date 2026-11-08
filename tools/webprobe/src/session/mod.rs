@@ -331,6 +331,7 @@ fn run_session(
         browser_path: args.browser_path,
         light_binary: args.light_binary,
         variant,
+        engine: crate::browsers::Engine::Chromium,
     };
     let resolved = match resolve::resolve(lease_class, &overrides) {
         Ok((resolved, lock)) => {

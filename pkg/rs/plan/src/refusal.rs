@@ -46,6 +46,10 @@ codes! {
         "more than one page in one context under `class light`";
     CapabilityUnverifiedUnderLight => "capability-unverified-under-light",
         "a step whose light-class capability awaits a recorded verification, under `class light`";
+    EngineUnderLight => "engine-under-light",
+        "`--engine` naming a full-class engine while the document runs on class light";
+    EngineLacksCapability => "engine-lacks-capability",
+        "a step needing a capability the selected engine's declaration does not carry";
     Forbidden => "forbidden",
         "a construct the document's `forbid` header excludes";
     WaitCapExceeded => "wait-cap-exceeded",

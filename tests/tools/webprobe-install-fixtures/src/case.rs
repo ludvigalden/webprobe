@@ -150,6 +150,12 @@ fn host() -> Result<Host, String> {
     }
 }
 
+/// The playwright engine zip's platform suffix for an arch: the arm64
+/// builds carry `-arm64`, the x64 ones nothing.
+fn playwright_platform(arch: &str) -> &'static str {
+    if arch == "arm64" { "-arm64" } else { "" }
+}
+
 /// One manifest entry the case pins.
 struct Pinned {
     kind: String,
@@ -691,6 +697,8 @@ fn pins(case: &Case, suite: &Path, scratch: &Scratch, host: &Host) -> Result<Vec
             "chromium" => format!("chrome-{cft}.zip"),
             "headless-shell" => format!("chrome-headless-shell-{cft}.zip"),
             "lightpanda" => format!("lightpanda-{lp}-linux"),
+            "firefox" => format!("firefox-ubuntu-24.04{}.zip", playwright_platform(arch)),
+            "webkit" => format!("webkit-ubuntu-24.04{}.zip", playwright_platform(arch)),
             other => return Err(format!("entry kind {other}")),
         };
         let bytes = archive::build(
@@ -749,7 +757,10 @@ fn manifest(pins: &[Pinned]) -> Result<String, String> {
         let kind = match p.kind.as_str() {
             "chromium" => 0,
             "headless-shell" => 1,
-            _ => 2,
+            "lightpanda" => 2,
+            "firefox" => 3,
+            "webkit" => 4,
+            other => return Err(format!("manifest kind {other}")),
         };
         let arch = u8::from(p.arch != "arm64");
         let version = p
@@ -774,6 +785,10 @@ fn manifest(pins: &[Pinned]) -> Result<String, String> {
         "headless_shell_source",
         "lightpanda_source",
         "lightpanda_sha256",
+        "firefox_source",
+        "webkit_source",
+        "playwright_sha256",
+        "webkit_macos",
     ];
     for (i, field) in fields.iter().enumerate() {
         let value = if *field == "built" {
@@ -792,13 +807,13 @@ fn manifest(pins: &[Pinned]) -> Result<String, String> {
             format!("\"arch\": {}", q(&p.arch)),
             format!("\"version\": {}", q(&p.version)),
         ];
-        if p.kind != "lightpanda" {
+        if matches!(p.kind.as_str(), "chromium" | "headless-shell") {
             lines.push("\"revision\": \"1\"".to_owned());
         }
         lines.push(format!("\"url\": {}", q(&p.url)));
         lines.push(format!("\"sha256\": {}", q(&p.sha256)));
         lines.push(format!("\"size\": {}", p.size));
-        if p.kind != "lightpanda" {
+        if matches!(p.kind.as_str(), "chromium" | "headless-shell") {
             lines.push("\"branding\": \"google\"".to_owned());
         }
         out.push_str("    {\n");
@@ -1036,6 +1051,10 @@ fn pre(
                 args.push("--variant".to_owned());
                 args.push("headless-shell".to_owned());
             }
+            if kind == "firefox" || kind == "webkit" {
+                args.push("--engine".to_owned());
+                args.push(kind);
+            }
             args.extend([
                 "--manifest-file".to_owned(),
                 scratch.manifest.to_string_lossy().into_owned(),
@@ -1174,7 +1193,13 @@ fn after(case: &Case, scratch: &Scratch, problems: &mut Vec<String>) -> Result<(
             problems.push(format!("{leftover} was left in the install root"));
         }
     }
-    for kind in ["chromium", "headless-shell", "lightpanda"] {
+    for kind in [
+        "chromium",
+        "headless-shell",
+        "lightpanda",
+        "firefox",
+        "webkit",
+    ] {
         if fs::symlink_metadata(scratch.root.join(kind).join(".current.tmp")).is_ok() {
             problems.push(format!("{kind}/.current.tmp was left behind"));
         }

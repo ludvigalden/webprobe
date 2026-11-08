@@ -44,7 +44,10 @@ fn kind_of(word: &str) -> Result<Kind, String> {
         .into_iter()
         .find(|kind| kind.spelling() == word)
         .ok_or_else(|| {
-            format!("invalid value `{word}`: expected chromium, headless-shell or lightpanda")
+            format!(
+                "invalid value `{word}`: expected chromium, headless-shell, lightpanda, firefox \
+                 or webkit"
+            )
         })
 }
 

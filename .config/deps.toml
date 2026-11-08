@@ -50,3 +50,37 @@ check = 'command -v webprobe >/dev/null || { echo "webprobe-lightpanda: webprobe
 darwin_amd64 = { url = "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-x86_64-macos", checksum = "sha256:91a775ecc67937d8d79c1b1a315748e52157804f18f629c6e1c6332a46255fc6" }
 darwin_arm64 = { url = "https://github.com/lightpanda-io/browser/releases/download/1.0.2/lightpanda-aarch64-macos", checksum = "sha256:9f3ee749a55d1abc5f8fdda0d9559c3b2abcec5bff5bfe902bc06c0a89538ec4" }
 install = 'command -v webprobe >/dev/null || { echo "webprobe-lightpanda: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-lightpanda: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --lightpanda --version 1.0.2 --artifact "$RUNPACK_ARTIFACT"'
+
+# The firefox engine: playwright CDN build 1572, browserVersion 159.0.
+# No macos webkit block exists below: playwright overrides the mac webkit
+# revision with macOS-version-specific zips, so no webkit macos pin is
+# recorded yet.
+[dependencies.webprobe-firefox]
+kind = "binary"
+tier = "lazy"
+version = "159.0"
+
+[dependencies.webprobe-firefox.linux]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-firefox: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "firefox 159.0 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-firefox: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-firefox: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --engine firefox --version 159.0 --artifact "$RUNPACK_ARTIFACT"'
+linux_amd64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-ubuntu-24.04.zip", checksum = "sha256:189ce3e09c61776010ab8a7cbffaa016b8b1914d3c9b50cb5ab6d0c5db4c368f" }
+linux_arm64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-ubuntu-24.04-arm64.zip", checksum = "sha256:0c60e94f3095eb5503dda490ab0ae5d338783a94511ed6fb410c2d7fdcbe29f9" }
+
+[dependencies.webprobe-firefox.darwin]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-firefox: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "firefox 159.0 (current) "'
+darwin_amd64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-mac.zip", checksum = "sha256:f31ac41e6450c5c9040fc7290f3da8a6a5f5672b0075f18b37cbd28fbf95ad36" }
+darwin_arm64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-mac-arm64.zip", checksum = "sha256:9691b4a07405d8faf8a44f6378d66db480d36159d9e9c4ed1d6066687697e1f2" }
+install = 'command -v webprobe >/dev/null || { echo "webprobe-firefox: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-firefox: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --engine firefox --version 159.0 --artifact "$RUNPACK_ARTIFACT"'
+
+# The webkit engine: playwright CDN build 2388; the binary's own version
+# channel prints WPE WebKit 2.55.0, the recorded pin.
+[dependencies.webprobe-webkit]
+kind = "binary"
+tier = "lazy"
+version = "2.55.0"
+
+[dependencies.webprobe-webkit.linux]
+check = 'command -v webprobe >/dev/null || { echo "webprobe-webkit: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; out=$(webprobe browsers list) && printf "%s\n" "$out" | grep -qF "webkit 2.55.0 (current) "'
+install = 'command -v webprobe >/dev/null || { echo "webprobe-webkit: webprobe is not on PATH; install webprobe first" >&2; exit 1; }; [ -n "${RUNPACK_ARTIFACT:-}" ] || { echo "webprobe-webkit: no verified artifact was handed to the install step" >&2; exit 1; }; webprobe browsers install --engine webkit --version 2.55.0 --artifact "$RUNPACK_ARTIFACT"'
+linux_amd64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04.zip", checksum = "sha256:4375ca56620d92f4bc8710b6f0cddc8afd2f50c4cca616a50355d63d715c7803" }
+linux_arm64 = { url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04-arm64.zip", checksum = "sha256:745b2ece12ec4934fd5f3c1f4542689fa67686367ac496e6a883a84fc1d8ac97" }

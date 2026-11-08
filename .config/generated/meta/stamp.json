@@ -2,7 +2,7 @@
   "version": 2,
   "generator_set": "23df6561cb280daf56abcb7619fd07fe9cd41d65de650be12b0cc7625ebe3879",
   "inputs": {
-    "deps.toml": "e0f90ebcb0a1ae87d3d07d7db2a0e11a7cf2dfd48926e5cee2e8d6fdee2072ef",
+    "deps.toml": "947a2206e03eb788d6d3b3c0e088cab47fc36be420c4fb83b319a086fe7e21d7",
     "git.toml": "d856cf447e8265f690d87e2309700d5e76296b437eb2d99846f7b1bc1142f907",
     "lint.toml": "31462b92de97c81dbed0bf0c2aa91e60ae3ac318735f1f88b34dfd69b3c85986",
     "project.toml": "8b324276a4e1727d339c701c8476b06fc0e964a033345e6c363f28c85f2f27ad"
@@ -13,7 +13,7 @@
       "origin": "generated"
     },
     ".config/generated/scripts/ci/.stamp": {
-      "sha256": "bc071b513db081b54032f916e2474ae95294315aebf19a564e7d8ccf8e4a6e9c",
+      "sha256": "fdc77640978249c513971d2c232f52908621f86b99f50f32c4e810d7b665cfe8",
       "origin": "generated"
     },
     ".config/generated/scripts/ci/_lib.sh": {
@@ -42,7 +42,7 @@
       "mode": "0755"
     },
     ".config/generated/scripts/ci/manifest.sh": {
-      "sha256": "70f8f878bad2a1083e3f2c68e25dec8fc4b79ba7c7ba641e4d17a5f19ee9f32b",
+      "sha256": "98719b5e552168b2d5a6cdc220b7ce3e0b543da14c178d89d28763a9c47a5944",
       "origin": "generated",
       "mode": "0644"
     },

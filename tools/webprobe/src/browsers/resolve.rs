@@ -26,6 +26,10 @@ pub(crate) const LIGHT_BINARY_ENV: &str = "WEBPROBE_LIGHT_BINARY";
 /// it. `headless-shell` is chosen only through this, never
 /// automatically.
 pub(crate) const VARIANT_ENV: &str = "WEBPROBE_VARIANT";
+/// The engine a run selects beside the class; the `--engine` flag wins
+/// over it. `firefox` and `webkit` are chosen only through this, never
+/// automatically.
+pub(crate) const ENGINE_ENV: &str = "WEBPROBE_ENGINE";
 
 /// A version's in-use lock is `<version>` plus this, beside the
 /// version directory, so removing a version never unlinks its lock.
@@ -119,24 +123,37 @@ pub(crate) struct Overrides {
     pub(crate) browser_path: Option<PathBuf>,
     pub(crate) light_binary: Option<PathBuf>,
     pub(crate) variant: Option<Variant>,
+    pub(crate) engine: super::Engine,
 }
 
 /// Resolve `class` to one binary. A managed binary's in-use lock is
 /// taken before it is verified, so a prune cannot remove it between the
 /// check and the launch. A headless-shell variant resolves the shell
-/// kind's own install; an override is the caller's explicit choice and
-/// an invalid one is refused by name, never replaced by the managed
+/// kind's own install, and an engine beside the class resolves the
+/// engine kind's; an override is the caller's explicit choice and an
+/// invalid one is refused by name, never replaced by the managed
 /// install.
 pub(crate) fn resolve(
     class: Class,
     overrides: &Overrides,
 ) -> Result<(Resolved, Option<InUse>), Failure> {
     let kind = match class {
-        Class::Light => Kind::Lightpanda,
-        _ => match overrides.variant {
-            Some(Variant::HeadlessShell) => Kind::HeadlessShell,
-            _ => Kind::Chromium,
-        },
+        Class::Light => {
+            // Engines are full-class renderers; the usage refusal in
+            // the run path is the primary guard, and this keeps the
+            // resolver honest when called without it.
+            if overrides.engine != super::Engine::Chromium {
+                return Err(Failure::usage(format!(
+                    "--engine {} names a full-class engine, but class light resolves lightpanda; \
+                     nothing is launched",
+                    overrides.engine.spelling()
+                )));
+            }
+            Kind::Lightpanda
+        }
+        _ => overrides
+            .engine
+            .kind(overrides.variant.unwrap_or(super::Variant::Full)),
     };
     if let Some((given, _)) = given(class, overrides) {
         return overridden(class, &given).map(|resolved| (resolved, None));
@@ -265,7 +282,7 @@ pub(crate) fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Fai
             variant: match kind {
                 Kind::Chromium => Some("full"),
                 Kind::HeadlessShell => Some("headless-shell"),
-                Kind::Lightpanda => None,
+                Kind::Lightpanda | Kind::Firefox | Kind::Webkit => None,
             },
             inuse_path: Some(inuse_path),
             version_dir: Some(version_dir),
