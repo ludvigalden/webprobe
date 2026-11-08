@@ -225,6 +225,15 @@ pub(super) const SUBSET: &[Domain] = &[
         &[],
     ),
     domain(BROWSER, "Security", &["setIgnoreCertificateErrors"], &[]),
+    // The inspector-stylesheet channel: the driver's injected sheets
+    // (text zoom, the screenshot animation freeze) ride it — browser
+    // applied, never page script, so CSP cannot refuse them.
+    domain(
+        BROWSER,
+        "CSS",
+        &["enable", "createStyleSheet", "setStyleSheetText"],
+        &[],
+    ),
     Domain {
         file: BROWSER,
         name: "Accessibility",

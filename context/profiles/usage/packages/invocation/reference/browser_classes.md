@@ -34,9 +34,12 @@ check on light would pass or fail on made-up numbers. So:
   covers `style` — standard and custom (`--*`) property names alike,
   a custom property's computed value is the full class's own — plus
   `box`, `overflow-x`, `natural`, `hit-test`, `cls`,
-  `screenshot`, `pixels`, `wait-animations-settled`, `wait … stable`,
+  `screenshot` (with or without `animations=disabled`), `pixels`,
+  `wait-animations-settled`, `wait … stable`,
   `hover`, `tap`, `wheel`, `mouse-path`, clicks with a button, count or
-  modifiers, coordinate scrolling, and `emulate color-scheme=`,
+  modifiers, coordinate scrolling, `emulate text-zoom=` (the injected
+  stylesheet channel the zoom rides does not exist on the light
+  engine), and `emulate color-scheme=`,
   `reduced-motion=` or `media=` (light accepts these settings without
   applying them);
 - `init-script` runs arbitrary page script whose effects webprobe

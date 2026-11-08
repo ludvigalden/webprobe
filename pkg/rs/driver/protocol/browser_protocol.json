@@ -517,6 +517,67 @@
       ]
     },
     {
+      "domain": "CSS",
+      "description": "This domain exposes CSS read/write operations. All CSS objects (stylesheets, rules, and styles)\nhave an associated `id` used in subsequent operations on the related object. Each object type has\na specific `id` structure, and those are not interchangeable between objects of different kinds.\nCSS objects can be loaded using the `get*ForNode()` calls (which accept a DOM node id). A client\ncan also keep track of stylesheets via the `styleSheetAdded`/`styleSheetRemoved` events and\nsubsequently load the required stylesheet contents using the `getStyleSheet[Text]()` methods.",
+      "experimental": true,
+      "dependencies": [
+        "DOM",
+        "Page"
+      ],
+      "commands": [
+        {
+          "name": "createStyleSheet",
+          "description": "Creates a new special \"via-inspector\" stylesheet in the frame with given `frameId`.",
+          "parameters": [
+            {
+              "name": "frameId",
+              "description": "Identifier of the frame where \"via-inspector\" stylesheet should be created.",
+              "$ref": "Page.FrameId"
+            },
+            {
+              "name": "force",
+              "description": "If true, creates a new stylesheet for every call. If false,\nreturns a stylesheet previously created by a call with force=false\nfor the frame's document if it exists or creates a new stylesheet\n(default: false).",
+              "optional": true,
+              "type": "boolean"
+            }
+          ],
+          "returns": [
+            {
+              "name": "styleSheetId",
+              "description": "Identifier of the created \"via-inspector\" stylesheet.",
+              "$ref": "DOM.StyleSheetId"
+            }
+          ]
+        },
+        {
+          "name": "enable",
+          "description": "Enables the CSS agent for the given page. Clients should not assume that the CSS agent has been\nenabled until the result of this command is received."
+        },
+        {
+          "name": "setStyleSheetText",
+          "description": "Sets the new stylesheet text.",
+          "parameters": [
+            {
+              "name": "styleSheetId",
+              "$ref": "DOM.StyleSheetId"
+            },
+            {
+              "name": "text",
+              "type": "string"
+            }
+          ],
+          "returns": [
+            {
+              "name": "sourceMapURL",
+              "description": "URL of source map associated with script (if any).",
+              "optional": true,
+              "type": "string"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "domain": "DOM",
       "description": "This domain exposes DOM read/write operations. Each DOM Node is represented with its mirror object\nthat has an `id`. This `id` can be used to get additional information on the Node, resolve it into\nthe JavaScript object wrapper, etc. It is important that client receives DOM events only for the\nnodes that are known to the client. Backend keeps track of the nodes that were sent to the client\nand never sends the same node twice. It is client's responsibility to collect information about\nthe nodes that were sent to the client. Note that `iframe` owner elements will return\ncorresponding document elements as their child nodes.",
       "dependencies": [

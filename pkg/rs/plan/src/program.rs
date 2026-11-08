@@ -502,6 +502,7 @@ pub enum Step {
         javascript: Option<bool>,
         locale: Option<String>,
         timezone: Option<String>,
+        text_zoom: Option<u64>,
     },
     /// `download`: run its children, then take the download they began.
     Download {
@@ -528,6 +529,7 @@ pub enum Step {
         target: Option<String>,
         rect: Option<(String, String, String, String)>,
         mask: Vec<String>,
+        animations: String,
     },
     /// `pixels <image> sample|contrast|dominant`: a host-side read over
     /// a captured shot.
@@ -1896,6 +1898,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             javascript: emulate.javascript,
             locale: emulate.locale.clone(),
             timezone: emulate.timezone.clone(),
+            text_zoom: emulate.text_zoom,
         },
         ("download", _) => Step::Download {
             site,
@@ -2015,6 +2018,10 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                         .collect()
                 })
                 .unwrap_or_default(),
+            animations: match shot.animations {
+                webprobe_kdl::types::ShotAnimations::Enabled => "enabled".to_owned(),
+                webprobe_kdl::types::ShotAnimations::Disabled => "disabled".to_owned(),
+            },
         },
         ("pixels", Some(Item::Pixels(pixels))) => Step::Pixels {
             site,

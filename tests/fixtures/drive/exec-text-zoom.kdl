@@ -1,0 +1,22 @@
+// The text-zoom reflow journey: the injected sheet scales the root
+// font size — a rem-sized box doubles at 200% — the zoom survives a
+// navigation (the sheet is a document's own, so the driver re-applies
+// it), and 100 restores the unaugmented size.
+probe "text-zoom" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "text-zoom.html"
+        box "css=#zoombox" as=before
+        expect "${before.width}" approx 320 tol=1 label="the unaugmented box is 20rem at 16px"
+        emulate text-zoom=200
+        box "css=#zoombox" as=zoomed
+        expect "${zoomed.width}" approx 640 tol=1 label="200% doubles the rem box"
+        goto "text-zoom.html"
+        box "css=#zoombox" as=after-nav
+        expect "${after-nav.width}" approx 640 tol=1 label="the zoom survives the navigation"
+        emulate text-zoom=100
+        box "css=#zoombox" as=restored
+        expect "${restored.width}" approx 320 tol=1 label="100 restores the unaugmented size"
+    }
+}

@@ -38,6 +38,10 @@ pub const FULL: Declaration = declare(&[
     // `eval` under the layout tripwire: the read of a layout API inside
     // an eval refuses the step instead of answering faux numbers.
     (EvalScript, Yes),
+    // The inspector-stylesheet channel (CSS.createStyleSheet +
+    // CSS.setStyleSheetText) answers and reflows a rem-sized box on the
+    // verified build (recorded probe, 2026-11-08).
+    (TextZoom, Yes),
 ]);
 
 const _: () = assert!(FULL.all_yes(), "the full class declares every capability");
@@ -98,6 +102,11 @@ pub const LIGHT: Declaration = declare(&[
     // product form was landed: a wrapped eval answers JSON, a layout
     // read refuses.
     (EvalScript, Yes),
+    // The inspector-stylesheet channel does not exist: CSS.enable is
+    // accepted but CSS.createStyleSheet is not dispatched on the
+    // verified build (recorded probe, 2026-11-08). An accepted reply on
+    // the enable is not the channel.
+    (TextZoom, No),
 ]);
 
 /// The conservative light set: the 1.0.2 declaration with its pending
@@ -135,6 +144,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Extensions, No),
     (ClientCert, No),
     (EvalScript, Yes),
+    (TextZoom, No),
 ]);
 
 /// The conservative set for the full class: every verified revision to
@@ -170,6 +180,7 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     // `eval` under the layout tripwire: the read of a layout API inside
     // an eval refuses the step instead of answering faux numbers.
     (EvalScript, Yes),
+    (TextZoom, Yes),
 ]);
 
 const _: () = assert!(

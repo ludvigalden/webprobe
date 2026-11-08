@@ -172,6 +172,7 @@ schema webprobe version="0" {
             field javascript "optional<Bool>"
             field locale "optional<String>"
             field timezone "optional<String>"
+            field text-zoom "optional<U64>"
         }
 
         object Targets {
@@ -435,6 +436,10 @@ schema webprobe version="0" {
         field dpr property=dpr
     }
 
+    // `text-zoom` is the injected-sheet form: the driver writes a
+    // browser-side (inspector) stylesheet scaling the root font size,
+    // so no page script runs and no CSP can refuse it. 100 restores
+    // the unaugmented size. Full-only: reflow needs a layout engine.
     node emulate role=record type=Emulate {
         parents context page group if else each repeat fragment in-frame matrix response download
         field label property=label
@@ -445,6 +450,7 @@ schema webprobe version="0" {
         field javascript property=javascript
         field locale property=locale
         field timezone property=timezone
+        field text-zoom property=text-zoom
     }
 
     node remove role=record type=Targets {

@@ -1,0 +1,11 @@
+// The text-zoom emulation rides the inspector stylesheet channel —
+// CSS.createStyleSheet is not dispatched on the light build — and the
+// reflow it asks for needs a layout engine. Both refuse by name.
+probe "text-zoom-under-light" {
+    class light
+    page {
+        goto "http://127.0.0.1:61000/"
+        emulate text-zoom=200
+        expect "1" eq 1
+    }
+}

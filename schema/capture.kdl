@@ -6,6 +6,11 @@ schema webprobe version="0" {
             member full
         }
 
+        enum ShotAnimations {
+            member enabled
+            member disabled
+        }
+
         object Rect {
             field x ValueExpr
             field y ValueExpr
@@ -30,6 +35,9 @@ schema webprobe version="0" {
             field target "optional<Locator>"
             field rect "optional<Rect>"
             field mask "optional<list<Locator>>"
+            field animations ShotAnimations {
+                fallback enabled
+            }
         }
 
         enum PixelOp {
@@ -74,6 +82,11 @@ schema webprobe version="0" {
         }
     }
 
+    // `animations=disabled` freezes CSS animations and transitions at
+    // their non-animated state for the capture — the same injected
+    // (inspector) stylesheet channel `emulate text-zoom` uses, applied
+    // around the capture and withdrawn after — so repeated captures of
+    // an animating page are pixel-identical. Full-only.
     node screenshot role=record type=Screenshot {
         parents page group if else each repeat fragment in-frame matrix
         field label property=label
@@ -85,6 +98,7 @@ schema webprobe version="0" {
         field scope property=scope
         field target property=target
         field rect child=rect
+        field animations property=animations
         field mask {
             from {
                 child mask {

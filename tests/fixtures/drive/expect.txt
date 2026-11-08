@@ -168,6 +168,14 @@ exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves
 # bind JSON answers and hold both D7 bounds, every use an elision.
 exec-reads-full                   mode=exec doc=reads class=full exit=0 page=reads.html
 exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot.html
+# The emulation and screenshot parity verbs: text-zoom is the
+# injected-sheet form — a rem-sized box doubles at 200%, survives a
+# navigation (the sheet is a document's own, so the driver re-applies
+# it) and 100 restores the unaugmented size — and the animation freeze
+# holds a forever-animating swatch at its non-animated red across two
+# captures taken inside one animation cycle.
+exec-text-zoom-full               mode=exec doc=text-zoom class=full exit=0 page=text-zoom.html
+exec-shot-anim-full               mode=exec doc=shot-anim class=full exit=0 page=shot-anim.html
 exec-shot-truncated-full          mode=exec doc=shot-truncated class=full exit=4 codes=persistence-failed page=noise.html tmpfs=4 skip-record
 exec-fe1-light-tripwire           mode=exec doc=fe1 exit=3 codes=tripwire-layout-read page=reads.html elisions=eval_uses:1
 exec-fe1-full-upgrade             mode=exec doc=fe1 exit=0 args=--class,full page=reads.html

@@ -7,6 +7,7 @@ axis-read.kdl                   0    -
 banner-conditional-check.kdl    0    -
 banner-explicit-check.kdl       0    -
 cross-app-shared-jar.kdl        0    -      stdout="1 imports"
+emulate-text-zoom.kdl           0    -
 frame-box.kdl                   0    -
 host-input-snippets.kdl         2    KDLITH-GEN003  defect=scalar-union-reader
 http-capture.kdl                0    -
@@ -25,6 +26,7 @@ recipes/network_leak.kdl        0    -
 recipes/typography_from_token.kdl 0   -
 recipes/viewport_geometry.kdl   0    -
 scroll-forms.kdl                0    -
+screenshot-animations.kdl       0    -
 session-segment.kdl             0    -
 shared-jar-pages.kdl            0    -
 sign-in-flow.kdl                0    -      stdout="accepted: 10 check sites, 1 imports"

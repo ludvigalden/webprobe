@@ -69,6 +69,10 @@ pub(crate) struct Parked {
     watch: Vec<Receiver<Event>>,
     net: Option<crate::waits::NetWatch>,
     net_error: Option<String>,
+    /// The parked page's driver sheet and whether its CSS channel is
+    /// on: per-session state, so parking saves it with the rest.
+    sheet: Option<String>,
+    css_on: bool,
 }
 
 /// The download a `download` container watches for.
@@ -121,6 +125,9 @@ impl CdpPage {
             self.extra_headers.clear();
             self.init_scripts.clear();
             self.viewport = None;
+            self.text_zoom = None;
+            self.inspector_sheet = None;
+            self.css_on = false;
             self.download = None;
             self.policy = crate::page::ContextPolicy::default();
             if let Err(error) = self.driver.dispose_context(&context) {
@@ -180,6 +187,11 @@ impl CdpPage {
         if let Some((width, height, dpr)) = self.viewport.clone() {
             self.apply_viewport(width, height, dpr.as_deref())?;
         }
+        // A fresh session has no CSS channel and no sheet; the zoom, if
+        // the context set one, reaches this page's document now.
+        self.css_on = false;
+        self.inspector_sheet = None;
+        self.apply_text_zoom()?;
         self.apply_policy()?;
         Ok(false)
     }
@@ -217,6 +229,8 @@ impl CdpPage {
                 watch: std::mem::take(&mut self.watch),
                 net: self.net.take(),
                 net_error: self.net_error.take(),
+                sheet: self.inspector_sheet.take(),
+                css_on: self.css_on,
             });
         }
         let page = self.parked.swap_remove(at);
@@ -227,6 +241,8 @@ impl CdpPage {
         self.watch = page.watch;
         self.net = page.net;
         self.net_error = page.net_error;
+        self.inspector_sheet = page.sheet;
+        self.css_on = page.css_on;
     }
 
     /// Whether the current page, when one is open, is anonymous.
@@ -246,6 +262,8 @@ impl CdpPage {
                 watch: std::mem::take(&mut self.watch),
                 net: self.net.take(),
                 net_error: self.net_error.take(),
+                sheet: self.inspector_sheet.take(),
+                css_on: self.css_on,
             });
         }
     }
@@ -575,6 +593,68 @@ impl CdpPage {
         Ok(())
     }
 
+    /// The rule the context's text zoom asks of the current document:
+    /// a root font size in percent, or nothing at 100, where an empty
+    /// sheet restores the unaugmented size.
+    pub(crate) fn zoom_rule(&self) -> String {
+        match self.text_zoom {
+            Some(pct) if pct != 100 => format!(":root{{font-size:{pct}% !important}}"),
+            _ => String::new(),
+        }
+    }
+
+    /// Write `text` into the page's one driver sheet, creating the
+    /// sheet for the current document when there is none. The channel
+    /// is the DevTools inspector stylesheet: the browser applies the
+    /// sheet itself, so no page script runs and no page CSP is
+    /// consulted — verified against the pinned full build, including a
+    /// `style-src 'none'` page, on 2026-11-08.
+    pub(crate) fn set_inspector_sheet(&mut self, text: &str) -> Result<(), PageError> {
+        let page = self.page_mut()?.clone();
+        if !self.css_on {
+            page.call("DOM.enable", json!({})).map_err(backend)?;
+            page.call("CSS.enable", json!({})).map_err(backend)?;
+            self.css_on = true;
+        }
+        if self.inspector_sheet.is_none() {
+            let tree = page.call("Page.getFrameTree", json!({})).map_err(backend)?;
+            let frame = tree
+                .pointer("/frameTree/frame/id")
+                .and_then(Json::as_str)
+                .ok_or_else(|| {
+                    PageError::Backend(Error::Protocol("the frame tree named no main frame".into()))
+                })?;
+            let made = page
+                .call("CSS.createStyleSheet", json!({ "frameId": frame }))
+                .map_err(backend)?;
+            self.inspector_sheet = made
+                .get("styleSheetId")
+                .and_then(Json::as_str)
+                .map(str::to_owned);
+        }
+        let Some(sheet) = self.inspector_sheet.clone() else {
+            return Err(PageError::Backend(Error::Protocol(
+                "the browser answered no sheet id".into(),
+            )));
+        };
+        page.call(
+            "CSS.setStyleSheetText",
+            json!({ "styleSheetId": sheet, "text": text }),
+        )
+        .map_err(backend)?;
+        Ok(())
+    }
+
+    /// Apply the context's text zoom to the current document. The
+    /// sheet lives in one document, so every navigation re-applies.
+    pub(crate) fn apply_text_zoom(&mut self) -> Result<(), PageError> {
+        if self.text_zoom.is_none() {
+            return Ok(());
+        }
+        let rule = self.zoom_rule();
+        self.set_inspector_sheet(&rule)
+    }
+
     /// The static and media emulation forms, gated per property.
     #[allow(clippy::too_many_arguments)] // one parameter per emulation property
     pub(crate) fn emulate_impl(
@@ -586,6 +666,7 @@ impl CdpPage {
         javascript: Option<bool>,
         locale: Option<&str>,
         timezone: Option<&str>,
+        text_zoom: Option<u64>,
     ) -> Result<String, PageError> {
         let mut observed = Vec::new();
         if color_scheme.is_some() || reduced_motion.is_some() || media.is_some() {
@@ -649,6 +730,12 @@ impl CdpPage {
                 )
                 .map_err(backend)?;
             observed.push(format!("timezone={timezone}"));
+        }
+        if let Some(pct) = text_zoom {
+            self.gate(Capability::TextZoom)?;
+            self.text_zoom = Some(pct);
+            self.apply_text_zoom()?;
+            observed.push(format!("text-zoom={pct}%"));
         }
         Ok(if observed.is_empty() {
             "emulate (nothing to emulate)".to_owned()

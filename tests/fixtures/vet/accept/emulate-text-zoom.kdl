@@ -1,0 +1,12 @@
+// The text-zoom emulation: the injected-sheet form scales the root
+// font size — a percent, 100 the unaugmented size. Reflow needs a
+// layout engine, so the class table refuses this document under light
+// (class/text-zoom-under-light.kdl).
+probe "emulate-text-zoom" {
+    class full
+    page {
+        goto "http://127.0.0.1:61000/"
+        emulate text-zoom=200
+        expect "1" eq 1
+    }
+}

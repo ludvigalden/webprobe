@@ -214,6 +214,7 @@ object_type! {
         "javascript" => javascript: ::core::option::Option<bool>,
         "locale" => locale: ::core::option::Option<String>,
         "timezone" => timezone: ::core::option::Option<String>,
+        "text-zoom" => text_zoom: ::core::option::Option<u64>,
     }
 }
 

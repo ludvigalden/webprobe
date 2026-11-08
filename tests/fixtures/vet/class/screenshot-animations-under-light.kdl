@@ -1,0 +1,11 @@
+// A screenshot needs paint on any form; `animations=disabled` adds
+// the animation freeze, so the refusal names both what the capture
+// and what the freeze need under light.
+probe "screenshot-animations-under-light" {
+    class light
+    page {
+        goto "http://127.0.0.1:61000/"
+        screenshot scope=viewport animations=disabled as=shot
+        expect "1" eq 1
+    }
+}

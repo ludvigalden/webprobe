@@ -22,6 +22,11 @@ screenshot as=shot show=path {
 
 - **Mask what changes.** A `mask <locator>…` child covers volatile
   regions (timestamps, avatars) in the image.
+- **Freeze what animates.** `animations=disabled` holds CSS animations
+  and transitions at their non-animated state for the capture and
+  releases them after it, so repeated captures of an animating page
+  are pixel-identical. The freeze is browser-injected — no page script
+  runs and no page CSP is consulted — and needs the full class.
 - **Prepare the surface.** `hide <locator>…` makes elements invisible
   and `remove <locator>…` takes them out of the page before the shot —
   for example a cookie banner, or text over the surface you want to

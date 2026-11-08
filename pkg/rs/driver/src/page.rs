@@ -179,8 +179,15 @@ pub trait BrowserDriver {
     /// `cls`: the cumulative layout shift, eliding the shifts of the
     /// elements the locators name.
     fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError>;
-    /// `screenshot`: the PNG bytes of exactly one scope.
-    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError>;
+    /// `screenshot`: the PNG bytes of exactly one scope. With
+    /// `freeze_animations`, CSS animations and transitions hold their
+    /// non-animated state for the capture and are released after it,
+    /// on the channel `emulate text-zoom` rides.
+    fn screenshot(
+        &mut self,
+        shot: &crate::geometry::Shot,
+        freeze_animations: bool,
+    ) -> Result<Vec<u8>, PageError>;
     /// `eval`: run one script, answer its JSON text, within the bound.
     fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError>;
     /// `init-script`: install on every page the context opens from here
@@ -310,6 +317,7 @@ pub trait BrowserDriver {
         javascript: Option<bool>,
         locale: Option<&str>,
         timezone: Option<&str>,
+        text_zoom: Option<u64>,
     ) -> Result<String, PageError>;
     /// Arm response capture on the current page: every response from
     /// here on is a candidate for the read-back.
@@ -387,6 +395,17 @@ pub struct CdpPage {
     pub(crate) shared_profile: bool,
     /// The current context's policy, applied to every page it opens.
     pub(crate) policy: ContextPolicy,
+    /// The context's text zoom, a percent of the root font size; 100
+    /// is the unaugmented size. The sheet lives in one document, so
+    /// every navigation re-applies it.
+    pub(crate) text_zoom: Option<u64>,
+    /// The driver sheet of the current document — the DevTools
+    /// inspector channel, browser-applied so no page CSP is
+    /// consulted — or `None` until the next write creates it.
+    pub(crate) inspector_sheet: Option<String>,
+    /// Whether the current session's CSS channel is on; per-session,
+    /// like the sheet it carries.
+    pub(crate) css_on: bool,
 }
 
 /// What a context asks of the browser for every page it opens. Both
@@ -426,6 +445,9 @@ impl CdpPage {
             requests: None,
             shared_profile: false,
             policy: ContextPolicy::default(),
+            text_zoom: None,
+            inspector_sheet: None,
+            css_on: false,
         }
     }
 
@@ -967,7 +989,12 @@ impl BrowserDriver for CdpPage {
             }
         }
         self.frames.clear();
-        await_load(&loads, until, timeout, url)
+        // The new document owns no sheet: retire the old one and carry
+        // the context's zoom across, as the target-level emulations
+        // carry themselves.
+        self.inspector_sheet = None;
+        await_load(&loads, until, timeout, url)?;
+        self.apply_text_zoom()
     }
 
     fn history(
@@ -1020,7 +1047,9 @@ impl BrowserDriver for CdpPage {
             }
         }
         self.frames.clear();
-        await_load(&loads, until, timeout, "the history navigation")
+        self.inspector_sheet = None;
+        await_load(&loads, until, timeout, "the history navigation")?;
+        self.apply_text_zoom()
     }
 
     fn wait_load(&mut self, state: LoadState, timeout: Duration) -> Result<(), PageError> {
@@ -1227,8 +1256,12 @@ impl BrowserDriver for CdpPage {
         self.read_cls(elide)
     }
 
-    fn screenshot(&mut self, shot: &crate::geometry::Shot) -> Result<Vec<u8>, PageError> {
-        self.screenshot(shot)
+    fn screenshot(
+        &mut self,
+        shot: &crate::geometry::Shot,
+        freeze_animations: bool,
+    ) -> Result<Vec<u8>, PageError> {
+        self.screenshot(shot, freeze_animations)
     }
 
     fn eval_script(&mut self, script: &str, timeout: Duration) -> Result<String, PageError> {
@@ -1708,6 +1741,7 @@ impl BrowserDriver for CdpPage {
         javascript: Option<bool>,
         locale: Option<&str>,
         timezone: Option<&str>,
+        text_zoom: Option<u64>,
     ) -> Result<String, PageError> {
         self.emulate_impl(
             color_scheme,
@@ -1717,6 +1751,7 @@ impl BrowserDriver for CdpPage {
             javascript,
             locale,
             timezone,
+            text_zoom,
         )
     }
 

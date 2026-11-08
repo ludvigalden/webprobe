@@ -1,0 +1,13 @@
+// The screenshot animation freeze: `animations=disabled` holds CSS
+// animations and transitions at their non-animated state for the
+// capture. It needs the animation machinery, so the class table
+// refuses this document under light
+// (class/screenshot-animations-under-light.kdl).
+probe "screenshot-animations" {
+    class full
+    page {
+        goto "http://127.0.0.1:61000/"
+        screenshot scope=viewport animations=disabled as=shot
+        expect "1" eq 1
+    }
+}

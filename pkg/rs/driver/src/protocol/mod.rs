@@ -3,6 +3,7 @@
 pub mod accessibility;
 pub mod backend;
 pub mod browser;
+pub mod css;
 pub mod dom;
 pub mod emulation;
 pub mod fetch;

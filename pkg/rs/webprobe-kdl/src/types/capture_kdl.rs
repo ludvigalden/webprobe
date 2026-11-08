@@ -14,6 +14,14 @@ enum_type! {
     }
 }
 
+enum_type! {
+    exhaustive;
+    pub enum ShotAnimations {
+        "enabled" => Enabled,
+        "disabled" => Disabled,
+    }
+}
+
 object_type! {
     exhaustive;
     pub struct Rect {
@@ -37,6 +45,7 @@ object_type! {
         "target" => target: ::core::option::Option<Locator>,
         "rect" => rect: ::core::option::Option<Rect>,
         "mask" => mask: ::core::option::Option<::std::vec::Vec<Locator>>,
+        "animations" => animations: ShotAnimations,
     }
 }
 
@@ -81,6 +90,7 @@ object_type! {
 /// The shapes of this document's types, in declaration order.
 pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <ShotScope as ::kdlith_engine::Shaped>::SHAPE,
+    <ShotAnimations as ::kdlith_engine::Shaped>::SHAPE,
     <Rect as ::kdlith_engine::Shaped>::SHAPE,
     <Screenshot as ::kdlith_engine::Shaped>::SHAPE,
     <PixelOp as ::kdlith_engine::Shaped>::SHAPE,

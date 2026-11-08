@@ -1,0 +1,21 @@
+// The animation-freeze capture journey: a swatch animating between
+// red and green forever holds its non-animated red on every frozen
+// capture — two captures 600 ms apart inside the animation cycle
+// answer the same pixel, where an unfrozen capture would ride
+// wherever the animation clock happened to be.
+probe "shot-anim" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        viewport 300 200
+        goto "shot-anim.html"
+        wait "css=#anibox" visible timeout-ms=5000
+        screenshot scope=viewport animations=disabled as=frozen1
+        wait-at-least 600 reason="let the animation clock advance between captures"
+        screenshot scope=viewport animations=disabled as=frozen2
+        pixels "${frozen1}" sample at="50,50" as=first
+        pixels "${frozen2}" sample at="50,50" as=second
+        expect "${first}" eq "rgb(255, 0, 0)" label="the first frozen capture holds the base red"
+        expect "${second}" eq "rgb(255, 0, 0)" label="the second frozen capture holds the same red"
+    }
+}

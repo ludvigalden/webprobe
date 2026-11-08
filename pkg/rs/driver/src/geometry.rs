@@ -202,10 +202,41 @@ impl CdpPage {
         Ok(())
     }
 
+    /// The capture freeze: CSS animations and transitions hold their
+    /// non-animated state, so every capture answers the same pixels.
+    /// `animation: none` is deterministic; a pause would freeze the
+    /// clock wherever it happened to be.
+    const FREEZE_RULE: &str =
+        "*,*::before,*::after{animation:none !important;transition:none !important}";
+
     /// `screenshot`: the PNG bytes of one scope. Target and rect clips
     /// are page coordinates; the caller masks and gates the bytes.
-    pub(crate) fn screenshot(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
+    /// With `freeze_animations`, the freeze rule rides the driver
+    /// sheet for the capture and withdraws after it.
+    pub(crate) fn screenshot(
+        &mut self,
+        shot: &Shot,
+        freeze_animations: bool,
+    ) -> Result<Vec<u8>, PageError> {
         self.gate(Capability::Paint)?;
+        if freeze_animations {
+            self.gate(Capability::Animations)?;
+            let mut text = self.zoom_rule();
+            text.push_str(Self::FREEZE_RULE);
+            self.set_inspector_sheet(&text)?;
+        }
+        let captured = self.capture(shot);
+        if freeze_animations {
+            // Withdraw the freeze on every way out, so a failed capture
+            // never leaves the page frozen; the withdrawal's own error,
+            // if one comes, is the louder one.
+            self.set_inspector_sheet(&self.zoom_rule())?;
+        }
+        captured
+    }
+
+    /// The bare capture: the PNG bytes of exactly one scope.
+    fn capture(&mut self, shot: &Shot) -> Result<Vec<u8>, PageError> {
         let mut params = json!({ "format": "png" });
         match shot {
             Shot::Viewport => {}

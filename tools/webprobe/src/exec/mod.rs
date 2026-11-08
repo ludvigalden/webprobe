@@ -2051,11 +2051,13 @@ impl Interp<'_, '_> {
             target,
             rect,
             mask,
+            animations,
             ..
         } = step
         else {
             return Ok(Flow::Next);
         };
+        let freeze_animations = animations == "disabled";
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
@@ -2067,7 +2069,7 @@ impl Interp<'_, '_> {
                 ResolvedShot::Shot(shot, origin, viewport_space) => (shot, origin, viewport_space),
                 ResolvedShot::Done(flow) => return Ok(flow),
             };
-        let captured = match self.driver.screenshot(&shot) {
+        let captured = match self.driver.screenshot(&shot, freeze_animations) {
             Ok(bytes) => bytes,
             Err(error) => return self.failed(error, &info, detail, started),
         };
@@ -2699,6 +2701,7 @@ impl Interp<'_, '_> {
                 javascript,
                 locale,
                 timezone,
+                text_zoom,
                 ..
             } => {
                 let resolved = |spelled: &Option<String>| {
@@ -2744,6 +2747,7 @@ impl Interp<'_, '_> {
                     *javascript,
                     locale.as_deref(),
                     timezone.as_deref(),
+                    *text_zoom,
                 )
             }
             _ => return Ok(Flow::Next),

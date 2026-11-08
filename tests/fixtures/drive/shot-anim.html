@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>shot anim</title>
+<style>
+#anibox {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100px;
+  height: 100px;
+  background: red;
+  animation: swap 1s infinite alternate;
+}
+@keyframes swap {
+  to { background: green; }
+}
+</style>
+</head>
+<body>
+<div id="anibox"></div>
+</body>
+</html>

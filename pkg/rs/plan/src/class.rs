@@ -188,7 +188,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("expect-ordered", Need::None),
     ("expect-same-set", Need::None),
     // Capture.
-    ("screenshot", Need::Flags(PAINT)),
+    ("screenshot", Need::Form),
     ("rect", Need::Flags(PAINT)),
     ("pixels", Need::Flags(PAINT)),
     ("download", Need::Flags(DOWNLOADS)),
@@ -336,14 +336,27 @@ fn form(item: Option<&Item>) -> Capabilities {
                     || emulate.reduced_motion.is_some()
                     || emulate.media.is_some(),
             );
-            plus(
+            let environment = plus(
                 media,
                 one(Capability::EmulationEnvironment),
                 emulate.locale.is_some()
                     || emulate.timezone.is_some()
                     || emulate.javascript.is_some(),
+            );
+            plus(
+                environment,
+                one(Capability::TextZoom),
+                emulate.text_zoom.is_some(),
             )
         }
+        Some(Item::Screenshot(shot)) => plus(
+            PAINT,
+            ANIMATIONS,
+            matches!(
+                shot.animations,
+                webprobe_kdl::types::ShotAnimations::Disabled
+            ),
+        ),
         Some(Item::WaitFor(wait)) => {
             if matches!(wait.state, ElementState::Stable) {
                 LAYOUT
