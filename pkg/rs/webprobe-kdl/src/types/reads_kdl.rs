@@ -231,6 +231,26 @@ object_type! {
     }
 }
 
+object_type! {
+    exhaustive;
+    pub struct StabilityArm {
+        "label" => label: ::core::option::Option<Label>,
+    }
+}
+
+object_type! {
+    exhaustive;
+    pub struct StabilityRead {
+        "label" => label: ::core::option::Option<Label>,
+        "optional" => optional: bool,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+        "as" => r#as: ::core::option::Option<VarName>,
+        "secret" => secret: bool,
+        "show" => show: Show,
+        "elide" => elide: ::core::option::Option<::std::vec::Vec<Locator>>,
+    }
+}
+
 /// The shapes of this document's types, in declaration order.
 pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <PageRead as ::kdlith_engine::Shaped>::SHAPE,
@@ -251,4 +271,6 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <ConsoleLevel as ::kdlith_engine::Shaped>::SHAPE,
     <ConsoleRead as ::kdlith_engine::Shaped>::SHAPE,
     <ClsRead as ::kdlith_engine::Shaped>::SHAPE,
+    <StabilityArm as ::kdlith_engine::Shaped>::SHAPE,
+    <StabilityRead as ::kdlith_engine::Shaped>::SHAPE,
 ];

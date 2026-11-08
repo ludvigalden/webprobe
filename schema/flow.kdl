@@ -117,6 +117,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children expect
         children expect-fields
         children expect-focused
@@ -204,6 +206,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children expect
         children expect-fields
         children expect-focused
@@ -288,6 +292,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children expect
         children expect-fields
         children expect-focused
@@ -375,6 +381,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children expect
         children expect-fields
         children expect-focused
@@ -460,6 +468,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children expect
         children expect-fields
         children expect-focused
@@ -562,6 +572,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children expect
         children expect-fields
         children expect-focused
@@ -675,6 +687,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children expect
         children expect-fields
         children expect-focused

@@ -33,7 +33,8 @@ check on light would pass or fail on made-up numbers. So:
   coordinates is a vet refusal (exit 2) that names the step. This
   covers `style` — standard and custom (`--*`) property names alike,
   a custom property's computed value is the full class's own — plus
-  `box`, `overflow-x`, `natural`, `hit-test`, `cls`,
+  `box`, `overflow-x`, `natural`, `hit-test`, `cls`, `stability-arm`
+  and `stability` (the jump loop compares real boxes between frames),
   `screenshot` (with or without `animations=disabled`), `pixels`,
   `wait-animations-settled`, `wait … stable`,
   `hover`, `tap`, `wheel`, `mouse-path`, clicks with a button, count or

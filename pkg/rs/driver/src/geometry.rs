@@ -130,26 +130,7 @@ impl CdpPage {
     /// sources intersect an `elide` locator are left out of the sum.
     pub(crate) fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
         self.gate(Capability::Layout)?;
-        let mut selectors = String::new();
-        let mut matched: Vec<String> = Vec::new();
-        for locator in elide {
-            if self.is_ax(locator) {
-                // An elide locator that matches nothing elides nothing,
-                // the same as an empty selector.
-                let (backends, _) = self.ax_soft(locator)?;
-                for backend in backends {
-                    matched.push(self.ax_object(backend)?);
-                }
-            } else if self.is_dom(locator) {
-                for object in self.dom_soft_objects(locator)? {
-                    matched.push(object);
-                }
-            } else {
-                let (_, quoted, _) = self.parts(locator)?;
-                selectors.push_str(&format!("{quoted},"));
-            }
-        }
-        let selectors = format!("[{selectors}]");
+        let (selectors, matched) = self.elide_sets(elide)?;
         let sum = "const skip={};\
              for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip[e]=1;}}\
              for(const e of matched){skip[e]=1;}\
@@ -176,6 +157,115 @@ impl CdpPage {
         })
     }
 
+    /// The elision sets an elide-carrying read needs: the plain
+    /// selectors as a JSON array body, and the AX/DOM-matched elements
+    /// as remote objects whose identity the elision matches. An elide
+    /// locator that matches nothing elides nothing.
+    fn elide_sets(&mut self, elide: &[String]) -> Result<(String, Vec<String>), PageError> {
+        let mut selectors = String::new();
+        let mut matched: Vec<String> = Vec::new();
+        for locator in elide {
+            if self.is_ax(locator) {
+                let (backends, _) = self.ax_soft(locator)?;
+                for backend in backends {
+                    matched.push(self.ax_object(backend)?);
+                }
+            } else if self.is_dom(locator) {
+                for object in self.dom_soft_objects(locator)? {
+                    matched.push(object);
+                }
+            } else {
+                let (_, quoted, _) = self.parts(locator)?;
+                selectors.push_str(&format!("{quoted},"));
+            }
+        }
+        Ok((format!("[{selectors}]"), matched))
+    }
+
+    /// `stability arm`: open the jump observation window. The
+    /// instrument itself is the driver's own (below); the arm only
+    /// drops what the window held, so the reads that follow report
+    /// jumps since here.
+    pub(crate) fn stability_arm(&mut self) -> Result<(), PageError> {
+        self.gate(Capability::Layout)?;
+        let script = "(function(){const S=window.__webprobeStability;\
+             if(!S)return JSON.stringify({missing:1});\
+             S.arm();return JSON.stringify({armed:1});})()";
+        let read = self.evaluate_json(script)?;
+        if read.get("armed").is_none() {
+            return Err(PageError::Backend(Error::Protocol(
+                "the stability instrument is not on this page".into(),
+            )));
+        }
+        Ok(())
+    }
+
+    /// `stability`: drain the per-element jump events the instrument
+    /// buffered, eliding the jumps of the elements the locators name.
+    /// The drain empties the window, so each read answers only the
+    /// jumps since the last one.
+    pub(crate) fn read_stability(
+        &mut self,
+        elide: &[String],
+    ) -> Result<Vec<crate::page::StabilityJump>, PageError> {
+        self.gate(Capability::Layout)?;
+        let (selectors, matched) = self.elide_sets(elide)?;
+        let drain = "const S=window.__webprobeStability;\
+             if(!S)return JSON.stringify({missing:1});\
+             const skip={};\
+             for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip[e]=1;}}\
+             for(const e of matched){skip[e]=1;}\
+             const out=[];\
+             for(const ev of S.events){\
+             if(ev.e&&(skip[ev.e]===1))continue;\
+             out.push([ev.n,ev.d,ev.f[0],ev.f[1]]);}\
+             const truncated=S.truncated?1:0;\
+             S.events.length=0;S.truncated=false;\
+             return JSON.stringify({v:out,t:truncated});"
+            .replace("{selectors}", &selectors);
+        let read = if matched.is_empty() {
+            let script = format!("(function(){{const matched=[];{drain}}})()");
+            self.evaluate_json(&script)?
+        } else {
+            self.ax_call_over(&matched, &drain)?
+        };
+        if read.get("missing").is_some() {
+            return Err(PageError::Backend(Error::Protocol(
+                "the stability instrument is not on this page".into(),
+            )));
+        }
+        if read.get("t").and_then(Json::as_i64) == Some(1) {
+            return Err(PageError::StabilityTruncated(crate::page::STABILITY_CAP));
+        }
+        let rows = read
+            .get("v")
+            .and_then(Json::as_array)
+            .ok_or_else(|| {
+                PageError::Backend(Error::Protocol(
+                    "the stability read answered no events".into(),
+                ))
+            })?
+            .iter()
+            .map(|row| {
+                let field = |at: usize| row.get(at);
+                let name = field(0)
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let distance = field(1).and_then(Json::as_f64).unwrap_or_default();
+                let from = field(2).and_then(Json::as_u64).unwrap_or_default();
+                let to = field(3).and_then(Json::as_u64).unwrap_or_default();
+                crate::page::StabilityJump {
+                    name,
+                    distance,
+                    from_frame: from,
+                    to_frame: to,
+                }
+            })
+            .collect();
+        Ok(rows)
+    }
+
     /// Arm the layout-shift observer on the current page and on every
     /// document the page navigates to: `performance.getEntriesByType`
     /// answers nothing for layout shift, so the driver keeps its own
@@ -197,6 +287,59 @@ impl CdpPage {
         page.call(
             "Page.addScriptToEvaluateOnNewDocument",
             json!({ "source": OBSERVER }),
+        )
+        .map_err(backend)?;
+        Ok(())
+    }
+
+    /// Install the per-element jump instrument on the current page and
+    /// on every document the page navigates to. One frame loop
+    /// webprobe owns: it compares each element's page-coordinate box
+    /// between animation frames and buffers one event per element that
+    /// moved a whole CSS pixel or more, so a `stability` read names
+    /// what jumped without any author-written script. The buffer caps
+    /// at [`crate::page::STABILITY_CAP`] events; a page that animates
+    /// without end fills it, and the read refuses rather than report a
+    /// silent prefix.
+    pub(crate) fn install_stability_observer(&mut self) -> Result<(), PageError> {
+        const CAP: usize = crate::page::STABILITY_CAP;
+        let observer = format!(
+            "(function(){{\
+             if(window.__webprobeStability)return;\
+             const events=[];\
+             const S=window.__webprobeStability={{\
+             arm:function(){{events.length=0;S.truncated=false;}},\
+             events:events,truncated:false}};\
+             let frame=0;let seen=new WeakMap();\
+             function name(el){{\
+             if(el.id)return'#'+el.id;\
+             const t=el.getAttribute('data-testid');if(t)return'testid='+t;\
+             return el.tagName.toLowerCase();}}\
+             function tick(){{\
+             frame+=1;const sx=window.scrollX||0,sy=window.scrollY||0;\
+             const all=document.body?document.body.querySelectorAll('*'):[];\
+             const next=new WeakMap();\
+             for(const el of all){{\
+             const r=el.getBoundingClientRect();if(!r.width&&!r.height)continue;\
+             const x=r.x+sx,y=r.y+sy;next.set(el,[x,y]);\
+             const p=seen.get(el);if(!p)continue;\
+             const d=Math.max(Math.abs(x-p[0]),Math.abs(y-p[1]));\
+             if(d>=1){{\
+             if(events.length>={CAP}){{S.truncated=true;}}\
+             else{{events.push({{n:name(el),d:Math.round(d*10)/10,\
+             f:[frame-1,frame],e:el}});}}}}}}\
+             seen=next;requestAnimationFrame(tick);}}\
+             if(window.requestAnimationFrame)requestAnimationFrame(tick);}})();"
+        );
+        let page = self.page_mut()?.clone();
+        page.call(
+            "Runtime.evaluate",
+            json!({ "expression": observer, "returnByValue": true }),
+        )
+        .map_err(backend)?;
+        page.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": observer }),
         )
         .map_err(backend)?;
         Ok(())

@@ -27,9 +27,9 @@ use crate::types::{
     ForcedExtension, FragmentDef, Glob, Goto, Guard, HistoryNav, HitTest, Http, Include,
     InitScript, Let, ListRead, MousePath, OverflowRead, PageRead, Param, PathOpt, Pixels, Press,
     Print, ProviderCall, ProviderDecl, ReadFile, RemoveAttr, Reserve, Root, Route, Screenshot,
-    Scroll, Select, Serve, SetAttr, SetCookie, StorageRead, StyleRead, SwPolicy, Target, Targets,
-    Timeouts, Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad,
-    WaitNetworkIdle, WaitUrl, Wheel,
+    Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm, StabilityRead, StorageRead, StyleRead,
+    SwPolicy, Target, Targets, Timeouts, Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap,
+    WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -103,6 +103,8 @@ item_type! {
         CookiesRead => CookiesRead,
         ConsoleRead => ConsoleRead,
         ClsRead => ClsRead,
+        StabilityArm => StabilityArm,
+        StabilityRead => StabilityRead,
         Comparison => Comparison,
         ExpectFields => ExpectFields,
         ExpectFocused => ExpectFocused,

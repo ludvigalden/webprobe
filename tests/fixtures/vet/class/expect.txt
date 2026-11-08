@@ -9,6 +9,7 @@ eval-under-light-with-reason.kdl     0    -                    stdout="class lig
 shots-under-light.kdl                2    full-only-under-light
 screenshot-animations-under-light.kdl 2   full-only-under-light
 style-token-under-light.kdl          2    full-only-under-light
+stability-under-light.kdl            2    full-only-under-light
 text-zoom-under-light.kdl            2    full-only-under-light
 class-auto.kdl                       2    KDLITH-BND008
 light-viewport-touch-text.kdl       0    -                   stdout="class light (declared)"

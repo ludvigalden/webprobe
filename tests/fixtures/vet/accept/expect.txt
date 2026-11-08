@@ -33,6 +33,7 @@ sign-in-flow.kdl                0    -      stdout="accepted: 10 check sites, 1 
 sign-in-journey.kdl             0    -
 sign-in.kdl                     0    -
 frags/sign-in.kdl               0    -
+stability.kdl                   0    -
 style-token.kdl                 0    -
 submit-code.kdl                 0    -
 width-scheme-matrix.kdl         2    KDLITH-GEN003  defect=scalar-union-reader

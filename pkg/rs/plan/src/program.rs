@@ -264,6 +264,24 @@ pub enum Step {
         show: Show,
         elide: Vec<String>,
     },
+    /// `stability-arm`: open the per-element jump observation window;
+    /// the instrument itself is the driver's, installed at page open.
+    StabilityArm {
+        site: Site,
+        label: Option<String>,
+    },
+    /// `stability`: the per-element jump events since the window
+    /// opened, eliding the jumps of named elements.
+    StabilityRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        elide: Vec<String>,
+    },
     Click {
         site: Site,
         label: Option<String>,
@@ -941,6 +959,8 @@ const EXECUTORS: &[&str] = &[
     "cookies",
     "console",
     "cls",
+    "stability-arm",
+    "stability",
     // Checks.
     "expect",
     "expect-fields",
@@ -1489,6 +1509,29 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             y: value_expr(&read.y),
         },
         ("cls", Some(Item::ClsRead(read))) => Step::ClsRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            secret: read.secret,
+            show: read.show,
+            elide: read
+                .elide
+                .as_ref()
+                .map(|elide| {
+                    elide
+                        .iter()
+                        .map(|locator| locator.as_str().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
+        ("stability-arm", Some(Item::StabilityArm(arm))) => Step::StabilityArm {
+            site,
+            label: label(arm.label.as_ref()),
+        },
+        ("stability", Some(Item::StabilityRead(read))) => Step::StabilityRead {
             site,
             label: label(read.label.as_ref()),
             optional: read.optional,

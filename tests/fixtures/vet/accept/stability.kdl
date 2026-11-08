@@ -1,0 +1,15 @@
+// The stability read: the frame-loop instrument is webprobe's own, so
+// the document names no script. The jump loop reads real geometry, so
+// the class table refuses the verb under light
+// (class/stability-under-light.kdl).
+probe "stability" {
+    class full
+    page {
+        goto "http://127.0.0.1:61000/"
+        stability-arm
+        stability as=jumps {
+            elide "css=#caption-box"
+        }
+        expect "${jumps.count}" eq 0
+    }
+}

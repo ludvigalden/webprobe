@@ -176,6 +176,13 @@ exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot
 # captures taken inside one animation cycle.
 exec-text-zoom-full               mode=exec doc=text-zoom class=full exit=0 page=text-zoom.html
 exec-shot-anim-full               mode=exec doc=shot-anim class=full exit=0 page=shot-anim.html
+# The stability verb: the frame-loop instrument is webprobe's own, so
+# the document names no script. The negative control comes first — the
+# caption box jumps when the late caption arrives, the read names it,
+# and the no-jumps check fails — then the same jump elided empties the
+# window, with the arm step proving the window opens at its site.
+exec-stability-jump-full          mode=exec doc=stability-jump class=full exit=1 page=stability.html stdout=#caption-box
+exec-stability-elide-full         mode=exec doc=stability-elide class=full exit=0 page=stability.html
 exec-shot-truncated-full          mode=exec doc=shot-truncated class=full exit=4 codes=persistence-failed page=noise.html tmpfs=4 skip-record
 exec-fe1-light-tripwire           mode=exec doc=fe1 exit=3 codes=tripwire-layout-read page=reads.html elisions=eval_uses:1
 exec-fe1-full-upgrade             mode=exec doc=fe1 exit=0 args=--class,full page=reads.html

@@ -99,4 +99,12 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_RETRY_UNTIL_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()
         .ty("ClsRead"),
+    NodeShape::new("stability-arm")
+        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_RETRY_UNTIL_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .record()
+        .ty("StabilityArm"),
+    NodeShape::new("stability")
+        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_RETRY_UNTIL_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .record()
+        .ty("StabilityRead"),
 ];

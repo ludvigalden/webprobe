@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>stability fixture</title>
+    <style>
+      body {
+        margin: 0;
+      }
+      #player {
+        width: 320px;
+        height: 180px;
+        background: #111;
+      }
+      /* The caption box rides over the video and resettles when the
+         caption arrives: the known-noise jump the elide removes. */
+      #caption-box {
+        position: absolute;
+        top: 150px;
+        left: 0;
+        width: 320px;
+        text-align: center;
+        background: rgba(0, 0, 0, 0.7);
+        color: #fff;
+      }
+      #caption-box.with-caption {
+        top: 138px;
+      }
+      #content {
+        padding: 8px;
+      }
+      #shift-marker {
+        position: absolute;
+        top: 0;
+        left: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <video id="player" muted playsinline></video>
+    <div id="caption-box">caption text</div>
+    <p id="content">below the video</p>
+    <p id="shift-marker">waiting</p>
+    <script>
+      // The caption arrives late: the box jumps up 12px, one frame
+      // transition, and the marker flips so a wait can see it.
+      setTimeout(function () {
+        document.getElementById("caption-box").classList.add("with-caption");
+        document.getElementById("shift-marker").textContent = "shifted";
+      }, 300);
+    </script>
+  </body>
+</html>

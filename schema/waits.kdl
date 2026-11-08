@@ -181,6 +181,8 @@ schema webprobe version="0" {
         children cookies
         children console
         children cls
+        children stability-arm
+        children stability
         children let
         children eval
         children until min-occurs=1 max-occurs=1

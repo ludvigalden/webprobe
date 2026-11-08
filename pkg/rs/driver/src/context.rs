@@ -173,10 +173,12 @@ impl CdpPage {
         self.pointer = (0.0, 0.0);
         self.watch_now();
         self.apply_init_scripts()?;
-        // The layout-shift observer arms on classes that can read it;
-        // a class without layout never carries the machinery.
+        // The layout-shift observer and the jump instrument arm on
+        // classes that can read geometry; a class without layout never
+        // carries the machinery.
         if self.declaration().support(Capability::Layout) == webprobe_plan::Support::Yes {
             self.arm_layout_shift()?;
+            self.install_stability_observer()?;
         }
         if !self.extra_headers.is_empty() {
             self.apply_extra_headers()?;

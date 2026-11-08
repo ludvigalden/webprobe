@@ -67,19 +67,19 @@ client-certificate and browser-profile forms: `client-cert`,
 
 ## Steps
 
-| Group         | Steps                                                                                                                                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Navigation    | `goto`, `reload`, `back`, `forward`                                                                                                                                       |
-| Interaction   | `click`, `fill`, `press`, `hover`, `focus`, `blur`, `check`, `uncheck`, `select`, `upload`, `scroll`, `tap`, `wheel`, `mouse-path`                                        |
-| Page setup    | `viewport`, `emulate`, `remove`, `hide`, `set-attr`, `remove-attr`, `set-cookie`, `clear-cookies`, `extra-headers`, `route`                                               |
-| Waits         | `wait <locator> <state>`, `wait-load`, `wait-network-idle quiet-ms=`, `wait-animations-settled`, `wait-fonts`, `wait-url`, `retry-until`, `wait-at-least <ms> reason="…"` |
-| Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`             |
-| Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                          |
-| Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`                                                                                                     |
-| Network       | `http`, `response`                                                                                                                                                        |
-| Values        | `let`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                               |
-| Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                  |
-| Opaque script | `eval`, `init-script`                                                                                                                                                     |
+| Group         | Steps                                                                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Navigation    | `goto`, `reload`, `back`, `forward`                                                                                                                                                         |
+| Interaction   | `click`, `fill`, `press`, `hover`, `focus`, `blur`, `check`, `uncheck`, `select`, `upload`, `scroll`, `tap`, `wheel`, `mouse-path`                                                          |
+| Page setup    | `viewport`, `emulate`, `remove`, `hide`, `set-attr`, `remove-attr`, `set-cookie`, `clear-cookies`, `extra-headers`, `route`                                                                 |
+| Waits         | `wait <locator> <state>`, `wait-load`, `wait-network-idle quiet-ms=`, `wait-animations-settled`, `wait-fonts`, `wait-url`, `retry-until`, `wait-at-least <ms> reason="…"`                   |
+| Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`, `stability-arm`, `stability` |
+| Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                                            |
+| Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`                                                                                                                       |
+| Network       | `http`, `response`                                                                                                                                                                          |
+| Values        | `let`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                                                 |
+| Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                                    |
+| Opaque script | `eval`, `init-script`                                                                                                                                                                       |
 
 Wait states are `visible`, `hidden`, `attached`, `detached`, `enabled`,
 `disabled`, `focused`, `not-focused` and `stable`. Every wait is bound

@@ -104,6 +104,8 @@ codes! {
         "the request an `http` step made failed at the transport layer";
     TripwireLayoutRead => "tripwire-layout-read", Error,
         "an `eval` under `class light` read layout";
+    StabilityTruncated => "stability-truncated", Error,
+        "the per-element jump buffer filled before the stability read drained it";
     ProviderOpFailed => "provider-op-failed", Error,
         "a provider returned a well-formed error for its operation";
     ProviderOpUnknown => "provider-op-unknown", Error,

@@ -5,7 +5,7 @@
 use super::Item;
 use crate::types::{
     AttrRead, BoxRead, ClsRead, ConsoleRead, CookiesRead, Count, ElementRead, HitTest, ListRead,
-    OverflowRead, PageRead, StorageRead, StyleRead,
+    OverflowRead, PageRead, StabilityArm, StabilityRead, StorageRead, StyleRead,
 };
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
@@ -44,4 +44,6 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record::<CookiesRead>(),
     ::kdlith_engine::Handler::record::<ConsoleRead>(),
     ::kdlith_engine::Handler::record::<ClsRead>(),
+    ::kdlith_engine::Handler::record::<StabilityArm>(),
+    ::kdlith_engine::Handler::record::<StabilityRead>(),
 ];

@@ -1,0 +1,12 @@
+// The per-element jump loop compares real geometry between animation
+// frames, so the light class — no layout engine — refuses it by name,
+// exactly as every other geometry read.
+probe "stability-under-light" {
+    class light
+    page {
+        goto "http://127.0.0.1:61000/"
+        stability-arm
+        stability as=jumps
+        expect "1" eq 1
+    }
+}

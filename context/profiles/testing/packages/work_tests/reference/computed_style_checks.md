@@ -14,10 +14,26 @@ values, and a check on made-up numbers would pass or fail by accident
 | `overflow-x [<locator>]`            | `scroll-width` and `client-width` of the page, or of the given scroll container |
 | `natural <locator>`                 | an image's natural (decoded) size                                               |
 | `cls`                               | the cumulative layout shift observed so far                                     |
+| `stability-arm`                     | opens the jump window; jumps before it are dropped                              |
+| `stability`                         | one row per element that jumped: `name`, `distance` (px), `frames`              |
 
 `style` also takes `pseudo=before|after` to read a pseudo-element, and
 `style` and `box` take `all=#true` to read every match instead of
 exactly one.
+
+`stability` needs no script from you: webprobe runs its own frame loop
+that compares every element's box between animation frames. Without a
+`stability-arm` step the window is the page's whole life; the read
+drains it, so a second read reports only new jumps. An `elide` child
+names the elements whose jumps are known noise, the video caption-box
+case:
+
+```kdl
+stability as=jumps {
+    elide "css=#caption-box"
+}
+expect "${jumps.count}" eq 0 label="nothing jumped but the caption box"
+```
 
 ## Patterns
 

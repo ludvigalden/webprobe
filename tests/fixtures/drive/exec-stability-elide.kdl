@@ -1,0 +1,21 @@
+// The stability elision: the same caption-box jump, elided, leaves
+// the window empty. The arm step right after the goto proves the
+// window opens at its site, not only at page load.
+probe "stability-elide" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "stability.html"
+        stability-arm
+        wait "css=#shift-marker" visible timeout-ms=5000
+        retry-until every-ms=500 max=20 {
+            text "css=#shift-marker" as=marker
+            until "${marker}" eq "shifted"
+        }
+        stability as=jumps {
+            elide "css=#caption-box" "text=caption text"
+        }
+        expect "${jumps.count}" eq 0 label="the known caption-box noise is elided"
+    }
+}

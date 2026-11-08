@@ -60,6 +60,11 @@ pub enum PageError {
     EvalFailed(String),
     #[error("the eval read layout through {0}, which class light has not")]
     EvalLayoutRead(String),
+    #[error(
+        "the jump buffer filled at {0} events before the stability read drained it; \
+         elide the animating element or arm closer to the read"
+    )]
+    StabilityTruncated(usize),
     #[error("the navigation failed: {0}")]
     NavigationFailed(String),
     #[error("{0} did not happen within {1} ms")]
@@ -92,6 +97,23 @@ pub struct ListField {
     pub of: Option<String>,
     pub attr_name: Option<String>,
 }
+
+/// One per-element jump event a `stability` read drains: the element's
+/// name (`#id`, `testid=` or tag), how far its page-coordinate box
+/// moved in CSS pixels, and the pair of animation frames it moved over.
+#[derive(Clone, Debug)]
+pub struct StabilityJump {
+    pub name: String,
+    pub distance: f64,
+    pub from_frame: u64,
+    pub to_frame: u64,
+}
+
+/// How many jump events the instrument buffers before it stops
+/// recording and the read refuses. A page that animates without end
+/// fills it; the refusal names the cause instead of answering a silent
+/// prefix.
+pub const STABILITY_CAP: usize = 1024;
 
 /// The page operations the interpreter's steps need. One trait, one
 /// attached target behind it; implementations never degrade a refusal.
@@ -179,6 +201,14 @@ pub trait BrowserDriver {
     /// `cls`: the cumulative layout shift, eliding the shifts of the
     /// elements the locators name.
     fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError>;
+    /// `stability arm`: open the per-element jump observation window.
+    /// The instrument itself is the driver's own, installed at page
+    /// open; the arm drops what the window held.
+    fn stability_arm(&mut self) -> Result<(), PageError>;
+    /// `stability`: the per-element jump events since the window
+    /// opened, eliding the jumps of the elements the locators name.
+    /// The drain empties the window.
+    fn read_stability(&mut self, elide: &[String]) -> Result<Vec<StabilityJump>, PageError>;
     /// `screenshot`: the PNG bytes of exactly one scope. With
     /// `freeze_animations`, CSS animations and transitions hold their
     /// non-animated state for the capture and are released after it,
@@ -1254,6 +1284,14 @@ impl BrowserDriver for CdpPage {
 
     fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
         self.read_cls(elide)
+    }
+
+    fn stability_arm(&mut self) -> Result<(), PageError> {
+        self.stability_arm()
+    }
+
+    fn read_stability(&mut self, elide: &[String]) -> Result<Vec<StabilityJump>, PageError> {
+        self.read_stability(elide)
     }
 
     fn screenshot(

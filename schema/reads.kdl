@@ -257,6 +257,26 @@ schema webprobe version="0" {
             }
             field elide "optional<list<Locator>>"
         }
+
+        object StabilityArm {
+            field label "optional<Label>"
+        }
+
+        object StabilityRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field elide "optional<list<Locator>>"
+        }
     }
 
     node url role=record type=PageRead {
@@ -470,6 +490,40 @@ schema webprobe version="0" {
     }
 
     node cls role=record type=ClsRead {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field elide {
+            from {
+                child elide {
+                    args
+                }
+            }
+        }
+        children elide max-occurs=1
+    }
+
+    // `stability-arm`: open the per-element jump observation window.
+    // The frame-loop instrument itself is webprobe's own, installed on
+    // every page a layout-capable class opens; the step only resets
+    // the window, so the reads that follow report jumps since here.
+    node stability-arm role=record type=StabilityArm {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+    }
+
+    // `stability`: the per-element jump events since the window opened
+    // — the page's whole life when no `stability-arm` ran — each row
+    // naming the element (id, testid or tag), the distance it jumped
+    // in CSS pixels and the frame window it jumped over. Events whose
+    // element an `elide` locator names are left out, the known-noise
+    // case (a video caption box that resettles). The loop reads real
+    // geometry, so the read refuses under light.
+    node stability role=record type=StabilityRead {
         parents page group if else each repeat retry-until fragment in-frame matrix
         field label property=label
         field optional property=optional

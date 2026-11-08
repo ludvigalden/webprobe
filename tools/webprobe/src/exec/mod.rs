@@ -866,9 +866,14 @@ impl Interp<'_, '_> {
             | Step::BoxRead { .. }
             | Step::OverflowRead { .. }
             | Step::HitTest { .. }
-            | Step::ClsRead { .. } => {
+            | Step::ClsRead { .. }
+            | Step::StabilityRead { .. } => {
                 self.ensure_open()?;
                 self.read(step)
+            }
+            Step::StabilityArm { .. } => {
+                self.ensure_open()?;
+                self.stability_arm_step(step)
             }
             Step::Screenshot { .. } => {
                 self.ensure_open()?;
@@ -1580,6 +1585,34 @@ impl Interp<'_, '_> {
                 self.driver
                     .read_cls(&resolved)
                     .map(|score| Val::Row(Row::Record(vec![("cls".to_owned(), number(score))])))
+            }
+            Step::StabilityRead { elide, .. } => {
+                let mut resolved = Vec::new();
+                for locator in elide {
+                    match self.interp(locator) {
+                        Ok(locator) => resolved.push(locator),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    }
+                }
+                self.driver.read_stability(&resolved).map(|jumps| {
+                    Val::List(
+                        jumps
+                            .into_iter()
+                            .map(|jump| {
+                                Row::Record(vec![
+                                    ("name".to_owned(), jump.name),
+                                    ("distance".to_owned(), number(jump.distance)),
+                                    (
+                                        "frames".to_owned(),
+                                        format!("{}-{}", jump.from_frame, jump.to_frame),
+                                    ),
+                                ])
+                            })
+                            .collect(),
+                    )
+                })
             }
             _ => return Ok(Flow::Next),
         };
@@ -2533,6 +2566,24 @@ impl Interp<'_, '_> {
                             reason: reason.clone(),
                         }),
                 );
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// `stability arm`: open the jump observation window. The step
+    /// only drops what the window held, so the stability reads that
+    /// follow report jumps since here.
+    fn stability_arm_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        match self.driver.stability_arm() {
+            Ok(()) => {
+                detail.observed = Some("the jump window opened".to_owned());
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
                 Ok(Flow::Next)
             }
             Err(error) => self.failed(error, &info, detail, started),
@@ -4075,6 +4126,8 @@ fn site_of(step: &Step) -> &Site {
         | Step::OverflowRead { site, .. }
         | Step::HitTest { site, .. }
         | Step::ClsRead { site, .. }
+        | Step::StabilityArm { site, .. }
+        | Step::StabilityRead { site, .. }
         | Step::Screenshot { site, .. }
         | Step::Pixels { site, .. }
         | Step::Eval { site, .. }
@@ -4167,6 +4220,8 @@ fn name_of(step: &Step) -> &str {
         Step::OverflowRead { .. } => "overflow-x",
         Step::HitTest { .. } => "hit-test",
         Step::ClsRead { .. } => "cls",
+        Step::StabilityArm { .. } => "stability-arm",
+        Step::StabilityRead { .. } => "stability",
         Step::Screenshot { .. } => "screenshot",
         Step::Pixels { .. } => "pixels",
         Step::Eval { .. } => "eval",
@@ -4233,6 +4288,8 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::OverflowRead { label, .. }
         | Step::HitTest { label, .. }
         | Step::ClsRead { label, .. }
+        | Step::StabilityArm { label, .. }
+        | Step::StabilityRead { label, .. }
         | Step::Screenshot { label, .. }
         | Step::Pixels { label, .. }
         | Step::Eval { label, .. }
@@ -4298,6 +4355,7 @@ fn optional_of(step: &Step) -> bool {
         | Step::OverflowRead { optional, .. }
         | Step::HitTest { optional, .. }
         | Step::ClsRead { optional, .. }
+        | Step::StabilityRead { optional, .. }
         | Step::Screenshot { optional, .. }
         | Step::Pixels { optional, .. }
         | Step::Eval { optional, .. }
@@ -4342,6 +4400,7 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::OverflowRead { timeout_ms, .. }
         | Step::HitTest { timeout_ms, .. }
         | Step::ClsRead { timeout_ms, .. }
+        | Step::StabilityRead { timeout_ms, .. }
         | Step::Screenshot { timeout_ms, .. }
         | Step::Pixels { timeout_ms, .. }
         | Step::Eval { timeout_ms, .. }
@@ -4383,6 +4442,7 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::OverflowRead { capture, .. }
         | Step::HitTest { capture, .. }
         | Step::ClsRead { capture, .. }
+        | Step::StabilityRead { capture, .. }
         | Step::Screenshot { capture, .. }
         | Step::Pixels { capture, .. }
         | Step::Eval { capture, .. }
@@ -4410,6 +4470,7 @@ fn secret_of(step: &Step) -> bool {
         | Step::OverflowRead { secret, .. }
         | Step::HitTest { secret, .. }
         | Step::ClsRead { secret, .. }
+        | Step::StabilityRead { secret, .. }
         | Step::Screenshot { secret, .. }
         | Step::Pixels { secret, .. }
         | Step::Eval { secret, .. }
@@ -4437,6 +4498,7 @@ fn show_of(step: &Step) -> SchemaShow {
         | Step::OverflowRead { show, .. }
         | Step::HitTest { show, .. }
         | Step::ClsRead { show, .. }
+        | Step::StabilityRead { show, .. }
         | Step::Screenshot { show, .. }
         | Step::Pixels { show, .. }
         | Step::Eval { show, .. }
@@ -4539,6 +4601,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         }
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::TimedOut(_, _) => Code::StepTimeout,
+        PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::Backend(_) => return None,
         PageError::KeyUnknown(chord) => {
             return Some((

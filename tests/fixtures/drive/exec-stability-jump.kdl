@@ -1,0 +1,22 @@
+// The stability negative control: the caption box jumps when the
+// caption arrives, the read names it, and the no-jumps check fails
+// without the elide.
+probe "stability-jump" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "stability.html"
+        wait "css=#shift-marker" visible timeout-ms=5000
+        retry-until every-ms=500 max=20 {
+            text "css=#shift-marker" as=marker
+            until "${marker}" eq "shifted"
+        }
+        stability as=jumps show=value
+        each "${jumps}" as=jump limit=10 overflow=elide {
+            expect "${jump.name}" eq "#caption-box" label="the jump names the caption box"
+            expect "${jump.distance}" eq "12" label="the caption box moved twelve pixels"
+        }
+        expect "${jumps.count}" eq 0 label="no element jumped"
+    }
+}

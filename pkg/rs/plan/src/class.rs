@@ -180,6 +180,8 @@ const NEEDS: &[(&str, Need)] = &[
     ("cookies", Need::Flags(COOKIE_JAR)),
     ("console", Need::Flags(CONSOLE_EVENTS)),
     ("cls", Need::Flags(LAYOUT)),
+    ("stability-arm", Need::Flags(LAYOUT)),
+    ("stability", Need::Flags(LAYOUT)),
     // Checks.
     ("expect", Need::None),
     ("expect-fields", Need::None),
