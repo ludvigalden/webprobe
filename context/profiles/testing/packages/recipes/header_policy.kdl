@@ -1,0 +1,30 @@
+// Recipe fragments: origin policy over plain HTTP reads. The
+// `header-policy` fragment holds an origin to its availability policy
+// — the root answers and HEAD is served; per-step durations ride the
+// step records, so a first request doubles as a health wake whose time
+// is recorded. A non-2xx answer is a step error that ends the run
+// (fail-closed), never a captured status: the `http` read's capture
+// carries success responses only, so "an absent path is a 404" is
+// expressed by the error it raises, not by a check (S14: capture over
+// non-2xx statuses). The `serve-header-echo` fragment proves the
+// request headers an origin received, against webprobe's own served
+// origin, whose reserved `/_webprobe/echo` path answers the request
+// back as JSON. Response-header equality (CSP, HSTS, referrer policy)
+// needs a response-header capture the `http` read does not expose yet
+// (S14); until then a served origin's CSP is checked by enforcement:
+// serve with `csp=` and arm `guard csp-violation=fail` on the full
+// class.
+fragment header-policy {
+    http GET "${origin}/" as=home
+    expect "${home.status}" eq 200 label="the origin answers"
+    http HEAD "${origin}/" as=head
+    expect "${head.status}" eq 200 label="a HEAD request is served"
+}
+
+fragment serve-header-echo {
+    http GET "${origin}/_webprobe/echo" as=echo {
+        header "X-Webprobe-Recipe" "header-policy"
+    }
+    expect "${echo.status}" eq 200 label="the echo path answers"
+    expect "${echo.body}" contains "header-policy" label="the request header reached the origin"
+}

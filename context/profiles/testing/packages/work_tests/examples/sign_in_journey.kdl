@@ -1,7 +1,7 @@
 // Pattern document; accepts at `webprobe vet`. `inbox` is a provider the
 // consumer declares in its own provider manifest; webprobe ships none,
-// and no provider transport is built yet, so the `provider` step fails
-// closed with exit 4 if this document is run today.
+// so the document runs only where that manifest declares `inbox` (the
+// step fails closed at vet otherwise).
 probe "sign-in" {
     class full
     base "http://127.0.0.1:${port}"

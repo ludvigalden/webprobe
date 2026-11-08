@@ -1,0 +1,21 @@
+// Recipe fragment: the per-route state sweep. Import the file, include
+// the fragment, and bind its inputs. The settle waits let late paint,
+// fonts and network finish before the route is judged; the checks then
+// hold the route to a title, exactly one primary heading, its expected
+// text, and a console free of errors. The animation settle needs the
+// full class; the console guard in the document header fails the run
+// on any page error regardless of class.
+fragment a11y-state-sweep {
+    goto "${path}"
+    wait-animations-settled
+    wait-fonts
+    wait-network-idle quiet-ms=250
+    title as=state-title
+    expect "${state-title}" ne "" label="the route has a title"
+    count "${heading}" as=headings
+    expect "${headings}" eq 1 label="exactly one primary heading"
+    text "${heading}" as=heading-text
+    expect "${heading-text}" eq "${expected}" label="the heading reads as designed"
+    console level=error as=errors
+    expect "${errors}" eq "" label="no console errors on the route"
+}

@@ -1,0 +1,17 @@
+// Recipe fragment: a keyboard-only focus journey. Two Tab presses must
+// land on the declared skip link and first control in order, and the
+// focused control must carry a visible outline (a computed-style read,
+// so the outline check needs the full class; the walk itself runs on
+// both). Extend the walk by repeating the `press`/`expect-focused`
+// pair per stop; every check prints its own line, so a FAIL names the
+// stop that lost the focus order.
+fragment keyboard-focus-journey {
+    press "Tab"
+    expect-focused "${skip-link}" label="the first Tab reaches the skip link"
+    press "Tab"
+    expect-focused "${first-control}" label="the second Tab reaches the first control"
+    style "focused" as=focus-ring {
+        props outline-style
+    }
+    expect "${focus-ring.outline-style}" ne "none" label="the focused control shows an outline"
+}

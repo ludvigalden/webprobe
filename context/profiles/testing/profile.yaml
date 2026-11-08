@@ -5,8 +5,10 @@ description: >-
   Writing browser work tests as webprobe documents: assertion journeys,
   sign-in through consumer-supplied providers, viewport matrices,
   computed-style and geometry checks, region screenshots, guards and
-  waits, and fail-closed reading of results. `webprobe run` executes
-  these documents on both classes; the provider transport stays draft.
+  waits, fail-closed reading of results, and importable recipe
+  fragments for recurring shapes. `webprobe run` executes these
+  documents on both classes.
 packages:
   add:
     - work_tests
+    - recipes

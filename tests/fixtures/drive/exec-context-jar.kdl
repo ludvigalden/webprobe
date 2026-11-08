@@ -1,4 +1,4 @@
-// The shared-jar journey, Skerry-shaped with generic hosts: two pages
+// The shared-jar journey, member-portal shaped with generic hosts: two pages
 // of one context share one jar, a webprobe-side http reads it, and the
 // page's own storage rides along.
 probe "shared-jar" {

@@ -5,7 +5,7 @@ description: >-
   verbosity, exit codes, providers, the JavaScript packages, and how the
   binary is distributed. The CLI's built verbs run documents on both
   classes and serve provider steps over both transports; the JavaScript
-  packages stay draft.
+  packages exist as private workspace packages and are not published.
 binds_to_depth: main...
 agents:
   document_vetter:
@@ -25,7 +25,8 @@ and the provider transports — a `provider` step is served by a
 consumer subprocess or by the session's callback channel. The
 spellings they accept are fixed by the schema and proven by the tool's
 own fixture suites. Not built yet, and draft where described: the
-`explain` verb and the JavaScript packages.
+`explain` verb. The JavaScript packages are built under `pkg/es` and
+stay unpublished by decision.
 
 webprobe reads one KDL document on stdin, validates it, queues for and
 leases a browser, executes the document's steps, prints a result per
@@ -45,7 +46,7 @@ Read on demand:
 - encodings, verbosity levels, the per-step record and redaction — `reference/output_and_verbosity.md`
 - the exit codes, their precedence, vacuity and elisions — `reference/exit_codes.md`
 - consumer-supplied providers (OTP codes, inbox reads, database queries) — `reference/providers.md`
-- driving webprobe from JavaScript and vitest, and `webprobe session` — `reference/js_packages.md` (draft: not published)
+- driving webprobe from JavaScript and vitest, and `webprobe session` — `reference/js_packages.md` (private packages; not published)
 - release archives, channels, the Homebrew tap, and the shared queue directory's administrator recipe — `reference/distribution.md`
 
 A minimal example document is in `examples/minimal.kdl`.

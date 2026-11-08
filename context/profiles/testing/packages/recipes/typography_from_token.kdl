@@ -1,0 +1,27 @@
+// Recipe fragment: typography from a design token. Every element's
+// computed font family must equal the token value, which the caller
+// binds as the `expected` input — read it from the design-token source
+// the page itself consumes (for example `const-from` over the token
+// file), so the check compares the page against its own token, not a
+// transcribed literal. Binding the value through an input is the
+// sanctioned shape until a custom-property read exists (S14); engine
+// differences in quoting must be normalised in the token source or the
+// input. Computed style needs the full class.
+fragment typography-from-token {
+    style "${root}" as=root-family {
+        props font-family
+    }
+    expect "${root-family.font-family}" eq "${expected}" label="the root carries the token family"
+    style "${body}" as=body-family {
+        props font-family
+    }
+    expect "${body-family.font-family}" eq "${expected}" label="the body inherits the token family"
+    style "${heading}" as=heading-family {
+        props font-family
+    }
+    expect "${heading-family.font-family}" eq "${expected}" label="the heading carries the token family"
+    style "${control}" as=control-family {
+        props font-family
+    }
+    expect "${control-family.font-family}" eq "${expected}" label="the control carries the token family"
+}

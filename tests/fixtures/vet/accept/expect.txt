@@ -17,6 +17,12 @@ locator-forms.kdl               0    -
 loops.kdl                       0    -
 minimal.kdl                     0    -      levels=all
 provider-call.kdl               0    -
+recipes/a11y_state_sweep.kdl    0    -
+recipes/header_policy.kdl       0    -
+recipes/keyboard_focus_journey.kdl 0    -
+recipes/network_leak.kdl        0    -
+recipes/typography_from_token.kdl 0   -
+recipes/viewport_geometry.kdl   0    -
 scroll-forms.kdl                0    -
 session-segment.kdl             0    -
 shared-jar-pages.kdl            0    -

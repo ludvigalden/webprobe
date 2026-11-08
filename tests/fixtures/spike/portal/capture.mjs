@@ -100,7 +100,7 @@ try {
   await ask(
     {
       event: "seed",
-      worker: "skerry-staging-services-access",
+      worker: "portal-staging-services-access",
       binding: "DB",
       orgs: [
         {

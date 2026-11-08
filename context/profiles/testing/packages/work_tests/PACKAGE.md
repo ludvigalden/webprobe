@@ -3,8 +3,10 @@ description: >-
   Writing browser work tests as webprobe documents — assertion journeys,
   sign-in through consumer-supplied providers, viewport matrices,
   computed-style and geometry checks, region screenshots, guards and
-  waits, and fail-closed reading of results. `webprobe run` executes
-  these documents on both classes; the provider transport stays draft.
+  waits, fail-closed reading of results, and importable recipe
+  fragments for recurring shapes. `webprobe run` executes these
+  documents on both classes; provider steps are served by the consumer's
+  transports.
 binds_to_depth: main...
 agents:
   webprobe_verifier:
@@ -26,10 +28,13 @@ agents:
 pages use is the vocabulary the tool executes: navigation, interaction,
 waits, computed-style and geometry reads, screenshots, guards,
 matrices, control flow and captures are all proven by the tool's own
-suites against real browsers of both classes. Provider calls are the
-exception: no transport is built yet, so a `provider` step fails
-closed with exit 4 (`provider-unreachable`); `auth_and_providers.md`
-stays draft.
+suites against real browsers of both classes. A `provider` step is
+served by the consumer's own transports — a subprocess or the session's
+callback channel (see the usage profile's `providers.md`).
+
+Importable recipe fragments for recurring shapes — the state sweep,
+typography-from-token, reflow and geometry, the keyboard journey,
+header policy, the network-leak guard — live in the `recipes` package.
 
 A work test is a webprobe document whose checks state what must hold.
 Each check prints one `ok`, `FAIL` or `warn` line, and the exit code is
@@ -44,7 +49,7 @@ pages below cover how to use them for testing.
 Read on demand:
 
 - journeys with captures, labelled checks, negative legs and response checks — `reference/assertion_journeys.md`
-- sign-in and one-time codes through providers the consumer supplies — `reference/auth_and_providers.md` (draft: no transport yet)
+- sign-in and one-time codes through providers the consumer supplies — `reference/auth_and_providers.md`
 - width, colour-scheme and motion matrices — `reference/viewport_matrices.md`
 - computed-style, geometry and overflow checks — `reference/computed_style_checks.md`
 - page, element and region screenshots, and pixel reads — `reference/region_screenshots.md`

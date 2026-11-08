@@ -8,19 +8,21 @@ written, is an infrastructure failure (exit 4), never a run.
 
 ## Verbs
 
-| Verb                                                | Does                                                                                                                          | Lease / browser |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
-| `webprobe vet`                                      | validate the document and its plan; every refusal happens here                                                                | no              |
-| `webprobe run`                                      | validate, queue for a lease, execute, report, release                                                                         | yes             |
-| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin — not built yet (see `js_packages.md`)                              | yes             |
-| `webprobe explain`                                  | print the resolved plan: steps, class, variables — not built yet                                                              | no              |
-| `webprobe schema`                                   | print the document schema — not built yet                                                                                     | no              |
-| `webprobe doctor`                                   | read-only report on the managed installs, overrides, policy state, the ledger and the runs root; any failing check exits 4    | no              |
-| `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium or lightpanda build, downloading it or adopting a pre-downloaded `--artifact` | no              |
-| `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                         | no              |
-| `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                               | no              |
-| `webprobe runs pin ID`                              | copy a finished run into a `pinned/` tree that `prune` never touches                                                          | no              |
-| `webprobe diff RUN-A RUN-B`                         | compare two captured runs' step results, aligned by step path; read-only over the run trees                                   | no              |
+| Verb                                                | Does                                                                                                                             | Lease / browser |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `webprobe vet`                                      | validate the document and its plan; every refusal happens here                                                                   | no              |
+| `webprobe run`                                      | validate, queue for a lease, execute, report, release                                                                            | yes             |
+| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin, releasing on close, end of input or signal (see `js_packages.md`)     | yes             |
+| `webprobe explain`                                  | print the resolved plan: steps, class, variables — not built yet                                                                 | no              |
+| `webprobe schema`                                   | print the document schema — not built yet                                                                                        | no              |
+| `webprobe status`                                   | report, read-only, the ledger, grants, queue, budget and learn files a run would use; the answer prints before any non-zero exit | no              |
+| `webprobe probe`                                    | probe each grant's liveness three ways (alive, stale, gone); an unprobable entry is omitted and named, never read as free        | no              |
+| `webprobe doctor`                                   | read-only report on the managed installs, overrides, policy state, the ledger and the runs root; any failing check exits 4       | no              |
+| `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium or lightpanda build, downloading it or adopting a pre-downloaded `--artifact`    | no              |
+| `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                            | no              |
+| `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                                  | no              |
+| `webprobe runs pin ID`                              | copy a finished run into a `pinned/` tree that `prune` never touches                                                             | no              |
+| `webprobe diff RUN-A RUN-B`                         | compare two captured runs' step results, aligned by step path; read-only over the run trees                                      | no              |
 
 Run `webprobe vet` before handing a document to `run`. An invalid
 document is refused before any browser is requested, and `vet` exits
@@ -43,7 +45,7 @@ else `/tmp/webprobe`.
 | `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                                                      |
 | `--bail`                             | stop at the first non-passing matrix cell instead of running every cell; the cells left unrun are declared elisions                        |
 | `--lease-timeout DURATION`           | how long to wait in the queue for a lease (`ms`, `s` or `m`; default `10m`)                                                                |
-| `--providers FILE`                   | the provider manifest (see `providers.md`) — draft, not built yet; a provider call fails closed with exit 4                                |
+| `--providers FILE`                   | the provider manifest (see `providers.md`); also `$WEBPROBE_PROVIDERS`, or `webprobe-providers.kdl` at the document root                   |
 | `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                         |
 | `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                        |
 | `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`)                     |

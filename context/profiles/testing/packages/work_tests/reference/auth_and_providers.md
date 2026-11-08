@@ -1,14 +1,14 @@
-# Auth and OTP through consumer providers (draft spec)
+# Auth and OTP through consumer providers
 
 webprobe ships no sign-in logic: no inbox, no OTP source, no product
 prologue. A journey that needs a one-time code or a test-inbox read
 gets it from a **provider the consumer supplies**. How providers are
 declared, called and failed — the manifest, the two transports, the
 wire format, the failure codes — is defined once in the usage
-profile's `providers.md`. This page is only the testing pattern, and
-it stays draft: no provider transport is built yet, so a `provider`
-step today fails closed with exit 4 (`provider-unreachable`) — the
-journey shape below is what the vocabulary accepts at vet.
+profile's `providers.md`. This page is only the testing pattern: a
+`provider` step is served by the consumer's subprocess or by the
+session's callback channel, and the journey shape below is the
+vocabulary the tool executes.
 
 ## The shape of an OTP journey
 
