@@ -4,10 +4,10 @@
 //! reference processor against the canonical dialect, and the engine
 //! compiles what the reader hands it.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use kdlith_diagnostic::DiagnosticRecord;
-use kdlith_engine::{CheckScope, Definition, Extensions};
+use kdlith_engine::{CheckScope, Definition, Extensions, ReadOptions, Source};
 
 /// Load this schema's definition from its entry documents and compile it
 /// under the canonical dialect: the definition language every schema is
@@ -17,18 +17,43 @@ pub fn load(
     extensions: &Extensions,
     scope: CheckScope,
 ) -> Result<Definition, Vec<DiagnosticRecord>> {
-    load_anchored(entries, extensions, scope, &[])
+    load_with(entries, extensions, scope, ReadOptions::new())
 }
 
-/// Load this schema's definition as [`load`] does, expanding the
-/// documents' grammar-admitted import expressions against the
-/// host-supplied `anchors`.
-pub fn load_anchored(
+/// Load this schema's definition as [`load`] does, resolving the
+/// documents' own import locations under `options`: its project root
+/// and the named sources `$name/` locations address.
+pub fn load_with(
     entries: &[&Path],
     extensions: &Extensions,
     scope: CheckScope,
-    anchors: &[(String, PathBuf)],
+    options: ReadOptions,
 ) -> Result<Definition, Vec<DiagnosticRecord>> {
     let dialect = kdlith_superproc::seed(extensions)?;
-    kdlith_superproc::load_schema_anchored(&dialect, entries, extensions, scope, anchors)
+    kdlith_superproc::load_schema_with(&dialect, entries, extensions, scope, options)
+}
+
+/// Load this schema's definition as [`load`] does, over documents held
+/// in memory instead of read from disk. An in-memory document belongs
+/// to no source, so an import inside it without a `$name/` prefix fails
+/// closed (`KDLITH-LOC001`).
+pub fn load_sources(
+    sources: &[Source],
+    extensions: &Extensions,
+    scope: CheckScope,
+) -> Result<Definition, Vec<DiagnosticRecord>> {
+    load_sources_with(sources, extensions, scope, ReadOptions::new())
+}
+
+/// Load this schema's definition as [`load_sources`] does, resolving the
+/// documents' `$name/` import locations in the named sources `options`
+/// registers, such as files the host embeds.
+pub fn load_sources_with(
+    sources: &[Source],
+    extensions: &Extensions,
+    scope: CheckScope,
+    options: ReadOptions,
+) -> Result<Definition, Vec<DiagnosticRecord>> {
+    let dialect = kdlith_superproc::seed(extensions)?;
+    kdlith_superproc::load_schema_sources_with(&dialect, sources, extensions, scope, options)
 }

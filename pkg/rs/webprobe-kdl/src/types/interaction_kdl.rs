@@ -182,7 +182,7 @@ enum_type! {
 union_type! {
     exhaustive;
     pub enum ColorSchemeExpr {
-        "var" => Var(Template),
+        "var" prefix "${" => Var(Template),
         "literal" => Literal(ColorScheme),
     }
 }
@@ -190,7 +190,7 @@ union_type! {
 union_type! {
     exhaustive;
     pub enum ReducedMotionExpr {
-        "var" => Var(Template),
+        "var" prefix "${" => Var(Template),
         "literal" => Literal(ReducedMotion),
     }
 }
@@ -198,7 +198,7 @@ union_type! {
 union_type! {
     exhaustive;
     pub enum MediaExpr {
-        "var" => Var(Template),
+        "var" prefix "${" => Var(Template),
         "literal" => Literal(Media),
     }
 }

@@ -3,6 +3,7 @@
 [package]
 name = "webprobe-kdl"
 version = "0.1.0"
+description = "Generated kdlith processor for the webprobe schema."
 edition = "2024"
 rust-version = "1.85"
 autotests = false

@@ -28,12 +28,12 @@ rust-version = "1.85"
 base64 = "=0.23.1"
 clap = { version = "=4.6.7", features = ["derive"] }
 flate2 = "=1.1.10"
-kdlith-codegen = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }
-kdlith-diagnostic = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }
-kdlith-engine = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }
-kdlith-model = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }
-kdlith-parse = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }
-kdlith-superproc = { git = "https://github.com/ludvigalden/kdlith", rev = "44c899c461d3c39a8fd09376e5eb4fd848daea09" }
+kdlith-codegen = { git = "https://github.com/ludvigalden/kdlith", rev = "c9aa4549540f67710cb1dcdf3ccb0b1184a8efcc" }
+kdlith-diagnostic = { git = "https://github.com/ludvigalden/kdlith", rev = "c9aa4549540f67710cb1dcdf3ccb0b1184a8efcc" }
+kdlith-engine = { git = "https://github.com/ludvigalden/kdlith", rev = "c9aa4549540f67710cb1dcdf3ccb0b1184a8efcc" }
+kdlith-model = { git = "https://github.com/ludvigalden/kdlith", rev = "c9aa4549540f67710cb1dcdf3ccb0b1184a8efcc" }
+kdlith-parse = { git = "https://github.com/ludvigalden/kdlith", rev = "c9aa4549540f67710cb1dcdf3ccb0b1184a8efcc" }
+kdlith-superproc = { git = "https://github.com/ludvigalden/kdlith", rev = "c9aa4549540f67710cb1dcdf3ccb0b1184a8efcc" }
 libc = "=0.2.191"
 md-5 = "=0.11.0"
 png = "=0.17.16"

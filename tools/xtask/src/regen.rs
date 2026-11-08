@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use kdlith_codegen::{GeneratedTree, Packaging};
-use kdlith_engine::{Extensions, LAYERED};
+use kdlith_engine::{Extensions, LAYERED, ReadOptions};
 
 const CRATE_NAME: &str = "webprobe-kdl";
 const CRATE_DIR: &str = "pkg/rs/webprobe-kdl";
@@ -45,7 +45,7 @@ fn generate(root: &Path) -> Result<Vec<(String, String)>, Vec<String>> {
         &[schema.as_path()],
         &extensions,
         CRATE_NAME,
-        &[],
+        ReadOptions::new(),
         Packaging::Sibling,
     )
     .map_err(|error| vec![format!("regen: generation failed: {error}")])?;
