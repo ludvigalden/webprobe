@@ -1,0 +1,13 @@
+// A serve-hosted run over a spawned command: the header names the
+// fixture server executable, webprobe injects the derived port, waits
+// for the health path, and binds the origin the page then reads. The
+// first-healthy duration lands in the run's serve record.
+probe "serve-command" {
+    class {{CLASS}}
+    serve command="tests/fixtures/serve/server.py" as=app health="/healthz"
+    page {
+        goto "${app}/"
+        text "testid=serve-marker" as=marker
+        expect "${marker}" eq "command-served" label="the command server answered"
+    }
+}

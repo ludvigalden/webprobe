@@ -1,0 +1,7 @@
+probe "serve-command-missing" {
+    serve command="absent-server.py" as=app health="/healthz"
+    page {
+        goto "${app}/"
+        expect "1" eq 1
+    }
+}

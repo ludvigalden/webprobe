@@ -26,6 +26,8 @@ provider-at-top-level.kdl            2    KDLITH-BND001
 provider-spec-in-document.kdl        2    KDLITH-BND001
 provider-spec-in-probe.kdl           2    KDLITH-BND001
 quiet-prop.kdl                       2    KDLITH-BND005
+serve-health-without-command.kdl    2    KDLITH-BND011
+serve-csp-with-command.kdl          2    KDLITH-BND011
 show-bad.kdl                         2    KDLITH-BND008
 unit-prop.kdl                        2    KDLITH-BND005
 wait-no-reason.kdl                   2    KDLITH-BND004

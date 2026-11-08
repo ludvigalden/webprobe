@@ -1,0 +1,7 @@
+probe "serve-health-without-command" {
+    serve "site" as=app health="/healthz"
+    page {
+        goto "exec.html"
+        expect "1" eq 1
+    }
+}

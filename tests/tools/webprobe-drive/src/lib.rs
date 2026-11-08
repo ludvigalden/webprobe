@@ -318,6 +318,7 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("provide="))
                 .map(str::to_owned)
                 .unwrap_or_default(),
+            serve_healthy: row.options.iter().any(|o| o == "serve-healthy=1"),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -410,6 +411,9 @@ struct Case {
     limits: Vec<String>,
     /// How many `serve` records an exec case expects in run.json.
     serves: Option<usize>,
+    /// Every serve record must carry a command and the first-healthy
+    /// duration its health wait recorded.
+    serve_healthy: bool,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
@@ -811,6 +815,8 @@ fn serve_start(
 ) -> Result<webprobe_ext::serve::Handle, String> {
     let spec = webprobe_ext::serve::Spec {
         dir: site.to_path_buf(),
+        command: None,
+        health: None,
         name: "site".to_owned(),
         csp: csp.map(str::to_owned),
     };
@@ -998,6 +1004,8 @@ fn serve_occupied(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), Strin
             Path::new(binary),
             &webprobe_ext::serve::Spec {
                 dir: site.clone(),
+                command: None,
+                health: None,
                 name: "second".to_owned(),
                 csp: None,
             },
@@ -1032,6 +1040,8 @@ fn serve_readiness(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), Stri
     let driven = (|| -> Result<(), String> {
         let spec = webprobe_ext::serve::Spec {
             dir: site,
+            command: None,
+            health: None,
             name: "site".to_owned(),
             csp: None,
         };
@@ -2110,6 +2120,9 @@ fn exec_case(
     if let Some(count) = case.serves {
         check_serves(&record, count)?;
     }
+    if case.serve_healthy {
+        check_serve_health(&record)?;
+    }
     if case.cells.is_some() || case.cells_skipped.is_some() {
         check_cells(&result, case.cells, case.cells_skipped)?;
     }
@@ -2223,6 +2236,37 @@ fn check_secret(secret: &str, stdout: &[u8], stderr: &str, runs: &Path) -> Resul
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// A command serve's record: the executable webprobe spawned, the
+/// health path it waited on, and the first-healthy duration it
+/// recorded — a health wait that left no duration never happened.
+fn check_serve_health(record: &Value) -> Result<(), String> {
+    let serves = record
+        .get("serves")
+        .and_then(Value::as_array)
+        .ok_or("run.json carries no serves")?;
+    if serves.is_empty() {
+        return Err("run.json names no serve".to_owned());
+    }
+    for serve in serves {
+        serve
+            .get("command")
+            .and_then(Value::as_str)
+            .ok_or("a serve names no command")?;
+        serve
+            .get("health")
+            .and_then(Value::as_str)
+            .ok_or("a serve names no health path")?;
+        let healthy_ms = serve
+            .get("healthy_ms")
+            .and_then(Value::as_i64)
+            .ok_or("a serve records no first-healthy duration")?;
+        if healthy_ms < 0 {
+            return Err(format!("healthy_ms {healthy_ms} is negative"));
+        }
+    }
+    Ok(())
 }
 
 /// What run.json's serve records must hold, and what must be gone once

@@ -49,6 +49,12 @@ schema webprobe version="0" {
             pattern #"^([^./][^/]*|\.[^./][^/]*|\.\.[^/]+)(/([^./][^/]*|\.[^./][^/]*|\.\.[^/]+))*$"#
         }
 
+        // A health-check path on a serve origin: absolute, one path, no
+        // query or fragment.
+        string HealthPath {
+            pattern #"^/[A-Za-z0-9._~!$&'()*+,;=:@/-]*$"#
+        }
+
         // Variables never interpolate into script text: a `${` anywhere in
         // an eval or init-script body is refused at bind.
         string Script {

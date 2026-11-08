@@ -880,14 +880,21 @@ pub struct Program {
     pub body: Vec<Step>,
 }
 
-/// One `serve` header record as the run executes it.
+/// One `serve` header record as the run executes it: a static root or
+/// a spawned command, exactly one of the two.
 #[derive(Clone, Debug)]
 pub struct Serve {
     pub site: Site,
     /// The header's `as` name, bound to the served origin.
     pub name: String,
     /// The served root, canonical and under the document root.
-    pub dir: PathBuf,
+    pub dir: Option<PathBuf>,
+    /// The spawned command, canonical, executable and under the
+    /// document root; the lease injects its port through the
+    /// `WEBPROBE_SERVE_PORT` environment variable.
+    pub command: Option<PathBuf>,
+    /// The health path polled until it answers healthy, bounded.
+    pub health: Option<String>,
     /// The `Content-Security-Policy` every response carries, or none.
     pub csp: Option<String>,
 }

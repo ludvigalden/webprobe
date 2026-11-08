@@ -180,8 +180,22 @@ fn start_serves(
     }
     let mut placed = Vec::new();
     for serve in &accepted.program.serves {
+        // The plan refuses a `serve` that names neither form; the
+        // command form derives its port from the command's own path.
+        let derived_from = serve
+            .dir
+            .clone()
+            .or_else(|| serve.command.clone())
+            .ok_or_else(|| {
+                Failure::infra(format!(
+                    "launch: the serve `as={}` names neither dir nor command",
+                    serve.name
+                ))
+            })?;
         let spec = webprobe_ext::serve::Spec {
-            dir: serve.dir.clone(),
+            dir: derived_from,
+            command: serve.command.clone(),
+            health: serve.health.clone(),
             name: serve.name.clone(),
             csp: serve.csp.clone(),
         };
@@ -207,13 +221,27 @@ fn start_serves(
     let records: Vec<Value> = placed
         .iter()
         .map(|handle| {
-            json!({
-                "dir": handle.dir.to_string_lossy(),
-                "origin": handle.origin,
-                "port": handle.port,
-                "pid": handle.pid,
-                "cgroup": handle.cgroup,
-            })
+            let mut record = match &handle.command {
+                Some(command) => json!({
+                    "command": command.to_string_lossy(),
+                    "origin": handle.origin,
+                    "port": handle.port,
+                    "pid": handle.pid,
+                    "cgroup": handle.cgroup,
+                }),
+                None => json!({
+                    "dir": handle.dir.to_string_lossy(),
+                    "origin": handle.origin,
+                    "port": handle.port,
+                    "pid": handle.pid,
+                    "cgroup": handle.cgroup,
+                }),
+            };
+            if let Some((path, healthy_ms)) = &handle.health {
+                record["health"] = json!(path);
+                record["healthy_ms"] = json!(healthy_ms);
+            }
+            record
         })
         .collect();
     crate::run::record(shared, |provenance| provenance.set_serves(records))?;
@@ -452,6 +480,8 @@ fn serve_failure(error: webprobe_ext::serve::Error) -> Failure {
         webprobe_ext::serve::Error::PortOccupied { .. } => Code::ServePortOccupied,
         webprobe_ext::serve::Error::ReadinessExpired { .. } => Code::ServeReadinessExpired,
         webprobe_ext::serve::Error::Exited { .. } => Code::ServeExited,
+        webprobe_ext::serve::Error::Crashed { .. } => Code::ServeCrashed,
+        webprobe_ext::serve::Error::Unhealthy { .. } => Code::ServeUnhealthy,
         webprobe_ext::serve::Error::PortLingering { .. } => Code::ServePortLingering,
         _ => return Failure::infra(format!("serve: {error}")),
     };

@@ -24,6 +24,19 @@ exec-pass-light                  mode=exec doc=pass class=light exit=0
 exec-serve-pass-full             mode=exec doc=serve-pass class=full exit=0 serves=1
 exec-serve-pass-light            mode=exec doc=serve-pass class=light exit=0 serves=1
 exec-serve-occupied              mode=exec doc=serve-occupied exit=4 codes=serve-port-occupied
+# The command form of a serve: the header names the fixture server
+# executable instead of a directory, webprobe injects the derived port
+# through WEBPROBE_SERVE_PORT, the health wait bounds itself and
+# records the first-healthy duration, and the teardown kills what it
+# spawned. The failure rows are the health path that never turns
+# healthy (serve-unhealthy), a command that dies before it is ever
+# ready (serve-exited), and one that serves and exits on its own
+# mid-run, where the steps pass and the teardown names the crash.
+exec-serve-command-full          mode=exec doc=serve-command class=full exit=0 serves=1 serve-healthy=1
+exec-serve-command-light         mode=exec doc=serve-command class=light exit=0 serves=1 serve-healthy=1
+exec-serve-unhealthy             mode=exec doc=serve-unhealthy exit=4 codes=serve-unhealthy
+exec-serve-crash                 mode=exec doc=serve-crash exit=4 codes=serve-exited
+exec-serve-crash-mid-run         mode=exec doc=serve-crash-mid-run exit=4 codes=serve-crashed
 exec-fail-expect                 mode=exec doc=fail-expect exit=1 witness=1
 exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero witness=3
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous

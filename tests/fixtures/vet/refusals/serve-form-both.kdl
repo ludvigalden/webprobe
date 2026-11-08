@@ -1,0 +1,6 @@
+probe "serve-form-both" {
+    serve "site" as=site command="server.py"
+    page {
+        expect "1" eq 1
+    }
+}

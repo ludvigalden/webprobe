@@ -2,7 +2,7 @@
 //! derives a port, places the child under the grant's scope and gates
 //! its readiness, and [`server`], the server the child runs.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -35,6 +35,12 @@ pub enum Error {
     ReadinessExpired { port: u16, ms: u64 },
     #[error("the serve process exited before it was ready: {status}{why}")]
     Exited { status: String, why: String },
+    #[error("the serve process exited during the run: {status}{why}")]
+    Crashed { status: String, why: String },
+    #[error(
+        "the serve's health path {path} on port {port} answered no healthy response within {ms} ms"
+    )]
+    Unhealthy { port: u16, path: String, ms: u64 },
     #[error("the serve port {port} was still held after the serve stopped")]
     PortLingering { port: u16 },
     #[error("the serve launch failed: {0}")]
@@ -54,8 +60,14 @@ pub enum Error {
 /// One `serve` header record as the run executes it.
 #[derive(Clone, Debug)]
 pub struct Spec {
-    /// The served root, canonical and under the document root.
+    /// The static root, canonical and under the document root; also
+    /// the port-derivation seed of the command form.
     pub dir: PathBuf,
+    /// The command to spawn instead of the static server, canonical,
+    /// executable and under the document root.
+    pub command: Option<PathBuf>,
+    /// The health path polled until it answers healthy, bounded.
+    pub health: Option<String>,
     /// The header's `as` name; the origin's host label.
     pub name: String,
     /// The `Content-Security-Policy` every response carries, or none.
@@ -68,8 +80,14 @@ pub struct Handle {
     child: Child,
     /// The header's `as` name.
     pub name: String,
-    /// The served root, canonical.
+    /// The served root, canonical; the command form's executable.
     pub dir: PathBuf,
+    /// The spawned command, when this serve is one; `None` for the
+    /// static server.
+    pub command: Option<PathBuf>,
+    /// The health path this serve waited on, and how long the first
+    /// healthy answer took, when the header named one.
+    pub health: Option<(String, u64)>,
     /// The port the derivation picked, held until the run ends.
     pub port: u16,
     /// The origin the header's `as` name binds: loopback-only
@@ -114,10 +132,13 @@ pub fn derived_port(grant_id: &str, dir: &Path) -> Result<u16, Error> {
 }
 
 /// Start one serve under `grant`: derive and probe the port, place the
-/// child in the grant's scope, and witness its cgroup. `binary` is the
-/// webprobe binary re-executed as its serve child. The readiness gate
-/// is the caller's next step, [`Pending::ready`], so the spawn can run
-/// under its run lock while nothing slow holds that lock.
+/// child in the grant's scope, and witness its cgroup. The static form
+/// re-executes `binary` as its serve child; the command form spawns the
+/// header's command, env-cleared behind the provider allowlist plus the
+/// injected port, unreserved but inside the grant's budget like a
+/// provider. The readiness gate is the caller's next step,
+/// [`Pending::ready`], so the spawn can run under its run lock while
+/// nothing slow holds that lock.
 pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, Error> {
     let scope = grant
         .scope()
@@ -139,19 +160,37 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
             Err(_) => return Err(Error::PortOccupied { port }),
         }
     }
-    let mut program = Program::new(binary)
-        .arg("__serve")
-        .arg("--dir")
-        .arg(&dir)
-        .arg("--port")
-        .arg(port.to_string())
-        .env_clear()
+    let mut program = match &spec.command {
+        Some(command) => {
+            let mut program = Program::new(command)
+                .env_clear()
+                .env("PATH", base_env("PATH", "/usr/bin:/bin"));
+            if let Some(home) = std::env::var_os("HOME") {
+                program = program.env("HOME", home);
+            }
+            if let Some(lang) = std::env::var_os("LANG") {
+                program = program.env("LANG", lang);
+            }
+            program.env("WEBPROBE_SERVE_PORT", port.to_string())
+        }
+        None => {
+            let mut program = Program::new(binary)
+                .arg("__serve")
+                .arg("--dir")
+                .arg(&dir)
+                .arg("--port")
+                .arg(port.to_string())
+                .env_clear();
+            if let Some(csp) = &spec.csp {
+                program = program.arg("--csp").arg(csp);
+            }
+            program
+        }
+    };
+    program = program
         .stdin(Stream::Null)
         .stdout(Stream::Null)
         .stderr(Stream::Piped);
-    if let Some(csp) = &spec.csp {
-        program = program.arg("--csp").arg(csp);
-    }
     let mut child =
         webprobe_lease::launch(grant, program).map_err(|error| Error::Launch(error.to_string()))?;
     let pid = child.id();
@@ -177,6 +216,8 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
         child,
         name: spec.name.clone(),
         dir,
+        command: spec.command.clone(),
+        health: spec.health.clone(),
         port,
         origin,
         pid,
@@ -190,6 +231,8 @@ pub struct Pending {
     child: Child,
     name: String,
     dir: PathBuf,
+    command: Option<PathBuf>,
+    health: Option<String>,
     port: u16,
     origin: String,
     pid: u32,
@@ -198,12 +241,19 @@ pub struct Pending {
 
 impl Pending {
     /// Wait — bounded by `readiness`, a zero bound admitting no wait —
-    /// until the port accepts a connection. Every failure stops the
-    /// child.
+    /// until the serve is ready: its health path answered healthy when
+    /// the header named one, otherwise its port accepts a connection.
+    /// Every failure stops the child.
     pub fn ready(self, readiness: Duration) -> Result<Handle, Error> {
         let mut child = self.child;
         let port = self.port;
-        if let Err(error) = gate(&mut child, port, readiness) {
+        let gate = match &self.health {
+            Some(path) => {
+                health_gate(&mut child, port, path, readiness).map(|ms| Some((path.clone(), ms)))
+            }
+            None => gate(&mut child, port, readiness).map(|()| None),
+        };
+        if let Err(error) = gate {
             let _ = child.kill();
             let _ = child.wait();
             return Err(error);
@@ -212,6 +262,8 @@ impl Pending {
             child,
             name: self.name,
             dir: self.dir,
+            command: self.command,
+            health: gate.ok().flatten(),
             port,
             origin: self.origin,
             pid: self.pid,
@@ -224,10 +276,18 @@ impl Pending {
 impl Handle {
     /// Stop the serve — SIGTERM, a bounded grace, SIGKILL, always
     /// reaped — then prove the port free: nothing may accept on either
-    /// loopback once the run has ended.
+    /// loopback once the run has ended. A child that already exited
+    /// crashed during the run: that is named, never passed over.
     pub fn stop(mut self) -> Result<(), Error> {
         self.finished = true;
         let port = self.port;
+        if let Ok(Some(status)) = self.child.try_wait() {
+            let why = stderr_of(&mut self.child);
+            return Err(Error::Crashed {
+                status: status.to_string(),
+                why,
+            });
+        }
         term_stop(&mut self.child);
         for addr in [
             SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
@@ -281,6 +341,76 @@ fn gate(child: &mut Child, port: u16, cap: Duration) -> Result<(), Error> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// The bounded health gate: the serve is ready once its health path
+/// answers a 2xx status on the loopback the origin binds. A serve that
+/// exits first is named with the stderr that says why; a zero bound
+/// admits no wait. The answer is how many ms passed before the first
+/// healthy response.
+fn health_gate(child: &mut Child, port: u16, path: &str, cap: Duration) -> Result<u64, Error> {
+    if cap.is_zero() {
+        return Err(Error::Unhealthy {
+            port,
+            path: path.to_owned(),
+            ms: 0,
+        });
+    }
+    let started = Instant::now();
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            let why = stderr_of(child);
+            let _ = child.wait();
+            return Err(Error::Exited {
+                status: status.to_string(),
+                why,
+            });
+        }
+        if healthy(&address, path) {
+            return Ok(u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+        }
+        if started.elapsed() >= cap {
+            return Err(Error::Unhealthy {
+                port,
+                path: path.to_owned(),
+                ms: u64::try_from(cap.as_millis()).unwrap_or(u64::MAX),
+            });
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// One health probe: a minimal GET of `path`, healthy on a 2xx status
+/// line. Any transport failure is simply not healthy yet.
+fn healthy(address: &SocketAddr, path: &str) -> bool {
+    let Ok(mut stream) = TcpStream::connect_timeout(address, CONNECT) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(CONNECT));
+    let request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+        address.ip()
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+    let mut head = [0_u8; 128];
+    let Ok(read) = stream.read(&mut head) else {
+        return false;
+    };
+    let line = String::from_utf8_lossy(&head[..read]);
+    let Some(status) = line.split_whitespace().nth(1) else {
+        return false;
+    };
+    status
+        .parse::<u16>()
+        .is_ok_and(|code| (200..=299).contains(&code))
+}
+
+/// One environment value, the caller's own or the fallback named.
+fn base_env(name: &str, fallback: &str) -> std::ffi::OsString {
+    std::env::var_os(name).unwrap_or_else(|| std::ffi::OsString::from(fallback))
 }
 
 /// SIGTERM, a bounded grace, then SIGKILL; always reaped.

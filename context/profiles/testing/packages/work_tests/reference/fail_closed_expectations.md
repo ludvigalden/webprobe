@@ -51,7 +51,13 @@ and a verifying agent apply them.
   run exits 4; it never quietly runs on light. Check the class and its
   source in the verdict.
 - **Durations are evidence.** Each step records how long it took; a
-  run that "passed" in no time probably did nothing.
+  run that "passed" in no time probably did nothing. A `serve
+command=`'s health wait is the same evidence: the run's serve record
+  carries the first-healthy duration, and a server under test that
+  dies — before it is ready or mid-run — ends the run at exit 4
+  (`serve-exited`, `serve-crashed`) instead of passing against a dead
+  origin. A health path that never turns healthy is `serve-unhealthy`,
+  exit 4.
 - **Record the literal exit code of the unpiped command.** In
   `webprobe run < doc.kdl | tee out.txt`, `$?` is `tee`'s status, not
   webprobe's. Run it unpiped, or read the pipeline's per-command

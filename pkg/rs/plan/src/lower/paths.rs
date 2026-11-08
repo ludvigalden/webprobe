@@ -148,7 +148,7 @@ fn literal_prefix(path: &str) -> &str {
 }
 
 /// The canonical path when `path` stays under `root`; otherwise why not.
-fn contained(root: &Path, path: &Path) -> Result<PathBuf, String> {
+pub(super) fn contained(root: &Path, path: &Path) -> Result<PathBuf, String> {
     if path
         .components()
         .any(|part| matches!(part, Component::ParentDir))

@@ -31,6 +31,10 @@ string_type! {
 }
 
 string_type! {
+    pub struct HealthPath;
+}
+
+string_type! {
     pub struct Script;
 }
 
@@ -99,6 +103,7 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Template as ::kdlith_engine::Shaped>::SHAPE,
     <Locator as ::kdlith_engine::Shaped>::SHAPE,
     <HostPath as ::kdlith_engine::Shaped>::SHAPE,
+    <HealthPath as ::kdlith_engine::Shaped>::SHAPE,
     <Script as ::kdlith_engine::Shaped>::SHAPE,
     <KeyChord as ::kdlith_engine::Shaped>::SHAPE,
     <Show as ::kdlith_engine::Shaped>::SHAPE,

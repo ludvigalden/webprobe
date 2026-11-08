@@ -1,0 +1,8 @@
+probe "serve-command" {
+    serve command="serve-server.py" as=app health="/healthz"
+    page {
+        goto "${app}/"
+        text "css=h1" as=heading
+        expect "${heading}" eq "vet serve command"
+    }
+}

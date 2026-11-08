@@ -27,6 +27,7 @@ recipes/typography_from_token.kdl 0   -
 recipes/viewport_geometry.kdl   0    -
 scroll-forms.kdl                0    -
 screenshot-animations.kdl       0    -
+serve-command.kdl              0    -
 session-segment.kdl             0    -
 shared-jar-pages.kdl            0    -
 sign-in-flow.kdl                0    -      stdout="accepted: 10 check sites, 1 imports"

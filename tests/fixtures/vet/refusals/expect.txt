@@ -63,6 +63,9 @@ screenshot-both.kdl                  2    screenshot-one-of
 screenshot-none.kdl                  2    screenshot-one-of
 secret-literal.kdl                   2    secret-literal
 serve-dir-missing.kdl                2    serve-dir-missing
+serve-form-both.kdl                  2    serve-form
+serve-form-neither.kdl               2    serve-form
+serve-command-missing.kdl            2    serve-command-missing
 shadow.kdl                           2    rebinding
 static-vacuous.kdl                   2    static-vacuous
 step-outside-page.kdl                2    step-outside-page

@@ -70,9 +70,15 @@ schema webprobe version="0" {
         }
 
         object Serve {
-            field dir HostPath
+            field dir "optional<HostPath>"
+            field command "optional<HostPath>"
+            field health "optional<HealthPath>"
             field as VarName
             field csp "optional<String>"
+            constraints {
+                requires health command
+                requires csp dir
+            }
         }
 
         object Reserve {
@@ -142,6 +148,8 @@ schema webprobe version="0" {
     node serve role=record type=Serve {
         parents probe
         field dir arg=0
+        field command property=command
+        field health property=health
         field as property=as
         field csp property=csp
     }

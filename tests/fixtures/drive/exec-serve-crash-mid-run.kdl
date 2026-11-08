@@ -1,0 +1,15 @@
+// The crash-mid-run case: the fixture command serves, turns healthy,
+// answers the page, then exits on its own while the run is still
+// going. The steps all pass; the teardown learns the crash and the run
+// that would have passed fails as infrastructure by name.
+probe "serve-crash-mid-run" {
+    class light
+    serve command="tests/fixtures/serve/crash.py" as=app health="/healthz"
+    page {
+        goto "${app}/"
+        text "testid=serve-marker" as=marker
+        expect "${marker}" eq "command-served" label="the command server answered"
+        wait-at-least 900 reason="outlive the crashing server"
+        wait-at-least 900 reason="outlive the crashing server"
+    }
+}

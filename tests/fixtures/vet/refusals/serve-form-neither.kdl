@@ -1,0 +1,6 @@
+probe "serve-form-neither" {
+    serve as=site
+    page {
+        expect "1" eq 1
+    }
+}

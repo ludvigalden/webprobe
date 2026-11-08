@@ -94,6 +94,10 @@ codes! {
         "a host path that resolves outside the document root";
     ServeDirMissing => "serve-dir-missing",
         "a `serve` whose directory does not resolve under the document root";
+    ServeForm => "serve-form",
+        "a `serve` that names both or neither of `dir` and `command`";
+    ServeCommandMissing => "serve-command-missing",
+        "a `serve` whose command does not resolve to an executable under the document root";
     ProbeRepeated => "probe-repeated",
         "more than one `probe` in a document";
     HeaderRepeated => "header-repeated",

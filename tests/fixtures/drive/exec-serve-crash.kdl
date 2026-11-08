@@ -1,0 +1,11 @@
+// The crash-before-ready case: the fixture command dies before its
+// port ever accepts, so the readiness gate names the exit and the run
+// fails as infrastructure.
+probe "serve-crash" {
+    class light
+    serve command="tests/fixtures/serve/exit.py" as=app
+    page {
+        goto "${app}/"
+        expect "1" eq 1
+    }
+}

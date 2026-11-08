@@ -1,0 +1,7 @@
+probe "serve-csp-with-command" {
+    serve command="server.py" as=app csp="default-src 'self'"
+    page {
+        goto "${app}/"
+        expect "1" eq 1
+    }
+}

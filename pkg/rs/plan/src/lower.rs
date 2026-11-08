@@ -82,31 +82,89 @@ impl Plan {
     }
 }
 
-/// The probe's `serve` records, roots resolved under the document
-/// root, in header order; a root that does not resolve to a directory
-/// is refused here. Two serves of one root derive one port at run
-/// time.
+/// The probe's `serve` records, roots and commands resolved under the
+/// document root, in header order; a form that does not resolve is
+/// refused here. Two serves of one root or command derive one port at
+/// run time.
 fn serve_roots(lowering: &mut Lowering<'_, '_>, root: &Path, header: &Header) -> Vec<Serve> {
     let mut serves = Vec::new();
     for serve in &header.serves {
-        let joined = root.join(&serve.dir);
-        match joined.canonicalize() {
-            Ok(real) if real.is_dir() => serves.push(Serve {
-                site: lowering.forest.node(serve.at).site.clone(),
-                name: serve.name.clone(),
-                dir: real,
-                csp: serve.csp.clone(),
-            }),
-            _ => lowering.refuse(
-                Code::ServeDirMissing,
-                serve.at,
-                format!(
-                    "`serve {}` does not resolve to a directory under the document root {}",
-                    serve.dir,
-                    root.display()
-                ),
-            ),
-        }
+        let site = lowering.forest.node(serve.at).site.clone();
+        let (dir, command) = match (&serve.dir, &serve.command) {
+            (Some(_), Some(_)) | (None, None) => {
+                let which = match (&serve.dir, &serve.command) {
+                    (Some(_), Some(_)) => "both",
+                    _ => "neither",
+                };
+                lowering.refuse(
+                    Code::ServeForm,
+                    serve.at,
+                    format!(
+                        "`serve as={}` names {which} of `dir` and `command`; exactly one belongs \
+                         there",
+                        serve.name
+                    ),
+                );
+                continue;
+            }
+            (Some(dir), None) => {
+                let joined = root.join(dir);
+                match joined.canonicalize() {
+                    Ok(real) if real.is_dir() => (Some(real), None),
+                    _ => {
+                        lowering.refuse(
+                            Code::ServeDirMissing,
+                            serve.at,
+                            format!(
+                                "`serve {dir}` does not resolve to a directory under the document root {}",
+                                root.display()
+                            ),
+                        );
+                        continue;
+                    }
+                }
+            }
+            (None, Some(command)) => {
+                let resolved = match paths::contained(root, &root.join(command)) {
+                    Ok(real) => real,
+                    Err(why) => {
+                        lowering.refuse(
+                            Code::PathEscapesRoot,
+                            serve.at,
+                            format!("`serve command={command:?}` {why}"),
+                        );
+                        continue;
+                    }
+                };
+                let executable = resolved.is_file()
+                    && std::fs::metadata(&resolved)
+                        .map(|meta| {
+                            use std::os::unix::fs::PermissionsExt;
+                            meta.permissions().mode() & 0o111 != 0
+                        })
+                        .unwrap_or(false);
+                if !executable {
+                    lowering.refuse(
+                        Code::ServeCommandMissing,
+                        serve.at,
+                        format!(
+                            "`serve command={command}` does not resolve to an executable under the document root {}",
+                            root.display()
+                        ),
+                    );
+                    continue;
+                }
+                (None, Some(resolved))
+            }
+        };
+        serves.push(Serve {
+            site,
+            name: serve.name.clone(),
+            dir,
+            command,
+            health: serve.health.clone(),
+            csp: serve.csp.clone(),
+        });
     }
     serves
 }
@@ -242,7 +300,9 @@ fn lower_document(
 /// One `serve` header record as the document wrote it.
 pub(crate) struct HeaderServe {
     pub(crate) at: At,
-    pub(crate) dir: String,
+    pub(crate) dir: Option<String>,
+    pub(crate) command: Option<String>,
+    pub(crate) health: Option<String>,
     pub(crate) name: String,
     pub(crate) csp: Option<String>,
 }
@@ -371,7 +431,15 @@ impl<'r> Lowering<'_, 'r> {
                 Some(Item::Serve(serve)) => {
                     header.serves.push(HeaderServe {
                         at,
-                        dir: serve.dir.as_str().to_owned(),
+                        dir: serve.dir.as_ref().map(|dir| dir.as_str().to_owned()),
+                        command: serve
+                            .command
+                            .as_ref()
+                            .map(|command| command.as_str().to_owned()),
+                        health: serve
+                            .health
+                            .as_ref()
+                            .map(|health| health.as_str().to_owned()),
                         name: serve.r#as.as_str().to_owned(),
                         csp: serve.csp.clone(),
                     });

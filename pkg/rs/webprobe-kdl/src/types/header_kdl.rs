@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type};
 
-use super::{HostPath, Ident, Template, VarName};
+use super::{HealthPath, HostPath, Ident, Template, VarName};
 
 enum_type! {
     exhaustive;
@@ -92,7 +92,9 @@ object_type! {
 object_type! {
     exhaustive;
     pub struct Serve {
-        "dir" => dir: HostPath,
+        "dir" => dir: ::core::option::Option<HostPath>,
+        "command" => command: ::core::option::Option<HostPath>,
+        "health" => health: ::core::option::Option<HealthPath>,
         "as" => r#as: VarName,
         "csp" => csp: ::core::option::Option<String>,
     }

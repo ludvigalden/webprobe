@@ -1,0 +1,11 @@
+// The health-never-comes case: the fixture command binds its port but
+// its health path never answers healthy, so the bounded health wait
+// expires and the run fails as infrastructure by name.
+probe "serve-unhealthy" {
+    class light
+    serve command="tests/fixtures/serve/never-healthy.py" as=app health="/healthz"
+    page {
+        goto "${app}/"
+        expect "1" eq 1
+    }
+}
