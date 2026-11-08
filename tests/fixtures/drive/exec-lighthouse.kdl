@@ -1,0 +1,13 @@
+// The Lighthouse wrap: the pinned tool runs under the run's grant
+// with CHROME_PATH on the run's own full-class browser — a second
+// browser inside the scope, so the document reserves for two. Every
+// audited category binds a score record; the threshold judges each.
+probe "lighthouse" {
+    class full
+    reserve memory-mib=2048 cores=2.5
+    base "{{BASE}}"
+    page {
+        lighthouse "{{BASE}}/" categories="performance,accessibility" threshold=1 as=scores show=value
+        expect "${scores.count}" eq 2 label="both categories scored"
+    }
+}

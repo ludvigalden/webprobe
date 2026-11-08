@@ -1,0 +1,11 @@
+// The threshold's negative control: no score reaches an unreachable
+// threshold, so the check rows fail naming the categories.
+probe "lighthouse-threshold" {
+    class full
+    reserve memory-mib=2048 cores=2.5
+    base "{{BASE}}"
+    page {
+        lighthouse "{{BASE}}/" categories="performance" threshold=101 as=scores
+        expect "1" eq 1
+    }
+}

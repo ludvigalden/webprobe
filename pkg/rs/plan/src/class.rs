@@ -182,6 +182,10 @@ const NEEDS: &[(&str, Need)] = &[
     ("cls", Need::Flags(LAYOUT)),
     ("stability-arm", Need::Flags(LAYOUT)),
     ("stability", Need::Flags(LAYOUT)),
+    // Audits: axe reads real geometry (contrast, size) and Lighthouse
+    // drives a full rendering browser; neither exists under light.
+    ("axe", Need::Flags(LAYOUT)),
+    ("lighthouse", Need::Flags(PAINT)),
     // Checks.
     ("expect", Need::None),
     ("expect-fields", Need::None),

@@ -3,6 +3,7 @@
 //! Node, property, argument, and child bindings for data documents: the
 //! schema's node declarations, one table per contributing document.
 
+mod audit_kdl;
 mod capture_kdl;
 mod checks_kdl;
 mod escape_kdl;
@@ -34,4 +35,5 @@ pub(crate) const NODES: &[&[NodeShape]] = &[
     network_kdl::NODES,
     escape_kdl::NODES,
     providers_kdl::NODES,
+    audit_kdl::NODES,
 ];

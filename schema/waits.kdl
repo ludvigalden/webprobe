@@ -183,6 +183,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children let
         children eval
         children until min-occurs=1 max-occurs=1

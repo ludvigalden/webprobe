@@ -282,6 +282,34 @@ pub enum Step {
         show: Show,
         elide: Vec<String>,
     },
+    /// `axe [<scope>]`: the pinned axe-core audit, its bundle resolved
+    /// through the global node toolchain and injected by webprobe
+    /// itself; each violated rule on each node binds one record.
+    Axe {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        scope: Option<String>,
+        tags: Vec<String>,
+    },
+    /// `lighthouse <url>`: the pinned Lighthouse against the url, run
+    /// under the run's grant with the run's own full-class browser.
+    Lighthouse {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        url: String,
+        categories: Vec<String>,
+        threshold: Option<u64>,
+    },
     Click {
         site: Site,
         label: Option<String>,
@@ -968,6 +996,9 @@ const EXECUTORS: &[&str] = &[
     "cls",
     "stability-arm",
     "stability",
+    // External-tool audits.
+    "axe",
+    "lighthouse",
     // Checks.
     "expect",
     "expect-fields",
@@ -1556,6 +1587,37 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                         .collect()
                 })
                 .unwrap_or_default(),
+        },
+        ("axe", Some(Item::Axe(audit))) => Step::Axe {
+            site,
+            label: label(audit.label.as_ref()),
+            optional: audit.optional,
+            timeout_ms: audit.timeout_ms,
+            capture: capture(audit.r#as.as_ref()),
+            secret: audit.secret,
+            show: audit.show,
+            scope: audit.scope.as_ref().map(|scope| scope.as_str().to_owned()),
+            tags: audit
+                .tags
+                .as_ref()
+                .map(|tags| tags.as_str().split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
+        },
+        ("lighthouse", Some(Item::Lighthouse(audit))) => Step::Lighthouse {
+            site,
+            label: label(audit.label.as_ref()),
+            optional: audit.optional,
+            timeout_ms: audit.timeout_ms,
+            capture: capture(audit.r#as.as_ref()),
+            secret: audit.secret,
+            show: audit.show,
+            url: audit.url.as_str().to_owned(),
+            categories: audit
+                .categories
+                .as_ref()
+                .map(|categories| categories.as_str().split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
+            threshold: audit.threshold,
         },
         ("click", Some(Item::Click(click))) => Step::Click {
             site,

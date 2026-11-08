@@ -79,6 +79,7 @@ client-certificate and browser-profile forms: `client-cert`,
 | Page setup    | `viewport`, `emulate`, `remove`, `hide`, `set-attr`, `remove-attr`, `set-cookie`, `clear-cookies`, `extra-headers`, `route`                                                                 |
 | Waits         | `wait <locator> <state>`, `wait-load`, `wait-network-idle quiet-ms=`, `wait-animations-settled`, `wait-fonts`, `wait-url`, `retry-until`, `wait-at-least <ms> reason="…"`                   |
 | Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`, `stability-arm`, `stability` |
+| Audits        | `axe [<scope>] tags=`, `lighthouse <url> categories= threshold=`                                                                                                                            |
 | Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                                            |
 | Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`                                                                                                                       |
 | Network       | `http`, `response`                                                                                                                                                                          |

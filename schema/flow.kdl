@@ -119,6 +119,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children expect
         children expect-fields
         children expect-focused
@@ -208,6 +210,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children expect
         children expect-fields
         children expect-focused
@@ -294,6 +298,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children expect
         children expect-fields
         children expect-focused
@@ -383,6 +389,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children expect
         children expect-fields
         children expect-focused
@@ -470,6 +478,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children expect
         children expect-fields
         children expect-focused
@@ -574,6 +584,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children expect
         children expect-fields
         children expect-focused
@@ -689,6 +701,8 @@ schema webprobe version="0" {
         children cls
         children stability-arm
         children stability
+        children axe
+        children lighthouse
         children expect
         children expect-fields
         children expect-focused

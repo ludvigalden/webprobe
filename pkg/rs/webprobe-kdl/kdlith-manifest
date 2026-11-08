@@ -3,6 +3,7 @@
 # to overwrite a path this list does not own.
 Cargo.toml
 kdlith-manifest
+src/bindings/audit_kdl.rs
 src/bindings/capture_kdl.rs
 src/bindings/checks_kdl.rs
 src/bindings/escape_kdl.rs
@@ -20,6 +21,7 @@ src/bindings/waits_kdl.rs
 src/compile.rs
 src/contexts/mod.rs
 src/lib.rs
+src/processors/audit_kdl.rs
 src/processors/capture_kdl.rs
 src/processors/checks_kdl.rs
 src/processors/escape_kdl.rs
@@ -34,6 +36,7 @@ src/processors/reads_kdl.rs
 src/processors/structure_kdl.rs
 src/processors/values_kdl.rs
 src/processors/waits_kdl.rs
+src/types/audit_kdl.rs
 src/types/capture_kdl.rs
 src/types/checks_kdl.rs
 src/types/escape_kdl.rs

@@ -58,6 +58,14 @@ command=`'s health wait is the same evidence: the run's serve record
   (`serve-exited`, `serve-crashed`) instead of passing against a dead
   origin. A health path that never turns healthy is `serve-unhealthy`,
   exit 4.
+- **External-tool audits never degrade.** An `axe` or `lighthouse`
+  step resolves its pinned package through the global pnpm or npx at
+  run time — nothing is bundled — and a missing toolchain
+  (`node-toolchain-unavailable`), a tool that fails
+  (`node-package-failed`) or a run past its deadline
+  (`external-tool-timeout`) ends the run at exit 4 by name: never an
+  empty audit, never a skipped score. An audit past its row cap
+  refuses (`axe-truncated`, exit 3) rather than answer a prefix.
 - **Record the literal exit code of the unpiped command.** In
   `webprobe run < doc.kdl | tee out.txt`, `$?` is `tee`'s status, not
   webprobe's. Run it unpiped, or read the pipeline's per-command

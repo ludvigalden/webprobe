@@ -377,6 +377,8 @@ impl Runner<'_> {
             shots: self.tree.path().join("shots"),
             secrets: vault,
             providers: Some(&mut callback),
+            external: None,
+            browser: None,
         };
         interrupt::lock(self.shared).session_running = Some(id.to_owned());
         let walked = match self.page.as_mut() {

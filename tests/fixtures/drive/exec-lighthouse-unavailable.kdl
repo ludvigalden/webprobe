@@ -1,0 +1,12 @@
+// The failed-tool leg: Lighthouse runs but cannot audit an origin
+// nothing answers, so it exits nonzero and the step names the
+// infrastructure failure — never a degraded or empty score read.
+probe "lighthouse-unavailable" {
+    class full
+    reserve memory-mib=2048 cores=2.5
+    base "{{BASE}}"
+    page {
+        lighthouse "http://127.0.0.1:1/" categories="performance" as=scores
+        expect "1" eq 1
+    }
+}

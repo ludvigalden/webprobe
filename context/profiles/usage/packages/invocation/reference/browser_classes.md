@@ -35,6 +35,8 @@ check on light would pass or fail on made-up numbers. So:
   a custom property's computed value is the full class's own — plus
   `box`, `overflow-x`, `natural`, `hit-test`, `cls`, `stability-arm`
   and `stability` (the jump loop compares real boxes between frames),
+  `axe` (the audit reads real contrast, size and visibility) and
+  `lighthouse` (the tool drives its own full rendering browser),
   `screenshot` (with or without `animations=disabled`), `pixels`,
   `wait-animations-settled`, `wait … stable`,
   `hover`, `tap`, `wheel`, `mouse-path`, clicks with a button, count or

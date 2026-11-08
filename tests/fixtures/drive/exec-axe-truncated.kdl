@@ -1,0 +1,12 @@
+// Past the row cap: a page with more violating nodes than one read
+// answers refuses rather than answer a silent prefix.
+probe "axe-truncated" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "a11y-many.html"
+        axe tags="wcag2a" as=violations
+        expect "1" eq 1
+    }
+}

@@ -196,6 +196,22 @@ exec-shot-anim-full               mode=exec doc=shot-anim class=full exit=0 page
 # window, with the arm step proving the window opens at its site.
 exec-stability-jump-full          mode=exec doc=stability-jump class=full exit=1 page=stability.html stdout=#caption-box
 exec-stability-elide-full         mode=exec doc=stability-elide class=full exit=0 page=stability.html
+# The external-tool audits: axe-core and Lighthouse resolve through
+# the global node toolchain (PATH widened for node on this host; the
+# harness's own /usr/bin:/bin cannot see /usr/local/bin/node). The
+# planted/clean pair is the mandatory control, the row cap refuses a
+# past-cap page, and the three failure legs name the toolchain
+# missing, the tool failing against an origin nothing answers, and
+# the deadline passed. The Lighthouse documents reserve for two
+# browsers: the tool launches its own chromium inside the grant.
+exec-axe-violation-full           mode=exec doc=axe-violation class=full exit=1 page=a11y-bad.html stdout=image-alt env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-axe-clean-full               mode=exec doc=axe-clean class=full exit=0 page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-axe-truncated-full           mode=exec doc=axe-truncated class=full exit=3 page=a11y-many.html codes=axe-truncated env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-lighthouse-full              mode=exec doc=lighthouse class=full exit=0 page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-lighthouse-threshold-full    mode=exec doc=lighthouse-threshold class=full exit=1 page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-axe-toolchain-full           mode=exec doc=axe-toolchain class=full exit=4 page=a11y-clean.html codes=node-toolchain-unavailable env=PATH:
+exec-lighthouse-unavailable-full  mode=exec doc=lighthouse-unavailable class=full exit=4 page=a11y-clean.html codes=node-package-failed env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-axe-timeout-full             mode=exec doc=axe-timeout class=full exit=4 page=a11y-clean.html codes=external-tool-timeout env=PATH:/usr/local/bin:/usr/bin:/bin
 exec-shot-truncated-full          mode=exec doc=shot-truncated class=full exit=4 codes=persistence-failed page=noise.html tmpfs=4 skip-record
 exec-fe1-light-tripwire           mode=exec doc=fe1 exit=3 codes=tripwire-layout-read page=reads.html elisions=eval_uses:1
 exec-fe1-full-upgrade             mode=exec doc=fe1 exit=0 args=--class,full page=reads.html

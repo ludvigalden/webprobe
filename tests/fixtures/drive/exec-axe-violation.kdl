@@ -1,0 +1,17 @@
+// The positive control: a page with planted wcag2a violations. The
+// audit binds one record per violated rule on each node, the scoped
+// read names the planted image, and the zero-violations check fails
+// naming the planted rules.
+probe "axe-violation" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "a11y-bad.html"
+        axe tags="wcag2a" as=violations show=value
+        expect "${violations.count}" ge 3 label="the planted page violates"
+        axe "css=#planted-image" tags="wcag2a" as=image-violations show=value
+        expect "${image-violations.count}" ge 1 label="the planted image violates"
+        expect "${violations.count}" eq 0 label="no wcag2a violations on a planted page"
+    }
+}

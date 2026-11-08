@@ -14,6 +14,7 @@ schema webprobe version="0" {
     import "network.kdl"
     import "escape.kdl"
     import "providers.kdl"
+    import "audit.kdl"
 
     types {
         string Ident {

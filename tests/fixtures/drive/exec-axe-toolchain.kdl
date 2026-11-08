@@ -1,0 +1,12 @@
+// The fail-closed leg: with no PATH at all, the toolchain resolves
+// nothing and the run exits 4 by name — never a degraded audit.
+probe "axe-toolchain" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "a11y-clean.html"
+        axe tags="wcag2a" as=violations
+        expect "1" eq 1
+    }
+}

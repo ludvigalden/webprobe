@@ -1,0 +1,12 @@
+// The negative control: a clean page, the same audit, exit 0. A check
+// that cannot fail is vacuous — this pair proves the axe check can.
+probe "axe-clean" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "a11y-clean.html"
+        axe tags="wcag2a" as=violations show=value
+        expect "${violations.count}" eq 0 label="no wcag2a violations on a clean page"
+    }
+}

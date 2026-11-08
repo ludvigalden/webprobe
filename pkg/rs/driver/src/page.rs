@@ -65,6 +65,11 @@ pub enum PageError {
          elide the animating element or arm closer to the read"
     )]
     StabilityTruncated(usize),
+    #[error(
+        "the audit found more than {0} violating nodes; the page is past what one \
+         read can name, so it refuses rather than answer a silent prefix"
+    )]
+    AxeTruncated(usize),
     #[error("the navigation failed: {0}")]
     NavigationFailed(String),
     #[error("{0} did not happen within {1} ms")]
@@ -114,6 +119,23 @@ pub struct StabilityJump {
 /// fills it; the refusal names the cause instead of answering a silent
 /// prefix.
 pub const STABILITY_CAP: usize = 1024;
+
+/// One violated axe rule on one node: the rule id, its impact, the fix
+/// hint and its documentation url, the node's selector chain and html
+/// snippet.
+#[derive(Clone, Debug)]
+pub struct AxeViolation {
+    pub rule: String,
+    pub impact: String,
+    pub help: String,
+    pub url: String,
+    pub target: String,
+    pub html: String,
+}
+
+/// How many violating nodes one `axe` read answers before it refuses:
+/// a page past the cap gets the refusal, never a silent prefix.
+pub const AXE_ROWS_CAP: usize = 512;
 
 /// The page operations the interpreter's steps need. One trait, one
 /// attached target behind it; implementations never degrade a refusal.
@@ -209,6 +231,16 @@ pub trait BrowserDriver {
     /// opened, eliding the jumps of the elements the locators name.
     /// The drain empties the window.
     fn read_stability(&mut self, elide: &[String]) -> Result<Vec<StabilityJump>, PageError>;
+    /// `axe`: inject the resolved axe-core bundle into the page and
+    /// answer the violated rules of the audited tags, scoped to the
+    /// page or one element. The script is webprobe's own.
+    fn run_axe(
+        &mut self,
+        bundle: &str,
+        scope: Option<&str>,
+        tags: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<AxeViolation>, PageError>;
     /// `screenshot`: the PNG bytes of exactly one scope. With
     /// `freeze_animations`, CSS animations and transitions hold their
     /// non-animated state for the capture and are released after it,
@@ -1292,6 +1324,16 @@ impl BrowserDriver for CdpPage {
 
     fn read_stability(&mut self, elide: &[String]) -> Result<Vec<StabilityJump>, PageError> {
         self.read_stability(elide)
+    }
+
+    fn run_axe(
+        &mut self,
+        bundle: &str,
+        scope: Option<&str>,
+        tags: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<AxeViolation>, PageError> {
+        self.run_axe(bundle, scope, tags, timeout)
     }
 
     fn screenshot(

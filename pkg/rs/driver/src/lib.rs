@@ -1,6 +1,7 @@
 //! One CDP driver behind one abstraction. Its only class-dependent
 //! state is a declared capability set.
 
+mod audit;
 mod ax;
 mod backend;
 mod context;
@@ -26,6 +27,8 @@ pub use declare::{CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, FULL, Identity, LIGHT};
 pub use error::Error;
 pub use geometry::Shot;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
-pub use page::{BrowserDriver, CdpPage, ContextPolicy, ListField, PageError, Scroll};
+pub use page::{
+    AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, ListField, PageError, Scroll,
+};
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};
 pub use waits::GuardEvent;

@@ -1,0 +1,10 @@
+// The axe verb reads real layout (contrast, size, visibility): the
+// class table refuses it under light by name.
+probe "axe-under-light" {
+    class light
+    page {
+        goto "http://127.0.0.1:61000/"
+        axe tags="wcag2aa" as=violations
+        expect "1" eq 1
+    }
+}

@@ -3,6 +3,7 @@
 //! The schema's logical types: one module per contributing document,
 //! each type declared once and read from bound values.
 
+mod audit_kdl;
 mod capture_kdl;
 mod checks_kdl;
 mod escape_kdl;
@@ -18,6 +19,7 @@ mod values_kdl;
 mod waits_kdl;
 mod webprobe_kdl;
 
+pub use audit_kdl::*;
 pub use capture_kdl::*;
 pub use checks_kdl::*;
 pub use escape_kdl::*;
@@ -49,4 +51,5 @@ pub(crate) const TYPES: &[&[::kdlith_engine::TypeShape]] = &[
     network_kdl::TYPES,
     escape_kdl::TYPES,
     providers_kdl::TYPES,
+    audit_kdl::TYPES,
 ];

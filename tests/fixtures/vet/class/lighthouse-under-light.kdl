@@ -1,0 +1,9 @@
+// The Lighthouse wrap drives a full rendering browser: the class
+// table refuses it under light by name.
+probe "lighthouse-under-light" {
+    class light
+    page {
+        lighthouse "http://127.0.0.1:61000/" as=scores
+        expect "1" eq 1
+    }
+}

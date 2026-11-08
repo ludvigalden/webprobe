@@ -21,6 +21,8 @@ use webprobe_report::{Cell, SecretSource, SecretVault, SkipReason};
 use crate::interrupt::Shared;
 use crate::{Failure, Vetted};
 
+pub(crate) mod external;
+
 /// One webprobe-side request. No browser semantics ride it: only the
 /// headers the document wrote, the jar's `Cookie`, and the body.
 struct HttpAnswer {
@@ -280,6 +282,12 @@ pub(crate) struct Execution<'a> {
     /// provider — vet refused every provider step before the lease, so
     /// dispatch holds only the fail-closed name.
     pub(crate) providers: Option<&'a mut dyn webprobe_provider::Host>,
+    /// How an external-tool audit step spawns its children, under the
+    /// run's held grant. `None` where no grant backs the execution.
+    pub(crate) external: Option<&'a dyn external::Spawner>,
+    /// The browser binary the run resolved and launched: the full-class
+    /// install an external tool reuses as its own engine.
+    pub(crate) browser: Option<PathBuf>,
 }
 
 /// The session-scope bindings a segment sees and leaves: every top-level
@@ -345,6 +353,8 @@ pub(crate) fn execute(
         shots,
         secrets,
         providers,
+        external,
+        browser,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -375,6 +385,9 @@ pub(crate) fn execute(
         session: None,
         seeded: BTreeSet::new(),
         providers: providers.take(),
+        external: *external,
+        browser: browser.clone(),
+        axe_bundle: None,
         external_allow: BTreeSet::new(),
     };
     // A persistent profile is the browser's own default context: its
@@ -435,6 +448,8 @@ pub(crate) fn execute_segment(
         shots,
         secrets,
         providers,
+        external,
+        browser,
         ..
     } = execution;
     let seeded: BTreeMap<String, Val> = scope
@@ -482,6 +497,9 @@ pub(crate) fn execute_segment(
         }),
         seeded: seeded_names,
         providers: providers.take(),
+        external: *external,
+        browser: browser.clone(),
+        axe_bundle: None,
         external_allow: BTreeSet::new(),
     };
     for limit in limits {
@@ -563,6 +581,14 @@ struct Interp<'a, 'p> {
     seeded: BTreeSet<String>,
     /// How a `provider` step is served, when the caller wired one.
     providers: Option<&'p mut dyn webprobe_provider::Host>,
+    /// How an external-tool audit step spawns children, under the
+    /// grant; `None` where no grant backs this walk.
+    external: Option<&'a dyn external::Spawner>,
+    /// The browser binary the run launched, an external tool's engine.
+    browser: Option<PathBuf>,
+    /// The axe-core bundle the toolchain resolved this run, fetched
+    /// once however many `axe` steps the document holds.
+    axe_bundle: Option<String>,
     /// The origins the external guard holds internal: every serve
     /// origin, the base, and each URL the run itself navigates to. A
     /// request anywhere else is a leak.
@@ -884,6 +910,11 @@ impl Interp<'_, '_> {
                 self.ensure_open()?;
                 self.eval_step(step)
             }
+            Step::Axe { .. } => {
+                self.ensure_open()?;
+                self.axe_step(step)
+            }
+            Step::Lighthouse { .. } => self.lighthouse_step(step),
             Step::InitScript { .. } => self.init_script_step(step),
             Step::Expect { .. }
             | Step::ExpectFields { .. }
@@ -2590,6 +2621,236 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// `axe`: resolve the pinned axe-core bundle through the node
+    /// toolchain (once a run), inject it with the driver's own script,
+    /// and bind one record per violated rule on each node.
+    fn axe_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Axe {
+            scope,
+            tags,
+            timeout_ms,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let Some(spawner) = self.external else {
+            return Err(Failure::coded(
+                Code::NodeToolchainUnavailable,
+                "the audit step has no grant to run its toolchain under".to_owned(),
+            ));
+        };
+        if self.axe_bundle.is_none() {
+            let deadline = external::fetch_bound(*timeout_ms);
+            let bundle = external::axe_bundle(spawner, deadline)?;
+            self.axe_bundle = Some(bundle);
+        }
+        let bundle = self.axe_bundle.clone().unwrap_or_default();
+        let scope = match scope.as_deref() {
+            Some(scope) => match self.interp(scope) {
+                Ok(scope) => Some(scope),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            },
+            None => None,
+        };
+        let timeout = Duration::from_millis(
+            timeout_ms
+                .unwrap_or(DEFAULT_TIMEOUT_MS)
+                .min(external::RUN_CEILING_MS),
+        );
+        match self
+            .driver
+            .run_axe(&bundle, scope.as_deref(), tags, timeout)
+        {
+            Ok(violations) => {
+                let mut rules: Vec<&str> = violations.iter().map(|row| row.rule.as_str()).collect();
+                rules.sort_unstable();
+                rules.dedup();
+                let observed = format!("{} violations, {}", violations.len(), rules.join(", "));
+                let value = Val::List(
+                    violations
+                        .into_iter()
+                        .map(|row| {
+                            Row::Record(vec![
+                                ("rule".to_owned(), row.rule),
+                                ("impact".to_owned(), row.impact),
+                                ("help".to_owned(), row.help),
+                                ("url".to_owned(), row.url),
+                                ("target".to_owned(), row.target),
+                                ("html".to_owned(), row.html),
+                            ])
+                        })
+                        .collect(),
+                );
+                detail.observed = Some(observed);
+                if let Some(into) = info.capture.as_deref() {
+                    detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+                    let source = info.secret.then_some(SecretSource::Capture);
+                    self.bind(into, value, source);
+                }
+                detail.duration_ms = Some(elapsed_ms(started));
+                let reporting = info.show != SchemaShow::None;
+                if reporting {
+                    detail.show = Some(show_report(info.show));
+                }
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if reporting {
+                    record = record.reporting();
+                }
+                self.record(record);
+                Ok(Flow::Next)
+            }
+            Err(error) => self.failed(error, &info, detail, started),
+        }
+    }
+
+    /// `lighthouse`: run the pinned Lighthouse against the url under
+    /// the run's grant, its engine the run's own full-class browser.
+    /// Each audited category binds one score record; a named threshold
+    /// judges every one of them as a check.
+    fn lighthouse_step(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Lighthouse {
+            url,
+            categories,
+            threshold,
+            timeout_ms,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let Some(spawner) = self.external else {
+            return Err(Failure::coded(
+                Code::NodeToolchainUnavailable,
+                "the audit step has no grant to run its toolchain under".to_owned(),
+            ));
+        };
+        let Some(browser) = self.browser.clone() else {
+            return Err(Failure::coded(
+                Code::NodeToolchainUnavailable,
+                "the run resolved no browser binary for the audit to drive".to_owned(),
+            ));
+        };
+        let target = match self.resolve_url(url) {
+            Ok(url) => url,
+            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+        };
+        let deadline = external::run_bound(*timeout_ms);
+        let report = external::lighthouse(spawner, &target, categories, &browser, deadline)?;
+        let judged = report
+            .get("categories")
+            .and_then(serde_json::Value::as_object)
+            .ok_or_else(|| {
+                Failure::coded(
+                    Code::NodePackageFailed,
+                    format!(
+                        "the {} report named no categories",
+                        external::LIGHTHOUSE_SPEC
+                    ),
+                )
+            })?;
+        let audited: Vec<(String, Option<f64>)> = if categories.is_empty() {
+            judged
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.clone(),
+                        value.get("score").and_then(serde_json::Value::as_f64),
+                    )
+                })
+                .collect()
+            // The report's own order is a serde_json map's insertion
+            // order; the read answers sorted, so two runs of one page
+            // agree row for row.
+        } else {
+            categories
+                .iter()
+                .map(|name| {
+                    (
+                        name.clone(),
+                        judged
+                            .get(name)
+                            .and_then(|value| value.get("score"))
+                            .and_then(serde_json::Value::as_f64),
+                    )
+                })
+                .collect()
+        };
+        let mut audited = audited;
+        audited.sort_by(|a, b| a.0.cmp(&b.0));
+        let rows: Vec<Row> = audited
+            .iter()
+            .map(|(name, score)| {
+                Row::Record(vec![
+                    ("category".to_owned(), name.clone()),
+                    (
+                        "score".to_owned(),
+                        score.map_or_else(
+                            || "no score".to_owned(),
+                            |score| number((score * 100.0).round()),
+                        ),
+                    ),
+                ])
+            })
+            .collect();
+        let observed = audited
+            .iter()
+            .map(|(name, score)| match score {
+                Some(score) => format!("{name} {:.0}", score * 100.0),
+                None => format!("{name} no score"),
+            })
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let value = Val::List(rows);
+        detail.observed = Some(observed);
+        if let Some(into) = info.capture.as_deref() {
+            detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+            let source = info.secret.then_some(SecretSource::Capture);
+            self.bind(into, value, source);
+        }
+        detail.duration_ms = Some(elapsed_ms(started));
+        let reporting = info.show != SchemaShow::None;
+        if reporting {
+            detail.show = Some(show_report(info.show));
+        }
+        let mut record = Record::new(Status::Ok, None).with_detail(detail);
+        if reporting {
+            record = record.reporting();
+        }
+        self.record(record);
+        // The threshold judges every audited category: each one is its
+        // own check row, so a miss names the category and its score.
+        if let Some(threshold) = threshold {
+            for (name, score) in &audited {
+                let mut row_info = info.clone();
+                row_info.label = Some(name.clone());
+                let mut row = self.detail(&row_info);
+                let held = match score {
+                    Some(score) => (score * 100.0).round() >= *threshold as f64,
+                    None => false,
+                };
+                row.observed = Some(match score {
+                    Some(score) => format!("{:.0}", score * 100.0),
+                    None => "no score".to_owned(),
+                });
+                row.expected = Some(Expected::new("ge", threshold.to_string(), None));
+                let status = if held { Status::Ok } else { Status::Fail };
+                self.record(
+                    Record::new(status, Some(Check::Expect))
+                        .with_detail(row)
+                        .with_duration(elapsed_ms(started)),
+                );
+            }
+        }
+        Ok(Flow::Next)
+    }
+
     /// `set-cookie` and `clear-cookies`: jar operations wherever they
     /// stand in the context or a page of it.
     fn jar(&mut self, step: &Step) -> Result<Flow, Failure> {
@@ -4128,6 +4389,8 @@ fn site_of(step: &Step) -> &Site {
         | Step::ClsRead { site, .. }
         | Step::StabilityArm { site, .. }
         | Step::StabilityRead { site, .. }
+        | Step::Axe { site, .. }
+        | Step::Lighthouse { site, .. }
         | Step::Screenshot { site, .. }
         | Step::Pixels { site, .. }
         | Step::Eval { site, .. }
@@ -4222,6 +4485,8 @@ fn name_of(step: &Step) -> &str {
         Step::ClsRead { .. } => "cls",
         Step::StabilityArm { .. } => "stability-arm",
         Step::StabilityRead { .. } => "stability",
+        Step::Axe { .. } => "axe",
+        Step::Lighthouse { .. } => "lighthouse",
         Step::Screenshot { .. } => "screenshot",
         Step::Pixels { .. } => "pixels",
         Step::Eval { .. } => "eval",
@@ -4290,6 +4555,8 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::ClsRead { label, .. }
         | Step::StabilityArm { label, .. }
         | Step::StabilityRead { label, .. }
+        | Step::Axe { label, .. }
+        | Step::Lighthouse { label, .. }
         | Step::Screenshot { label, .. }
         | Step::Pixels { label, .. }
         | Step::Eval { label, .. }
@@ -4356,6 +4623,8 @@ fn optional_of(step: &Step) -> bool {
         | Step::HitTest { optional, .. }
         | Step::ClsRead { optional, .. }
         | Step::StabilityRead { optional, .. }
+        | Step::Axe { optional, .. }
+        | Step::Lighthouse { optional, .. }
         | Step::Screenshot { optional, .. }
         | Step::Pixels { optional, .. }
         | Step::Eval { optional, .. }
@@ -4401,6 +4670,8 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::HitTest { timeout_ms, .. }
         | Step::ClsRead { timeout_ms, .. }
         | Step::StabilityRead { timeout_ms, .. }
+        | Step::Axe { timeout_ms, .. }
+        | Step::Lighthouse { timeout_ms, .. }
         | Step::Screenshot { timeout_ms, .. }
         | Step::Pixels { timeout_ms, .. }
         | Step::Eval { timeout_ms, .. }
@@ -4443,6 +4714,8 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::HitTest { capture, .. }
         | Step::ClsRead { capture, .. }
         | Step::StabilityRead { capture, .. }
+        | Step::Axe { capture, .. }
+        | Step::Lighthouse { capture, .. }
         | Step::Screenshot { capture, .. }
         | Step::Pixels { capture, .. }
         | Step::Eval { capture, .. }
@@ -4471,6 +4744,8 @@ fn secret_of(step: &Step) -> bool {
         | Step::HitTest { secret, .. }
         | Step::ClsRead { secret, .. }
         | Step::StabilityRead { secret, .. }
+        | Step::Axe { secret, .. }
+        | Step::Lighthouse { secret, .. }
         | Step::Screenshot { secret, .. }
         | Step::Pixels { secret, .. }
         | Step::Eval { secret, .. }
@@ -4499,6 +4774,8 @@ fn show_of(step: &Step) -> SchemaShow {
         | Step::HitTest { show, .. }
         | Step::ClsRead { show, .. }
         | Step::StabilityRead { show, .. }
+        | Step::Axe { show, .. }
+        | Step::Lighthouse { show, .. }
         | Step::Screenshot { show, .. }
         | Step::Pixels { show, .. }
         | Step::Eval { show, .. }
@@ -4602,6 +4879,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
+        PageError::AxeTruncated(_) => Code::AxeTruncated,
         PageError::Backend(_) => return None,
         PageError::KeyUnknown(chord) => {
             return Some((

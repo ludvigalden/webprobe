@@ -1,0 +1,16 @@
+// The external-tool audits, both verbs in one accepted document. The
+// pinned packages resolve through the global node toolchain at run
+// time — never bundled — and both read real layout, so both refuse
+// under light (class/axe-under-light.kdl,
+// class/lighthouse-under-light.kdl).
+probe "axe" {
+    class full
+    page {
+        goto "http://127.0.0.1:61000/"
+        axe tags="wcag2aa" as=violations
+        expect "${violations.count}" eq 0
+        axe "css=#main" tags="wcag2a,best-practices" as=scoped show=value
+        lighthouse "http://127.0.0.1:61000/" categories="performance,accessibility" threshold=90 as=scores show=value
+        expect "${scores.count}" ge 1
+    }
+}

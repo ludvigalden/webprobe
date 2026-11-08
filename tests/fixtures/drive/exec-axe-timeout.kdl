@@ -1,0 +1,13 @@
+// The bounded-run leg: a fetch deadline of one millisecond always
+// passes before the toolchain can answer, so the step is killed and
+// named rather than left hanging.
+probe "axe-timeout" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "a11y-clean.html"
+        axe tags="wcag2a" as=violations timeout-ms=1
+        expect "1" eq 1
+    }
+}

@@ -4,6 +4,7 @@
 //! items, the handlers that read them, and the declarations the engine
 //! conforms to the compiled schema before reading.
 
+mod audit_kdl;
 mod capture_kdl;
 mod checks_kdl;
 mod escape_kdl;
@@ -21,15 +22,15 @@ mod waits_kdl;
 use kdlith_engine::item_type;
 
 use crate::types::{
-    AttrRead, Base, Blur, BoxRead, ClassDecl, ClearCookies, Click, ClientCert, ClosePage, ClsRead,
-    Comparison, ConsoleRead, ConstFrom, CookiesRead, Count, ElementRead, Emulate, EnvRead, Eval,
-    ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet, ExtraHeaders, Fill, Flag, Forbid,
-    ForcedExtension, FragmentDef, Glob, Goto, Guard, HistoryNav, HitTest, Http, Include,
-    InitScript, Let, ListRead, MousePath, OverflowRead, PageRead, Param, PathOpt, Pixels, Press,
-    Print, ProviderCall, ProviderDecl, ReadFile, RemoveAttr, Reserve, Root, Route, Screenshot,
-    Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm, StabilityRead, StorageRead, StyleRead,
-    SwPolicy, Target, Targets, Timeouts, Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap,
-    WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl, Wheel,
+    AttrRead, Axe, Base, Blur, BoxRead, ClassDecl, ClearCookies, Click, ClientCert, ClosePage,
+    ClsRead, Comparison, ConsoleRead, ConstFrom, CookiesRead, Count, ElementRead, Emulate, EnvRead,
+    Eval, ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet, ExtraHeaders, Fill, Flag,
+    Forbid, ForcedExtension, FragmentDef, Glob, Goto, Guard, HistoryNav, HitTest, Http, Include,
+    InitScript, Let, Lighthouse, ListRead, MousePath, OverflowRead, PageRead, Param, PathOpt,
+    Pixels, Press, Print, ProviderCall, ProviderDecl, ReadFile, RemoveAttr, Reserve, Root, Route,
+    Screenshot, Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm, StabilityRead,
+    StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts, Upload, Viewport, WaitAnimations,
+    WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -116,6 +117,8 @@ item_type! {
         Eval => Eval,
         InitScript => InitScript,
         ProviderDecl => ProviderDecl,
+        Axe => Axe,
+        Lighthouse => Lighthouse,
     }
 }
 
@@ -147,6 +150,7 @@ const HANDLERS: &[&[::kdlith_engine::Handler<Item>]] = &[
     network_kdl::HANDLERS,
     escape_kdl::HANDLERS,
     providers_kdl::HANDLERS,
+    audit_kdl::HANDLERS,
 ];
 
 /// Everything this processor declares about the schema it reads.

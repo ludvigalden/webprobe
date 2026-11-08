@@ -354,6 +354,7 @@ fn browser(
         Some(host) => Some(host),
         None => None,
     };
+    let external = GrantLauncher { shared };
     let mut execution = exec::Execution {
         program: &accepted.program,
         shared,
@@ -370,6 +371,8 @@ fn browser(
         shots: accepted.tree.path().join("shots"),
         secrets,
         providers: hosted,
+        external: Some(&external),
+        browser: Some(resolved.path.clone()),
     };
     let mut page = CdpPage::new(driver);
     let executed = exec::execute(&mut execution, &mut page);
@@ -510,6 +513,15 @@ impl webprobe_provider::subprocess::Launcher for GrantLauncher<'_> {
             return Err("no grant is held for the provider".to_owned());
         };
         webprobe_lease::launch(&holding.grant, program).map_err(|error| error.to_string())
+    }
+}
+
+/// An external-tool audit child starts exactly like a provider: under
+/// the run's held grant, inside its scope, so its cost — including the
+/// browser Lighthouse launches of its own — never leaves the budget.
+impl crate::exec::external::Spawner for GrantLauncher<'_> {
+    fn spawn(&self, program: webprobe_lease::Program) -> Result<std::process::Child, String> {
+        webprobe_provider::subprocess::Launcher::launch(self, program)
     }
 }
 

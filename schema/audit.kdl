@@ -1,0 +1,86 @@
+// External-tool audits. The axe accessibility audit and the Lighthouse
+// score wrap resolve their pinned package through the global node
+// toolchain at run time (pnpm preferred, npx fallback); neither is ever
+// bundled, and a missing toolchain or package fails the run closed
+// rather than degrading. Both read real layout, so both refuse under
+// `class light`.
+schema webprobe version="0" {
+    types {
+        // One or more comma-separated kebab-case names: axe rule tags
+        // (`wcag2aa`) or Lighthouse category ids (`best-practices`).
+        string AuditNames {
+            pattern #"^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$"#
+        }
+
+        object Axe {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field scope "optional<Locator>"
+            field tags "optional<AuditNames>"
+        }
+
+        object Lighthouse {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field url Template
+            field categories "optional<AuditNames>"
+            field threshold "optional<U64>"
+        }
+    }
+
+    // `axe`: audit the page (or one scoped element) with the pinned
+    // axe-core, injected by webprobe itself — an audit never requires
+    // author-written script. Each violated rule on each node binds one
+    // record: rule id, impact, fix hint and hint url, target selector
+    // and html snippet. The check is the author's `expect` over the
+    // bound list.
+    node axe role=record type=Axe {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field scope arg=0
+        field tags property=tags
+    }
+
+    // `lighthouse <url>`: run the pinned Lighthouse against the url with
+    // `CHROME_PATH` on the run's own full-class browser — a second
+    // browser process inside the run's grant, counted by its budget.
+    // Each audited category binds one {category, score} record (0–100)
+    // and, when `threshold` names one, is judged against it as a check.
+    node lighthouse role=record type=Lighthouse {
+        parents page group if else each repeat retry-until fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field url arg=0
+        field categories property=categories
+        field threshold property=threshold
+    }
+}

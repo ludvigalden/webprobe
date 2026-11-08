@@ -47,3 +47,19 @@ about arranging it into a test.
 8. **One context, several pages.** The context owns the cookie jar, so
    pages that must share a session belong to one `context` block, and
    `http` requests made there carry the same jar.
+9. **Audit with the verbs, not `eval`.** An accessibility audit is one
+   `axe` step — webprobe injects the pinned axe-core itself, nothing is
+   bundled — and the check is your `expect` over the bound rows:
+   ```kdl
+   axe tags="wcag2aa" as=violations show=value
+   expect "${violations.count}" eq 0 label="no wcag2aa violations"
+   ```
+   Each row carries `rule`, `impact`, `help`, `url`, `target` and
+   `html`, so a FAIL names the rule and where. A scoped audit narrows
+   to one element (`axe "css=#main" tags="wcag2a"`). `lighthouse <url>`
+   binds one `{category, score}` row per audited category and, with
+   `threshold=`, judges each as a check; it drives a second browser
+   inside the run's grant, so a document that runs it reserves for
+   two. Both are full-class steps, and both fail closed at exit 4
+   (`node-toolchain-unavailable` and family) when the toolchain is
+   missing — see `fail_closed_expectations.md`.
