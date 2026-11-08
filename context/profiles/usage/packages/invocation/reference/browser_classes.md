@@ -31,7 +31,9 @@ check on light would pass or fail on made-up numbers. So:
 
 - under `class light`, any step that needs layout, paint or real input
   coordinates is a vet refusal (exit 2) that names the step. This
-  covers `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cls`,
+  covers `style` — standard and custom (`--*`) property names alike,
+  a custom property's computed value is the full class's own — plus
+  `box`, `overflow-x`, `natural`, `hit-test`, `cls`,
   `screenshot`, `pixels`, `wait-animations-settled`, `wait … stable`,
   `hover`, `tap`, `wheel`, `mouse-path`, clicks with a button, count or
   modifiers, coordinate scrolling, and `emulate color-scheme=`,

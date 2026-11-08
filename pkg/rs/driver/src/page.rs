@@ -17,11 +17,16 @@ use crate::launch::Driver;
 use crate::session::Session;
 
 /// The `text` read's definition: one element's whitespace-normalised
-/// textContent. The read, the list field extractor and the `text=`
-/// locator's inventory share this one expression — one semantic, never
-/// two implementations of it.
-pub(crate) const TEXT_NORM: &str =
-    "(function(e){const t=e.textContent;return t===null?null:t.replace(/\\s+/g,\" \").trim();})";
+/// textContent with the subtree's script and style content excluded —
+/// code never answers as text. The read, the list field extractor and
+/// the `text=` locator's inventory share this one expression — one
+/// semantic, never two implementations of it.
+pub(crate) const TEXT_NORM: &str = "(function(e){let t='';\
+     (function walk(n){for(const c of n.childNodes){\
+     if(c.nodeType===3){t+=c.data;}\
+     else if(c.nodeType===1){const g=c.tagName.toUpperCase();\
+     if(g!=='SCRIPT'&&g!=='STYLE'){walk(c);}}}})(e);\
+     return t.replace(/\\s+/g,\" \").trim();})";
 
 /// Why a page operation failed, split by the exit class its reader
 /// maps it to: the step errors are execution errors, [`PageError::Backend`]
@@ -253,6 +258,10 @@ pub trait BrowserDriver {
     fn wait_fonts(&mut self, timeout: Duration) -> Result<u64, PageError>;
     /// Every guard observation since the last drain.
     fn drain_guard_events(&mut self) -> Vec<crate::waits::GuardEvent>;
+    /// Every request URL the page started since the last drain, for the
+    /// external guard. A page whose network watch could not arm answers
+    /// the error, never silence.
+    fn take_request_urls(&mut self) -> Result<Vec<String>, PageError>;
 
     /// The context's cookies, matched to `url` by the browser's own jar
     /// semantics; a `name` that matches zero or several is an error.
@@ -369,6 +378,9 @@ pub struct CdpPage {
     /// it could not be when it could not.
     pub(crate) net: Option<crate::waits::NetWatch>,
     pub(crate) net_error: Option<String>,
+    /// The request channel the external guard observes: its own
+    /// subscription, so draining it never touches the idle accounting's.
+    pub(crate) requests: Option<std::sync::mpsc::Receiver<crate::transport::Event>>,
     /// A persistent-profile run shares the browser's own default
     /// context: its jar is the reused profile's, so no context is
     /// created or disposed.
@@ -411,6 +423,7 @@ impl CdpPage {
             console_lines: Vec::new(),
             net: None,
             net_error: None,
+            requests: None,
             shared_profile: false,
             policy: ContextPolicy::default(),
         }
@@ -1630,6 +1643,10 @@ impl BrowserDriver for CdpPage {
 
     fn drain_guard_events(&mut self) -> Vec<crate::waits::GuardEvent> {
         self.drain_guards()
+    }
+
+    fn take_request_urls(&mut self) -> Result<Vec<String>, PageError> {
+        self.take_request_urls()
     }
 
     fn read_cookies(

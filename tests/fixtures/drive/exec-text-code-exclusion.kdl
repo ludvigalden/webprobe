@@ -1,0 +1,15 @@
+// The text read's script/style exclusion: the read answers the
+// subtree's visible text, never the code inside script or style
+// elements — the same definition the text= locator's inventory uses.
+probe "exec-text-code-exclusion" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "text.html"
+        text "css=body" as=body show=value
+        expect "${body}" contains "Send report" label="the visible text answers"
+        expect "${body}" not-contains "addEventListener" label="the script body never answers"
+        text "css=head" as=head show=value
+        expect "${head}" eq "text fixture" label="the head carries its title text only"
+    }
+}

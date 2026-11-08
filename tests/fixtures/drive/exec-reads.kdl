@@ -12,6 +12,8 @@ probe "exec-reads" {
         style "css=#pill" as=pill-style { props "background-color" "height" }
         expect "${pill-style.background-color}" eq "rgb(31, 95, 153)" label="design-token colour"
         expect "${pill-style.height}" eq "44px"
+        style "css=:root" as=root-token { props "--webprobe-pad" }
+        expect "${root-token.--webprobe-pad}" eq "44px" label="the custom property reads off :root"
         list "css=#pill" as=pill-list { field colour style "background-color" }
         expect "${pill-list[0]}" contains "rgb(31, 95, 153)" label="a style field of one list item"
         box "css=#pill" as=pill-box

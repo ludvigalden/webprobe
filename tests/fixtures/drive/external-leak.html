@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>external leak fixture</title>
+  </head>
+  <body>
+    <h1 id="marker">Leak fixture</h1>
+    <script>
+      // The same loopback server under its other host spelling: same
+      // port, a different origin, so the fetch leaves the served
+      // origin the run declared internal.
+      var alt = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+      fetch("//" + alt + ":" + location.port + "/leak").catch(function () {});
+    </script>
+  </body>
+</html>

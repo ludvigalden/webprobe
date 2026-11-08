@@ -1,21 +1,18 @@
 // Recipe fragment: a network-leak guard over a whole journey. The
-// caller binds `forbidden` as a URL glob for the host or path that must
-// never be reached; the fragment installs an aborting route for it
-// before the first navigation, so every request the journey triggers
-// matches against the rule. The page itself plants one marker its
-// forbidden request would set and one marker an allowed request sets:
-// the control marker must appear (proving the detection works, so the
-// absent leak marker is evidence, not vacuity) while the leak marker
-// must never appear. A guard that fails the whole run when any external
-// request is seen (`guard external=block`) has no executor yet (S14);
-// the route rule is the expressible shape today. Fetch interception is
-// full-only on the verified light build, so declare `class full`.
+// including document's header carries `guard external=block`: the
+// run fails (exit 1) the moment any request leaves the origins the
+// run holds internal — the serve origins, the base, and each
+// navigation target. The page plants one marker an allowed request
+// sets; the control marker must appear, proving the journey actually
+// made requests the guard could observe, so the passing run is
+// evidence and not vacuity. The failing variant — a page whose
+// request leaves the allowed origins — is the negative control, and
+// it exits 1 through the guard itself. The guard observes the
+// browser's own network events, which both classes carry; no fetch
+// interception is claimed.
 fragment network-leak {
-    route "${forbidden}" abort
     goto "${path}"
     wait-network-idle quiet-ms=250
-    count "${leak-marker}" as=leaked
-    expect "${leaked}" eq 0 label="the forbidden request never landed"
     count "${control-marker}" as=proof
-    expect "${proof}" eq 1 label="the detection control itself landed"
+    expect "${proof}" eq 1 label="the control request landed inside the allowed origin"
 }

@@ -17,9 +17,10 @@ scope deliberate.
   the header's `wait-cap` raises it (to at most 5000 ms) and is counted
   as an elision. `forbid duration-waits` refuses it outright.
 - Keep third-party traffic out of the run when it is not part of the
-  content: the header's `guard external=block` blocks requests to
-  external origins, and `external=record` lists them. Exactly which
-  origins count as external is still being defined. A guard is not a
+  content: the header's `guard external=block` fails the run the
+  moment a request leaves the origins the run holds internal (every
+  `serve` origin, the `base`, and each URL the run navigates to), and
+  `external=record` runs with that gap declared. A guard is not a
   check, so the document still needs its own.
 - Never put credentials or tokens in a document. Bind them with
   `--set`, `env` or a provider, and mark any capture that holds one

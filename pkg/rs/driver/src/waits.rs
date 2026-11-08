@@ -88,6 +88,9 @@ impl CdpPage {
             failed: page.subscribe("Network.loadingFailed"),
             inflight: BTreeSet::new(),
         });
+        // The external guard's own channel: draining it never steals
+        // from the idle accounting's subscription.
+        self.requests = Some(page.subscribe("Network.requestWillBeSent"));
         if let Err(error) = page.call("Network.enable", json!({})) {
             self.net = None;
             self.net_error = Some(error.to_string());
@@ -140,6 +143,43 @@ impl CdpPage {
             }
         }
         events
+    }
+
+    /// Every request URL the page started since the last drain, for the
+    /// external guard. A redirect's own request carries its
+    /// `redirectResponse`, so a navigation's chain stays one target; a
+    /// network watch that could not arm answers its error, never a
+    /// silent empty list.
+    pub(crate) fn take_request_urls(&mut self) -> Result<Vec<String>, PageError> {
+        if let Some(why) = &self.net_error {
+            return Err(PageError::Backend(Error::Protocol(format!(
+                "Network.enable at attach: {why}"
+            ))));
+        }
+        let mine = self
+            .session
+            .as_ref()
+            .map(|session| session.session_id.clone());
+        let Some(inbox) = self.requests.as_ref() else {
+            // No target attached, no request: a run that never opened a
+            // page cannot have leaked from one.
+            return Ok(Vec::new());
+        };
+        let mut urls = Vec::new();
+        while let Ok(event) = inbox.try_recv() {
+            if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
+                && theirs != mine
+            {
+                continue;
+            }
+            if event.params.get("redirectResponse").is_some() {
+                continue;
+            }
+            if let Some(url) = event.params.pointer("/request/url").and_then(Json::as_str) {
+                urls.push(url.to_owned());
+            }
+        }
+        Ok(urls)
     }
 
     /// Fold every console event since the last fold into the page's

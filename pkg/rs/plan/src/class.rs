@@ -3,7 +3,7 @@
 //! declared. The table must cover exactly the schema's nodes, or the
 //! build fails.
 
-use webprobe_kdl::types::{ElementState, FieldKind, GuardMode, ServiceWorkers};
+use webprobe_kdl::types::{ElementState, ExternalMode, FieldKind, GuardMode, ServiceWorkers};
 use webprobe_kdl::{DECLARATIONS, Item};
 
 use crate::capability::{Capabilities, Capability};
@@ -356,11 +356,21 @@ fn form(item: Option<&Item>) -> Capabilities {
             _ => one(Capability::SwBlock),
         },
         // A failing CSP guard cannot be honoured where CSP is not observed.
-        Some(Item::Guard(guard)) => plus(
-            CONSOLE_EVENTS,
-            one(Capability::CspEvents),
-            matches!(guard.csp_violation, GuardMode::Fail),
-        ),
+        Some(Item::Guard(guard)) => {
+            let base = plus(
+                CONSOLE_EVENTS,
+                one(Capability::CspEvents),
+                matches!(guard.csp_violation, GuardMode::Fail),
+            );
+            // `external=block` observes every request through the
+            // network events; without them the guard claims what no
+            // executor could deliver.
+            plus(
+                base,
+                NETWORK_EVENTS,
+                matches!(guard.external, ExternalMode::Block),
+            )
+        }
         _ => PAINT,
     }
 }

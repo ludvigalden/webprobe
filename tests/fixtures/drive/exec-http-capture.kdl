@@ -1,0 +1,20 @@
+// The `http` capture widening over the run's own served origin: the
+// 404 of an absent path is a captured record (never the `http-failed`
+// error the default posture raises), and the response headers ride
+// the capture namespace with lower-case names, so CSP equality is a
+// plain check.
+probe "exec-http-capture" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site csp="default-src 'self'"
+    base "${site}"
+    page {
+        goto "exec.html"
+        title as=page-title
+        expect "${page-title}" eq "exec fixture"
+        http GET "${site}/absent-path" as=absent capture=#true
+        expect "${absent.status}" eq 404 label="the absent path answers 404, captured"
+        http GET "${site}/exec.html" as=home
+        expect "${home.headers.content-security-policy}" eq "default-src 'self'" label="the served CSP is captured"
+        expect "${home.headers.content-type}" contains "text/html" label="the content type rides the capture"
+    }
+}

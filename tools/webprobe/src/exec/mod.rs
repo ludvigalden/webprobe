@@ -27,6 +27,7 @@ struct HttpAnswer {
     status: u64,
     url: String,
     body: String,
+    headers: Vec<(String, String)>,
     set_cookies: Vec<String>,
 }
 
@@ -36,9 +37,13 @@ fn send_http(
     headers: &[(String, String)],
     body: Option<&[u8]>,
     timeout: Duration,
+    any_status: bool,
 ) -> Result<HttpAnswer, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(5)
+        // The `capture` posture turns the 4xx/5xx error off, so the
+        // answer is a captured record whatever its status.
+        .http_status_as_error(!any_status)
         .timeout_connect(Some(timeout))
         .timeout_recv_body(Some(timeout))
         .build()
@@ -62,6 +67,19 @@ fn send_http(
         .iter()
         .filter_map(|value| value.to_str().ok().map(str::to_owned))
         .collect();
+    // Header names are answered lower-case (HTTP/2's own spelling);
+    // a repeated header folds with `, ` as HTTP folding does.
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for name in response.headers().keys() {
+        let folded = response
+            .headers()
+            .get_all(name)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .collect::<Vec<_>>()
+            .join(", ");
+        headers.push((name.as_str().to_owned(), folded));
+    }
     let status = u64::from(response.status().as_u16());
     let url = {
         use ureq::ResponseExt as _;
@@ -79,6 +97,7 @@ fn send_http(
         status,
         url,
         body,
+        headers,
         set_cookies,
     })
 }
@@ -327,21 +346,6 @@ pub(crate) fn execute(
         secrets,
         providers,
     } = execution;
-    // `guard external=block` claims request handling no executor
-    // performs yet; `allow` is the one mode the truth already
-    // satisfies, and `record` runs with the gap declared.
-    if !matches!(
-        program.guards.external,
-        ExternalMode::Allow | ExternalMode::Record
-    ) {
-        return Err(Failure::coded(
-            Code::DriverUnavailable,
-            format!(
-                "`guard external={}` has no executor yet, so no step runs",
-                external_spelling(program.guards.external)
-            ),
-        ));
-    }
     let mut interp = Interp {
         shared,
         driver,
@@ -371,6 +375,7 @@ pub(crate) fn execute(
         session: None,
         seeded: BTreeSet::new(),
         providers: providers.take(),
+        external_allow: BTreeSet::new(),
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -389,6 +394,20 @@ pub(crate) fn execute(
         interp.declare_limit(Limitation::CspUnobservableOnLight);
     }
     interp.seed(program, origins, sets);
+    // The external guard's allowed origins, after the seed so a `base`
+    // written as a whole reference (`base "${site}"`) resolves: every
+    // serve origin and the base before the first step, each navigation
+    // widening the set with its own target below.
+    if matches!(interp.guards.external, ExternalMode::Block) {
+        for (_, origin) in origins {
+            interp.allow_origin(origin);
+        }
+        if let Some(base) = &program.base
+            && let Ok(resolved) = interp.interp(base)
+        {
+            interp.allow_origin(&resolved);
+        }
+    }
     interp.body(&program.body)?;
     interp.finish()
 }
@@ -418,28 +437,18 @@ pub(crate) fn execute_segment(
         providers,
         ..
     } = execution;
-    if !matches!(
-        program.guards.external,
-        ExternalMode::Allow | ExternalMode::Record
-    ) {
-        return Err(Failure::coded(
-            Code::DriverUnavailable,
-            format!(
-                "`guard external={}` has no executor yet, so no step runs",
-                external_spelling(program.guards.external)
-            ),
-        ));
-    }
     let seeded: BTreeMap<String, Val> = scope
         .bindings
         .iter()
         .map(|(name, (value, _))| (name.clone(), value.clone()))
         .collect();
+    // The secrecy the segment was seeded with rides along through the
+    // scope's own marking, whatever bound it.
     let secret_names: BTreeSet<String> = scope
         .bindings
-        .iter()
-        .filter(|(_, (_, secret))| *secret)
-        .map(|(name, _)| name.clone())
+        .keys()
+        .filter(|name| scope.secret(name))
+        .cloned()
         .collect();
     let seeded_names: BTreeSet<String> = seeded.keys().cloned().collect();
     let mut interp = Interp {
@@ -473,6 +482,7 @@ pub(crate) fn execute_segment(
         }),
         seeded: seeded_names,
         providers: providers.take(),
+        external_allow: BTreeSet::new(),
     };
     for limit in limits {
         interp.report.declare(*limit);
@@ -482,6 +492,14 @@ pub(crate) fn execute_segment(
     }
     if interp.class == "light" && !matches!(interp.guards.csp_violation, GuardMode::Off) {
         interp.declare_limit(Limitation::CspUnobservableOnLight);
+    }
+    // A segment's allowed origins start from its base alone; every
+    // navigation inside the walk widens the set with its own target.
+    if matches!(interp.guards.external, ExternalMode::Block)
+        && let Some(base) = &program.base
+        && let Ok(resolved) = interp.interp(base)
+    {
+        interp.allow_origin(&resolved);
     }
     let walked = interp.body(&program.body);
     interp.harvest(scope);
@@ -545,6 +563,10 @@ struct Interp<'a, 'p> {
     seeded: BTreeSet<String>,
     /// How a `provider` step is served, when the caller wired one.
     providers: Option<&'p mut dyn webprobe_provider::Host>,
+    /// The origins the external guard holds internal: every serve
+    /// origin, the base, and each URL the run itself navigates to. A
+    /// request anywhere else is a leak.
+    external_allow: BTreeSet<String>,
 }
 
 impl Interp<'_, '_> {
@@ -583,7 +605,7 @@ impl Interp<'_, '_> {
                 Some(reason) => self.not_run(step, reason),
                 None => {
                     self.interrupted()?;
-                    self.fire_guards();
+                    self.fire_guards()?;
                     match self.one(step) {
                         Ok(Flow::Next) => {}
                         Ok(Flow::Abort(reason)) => aborted = Some(reason),
@@ -995,7 +1017,12 @@ impl Interp<'_, '_> {
             Step::Goto {
                 url, wait_until, ..
             } => match self.resolve_url(url) {
-                Ok(url) => self.driver.goto(&url, *wait_until, timeout),
+                Ok(url) => {
+                    // The navigation's own target is internal to the
+                    // external guard from here on.
+                    self.allow_origin(&url);
+                    self.driver.goto(&url, *wait_until, timeout)
+                }
                 Err(why) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
@@ -1225,7 +1252,9 @@ impl Interp<'_, '_> {
 
     /// The guard tripwires over the observations since the last drain:
     /// one record per firing, `fail` a FAIL and `warn` a warn line.
-    fn fire_guards(&mut self) {
+    /// The external guard rides the same boundary: a request outside
+    /// the allowed origins fails the run.
+    fn fire_guards(&mut self) -> Result<(), Failure> {
         for observed in self.driver.drain_guard_events() {
             let mode = match &observed {
                 webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
@@ -1251,6 +1280,47 @@ impl Interp<'_, '_> {
                 record = record.reporting();
             }
             self.record(record);
+        }
+        let urls = if matches!(self.guards.external, ExternalMode::Block) {
+            self.driver.take_request_urls().map_err(|error| {
+                // The guard claims an observation the driver cannot
+                // make: infrastructure, never a pass.
+                Failure::infra(format!("the external guard's request watch: {error}"))
+            })?
+        } else {
+            // Drained anyway, so the request channel never buffers a
+            // whole run; its one error mode names an observation only
+            // `block` claims.
+            let _ = self.driver.take_request_urls();
+            Vec::new()
+        };
+        if matches!(self.guards.external, ExternalMode::Block) {
+            for url in urls {
+                let origin = origin_of(&url).unwrap_or_else(|| url.clone());
+                if self.external_allow.contains(&origin) {
+                    continue;
+                }
+                let mut detail = Detail::default();
+                detail.path = "guard/external".to_owned();
+                detail.node = "guard".to_owned();
+                detail.label = Some("external".to_owned());
+                detail.observed = Some(format!("external: {url}"));
+                detail.class = Some(self.class.clone());
+                detail.started_ms = started_ms();
+                detail.duration_ms = Some(1);
+                let record = Record::new(Status::Fail, Some(Check::FailGuard))
+                    .with_detail(detail)
+                    .reporting();
+                self.record(record);
+            }
+        }
+        Ok(())
+    }
+
+    /// One more origin the external guard holds internal.
+    fn allow_origin(&mut self, url: &str) {
+        if let Some(origin) = origin_of(url) {
+            self.external_allow.insert(origin);
         }
     }
 
@@ -1414,13 +1484,26 @@ impl Interp<'_, '_> {
                 all,
                 ..
             } => match self.interp(target) {
-                Ok(target) => self
-                    .driver
-                    .read_style(&target, props, pseudo.as_deref(), *all)
-                    .map(|rows| {
-                        let rows: Vec<Row> = rows.into_iter().map(Row::Record).collect();
-                        one_or_all(rows, *all)
-                    }),
+                Ok(target) => {
+                    // Property names are templates: a custom property's
+                    // name is as bindable as any other input.
+                    let wanted = match props
+                        .iter()
+                        .map(|prop| self.interp(prop))
+                        .collect::<Result<Vec<_>, _>>()
+                    {
+                        Ok(wanted) => wanted,
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    };
+                    self.driver
+                        .read_style(&target, &wanted, pseudo.as_deref(), *all)
+                        .map(|rows| {
+                            let rows: Vec<Row> = rows.into_iter().map(Row::Record).collect();
+                            one_or_all(rows, *all)
+                        })
+                }
                 Err(why) => {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
@@ -1726,6 +1809,7 @@ impl Interp<'_, '_> {
             body,
             body_file,
             headers,
+            any_status,
             ..
         } = step
         else {
@@ -1769,7 +1853,14 @@ impl Interp<'_, '_> {
             sent.insert(0, ("Cookie".to_owned(), jar));
         }
         let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
-        let answer = match send_http(method, &url, &sent, payload.as_deref(), timeout) {
+        let answer = match send_http(
+            method,
+            &url,
+            &sent,
+            payload.as_deref(),
+            timeout,
+            *any_status,
+        ) {
             Ok(answer) => answer,
             Err(why) => return self.error_flow(detail, &info, Code::HttpFailed, why),
         };
@@ -1796,6 +1887,18 @@ impl Interp<'_, '_> {
                 (
                     "body".to_owned(),
                     Val::Scalar(Scalar::Str(answer.body.clone())),
+                ),
+                (
+                    "headers".to_owned(),
+                    Val::Namespace(
+                        answer
+                            .headers
+                            .iter()
+                            .map(|(name, value)| {
+                                (name.clone(), Val::Scalar(Scalar::Str(value.clone())))
+                            })
+                            .collect(),
+                    ),
                 ),
             ]
             .into_iter()
@@ -3606,13 +3709,26 @@ impl Interp<'_, '_> {
         while let Some(segment) = rest.strip_prefix('.') {
             let end = segment.find(['.', '[']).unwrap_or(segment.len());
             let field = &segment[..end];
+            // A path segment may itself be a reference — a field whose
+            // name the run bound, such as a token's custom-property
+            // name read out of a capture.
+            let field = if field.contains("${") {
+                match self.interp(field) {
+                    Ok(resolved) => resolved,
+                    Err(why) => {
+                        return Err(format!("`${{{name}}}` names its field by {why}"));
+                    }
+                }
+            } else {
+                field.to_owned()
+            };
             value = match value {
                 Val::Namespace(fields) => fields
-                    .get(field)
+                    .get(field.as_str())
                     .cloned()
                     .ok_or_else(|| format!("`${{{name}}}` binds no `{field}`"))?,
                 Val::Row(row) => row
-                    .field(field)
+                    .field(field.as_str())
                     .map(|text| Val::Scalar(Scalar::Str(text.to_owned())))
                     .ok_or_else(|| format!("`${{{name}}}` binds no `{field}` field"))?,
                 Val::List(rows) if field == "count" => {
@@ -3793,7 +3909,7 @@ impl Interp<'_, '_> {
     /// events deciding beside them.
     fn finish(mut self) -> Result<Vetted, Failure> {
         // The last guard observations before the verdict is decided.
-        self.fire_guards();
+        self.fire_guards()?;
         let bound = self.vault.len() as u32;
         let hits = self.vault.scan(&self.events).map_err(|_| {
             Failure::coded(
@@ -4832,11 +4948,12 @@ fn state_word(state: ElementState) -> &'static str {
     }
 }
 
-/// The external guard mode's spelling, as the refusal names it.
-fn external_spelling(mode: ExternalMode) -> &'static str {
-    ExternalMode::MEMBERS
-        .iter()
-        .find(|(_, member)| *member == mode)
-        .map(|(spelled, _)| *spelled)
-        .unwrap_or("record")
+/// One URL's origin (`scheme://authority`). `None` names no origin the
+/// guard could whitelist, so the external guard counts the URL itself
+/// as a leak — never a silent allowance.
+fn origin_of(url: &str) -> Option<String> {
+    let uri: ureq::http::Uri = url.parse().ok()?;
+    let scheme = uri.scheme_str()?;
+    let authority = uri.authority()?;
+    Some(format!("{scheme}://{authority}"))
 }

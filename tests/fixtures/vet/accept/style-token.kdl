@@ -1,0 +1,15 @@
+// The custom-property read: `style` over a `--*` name reads the
+// computed custom property off any target, `:root` included — no
+// probe-element eval. Computed style is the full class's own, so the
+// class table refuses this document under light
+// (class/style-token-under-light.kdl).
+probe "style-token" {
+    class full
+    page {
+        goto "http://127.0.0.1:61000/"
+        style "css=:root" as=token {
+            props "--font-body"
+        }
+        expect "${token.--font-body}" contains "Inter" label="the token reads off :root"
+    }
+}

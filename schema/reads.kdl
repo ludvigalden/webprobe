@@ -279,8 +279,9 @@ schema webprobe version="0" {
         field show property=show
     }
 
-    // Whitespace-normalised textContent on both classes; the same
-    // definition backs the text= and text~= locator kinds.
+    // Whitespace-normalised textContent on both classes, the subtree's
+    // script and style content excluded; the same definition backs the
+    // text= and text~= locator kinds.
     node text role=record type=ElementRead {
         parents page group if else each repeat retry-until fragment in-frame matrix
         field label property=label
@@ -362,6 +363,10 @@ schema webprobe version="0" {
         field target arg=0
     }
 
+    // `style <locator> { props … }`: computed values, standard or custom
+    // (`--*`) property names alike — the custom-property read is this
+    // node, not an eval trick. Computed style is the full class's own
+    // (the class table), so the read refuses under light.
     node style role=record type=StyleRead {
         parents page group if else each repeat retry-until fragment in-frame matrix
         field label property=label

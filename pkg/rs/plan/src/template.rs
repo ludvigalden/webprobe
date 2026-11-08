@@ -2,7 +2,8 @@
 
 use crate::refusal::Code;
 
-/// One `${…}` reference: its head name and the path after it, as written.
+/// One `${…}` reference: its head name and whether it is the whole
+/// string, as written.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reference {
     pub(crate) name: String,
@@ -22,44 +23,69 @@ pub(crate) fn references(text: &str) -> Result<Vec<Reference>, (Code, String)> {
                 format!("{text:?} writes `$${{`; there is no escape for a literal `${{`"),
             ));
         }
-        let Some(length) = text[open + 2..].find('}') else {
+        let Some(close) = matching(text, open + 1) else {
             return Err((
                 Code::InterpolationMalformed,
                 format!("{text:?} opens `${{` without closing it"),
             ));
         };
-        let body = &text[open + 2..open + 2 + length];
-        let name = head(body).ok_or_else(|| {
+        let body = &text[open + 2..close];
+        let whole = open == 0 && close + 1 == text.len();
+        head(body, whole, &mut found).ok_or_else(|| {
             (
                 Code::InterpolationMalformed,
                 format!("`${{{body}}}` in {text:?} is not a name with an optional path"),
             )
         })?;
-        let close = open + 2 + length + 1;
-        found.push(Reference {
-            name: name.to_owned(),
-            whole: open == 0 && close == text.len(),
-        });
-        at = close;
+        at = close + 1;
     }
     Ok(found)
 }
 
-/// The head name of a reference body `name(.segment | [index])*`.
-fn head(body: &str) -> Option<&str> {
+/// The index of the `}` closing the `{` at `open`, braces nested by
+/// `${…}` field references included.
+fn matching(text: &str, open: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut at = open;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    None
+}
+
+/// Validate one reference body `name(.segment | [index])*`, recording
+/// its head and every name a nested field segment names.
+fn head(body: &str, whole: bool, found: &mut Vec<Reference>) -> Option<()> {
     let end = body.find(['.', '[']).unwrap_or(body.len());
     let name = &body[..end];
     if !is_name(name) {
         return None;
     }
+    found.push(Reference {
+        name: name.to_owned(),
+        whole,
+    });
     let mut rest = &body[end..];
     while !rest.is_empty() {
         if let Some(after) = rest.strip_prefix('.') {
-            let end = after.find(['.', '[']).unwrap_or(after.len());
-            if !is_name(&after[..end]) {
+            let (segment, next) = split_field(after)?;
+            if let Some(inner) = segment.strip_prefix("${").and_then(|s| s.strip_suffix('}')) {
+                head(inner, false, found)?;
+            } else if !is_field(segment) {
                 return None;
             }
-            rest = &after[end..];
+            rest = next;
         } else if let Some(after) = rest.strip_prefix('[') {
             let end = after.find(']')?;
             if end == 0 || !after[..end].bytes().all(|byte| byte.is_ascii_digit()) {
@@ -70,7 +96,38 @@ fn head(body: &str) -> Option<&str> {
             return None;
         }
     }
-    Some(name)
+    Some(())
+}
+
+/// One path segment and the text after it: a plain run to the next
+/// separator, or a whole braced reference that may hold separators of
+/// its own.
+fn split_field(text: &str) -> Option<(&str, &str)> {
+    if !text.starts_with("${") {
+        let end = text.find(['.', '[']).unwrap_or(text.len());
+        return Some((&text[..end], &text[end..]));
+    }
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some((&text[..=at], &text[at + 1..]));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A path segment: a name, or a custom property's `--*` spelling — a
+/// `style` read's fields are the property names it was asked for.
+fn is_field(text: &str) -> bool {
+    is_name(text) || text.strip_prefix("--").is_some_and(is_name)
 }
 
 /// The `VarName` spelling: lowercase words joined by single hyphens.

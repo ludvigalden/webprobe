@@ -53,6 +53,8 @@ exec-ax-ordinal-range-light      mode=exec doc=ax-ordinal-range class=light exit
 # list field's `of` sub-locator refuses by name.
 exec-text-locators-light         mode=exec doc=text-locators class=light exit=0 page=text.html elisions=optional_misses:1
 exec-text-locators-full          mode=exec doc=text-locators class=full exit=0 page=text.html elisions=optional_misses:1
+exec-text-code-exclusion-light   mode=exec doc=text-code-exclusion exit=0 page=text.html
+exec-text-code-exclusion-full    mode=exec doc=text-code-exclusion class=full exit=0 page=text.html
 exec-focused-locators-light      mode=exec doc=focused-locators class=light exit=0 page=text.html
 exec-focused-locators-full       mode=exec doc=focused-locators class=full exit=0 page=text.html
 exec-text-zero                   mode=exec doc=text-zero exit=3 codes=locator-zero page=text.html
@@ -110,9 +112,11 @@ exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
 # starts past its quiet window — the completion marker is what proves
 # it — on both classes, the accounting armed at attach. The guards: a console error and
 # an uncaught page exception each fail the run, a CSP violation is
-# observed on full (warned) and declared unobservable on light, and an
-# `external` mode no executor performs yet stops the run by name
-# before any step runs.
+# observed on full (warned) and declared unobservable on light, and
+# `guard external=block` fails the run (exit 1) the moment a request
+# leaves the origins the run holds internal — the serve origins, the
+# base and each navigation target — while a journey that stays inside
+# them passes.
 exec-waits-light                 mode=exec doc=waits class=light exit=0 page=waits.html elisions=duration_waits:1 stdout=ready = 0
 exec-waits-full                  mode=exec doc=waits class=full exit=0 page=waits.html elisions=duration_waits:1 stdout=ready = 0
 exec-network-idle-light           mode=exec doc=network-idle exit=0 page=waits.html
@@ -125,7 +129,9 @@ exec-guard-page-error-full       mode=exec doc=guard-page-error class=full exit=
 exec-guard-page-error-light      mode=exec doc=guard-page-error class=light exit=1 page=page-error.html stdout=guard/page-error
 exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
 exec-guard-csp-light             mode=exec doc=guard-csp exit=0 page=csp.html limits=csp-unobservable-on-light
-exec-guard-external              mode=exec doc=guard-external exit=4 codes=driver-unavailable page=exec.html stdout=external
+exec-guard-external              mode=exec doc=guard-external exit=0 page=exec.html
+exec-guard-external-leak-light   mode=exec doc=guard-external-leak exit=1 page=external-leak.html stdout=guard/external
+exec-guard-external-leak-full    mode=exec doc=guard-external-leak class=full exit=1 page=external-leak.html stdout=guard/external
 # The context and page model. One context, two pages, one jar: the
 # login page writes it, the second page reads it, a webprobe-side http
 # rides it, and close-page ends a named page early. Under the light
@@ -139,6 +145,11 @@ exec-guard-external              mode=exec doc=guard-external exit=4 codes=drive
 exec-context-jar-full             mode=exec doc=context-jar class=full exit=0 serves=1
 exec-light-sequential-light       mode=exec doc=light-sequential exit=0 serves=1
 exec-network-full                 mode=exec doc=network class=full exit=0 serves=1
+# The http capture widening over the run's own served origin: a 404 is
+# a captured record, never the http-failed error, and the response
+# headers ride the capture namespace.
+exec-http-capture-light          mode=exec doc=http-capture exit=0 serves=1
+exec-http-capture-full           mode=exec doc=http-capture class=full exit=0 serves=1
 exec-download-full                mode=exec doc=download class=full exit=0 serves=1
 exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves=1
 # The full-only reads, capture and eval vocabulary (the F-E1

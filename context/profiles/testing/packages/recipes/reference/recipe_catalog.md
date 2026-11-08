@@ -1,9 +1,8 @@
 # Recipe catalog
 
 One section per recipe: what it holds a route to, the inputs the
-including document binds, the class it needs, and any dependency on
-later verb work. Every input binds from a `param`; every fragment
-accepts at `webprobe vet` on its own.
+including document binds, and the class it needs. Every input binds
+from a `param`; every fragment accepts at `webprobe vet` on its own.
 
 ## a11y-state-sweep — `a11y_state_sweep.kdl`
 
@@ -24,24 +23,25 @@ light, where `wait-fonts` holds trivially and the run says so).
 
 ## typography-from-token — `typography_from_token.kdl`
 
-Computed `font-family` of the root, body, heading and one control, each
-compared against one `expected` value the caller binds from the
-design-token source the page consumes (`const-from` over the token file
-keeps the check computed-versus-token instead of transcribed). The
-`matches` comparison op is the escape when engines quote family lists
-differently and the token source cannot normalise.
+Computed `font-family` of the root, body, heading and one control,
+each compared against the page's own design token: the `style` read
+answers the token's computed custom-property value off `:root` (`--*`
+names are the read's own vocabulary), and every element's computed
+font-family must equal it — a hard-coded font or a broken override
+fails the check. The read is its own vacuity guard: a token the page
+never declares refuses the step instead of comparing nothing. Engines
+quote family lists differently; normalise in the token source or use
+the `matches` comparison.
 
-| Input      | Binds                                     |
-| ---------- | ----------------------------------------- |
-| `expected` | the token's font-family value             |
-| `root`     | locator for the root element (`css=html`) |
-| `body`     | locator for the body                      |
-| `heading`  | locator for a heading representative      |
-| `control`  | locator for a representative control      |
+| Input     | Binds                                     |
+| --------- | ----------------------------------------- |
+| `token`   | the custom property name (`--font-body`)  |
+| `root`    | locator for the root element (`css=html`) |
+| `body`    | locator for the body                      |
+| `heading` | locator for a heading representative      |
+| `control` | locator for a representative control      |
 
-Class: full (computed style). S14 dependency: a custom-property read
-(`style` over `--*` names or a `token` read) removes the input binding
-by reading the token from the page itself.
+Class: full (computed style).
 
 ## viewport-reflow, player-geometry — `viewport_geometry.kdl`
 
@@ -82,20 +82,36 @@ own labelled check, so a FAIL names the stop that lost the order.
 
 Class: the walk runs on both; the outline read needs full.
 
-## header-policy, serve-header-echo — `header_policy.kdl`
+## header-policy, absent-path, response-headers, serve-header-echo — `header_policy.kdl`
 
 `header-policy` holds an origin to its availability policy over plain
-HTTP reads: the root answers 200 and HEAD is served. Per-step durations
-ride the step records, so the first request doubles as a health wake
-whose time is recorded. A non-2xx answer is a step error that ends the
-run (fail-closed), never a captured status — the `http` capture carries
-success responses only, so an absent path or a refused method is
-expressed by the error it raises, not by a check (S14: capture over
-non-2xx statuses). Class: both (no page is driven).
+HTTP reads: the root answers 200 and HEAD is served. Per-step
+durations ride the step records, so the first request doubles as a
+health wake whose time is recorded. Class: both (no page is driven).
 
 | Input    | Binds                               |
 | -------- | ----------------------------------- |
 | `origin` | the origin URL (`http://host:port`) |
+
+`absent-path` expresses "this path answers this status" without the
+error the default posture raises: the `capture` posture holds a
+non-2xx answer as a record, and the check compares the status. Class:
+both.
+
+| Input    | Binds                               |
+| -------- | ----------------------------------- |
+| `origin` | the origin URL (`http://host:port`) |
+| `path`   | the path under test (`/absent`)     |
+| `status` | the status it must answer (`404`)   |
+
+`response-headers` holds the origin to its header policy by equality
+over the captured response headers (lower-case names): the CSP must
+equal the bound value and HSTS must pin a max-age. Class: both.
+
+| Input    | Binds                               |
+| -------- | ----------------------------------- |
+| `origin` | the origin URL (`http://host:port`) |
+| `csp`    | the exact `Content-Security-Policy` |
 
 `serve-header-echo` proves which request headers reached the origin,
 against webprobe's own served origin: its reserved `/_webprobe/echo`
@@ -106,34 +122,22 @@ document-sent header must appear in the read body. Class: both.
 | -------- | ----------------------------- |
 | `origin` | the served origin (`${site}`) |
 
-S14 dependency: response-header equality (CSP, HSTS, nosniff, referrer
-policy) needs a response-header capture the `http` read does not
-expose; the `http` capture carries status, url and body only. Until it
-lands, a served origin's CSP is checked by enforcement — `serve` with
-`csp=`, `guard csp-violation=fail`, full class — and a live origin's
-headers are checked out of band.
-
 ## network-leak — `network_leak.kdl`
 
-One URL glob must never be reached across the whole journey: an
-aborting route for `forbidden` is installed before the first
-navigation, so every request the journey triggers matches against it.
-The page plants a marker only the forbidden request would set and a
-marker an allowed request sets; the control marker must appear (the
-detection works) while the leak marker must never appear (the block
-held). Absence alone would be vacuous — the control is what makes it
-evidence.
+A whole journey must never leave the origins the run declared: the
+including document's header carries `guard external=block`, and the
+run fails (exit 1) the moment any request reaches an origin outside
+the run's own — the serve origins, the base, and each navigation
+target. The page plants one marker an allowed request sets; the
+control marker must appear, so the passing run proves the journey made
+requests the guard could observe, and the failing variant (a page
+whose request leaves the allowed origins) is the negative control
+that exits 1 through the guard itself.
 
-| Input            | Binds                                             |
-| ---------------- | ------------------------------------------------- |
-| `forbidden`      | URL glob for the host or path (`**/telemetry/**`) |
-| `path`           | the journey's first route, relative to `base`     |
-| `leak-marker`    | locator for the forbidden request's marker        |
-| `control-marker` | locator for the allowed request's marker          |
+| Input            | Binds                                         |
+| ---------------- | --------------------------------------------- |
+| `path`           | the journey's first route, relative to `base` |
+| `control-marker` | locator for the allowed request's marker      |
 
-Class: full. Fetch interception is verified on the rendering build
-only — the verified lightpanda accepts `Fetch.enable` but intercepts
-nothing, so a route would silently not block. S14 dependency:
-`guard external=block` — fail the run when any request leaves the
-declared origins — has no executor yet; the route rule is the
-expressible shape today.
+Class: both — the guard observes the browser's own network events,
+which each class carries; no fetch interception is claimed.

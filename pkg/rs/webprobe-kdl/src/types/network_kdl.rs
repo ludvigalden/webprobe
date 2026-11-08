@@ -32,6 +32,7 @@ object_type! {
         "body" => body: ::core::option::Option<Template>,
         "body-file" => body_file: ::core::option::Option<HostPath>,
         "headers" => headers: ::core::option::Option<::kdlith_engine::OrderedMap<String, Header>>,
+        "capture" => capture: bool,
     }
 }
 

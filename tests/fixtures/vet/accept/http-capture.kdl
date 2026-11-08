@@ -1,0 +1,13 @@
+// The `http` capture widening: every answer carries its response
+// headers (lower-case names) in the capture namespace, and
+// `capture=#true` holds a non-2xx answer as a record instead of the
+// `http-failed` error the default posture raises.
+probe "http-capture" {
+    base "http://127.0.0.1:61000"
+    page {
+        http GET "/absent" as=absent capture=#true
+        expect "${absent.status}" eq 404 label="the absent path answers 404, captured"
+        http GET "/" as=home
+        expect "${home.headers.content-type}" contains "text/html" label="the response headers ride the capture"
+    }
+}

@@ -15,10 +15,9 @@ agents:
       test: copies the recipe file into the consumer tree, imports it
       from the document, includes the fragment, binds every input from a
       `param` (so `--set` overrides it), and records which recipe and
-      binding produced each check. When a recipe names an S14 dependency
-      (custom-property read, response-header capture, the external
-      request guard), the agent keeps the sanctioned binding instead of
-      an `eval` workaround and names the dependency in its report.
+      binding produced each check. Never replaces a recipe's read with
+      an `eval` step; every shape the recipes need is a first-class
+      verb.
     agent_depth: objective
 ---
 
@@ -49,11 +48,4 @@ Every recipe accepts at `webprobe vet`; the fragment files under
 `tests/fixtures/vet/accept/recipes/` in the webprobe repository mirror
 them so the vet suite proves it on every run. Read on demand:
 
-- what each recipe checks, its inputs, its class needs and its S14 dependencies — `reference/recipe_catalog.md`
-
-Two recipes name a dependency on later verb work rather than
-workarounds: typography binds the token value through an input until a
-custom-property read exists, and the network-leak guard installs an
-aborting route until `guard external=block` has an executor. Never
-replace either with an `eval` step; the recipes stay expressible
-without it.
+- what each recipe checks, its inputs and its class needs — `reference/recipe_catalog.md`

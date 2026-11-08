@@ -2,23 +2,29 @@
 // `header-policy` fragment holds an origin to its availability policy
 // — the root answers and HEAD is served; per-step durations ride the
 // step records, so a first request doubles as a health wake whose time
-// is recorded. A non-2xx answer is a step error that ends the run
-// (fail-closed), never a captured status: the `http` read's capture
-// carries success responses only, so "an absent path is a 404" is
-// expressed by the error it raises, not by a check (S14: capture over
-// non-2xx statuses). The `serve-header-echo` fragment proves the
+// is recorded. A non-2xx answer stays a step error under the default
+// posture (fail-closed): "an absent path is a 404" is expressed by the
+// `absent-path` fragment's `capture` posture, which holds the status
+// as a record instead. The `serve-header-echo` fragment proves the
 // request headers an origin received, against webprobe's own served
 // origin, whose reserved `/_webprobe/echo` path answers the request
-// back as JSON. Response-header equality (CSP, HSTS, referrer policy)
-// needs a response-header capture the `http` read does not expose yet
-// (S14); until then a served origin's CSP is checked by enforcement:
-// serve with `csp=` and arm `guard csp-violation=fail` on the full
-// class.
+// back as JSON.
 fragment header-policy {
     http GET "${origin}/" as=home
     expect "${home.status}" eq 200 label="the origin answers"
     http HEAD "${origin}/" as=head
     expect "${head.status}" eq 200 label="a HEAD request is served"
+}
+
+fragment absent-path {
+    http GET "${origin}${path}" as=answer capture=#true
+    expect "${answer.status}" eq "${status}" label="the path answers the bound status, captured"
+}
+
+fragment response-headers {
+    http GET "${origin}/" as=home
+    expect "${home.headers.content-security-policy}" eq "${csp}" label="the origin answers the bound CSP"
+    expect "${home.headers.strict-transport-security}" contains "max-age=" label="the origin pins HSTS"
 }
 
 fragment serve-header-echo {

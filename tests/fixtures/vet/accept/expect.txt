@@ -9,6 +9,7 @@ banner-explicit-check.kdl       0    -
 cross-app-shared-jar.kdl        0    -      stdout="1 imports"
 frame-box.kdl                   0    -
 host-input-snippets.kdl         2    KDLITH-GEN003  defect=scalar-union-reader
+http-capture.kdl                0    -
 hover-pill-matrix.kdl           2    KDLITH-GEN003  defect=scalar-union-reader
 if-else-binds.kdl               0    -
 import-fragment.kdl             0    -      stdout="1 imports"
@@ -30,5 +31,6 @@ sign-in-flow.kdl                0    -      stdout="accepted: 10 check sites, 1 
 sign-in-journey.kdl             0    -
 sign-in.kdl                     0    -
 frags/sign-in.kdl               0    -
+style-token.kdl                 0    -
 submit-code.kdl                 0    -
 width-scheme-matrix.kdl         2    KDLITH-GEN003  defect=scalar-union-reader

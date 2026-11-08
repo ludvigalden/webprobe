@@ -1,27 +1,31 @@
-// Recipe fragment: typography from a design token. Every element's
-// computed font family must equal the token value, which the caller
-// binds as the `expected` input — read it from the design-token source
-// the page itself consumes (for example `const-from` over the token
-// file), so the check compares the page against its own token, not a
-// transcribed literal. Binding the value through an input is the
-// sanctioned shape until a custom-property read exists (S14); engine
-// differences in quoting must be normalised in the token source or the
-// input. Computed style needs the full class.
+// Recipe fragment: typography from the page's own design token. The
+// token is a custom property the page itself declares; the `style`
+// read answers its computed value — `--*` names are this read's own
+// vocabulary, no probe-element eval — and every element's computed
+// font-family must equal it, so a hard-coded font or a broken override
+// fails the check. The read itself is the vacuity guard: a token the
+// page never declares refuses the step instead of comparing nothing.
+// Engines quote family lists differently; normalise in the token
+// source or fall back to the `matches` comparison. Computed style
+// needs the full class.
 fragment typography-from-token {
+    style "css=:root" as=design {
+        props "${token}"
+    }
     style "${root}" as=root-family {
         props font-family
     }
-    expect "${root-family.font-family}" eq "${expected}" label="the root carries the token family"
+    expect "${root-family.font-family}" eq "${design.${token}}" label="the root carries the token family"
     style "${body}" as=body-family {
         props font-family
     }
-    expect "${body-family.font-family}" eq "${expected}" label="the body inherits the token family"
+    expect "${body-family.font-family}" eq "${design.${token}}" label="the body inherits the token family"
     style "${heading}" as=heading-family {
         props font-family
     }
-    expect "${heading-family.font-family}" eq "${expected}" label="the heading carries the token family"
+    expect "${heading-family.font-family}" eq "${design.${token}}" label="the heading carries the token family"
     style "${control}" as=control-family {
         props font-family
     }
-    expect "${control-family.font-family}" eq "${expected}" label="the control carries the token family"
+    expect "${control-family.font-family}" eq "${design.${token}}" label="the control carries the token family"
 }

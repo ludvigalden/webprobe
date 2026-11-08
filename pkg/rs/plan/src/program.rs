@@ -407,6 +407,9 @@ pub enum Step {
         body: Option<String>,
         body_file: Option<String>,
         headers: Vec<(String, String)>,
+        /// The `capture` posture: an answer outside 2xx is captured
+        /// instead of raising `http-failed`.
+        any_status: bool,
     },
     /// `response`: run its children, then read back the first matching
     /// response.
@@ -1786,6 +1789,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                         .collect()
                 })
                 .unwrap_or_default(),
+            any_status: http.capture,
         },
         ("response", _) => Step::Response {
             site,

@@ -1,0 +1,4 @@
+// The custom-property read is computed style, so the light class — no
+// layout, no real computed values — refuses it by name, exactly as
+// every other `style` read.
+probe "style-token-under-light" { class light; page { goto "http://127.0.0.1:61000/"; style "css=:root" as=token { props "--font-body" }; expect "${token.--font-body}" contains "Inter" } }

@@ -28,6 +28,9 @@ schema webprobe version="0" {
             field body "optional<Template>"
             field body-file "optional<HostPath>"
             field headers "optional<ordered-map<String, Header>>"
+            field capture Bool {
+                fallback #false
+            }
         }
 
         object Response {
@@ -66,6 +69,10 @@ schema webprobe version="0" {
             }
             duplicate-keys reject
         }
+        // `capture=#true`: an answer outside 2xx is captured (status,
+        // headers, body) instead of raising `http-failed`. The error
+        // default stands.
+        field capture property=capture
         children header
     }
 

@@ -1,0 +1,15 @@
+// The external guard's executor: `guard external=block` fails the run
+// (exit 1) the moment a request leaves the origins the run holds
+// internal — the serve origins, the base, and each navigation target.
+// The page fetches the same loopback server under its other host
+// spelling, which is a different origin, so the leak fires.
+probe "exec-guard-external-leak" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard external=block
+    page {
+        goto "external-leak.html"
+        title as=page-title
+        expect "${page-title}" contains "external leak"
+    }
+}
