@@ -13,7 +13,7 @@ use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as Sch
 use webprobe_plan::policy::EVAL_TIMEOUT_MAX_MS;
 use webprobe_plan::{Axis, Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb};
 use webprobe_report::{
-    Artifact, ArtifactKind, Capture, Check, Code, Detail, Elision, Event, Expected, LeakScan,
+    Artifact, ArtifactKind, Capture, Check, Code, Detail, Elision, Event, Exit, Expected, LeakScan,
     Limitation, NotRunCause, RunMeta, Show, Status, Step as Record, VerdictRecord,
 };
 use webprobe_report::{Cell, SecretSource, SecretVault, SkipReason};
@@ -3785,6 +3785,12 @@ impl Interp<'_, '_> {
         match step_error(&error) {
             None => Err(backend_failure(error)),
             Some((code, message)) => {
+                // An infra-class code is a run-level condition; riding a
+                // step record would contradict the outcome model, and no
+                // `optional` may absorb it.
+                if code.class() != Exit::Error {
+                    return Err(Failure::coded(code, message));
+                }
                 if info.optional {
                     let mut detail = detail;
                     detail.observed = Some(message);

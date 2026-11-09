@@ -1,0 +1,8 @@
+probe "exec-wait-commit" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/" wait-until=commit
+        expect "1" eq 1
+    }
+}
