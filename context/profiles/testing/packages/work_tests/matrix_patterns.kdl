@@ -1,0 +1,23 @@
+// Pattern fragment: the per-cell body of a viewport matrix. The
+// including document owns the matrix and drives the axis; include this
+// fragment inside the cell body:
+//
+//     matrix label="widths" {
+//         axis width 320 768 1280 1920
+//         page {
+//             include patterns.reflow-cell as=cell {
+//                 input width "${width}"
+//                 input path "/"
+//             }
+//         }
+//     }
+//
+// Every axis must be read by the body, and layout reads need the full
+// class, so a matrix over widths runs on full.
+fragment reflow-cell {
+    viewport "${width}" 900
+    goto "${path}"
+    wait-fonts
+    overflow-x as=reflow
+    expect "${reflow.scroll-width}" le "${reflow.client-width}" label="no horizontal overflow"
+}

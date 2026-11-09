@@ -50,7 +50,13 @@ Read on demand:
 - load, scope and secret etiquette — `reference/politeness.md`
 
 The pattern document `examples/list_to_detail.kdl` accepts at
-`webprobe vet`.
+`webprobe vet` and runs against any origin bound with
+`--set site=`, on the light class its header declares. The
+`*_patterns.kdl` fragment files beside this page carry the extraction
+shapes as importable fragments — text, attribute and list reads, the
+bounded link-following loop, the light-class minimum check, and the
+rendering-model waits — imported and bound the same way as the testing
+profile's recipe fragments.
 
 To extract from JavaScript, use `@ludvigalden/webprobe-core` (not yet
 published; see the usage profile's `js_packages.md`). It runs the same

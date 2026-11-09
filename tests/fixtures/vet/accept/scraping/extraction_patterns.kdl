@@ -1,0 +1,24 @@
+// Pattern fragments: the extraction core — text, attribute and list
+// reads. All are light-class reads; the including document declares
+// the class. Every fragment carries its own check, because captures
+// alone never make a run pass: a scrape that returns empty lists from
+// a broken page must not exit 0.
+fragment single-text {
+    wait "${target}" attached
+    text "${target}" as=value show=value
+    expect "${value}" ne "" label="${label}"
+}
+
+fragment attribute-read {
+    wait "${target}" attached
+    attr "${target}" "${name}" as=value show=value
+    expect "${value}" ne "" label="${label}"
+}
+
+fragment record-list {
+    list "${target}" as=rows show=table {
+        field title text of="${title-of}"
+        field href attr "href"
+    }
+    expect "${rows.count}" gt 0 label="rows were found"
+}

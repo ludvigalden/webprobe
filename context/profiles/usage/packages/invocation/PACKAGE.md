@@ -25,8 +25,8 @@ and the provider transports — a `provider` step is served by a
 consumer subprocess or by the session's callback channel. The
 spellings they accept are fixed by the schema and proven by the tool's
 own fixture suites. Not built yet, and draft where described: the
-`explain` verb. The JavaScript packages are built under `pkg/es` and
-stay unpublished by decision.
+`explain` and `schema` verbs. The JavaScript packages are built under
+`pkg/es` and stay unpublished by decision.
 
 webprobe reads one KDL document on stdin, validates it, queues for and
 leases a browser, executes the document's steps, prints a result per

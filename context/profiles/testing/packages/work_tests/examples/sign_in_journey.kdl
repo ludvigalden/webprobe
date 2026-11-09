@@ -30,7 +30,8 @@ probe "sign-in" {
         fill "label=One-time code" "${code}"
         click "role=button[name=\"Sign in\"]"
         wait "role=heading[name=\"Signed in\"]" visible
-        cookies "session" as=s
+        cookies as=s
+        expect "${s.count}" eq 1 label="session cookie present"
         expect-fields "${s}" label="session cookie attributes" {
             is http-only eq #true
             is same-site eq "Lax"

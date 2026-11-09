@@ -1,0 +1,18 @@
+// Pattern fragments: elision discipline in the document. The optional
+// obstruction removal declares its miss instead of erroring (the
+// banner may be absent), and the one duration wait carries its reason
+// and stays under the 1000 ms cap. Both are counted in the summary's
+// elision line — read it before trusting a pass — and a suite that
+// must contain neither forbids them in its header
+// (`forbid optional`, `forbid duration-waits`).
+fragment optional-obstruction {
+    remove "${banner}" optional=#true
+    text "${target}" as=content
+    expect "${content}" contains "${needle}" label="content readable past the obstruction"
+}
+
+fragment measured-delay {
+    wait-at-least 800 reason="${reason}"
+    text "${target}" as=after
+    expect "${after}" contains "${needle}" label="state arrived after the delay"
+}

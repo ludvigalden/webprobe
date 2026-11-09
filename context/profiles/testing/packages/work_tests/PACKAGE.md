@@ -63,4 +63,11 @@ usage profile's `js_packages.md`). A vitest suite built on it is a work
 test in its own right.
 
 Pattern documents are in `examples/`: `sign_in_journey.kdl` and
-`width_matrix_style.kdl`; each accepts at `webprobe vet`.
+`width_matrix_style.kdl`; each accepts at `webprobe vet` and runs
+against the origin its params name (`--set` binds them), on the class
+its header declares. The `*_patterns.kdl` fragment files beside this
+page carry the same shapes as importable fragments — the assertion
+journey core, the viewport-matrix cell, computed style and geometry,
+region and frozen-pair screenshots, the guard companion, and the
+elision-discipline pair — bound the same way as the recipes package's
+fragments.

@@ -1,0 +1,14 @@
+// Pattern fragment: the bounded link-following loop. Bind `rows` from
+// a captured `list` (its records carry the fields you follow and the
+// fields you keep), read one fact per detail page, and keep the loop
+// bounded: `limit=` is required and the overflow policy is declared,
+// never silent. A detail page that never shows its heading fails
+// loudly inside its iteration.
+fragment list-to-detail {
+    each "${rows}" as=row limit=10 overflow=elide {
+        goto "${row.href}"
+        wait "css=main" attached
+        text "css=main h1" as=heading show=value
+        expect "${heading}" ne "" label="detail page has a heading"
+    }
+}

@@ -1,0 +1,21 @@
+// Pattern fragments: screenshots and regions. Both need the full
+// class. `region-capture` photographs exactly one element's box;
+// `frozen-pair` takes two captures with animations disabled and
+// samples the same point of each, so an animating page — a spinner
+// that never settles — yields identical pixels. Point `at` at
+// something that animates, or the pair only proves repeated captures
+// agree.
+fragment region-capture {
+    box "${target}" as=region
+    screenshot as=shot show=path {
+        rect "${region.x}" "${region.y}" "${region.width}" "${region.height}"
+    }
+}
+
+fragment frozen-pair {
+    screenshot scope=viewport animations=disabled as=first
+    screenshot scope=viewport animations=disabled as=second
+    pixels "${first}" sample at="${at}" as=a
+    pixels "${second}" sample at="${at}" as=b
+    expect "${a}" eq "${b}" label="frozen captures agree"
+}

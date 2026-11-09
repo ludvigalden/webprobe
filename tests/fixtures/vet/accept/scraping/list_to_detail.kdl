@@ -1,0 +1,24 @@
+// Pattern document; accepts at `webprobe vet` against the built binary
+// and runs unchanged against any origin the caller binds with
+// `--set site=`.
+probe "archive-headings" {
+    class light
+    base "${site}"
+    param site "https://news.example.test"
+    page {
+        goto "/archive/"
+        wait "css=article~1" attached
+        count "css=article" as=n show=value
+        expect "${n}" ge 1 label="archive lists at least one article"
+        list "css=article a.title" as=items show=table {
+            field title text
+            field href attr "href"
+        }
+        expect "${items.count}" gt 0 label="archive links were found"
+        each "${items}" as=item limit=10 overflow=elide {
+            goto "${item.href}"
+            text "css=main h1" as=heading show=value
+            expect "${heading}" ne "" label="detail page has a heading"
+        }
+    }
+}

@@ -1,0 +1,26 @@
+// Pattern fragments: the assertion journey core. A consumer document
+// imports this file, includes a fragment, and binds every input from a
+// `param` so `--set` overrides it. `read-and-check` captures one value
+// and asserts on it (a FAIL line then shows what the page produced);
+// `refusal-leg` covers the negative leg — the refusal state shown and
+// no session standing; `action-response` wraps the action that
+// triggers a request and asserts its status.
+fragment read-and-check {
+    text "${target}" as=observed
+    expect "${observed}" contains "${needle}" label="${label}"
+}
+
+fragment refusal-leg {
+    fill "${field}" "${wrong}"
+    click "${submit}"
+    wait "role=alert" visible label="refusal state shown"
+    cookies as=jar
+    expect "${jar.count}" eq 0 label="no session after refusal"
+}
+
+fragment action-response {
+    response "${pattern}" as=reply {
+        click "${trigger}"
+    }
+    expect "${reply.status}" eq 202 label="request accepted"
+}

@@ -1,0 +1,22 @@
+// Pattern fragments: waiting for the page's rendering model. Detect
+// the model once while authoring (compare a raw read with scripts
+// disabled against a hydrated read — see `rendering_models.md`), then
+// encode the matching wait. `island-ready` waits on the island locator
+// itself, the most direct evidence the content is there;
+// `late-data` polls the count with `retry-until` while data keeps
+// arriving. Every condition wait is bounded; one that runs out is an
+// execution error, never an empty list.
+fragment island-ready {
+    wait "${island}" attached
+    list "${island}" as=rows show=table {
+        field label text
+    }
+    expect "${rows.count}" gt 0 label="island rendered its rows"
+}
+
+fragment late-data {
+    retry-until every-ms=500 max=10 {
+        count "${target}" as=n
+        until "${n}" ge "${min}"
+    }
+}

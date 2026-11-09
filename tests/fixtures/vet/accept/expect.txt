@@ -40,3 +40,16 @@ stability.kdl                   0    -
 style-token.kdl                 0    -
 submit-code.kdl                 0    -
 width-scheme-matrix.kdl         2    KDLITH-GEN003  defect=scalar-union-reader
+work_tests/assertion_patterns.kdl 0    -
+work_tests/elision_patterns.kdl  0    -
+work_tests/guard_patterns.kdl    0    -
+work_tests/matrix_patterns.kdl   0    -
+work_tests/screenshot_patterns.kdl 0    -
+work_tests/sign_in_journey.kdl   0    -
+work_tests/style_geometry_patterns.kdl 0    -
+work_tests/width_matrix_style.kdl 0    -
+scraping/extraction_patterns.kdl 0    -
+scraping/light_class_patterns.kdl 0    -
+scraping/link_follow_patterns.kdl 0    -
+scraping/list_to_detail.kdl     0    -
+scraping/rendering_patterns.kdl  0    -

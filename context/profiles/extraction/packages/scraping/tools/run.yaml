@@ -1,0 +1,11 @@
+description: >-
+  Lease a browser and run an extraction document read from stdin, with
+  every capture in one JSON parse (`webprobe run --format json`; exit 0
+  pass, 1 fail, 2 invalid, 3 error, 4 infrastructure, 5 vacuous, 6
+  usage, 130/143 interrupted). Resolve the `webprobe` binary the way
+  the JavaScript packages do: a configured path, then
+  `WEBPROBE_BINARY_PATH`, then a `PATH` probe — each candidate verified
+  with `webprobe --version`, and an explicit source that fails never
+  falls back to the next.
+entrypoint: ['webprobe', 'run']
+read_only: true

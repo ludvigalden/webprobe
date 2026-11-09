@@ -217,7 +217,9 @@ moment a capability is re-marked pending under light.
 ships (`context/profiles/testing/packages/recipes/`, mirrored so the
 vet suite proves every shipped recipe still accepts), and
 `accept/audit/` mirrors the audit package's battery document the same
-way; a recipe or battery file that changes in the context module is
+way; `accept/work_tests/` and `accept/scraping/` mirror the pattern
+fragments and pattern documents the work_tests and scraping packages
+ship, the same rule. A context document that changes in the module is
 copied here in the same change.
 
 `fault/` witnesses vet's own infrastructure refusals through the real

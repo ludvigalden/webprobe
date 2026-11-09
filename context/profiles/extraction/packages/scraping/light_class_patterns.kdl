@@ -1,0 +1,12 @@
+// Pattern fragment: the light-class minimum. The including document —
+// not the fragment — declares `class light` in its header: light is
+// the author's statement that the document needs no layout or paint,
+// never a default. This fragment's reads are all light-capable, and
+// its check is the not-empty claim that makes the scrape honest: a
+// missing target is an error (exit 3), an empty page fails the check
+// (exit 1), and neither is an empty result.
+fragment content-present {
+    wait "${target}" attached
+    count "${target}" as=n show=value
+    expect "${n}" ge 1 label="${label}"
+}

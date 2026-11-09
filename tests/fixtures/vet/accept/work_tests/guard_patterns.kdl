@@ -1,0 +1,12 @@
+// Pattern fragment: the check companion to the header guards. The
+// `guard` header is the tripwire — `guard console=fail` turns a console
+// error into a FAIL without a check site — and this fragment is the
+// assertion that the page logged nothing, so a console problem is a
+// named check row even under `guard console=warn`. A page with no
+// script also has no console errors: a run whose only "check" is this
+// fragment's or the guard's is still vacuous, so a journey keeps at
+// least one claim of its own.
+fragment console-clean {
+    console level=error as=errors
+    expect "${errors.count}" eq 0 label="no console errors"
+}

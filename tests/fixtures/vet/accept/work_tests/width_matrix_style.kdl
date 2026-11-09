@@ -1,0 +1,30 @@
+// Pattern document; accepts at `webprobe vet` against the built
+// binary, and runs unchanged against any origin the caller binds with
+// `--set site=`. Layout reads need the full class, which is also the
+// default when `class` is omitted. A matrix over the `emulate` media
+// forms (color-scheme and friends) is not possible yet: the document
+// reader refuses those properties until the upstream fix is pinned.
+probe "nav-pill" {
+    class full
+    param site "https://app.example.test"
+    base "${site}"
+    matrix label="widths" {
+        axis width 320 768 1280 1920
+        page {
+            viewport "${width}" 900
+            goto "/"
+            wait-fonts
+            overflow-x as=ov
+            expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+            style "testid=nav-pill" as=pill {
+                props font-weight color
+            }
+            expect "${pill.font-weight}" eq "500" label="pill weight"
+            box "testid=nav-pill" as=b
+            expect "${b.height}" ge 32 label="pill tall enough to tap"
+            screenshot as=shot show=path {
+                rect "${b.x}" "${b.y}" "${b.width}" "${b.height}"
+            }
+        }
+    }
+}

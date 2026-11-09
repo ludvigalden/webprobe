@@ -4,8 +4,8 @@ description: >-
   stdin. The vet, run, browsers, prune, runs, doctor, status, probe,
   session and diff verbs are built and run documents against a leased
   browser of either class, with provider steps served over both
-  transports; the explain verb is not built yet and stays marked draft
-  in the profiles.
+  transports; the explain and schema verbs are not built yet and stay
+  marked draft in the profiles.
 path: github.com/ludvigalden/webprobe
 name: webprobe
 requires: []

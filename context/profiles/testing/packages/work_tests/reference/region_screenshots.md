@@ -43,10 +43,12 @@ screenshot as=shot show=path {
 
 `pixels <image> sample|contrast|dominant` analyses a captured shot:
 `sample` reads a colour, `contrast` computes a WCAG contrast ratio,
-and `dominant` finds the most common colour; `at=`, `fg=` and `bg=`
-narrow the read (their exact forms are still being defined). Assert on
-the result with `expect`. A `pixels` step over a shot that was not
-produced is an execution error, never a no-op.
+and `dominant` finds the most common colour. `at=` is the sampled
+point as `x,y` in CSS pixels; `fg=` and `bg=` (for `contrast`) are
+colours spelled `#rgb`, `#rrggbb` or `rgb(r, g, b)`. Assert on the
+result with `expect` — `sample` answers `rgb(r, g, b)`, `contrast` the
+ratio. A `pixels` step over a shot that was not produced is an
+execution error, never a no-op.
 
 Visual diffing against stored baseline images is not part of the first
 release: there is no `diff` operation and no baseline store.

@@ -1,0 +1,18 @@
+// Pattern fragments: computed style and geometry checks. Both read
+// real layout, so a document that includes one needs the full class —
+// under `class light` the including document is refused at vet by name.
+// `wait-fonts` first keeps a font read from depending on how fast the
+// web font arrived.
+fragment token-colour {
+    wait-fonts
+    style "${target}" as=colours {
+        props color background-color
+    }
+    expect "${colours.color}" eq "${expected-colour}" label="token colour applied"
+}
+
+fragment size-budget {
+    box "${target}" as=box
+    expect "${box.height}" ge "${min-height}" label="tall enough to tap"
+    expect "${box.height}" approx "${expected-height}" tol=0.5 label="nominal height"
+}
