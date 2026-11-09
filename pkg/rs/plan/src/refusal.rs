@@ -40,6 +40,8 @@ codes! {
         "a step that needs a capability the light class does not have (layout, paint, coordinate input and the like) under `class light`";
     DownloadsUnsupportedUnderLight => "downloads-unsupported-under-light",
         "a `download` under `class light`, where downloads are full-only";
+    InFrameUnsupportedUnderLight => "in-frame-unsupported-under-light",
+        "an `in-frame` under `class light`, where frame scoping is full-only";
     ClassConflict => "class-conflict",
         "a command-line class that would lower the document's own declared class";
     OpaqueUnderLight => "opaque-under-light",

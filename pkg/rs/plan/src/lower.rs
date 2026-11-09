@@ -676,6 +676,21 @@ impl<'r> Lowering<'_, 'r> {
         for at in expanded {
             let node = self.forest.node(*at);
             let name = node.name.clone();
+            // `in-frame` refuses by name, not as one capability among
+            // many: lightpanda exposes no contentDocument, so frame
+            // scoping is full-only and no capability the light
+            // declaration could carry would make it honest.
+            if name == "in-frame" {
+                self.refuse(
+                    Code::InFrameUnsupportedUnderLight,
+                    *at,
+                    "`in-frame` under `class light`: the light engine exposes no contentDocument, \
+                     so no frame-scoped locator can resolve; frame scoping is full-only and the \
+                     document declares `class light`"
+                        .to_owned(),
+                );
+                continue;
+            }
             let locators = steps::locator_needs(&name, node);
             let needs = match class::needs(&name, node.item) {
                 Need::Opaque(_) => {

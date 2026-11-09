@@ -46,7 +46,11 @@ check on light would pass or fail on made-up numbers. So:
   `reduced-motion=` or `media=` (light accepts these settings without
   applying them), and `download` (the light engine accepts the download
   command but no file ever lands, so downloads are full-only and the
-  refusal names the step: `downloads-unsupported-under-light`);
+  refusal names the step: `downloads-unsupported-under-light`), and
+  `in-frame` (the light engine exposes no `contentDocument`, so no
+  frame-scoped locator can resolve under it; frame scoping is full-only
+  and the refusal names the step:
+  `in-frame-unsupported-under-light`);
 - `init-script` runs arbitrary page script whose effects webprobe
   cannot see, and is refused under `class light`. `eval` runs under
   light inside the layout-API tripwire described below, so a layout
