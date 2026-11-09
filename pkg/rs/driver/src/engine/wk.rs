@@ -252,8 +252,8 @@ impl Wk {
 
     /// The load state as a readyState the page must reach, behind
     /// proof the navigation committed: the href moved, or already
-    /// names the target (a same-URL navigation has no href move to
-    /// observe, so it keeps readiness as its best proof, as before).
+    /// names the target (a same-URL goto has no move to observe, so
+    /// readiness stays its best proof, as before).
     fn wait_ready(
         &mut self,
         t: &Transport,
