@@ -12,3 +12,4 @@ packages:
   add:
     - work_tests
     - recipes
+    - audit

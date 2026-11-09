@@ -1,0 +1,92 @@
+// The bundled audit battery: the recurring checks in one lease, one
+// verdict. The legs compose the shipped recipe shapes inline — the
+// a11y state sweep's font and network settle with its console-clean
+// read, the header-policy availability pair and CSP equality over the
+// widened `http` read, the viewport-reflow overflow sweep, and the
+// animation-frozen capture pair — beside the axe accessibility audit
+// itself. The document is deliberately self-contained (no imports), so
+// one run of it is one lease; copy it into your tree, point `--root`
+// at a directory holding `site/` (or edit the `serve` line to your own
+// origin), and bind the params. Every leg captures its outcome into a
+// `data-audit-*` attribute on the body — inert to layout, accessibility
+// and capture — and the final `expect-fields` judges the collected
+// record as one structured verdict, one row per leg; the attributes
+// are removed again after the verdict. The overflow leg judges per
+// matrix cell: a width that overflows fails its own cell's check, and
+// those cell checks ride the run verdict beside the assembly rows.
+// There is no animation settle here on purpose: an audited page may
+// keep deliberate animations running (a spinner never settles), and
+// the capture leg owns animation determinism through the freeze.
+probe "audit-battery" {
+    class full reason="axe reads layout and the capture pair paints"
+    param path "index.html"
+    param expected-csp "default-src 'self'"
+    param sample-at "50,50"
+    serve "site" as=site csp="default-src 'self'"
+    page {
+        goto "${site}/${path}"
+        wait-fonts
+        wait-network-idle quiet-ms=250
+
+        // a11y leg: the axe audit over the whole document, both
+        // conformance levels
+        axe tags="wcag2a,wcag2aa" as=violations
+
+        // console-clean leg: the route's own error log
+        console level=error as=errors
+
+        // capture leg: two frozen captures of the page agree at the
+        // bound point, where an unfrozen capture would ride the
+        // animation clock
+        screenshot scope=viewport animations=disabled as=frozen1
+        wait-at-least 600 reason="let the animation clock advance between the frozen captures"
+        screenshot scope=viewport animations=disabled as=frozen2
+        pixels "${frozen1}" sample at="${sample-at}" as=shot-first
+        pixels "${frozen2}" sample at="${sample-at}" as=shot-second
+
+        // header-policy leg: availability and CSP equality on the
+        // audited route
+        http GET "${site}/${path}" as=home
+        http HEAD "${site}/${path}" as=head-answer
+
+        // overflow leg: no horizontal overflow at each width
+        matrix label="overflow sweep" {
+            axis width "1280" "768" "375"
+            viewport "${width}" 800
+            goto "${site}/${path}"
+            wait-fonts
+            overflow-x as=reflow
+            expect "${reflow.scroll-width}" le "${reflow.client-width}" label="no horizontal overflow at the cell width"
+        }
+
+        // verdict assembly: one record, one row per leg
+        set-attr "css=body" data-audit-a11y "${violations.count}"
+        set-attr "css=body" data-audit-console "${errors}"
+        set-attr "css=body" data-audit-home "${home.status}"
+        set-attr "css=body" data-audit-head "${head-answer.status}"
+        set-attr "css=body" data-audit-csp "${home.headers.content-security-policy}"
+        set-attr "css=body" data-audit-shot "${shot-first}"
+        list "css=body" as=verdict {
+            field a11y attr data-audit-a11y
+            field console attr data-audit-console
+            field home attr data-audit-home
+            field head attr data-audit-head
+            field csp attr data-audit-csp
+            field shot attr data-audit-shot
+        }
+        expect-fields "${verdict}" label="the audit battery verdict" {
+            is a11y eq 0
+            is console eq ""
+            is home eq 200
+            is head eq 200
+            is csp eq "${expected-csp}"
+            is shot eq "${shot-second}"
+        }
+        remove-attr "css=body" data-audit-a11y
+        remove-attr "css=body" data-audit-console
+        remove-attr "css=body" data-audit-home
+        remove-attr "css=body" data-audit-head
+        remove-attr "css=body" data-audit-csp
+        remove-attr "css=body" data-audit-shot
+    }
+}

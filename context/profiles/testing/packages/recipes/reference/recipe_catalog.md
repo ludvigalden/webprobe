@@ -141,3 +141,16 @@ that exits 1 through the guard itself.
 
 Class: both — the guard observes the browser's own network events,
 which each class carries; no fetch interception is claimed.
+
+## The bundled battery
+
+The `audit` package's `battery.kdl` composes these recipes into one
+runnable document — one lease, one `expect-fields` verdict with a row
+per leg. Its legs inline the recipe shapes rather than importing the
+fragment files, so the battery stays one self-contained document:
+the console-clean read comes from `a11y-state-sweep`, the
+availability pair and CSP equality from `header-policy` and
+`response-headers` (over the captured response headers), the overflow
+sweep from `viewport-reflow` driven by a `matrix`, and the
+frozen-capture pair from the `animations=disabled` screenshot option,
+beside the `axe` audit the recipes predate.

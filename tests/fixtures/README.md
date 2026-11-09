@@ -215,8 +215,10 @@ moment a capability is re-marked pending under light.
 
 `accept/recipes/` mirrors the six recipe fragments the context module
 ships (`context/profiles/testing/packages/recipes/`, mirrored so the
-vet suite proves every shipped recipe still accepts); a recipe file
-that changes in the context module is copied here in the same change.
+vet suite proves every shipped recipe still accepts), and
+`accept/audit/` mirrors the audit package's battery document the same
+way; a recipe or battery file that changes in the context module is
+copied here in the same change.
 
 `fault/` witnesses vet's own infrastructure refusals through the real
 binary: the run id's mint (`ledger-entropy`, `ledger-clock`, both uncoded
