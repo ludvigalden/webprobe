@@ -33,7 +33,7 @@ import "recipes/a11y_state_sweep.kdl" as=recipes
 page {
     include recipes.a11y-state-sweep as=sweep {
         input path "/"
-        input heading "role=heading[level=1]"
+        input heading "css=h1"
         input expected "Member portal"
     }
 }
