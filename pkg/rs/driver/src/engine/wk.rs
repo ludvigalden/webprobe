@@ -237,23 +237,54 @@ impl Wk {
         url: &str,
         until: LoadState,
     ) -> Result<(), Error> {
+        // The href the page holds before the navigation: a navigation
+        // that never commits (an origin the build cannot load, say)
+        // leaves it exactly here, and the blank page's readyState is
+        // already "complete", so readiness alone proves nothing.
+        let before = self.evaluate(t, page, "location.href")?;
         Self::browser(
             t,
             "Playwright.navigate",
             json!({ "url": url, "pageProxyId": page }),
         )?;
-        self.wait_ready(t, page, until)
+        self.wait_ready(t, page, until, url, &before)
     }
 
-    /// The load state as a readyState the page must reach.
-    fn wait_ready(&mut self, t: &Transport, page: &str, until: LoadState) -> Result<(), Error> {
+    /// The load state as a readyState the page must reach, behind
+    /// proof the navigation committed: the href moved, or already
+    /// names the target (a same-URL navigation has no href move to
+    /// observe, so it keeps readiness as its best proof, as before).
+    fn wait_ready(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        until: LoadState,
+        url: &str,
+        before: &str,
+    ) -> Result<(), Error> {
         let wanted = match until {
-            LoadState::Commit => return Ok(()),
-            LoadState::Domcontentloaded => ["interactive", "complete"],
-            LoadState::Load => ["complete", "complete"],
+            LoadState::Commit => None,
+            LoadState::Domcontentloaded => Some(["interactive", "complete"]),
+            LoadState::Load => Some(["complete", "complete"]),
         };
         let waited = Instant::now();
         loop {
+            let href = self.evaluate(t, page, "location.href")?;
+            let committed = href != before || href == url;
+            if !committed {
+                if waited.elapsed() >= CALL {
+                    return Err(Error::Protocol(format!(
+                        "the navigation to {url} never committed; the page stayed at {href} \
+                         within {} ms",
+                        CALL.as_millis()
+                    )));
+                }
+                std::thread::sleep(POLL);
+                continue;
+            }
+            let Some(wanted) = wanted else {
+                return Ok(());
+            };
             let state = self.evaluate(t, page, "document.readyState")?;
             if wanted.contains(&state.as_str()) {
                 return Ok(());

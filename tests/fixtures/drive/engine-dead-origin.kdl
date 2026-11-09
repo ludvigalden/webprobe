@@ -1,0 +1,13 @@
+// An origin that refuses every connection: the engine drivers must
+// fail the goto by name instead of answering later reads from the
+// untouched blank page a never-committing navigation leaves behind.
+// The webkit adapter once trusted the blank page's own "complete"
+// readyState here and reported the goto successful.
+probe "engine-dead-origin" {
+    class full
+    page {
+        goto "http://127.0.0.1:9/"
+        title as=page-title
+        expect "${page-title}" ne ""
+    }
+}
