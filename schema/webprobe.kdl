@@ -89,7 +89,9 @@ schema webprobe version="0" {
             member ends-with
             member matches description="Regular expression, whole-string unless anchored otherwise"
             member not-matches
-            member in description="Actual is a member of the expected list"
+            member in description="Refused at vet; a list-typed actual compares under count-eq and contains-any"
+            member count-eq description="List length equals the expected operand, one nonnegative integer"
+            member contains-any description="List holds at least one expected item; the candidate is a scalar or a list, equality per eq"
         }
 
         // The one comparison form: expect, if, until, retry-until and

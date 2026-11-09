@@ -101,10 +101,21 @@ missing target into a counted `warn` instead of an error.
 ## Checks and comparisons
 
 One comparison form serves `expect`, `if`, `until` and `retry-until`:
-`<actual> <op> <expected>`, with the operators `eq`, `ne`, `lt`, `le`,
-`gt`, `ge`, `approx` (with `tol=`), `contains`, `not-contains`,
-`starts-with`, `ends-with`, `matches`, `not-matches` and `in`. Every
-document needs at least one check; reads alone never make a run pass
+`<actual> <op> <expected>`, with the scalar operators `eq`, `ne`, `lt`,
+`le`, `gt`, `ge`, `approx` (with `tol=`), `contains`, `not-contains`,
+`starts-with`, `ends-with`, `matches` and `not-matches`, and the two
+list modes `count-eq` and `contains-any`. A list-typed actual — a
+captured or file-sourced list — compares only under the list modes:
+`count-eq` holds when the list's length equals its expected operand,
+one nonnegative integer, and `contains-any` holds when at least one
+list item equals at least one expected item (the candidate may be a
+scalar or a list; equality follows `eq`'s scalar semantics). Anything
+else over a list-typed operand, including `in`, is refused — at `vet`
+when the document shows it statically, otherwise at run time — by the
+code `list-compare-mode`; a list mode whose actual is not a list and a
+`count-eq` whose expected is not a nonnegative integer are refused as
+`list-operand-required` and `count-expected-invalid`. Every document
+needs at least one check; reads alone never make a run pass
 (see `exit_codes.md`).
 
 ## Locators

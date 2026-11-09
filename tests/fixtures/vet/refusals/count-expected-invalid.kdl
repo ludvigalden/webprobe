@@ -1,0 +1,2 @@
+// A literal count that is not a nonnegative integer refuses at vet.
+probe "b" { page { goto "https://a.test/"; list "css=a" as=items; expect "${items}" count-eq -1; expect "1" eq 1 } }

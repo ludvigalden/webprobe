@@ -1,0 +1,19 @@
+// The closed list comparison modes: count-eq over a captured list's
+// length (a DOM match list, a file's lines, and zero over an empty
+// match), contains-any with a scalar and with a list candidate.
+probe "exec-list-modes" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "list-modes.html"
+        list "css=nav a" as=links
+        expect "${links}" count-eq 3 label="three links captured"
+        read-file "tests/fixtures/drive/data/urls.txt" format=lines as=urls
+        expect "${urls}" count-eq 3 label="three file lines"
+        expect "${urls}" contains-any "/two" label="one line names /two"
+        read-file "tests/fixtures/drive/data/urls.txt" format=lines as=again
+        expect "${urls}" contains-any "${again}" label="a list candidate matches itemwise"
+        list "css=#absent" as=none
+        expect "${none}" count-eq 0 label="no match is an empty list"
+    }
+}

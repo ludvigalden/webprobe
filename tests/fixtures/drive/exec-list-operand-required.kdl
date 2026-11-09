@@ -1,0 +1,11 @@
+// A scalar capture under a list mode: the reference's run-time value is
+// not a list, so the refusal is named at run time.
+probe "exec-list-operand-required" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "list-modes.html"
+        text "css=h1" as=title
+        expect "${title}" count-eq 1 label="a text capture is not a list"
+    }
+}

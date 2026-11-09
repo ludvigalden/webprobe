@@ -84,6 +84,12 @@ codes! {
         "a list field's sub-locator matched nothing in one item";
     UnsetVariable => "unset-variable", Error,
         "a variable left unset by an optional miss was used";
+    ListCompareMode => "list-compare-mode", Error,
+        "a comparison over a list-typed operand outside `count-eq` and `contains-any`";
+    ListOperandRequired => "list-operand-required", Error,
+        "a list comparison whose actual operand is not a list at run time";
+    CountExpectedInvalid => "count-expected-invalid", Error,
+        "a `count-eq` whose expected operand is not a nonnegative integer at run time";
     HostFileMissing => "host-file-missing", Error,
         "a host file a values step names does not exist under the root";
     HostReadUnmatched => "host-read-unmatched", Error,

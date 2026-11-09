@@ -217,6 +217,7 @@ fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
             }
         }
         "expect" | "if" | "until" | "is" => comparison(lowering, at),
+        "wait-url" => url_op(lowering, at),
         "matrix" => dead_axes(lowering, at),
         "http" => relative_http(lowering, header, at),
         _ => {}
@@ -310,7 +311,8 @@ fn whole_reference(scalar: Option<&Scalar>) -> bool {
         .is_some_and(|refs| matches!(refs.as_slice(), [only] if only.whole))
 }
 
-/// `tol=` belongs to `approx`; `in` takes a list from a reference.
+/// `tol=` belongs to `approx`; the list modes keep their operand
+/// shapes, and `in` is refused outright.
 fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
     let node = lowering.forest.node(at);
     let op = node.arg(1).and_then(Scalar::text).unwrap_or("").to_owned();
@@ -321,11 +323,69 @@ fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
             format!("`tol=` applies to `approx`, not `{op}`"),
         );
     }
-    if op == "in" && !whole_reference(node.arg(2)) {
-        lowering.refuse(
-            Code::LiteralList,
+    match op.as_str() {
+        "in" => lowering.refuse(
+            Code::ListCompareMode,
             at,
-            "`in` compares against a captured or file-sourced list, written as one `${…}` reference".to_owned(),
+            "`in` is not admitted; a list-typed actual compares under `count-eq` and `contains-any`"
+                .to_owned(),
+        ),
+        "count-eq" | "contains-any" => list_mode(lowering, at, &op),
+        _ => {}
+    }
+}
+
+/// The list modes judge a list-typed actual, so the actual must be one
+/// whole reference (`is` rows judge scalar fields, never lists), and a
+/// literal `count-eq` expected must be a nonnegative integer.
+fn list_mode(lowering: &mut Lowering<'_, '_>, at: At, op: &str) {
+    let node = lowering.forest.node(at);
+    if node.name == "is" || !whole_reference(node.arg(0)) {
+        lowering.refuse(
+            Code::ListOperandRequired,
+            at,
+            format!("`{op}` judges a list-typed actual, written as one `${{…}}` reference"),
+        );
+    }
+    if op == "count-eq"
+        && let Some(expected) = literal(node.arg(2))
+        && expected.parse::<u64>().is_err()
+    {
+        lowering.refuse(
+            Code::CountExpectedInvalid,
+            at,
+            format!("`count-eq` counts against one nonnegative integer, not {expected:?}"),
+        );
+    }
+}
+
+/// One operand's literal text, when no reference interpolates into it;
+/// an interpolating operand is judged at run time.
+fn literal(scalar: Option<&Scalar>) -> Option<String> {
+    Some(match scalar? {
+        Scalar::String(text) if !text.contains("${") => text.clone(),
+        Scalar::String(_) => return None,
+        Scalar::Number(spelled) => spelled.clone(),
+        Scalar::Bool(flag) => flag.to_string(),
+        Scalar::Null => "null".to_owned(),
+    })
+}
+
+/// `wait-url` compares the page's URL, a scalar: the list modes and
+/// `in` can never hold there.
+fn url_op(lowering: &mut Lowering<'_, '_>, at: At) {
+    let op = lowering
+        .forest
+        .node(at)
+        .arg(0)
+        .and_then(Scalar::text)
+        .unwrap_or("");
+    if matches!(op, "in" | "count-eq" | "contains-any") {
+        lowering.refuse(
+            Code::ListCompareMode,
+            at,
+            "`wait-url` compares one url; `count-eq` and `contains-any` judge a list-typed actual"
+                .to_owned(),
         );
     }
 }

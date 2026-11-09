@@ -1241,10 +1241,10 @@ impl Interp<'_, '_> {
                 break;
             }
             match self.judge(check) {
-                Err(why) => {
+                Err((code, why)) => {
                     let row_info = self.cond_info(&check.site, check, "until");
                     let detail = self.detail(&row_info);
-                    flow = self.error_flow(detail, &row_info, Code::UnsetVariable, why)?;
+                    flow = self.error_flow(detail, &row_info, code, why)?;
                     break;
                 }
                 Ok(true) => {
@@ -3258,10 +3258,10 @@ impl Interp<'_, '_> {
     ) -> Result<Flow, Failure> {
         let held = self.judge(when);
         match held {
-            Err(why) => {
+            Err((code, why)) => {
                 let info = self.cond_info(site, when, "if");
                 let detail = self.detail(&info);
-                self.error_flow(detail, &info, Code::UnsetVariable, why)
+                self.error_flow(detail, &info, code, why)
             }
             Ok(held) => {
                 let (taken, untaken) = if held {
@@ -3423,9 +3423,9 @@ impl Interp<'_, '_> {
                 let started = Instant::now();
                 let row_info = self.cond_info(&until.site, until, "until");
                 match self.judge(until) {
-                    Err(why) => {
+                    Err((code, why)) => {
                         let detail = self.detail(&row_info);
-                        flow = self.error_flow(detail, &row_info, Code::UnsetVariable, why)?;
+                        flow = self.error_flow(detail, &row_info, code, why)?;
                         break;
                     }
                     Ok(true) => {
@@ -3568,14 +3568,8 @@ impl Interp<'_, '_> {
                 let started = Instant::now();
                 let operands = self.operands(actual, expected);
                 let held = match operands {
-                    Err(why) => Err(why),
-                    Ok((Val::Scalar(actual), Val::Scalar(expected))) => {
-                        compare(&actual, *op, &expected, tol.as_deref())
-                    }
-                    Ok((_, Val::Scalar(_))) => Err("the actual operand is a list".to_owned()),
-                    Ok((_, Val::List(_) | Val::Row(_) | Val::Namespace(_))) => {
-                        Err("`in` compares against a captured list".to_owned())
-                    }
+                    Err(why) => Err((Code::UnsetVariable, why)),
+                    Ok((left, right)) => compare_vals(&left, *op, &right, tol.as_deref()),
                 };
                 self.check_record(&info, started, Check::Expect, held)
             }
@@ -3736,12 +3730,12 @@ impl Interp<'_, '_> {
         info: &Info,
         started: Instant,
         check: Check,
-        held: Result<bool, String>,
+        held: Result<bool, (Code, String)>,
     ) -> Result<Flow, Failure> {
         match held {
-            Err(why) => {
+            Err((code, why)) => {
                 let detail = self.detail(info);
-                self.error_flow(detail, info, Code::UnsetVariable, why)
+                self.error_flow(detail, info, code, why)
             }
             Ok(held) => {
                 let status = if held { Status::Ok } else { Status::Fail };
@@ -3757,13 +3751,10 @@ impl Interp<'_, '_> {
 
     /// One `if` or `until` comparison, over the same operand and
     /// operator semantics a check uses.
-    fn judge(&self, cond: &Cond) -> Result<bool, String> {
+    fn judge(&self, cond: &Cond) -> Result<bool, (Code, String)> {
         match (self.operand(&cond.actual), self.operand(&cond.expected)) {
-            (Ok(Val::Scalar(actual)), Ok(Val::Scalar(expected))) => {
-                compare(&actual, cond.op, &expected, cond.tol.as_deref())
-            }
-            (Err(why), _) | (_, Err(why)) => Err(why),
-            _ => Err("the comparison's operands are not both scalars".to_owned()),
+            (Ok(left), Ok(right)) => compare_vals(&left, cond.op, &right, cond.tol.as_deref()),
+            (Err(why), _) | (_, Err(why)) => Err((Code::UnsetVariable, why)),
         }
     }
 
@@ -5024,6 +5015,97 @@ fn started_ms() -> u64 {
     webprobe_lease::now_ms().unwrap_or_default()
 }
 
+/// One judged comparison over resolved operands: the scalar operators
+/// take two scalars, the closed list modes take a list-typed actual,
+/// and every refusal is named.
+fn compare_vals(
+    actual: &Val,
+    op: Op,
+    expected: &Val,
+    tol: Option<&str>,
+) -> Result<bool, (Code, String)> {
+    match op {
+        Op::CountEq => {
+            let Val::List(rows) = actual else {
+                return Err((
+                    Code::ListOperandRequired,
+                    "`count-eq` judges a list-typed actual operand".to_owned(),
+                ));
+            };
+            let count = match expected {
+                Val::Scalar(scalar) => scalar.render().parse::<u64>(),
+                _ => {
+                    return Err((
+                        Code::CountExpectedInvalid,
+                        "`count-eq` counts against one nonnegative integer".to_owned(),
+                    ));
+                }
+            };
+            count.map_or_else(
+                |_| {
+                    Err((
+                        Code::CountExpectedInvalid,
+                        format!(
+                            "`count-eq` counts against one nonnegative integer, not {:?}",
+                            expected.render()
+                        ),
+                    ))
+                },
+                |want| Ok(rows.len() == want as usize),
+            )
+        }
+        Op::ContainsAny => {
+            let Val::List(rows) = actual else {
+                return Err((
+                    Code::ListOperandRequired,
+                    "`contains-any` judges a list-typed actual operand".to_owned(),
+                ));
+            };
+            // Equality is per `eq`'s scalar semantics; a record never
+            // equals a scalar, so it matches nothing.
+            fn items(rows: &[Row]) -> Vec<&Scalar> {
+                rows.iter()
+                    .filter_map(|row| match row {
+                        Row::Item(scalar) => Some(scalar),
+                        Row::Record(_) => None,
+                    })
+                    .collect()
+            }
+            let candidates: Vec<&Scalar> = match expected {
+                Val::Scalar(one) => vec![one],
+                Val::List(expected) => items(expected),
+                _ => {
+                    return Err((
+                        Code::ListCompareMode,
+                        "`contains-any` compares against a scalar or a list".to_owned(),
+                    ));
+                }
+            };
+            Ok(items(rows).iter().any(|item| {
+                candidates
+                    .iter()
+                    .any(|want| compare(item, Op::Eq, want, None).unwrap_or(false))
+            }))
+        }
+        _ => match (actual, expected) {
+            (Val::Scalar(left), Val::Scalar(right)) => {
+                compare(left, op, right, tol).map_err(|why| (Code::UnsetVariable, why))
+            }
+            (_, Val::Scalar(_)) => Err((
+                Code::ListCompareMode,
+                "the actual operand is a list; a list compares under `count-eq` and `contains-any`"
+                    .to_owned(),
+            )),
+            _ => Err((
+                Code::ListCompareMode,
+                "the expected operand is not a scalar; a list compares under `count-eq` and \
+                 `contains-any`"
+                    .to_owned(),
+            )),
+        },
+    }
+}
+
 /// One comparison, numeric when both operands parse as numbers.
 fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Result<bool, String> {
     let numeric = |spelling: &str| -> Result<(f64, f64), String> {
@@ -5067,7 +5149,16 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
         Op::EndsWith => actual.render().ends_with(&expected.render()),
         Op::Matches => regex_matches(&actual.render(), &expected.render())?,
         Op::NotMatches => !regex_matches(&actual.render(), &expected.render())?,
-        Op::In => return Err("`in` compares against a captured list".to_owned()),
+        Op::In => {
+            return Err(
+                "`in` is not admitted; a list compares under `count-eq` and `contains-any`"
+                    .to_owned(),
+            );
+        }
+        Op::CountEq => return Err("`count-eq` judges a list-typed actual operand".to_owned()),
+        Op::ContainsAny => {
+            return Err("`contains-any` judges a list-typed actual operand".to_owned());
+        }
     })
 }
 
@@ -5285,6 +5376,8 @@ fn op_spelling(op: Op) -> &'static str {
         Op::Matches => "matches",
         Op::NotMatches => "not-matches",
         Op::In => "in",
+        Op::CountEq => "count-eq",
+        Op::ContainsAny => "contains-any",
     }
 }
 

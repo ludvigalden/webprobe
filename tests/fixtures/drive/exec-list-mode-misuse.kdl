@@ -1,0 +1,11 @@
+// A list-typed actual under a scalar operator: the plan cannot see the
+// list-typedness of a reference, so the refusal is named at run time.
+probe "exec-list-mode-misuse" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "list-modes.html"
+        list "css=nav a" as=links
+        expect "${links}" eq "recipes" label="a list never compares under eq"
+    }
+}

@@ -70,6 +70,8 @@ enum_type! {
         "matches" => Matches,
         "not-matches" => NotMatches,
         "in" => In,
+        "count-eq" => CountEq,
+        "contains-any" => ContainsAny,
     }
 }
 

@@ -70,6 +70,12 @@ codes! {
         "a secret given as a literal in the document";
     LiteralList => "literal-list",
         "a literal where only a captured or file-sourced list is admitted";
+    ListCompareMode => "list-compare-mode",
+        "a comparison mode outside the closed list modes `count-eq` and `contains-any`";
+    ListOperandRequired => "list-operand-required",
+        "a list comparison whose actual operand cannot hold a captured or file-sourced list";
+    CountExpectedInvalid => "count-expected-invalid",
+        "a `count-eq` whose expected operand is not a nonnegative integer";
     EachHandle => "each-handle",
         "an `each` loop variable used as a live element handle";
     DeadAxis => "dead-axis",

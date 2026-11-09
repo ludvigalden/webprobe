@@ -1,0 +1,3 @@
+// `in` and the list modes over a scalar actual: both refused at vet,
+// since the operator is static in the document.
+probe "b" { page { goto "https://a.test/"; list "css=a" as=items; expect "x" in "${items}"; wait-url count-eq "3"; expect "1" eq 1 } }

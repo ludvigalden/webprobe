@@ -1,0 +1,12 @@
+// An interpolated count that is not a nonnegative integer: the plan
+// cannot see the rendered value, so the refusal is named at run time.
+probe "exec-count-expected-invalid" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "list-modes.html"
+        let n "-1"
+        list "css=nav a" as=links
+        expect "${links}" count-eq "${n}" label="a negative count never holds"
+    }
+}
