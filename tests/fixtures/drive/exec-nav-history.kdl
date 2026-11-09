@@ -1,0 +1,26 @@
+// The history journey on both classes: two served pages, then back,
+// forward and reload each proven by the page the history entry shows.
+// Chromium restores a history entry without Page events, so the
+// driver proves the settle from browser state, never from an event.
+probe "nav-history" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        title as=first
+        expect "${first}" eq "exec fixture"
+        goto "login.html"
+        title as=second
+        expect "${second}" eq "sign in"
+        back
+        title as=back-title
+        expect "${back-title}" eq "exec fixture" label="back returns to the first page"
+        forward
+        title as=forward-title
+        expect "${forward-title}" eq "sign in" label="forward returns to the second page"
+        reload
+        title as=reload-title
+        expect "${reload-title}" eq "sign in" label="reload keeps the current page"
+    }
+}

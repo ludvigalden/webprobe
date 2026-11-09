@@ -3,7 +3,7 @@
 //! selectors, role=/label= through the AX tree, text=/focused through
 //! the document's inventory.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 use webprobe_kdl::types::{Button, FieldKind, LoadState, ScrollTo, SelectBy};
@@ -15,6 +15,9 @@ use crate::interact::{key_of, modifier_bits, quote, set_key_fields};
 use crate::Error;
 use crate::launch::Driver;
 use crate::session::Session;
+
+/// How long the history-settle poll sleeps between probes.
+const HISTORY_POLL: Duration = Duration::from_millis(30);
 
 /// The `text` read's definition: one element's whitespace-normalised
 /// textContent with the subtree's script and style content excluded —
@@ -929,6 +932,40 @@ impl CdpPage {
         Ok(cells)
     }
 
+    /// A back/forward settle proof: Chromium restores a history entry
+    /// without a single Page event, so completion is proven from the
+    /// history index, the document's readiness and the target's url.
+    fn settle_history(
+        &mut self,
+        to: usize,
+        url: Option<&str>,
+        timeout: Duration,
+    ) -> Result<(), PageError> {
+        let started = Instant::now();
+        loop {
+            let page = self.page_mut()?.clone();
+            let history = page.call("Page.getNavigationHistory", json!({}))?;
+            let reached = history.get("currentIndex").and_then(Json::as_u64) == Some(to as u64)
+                && matches!(self.text("document.readyState").as_deref(), Ok("complete"))
+                && match url {
+                    Some(url) => {
+                        matches!(self.text("location.href").as_deref(), Ok(href) if href == url)
+                    }
+                    None => true,
+                };
+            if reached {
+                return Ok(());
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "the history navigation".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(HISTORY_POLL);
+        }
+    }
+
     /// The focus fact `body` answers over one locator's match: zero and
     /// several hold nothing, an ordinal picks its own match or nothing
     /// — the marker script's own answer, never a resolution error.
@@ -1074,12 +1111,24 @@ impl BrowserDriver for CdpPage {
         timeout: Duration,
     ) -> Result<(), PageError> {
         let page = self.page_mut()?.clone();
-        let loads = page.subscribe("Page.loadEventFired");
         match which {
             History::Reload => {
+                let loads = page.subscribe("Page.loadEventFired");
                 page.call("Page.reload", json!({}))?;
+                self.frames.clear();
+                self.inspector_sheet = None;
+                await_load(&loads, until, timeout, "the history navigation")?;
             }
             History::Back | History::Forward => {
+                if until != LoadState::Load {
+                    return Err(PageError::WaitUnsupported(format!(
+                        "wait-until={}",
+                        match until {
+                            LoadState::Domcontentloaded => "domcontentloaded",
+                            _ => "commit",
+                        }
+                    )));
+                }
                 let history = page.call("Page.getNavigationHistory", json!({}))?;
                 let entries = history
                     .get("entries")
@@ -1113,12 +1162,16 @@ impl BrowserDriver for CdpPage {
                 let id = entries[to].get("id").cloned().ok_or_else(|| {
                     PageError::Backend(Error::Protocol("a history entry named no id".into()))
                 })?;
+                let url = entries[to]
+                    .get("url")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned);
                 page.call("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
+                self.frames.clear();
+                self.inspector_sheet = None;
+                self.settle_history(to, url.as_deref(), timeout)?;
             }
         }
-        self.frames.clear();
-        self.inspector_sheet = None;
-        await_load(&loads, until, timeout, "the history navigation")?;
         self.apply_text_zoom()
     }
 
