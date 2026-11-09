@@ -1,0 +1,18 @@
+// Interleaved capture paths — an index then a field, a higher index
+// then another field, a bare index — resolve in one pass over the
+// path, never two passes that strand a trailing segment.
+probe "path-index" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=li.item" as=rows {
+            field name text
+            field order attr "data-order"
+        }
+        expect "${rows[0].name}" eq "alpha" label="an index then a field"
+        expect "${rows[2].order}" eq "3" label="a higher index then another field"
+        expect "${rows[1]}" contains "beta" label="a bare index renders the row"
+        expect "${rows.count}" eq "3"
+    }
+}

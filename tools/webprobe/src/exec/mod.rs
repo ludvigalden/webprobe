@@ -4028,64 +4028,68 @@ impl Interp<'_, '_> {
             .ok_or_else(|| format!("`${{{name}}}` is not bound at this point in the run"))?;
         let mut value = value.clone();
         let mut rest = path;
-        while let Some(segment) = rest.strip_prefix('.') {
-            let end = segment.find(['.', '[']).unwrap_or(segment.len());
-            let field = &segment[..end];
-            // A path segment may itself be a reference — a field whose
-            // name the run bound, such as a token's custom-property
-            // name read out of a capture.
-            let field = if field.contains("${") {
-                match self.interp(field) {
-                    Ok(resolved) => resolved,
-                    Err(why) => {
-                        return Err(format!("`${{{name}}}` names its field by {why}"));
+        // Field and index segments interleave — `${rows[0].name}` is one
+        // path — so both prefixes are taken in one loop, never two
+        // passes that strand a trailing segment of the other kind.
+        while !rest.is_empty() {
+            if let Some(after) = rest.strip_prefix('.') {
+                let end = after.find(['.', '[']).unwrap_or(after.len());
+                let field = &after[..end];
+                // A path segment may itself be a reference — a field whose
+                // name the run bound, such as a token's custom-property
+                // name read out of a capture.
+                let field = if field.contains("${") {
+                    match self.interp(field) {
+                        Ok(resolved) => resolved,
+                        Err(why) => {
+                            return Err(format!("`${{{name}}}` names its field by {why}"));
+                        }
                     }
-                }
-            } else {
-                field.to_owned()
-            };
-            value = match value {
-                Val::Namespace(fields) => fields
-                    .get(field.as_str())
-                    .cloned()
-                    .ok_or_else(|| format!("`${{{name}}}` binds no `{field}`"))?,
-                Val::Row(row) => row
-                    .field(field.as_str())
-                    .map(|text| Val::Scalar(Scalar::Str(text.to_owned())))
-                    .ok_or_else(|| format!("`${{{name}}}` binds no `{field}` field"))?,
-                Val::List(rows) if field == "count" => {
-                    Val::Scalar(Scalar::Str(rows.len().to_string()))
-                }
-                _ => {
-                    return Err(format!(
-                        "`${{{name}}}` is a scalar, so `.{field}` names nothing"
-                    ));
-                }
-            };
-            rest = &segment[end..];
-        }
-        while let Some(segment) = rest.strip_prefix('[') {
-            let end = segment
-                .find(']')
-                .ok_or_else(|| format!("`${{{name}}}` opens an index it never closes"))?;
-            let at: usize = segment[..end]
-                .parse()
-                .map_err(|_| format!("`${{{name}}}` indexes with a non-number"))?;
-            value = match value {
-                Val::List(rows) => rows
-                    .into_iter()
-                    .nth(at)
-                    .map(Val::Row)
-                    .ok_or_else(|| format!("`${{{name}}}` holds fewer than {} rows", at + 1))?,
-                _ => {
-                    return Err(format!(
-                        "`${{{name}}}` is not a list, so `[{at}]` names nothing"
-                    ));
-                }
-            };
-            rest = &segment[end + 1..];
-        }
-        if !rest.is_empty() {
+                } else {
+                    field.to_owned()
+                };
+                value = match value {
+                    Val::Namespace(fields) => fields
+                        .get(field.as_str())
+                        .cloned()
+                        .ok_or_else(|| format!("`${{{name}}}` binds no `{field}`"))?,
+                    Val::Row(row) => row
+                        .field(field.as_str())
+                        .map(|text| Val::Scalar(Scalar::Str(text.to_owned())))
+                        .ok_or_else(|| format!("`${{{name}}}` binds no `{field}` field"))?,
+                    Val::List(rows) if field == "count" => {
+                        Val::Scalar(Scalar::Str(rows.len().to_string()))
+                    }
+                    _ => {
+                        return Err(format!(
+                            "`${{{name}}}` is a scalar, so `.{field}` names nothing"
+                        ));
+                    }
+                };
+                rest = &after[end..];
+                continue;
+            } else if let Some(after) = rest.strip_prefix('[') {
+                let end = after
+                    .find(']')
+                    .ok_or_else(|| format!("`${{{name}}}` opens an index it never closes"))?;
+                let at: usize = after[..end]
+                    .parse()
+                    .map_err(|_| format!("`${{{name}}}` indexes with a non-number"))?;
+                value = match value {
+                    Val::List(rows) => {
+                        rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
+                            format!("`${{{name}}}` holds fewer than {} rows", at + 1)
+                        })?
+                    }
+                    _ => {
+                        return Err(format!(
+                            "`${{{name}}}` is not a list, so `[{at}]` names nothing"
+                        ));
+                    }
+                };
+                rest = &after[end + 1..];
+                continue;
+            }
             return Err(format!(
                 "`${{{name}{rest}}}` is not a name with an optional path"
             ));
