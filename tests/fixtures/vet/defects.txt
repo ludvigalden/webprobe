@@ -1,4 +1,3 @@
 # Known upstream defects. A case marked `defect=<name>` asserts today's
 # refusal; when the upstream fix is pinned, its expectation is updated
 # deliberately.
-scalar-union-reader  the generated document reader refuses scalar values of union-typed properties (emulate color-scheme, reduced-motion, media) that the schema accepts

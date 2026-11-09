@@ -32,7 +32,7 @@ include-input-missing          refusals/include-missing.kdl
 include-input-extra            refusals/include-extra.kdl
 include-cycle                  refusals/include-cycle.kdl
 include-depth                  refusals/include-depth.kdl
-import-escapes-root            containment/root/import-symlink-escape.kdl          via=KDLITH-IMP006
+import-escapes-root            containment/root/import-symlink-escape.kdl          via=KDLITH-LOC002
 import-depth                   containment/root/fragment-imports.kdl               via=KDLITH-BND001
 import-not-fragment            containment/root/import-not-fragment.kdl
 import-repeated                containment/root/import-repeated.kdl                via=KDLITH-IMP003

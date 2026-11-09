@@ -98,7 +98,7 @@ schema webprobe version="0" {
 
         object ImportReq {
             field path HostPath
-            field alias "optional<Ident>"
+            field namespace "optional<Ident>"
         }
     }
 
@@ -172,6 +172,6 @@ schema webprobe version="0" {
     node import role=source-import type=ImportReq {
         parents probe
         field path arg=0
-        field alias property=as
+        field namespace property=as
     }
 }

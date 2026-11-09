@@ -128,7 +128,7 @@ object_type! {
     exhaustive;
     pub struct ImportReq {
         "path" => path: HostPath,
-        "alias" => alias: ::core::option::Option<Ident>,
+        "namespace" => namespace: ::core::option::Option<Ident>,
     }
 }
 

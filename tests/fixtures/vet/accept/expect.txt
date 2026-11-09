@@ -11,9 +11,9 @@ banner-explicit-check.kdl       0    -
 cross-app-shared-jar.kdl        0    -      stdout="1 imports"
 emulate-text-zoom.kdl           0    -
 frame-box.kdl                   0    -
-host-input-snippets.kdl         2    KDLITH-GEN003  defect=scalar-union-reader
+host-input-snippets.kdl         0    -
 http-capture.kdl                0    -
-hover-pill-matrix.kdl           2    KDLITH-GEN003  defect=scalar-union-reader
+hover-pill-matrix.kdl           0    -
 if-else-binds.kdl               0    -
 import-fragment.kdl             0    -      stdout="1 imports"
 list-to-detail.kdl              0    -
@@ -39,7 +39,7 @@ frags/sign-in.kdl               0    -
 stability.kdl                   0    -
 style-token.kdl                 0    -
 submit-code.kdl                 0    -
-width-scheme-matrix.kdl         2    KDLITH-GEN003  defect=scalar-union-reader
+width-scheme-matrix.kdl         0    -
 work_tests/assertion_patterns.kdl 0    -
 work_tests/elision_patterns.kdl  0    -
 work_tests/guard_patterns.kdl    0    -

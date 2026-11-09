@@ -4,7 +4,7 @@
 root/import-inside-root.kdl                0    -                              root=root stdout="1 imports"
 root/import-dot-dot.kdl                    2    KDLITH-BND003                  root=root
 root/import-absolute.kdl                   2    KDLITH-BND003                  root=root
-root/import-symlink-escape.kdl             2    KDLITH-IMP006,KDLITH-REF001    root=root
+root/import-symlink-escape.kdl             2    KDLITH-LOC002,KDLITH-REF001    root=root
 root/host-path-symlink-escape.kdl          2    path-escapes-root              root=root
 root/import-repeated.kdl                   2    KDLITH-IMP003                  root=root
 root/import-repeated-through-symlink.kdl   2    KDLITH-IMP003                  root=root
