@@ -405,16 +405,45 @@ impl CdpPage {
         Ok(())
     }
 
-    /// Clear the context's jar, or one cookie of it by name.
-    /// Clear the context's jar, or one cookie of it by name.
+    /// Clear the context's jar, or one cookie of it by name. CDP's
+    /// deleteCookies refuses a name with no scope, so the jar itself
+    /// supplies each match's own domain and path; a name the jar does
+    /// not hold is already cleared.
     pub(crate) fn clear_cookies_impl(&mut self, name: Option<&str>) -> Result<(), PageError> {
         self.gate(Capability::CookieJar)?;
-        self.with_jar(|session| {
-            let call = match name {
-                Some(name) => session.call("Network.deleteCookies", json!({ "name": name })),
-                None => session.call("Network.clearBrowserCookies", json!({})),
-            };
-            call.map_err(backend).map(|_| ())
+        self.with_jar(|session| match name {
+            None => session
+                .call("Network.clearBrowserCookies", json!({}))
+                .map_err(backend)
+                .map(|_| ()),
+            Some(name) => {
+                let read = session
+                    .call("Network.getCookies", json!({}))
+                    .map_err(backend)?;
+                for cookie in read
+                    .get("cookies")
+                    .and_then(Json::as_array)
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+                {
+                    let text =
+                        |key: &str| cookie.get(key).and_then(Json::as_str).unwrap_or_default();
+                    if text("name") != name {
+                        continue;
+                    }
+                    session
+                        .call(
+                            "Network.deleteCookies",
+                            json!({
+                                "name": name,
+                                "domain": text("domain"),
+                                "path": text("path"),
+                            }),
+                        )
+                        .map_err(backend)?;
+                }
+                Ok(())
+            }
         })
     }
 

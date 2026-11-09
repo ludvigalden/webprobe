@@ -1,0 +1,21 @@
+// The jar's write side: a cookie a `set-cookie` writes before any
+// navigation reads back by name and in the jar listing after the
+// navigation, and `clear-cookies` by name empties the jar again. CDP's
+// deleteCookies refuses a scopeless name, so the row pins the jar's
+// own scoping on both classes.
+probe "exec-cookie-jar" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        set-cookie "probe-session" "token-alpha" url="${site}/"
+        goto "save.html"
+        cookies "probe-session" as=one
+        expect "${one.value}" eq "token-alpha" label="the set cookie reads back by name"
+        cookies as=jar
+        expect "${jar.count}" eq 1 label="the jar read lists it"
+        clear-cookies "probe-session"
+        cookies as=after
+        expect "${after.count}" eq 0 label="the cleared jar reads empty"
+    }
+}
