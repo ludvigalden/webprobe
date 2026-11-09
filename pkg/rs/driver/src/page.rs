@@ -1092,6 +1092,12 @@ impl BrowserDriver for CdpPage {
             .map_err(|error| deadline(error, "the navigation", timeout))?;
         if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
             if !reason.is_empty() {
+                // An armed download owns an aborted navigation: the
+                // abort is the handover to the watch, which fails
+                // closed on its own timeout when nothing downloads.
+                if reason == "net::ERR_ABORTED" && self.download.is_some() {
+                    return Ok(());
+                }
                 return Err(PageError::NavigationFailed(reason.to_owned()));
             }
         }
