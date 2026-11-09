@@ -691,14 +691,27 @@ impl<'r> Lowering<'_, 'r> {
             };
             let (no, pending) = light.missing(needs);
             if !no.is_empty() {
-                self.refuse(
-                    Code::FullOnlyUnderLight,
-                    *at,
-                    format!(
-                        "`{name}` in this form needs {}, which the light class does not have; the document declares `class light`",
-                        spelled(no)
-                    ),
-                );
+                // Downloads refuse by name, not as one capability among
+                // many: the posture is full-only, and the named code
+                // says so.
+                let (code, message) = if name == "download" {
+                    (
+                        Code::DownloadsUnsupportedUnderLight,
+                        "`download` under `class light`: downloads are full-only, and the light \
+                         engine accepts Browser.setDownloadBehavior but no file ever lands; the \
+                         document declares `class light`"
+                            .to_owned(),
+                    )
+                } else {
+                    (
+                        Code::FullOnlyUnderLight,
+                        format!(
+                            "`{name}` in this form needs {}, which the light class does not have; the document declares `class light`",
+                            spelled(no)
+                        ),
+                    )
+                };
+                self.refuse(code, *at, message);
             } else if !pending.is_empty() {
                 self.refuse(
                     Code::CapabilityUnverifiedUnderLight,

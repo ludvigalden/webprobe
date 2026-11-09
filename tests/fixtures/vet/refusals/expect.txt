@@ -10,7 +10,7 @@ count-expected-invalid.kdl           2    count-expected-invalid
 csp-under-light.kdl                  2    full-only-under-light
 dead-axis.kdl                        2    dead-axis
 dead-axis-literal-scheme.kdl         2    dead-axis
-download-under-light.kdl            2    full-only-under-light
+download-under-light.kdl            2    downloads-unsupported-under-light
 each-handle.kdl                      2    each-handle
 each-item-handle.kdl                 2    each-handle
 emulate-environment-under-light.kdl 2    full-only-under-light

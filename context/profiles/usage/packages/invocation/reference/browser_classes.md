@@ -44,7 +44,9 @@ check on light would pass or fail on made-up numbers. So:
   stylesheet channel the zoom rides does not exist on the light
   engine), and `emulate color-scheme=`,
   `reduced-motion=` or `media=` (light accepts these settings without
-  applying them);
+  applying them), and `download` (the light engine accepts the download
+  command but no file ever lands, so downloads are full-only and the
+  refusal names the step: `downloads-unsupported-under-light`);
 - `init-script` runs arbitrary page script whose effects webprobe
   cannot see, and is refused under `class light`. `eval` runs under
   light inside the layout-API tripwire described below, so a layout
