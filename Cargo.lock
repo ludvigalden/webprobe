@@ -999,6 +999,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "webprobe-engine-spike"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "webprobe-driver",
+ "webprobe-kdl",
+ "webprobe-lease",
+ "webprobe-plan",
+]
+
+[[package]]
 name = "webprobe-ext"
 version = "0.1.0"
 dependencies = [

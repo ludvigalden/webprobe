@@ -1,0 +1,7 @@
+probe "engine-style-refused-firefox" {
+    page {
+        goto "https://site.example.test/"
+        style "css=h1" as=color { props "color" }
+        expect "${color.color}" ne ""
+    }
+}

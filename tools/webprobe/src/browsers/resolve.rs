@@ -83,6 +83,17 @@ impl Resolved {
         self.installed.as_ref().map(|(_, version)| version.as_str())
     }
 
+    /// The engine a managed install resolves to beside the class:
+    /// `None` for chromium and its variants, which the class backends
+    /// carry alone.
+    pub(crate) fn engine(&self) -> Option<super::Engine> {
+        self.installed.as_ref().and_then(|(kind, _)| match kind {
+            Kind::Firefox => Some(super::Engine::Firefox),
+            Kind::Webkit => Some(super::Engine::Webkit),
+            _ => None,
+        })
+    }
+
     /// Whether this is the headless-shell build: by the managed
     /// variant, or by an override binary's own file name, the only
     /// thing an override carries.

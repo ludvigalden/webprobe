@@ -32,9 +32,20 @@ pub const CLOSE_BOUND: Duration = Duration::from_secs(5);
 pub struct Event {
     pub method: String,
     pub session_id: Option<String>,
+    /// The webkit engine's page-proxy routing key, when the envelope
+    /// carried one.
+    pub page_proxy_id: Option<String>,
     pub params: Value,
 }
 
+impl Event {
+    /// The webkit engine's page-proxy routing key: a page's events and
+    /// tunneled replies carry `pageProxyId` on the envelope, the
+    /// browser-level events none.
+    pub fn page_proxy(&self) -> Option<&str> {
+        self.page_proxy_id.as_deref()
+    }
+}
 /// What the caller may ask the reader to put on the wire.
 enum Write {
     Request(String),
@@ -128,6 +139,19 @@ impl Transport {
         session_id: Option<&str>,
         deadline: Duration,
     ) -> Result<Value, Error> {
+        self.call_routed(method, params, session_id, None, deadline)
+    }
+
+    /// One command whose envelope may also carry a webkit page-proxy
+    /// routing key beside the CDP session key.
+    pub fn call_routed(
+        &self,
+        method: &str,
+        params: Value,
+        session_id: Option<&str>,
+        page_proxy: Option<&str>,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
         if let Some(why) = shared_dead(&self.shared) {
             return Err(Error::BackendCrashed(why));
         }
@@ -135,6 +159,9 @@ impl Transport {
         let mut request = json!({ "id": id, "method": method, "params": params });
         if let Some(session) = session_id {
             request["sessionId"] = Value::String(session.to_owned());
+        }
+        if let Some(proxy) = page_proxy {
+            request["pageProxyId"] = Value::String(proxy.to_owned());
         }
         let (reply, wait) = channel();
         self.shared.slots.lock().unwrap().insert(id, reply);
@@ -360,8 +387,8 @@ fn dispatch(shared: &Shared, text: &str) {
                     error
                         .get("message")
                         .and_then(Value::as_str)
-                        .unwrap_or("an unnamed protocol error")
-                        .to_owned(),
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| error.to_string()),
                 )),
                 None => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
             };
@@ -376,6 +403,10 @@ fn dispatch(shared: &Shared, text: &str) {
         method: method.to_owned(),
         session_id: value
             .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        page_proxy_id: value
+            .get("pageProxyId")
             .and_then(Value::as_str)
             .map(str::to_owned),
         params: value.get("params").cloned().unwrap_or(Value::Null),

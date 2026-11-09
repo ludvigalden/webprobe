@@ -1,0 +1,3 @@
+name: webprobe-engine-spike
+kind: rust
+entry: src/main.rs

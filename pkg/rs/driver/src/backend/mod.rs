@@ -2,7 +2,9 @@
 //! program they share. One backend per class, nothing negotiated.
 
 pub(crate) mod chromium;
+pub(crate) mod firefox;
 pub(crate) mod lightpanda;
+pub(crate) mod webkit;
 
 use std::path::{Path, PathBuf};
 use std::process::Child;

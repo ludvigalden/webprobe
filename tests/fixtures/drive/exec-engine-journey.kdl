@@ -1,0 +1,37 @@
+probe "engine-journey" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        title as=page-title
+        text "css=h1" as=heading
+        text "testid=heading" as=by-testid
+        count "css=li.item" as=items
+        attr "css=h1" "data-testid" as=tid
+        expect "${page-title}" eq "exec fixture"
+        expect "${heading}" eq "Exec fixture"
+        expect "${by-testid}" eq "Exec fixture"
+        expect "${items}" eq "3"
+        expect "${tid}" eq "heading"
+        fill "css=#name-field" "Ada Lovelace"
+        click "css=#submit-survey"
+        text "css=#survey-result" as=result show=value
+        expect "${result}" eq "Ada Lovelace|vanilla|false"
+        focus "css=#name-field"
+        expect-focused "css=#name-field"
+        blur
+        expect-focused none=#true
+        press "a" on="css=#name-field"
+        value "css=#name-field" as=after-press show=value
+        expect "${after-press}" eq "Ada Lovelacea"
+        list "css=li.item" as=rows show=table {
+            field "name" text
+            field "order" attr "data-order"
+        }
+        expect-ordered "${rows}" asc key="order"
+        scroll to=bottom
+        viewport 900 640
+        count "css=p.dupe" as=dupes
+        expect "${dupes}" eq "2"
+    }
+}

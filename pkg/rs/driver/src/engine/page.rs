@@ -1,0 +1,1160 @@
+//! The engines' page surface: one [`BrowserDriver`] implementation
+//! over the shared adapter primitives, gated per capability exactly as
+//! the declarations record it — a `No` refuses by name, never degrades.
+
+use std::time::{Duration, Instant};
+
+use serde_json::Value as Json;
+use webprobe_kdl::types::{FieldKind, LoadState, ScrollTo, SelectBy};
+use webprobe_plan::Capability;
+use webprobe_plan::ElementKind;
+
+use crate::Error;
+use crate::engine::EngineDriver;
+use crate::engine::bidi::Bidi;
+use crate::engine::wk::Wk;
+use crate::launch::Teardown;
+use crate::page::{
+    AxeViolation, BrowserDriver, ContextPolicy, ListField, PageError, Scroll, StabilityJump,
+    TEXT_NORM, locator_parts,
+};
+
+/// The wait poll's slice and the waits' own bound.
+const POLL: Duration = Duration::from_millis(100);
+const WAIT_CAP: Duration = Duration::from_secs(10);
+
+/// Which engine's adapter the page drives.
+enum Adapter {
+    Firefox(Bidi),
+    Webkit(Wk),
+}
+
+/// The engines' page: one current context, one current page of it,
+/// named pages parked for re-entry, and the frame nesting the
+/// document's `in-frame` blocks opened.
+pub struct EnginePage {
+    driver: EngineDriver,
+    adapter: Adapter,
+    context: Option<String>,
+    current: Option<String>,
+    current_name: Option<String>,
+    parked: Vec<(String, String)>,
+    frames: Vec<String>,
+    viewport: Option<(u64, u64, Option<String>)>,
+    shared_profile: bool,
+}
+
+impl EnginePage {
+    /// The page over a proved engine driver.
+    pub fn new(driver: EngineDriver) -> Self {
+        let adapter = match driver.engine() {
+            crate::engine::Engine::Firefox => Adapter::Firefox(Bidi::new()),
+            crate::engine::Engine::Webkit => Adapter::Webkit(Wk::new(&driver.transport)),
+        };
+        Self {
+            driver,
+            adapter,
+            context: None,
+            current: None,
+            current_name: None,
+            parked: Vec::new(),
+            frames: Vec::new(),
+            viewport: None,
+            shared_profile: false,
+        }
+    }
+
+    /// Hand the engine back for the whole teardown.
+    pub fn into_driver(self) -> EngineDriver {
+        self.driver
+    }
+
+    /// The teardown, for the run's close path.
+    pub fn close(self) -> Teardown {
+        self.into_driver().close()
+    }
+
+    fn declaration(&self) -> webprobe_plan::Declaration {
+        self.driver
+            .identity()
+            .declaration(webprobe_lease::Class::Full)
+    }
+
+    fn gate(&self, capability: Capability) -> Result<(), PageError> {
+        use webprobe_plan::Support::*;
+        match self.declaration().support(capability) {
+            Yes => Ok(()),
+            _ => Err(PageError::CapabilityRefused(capability.spelling())),
+        }
+    }
+
+    fn page(&self) -> Result<&str, PageError> {
+        self.current
+            .as_deref()
+            .ok_or_else(|| PageError::Backend(Error::Protocol("the page was never opened".into())))
+    }
+
+    /// The document the current `in-frame` nesting resolves against.
+    fn doc_expr(&self) -> String {
+        match self.frames.last() {
+            Some(inner) => inner.clone(),
+            None => "document".to_owned(),
+        }
+    }
+
+    /// One adapter evaluate whose body answers a JSON string; decoded.
+    fn evaluate_json(&mut self, script: &str) -> Result<Json, PageError> {
+        let text = self.evaluate_text(script)?;
+        serde_json::from_str(&text)
+            .map_err(|error| PageError::Backend(Error::Protocol(format!("the page read: {error}"))))
+    }
+
+    fn evaluate_text(&mut self, script: &str) -> Result<String, PageError> {
+        let page = self.page()?.to_owned();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.evaluate(&self.driver.transport, &page, script),
+            Adapter::Webkit(wk) => wk.evaluate(&self.driver.transport, &page, script),
+        };
+        outcome.map_err(PageError::Backend)
+    }
+
+    /// A script that binds `e` to the one element a css=/testid=
+    /// locator matches and runs `body`, which returns a JSON string;
+    /// zero and ambiguous matches answer the markers the read path
+    /// uses — the same convention the CDP page's script uses.
+    fn act_on(&self, target: &str, body: &str) -> Result<String, PageError> {
+        let (_, selector, ordinal) = locator_parts(target)?;
+        let at = ordinal.unwrap_or(1);
+        Ok(format!(
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});const n=l.length;\
+             if(n===0)return JSON.stringify({{z:1,n:n}});\
+             if({ambiguous}&&n>1)return JSON.stringify({{a:1,n:n}});\
+             if(n<{at})return JSON.stringify({{z:1,n:n}});\
+             const e=l[{index}];{body}}})()",
+            doc = self.doc_expr(),
+            ambiguous = ordinal.is_none(),
+            index = at - 1,
+        ))
+    }
+
+    /// Resolve the markers a floor script answered, or pass the read
+    /// through.
+    fn resolved(&self, locator: &str, read: &Json) -> Result<(), PageError> {
+        if read.get("z").is_some() {
+            return Err(PageError::LocatorZero(locator.to_owned()));
+        }
+        if read.get("a").is_some() {
+            return Err(PageError::LocatorAmbiguous(
+                locator.to_owned(),
+                read.get("n").and_then(Json::as_u64).unwrap_or_default() as usize,
+            ));
+        }
+        Ok(())
+    }
+
+    /// One evaluate over the single match a locator names.
+    fn act_eval(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
+        let script = self.act_on(target, body)?;
+        self.evaluate_json(&script)
+    }
+
+    /// The element a locator matches as a script expression, for the
+    /// frame nesting.
+    fn element_expr(&self, target: &str) -> Result<String, PageError> {
+        let (_, selector, ordinal) = locator_parts(target)?;
+        let index = ordinal.unwrap_or(1) - 1;
+        Ok(format!(
+            "(function(){{return {doc}.querySelectorAll({selector})[{index}];}})()",
+            doc = self.doc_expr(),
+        ))
+    }
+
+    /// The one element's centre, viewport pixels, scrolled into view
+    /// first so the click's coordinates cannot clamp away.
+    fn center(&mut self, target: &str) -> Result<(i64, i64), PageError> {
+        self.act_eval(
+            target,
+            "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
+             else e.scrollIntoView({block:'center'});\
+             const r=e.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2});",
+        )
+        .and_then(|read| {
+            self.resolved(target, &read)?;
+            let x = read.get("x").and_then(Json::as_f64).unwrap_or_default();
+            let y = read.get("y").and_then(Json::as_f64).unwrap_or_default();
+            Ok((x.round() as i64, y.round() as i64))
+        })
+    }
+
+    fn click_at(&mut self, x: i64, y: i64) -> Result<(), PageError> {
+        let page = self.page()?.to_owned();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.click_at(&self.driver.transport, &page, x, y),
+            Adapter::Webkit(wk) => wk.click_at(&self.driver.transport, &page, x, y),
+        };
+        outcome.map_err(PageError::Backend)
+    }
+
+    fn key_raw(&mut self, key: &str) -> Result<(), PageError> {
+        let page = self.page()?.to_owned();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.key(&self.driver.transport, &page, key),
+            Adapter::Webkit(wk) => wk.key(&self.driver.transport, &page, key),
+        };
+        outcome.map_err(PageError::Backend)
+    }
+
+    fn insert_text(&mut self, text: &str) -> Result<(), PageError> {
+        let page = self.page()?.to_owned();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.insert_text(&self.driver.transport, &page, text),
+            Adapter::Webkit(wk) => wk.insert_text(&self.driver.transport, &page, text),
+        };
+        outcome.map_err(PageError::Backend)
+    }
+
+    fn wait_ready(&mut self, until: LoadState) -> Result<(), PageError> {
+        let wanted = match until {
+            LoadState::Commit => return Ok(()),
+            LoadState::Domcontentloaded => ["interactive", "complete"],
+            LoadState::Load => ["complete", "complete"],
+        };
+        let waited = Instant::now();
+        loop {
+            let state = self.evaluate_text("document.readyState")?;
+            if wanted.contains(&state.as_str()) {
+                return Ok(());
+            }
+            if waited.elapsed() >= WAIT_CAP {
+                return Err(PageError::TimedOut(
+                    format!("the load state {state:?}"),
+                    WAIT_CAP.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// The current page's viewport, through the adapter's channel; the
+    /// goto path re-applies it after every navigation, the way the
+    /// context's own viewport rides every page it opens.
+    fn apply_viewport(&mut self, width: u64, height: u64) -> Result<(), PageError> {
+        let page = self.page()?.to_owned();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => {
+                bidi.set_viewport(&self.driver.transport, &page, width, height)
+            }
+            Adapter::Webkit(wk) => wk.set_viewport(&self.driver.transport, &page, width, height),
+        };
+        outcome.map_err(PageError::Backend)
+    }
+}
+
+/// The keys the engines press: the document's spellings mapped to the
+/// WebDriver raw-key characters both adapters dispatch. Modifiers and
+/// unknown names refuse — no chord is synthesized on an engine.
+fn raw_key(spelling: &str) -> Result<String, PageError> {
+    let raw = match spelling {
+        "Enter" | "enter" => "\u{E006}",
+        "Tab" | "tab" => "\u{E007}",
+        "Escape" | "esc" => "\u{E00C}",
+        "Backspace" | "backspace" => "\u{E003}",
+        "Delete" | "delete" => "\u{E017}",
+        "ArrowUp" | "up" => "\u{E013}",
+        "ArrowDown" | "down" => "\u{E015}",
+        "ArrowLeft" | "left" => "\u{E012}",
+        "ArrowRight" | "right" => "\u{E014}",
+        other => return Ok(other.to_owned()),
+    };
+    Ok(raw.to_owned())
+}
+
+impl BrowserDriver for EnginePage {
+    fn open_context(&mut self) -> Result<(), PageError> {
+        if self.context.is_some() {
+            return Ok(());
+        }
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.new_context(&self.driver.transport),
+            Adapter::Webkit(wk) => wk.new_context(&self.driver.transport),
+        };
+        self.context = Some(outcome.map_err(PageError::Backend)?);
+        Ok(())
+    }
+
+    fn close_context(&mut self) -> Result<(), PageError> {
+        self.parked.clear();
+        self.current = None;
+        self.current_name = None;
+        self.frames.clear();
+        if let Some(context) = self.context.take() {
+            let outcome = match &mut self.adapter {
+                Adapter::Firefox(bidi) => bidi.remove_context(&self.driver.transport, &context),
+                Adapter::Webkit(wk) => wk.remove_context(&self.driver.transport, &context),
+            };
+            outcome.map_err(PageError::Backend)?;
+        }
+        Ok(())
+    }
+
+    fn enable_shared_profile(&mut self) {
+        self.shared_profile = true;
+    }
+
+    fn set_context_policy(&mut self, _policy: ContextPolicy) {
+        // The engines declare neither cert-ignore nor service-worker
+        // control, so a policy that asked for either never vetted.
+    }
+
+    fn context_live(&self) -> bool {
+        self.context.is_some() || self.current.is_some() || !self.parked.is_empty()
+    }
+
+    fn open_page(&mut self) -> Result<(), PageError> {
+        if self.current.is_none() {
+            self.open_named_page(None)?;
+        }
+        Ok(())
+    }
+
+    fn open_named_page(&mut self, name: Option<&str>) -> Result<bool, PageError> {
+        if let Some(name) = name
+            && let Some(found) = self.parked.iter().position(|(held, _)| held == name)
+        {
+            let reentered = self.current.take();
+            let (_, page) = self.parked.remove(found);
+            if let (Some(current), Some(current_name)) = (reentered, self.current_name.take()) {
+                self.parked.push((current_name, current));
+            }
+            self.current = Some(page);
+            self.current_name = Some(name.to_owned());
+            self.frames.clear();
+            return Ok(true);
+        }
+        self.open_context()?;
+        let context = self.context.clone().unwrap_or_default();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.new_page(&self.driver.transport, &context),
+            Adapter::Webkit(wk) => wk.new_page(&self.driver.transport, &context),
+        };
+        let page = outcome.map_err(PageError::Backend)?;
+        let reentered = false;
+        self.current = Some(page);
+        self.current_name = name.map(str::to_owned);
+        self.frames.clear();
+        Ok(reentered)
+    }
+
+    fn close_page(&mut self) -> Result<(), PageError> {
+        // A named page stays live for re-entry; its context closes it.
+        if self.current_name.is_some() {
+            return Ok(());
+        }
+        self.frames.clear();
+        if let Some(page) = self.current.take() {
+            let outcome = match &mut self.adapter {
+                Adapter::Firefox(bidi) => bidi.close_page(&self.driver.transport, &page),
+                Adapter::Webkit(wk) => wk.close_page(&self.driver.transport, &page),
+            };
+            outcome.map_err(PageError::Backend)?;
+        }
+        Ok(())
+    }
+
+    fn close_named_page(&mut self, name: &str) -> Result<(), PageError> {
+        if let Some(found) = self.parked.iter().position(|(held, _)| held == name) {
+            let (_, page) = self.parked.remove(found);
+            let outcome = match &mut self.adapter {
+                Adapter::Firefox(bidi) => bidi.close_page(&self.driver.transport, &page),
+                Adapter::Webkit(wk) => wk.close_page(&self.driver.transport, &page),
+            };
+            outcome.map_err(PageError::Backend)?;
+        }
+        Ok(())
+    }
+
+    fn park_current(&mut self) {
+        if let (Some(page), Some(name)) = (self.current.take(), self.current_name.take()) {
+            self.parked.retain(|(held, _)| held != &name);
+            self.parked.push((name, page));
+        }
+        self.frames.clear();
+    }
+
+    fn goto(&mut self, url: &str, until: LoadState, _timeout: Duration) -> Result<(), PageError> {
+        self.gate(Capability::Dom)?;
+        let page = self.page()?.to_owned();
+        let outcome = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.navigate(&self.driver.transport, &page, url, until),
+            Adapter::Webkit(wk) => wk.navigate(&self.driver.transport, &page, url, until),
+        };
+        outcome.map_err(|error| match error {
+            Error::Protocol(why) => PageError::NavigationFailed(why),
+            other => PageError::Backend(other),
+        })?;
+        self.frames.clear();
+        // Firefox's navigation answers its wait parameter; webkit's
+        // poll lives in the adapter — a commit-only navigation still
+        // owes the caller the document's own readiness here.
+        if matches!(self.adapter, Adapter::Firefox(_)) && until != LoadState::Commit {
+            self.wait_ready(until)?;
+        }
+        if let Some((width, height, None)) = self.viewport {
+            self.apply_viewport(width, height)?;
+        }
+        Ok(())
+    }
+
+    fn history(
+        &mut self,
+        which: webprobe_plan::History,
+        until: LoadState,
+        _timeout: Duration,
+    ) -> Result<(), PageError> {
+        self.gate(Capability::Dom)?;
+        let page = self.page()?.to_owned();
+        let outcome = match (&mut self.adapter, which) {
+            (Adapter::Firefox(bidi), webprobe_plan::History::Back) => {
+                bidi.history(&self.driver.transport, &page, -1)
+            }
+            (Adapter::Firefox(bidi), webprobe_plan::History::Forward) => {
+                bidi.history(&self.driver.transport, &page, 1)
+            }
+            (Adapter::Firefox(bidi), webprobe_plan::History::Reload) => {
+                bidi.reload(&self.driver.transport, &page)
+            }
+            (Adapter::Webkit(wk), webprobe_plan::History::Back) => {
+                wk.history(&self.driver.transport, &page, true)
+            }
+            (Adapter::Webkit(wk), webprobe_plan::History::Forward) => {
+                wk.history(&self.driver.transport, &page, false)
+            }
+            (Adapter::Webkit(wk), webprobe_plan::History::Reload) => {
+                wk.reload(&self.driver.transport, &page)
+            }
+        };
+        outcome.map_err(PageError::Backend)?;
+        self.frames.clear();
+        self.wait_ready(until)
+    }
+
+    fn wait_load(&mut self, state: LoadState, _timeout: Duration) -> Result<(), PageError> {
+        self.gate(Capability::Dom)?;
+        self.wait_ready(state)
+    }
+
+    fn page_url(&mut self) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        self.evaluate_text("location.href")
+    }
+
+    fn page_title(&mut self) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        self.evaluate_text("document.title")
+    }
+
+    fn count(&mut self, locator: &str) -> Result<u64, PageError> {
+        self.gate(Capability::Dom)?;
+        let (_, selector, _) = locator_parts(locator)?;
+        let script = format!(
+            "(function(){{return JSON.stringify({{n:{doc}.querySelectorAll({selector}).length}});}})()",
+            doc = self.doc_expr(),
+        );
+        let read = self.evaluate_json(&script)?;
+        Ok(read.get("n").and_then(Json::as_u64).unwrap_or_default())
+    }
+
+    fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let body = match kind {
+            ElementKind::Text => format!("return JSON.stringify({{v:{TEXT_NORM}(e)}});"),
+            ElementKind::Html => "return JSON.stringify({v:e.outerHTML});".to_owned(),
+            ElementKind::Value => {
+                "return JSON.stringify({v:(e.value===undefined?null:e.value)});".to_owned()
+            }
+            // A decoded image size is paint; the engines declare none.
+            ElementKind::Natural => {
+                return Err(PageError::CapabilityRefused(Capability::Paint.spelling()));
+            }
+        };
+        let read = self.act_eval(locator, &body)?;
+        self.resolved(locator, &read)?;
+        match read.get("v") {
+            Some(Json::String(text)) => Ok(text.clone()),
+            Some(Json::Null) | None => Ok(String::new()),
+            Some(other) => Ok(other.to_string()),
+        }
+    }
+
+    fn read_attr(&mut self, locator: &str, name: &str) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let quoted = serde_json::to_string(name).map_err(|error| {
+            PageError::Backend(Error::Protocol(format!("the attribute name: {error}")))
+        })?;
+        let body = format!("return JSON.stringify({{v:e.getAttribute({quoted})}});");
+        let read = self.act_eval(locator, &body)?;
+        self.resolved(locator, &read)?;
+        Ok(read
+            .get("v")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    fn read_list(
+        &mut self,
+        locator: &str,
+        fields: &[ListField],
+        limit: Option<u64>,
+    ) -> Result<Vec<Vec<Option<String>>>, PageError> {
+        self.gate(Capability::Dom)?;
+        if fields.iter().any(|field| field.kind == FieldKind::Style) {
+            return Err(PageError::CapabilityRefused(Capability::Layout.spelling()));
+        }
+        let (_, selector, _) = locator_parts(locator)?;
+        // One expression answers every row: each field's extractor as
+        // a function of the element, `null` an absent field.
+        let mut extractors = Vec::new();
+        for field in fields {
+            let extractor = match field.kind {
+                FieldKind::Text => format!("{TEXT_NORM}(e)"),
+                FieldKind::Html => "e.outerHTML".to_owned(),
+                FieldKind::Value => "(e.value===undefined?null:e.value)".to_owned(),
+                FieldKind::Attr => {
+                    let Some(name) = &field.attr_name else {
+                        return Err(PageError::FieldAbsent(
+                            "attr".to_owned(),
+                            locator.to_owned(),
+                        ));
+                    };
+                    let quoted = serde_json::to_string(name).map_err(|error| {
+                        PageError::Backend(Error::Protocol(format!("the attribute: {error}")))
+                    })?;
+                    format!("e.getAttribute({quoted})")
+                }
+                FieldKind::Style => unreachable!("the style gate answered above"),
+            };
+            extractors.push(extractor);
+        }
+        let bound = limit.unwrap_or(u64::MAX).min(10_000);
+        let script = format!(
+            "(function(){{const l={doc}.querySelectorAll({selector});const out=[];\
+             for(let i=0;i<l.length&&i<{bound};i++){{const e=l[i];const row=[];\
+             {rows}\
+             out.push(row);}}return JSON.stringify(out);}})()",
+            doc = self.doc_expr(),
+            rows = extractors
+                .iter()
+                .map(|extractor| format!("row.push((function(e){{return {extractor};}})(e));"))
+                .collect::<Vec<_>>()
+                .join(""),
+        );
+        let rows = self.evaluate_json(&script)?;
+        let Some(rows) = rows.as_array() else {
+            return Err(PageError::Backend(Error::Protocol(
+                "the list read answered no array".to_owned(),
+            )));
+        };
+        Ok(rows
+            .iter()
+            .map(|row| {
+                row.as_array()
+                    .map(|cells| {
+                        cells
+                            .iter()
+                            .map(|cell| match cell {
+                                Json::String(text) => Some(text.clone()),
+                                Json::Null => None,
+                                other => Some(other.to_string()),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect())
+    }
+
+    fn read_style(
+        &mut self,
+        _target: &str,
+        _props: &[String],
+        _pseudo: Option<&str>,
+        _all: bool,
+    ) -> Result<Vec<Vec<(String, String)>>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn read_box(
+        &mut self,
+        _target: &str,
+        _all: bool,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn read_page_box(
+        &mut self,
+        _target: &str,
+        _all: bool,
+    ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn read_overflow_x(&mut self, _within: Option<&str>) -> Result<(u64, u64), PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn hit_test(&mut self, _x: f64, _y: f64) -> Result<Vec<(String, String)>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn read_cls(&mut self, _elide: &[String]) -> Result<f64, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn stability_arm(&mut self) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn read_stability(&mut self, _elide: &[String]) -> Result<Vec<StabilityJump>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn run_axe(
+        &mut self,
+        _bundle: &str,
+        _scope: Option<&str>,
+        _tags: &[String],
+        _timeout: Duration,
+    ) -> Result<Vec<AxeViolation>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
+    }
+
+    fn screenshot(
+        &mut self,
+        _shot: &crate::geometry::Shot,
+        _freeze_animations: bool,
+    ) -> Result<Vec<u8>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Paint.spelling()))
+    }
+
+    fn eval_script(&mut self, _script: &str, _timeout: Duration) -> Result<String, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::EvalScript.spelling(),
+        ))
+    }
+
+    fn add_init_script(&mut self, _script: &str) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(Capability::Js.spelling()))
+    }
+
+    fn click(
+        &mut self,
+        target: &str,
+        button: webprobe_kdl::types::Button,
+        count: u64,
+        modifiers: &[String],
+    ) -> Result<String, PageError> {
+        self.gate(Capability::InputElement)?;
+        if button != webprobe_kdl::types::Button::Left || count > 1 || !modifiers.is_empty() {
+            self.gate(Capability::PointerCoordinate)?;
+        }
+        let (x, y) = self.center(target)?;
+        self.click_at(x, y)?;
+        Ok(format!("clicked {target} at {x},{y}"))
+    }
+
+    fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
+        self.gate(Capability::InputElement)?;
+        self.act_eval(
+            target,
+            "e.focus();e.select&&e.select();return JSON.stringify({v:1});",
+        )?;
+        self.insert_text(value)?;
+        let read = self.act_eval(target, "return JSON.stringify({v:e.value});")?;
+        Ok(read
+            .get("v")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {
+        self.gate(Capability::Keyboard)?;
+        if let Some(target) = on {
+            self.act_eval(target, "e.focus();return JSON.stringify({v:1});")?;
+        }
+        for key in keys {
+            let raw = raw_key(key)?;
+            if raw.chars().count() != 1 {
+                return Err(PageError::KeyUnknown(key.clone()));
+            }
+            self.key_raw(&raw)?;
+        }
+        Ok(format!("pressed {}", keys.join("+")))
+    }
+
+    fn hover(&mut self, _target: &str) -> Result<String, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::HoverElement.spelling(),
+        ))
+    }
+
+    fn focus(&mut self, target: &str) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        self.act_eval(target, "e.focus();return JSON.stringify({v:1});")?;
+        Ok(format!("focused {target}"))
+    }
+
+    fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
+        self.gate(Capability::InputElement)?;
+        let read = self.act_eval(target, "return JSON.stringify({v:e.checked===true});")?;
+        self.resolved(target, &read)?;
+        let held = read.get("v").and_then(Json::as_bool).unwrap_or(false);
+        if held == uncheck {
+            let (x, y) = self.center(target)?;
+            self.click_at(x, y)?;
+        }
+        Ok(format!(
+            "{target} {}",
+            if uncheck { "unchecked" } else { "checked" }
+        ))
+    }
+
+    fn tap(&mut self, _target: &str) -> Result<String, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::PointerCoordinate.spelling(),
+        ))
+    }
+
+    fn blur(&mut self) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        self.evaluate_text(
+            "(function(){const a=document.activeElement;if(a&&a.blur)a.blur();\
+             return JSON.stringify(1);})()",
+        )?;
+        Ok("blurred".to_owned())
+    }
+
+    fn scroll(&mut self, scroll: Scroll) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        if scroll.x.is_some() || scroll.y.is_some() {
+            self.gate(Capability::ScrollCoordinate)?;
+        }
+        match (scroll.to, &scroll.target) {
+            (Some(end), Some(target)) => {
+                let block = match end {
+                    ScrollTo::Top => "'start'",
+                    ScrollTo::Bottom => "'end'",
+                };
+                self.act_eval(
+                    target,
+                    &format!("e.scrollIntoView({{block:{block}}});return JSON.stringify({{v:1}});"),
+                )?;
+            }
+            (Some(end), None) => {
+                let script = match end {
+                    ScrollTo::Top => "window.scrollTo(0,0);".to_owned(),
+                    ScrollTo::Bottom => {
+                        "window.scrollTo(0,document.documentElement.scrollHeight);".to_owned()
+                    }
+                };
+                self.evaluate_text(&format!(
+                    "(function(){{{script}return JSON.stringify(1);}})()"
+                ))?;
+            }
+            (None, Some(target)) => {
+                self.act_eval(
+                    target,
+                    "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
+                     else e.scrollIntoView({block:'center'});return JSON.stringify({v:1});",
+                )?;
+            }
+            (None, None) => {}
+        }
+        Ok("scrolled".to_owned())
+    }
+
+    fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let quoted = serde_json::to_string(option)
+            .map_err(|error| PageError::Backend(Error::Protocol(format!("the option: {error}"))))?;
+        let matcher = match by {
+            SelectBy::Value => format!("o.value==={quoted}"),
+            SelectBy::Label => format!("o.label==={quoted}"),
+        };
+        let body = format!(
+            "for(const o of e.options){{if({matcher}){{e.value=o.value;\
+             e.dispatchEvent(new Event('input',{{bubbles:true}}));\
+             e.dispatchEvent(new Event('change',{{bubbles:true}}));\
+             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{z:1,n:1}});"
+        );
+        let read = self.act_eval(target, &body)?;
+        self.resolved(target, &read)?;
+        Ok(read
+            .get("v")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
+    fn upload(
+        &mut self,
+        _target: &str,
+        _files: &[std::path::PathBuf],
+    ) -> Result<String, PageError> {
+        // `upload` needs only `dom` in the class-needs table, but a
+        // file input is set through the engine's own file channel,
+        // which neither engine adapter carries at v1: the honest
+        // answer is the named failure, never a silent no-op.
+        Err(PageError::Backend(Error::Protocol(
+            "the engines set no file inputs at this revision; the step refuses rather than \
+             pretend"
+                .to_owned(),
+        )))
+    }
+
+    fn mouse_path(&mut self, _target: &str, _steps: u64) -> Result<String, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::PointerCoordinate.spelling(),
+        ))
+    }
+
+    fn wheel(&mut self, _target: &str, _dx: i64, _dy: i64) -> Result<String, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::PointerCoordinate.spelling(),
+        ))
+    }
+
+    fn mutate(&mut self, targets: &[String], hide: bool) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        for target in targets {
+            let body = match hide {
+                true => "e.style.display='none';return JSON.stringify({v:1});",
+                false => "e.remove();return JSON.stringify({v:1});",
+            };
+            let read = self.act_eval(target, body)?;
+            self.resolved(target, &read)?;
+        }
+        Ok(format!(
+            "{} {}",
+            if hide { "hid" } else { "removed" },
+            targets.join(", ")
+        ))
+    }
+
+    fn set_attr(&mut self, target: &str, name: &str, value: &str) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let name = serde_json::to_string(name).map_err(|error| {
+            PageError::Backend(Error::Protocol(format!("the attribute: {error}")))
+        })?;
+        let value = serde_json::to_string(value)
+            .map_err(|error| PageError::Backend(Error::Protocol(format!("the value: {error}"))))?;
+        let body = format!("e.setAttribute({name},{value});return JSON.stringify({{v:{value}}});");
+        let read = self.act_eval(target, &body)?;
+        self.resolved(target, &read)?;
+        Ok(format!("{name} set"))
+    }
+
+    fn remove_attr(&mut self, target: &str, name: &str) -> Result<String, PageError> {
+        self.gate(Capability::Dom)?;
+        let name = serde_json::to_string(name).map_err(|error| {
+            PageError::Backend(Error::Protocol(format!("the attribute: {error}")))
+        })?;
+        let body = format!("e.removeAttribute({name});return JSON.stringify({{v:1}});");
+        let read = self.act_eval(target, &body)?;
+        self.resolved(target, &read)?;
+        Ok(format!("{name} removed"))
+    }
+
+    fn focused(
+        &mut self,
+        target: Option<&str>,
+        within: Option<&str>,
+        none: bool,
+    ) -> Result<bool, PageError> {
+        self.gate(Capability::Dom)?;
+        let held = match (target, within) {
+            (Some(target), _) => self
+                .act_eval(
+                    target,
+                    "return JSON.stringify({v:document.activeElement===e});",
+                )?
+                .get("v")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            (None, Some(within)) => self
+                .act_eval(
+                    within,
+                    "return JSON.stringify({v:e.contains(document.activeElement)});",
+                )?
+                .get("v")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+            (None, None) => self
+                .evaluate_json(
+                    "(function(){return JSON.stringify({v:document.activeElement\
+                     !==document.body});})()",
+                )?
+                .get("v")
+                .and_then(Json::as_bool)
+                .unwrap_or(false),
+        };
+        Ok(if none { !held } else { held })
+    }
+
+    fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
+        self.gate(Capability::Dom)?;
+        let read = self.act_eval(
+            target,
+            "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
+        )?;
+        if read.get("v").and_then(Json::as_bool) != Some(true) {
+            return Err(PageError::LocatorZero(format!("{target} as a frame")));
+        }
+        let element = self.element_expr(target)?;
+        self.frames.push(format!("({element}).contentDocument"));
+        Ok(())
+    }
+
+    fn leave_frame(&mut self) -> Result<(), PageError> {
+        self.frames.pop();
+        Ok(())
+    }
+
+    fn wait_for(
+        &mut self,
+        target: &str,
+        state: webprobe_kdl::types::ElementState,
+        timeout: Duration,
+    ) -> Result<u64, PageError> {
+        self.gate(Capability::Dom)?;
+        use webprobe_kdl::types::ElementState::*;
+        if state == Stable {
+            return Err(PageError::CapabilityRefused(Capability::Layout.spelling()));
+        }
+        let over_element = !matches!(state, Attached | Detached);
+        let body = match state {
+            Visible => {
+                "return JSON.stringify({v:!!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)});"
+            }
+            Hidden => {
+                "return JSON.stringify({v:!(e.offsetWidth||e.offsetHeight||e.getClientRects().length)});"
+            }
+            Enabled => "return JSON.stringify({v:e.disabled!==true});",
+            Disabled => "return JSON.stringify({v:e.disabled===true});",
+            Focused => "return JSON.stringify({v:document.activeElement===e});",
+            NotFocused => "return JSON.stringify({v:document.activeElement!==e});",
+            Attached | Detached | Stable => "",
+        };
+        let started = Instant::now();
+        loop {
+            let held = if over_element {
+                let read = self.act_eval(target, body)?;
+                if read.get("z").is_some() {
+                    false
+                } else {
+                    read.get("v").and_then(Json::as_bool).unwrap_or(false)
+                }
+            } else {
+                // Attached asks the count; detached inverts it.
+                let (_, selector, _) = locator_parts(target)?;
+                let script = format!(
+                    "(function(){{return \
+                     JSON.stringify({{n:{doc}.querySelectorAll({selector}).length}});}})()",
+                    doc = self.doc_expr(),
+                );
+                let read = self.evaluate_json(&script)?;
+                let n = read.get("n").and_then(Json::as_u64).unwrap_or_default();
+                if state == Detached { n == 0 } else { n > 0 }
+            };
+            if held {
+                return Ok(started.elapsed().as_millis() as u64);
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    format!("{target} {state:?}"),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    fn wait_network_idle(
+        &mut self,
+        _quiet_ms: u64,
+        _max_inflight: u64,
+        _timeout: Duration,
+    ) -> Result<u64, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
+    fn wait_animations(
+        &mut self,
+        _within: Option<&str>,
+        _timeout: Duration,
+    ) -> Result<u64, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::Animations.spelling(),
+        ))
+    }
+
+    fn wait_fonts(&mut self, timeout: Duration) -> Result<u64, PageError> {
+        self.gate(Capability::Dom)?;
+        let started = Instant::now();
+        loop {
+            let loaded = self
+                .evaluate_text(
+                    "(function(){try{return JSON.stringify(document.fonts.status==='loaded');\
+                     }catch(e){return JSON.stringify(true);}})()",
+                )?
+                .parse::<bool>()
+                .unwrap_or(true);
+            if loaded {
+                return Ok(started.elapsed().as_millis() as u64);
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "the document fonts".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    fn drain_guard_events(&mut self) -> Vec<crate::waits::GuardEvent> {
+        // The engines declare no console, page-error or CSP channel:
+        // a guard that claimed one never vetted, so nothing fires.
+        Vec::new()
+    }
+
+    fn take_request_urls(&mut self) -> Result<Vec<String>, PageError> {
+        // The external guard's `block` mode claims a network watch the
+        // engines do not declare, so it never vetted; the drain still
+        // owes the caller an answer, and empty is the honest one.
+        Ok(Vec::new())
+    }
+
+    fn read_cookies(
+        &mut self,
+        _name: Option<&str>,
+        _url: Option<&str>,
+    ) -> Result<Vec<crate::context::CookieRecord>, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::CookieJar.spelling(),
+        ))
+    }
+
+    fn write_cookie(&mut self, _cookie: &crate::context::CookieWrite) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::CookieJar.spelling(),
+        ))
+    }
+
+    fn clear_cookies(&mut self, _name: Option<&str>) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::CookieJar.spelling(),
+        ))
+    }
+
+    fn profile_jar(&mut self) -> Result<Vec<crate::context::CookieRecord>, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::CookieJar.spelling(),
+        ))
+    }
+
+    fn read_storage(
+        &mut self,
+        _area: webprobe_kdl::types::StorageArea,
+    ) -> Result<Vec<(String, String)>, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Js.spelling()))
+    }
+
+    fn read_console(&mut self) -> Result<Vec<(String, String)>, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::ConsoleEvents.spelling(),
+        ))
+    }
+
+    fn set_extra_headers(&mut self, _headers: &[(String, String)]) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
+    fn add_route(&mut self, _rule: crate::context::RouteRule) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::FetchRouting.spelling(),
+        ))
+    }
+
+    fn set_viewport(
+        &mut self,
+        width: u64,
+        height: u64,
+        dpr: Option<String>,
+    ) -> Result<(), PageError> {
+        self.gate(Capability::EmulationViewport)?;
+        if dpr.is_some() {
+            // Neither engine's viewport channel carries a device
+            // pixel ratio; the honest answer is the named refusal.
+            return Err(PageError::CapabilityRefused(
+                Capability::EmulationViewport.spelling(),
+            ));
+        }
+        self.viewport = Some((width, height, None));
+        self.apply_viewport(width, height)
+    }
+
+    fn emulate(
+        &mut self,
+        _color_scheme: Option<&str>,
+        _reduced_motion: Option<&str>,
+        _media: Option<&str>,
+        _touch: Option<bool>,
+        _javascript: Option<bool>,
+        _locale: Option<&str>,
+        _timezone: Option<&str>,
+        _text_zoom: Option<u64>,
+    ) -> Result<String, PageError> {
+        // Every written form of `emulate` needs a capability the
+        // engines declare `No`; the vet pass refused the document
+        // before this could run, and the runtime gate agrees.
+        Err(PageError::CapabilityRefused(
+            Capability::MediaEmulation.spelling(),
+        ))
+    }
+
+    fn arm_response(&mut self) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
+    fn take_response(
+        &mut self,
+        _pattern: &str,
+        _method: Option<&str>,
+        _timeout: Duration,
+    ) -> Result<crate::context::ResponseRecord, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
+    fn arm_download(&mut self, _dir: std::path::PathBuf) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::Downloads.spelling(),
+        ))
+    }
+
+    fn take_download(&mut self, _timeout: Duration) -> Result<std::path::PathBuf, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::Downloads.spelling(),
+        ))
+    }
+}

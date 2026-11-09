@@ -1,0 +1,8 @@
+probe "engine-shot-refused-webkit" {
+    page {
+        goto "https://site.example.test/"
+        screenshot scope=viewport as=shot
+        url as=where
+        expect "${where}" ne ""
+    }
+}

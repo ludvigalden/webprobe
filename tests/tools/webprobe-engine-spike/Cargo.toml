@@ -1,0 +1,17 @@
+[package]
+name = "webprobe-engine-spike"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = { workspace = true }
+webprobe-driver = { path = "../../../pkg/rs/driver" }
+webprobe-kdl = { path = "../../../pkg/rs/webprobe-kdl" }
+webprobe-plan = { path = "../../../pkg/rs/plan" }
+webprobe-lease = { path = "../../../pkg/rs/lease" }

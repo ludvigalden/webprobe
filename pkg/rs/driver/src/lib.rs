@@ -1,5 +1,6 @@
 //! One CDP driver behind one abstraction. Its only class-dependent
-//! state is a declared capability set.
+//! state is a declared capability set; the engines are their own
+//! adapters over the same transport.
 
 mod audit;
 mod ax;
@@ -7,6 +8,7 @@ mod backend;
 mod context;
 mod declare;
 mod dom;
+pub mod engine;
 mod error;
 mod geometry;
 mod interact;
@@ -27,6 +29,7 @@ pub use declare::{
     CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
     FULL, Identity, LIGHT, WEBKIT,
 };
+pub use engine::{Engine, EngineDriver, EnginePage};
 pub use error::Error;
 pub use geometry::Shot;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};

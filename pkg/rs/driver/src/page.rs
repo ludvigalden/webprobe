@@ -28,6 +28,38 @@ pub(crate) const TEXT_NORM: &str = "(function(e){let t='';\
      if(g!=='SCRIPT'&&g!=='STYLE'){walk(c);}}}})(e);\
      return t.replace(/\\s+/g,\" \").trim();})";
 
+/// One `css=`/`testid=` floor locator's pieces: the raw selector, its
+/// JSON-quoted spelling for scripts, and the ordinal a raw ordinal
+/// carried. Other kinds are outside the floor — the class driver and
+/// the engines' page agree on that refusal.
+pub(crate) fn locator_parts(locator: &str) -> Result<(String, String, Option<u64>), PageError> {
+    let kind = locator.split('=').next().unwrap_or_default();
+    match parse_locator(locator) {
+        Ok(Locator::Css { selector, ordinal }) => {
+            let quoted = serde_json::to_string(&selector).map_err(|error| {
+                PageError::Backend(Error::Protocol(format!("the selector: {error}")))
+            })?;
+            Ok((selector, quoted, ordinal))
+        }
+        Ok(Locator::TestId { id, ordinal }) => {
+            // The selector reaches the page as a JSON string, quoted,
+            // exactly as the css arm's does.
+            let raw = format!(
+                "[data-testid={}]",
+                serde_json::to_string(&id).map_err(|error| {
+                    PageError::Backend(Error::Protocol(format!("the test id: {error}")))
+                })?
+            );
+            let quoted = serde_json::to_string(&raw).map_err(|error| {
+                PageError::Backend(Error::Protocol(format!("the test id: {error}")))
+            })?;
+            Ok((raw, quoted, ordinal))
+        }
+        Ok(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
+        Err(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
+    }
+}
+
 /// Why a page operation failed, split by the exit class its reader
 /// maps it to: the step errors are execution errors, [`PageError::Backend`]
 /// is infrastructure.
@@ -562,31 +594,7 @@ impl CdpPage {
     /// A locator's pieces: the raw selector, its JSON-quoted spelling
     /// for scripts, and the ordinal a raw ordinal carried.
     pub(crate) fn parts(&self, locator: &str) -> Result<(String, String, Option<u64>), PageError> {
-        let kind = locator.split('=').next().unwrap_or_default();
-        match parse_locator(locator) {
-            Ok(Locator::Css { selector, ordinal }) => {
-                let quoted = serde_json::to_string(&selector).map_err(|error| {
-                    PageError::Backend(Error::Protocol(format!("the selector: {error}")))
-                })?;
-                Ok((selector, quoted, ordinal))
-            }
-            Ok(Locator::TestId { id, ordinal }) => {
-                // The selector reaches the page as a JSON string, quoted,
-                // exactly as the css arm's does.
-                let raw = format!(
-                    "[data-testid={}]",
-                    serde_json::to_string(&id).map_err(|error| {
-                        PageError::Backend(Error::Protocol(format!("the test id: {error}")))
-                    })?
-                );
-                let quoted = serde_json::to_string(&raw).map_err(|error| {
-                    PageError::Backend(Error::Protocol(format!("the test id: {error}")))
-                })?;
-                Ok((raw, quoted, ordinal))
-            }
-            Ok(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
-            Err(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
-        }
+        locator_parts(locator)
     }
 
     /// The CSS selector and ordinal a floor locator names, both quoted

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use webprobe_driver::{CdpPage, Error as DriverError, Identity, LaunchConfig};
+use webprobe_driver::{CdpPage, EnginePage, Error as DriverError, Identity, LaunchConfig};
 use webprobe_lease::Class;
 use webprobe_report::{Code, Limitation};
 
@@ -279,6 +279,19 @@ fn browser(
     origins: Vec<(String, String)>,
 ) -> Result<Vetted, Failure> {
     let _ = emitter;
+    if let Some(engine) = resolved.engine() {
+        let engine = match engine {
+            crate::browsers::Engine::Firefox => webprobe_driver::Engine::Firefox,
+            crate::browsers::Engine::Webkit => webprobe_driver::Engine::Webkit,
+            crate::browsers::Engine::Chromium => {
+                return Err(Failure::infra(
+                    "launch: the chromium engine is a class backend, never an engine launch"
+                        .to_owned(),
+                ));
+            }
+        };
+        return engine_browser(resolved, accepted, policy, shared, cfg, origins, engine);
+    }
     // The spawns run under the run lock, so a signal finds them inside
     // it; nothing slow holds it — the readiness wait, the connect, the
     // steps and the teardown all run outside.
@@ -392,6 +405,123 @@ fn browser(
     {
         mark_profile(&accepted.root.join(spelled), version)?;
     }
+    stop_sampler(sampler, shared)?;
+    executed
+}
+
+/// The engine launch record: what the proved engine driver observed
+/// about itself — the same shape the class driver's record prints, with
+/// no sandbox posture (neither engine carries one) and the engine's own
+/// proof answer as the product line.
+pub(crate) fn engine_launch_observed(
+    driver: &webprobe_driver::EngineDriver,
+    engine: webprobe_driver::Engine,
+) -> Value {
+    let identity = driver.identity();
+    let product = match engine {
+        webprobe_driver::Engine::Firefox => driver
+            .proof
+            .get("capabilities")
+            .and_then(|caps| caps.get("browserName"))
+            .cloned()
+            .unwrap_or(Value::Null),
+        webprobe_driver::Engine::Webkit => Value::String("WPE WebKit".to_owned()),
+    };
+    json!({
+        "argv": driver.argv,
+        "pid": driver.pid,
+        "cgroup": driver.cgroup,
+        "witnessed": true,
+        "endpoint": driver.url,
+        "sandbox": null,
+        "identity": {
+            "version": identity.version,
+            "verified": identity.verified,
+            "declaration": identity.declaration_name(Class::Full),
+        },
+        "product": product,
+    })
+}
+
+/// The engine run's browser: the same grant, scope and cgroup witness,
+/// the engine's own protocol proof, and the engine page over the one
+/// program. An engine resolves only the managed install, so no version
+/// probe runs; and every policy option (client certificates, forced
+/// extensions) needs a capability the engines declare `No`, so no
+/// realization stands either — the vet pass refused the document first.
+fn engine_browser(
+    resolved: &Resolved,
+    accepted: &Accepted,
+    policy: &crate::run::RunPolicy,
+    shared: &Shared,
+    cfg: &LaunchConfig<'_>,
+    origins: Vec<(String, String)>,
+    engine: webprobe_driver::Engine,
+) -> Result<Vetted, Failure> {
+    let spawned = {
+        let run = interrupt::lock(shared);
+        let Slot::Granted(holding) = &run.lease else {
+            return Err(without_grant());
+        };
+        webprobe_driver::engine::start(&holding.grant, cfg, engine).map_err(driver_failure)?
+    };
+    let sampler = Sampler::start(shared);
+    let observed = engine_launch_observed(&spawned, engine);
+    let mut limits = Vec::new();
+    {
+        let mut run = interrupt::lock(shared);
+        if !spawned.identity().verified {
+            run.limits.push(Limitation::UnverifiedBrowserIdentity);
+            limits.push(Limitation::UnverifiedBrowserIdentity);
+        }
+    }
+    crate::run::record_launch(shared, observed)?;
+    let queued_ms = interrupt::lock(shared).queued_ms;
+    let secrets = interrupt::lock(shared).secrets.clone();
+    let mut providers = accepted.manifest.as_ref().map(|manifest| {
+        let vault = secrets.clone();
+        webprobe_provider::subprocess::Subprocess::new(
+            manifest.clone(),
+            Box::new(GrantLauncher { shared }),
+            accepted.tree.path().join("logs"),
+            Box::new(move |text: &mut String| {
+                let _ = vault.redact(text);
+            }),
+        )
+    });
+    let hosted: Option<&mut dyn webprobe_provider::Host> = match providers.as_mut() {
+        Some(host) => Some(host),
+        None => None,
+    };
+    let external = GrantLauncher { shared };
+    let mut execution = exec::Execution {
+        program: &accepted.program,
+        shared,
+        runid: accepted.tree.id(),
+        class: resolved.class.spelling(),
+        class_source: accepted.class_source.unwrap_or("default"),
+        queued_ms,
+        limits,
+        origins,
+        sets: &policy.sets,
+        bail: policy.bail,
+        root: accepted.root.clone(),
+        downloads: accepted.tree.path().join("downloads"),
+        shots: accepted.tree.path().join("shots"),
+        secrets,
+        providers: hosted,
+        external: Some(&external),
+        browser: Some(resolved.path.clone()),
+    };
+    let mut page = EnginePage::new(spawned);
+    let executed = exec::execute(&mut execution, &mut page);
+    if let Some(host) = providers.as_mut() {
+        host.finish();
+    }
+    // The engine teardown: the connection closed, the child stopped,
+    // before the grant leaves the slot and ends the scope.
+    let teardown = page.close();
+    let _ = teardown;
     stop_sampler(sampler, shared)?;
     executed
 }

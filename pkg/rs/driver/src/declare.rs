@@ -188,21 +188,27 @@ const _: () = assert!(
     "the conservative full set is every capability"
 );
 
-/// The firefox engine at the pinned build 159.0. Every entry is `No`:
-/// no capability of this engine has been verified through webprobe's
-/// driver, and an unverified capability is refused, never assumed. The
-/// `No`s record absent verification, not absent capability — each flips
-/// to its recorded fact when the engine's driver surface lands.
+/// The firefox engine at the pinned build 159.0, over WebDriver BiDi.
+/// Every `Yes` is a capability the engine driver implements and the
+/// engine spike proved on the pinned build (probe, 2026-11-08):
+/// navigation and the DOM reads over browsing contexts and evaluate,
+/// input through action sequences (fill and plain clicks are
+/// `input-element`; key presses are `keyboard`), and the viewport
+/// channel `browsingContext.setViewport`. Everything else stays `No` —
+/// recorded absent verification, never assumed: the style and geometry
+/// reads, screenshots, the network and console channels, the cookie
+/// and storage surfaces, script escape hatches, and every emulation
+/// beyond the viewport refuse by name.
 pub const FIREFOX: Declaration = declare(&[
-    (Dom, No),
+    (Dom, Yes),
     (Js, No),
     (ConsoleEvents, No),
     (NetworkEvents, No),
     (FetchRouting, No),
     (CookieJar, No),
-    (InputElement, No),
-    (Keyboard, No),
-    (EmulationViewport, No),
+    (InputElement, Yes),
+    (Keyboard, Yes),
+    (EmulationViewport, Yes),
     (EmulationEnvironment, No),
     (CertIgnore, No),
     (SwBlock, No),
@@ -226,19 +232,24 @@ pub const FIREFOX: Declaration = declare(&[
 ]);
 
 /// The webkit engine at the pinned build (the binary's own version
-/// channel prints WPE WebKit 2.55.0). Every entry is `No`, for the same
-/// reason as firefox's: recorded absent verification, not absent
-/// capability.
+/// channel prints WPE WebKit 2.55.0), over the remote-inspector
+/// automation protocol. Every `Yes` is a capability the engine driver
+/// implements and the engine spike proved on the pinned build (probe,
+/// 2026-11-08): navigation through the browser-level navigate verb and
+/// the DOM reads over the tunneled evaluate, input through the
+/// page-proxy's input domain, and the viewport channel
+/// `Emulation.setDeviceMetricsOverride`. Everything else stays `No`
+/// for the same reason as firefox's.
 pub const WEBKIT: Declaration = declare(&[
-    (Dom, No),
+    (Dom, Yes),
     (Js, No),
     (ConsoleEvents, No),
     (NetworkEvents, No),
     (FetchRouting, No),
     (CookieJar, No),
-    (InputElement, No),
-    (Keyboard, No),
-    (EmulationViewport, No),
+    (InputElement, Yes),
+    (Keyboard, Yes),
+    (EmulationViewport, Yes),
     (EmulationEnvironment, No),
     (CertIgnore, No),
     (SwBlock, No),

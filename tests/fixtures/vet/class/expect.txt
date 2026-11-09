@@ -20,3 +20,5 @@ light-sequential-pages.kdl          0    -                   stdout="class light
 unknown-node-under-light.kdl         2    KDLITH-BND001
 engine-under-light.kdl                2    engine-under-light        args="vet --engine firefox"
 engine-lacks-capability.kdl           2    engine-lacks-capability   args="vet --engine webkit"
+engine-style-refused-firefox.kdl      2    engine-lacks-capability   args="vet --engine firefox"
+engine-shot-refused-webkit.kdl        2    engine-lacks-capability   args="vet --engine webkit"

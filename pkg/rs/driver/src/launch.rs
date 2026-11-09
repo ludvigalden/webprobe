@@ -409,7 +409,7 @@ pub struct Teardown {
 }
 
 /// SIGTERM, a bounded grace, then SIGKILL; always reaped.
-fn stop(child: &mut Child) -> Option<i32> {
+pub(crate) fn stop(child: &mut Child) -> Option<i32> {
     if let Ok(Some(status)) = child.try_wait() {
         return status.code();
     }
@@ -450,7 +450,7 @@ fn wait_bounded(child: &mut Child, cap: Duration) -> Result<std::process::ExitSt
 }
 
 /// The unified-hierarchy path of `pid`, from `/proc/<pid>/cgroup`.
-fn read_cgroup(pid: u32) -> Result<String, Error> {
+pub(crate) fn read_cgroup(pid: u32) -> Result<String, Error> {
     let path = Path::new("/proc").join(pid.to_string()).join("cgroup");
     let text = std::fs::read_to_string(&path)
         .map_err(|error| Error::BackendLaunchFailed(format!("{}: {error}", path.display())))?;

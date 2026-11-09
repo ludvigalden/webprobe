@@ -117,6 +117,13 @@ exec-secrets                     mode=exec doc=secrets class=light exit=0 secret
 # form is observed through the page's own event logs.
 exec-interact-light              mode=exec doc=interact class=light exit=0
 exec-interact-full               mode=exec doc=interact class=full exit=0
+# The engines' sign-in journeys: the same navigation + read + check
+# shape over each engine's own protocol adapter — firefox over
+# WebDriver BiDi, webkit over the remote-inspector automation
+# protocol. The capability table each runs under is the recorded
+# declaration; a step the declaration refuses never vets.
+exec-engine-firefox-journey      mode=exec doc=engine-journey class=full args=--engine,firefox exit=0
+exec-engine-webkit-journey       mode=exec doc=engine-journey class=full args=--engine,webkit exit=0
 exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light
 exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
 # The waits and guards. The condition waits run on both classes over
