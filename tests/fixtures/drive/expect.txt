@@ -159,6 +159,15 @@ exec-wait-commit-full            mode=exec doc=wait-commit class=full exit=4 cod
 # classes.
 exec-nav-history-light           mode=exec doc=nav-history exit=0 serves=1
 exec-nav-history-full            mode=exec doc=nav-history class=full exit=0 serves=1
+# The one goto error-status contract across both classes: chromium
+# refuses an error-status navigation itself; the light class observes
+# the document's status after the load and fails it the same way, so
+# the same served 404 exits 3 navigation-failed under each and the
+# healthy leg beside it passes unchanged.
+exec-nav-status-ok-light         mode=exec doc=nav-status-ok exit=0 serves=1
+exec-nav-status-ok-full          mode=exec doc=nav-status-ok class=full exit=0 serves=1
+exec-nav-status-error-light      mode=exec doc=nav-status-error exit=3 codes=navigation-failed serves=1
+exec-nav-status-error-full       mode=exec doc=nav-status-error class=full exit=3 codes=navigation-failed serves=1
 # Interleaved capture paths — index then field — resolve in one pass.
 exec-path-index-light            mode=exec doc=path-index exit=0
 exec-path-index-full             mode=exec doc=path-index class=full exit=0

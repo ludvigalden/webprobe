@@ -1,0 +1,15 @@
+// The goto error-status contract: a served 404 fails the navigation
+// identically under both classes — chromium refuses it as the
+// navigation's own error, the light class observes the document's
+// status after the load — so no read ever answers an error page's
+// content.
+probe "nav-status-error" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "absent-status.html"
+        title as=never-read
+        expect "${never-read}" eq "unreachable"
+    }
+}

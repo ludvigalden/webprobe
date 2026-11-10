@@ -92,6 +92,10 @@ Wait states are `visible`, `hidden`, `attached`, `detached`, `enabled`,
 by a condition except `wait-at-least`, which needs a reason, is capped
 (1000 ms unless `wait-cap` raises it) and is counted as an elision.
 
+`goto` returns when the page's `load` event fires and fails on an error
+status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
+so no later read ever answers an error page's content.
+
 Common properties: `as=<var>` captures a result, `label="…"` names the
 reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
 capture secret, `show=` chooses how a capture prints in text output

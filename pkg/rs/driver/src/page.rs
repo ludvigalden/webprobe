@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 use webprobe_kdl::types::{Button, FieldKind, LoadState, ScrollTo, SelectBy};
+use webprobe_lease::Class;
 use webprobe_plan::Capability;
 use webprobe_plan::{ElementKind, History, Locator, parse_locator};
 
@@ -14,7 +15,8 @@ use crate::interact::{key_of, modifier_bits, quote, set_key_fields};
 
 use crate::Error;
 use crate::launch::Driver;
-use crate::session::Session;
+use crate::protocol::runtime::EvaluateParams;
+use crate::session::{CALL_TIMEOUT, Session};
 
 /// How long the history-settle poll sleeps between probes.
 const HISTORY_POLL: Duration = Duration::from_millis(30);
@@ -594,6 +596,41 @@ impl CdpPage {
         })
     }
 
+    /// Light's half of the one goto contract: an error status fails
+    /// the navigation, as chromium's errorText does. The page's own
+    /// same-origin re-fetch of its settled URL observes it; an
+    /// unobservable status is the failure, never a pass.
+    fn fail_on_error_status(&mut self) -> Result<(), PageError> {
+        let page = self.page_mut()?.clone();
+        let params = EvaluateParams {
+            expression: "fetch(location.href).then(r=>String(r.status))\
+                         .catch(()=>'')"
+                .to_owned(),
+            return_by_value: Some(true),
+            await_promise: Some(true),
+            ..EvaluateParams::default()
+        };
+        let answer = page
+            .command(&params)
+            .map_err(|error| deadline(error, "the status read", CALL_TIMEOUT))?;
+        let observed = answer
+            .pointer("/result/value")
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        let refused = match observed.parse::<u64>() {
+            Ok(status) => status >= 400,
+            Err(_) => {
+                return Err(PageError::NavigationFailed(
+                    "the document answered no observable status".to_owned(),
+                ));
+            }
+        };
+        if refused {
+            return Err(PageError::NavigationFailed(format!("HTTP {observed}")));
+        }
+        Ok(())
+    }
+
     /// A locator's pieces: the raw selector, its JSON-quoted spelling
     /// for scripts, and the ordinal a raw ordinal carried.
     pub(crate) fn parts(&self, locator: &str) -> Result<(String, String, Option<u64>), PageError> {
@@ -1107,6 +1144,12 @@ impl BrowserDriver for CdpPage {
         // carry themselves.
         self.inspector_sheet = None;
         await_load(&loads, until, timeout, url)?;
+        // Chromium refused an error-status navigation above, as the
+        // errorText; lightpanda renders the error page as content, so
+        // the light class observes the status itself.
+        if self.driver.class() == Class::Light {
+            self.fail_on_error_status()?;
+        }
         self.apply_text_zoom()
     }
 

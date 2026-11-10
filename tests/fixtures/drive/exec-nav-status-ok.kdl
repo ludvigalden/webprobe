@@ -1,0 +1,13 @@
+// The goto error-status contract's healthy leg: the status read the
+// light class arms beside the load passes a success status through,
+// and the document reads as before on both classes.
+probe "nav-status-ok" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        title as=page-title
+        expect "${page-title}" eq "exec fixture"
+    }
+}
