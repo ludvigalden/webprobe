@@ -66,6 +66,10 @@ codes! {
         "the browser refused the navigation or could not reach the url";
     StepTimeout => "step-timeout", Error,
         "a step's own deadline passed before its condition held";
+    SessionTimeout => "session-timeout", Error,
+        "the session's wall-clock budget ran out under a running command";
+    BoundExhausted => "bound-exhausted", Error,
+        "a bounded loop's `until` never held within its bound";
     StylePropUnknown => "style-prop-unknown", Error,
         "the engine does not report a requested style property";
     HitTestEmpty => "hit-test-empty", Error,

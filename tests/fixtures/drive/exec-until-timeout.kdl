@@ -1,5 +1,5 @@
-// A repeat whose `until` never holds inside its bound: the loop is a
-// bounded wait, so exhausting it is a step timeout.
+// A repeat whose `until` never holds inside its bound: the loop is
+// bounded, so exhausting the bound is `bound-exhausted` (exit 3).
 probe "exec-until-timeout" {
     class {{CLASS}}
     base "{{BASE}}"

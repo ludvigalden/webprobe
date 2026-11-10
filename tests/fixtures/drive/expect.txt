@@ -109,7 +109,11 @@ exec-flow-light                  mode=exec doc=flow class=light exit=0
 exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
 exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
 exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
-exec-until-timeout               mode=exec doc=until-timeout class=light exit=3 codes=step-timeout
+# A bounded loop whose `until` never holds inside its count bound:
+# the bound exhausts, exit 3, the named `bound-exhausted` — one row
+# per loop form (`repeat … until`, `retry-until`).
+exec-until-timeout               mode=exec doc=until-timeout class=light exit=3 codes=bound-exhausted
+exec-retry-timeout               mode=exec doc=retry-timeout class=light exit=3 codes=bound-exhausted
 exec-unset-param                 mode=exec doc=unset-param class=light exit=3 codes=unset-variable
 exec-secrets                     mode=exec doc=secrets class=light exit=0 secret=drive-secret-token-4f9a2c,drive-secret-param-77e1 args=--set,api-token=drive-secret-param-77e1 env=WEBPROBE_SECRET_TOKEN:drive-secret-token-4f9a2c
 # The interaction verbs: the form journey and the DOM mutators run on
@@ -396,3 +400,7 @@ session-provider-timeout        mode=session doc=provider-callback-timeout exit=
 session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol_error statuses=pass
 session-eof-release        mode=session doc=eof-release exit=130 events=hello,ready,summary
 session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 events=hello,ready,protocol_error
+# The init-declared wall-clock budget runs out under a running command:
+# the command's result is interrupted and the session ends exit 3,
+# named `session-timeout`.
+session-deadline           mode=session doc=deadline exit=3 codes=session-timeout events=hello,ready,accepted,result,summary statuses=interrupted

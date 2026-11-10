@@ -103,11 +103,10 @@ impl Failure {
     /// The session maps this to exit 3 itself, so the exit here only
     /// keeps the failure out of the pass class.
     pub(crate) fn session_timeout() -> Self {
-        Self {
-            exit: Exit::Error,
-            code: None,
-            message: "session-timeout: the session's wall-clock budget ran out".to_owned(),
-        }
+        Self::coded(
+            Code::SessionTimeout,
+            "the session's wall-clock budget ran out".to_owned(),
+        )
     }
 
     /// The session's client cancelled the running command at a step

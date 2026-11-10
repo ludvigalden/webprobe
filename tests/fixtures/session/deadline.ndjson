@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"deadline","timeout_ms":2000}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\nrepeat 12 {\n    wait-at-least 800 reason=\"deadline window\"\n}"}

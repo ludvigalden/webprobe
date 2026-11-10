@@ -1279,7 +1279,7 @@ impl Interp<'_, '_> {
 
     /// `retry-until`: the reads run, then the `until` judgement; the
     /// poll repeats every `every-ms` up to `max` times, and a condition
-    /// that never holds is a step timeout.
+    /// that never holds inside that bound exhausts it.
     fn retry(&mut self, step: &Step) -> Result<Flow, Failure> {
         let Step::RetryUntil {
             check,
@@ -1347,7 +1347,7 @@ impl Interp<'_, '_> {
             flow = self.error_flow(
                 detail,
                 &row_info,
-                Code::StepTimeout,
+                Code::BoundExhausted,
                 format!("`until` never held within the retry bound of {max}"),
             )?;
         }
@@ -3453,8 +3453,8 @@ impl Interp<'_, '_> {
     }
 
     /// `repeat`, optionally closing with `until`: the loop's bound is
-    /// the count, and an `until` that never holds inside it is a
-    /// step timeout.
+    /// the count, and an `until` that never holds inside it exhausts
+    /// the bound.
     fn repeat(&mut self, step: &Step) -> Result<Flow, Failure> {
         let Step::Repeat {
             times,
@@ -3519,7 +3519,7 @@ impl Interp<'_, '_> {
             flow = self.error_flow(
                 detail,
                 &row_info,
-                Code::StepTimeout,
+                Code::BoundExhausted,
                 format!("`until` never held within the repeat bound of {times}"),
             )?;
         }

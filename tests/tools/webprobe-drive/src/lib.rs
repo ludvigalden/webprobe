@@ -2816,6 +2816,17 @@ fn session_case(
             case.statuses
         ));
     }
+    // A named cause code rides the wire: the interrupted command's
+    // precedence reason or the summary's, both on stdout.
+    for code in &case.codes {
+        if !stdout.contains(code.as_str()) && !stderr.contains(code.as_str()) {
+            return Err(format!(
+                "neither stream names {code:?}; stdout tail {:?}, stderr {:?}",
+                stdout.lines().last(),
+                stderr.lines().next()
+            ));
+        }
+    }
     // A secret the case binds must reach neither stream.
     for value in &case.secret {
         if stdout.contains(value.as_str()) || stderr.contains(value.as_str()) {

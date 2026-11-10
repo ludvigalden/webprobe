@@ -1,0 +1,14 @@
+// A retry-until whose `until` never holds inside its `max`: the poll
+// bound exhausts, so the step errors `bound-exhausted` (exit 3).
+probe "exec-retry-timeout" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        retry-until every-ms=50 max=3 {
+            count "css=#no-such-marker" as=zero
+            until "${zero}" eq "1" label="never holds"
+        }
+        expect "1" eq 1
+    }
+}

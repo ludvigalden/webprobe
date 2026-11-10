@@ -11,7 +11,7 @@ use clap::Args;
 use serde_json::json;
 use webprobe_driver::{CdpPage, Identity, LaunchConfig};
 use webprobe_lease::Class;
-use webprobe_report::{Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
+use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
 
 use crate::browsers::resolve::{self, Overrides};
 use crate::interrupt::{self, Shared};
@@ -110,7 +110,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
         .map_err(|error| Failure::infra(format!("session: the reader: {error}")));
     if let Err(failure) = reader {
         eprintln!("webprobe: {}", failure.message);
-        return decide(shared, Exit::Infra, &failure.message, None);
+        return decide(shared, Exit::Infra, &failure.message, None, None);
     }
     // The first line must be init.
     let init = match recv.recv() {
@@ -174,6 +174,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 shared,
                 Exit::Infra,
                 "input_too_large: a line exceeded the cap",
+                None,
                 None,
             );
         }
@@ -248,7 +249,7 @@ fn run_session(
             Err(error) => {
                 let reason = format!("session: the working directory: {error}");
                 eprintln!("webprobe: {reason}");
-                return decide(shared, Exit::Infra, &reason, None);
+                return decide(shared, Exit::Infra, &reason, None, None);
             }
         },
     };
@@ -261,7 +262,7 @@ fn run_session(
                 Err(error) => {
                     let failure = crate::lease::lease_failure(error);
                     eprintln!("webprobe: {}", failure.message);
-                    return decide(shared, Exit::Infra, &failure.message, None);
+                    return decide(shared, Exit::Infra, &failure.message, None, None);
                 }
             };
             let millicores = cores.map(|cores| cores.saturating_mul(1000));
@@ -565,7 +566,7 @@ fn finish(
     let _ = teardown;
     let stopped = sampler.and_then(Sampler::stop);
     // The session's exit over every command and the end condition.
-    let (exit, reason) = session_exit(&runner.records, runner.checks_executed, &abort);
+    let (exit, reason, code) = session_exit(&runner.records, runner.checks_executed, &abort);
     let meta = RunMeta::session(
         runner.tree.id().to_owned(),
         Some(class_word.to_owned()),
@@ -594,7 +595,7 @@ fn finish(
             }
         }
     };
-    decide(shared, exit, &reason, Some(&mut runner))
+    decide(shared, exit, &reason, Some(&mut runner), code)
 }
 
 /// Launch the session's browser once: one private home and profile,
@@ -729,7 +730,7 @@ fn protocol_end(shared: &Shared, wire: &mut Wire, reason: &str, line: u64) -> Ex
         json!({ "reason": reason, "line": line }),
         &vault,
     );
-    decide(shared, Exit::Usage, reason, None)
+    decide(shared, Exit::Usage, reason, None, None)
 }
 
 /// A refused `init` reservation: the client sees a refused result and
@@ -742,22 +743,32 @@ fn refused(shared: &Shared, wire: &mut Wire, id: &str, reason: &str) -> Exit {
         json!({ "status": "invalid", "code": 2, "reason": reason }),
         &vault,
     );
-    decide(shared, Exit::Invalid, reason, None)
+    decide(shared, Exit::Invalid, reason, None, None)
 }
 
 /// An infrastructure end before the loop.
 fn infra(shared: &Shared, failure: &Failure) -> Exit {
     eprintln!("webprobe: {}", failure.message);
-    decide(shared, Exit::Infra, &failure.message, None)
+    decide(shared, Exit::Infra, &failure.message, None, None)
 }
 
 /// Decide the session's verdict, release the lease and persist the
 /// records. `runner` is present when the run tree holds a session
-/// worth recording.
-fn decide(shared: &Shared, exit: Exit, reason: &str, runner: Option<&mut Runner<'_>>) -> Exit {
+/// worth recording; `code` names the winning condition's cause, when
+/// one exists.
+fn decide(
+    shared: &Shared,
+    exit: Exit,
+    reason: &str,
+    runner: Option<&mut Runner<'_>>,
+    code: Option<Code>,
+) -> Exit {
     let mut verdict = VerdictRecord::new(exit)
         .with_reason(reason.to_owned())
         .with_field("verb", Value::str("session"));
+    if let Some(code) = code {
+        verdict = verdict.with_field("code", Value::str(code.spelling()));
+    }
     if let Some(tree) = interrupt::lock(shared).tree.as_ref() {
         verdict = verdict.with_field("runid", Value::str(tree.id()));
     }

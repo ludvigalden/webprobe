@@ -68,8 +68,8 @@ pub const TABLE: [Row; 9] = [
         Exit::Fail,
         1,
         "fail",
-        "at least one FAIL, including loop-assertion exhaustion and a fired \
-         fail-guard, or a secret leak-scan hit",
+        "at least one FAIL, including a fired fail-guard, or a secret \
+         leak-scan hit",
     ),
     Row::new(
         Exit::Invalid,
@@ -83,7 +83,7 @@ pub const TABLE: [Row; 9] = [
         3,
         "error",
         "execution error: navigation, locator zero or ambiguous, timeout, \
-         absent-target read, provider operation error",
+         loop-bound exhaustion, absent-target read, provider operation error",
     ),
     Row::new(
         Exit::Infra,

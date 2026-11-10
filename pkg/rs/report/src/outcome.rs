@@ -65,7 +65,7 @@ pub enum Check {
     ExpectOrdered,
     ExpectSameSet,
     /// A `repeat … until`: ok when the condition held. An exhausted
-    /// loop is the step's own error (`step-timeout`), so FAIL never
+    /// loop is the step's own error (`bound-exhausted`), so FAIL never
     /// arises from exhaustion.
     RepeatUntil,
     /// An `each … overflow=fail` overflow.

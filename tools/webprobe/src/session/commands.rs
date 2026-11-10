@@ -706,11 +706,13 @@ impl Runner<'_> {
 /// violation outranks everything, an abort at the client's end of input
 /// counts as a signal, and the fail-closed ladder decides the rest. A
 /// session that executed no check anywhere is vacuous, never green.
+/// The third member names the cause code behind the winning exit, when
+/// one exists.
 pub(super) fn session_exit(
     records: &[CommandRecord],
     checks_executed: usize,
     abort: &Abort,
-) -> (Exit, String) {
+) -> (Exit, String, Option<webprobe_report::Code>) {
     let mut raised: Vec<(Exit, String)> = Vec::new();
     match abort {
         Abort::None => {}
@@ -723,7 +725,10 @@ pub(super) fn session_exit(
             Exit::Sigint,
             "interrupted at the client's end of input".to_owned(),
         )),
-        Abort::Deadline => raised.push((Exit::Error, "session-timeout".to_owned())),
+        Abort::Deadline => raised.push((
+            Exit::Error,
+            webprobe_report::Code::SessionTimeout.spelling().to_owned(),
+        )),
     }
     for record in records {
         if let Some(exit) = record.status.weighs() {
@@ -736,10 +741,20 @@ pub(super) fn session_exit(
             "no check executed across the session".to_owned(),
         ));
     }
-    raised
+    let winner = raised
         .into_iter()
         .min_by_key(|(exit, _)| exit.rank())
-        .unwrap_or((Exit::Pass, String::new()))
+        .unwrap_or((Exit::Pass, String::new()));
+    // The code names the winner's cause, so it rides the verdict only
+    // when the deadline entry itself decided the exit.
+    let code = if matches!(abort, Abort::Deadline)
+        && winner.1 == webprobe_report::Code::SessionTimeout.spelling()
+    {
+        Some(webprobe_report::Code::SessionTimeout)
+    } else {
+        None
+    };
+    (winner.0, winner.1, code)
 }
 
 /// A command id as one path word.

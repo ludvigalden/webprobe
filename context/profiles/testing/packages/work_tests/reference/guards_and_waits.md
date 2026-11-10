@@ -52,7 +52,9 @@ Wait on a condition, never on the clock:
 | `retry-until every-ms= max= { … }`  | the reads inside satisfy the `until` comparison, at most `max` times                                                    |
 
 Every wait is bounded by the step timeout; a wait that times out is an
-execution error (exit 3), never a pass.
+execution error (exit 3), never a pass. A `repeat … until` or
+`retry-until` whose condition never holds inside its bound exhausts
+the bound: also an execution error, named `bound-exhausted`.
 
 ### The one duration wait
 
