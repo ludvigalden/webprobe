@@ -239,7 +239,9 @@ pub const FIREFOX: Declaration = declare(&[
 /// the DOM reads over the tunneled evaluate, input through the
 /// page-proxy's input domain, and the viewport channel
 /// `Emulation.setDeviceMetricsOverride`. Everything else stays `No`
-/// for the same reason as firefox's.
+/// for the same reason as firefox's. Recorded limitation (2026-11-09):
+/// the pinned build never commits an https navigation to iana.org
+/// (suspected WPE TLS behavior); such workloads need another engine.
 pub const WEBKIT: Declaration = declare(&[
     (Dom, Yes),
     (Js, No),
