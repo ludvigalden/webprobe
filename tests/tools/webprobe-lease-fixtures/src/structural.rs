@@ -35,6 +35,10 @@ const NO_GRANT_SITES: &[&str] = &[
     CODE_TABLE,
     "pkg/rs/driver/src/error.rs",
     "pkg/rs/driver/src/launch.rs",
+    // the engine (firefox/webkit) launch boundary: the driver's second
+    // launch, raising the same scopeless-grant refusal before its
+    // webprobe_lease::launch
+    "pkg/rs/driver/src/engine/mod.rs",
     "tools/webprobe/src/launch.rs",
 ];
 
@@ -1025,8 +1029,8 @@ fn no_grant_unreachable(product: &[Source]) -> Result<String, String> {
     }
     if problems.is_empty() {
         Ok(format!(
-            "{NO_GRANT_CODE} is defined, raised by the driver's {LAUNCH} when the \
-             {GRANT} has no scope, and mapped by the binary: named nowhere else"
+            "{NO_GRANT_CODE} is defined, raised by the driver's two {LAUNCH} boundaries \
+             when the {GRANT} has no scope, and mapped by the binary: named nowhere else"
         ))
     } else {
         Err(problems.join("; "))
