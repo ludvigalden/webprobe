@@ -161,7 +161,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             // truncation and never a plain usage error.
             let vault = interrupt::lock(shared).secrets.clone();
             let _ = wire.event(
-                "protocol_error",
+                "protocol-error",
                 None,
                 json!({
                     "reason": "input-too-large: a line exceeded the cap",
@@ -540,7 +540,7 @@ fn finish(
     let vault = interrupt::lock(shared).secrets.clone();
     if let Abort::Protocol(reason) = &abort {
         let _ = runner.wire.event(
-            "protocol_error",
+            "protocol-error",
             None,
             json!({ "reason": reason, "line": 0 }),
             &vault,
@@ -548,7 +548,7 @@ fn finish(
     }
     if matches!(abort, Abort::InputTooLarge) {
         let _ = runner.wire.event(
-            "protocol_error",
+            "protocol-error",
             None,
             json!({
                 "reason": "input-too-large: a line exceeded the cap",
@@ -727,7 +727,7 @@ fn variant_or_usage(
 fn protocol_end(shared: &Shared, wire: &mut Wire, reason: &str, line: u64) -> Exit {
     let vault = interrupt::lock(shared).secrets.clone();
     let _ = wire.event(
-        "protocol_error",
+        "protocol-error",
         None,
         json!({ "reason": reason, "line": line }),
         &vault,

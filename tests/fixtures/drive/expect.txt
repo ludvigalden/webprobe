@@ -397,9 +397,9 @@ session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready
 session-init-refused       mode=session doc=init-refused exit=2 skip-record statuses=invalid
 session-provider-callback       mode=session doc=provider-callback exit=0 events=hello,ready,provider_call,step,result,summary statuses=pass provide={"word":"text=hi"}
 session-provider-timeout        mode=session doc=provider-callback-timeout exit=4 events=hello,ready,provider_call,result,summary statuses=infra
-session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol_error statuses=pass
+session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol-error statuses=pass
 session-eof-release        mode=session doc=eof-release exit=130 events=hello,ready,summary
-session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 events=hello,ready,protocol_error
+session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 events=hello,ready,protocol-error
 # The init-declared wall-clock budget runs out under a running command:
 # the command's result is interrupted and the session ends exit 3,
 # named `session-timeout`.

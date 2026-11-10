@@ -331,7 +331,7 @@ class WireClient {
 			this.waiters.splice(this.waiters.indexOf(waiter), 1);
 			waiter.resolve(event);
 		}
-		if (type === "protocol_error") {
+		if (type === "protocol-error") {
 			this.fail(
 				new ProtocolError(
 					String(event["reason"] ?? "the session reported a protocol error"),
