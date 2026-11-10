@@ -40,6 +40,10 @@ exec-serve-crash-mid-run         mode=exec doc=serve-crash-mid-run exit=4 codes=
 exec-fail-expect                 mode=exec doc=fail-expect exit=1 witness=1
 exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero witness=3
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous
+# A template-delivered locator: vet passes the `${sel}` whole
+# reference, the run resolves it to text with no `kind=`, and the
+# refusal is named at exit 3 — never infra.
+exec-locator-unparseable         mode=exec doc=locator-unparseable exit=3 codes=locator-unparseable
 # The accessibility-tree locators: role and label resolve over the
 # queryAXTree inventory with every match decided in Rust — exact by
 # default, substring and regex by modifier, the ignored nodes filtered

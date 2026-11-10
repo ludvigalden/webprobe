@@ -4900,6 +4900,12 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::CookieWriteFailed(_) => Code::CookieWriteFailed,
         PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
         PageError::DownloadFailed(_) => Code::DownloadFailed,
+        PageError::LocatorUnparseable(locator) => {
+            return Some((
+                Code::LocatorUnparseable,
+                format!("the interpolated locator {locator:?} does not follow the locator grammar"),
+            ));
+        }
         PageError::LocatorUnsupported(kind) => {
             return Some((
                 Code::DriverUnavailable,

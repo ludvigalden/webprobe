@@ -131,9 +131,8 @@ pub fn matches_over(
 
 /// The parsed `role=`/`label=` locator, refusing the other kinds.
 fn parse_ax_target(target: &str) -> Result<AxTarget, PageError> {
-    let parsed = webprobe_plan::parse_locator(target).map_err(|_| {
-        PageError::LocatorUnsupported(target.split('=').next().unwrap_or_default().to_owned())
-    })?;
+    let parsed = webprobe_plan::parse_locator(target)
+        .map_err(|_| PageError::LocatorUnparseable(target.to_owned()))?;
     match parsed {
         Locator::Role {
             role,
@@ -365,7 +364,7 @@ impl CdpPage {
 
 /// The floor spelling of a non-AX parsed locator, for its named
 /// refusal.
-fn kind_of(locator: &Locator) -> &'static str {
+pub(crate) fn kind_of(locator: &Locator) -> &'static str {
     match locator {
         Locator::Css { .. } => "css",
         Locator::TestId { .. } => "testid",

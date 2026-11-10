@@ -1,0 +1,13 @@
+// A param delivered whole into a locator slot: vet sees the `${sel}`
+// reference and cannot judge the resolved text, and the default has no
+// `kind=`, so the run itself names the refusal.
+probe "exec-locator-unparseable" {
+    class light
+    base "{{BASE}}"
+    param sel "p.dupe"
+    page {
+        goto "/"
+        text "${sel}" as=absent
+        expect "${absent}" eq "unreachable"
+    }
+}

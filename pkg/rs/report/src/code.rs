@@ -56,6 +56,8 @@ codes! {
         "a role or label locator used where the accessibility tree cannot scope it";
     LocatorDomScope => "locator-scope", Error,
         "a text or focused locator used where its webprobe-side match list cannot scope";
+    LocatorUnparseable => "locator-unparseable", Error,
+        "a locator's interpolated text does not follow the locator grammar";
     AttrAbsent => "attr-absent", Error,
         "the element exists but lacks the attribute read";
     ValueAbsent => "value-absent", Error,

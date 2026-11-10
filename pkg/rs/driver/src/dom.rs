@@ -7,7 +7,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::{Locator, Match};
 
 use crate::Error;
-use crate::ax::name_matches;
+use crate::ax::{kind_of, name_matches};
 use crate::page::{CdpPage, PageError, TEXT_NORM};
 
 /// A parsed `text=` or `focused` target. A `focused within` keeps its
@@ -40,9 +40,8 @@ impl CdpPage {
                     .unwrap_or_default()
                     .to_owned(),
             }),
-            _ => Err(PageError::LocatorUnsupported(
-                target.split('=').next().unwrap_or(target).to_owned(),
-            )),
+            Ok(other) => Err(PageError::LocatorUnsupported(kind_of(&other).to_owned())),
+            Err(_) => Err(PageError::LocatorUnparseable(target.to_owned())),
         }
     }
 

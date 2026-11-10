@@ -61,7 +61,9 @@ pub(crate) fn locator_parts(locator: &str) -> Result<(String, String, Option<u64
             Ok((raw, quoted, ordinal))
         }
         Ok(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
-        Err(_) => Err(PageError::LocatorUnsupported(kind.to_owned())),
+        // Vet refuses a literal that breaks the grammar, so a parse
+        // failure here means interpolation produced the text.
+        Err(_) => Err(PageError::LocatorUnparseable(locator.to_owned())),
     }
 }
 
@@ -113,6 +115,8 @@ pub enum PageError {
     TimedOut(String, u64),
     #[error("the {0} locator kind is outside the css=/testid= floor")]
     LocatorUnsupported(String),
+    #[error("the locator {0:?} does not follow the locator grammar")]
+    LocatorUnparseable(String),
     #[error("the {0} wait form has no verified event yet")]
     WaitUnsupported(String),
     #[error("this browser's declaration does not support {0}")]
