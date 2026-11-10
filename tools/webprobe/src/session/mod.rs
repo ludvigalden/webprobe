@@ -416,7 +416,9 @@ fn run_session(
             .name("webprobe-deadline".to_owned())
             .spawn(move || {
                 thread::sleep(Duration::from_millis(timeout_ms));
-                interrupt::lock(&watched).session_deadline = true;
+                let mut run = interrupt::lock(&watched);
+                run.session_deadline = true;
+                run.cancel.trip(webprobe_driver::CancelState::Deadline);
             });
     }
     // The command loop.

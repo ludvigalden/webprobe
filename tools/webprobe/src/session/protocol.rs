@@ -110,10 +110,15 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
         let is_cancel =
             matches!(&message, Msg::Command(command) if matches!(**command, In::Cancel { .. }));
         if violation || is_cancel {
-            // A desynchronised channel or a cancel stops the walk.
+            // A desynchronised channel or a cancel stops the walk: the
+            // boundary flag first, then the token, so a wait that
+            // observes the trip always finds the flag that spells the
+            // failure.
             let running = interrupt::lock(shared).session_running.clone();
             if let Some(running) = running {
-                interrupt::lock(shared).session_cancel = Some(running);
+                let mut run = interrupt::lock(shared);
+                run.session_cancel = Some(running);
+                run.cancel.trip(webprobe_driver::CancelState::Cancel);
             }
         }
         if send.send(message).is_err() {

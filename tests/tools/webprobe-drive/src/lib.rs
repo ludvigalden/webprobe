@@ -318,6 +318,17 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("provide="))
                 .map(str::to_owned)
                 .unwrap_or_default(),
+            cancel: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("cancel="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            prompt_ms: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("prompt_ms="))
+                .and_then(|ms| ms.parse::<u64>().ok()),
             serve_healthy: row.options.iter().any(|o| o == "serve-healthy=1"),
             har: row
                 .options
@@ -492,6 +503,13 @@ struct Case {
     /// The JSON value a session case answers every `provider_call`
     /// with: the harness responds mid-stream, as a client would.
     provide: String,
+    /// The command id a session case cancels: once the wire accepts
+    /// that command, the harness writes the cancel mid-run, as a
+    /// client cancelling an overlong wait would.
+    cancel: String,
+    /// The bound, in ms, the interrupted result's duration must not
+    /// exceed: promptness against the cancelled wait's own timeout.
+    prompt_ms: Option<u64>,
 }
 
 fn drive(
@@ -2671,7 +2689,7 @@ fn session_case(
         .ok_or("the session's stdin is not piped")?;
     let mut stdout = String::new();
     let mut stderr = String::new();
-    if case.provide.is_empty() {
+    if case.provide.is_empty() && case.cancel.is_empty() {
         {
             let feed = lines.clone();
             thread::spawn(move || {
@@ -2698,9 +2716,10 @@ fn session_case(
                 .map_err(|e| format!("the session's stderr: {e}"))?;
         }
     } else {
-        // A client that answers its providers: the input feeds up
-        // front (commands queue), and a reader thread answers each
-        // `provider_call` the wire emits with the case's value.
+        // A client that reacts mid-stream: the input feeds up front
+        // (commands queue), and a reader thread answers each
+        // `provider_call` with the case's value, and cancels the
+        // command the row names once the wire accepts it.
         let shared = std::sync::Arc::new(std::sync::Mutex::new(stdin));
         {
             let feed = lines.clone();
@@ -2718,6 +2737,7 @@ fn session_case(
             .take()
             .ok_or("the session's stdout is not piped")?;
         let answer = case.provide.clone();
+        let cancel_target = case.cancel.clone();
         let writer = std::sync::Arc::clone(&shared);
         let read = thread::spawn(move || {
             let mut text = String::new();
@@ -2728,7 +2748,8 @@ fn session_case(
                 match reader.read_line(&mut line) {
                     Ok(0) => break,
                     Ok(_) => {
-                        if line.contains("\"type\":\"provider_call\"")
+                        if !answer.is_empty()
+                            && line.contains("\"type\":\"provider_call\"")
                             && let Ok(value) = serde_json::from_str::<Value>(line.trim())
                             && let Some(call) = value.get("call").and_then(Value::as_str)
                         {
@@ -2738,6 +2759,24 @@ fn session_case(
                             );
                             if let Ok(mut writer) = writer.lock() {
                                 let _ = writer.write_all(provide.as_bytes());
+                            }
+                        }
+                        if !cancel_target.is_empty()
+                            && line.contains("\"type\":\"accepted\"")
+                            && let Ok(value) = serde_json::from_str::<Value>(line.trim())
+                            && value.get("id").and_then(Value::as_str)
+                                == Some(cancel_target.as_str())
+                        {
+                            // The delay puts the cancel past the
+                            // command's start, into its long wait —
+                            // never before the running state is set.
+                            thread::sleep(Duration::from_millis(500));
+                            let cancel = format!(
+                                "{{\"v\":1,\"id\":\"{cancel_target}-cancel\",\
+                                 \"type\":\"cancel\",\"target\":\"{cancel_target}\"}}\n"
+                            );
+                            if let Ok(mut writer) = writer.lock() {
+                                let _ = writer.write_all(cancel.as_bytes());
                             }
                         }
                         text.push_str(&line);
@@ -2775,6 +2814,7 @@ fn session_case(
     // results' statuses are judged in order.
     let mut events: Vec<String> = Vec::new();
     let mut statuses: Vec<String> = Vec::new();
+    let mut durations: Vec<Option<i64>> = Vec::new();
     let mut summary_exit: Option<i64> = None;
     for line in stdout.lines() {
         let value: Value = serde_json::from_str(line)
@@ -2788,6 +2828,7 @@ fn session_case(
             && let Some(status) = value.get("status").and_then(Value::as_str)
         {
             statuses.push(status.to_owned());
+            durations.push(value.get("duration_ms").and_then(Value::as_i64));
         }
         if kind == "summary" {
             summary_exit = value.get("exit_code").and_then(Value::as_i64);
@@ -2815,6 +2856,23 @@ fn session_case(
             "result statuses {statuses:?}, want {:?}",
             case.statuses
         ));
+    }
+    // The interrupted result answered within the bound the row names:
+    // promptness against the cancelled wait's own, much longer timeout.
+    if let Some(bound) = case.prompt_ms {
+        let took = statuses
+            .iter()
+            .zip(&durations)
+            .find(|(status, _)| status.as_str() == "interrupted")
+            .and_then(|(_, ms)| *ms);
+        match took {
+            Some(ms) if ms <= bound as i64 => {}
+            other => {
+                return Err(format!(
+                    "the interrupted result took {other:?} ms, past prompt_ms={bound}"
+                ));
+            }
+        }
     }
     // A named cause code rides the wire: the interrupted command's
     // precedence reason or the summary's, both on stdout.

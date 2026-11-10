@@ -5,6 +5,7 @@
 mod audit;
 mod ax;
 mod backend;
+mod cancel;
 mod context;
 mod declare;
 mod dom;
@@ -25,6 +26,7 @@ mod tripwire;
 mod waits;
 
 pub use ax::{AxMatch, matches_over};
+pub use cancel::{Cancel, CancelState};
 pub use context::{CookieRecord, CookieWrite, ResponseRecord, RouteRule};
 pub use declare::{
     CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,

@@ -403,4 +403,9 @@ session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 even
 # The init-declared wall-clock budget runs out under a running command:
 # the command's result is interrupted and the session ends exit 3,
 # named `session-timeout`.
-session-deadline           mode=session doc=deadline exit=3 codes=session-timeout events=hello,ready,accepted,result,summary statuses=interrupted
+session-deadline           mode=session doc=deadline exit=3 codes=session-timeout events=hello,ready,accepted,result,summary statuses=interrupted prompt_ms=3000
+# A client cancel mid-wait interrupts the in-flight command promptly
+# (the result's duration beats the wait's own 8000 ms bound) and the
+# session keeps serving commands, on both classes.
+session-cancel-wait-light  mode=session doc=cancel-wait cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass
+session-cancel-wait-full   mode=session doc=cancel-wait class=full cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass

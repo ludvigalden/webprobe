@@ -223,6 +223,9 @@ impl CdpPage {
         self.gate(Capability::Dom)?;
         let started = Instant::now();
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             let read = self.state_probe(target)?;
             // Ambiguity errors at once: a locator that matches several
             // never waits its bound out, and never silently picks one.
@@ -255,6 +258,9 @@ impl CdpPage {
         let started = Instant::now();
         let mut last = None;
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             let sample = self.act_eval(target, body)?;
             self.resolved(target, &sample)?;
             if let Some(before) = last.clone()
@@ -358,6 +364,9 @@ impl CdpPage {
         let started = Instant::now();
         let mut quiet_since = Instant::now();
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             self.track_network();
             let inflight = self.net.as_ref().map(|net| net.inflight.len()).unwrap_or(0);
             if inflight <= max_inflight as usize {
@@ -388,6 +397,9 @@ impl CdpPage {
         self.gate(Capability::Animations)?;
         let started = Instant::now();
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             let read = self.animations_probe(within)?;
             if read.get("s").and_then(Json::as_i64) == Some(1) {
                 return Ok(elapsed_ms(started));
@@ -447,6 +459,9 @@ impl CdpPage {
         self.gate(Capability::Dom)?;
         let started = Instant::now();
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             let read = self.evaluate_json(
                 "(function(){if(!document.fonts)return JSON.stringify({s:1});\
                  return JSON.stringify({s:document.fonts.status==='loaded'?1:0});})()",

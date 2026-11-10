@@ -66,6 +66,11 @@ pub(crate) struct Run {
     /// The session's wall-clock budget ran out; the running command
     /// aborts at its next step boundary.
     pub(crate) session_deadline: bool,
+    /// The cancellation cell every abort source trips beside its
+    /// boundary flag: an armed driver wait returns within one poll
+    /// slice of a trip instead of at the wait's own deadline. Reset
+    /// before every command so a stale trip poisons nothing.
+    pub(crate) cancel: webprobe_driver::Cancel,
     /// The run returned its exit; a later signal changes nothing.
     pub(crate) finished: bool,
 }
@@ -122,6 +127,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         session_cancel: None,
         provider_answer: None,
         session_deadline: false,
+        cancel: webprobe_driver::Cancel::new(),
         finished: false,
     }));
     let mask = handled()?;

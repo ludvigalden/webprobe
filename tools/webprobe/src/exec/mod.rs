@@ -487,6 +487,11 @@ pub(crate) fn execute_segment(
         .cloned()
         .collect();
     let seeded_names: BTreeSet<String> = seeded.keys().cloned().collect();
+    // The session's cancellation cell rides with the walk: every abort
+    // source has tripped or will trip it beside its boundary flag, and
+    // the driver's wait loops observe it within one poll slice.
+    let cancel = crate::interrupt::lock(shared).cancel.clone();
+    driver.arm_cancel(cancel);
     let mut interp = Interp {
         shared,
         driver,
@@ -3836,6 +3841,12 @@ impl Interp<'_, '_> {
         detail: Detail,
         started: Instant,
     ) -> Result<Flow, Failure> {
+        if matches!(error, PageError::Cancelled) {
+            // A cancelled wait folds into exactly the failure the step
+            // boundary produces: no step record, the remaining steps
+            // record nothing — one observable interrupt behavior.
+            return Err(self.cancelled());
+        }
         if matches!(error, PageError::CapabilityRefused(_)) {
             let (code, message) =
                 step_error(&error).unwrap_or((Code::DriverCapabilityRefused, error.to_string()));
@@ -4005,6 +4016,17 @@ impl Interp<'_, '_> {
             return Err(Failure::session_cancelled(&target));
         }
         Ok(())
+    }
+
+    /// The failure a cancelled driver wait folds into: the boundary
+    /// flags in [`Interp::interrupted`]'s own order, since the token
+    /// trips only beside the flag that spells the failure. An armed
+    /// token no flag mirrors is infra, never a pass.
+    fn cancelled(&self) -> Failure {
+        match self.interrupted() {
+            Err(failure) => failure,
+            Ok(()) => Failure::infra("a cancelled wait observed no session abort state".to_owned()),
+        }
     }
 
     /// Carry the segment's top-level bindings into the session scope:

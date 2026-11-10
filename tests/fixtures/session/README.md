@@ -8,4 +8,8 @@ class. Feeding ends at the last line, so a case whose last command is
 not `close` judges the end-of-input abort path. The `overflow=1` row
 feeds one line past the 16 MiB cap from the harness itself. A row with
 `provide=` answers each `provider_call` event mid-stream with the
-row's JSON value, as a client serving a claimed provider would.
+row's JSON value, as a client serving a claimed provider would. A row
+with `cancel=<id>` sends the cancel for the named command once the
+wire accepts it, as a client cancelling an overlong wait would; its
+`prompt_ms=<bound>` bounds the interrupted result's duration against
+the cancelled wait's own timeout.

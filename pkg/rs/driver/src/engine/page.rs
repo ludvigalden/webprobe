@@ -42,6 +42,9 @@ pub struct EnginePage {
     frames: Vec<String>,
     viewport: Option<(u64, u64, Option<String>)>,
     shared_profile: bool,
+    /// The armed cancellation cell; untripped until a session abort
+    /// source trips it. One-shot runs keep the fresh cell.
+    cancel: crate::cancel::Cancel,
 }
 
 impl EnginePage {
@@ -61,6 +64,7 @@ impl EnginePage {
             frames: Vec::new(),
             viewport: None,
             shared_profile: false,
+            cancel: crate::cancel::Cancel::new(),
         }
     }
 
@@ -270,6 +274,10 @@ fn raw_key(spelling: &str) -> Result<String, PageError> {
 }
 
 impl BrowserDriver for EnginePage {
+    fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
+        self.cancel = cancel;
+    }
+
     fn open_context(&mut self) -> Result<(), PageError> {
         if self.context.is_some() {
             return Ok(());
@@ -949,6 +957,9 @@ impl BrowserDriver for EnginePage {
         };
         let started = Instant::now();
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             let held = if over_element {
                 let read = self.act_eval(target, body)?;
                 if read.get("z").is_some() {

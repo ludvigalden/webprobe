@@ -808,6 +808,9 @@ impl CdpPage {
         let mut methods: Vec<(String, String)> = Vec::new();
         let started = Instant::now();
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             while let Ok(event) = requests.try_recv() {
                 if let Some(theirs) = event.session_id.as_deref()
                     && theirs != session.session_id.as_str()
@@ -866,6 +869,9 @@ impl CdpPage {
                 // responseReceived; the read-back waits for it within
                 // the step's own bound.
                 let body = loop {
+                    if self.cancel.tripped() {
+                        return Err(PageError::Cancelled);
+                    }
                     let answer =
                         session.call("Network.getResponseBody", json!({ "requestId": id }));
                     match answer {
@@ -937,6 +943,9 @@ impl CdpPage {
         let mut name = None;
         let mut guid = String::new();
         loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
             while let Ok(event) = watch.begin.try_recv() {
                 if let Some(theirs) = event.session_id.as_deref()
                     && theirs != watch.session.as_str()

@@ -107,6 +107,10 @@ impl Holding {
 /// Record a failure the run must report; the first is kept and later
 /// ones join its message.
 pub(crate) fn fault(run: &mut Run, failure: Failure) {
+    // A fault must also reach a driver wait in flight: the token trips
+    // beside the flag, and the walk folds the fault in when the wait
+    // returns.
+    run.cancel.trip(webprobe_driver::CancelState::Cancel);
     match &mut run.fault {
         Some(first) => {
             first.message = format!("{}; also {}", first.message, failure.message);

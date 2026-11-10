@@ -383,6 +383,9 @@ impl Runner<'_> {
             browser: None,
         };
         interrupt::lock(self.shared).session_running = Some(id.to_owned());
+        // A stale trip from an earlier command must not cut this one's
+        // waits short: the cell resets the moment the command runs.
+        interrupt::lock(self.shared).cancel.reset();
         let walked = match self.page.as_mut() {
             Some(page) => exec::execute_segment(&mut execution, page, &mut self.scope),
             None => Err(Failure::infra("the session's browser is gone".to_owned())),

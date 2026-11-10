@@ -113,6 +113,8 @@ pub enum PageError {
     NavigationFailed(String),
     #[error("{0} did not happen within {1} ms")]
     TimedOut(String, u64),
+    #[error("the session aborted the wait: its client cancelled the command or its budget ran out")]
+    Cancelled,
     #[error("the {0} locator kind is outside the css=/testid= floor")]
     LocatorUnsupported(String),
     #[error("the locator {0:?} does not follow the locator grammar")]
@@ -181,6 +183,11 @@ pub const AXE_ROWS_CAP: usize = 512;
 /// The page operations the interpreter's steps need. One trait, one
 /// attached target behind it; implementations never degrade a refusal.
 pub trait BrowserDriver {
+    /// Arm the shared cancellation cell the session's abort sources
+    /// trip: an armed wait loop returns [`PageError::Cancelled`]
+    /// within one poll slice of the trip. A one-shot run never arms
+    /// it, so its waits answer only their own deadlines.
+    fn arm_cancel(&mut self, cancel: crate::cancel::Cancel);
     /// Open the run's next browser context: the jar and the pages of
     /// the block that follows belong to it.
     fn open_context(&mut self) -> Result<(), PageError>;
@@ -518,6 +525,9 @@ pub struct CdpPage {
     /// Whether the current session's CSS channel is on; per-session,
     /// like the sheet it carries.
     pub(crate) css_on: bool,
+    /// The armed cancellation cell; untripped until a session abort
+    /// source trips it. One-shot runs keep the fresh cell.
+    pub(crate) cancel: crate::cancel::Cancel,
 }
 
 /// What a context asks of the browser for every page it opens. Both
@@ -561,6 +571,7 @@ impl CdpPage {
             text_zoom: None,
             inspector_sheet: None,
             css_on: false,
+            cancel: crate::cancel::Cancel::new(),
         }
     }
 
@@ -1076,6 +1087,10 @@ fn list_row_of(row: &Json) -> Vec<Option<String>> {
 }
 
 impl BrowserDriver for CdpPage {
+    fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
+        self.cancel = cancel;
+    }
+
     fn open_context(&mut self) -> Result<(), PageError> {
         self.open_context_impl()
     }
