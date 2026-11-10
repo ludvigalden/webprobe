@@ -39,6 +39,7 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(&["probe"])
         .record()
         .ty("Forbid"),
+    NodeShape::new("har").under(&["probe"]).record().ty("Har"),
     NodeShape::new("import")
         .under(&["probe"])
         .source_import()

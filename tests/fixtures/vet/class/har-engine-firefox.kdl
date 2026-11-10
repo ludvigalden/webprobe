@@ -1,0 +1,10 @@
+// The `har` header under an engine whose declaration carries no
+// network events: the capture is refused at vet, before any lease.
+probe "har-engine-firefox" {
+    har #true
+    page {
+        goto "https://site.example.test/"
+        count "css=h1" as=headings
+        expect "${headings}" ge 1 label="headings present"
+    }
+}

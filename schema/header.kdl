@@ -96,6 +96,12 @@ schema webprobe version="0" {
             field items "list<Forbiddable>"
         }
 
+        // `har #true`: capture the run's browser network traffic as one
+        // HAR file in the run tree's `net/`. Off unless written.
+        object Har {
+            field enabled Bool
+        }
+
         object ImportReq {
             field path HostPath
             field namespace "optional<Ident>"
@@ -167,6 +173,11 @@ schema webprobe version="0" {
                 args
             }
         }
+    }
+
+    node har role=record type=Har {
+        parents probe
+        field enabled arg=0
     }
 
     node import role=source-import type=ImportReq {

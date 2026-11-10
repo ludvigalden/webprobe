@@ -276,6 +276,11 @@ pub(crate) struct Execution<'a> {
     pub(crate) downloads: PathBuf,
     /// The run tree's shots directory, where screenshot steps land.
     pub(crate) shots: PathBuf,
+    /// The `har` header's opt-in capture: one HAR of the run's browser
+    /// traffic at the end.
+    pub(crate) har: bool,
+    /// The run tree's net directory, where the `har` capture lands.
+    pub(crate) net: PathBuf,
     /// The secret registry every emitter and the leak scan share.
     pub(crate) secrets: SecretVault,
     /// How a `provider` step is served. `None` when nothing declared a
@@ -355,6 +360,8 @@ pub(crate) fn execute(
         providers,
         external,
         browser,
+        har,
+        net,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -374,6 +381,8 @@ pub(crate) fn execute(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        har: *har,
+        net: net.clone(),
         runid: runid.to_string(),
         class_source: (*class_source).to_owned(),
         queued_ms: *queued_ms,
@@ -421,6 +430,16 @@ pub(crate) fn execute(
             interp.allow_origin(&resolved);
         }
     }
+    // The capture arms before the first step, so no page's load burst is
+    // missed; the artifact itself lands at the verdict.
+    if interp.har
+        && let Err(error) = interp.driver.arm_har()
+    {
+        return Err(match step_error(&error) {
+            Some((code, message)) => Failure::coded(code, message),
+            None => backend_failure(error),
+        });
+    }
     interp.body(&program.body)?;
     interp.finish()
 }
@@ -450,6 +469,8 @@ pub(crate) fn execute_segment(
         providers,
         external,
         browser,
+        har,
+        net,
         ..
     } = execution;
     let seeded: BTreeMap<String, Val> = scope
@@ -484,6 +505,8 @@ pub(crate) fn execute_segment(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        har: *har,
+        net: net.clone(),
         runid: runid.to_string(),
         class_source: (*class_source).to_owned(),
         queued_ms: *queued_ms,
@@ -561,6 +584,10 @@ struct Interp<'a, 'p> {
     /// last shot written.
     shots: PathBuf,
     shot_seq: u64,
+    /// The `har` header's opt-in capture, and the run tree's `net`
+    /// directory its artifact lands in.
+    har: bool,
+    net: PathBuf,
     runid: String,
     class_source: String,
     queued_ms: u64,
@@ -851,6 +878,47 @@ impl Interp<'_, '_> {
                 .with_code(code),
         );
         Failure::coded(code, message)
+    }
+
+    /// Take the run's HAR, redact it, and land it in the run tree's
+    /// `net/` directory. A capture that cannot be taken, redacted or
+    /// written fails the run by name: an opt-in capture never ends as
+    /// silence.
+    fn write_har(&mut self) -> Result<(), Failure> {
+        if !self.har {
+            return Ok(());
+        }
+        let mut document = match self.driver.take_har() {
+            Ok(document) => document,
+            Err(error) => return Err(backend_failure(error)),
+        };
+        self.vault.redact(&mut document).map_err(|_| {
+            Failure::coded(
+                Code::RedactionFailed,
+                "secret bytes survived redaction".to_owned(),
+            )
+        })?;
+        std::fs::create_dir_all(&self.net).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", self.net.display()),
+            )
+        })?;
+        let path = self.net.join("har.har");
+        std::fs::write(&path, document.as_bytes()).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", path.display()),
+            )
+        })?;
+        if !path.is_file() {
+            return Err(Failure::coded(
+                Code::PersistenceFailed,
+                format!("{} did not land", path.display()),
+            ));
+        }
+        let sha256 = crate::input::sha256(document.as_bytes());
+        crate::run::record(self.shared, |provenance| provenance.set_har(&sha256))
     }
 
     /// One step. Infrastructure failures end the run; step errors are
@@ -4227,6 +4295,9 @@ impl Interp<'_, '_> {
     fn finish(mut self) -> Result<Vetted, Failure> {
         // The last guard observations before the verdict is decided.
         self.fire_guards()?;
+        // The `har` header's declared artifact lands before the verdict,
+        // so a green run never lacks its file.
+        self.write_har()?;
         let bound = self.vault.len() as u32;
         let hits = self.vault.scan(&self.events).map_err(|_| {
             Failure::coded(

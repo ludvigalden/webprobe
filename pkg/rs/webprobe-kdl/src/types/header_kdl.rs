@@ -126,6 +126,13 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct Har {
+        "enabled" => enabled: bool,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct ImportReq {
         "path" => path: HostPath,
         "namespace" => namespace: ::core::option::Option<Ident>,
@@ -148,5 +155,6 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Reserve as ::kdlith_engine::Shaped>::SHAPE,
     <Forbiddable as ::kdlith_engine::Shaped>::SHAPE,
     <Forbid as ::kdlith_engine::Shaped>::SHAPE,
+    <Har as ::kdlith_engine::Shaped>::SHAPE,
     <ImportReq as ::kdlith_engine::Shaped>::SHAPE,
 ];

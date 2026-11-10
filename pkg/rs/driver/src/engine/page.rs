@@ -1039,6 +1039,21 @@ impl BrowserDriver for EnginePage {
         Ok(Vec::new())
     }
 
+    fn arm_har(&mut self) -> Result<(), PageError> {
+        // Vet refuses the `har` header under an engine first; this is
+        // the fail-closed residual of a check that never reached the
+        // driver.
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
+    fn take_har(&mut self) -> Result<String, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
     fn read_cookies(
         &mut self,
         _name: Option<&str>,

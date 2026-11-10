@@ -1,0 +1,13 @@
+// The `har` header: one HAR of the run's browser traffic in the run
+// tree's `net/`, redacted through the secret funnel like every text
+// artifact.
+probe "exec-har" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    har #true
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        expect "${heading}" ne "" label="heading read"
+    }
+}

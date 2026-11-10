@@ -11,6 +11,7 @@ mod dom;
 pub mod engine;
 mod error;
 mod geometry;
+mod har;
 mod interact;
 pub mod launch;
 pub mod page;

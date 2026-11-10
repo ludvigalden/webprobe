@@ -372,6 +372,13 @@ pub trait BrowserDriver {
     /// external guard. A page whose network watch could not arm answers
     /// the error, never silence.
     fn take_request_urls(&mut self) -> Result<Vec<String>, PageError>;
+    /// Arm the run-wide HAR capture: the browser's network events
+    /// accumulate from here on, across every page and context, for one
+    /// HAR at the run's end.
+    fn arm_har(&mut self) -> Result<(), PageError>;
+    /// The accumulated HAR 1.2 document, every buffered entry folded
+    /// in. Refused when no capture was armed.
+    fn take_har(&mut self) -> Result<String, PageError>;
 
     /// The context's cookies, matched to `url` by the browser's own jar
     /// semantics; a `name` that matches zero or several is an error.
@@ -492,6 +499,8 @@ pub struct CdpPage {
     /// The request channel the external guard observes: its own
     /// subscription, so draining it never touches the idle accounting's.
     pub(crate) requests: Option<std::sync::mpsc::Receiver<crate::transport::Event>>,
+    /// The run-wide HAR recorder, armed by the `har` header's opt-in.
+    pub(crate) har: Option<crate::har::HarWatch>,
     /// A persistent-profile run shares the browser's own default
     /// context: its jar is the reused profile's, so no context is
     /// created or disposed.
@@ -546,6 +555,7 @@ impl CdpPage {
             net: None,
             net_error: None,
             requests: None,
+            har: None,
             shared_profile: false,
             policy: ContextPolicy::default(),
             text_zoom: None,
@@ -1108,6 +1118,7 @@ impl BrowserDriver for CdpPage {
         self.net = None;
         self.net_error = None;
         self.responses = None;
+        // The HAR recorder is run-wide: a page closing never drops it.
         if let Some(session) = self.session.take() {
             self.driver.close_target(&session)?;
         }
@@ -1874,6 +1885,27 @@ impl BrowserDriver for CdpPage {
 
     fn take_request_urls(&mut self) -> Result<Vec<String>, PageError> {
         self.take_request_urls()
+    }
+
+    fn arm_har(&mut self) -> Result<(), PageError> {
+        self.gate(Capability::NetworkEvents)?;
+        let transport = self.driver.transport();
+        self.har = Some(crate::har::HarWatch::new(
+            transport.subscribe("Network.requestWillBeSent"),
+            transport.subscribe("Network.responseReceived"),
+            transport.subscribe("Network.loadingFinished"),
+            transport.subscribe("Network.loadingFailed"),
+        ));
+        Ok(())
+    }
+
+    fn take_har(&mut self) -> Result<String, PageError> {
+        match self.har.as_mut() {
+            Some(har) => Ok(har.document()),
+            None => Err(PageError::CapabilityRefused(
+                Capability::NetworkEvents.spelling(),
+            )),
+        }
     }
 
     fn read_cookies(

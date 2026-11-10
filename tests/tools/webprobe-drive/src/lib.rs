@@ -319,6 +319,11 @@ pub fn run() -> ExitCode {
                 .map(str::to_owned)
                 .unwrap_or_default(),
             serve_healthy: row.options.iter().any(|o| o == "serve-healthy=1"),
+            har: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("har="))
+                .and_then(|count| count.parse::<i64>().ok()),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -414,6 +419,9 @@ struct Case {
     /// Every serve record must carry a command and the first-healthy
     /// duration its health wait recorded.
     serve_healthy: bool,
+    /// The `har` header's capture: how many entries `net/har.har` must
+    /// hold, every entry a request with a url and a response status.
+    har: Option<i64>,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
@@ -2123,6 +2131,9 @@ fn exec_case(
     if case.serve_healthy {
         check_serve_health(&record)?;
     }
+    if let Some(min) = case.har {
+        check_har(&runs, &record, min)?;
+    }
     if case.cells.is_some() || case.cells_skipped.is_some() {
         check_cells(&result, case.cells, case.cells_skipped)?;
     }
@@ -2236,6 +2247,44 @@ fn check_secret(secret: &str, stdout: &[u8], stderr: &str, runs: &Path) -> Resul
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// The `har` header's declared artifact: one HAR in `net/`, its every
+/// entry a request with a url and a response status, and `run.json`
+/// declaring it.
+fn check_har(runs: &Path, record: &Value, min: i64) -> Result<(), String> {
+    let har = run_file(runs, "har.har").map_err(|why| format!("net/har.har: {why}"))?;
+    let entries = har
+        .pointer("/log/entries")
+        .and_then(Value::as_array)
+        .ok_or("net/har.har names no log.entries")?;
+    if (entries.len() as i64) < min {
+        return Err(format!(
+            "net/har.har holds {} entries, want at least {min}",
+            entries.len()
+        ));
+    }
+    for entry in entries {
+        let url = entry
+            .pointer("/request/url")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if url.is_empty() {
+            return Err("a HAR entry names no request url".to_owned());
+        }
+        match entry.pointer("/response/status").and_then(Value::as_i64) {
+            Some(status) if (0..1000).contains(&status) => {}
+            other => {
+                return Err(format!(
+                    "the HAR entry for {url:?} carries response status {other:?}"
+                ));
+            }
+        }
+    }
+    if record.pointer("/har/path").and_then(Value::as_str) != Some("net/har.har") {
+        return Err(format!("run.json declares no har artifact: {record:?}"));
+    }
+    Ok(())
 }
 
 /// A command serve's record: the executable webprobe spawned, the

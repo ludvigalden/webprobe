@@ -35,6 +35,7 @@ schema webprobe version="0" {
         children serve
         children reserve
         children forbid
+        children har
         children import
         children context
         children page

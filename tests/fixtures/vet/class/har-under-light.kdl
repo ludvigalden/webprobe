@@ -1,0 +1,13 @@
+// The `har` header under `class light`: the light engine observes
+// network events (recorded against lightpanda 1.0.2), so the capture
+// is admitted there — the same document refused under an engine that
+// lacks the capability (the engine rows below).
+probe "har-under-light" {
+    class light
+    har #true
+    page {
+        goto "https://site.example.test/"
+        count "css=h1" as=headings
+        expect "${headings}" ge 1 label="headings present"
+    }
+}

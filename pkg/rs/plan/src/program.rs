@@ -904,6 +904,9 @@ pub struct Program {
     pub serves: Vec<Serve>,
     pub params: Vec<Param>,
     pub guards: Guards,
+    /// The `har` header: capture the run's browser traffic as one HAR
+    /// file in the run tree's `net/`. Off unless written.
+    pub har: bool,
     pub process: ProcessOptions,
     pub body: Vec<Step>,
 }
@@ -1048,6 +1051,7 @@ const STRUCTURAL: &[&str] = &[
     "serve",
     "reserve",
     "forbid",
+    "har",
     "import",
     // Process and context options.
     "persistent-profile",
@@ -1153,6 +1157,7 @@ pub(crate) fn build(
     base: Option<String>,
     serves: Vec<Serve>,
     guards: Guards,
+    har: bool,
 ) -> Program {
     let starts: Vec<At> = match lowering.probe() {
         Some(probe) => vec![probe],
@@ -1197,6 +1202,7 @@ pub(crate) fn build(
         serves,
         params,
         guards,
+        har,
         process,
         body,
     }

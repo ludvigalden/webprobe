@@ -1,0 +1,8 @@
+probe "har" {
+    har #true
+    page {
+        goto "https://site.example.test/"
+        count "css=h1" as=headings
+        expect "${headings}" ge 1 label="headings present"
+    }
+}

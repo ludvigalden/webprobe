@@ -362,6 +362,15 @@ exec-pair-signal-vacuous         mode=exec-signal doc=pair-signal-vacuous signal
 exec-pair-crash-error            mode=exec-crash doc=pair-crash-error exit=4 codes=backend-crashed
 exec-pair-crash-fail             mode=exec-crash doc=pair-crash-fail exit=4 codes=backend-crashed
 exec-pair-crash-vacuous          mode=exec-crash doc=pair-crash-vacuous exit=4 codes=backend-crashed
+# The `har` header: opt-in capture of the run's browser traffic as one
+# HAR in the run tree's `net/`. Both classes observe network events, so
+# both capture; the engines that cannot are refused at vet by name; and
+# a secret riding a request url never reaches any artifact or stream.
+exec-har-full               mode=exec doc=har class=full exit=0 har=1
+exec-har-light              mode=exec doc=har class=light exit=0 har=1
+exec-har-secret             mode=exec doc=har-secret class=full exit=0 har=1 args=--set,api-token=drive-har-secret-9d41c7 secret=drive-har-secret-9d41c7
+exec-har-engine             mode=exec doc=har class=full args=--engine,firefox exit=2 codes=engine-lacks-capability
+
 # The diff verb over two real captured runs: one passing document and
 # one failing on the same step paths, captured back to back against one
 # served page, then compared — changed 1, identical 0, absent operand

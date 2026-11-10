@@ -4,7 +4,7 @@
 
 use super::Item;
 use crate::types::{
-    Base, ClassDecl, Forbid, Guard, Param, Reserve, Root, Serve, Timeouts, WaitCap,
+    Base, ClassDecl, Forbid, Guard, Har, Param, Reserve, Root, Serve, Timeouts, WaitCap,
 };
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
@@ -18,4 +18,5 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record::<Serve>(),
     ::kdlith_engine::Handler::record::<Reserve>(),
     ::kdlith_engine::Handler::record::<Forbid>(),
+    ::kdlith_engine::Handler::record::<Har>(),
 ];

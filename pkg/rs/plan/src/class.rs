@@ -86,6 +86,9 @@ const NEEDS: &[(&str, Need)] = &[
     ("base", Need::None),
     ("root", Need::None),
     ("guard", Need::Form),
+    // The run-wide capture rides the browser's network events; a class
+    // or engine that cannot observe them refuses the header.
+    ("har", Need::Flags(NETWORK_EVENTS)),
     ("timeout", Need::None),
     ("param", Need::None),
     ("serve", Need::None),

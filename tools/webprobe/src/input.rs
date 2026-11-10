@@ -229,6 +229,11 @@ impl Provenance {
         self.value["class_source"] = json!(source);
     }
 
+    /// The `har` header's captured artifact, once its bytes landed.
+    pub(crate) fn set_har(&mut self, sha256: &str) {
+        self.value["har"] = json!({ "path": "net/har.har", "sha256": sha256 });
+    }
+
     /// The record as it stands, for the interim write of a stage.
     pub(crate) fn record(&self) -> &serde_json::Value {
         &self.value

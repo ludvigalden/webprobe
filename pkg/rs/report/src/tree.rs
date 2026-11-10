@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 pub const SCHEMA_VERSION: u8 = 1;
 
 /// The reserved subdirectories of a run tree. They are created empty so
-/// the tree every run leaves is the tree the design names; `net` is
-/// reserved for response captures.
+/// the tree every run leaves is the tree the design names; `net` holds
+/// the `har` header's opt-in capture.
 const SUBDIRS: [&str; 4] = ["shots", "downloads", "net", "logs"];
 
 /// One run's artifact directory, created exclusively: two runs never

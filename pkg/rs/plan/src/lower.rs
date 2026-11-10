@@ -290,7 +290,13 @@ fn lower_document(
     if !lowering.refusals.is_empty() {
         return Err(LowerError::Refused(lowering.refusals.into_sorted()));
     }
-    let program = crate::program::build(&lowering, header.base.clone(), serves, header.guards);
+    let program = crate::program::build(
+        &lowering,
+        header.base.clone(),
+        serves,
+        header.guards,
+        header.har,
+    );
     Ok(Plan {
         class: header.class,
         class_source: header.class_source,
@@ -325,6 +331,8 @@ pub(crate) struct Header {
     pub(crate) has_base: bool,
     pub(crate) base: Option<String>,
     pub(crate) guards: Guards,
+    /// The `har` header's opt-in capture.
+    pub(crate) har: bool,
     pub(crate) forbid_eval: bool,
     pub(crate) forbid_duration_waits: bool,
     pub(crate) forbid_optional: bool,
@@ -337,7 +345,7 @@ pub(crate) struct Lowering<'f, 'r> {
 
 /// Header items a probe may write at most once.
 const SINGLE_HEADERS: &[&str] = &[
-    "class", "wait-cap", "base", "root", "guard", "timeout", "reserve",
+    "class", "wait-cap", "base", "root", "guard", "timeout", "reserve", "har",
 ];
 
 impl<'r> Lowering<'_, 'r> {
@@ -371,6 +379,7 @@ impl<'r> Lowering<'_, 'r> {
             has_base: false,
             base: None,
             guards: Guards::default(),
+            har: false,
             forbid_eval: false,
             forbid_duration_waits: false,
             forbid_optional: false,
@@ -464,6 +473,9 @@ impl<'r> Lowering<'_, 'r> {
                     if header.base.is_none() {
                         header.base = Some(base.url.as_str().to_owned());
                     }
+                }
+                Some(Item::Har(har)) => {
+                    header.har = har.enabled;
                 }
                 Some(Item::Forbid(forbid)) => {
                     use webprobe_kdl::types::Forbiddable;
