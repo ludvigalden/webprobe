@@ -467,11 +467,13 @@ impl CdpPage {
         }
     }
 
-    /// `init-script`: install on the context's pages from here on, and
-    /// on the current page now, should one be open.
+    /// `init-script`: install on the current context's pages from here
+    /// on, and on the current page now, should one be open.
     pub(crate) fn add_init_script(&mut self, script: &str) -> Result<(), PageError> {
         self.gate(Capability::Js)?;
-        self.init_scripts.push(script.to_owned());
+        if let Some(context) = self.context_mut() {
+            context.init_scripts.push(script.to_owned());
+        }
         if self.session.is_some() {
             self.apply_init_scripts()?;
         }
@@ -480,10 +482,10 @@ impl CdpPage {
 
     /// Install every context init script on a freshly attached page.
     pub(crate) fn apply_init_scripts(&mut self) -> Result<(), PageError> {
-        if self.init_scripts.is_empty() {
-            return Ok(());
-        }
-        let scripts = self.init_scripts.clone();
+        let scripts = match self.context() {
+            Some(context) if !context.init_scripts.is_empty() => context.init_scripts.clone(),
+            _ => return Ok(()),
+        };
         for script in &scripts {
             self.session()?
                 .call(

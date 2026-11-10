@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"context-light-refused"}
+{"v":1,"id":"c2","type":"run","kdl":"context \"a\" { page \"a1\" { goto \"{{BASE}}/\" } }"}
+{"v":1,"id":"c3","type":"run","kdl":"goto \"{{BASE}}/\"\ntext \"css=h1\" as=heading\nexpect \"${heading}\" eq \"Exec fixture\""}
+{"v":1,"id":"c4","type":"close"}

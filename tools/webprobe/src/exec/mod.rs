@@ -492,6 +492,10 @@ pub(crate) fn execute_segment(
     // the driver's wait loops observe it within one poll slice.
     let cancel = crate::interrupt::lock(shared).cancel.clone();
     driver.arm_cancel(cancel);
+    // A session's commands each start from the default context: the
+    // pointer the previous command left on a named context resets here,
+    // so the next bare segment runs in the default context's page.
+    driver.enter_default_context();
     let mut interp = Interp {
         shared,
         driver,
@@ -705,9 +709,17 @@ impl Interp<'_, '_> {
             self.driver
                 .set_context_policy(webprobe_driver::ContextPolicy {
                     ignore_https_errors: self.ignore_https_errors,
-                    block_service_workers: false,
+                    service_workers: None,
                 });
-            if let Err(error) = self.driver.open_context() {
+            // A session's implicit context is the persistent default
+            // (opened once, re-entered after); a one-shot run's is a
+            // fresh context the page block closes with.
+            let outcome = if self.session.is_some() {
+                self.driver.open_named_context(None).map(|_| ())
+            } else {
+                self.driver.open_context()
+            };
+            if let Err(error) = outcome {
                 let detail = self.detail(&info);
                 return self.failed(error, &info, detail, started);
             }
@@ -1021,40 +1033,49 @@ impl Interp<'_, '_> {
             | Step::Env { .. } => self.value(step),
             Step::Print { .. } => self.print(step),
             Step::Context {
-                children,
+                name,
                 service_workers,
+                children,
                 ..
             } => {
                 self.scopes.push(BTreeMap::new());
                 self.contexts += 1;
-                // The context's browser side opens before its first step
-                // and closes after its last, on every way out.
-                self.driver
-                    .set_context_policy(webprobe_driver::ContextPolicy {
-                        ignore_https_errors: self.ignore_https_errors,
-                        block_service_workers: matches!(
-                            service_workers,
-                            Some(webprobe_kdl::types::ServiceWorkers::Block)
-                        ),
-                    });
-                let opened = self.driver.open_context();
+                // The context opens before its first step. A one-shot
+                // run closes it after its last step on every way out; a
+                // session's named contexts persist past the block to
+                // session end, and an unnamed one addresses the default.
+                let policy = webprobe_driver::ContextPolicy {
+                    ignore_https_errors: self.ignore_https_errors,
+                    service_workers: *service_workers,
+                };
+                self.driver.set_context_policy(policy);
+                let session = self.session.is_some();
+                let opened = if session {
+                    self.driver.open_named_context(name.as_deref())
+                } else {
+                    self.driver.open_context().map(|()| false)
+                };
                 let flow = match opened {
                     Err(error) => {
                         let info = info(step);
                         let detail = self.detail(&info);
                         self.failed(error, &info, detail, Instant::now())
                     }
-                    Ok(()) => {
+                    Ok(_) => {
                         let flow = self.sequence(children);
-                        let closed = self.driver.close_context();
-                        match (flow, closed) {
-                            (Ok(flow), Ok(())) => Ok(flow),
-                            (Ok(_), Err(error)) => {
-                                let info = info(step);
-                                let detail = self.detail(&info);
-                                self.failed(error, &info, detail, Instant::now())
+                        if session {
+                            flow
+                        } else {
+                            let closed = self.driver.close_context();
+                            match (flow, closed) {
+                                (Ok(flow), Ok(())) => Ok(flow),
+                                (Ok(_), Err(error)) => {
+                                    let info = info(step);
+                                    let detail = self.detail(&info);
+                                    self.failed(error, &info, detail, Instant::now())
+                                }
+                                (Err(failure), _) => Err(failure),
                             }
-                            (Err(failure), _) => Err(failure),
                         }
                     }
                 };

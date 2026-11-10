@@ -196,20 +196,21 @@ pub fn lower(
     command_line: Option<Class>,
     engine: Option<(&str, &Declaration)>,
 ) -> Result<Plan, LowerError> {
-    lower_document(reading, root, light, command_line, engine, true)
+    lower_document(reading, root, light, command_line, engine, false)
 }
 
 /// Lower one session segment: the same rules as a document, except a
 /// segment may execute no check at all — setup segments are the normal
 /// session shape, and vacuity is judged over the session, not the
-/// segment.
+/// segment — and a named context is always a second one beside the
+/// session's persistent default.
 pub fn lower_segment(
     reading: &Reading<Item>,
     root: &Path,
     light: &Declaration,
     command_line: Option<Class>,
 ) -> Result<Plan, LowerError> {
-    lower_document(reading, root, light, command_line, None, false)
+    lower_document(reading, root, light, command_line, None, true)
 }
 
 fn lower_document(
@@ -218,8 +219,10 @@ fn lower_document(
     light: &Declaration,
     command_line: Option<Class>,
     engine: Option<(&str, &Declaration)>,
-    refuse_vacuous: bool,
+    segment: bool,
 ) -> Result<Plan, LowerError> {
+    // A whole document refuses its own vacuity; a segment never does.
+    let refuse_vacuous = !segment;
     if reading.failed() {
         return Err(LowerError::Inconsistent(
             "lowering needs a reading that did not fail".to_owned(),
@@ -235,6 +238,7 @@ fn lower_document(
         forest: &forest,
         reading,
         refusals: Refusals::default(),
+        segment,
     };
     let mut header = lowering.header();
     if let Some(class) = command_line {
@@ -341,6 +345,11 @@ pub(crate) struct Lowering<'f, 'r> {
     pub(crate) forest: &'f Forest<'r>,
     pub(crate) reading: &'r Reading<Item>,
     pub(crate) refusals: Refusals,
+    /// A session segment, not a whole document: a named context here is
+    /// always a second one beside the session's persistent default, so
+    /// the class judgement gates it on multi-browser-context; a
+    /// one-shot document's contexts stay sequential and ungated.
+    pub(crate) segment: bool,
 }
 
 /// Header items a probe may write at most once.
@@ -715,6 +724,15 @@ impl<'r> Lowering<'_, 'r> {
                 }
                 Need::Flags(needs) => needs.union(locators),
                 Need::None | Need::Form => locators,
+            };
+            // In a session segment a named context persists beside the
+            // default context that always stands, so it needs a second
+            // live browser context; a document's contexts are
+            // sequential blocks, and an unnamed one never is a second.
+            let needs = if self.segment && name == "context" && node.arg(0).is_some() {
+                needs.with(Capability::MultiBrowserContext)
+            } else {
+                needs
             };
             let (no, pending) = light.missing(needs);
             if !no.is_empty() {

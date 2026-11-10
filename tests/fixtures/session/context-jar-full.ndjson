@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"full","label":"context-jar"}
+{"v":1,"id":"c2","type":"run","kdl":"context \"a\" { page \"a1\" { goto \"{{BASE}}/ctx-a\"\nset-cookie \"wp-ctx\" \"in-a\" url=\"{{BASE}}/\"\ncookies as=ja\nexpect \"${ja.count}\" eq 1 label=\"the cookie sits in context a's jar\" } }"}
+{"v":1,"id":"c3","type":"run","kdl":"context \"b\" { page \"b1\" { goto \"{{BASE}}/ctx-b\"\ncookies as=jb\nexpect \"${jb.count}\" eq 0 label=\"context b's jar never saw it\" } }"}
+{"v":1,"id":"c4","type":"close"}

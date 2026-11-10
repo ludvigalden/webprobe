@@ -409,3 +409,13 @@ session-deadline           mode=session doc=deadline exit=3 codes=session-timeou
 # session keeps serving commands, on both classes.
 session-cancel-wait-light  mode=session doc=cancel-wait cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass
 session-cancel-wait-full   mode=session doc=cancel-wait class=full cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass
+# Named browser contexts in session segments: a named context and its
+# page persist by name across commands (the re-entered page still sits
+# at the url the first command navigated it to), and two live contexts
+# hold isolated jars (the cookie written in context a never reaches
+# context b). Lightpanda 1.0.2 refuses a second browser context
+# outright (recorded probe), so the light row pins the fail-closed
+# named refusal — the command is invalid, and the session continues.
+session-context-full       mode=session doc=context-journey-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
+session-context-jar-full   mode=session doc=context-jar-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
+session-context-light-refused mode=session doc=context-light-refused exit=3 events=hello,queue,lease,ready,accepted,result,summary statuses=invalid,pass

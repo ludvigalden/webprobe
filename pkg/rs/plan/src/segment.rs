@@ -1,17 +1,20 @@
 //! Session segments: wrapper, typed-op lowering, top-level rules.
 
 /// The nodes a segment's top level may not hold: the probe header
-/// is fixed at `init`, a segment-level `matrix` has no whole-run
-/// plan, and the page model holds one context.
-pub const FORBIDDEN: [&str; 13] = [
+/// is fixed at `init`, and a segment-level `matrix` has no whole-run
+/// plan.
+pub const FORBIDDEN: [&str; 12] = [
     "probe", "class", "wait-cap", "base", "root", "guard", "timeout", "param", "serve", "reserve",
-    "forbid", "matrix", "context",
+    "forbid", "matrix",
 ];
 
 /// The nodes a segment's top level may hold directly under the implicit
-/// probe: the probe-body vocabulary minus the forbidden headers.
-pub const PROBE_LEVEL: [&str; 8] = [
+/// probe: the probe-body vocabulary minus the forbidden headers. A
+/// `context` block stands at the probe level, never inside the implicit
+/// `page` the bare page-level steps wrap into.
+pub const PROBE_LEVEL: [&str; 9] = [
     "import",
+    "context",
     "page",
     "let",
     "const-from",

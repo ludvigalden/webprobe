@@ -290,6 +290,24 @@ impl BrowserDriver for EnginePage {
         Ok(())
     }
 
+    fn open_named_context(&mut self, name: Option<&str>) -> Result<bool, PageError> {
+        // The engines declare no multi-browser-context capability, so a
+        // named context never reaches here vetted; refusing by name is
+        // the fail-closed answer if one ever does.
+        if name.is_some() {
+            return Err(PageError::CapabilityRefused("multi-browser-context"));
+        }
+        if self.context.is_some() {
+            return Ok(true);
+        }
+        self.open_context()?;
+        Ok(false)
+    }
+
+    fn enter_default_context(&mut self) {
+        // One context is all an engine holds; the default is it.
+    }
+
     fn close_context(&mut self) -> Result<(), PageError> {
         self.parked.clear();
         self.current = None;

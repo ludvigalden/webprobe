@@ -50,6 +50,7 @@ capabilities! {
     PointerCoordinate => "pointer-coordinate",
     ScrollCoordinate => "scroll-coordinate",
     MultiPageContext => "multi-page-context",
+    MultiBrowserContext => "multi-browser-context",
     PersistentProfile => "persistent-profile",
     Extensions => "extensions",
     ClientCert => "client-cert",

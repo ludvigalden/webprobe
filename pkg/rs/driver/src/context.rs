@@ -1,7 +1,6 @@
-//! The context and page model: one browser context owns a jar and its
-//! pages share it; pages open, park and re-enter by name. The jar,
-//! storage, emulation and download operations live here beside the
-//! lifecycle they serve.
+//! The context and page model: each browser context owns a jar and its
+//! pages share it; the default and the named contexts stand beside each
+//! other, and pages park and re-enter by name inside their own.
 
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -59,8 +58,8 @@ pub struct ResponseRecord {
     pub body: String,
 }
 
-/// A parked page of the current context: everything a live page holds,
-/// saved while another page is current.
+/// A parked page of one context: everything a live page holds, saved
+/// while another page is current.
 pub(crate) struct Parked {
     pub(crate) name: Option<String>,
     session: Session,
@@ -75,6 +74,48 @@ pub(crate) struct Parked {
     css_on: bool,
 }
 
+/// One browser context the run or session holds: the name a session
+/// re-enters it by (`None` for the default), the CDP context id (`None`
+/// where the browser's own default context is shared), its parked
+/// pages, and the settings its pages open under. The jar belongs to
+/// the context; its pages share it.
+pub(crate) struct ContextState {
+    pub(crate) name: Option<String>,
+    pub(crate) id: Option<String>,
+    pub(crate) parked: Vec<Parked>,
+    /// The context's route rules, shared with its router threads.
+    pub(crate) routes: Arc<Mutex<Vec<RouteRule>>>,
+    /// The context's extra request headers.
+    pub(crate) extra_headers: Vec<(String, String)>,
+    /// The context's init scripts, installed on every page it opens.
+    pub(crate) init_scripts: Vec<String>,
+    /// The context's viewport, applied at every page open.
+    pub(crate) viewport: Option<(u64, u64, Option<String>)>,
+    /// The policy the context opened with, applied to every page it
+    /// opens; a session re-entry compares against it.
+    pub(crate) policy: crate::page::ContextPolicy,
+    /// The context's text zoom, a percent of the root font size; 100
+    /// is the unaugmented size. The sheet lives in one document, so
+    /// every navigation re-applies it.
+    pub(crate) text_zoom: Option<u64>,
+}
+
+impl ContextState {
+    fn new(name: Option<String>, id: Option<String>, policy: crate::page::ContextPolicy) -> Self {
+        Self {
+            name,
+            id,
+            parked: Vec::new(),
+            routes: Arc::new(Mutex::new(Vec::new())),
+            extra_headers: Vec::new(),
+            init_scripts: Vec::new(),
+            viewport: None,
+            policy,
+            text_zoom: None,
+        }
+    }
+}
+
 /// The download a `download` container watches for.
 pub(crate) struct DownloadWatch {
     dir: std::path::PathBuf,
@@ -84,32 +125,99 @@ pub(crate) struct DownloadWatch {
 }
 
 impl CdpPage {
-    /// Open the run's next browser context. Sequential contexts each
-    /// create, and dispose at their end, their own: the jar and storage
-    /// partition belong to the context, never to the run. A
-    /// persistent-profile run instead uses the browser's own default
-    /// context — the reused profile's jar is the jar the run shares.
+    /// Open the run's next browser context: the jar and storage
+    /// partition belong to the context, never to the run. One context
+    /// at a time — a context opened while another is live is refused —
+    /// and a persistent-profile run instead uses the browser's own
+    /// default context, whose jar is the reused profile's.
     pub(crate) fn open_context_impl(&mut self) -> Result<(), PageError> {
-        if self.context.is_some() || self.session.is_some() || !self.parked.is_empty() {
+        if !self.contexts.is_empty() {
             return Err(PageError::Backend(Error::Protocol(
                 "a context opened while another is live".into(),
             )));
         }
-        if !self.shared_profile {
-            self.context = Some(self.driver.create_context().map_err(backend)?);
-        }
+        let id = if self.shared_profile {
+            None
+        } else {
+            Some(self.driver.create_context().map_err(backend)?)
+        };
+        let policy = self.pending_policy;
+        self.contexts.push(ContextState::new(None, id, policy));
+        self.current = self.contexts.len() - 1;
         Ok(())
     }
 
+    /// Open the session's context `name` names, or re-enter the context
+    /// that name already opened (the answer says which); an unnamed
+    /// context addresses the session's persistent default. A named
+    /// context persists until the session ends — nothing here closes
+    /// one. Re-entry carries exactly the options the context opened
+    /// with, and the browser-process options freeze at the session's
+    /// first context.
+    pub(crate) fn open_named_context_impl(
+        &mut self,
+        name: Option<&str>,
+    ) -> Result<bool, PageError> {
+        let policy = self.pending_policy;
+        match policy.ignore_https_errors {
+            stance if self.process_stance.is_none() => self.process_stance = Some(stance),
+            stance if self.process_stance != Some(stance) => {
+                return Err(PageError::ProcessOptionsFrozen(match name {
+                    Some(name) => format!("context {name:?}"),
+                    None => "the default context".to_owned(),
+                }));
+            }
+            _ => {}
+        }
+        let reenter = |page: &mut Self, at: usize| {
+            if page.contexts[at].policy != policy {
+                return Err(PageError::ContextOptionsDiffer(
+                    page.contexts[at]
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| "the default context".to_owned()),
+                ));
+            }
+            page.park_current_into_context();
+            page.current = at;
+            Ok(true)
+        };
+        let create = |page: &mut Self, name: Option<String>| -> Result<bool, PageError> {
+            if !page.contexts.is_empty() {
+                page.gate(Capability::MultiBrowserContext)?;
+            }
+            // A persistent-profile run shares the browser's own default
+            // context only; a named context beside it is its own.
+            let id = if page.shared_profile && name.is_none() {
+                None
+            } else {
+                Some(page.driver.create_context().map_err(backend)?)
+            };
+            page.contexts.push(ContextState::new(name, id, policy));
+            page.current = page.contexts.len() - 1;
+            Ok(false)
+        };
+        match name {
+            Some(name) => match self
+                .contexts
+                .iter()
+                .position(|context| context.name.as_deref() == Some(name))
+            {
+                Some(at) => reenter(self, at),
+                None => create(self, Some(name.to_owned())),
+            },
+            None => match self.default_at() {
+                Some(at) => reenter(self, at),
+                None => create(self, None),
+            },
+        }
+    }
+
     /// Close the current context: every page it holds, then the context
-    /// itself. Runs on every way out of the context block.
+    /// itself. The one-shot context block runs this on every way out; a
+    /// session never does — its named contexts persist to session end.
     pub(crate) fn close_context_impl(&mut self) -> Result<(), PageError> {
         let mut first = None;
-        for page in self.parked.drain(..) {
-            if let Err(error) = self.driver.close_target(&page.session) {
-                first.get_or_insert(error);
-            }
-        }
         if let Some(session) = self.session.take() {
             self.current_name = None;
             self.frames.clear();
@@ -121,16 +229,21 @@ impl CdpPage {
                 first.get_or_insert(error);
             }
         }
-        if let Some(context) = self.context.take() {
-            self.extra_headers.clear();
-            self.init_scripts.clear();
-            self.viewport = None;
-            self.text_zoom = None;
-            self.inspector_sheet = None;
-            self.css_on = false;
-            self.download = None;
-            self.policy = crate::page::ContextPolicy::default();
-            if let Err(error) = self.driver.dispose_context(&context) {
+        let context = if self.current < self.contexts.len() {
+            Some(self.contexts.remove(self.current))
+        } else {
+            None
+        };
+        self.current = 0;
+        if let Some(context) = context {
+            for page in context.parked {
+                if let Err(error) = self.driver.close_target(&page.session) {
+                    first.get_or_insert(error);
+                }
+            }
+            if let Some(id) = context.id
+                && let Err(error) = self.driver.dispose_context(&id)
+            {
                 first.get_or_insert(error);
             }
         }
@@ -141,13 +254,13 @@ impl CdpPage {
     /// `name` names. The context's routes, extra headers and viewport
     /// apply at open. Returns whether an existing page was re-entered.
     pub(crate) fn open_page_named(&mut self, name: Option<&str>) -> Result<bool, PageError> {
-        if self.context.is_none() && !self.shared_profile {
+        if self.contexts.is_empty() {
             return Err(PageError::Backend(Error::Protocol(
                 "a page opened with no context".into(),
             )));
         }
         if let Some(name) = name
-            && let Some(at) = self
+            && let Some(at) = self.contexts[self.current]
                 .parked
                 .iter()
                 .position(|page| page.name.as_deref() == Some(name))
@@ -157,12 +270,12 @@ impl CdpPage {
             self.restore(at);
             return Ok(true);
         }
-        if self.session.is_some() || !self.parked.is_empty() {
+        if self.session.is_some() || !self.contexts[self.current].parked.is_empty() {
             self.gate(Capability::MultiPageContext)?;
         }
         // A shared-profile run opens its pages in the browser's own
         // default context, whose jar is the reused profile's.
-        let context = self.context.clone();
+        let context = self.contexts[self.current].id.clone();
         let session = self
             .driver
             .attach("about:blank", context.as_deref())
@@ -180,13 +293,22 @@ impl CdpPage {
             self.arm_layout_shift()?;
             self.install_stability_observer()?;
         }
-        if !self.extra_headers.is_empty() {
+        let (headers, routes, viewport, policy) = {
+            let context = &self.contexts[self.current];
+            (
+                context.extra_headers.clone(),
+                context.routes.lock().unwrap().is_empty(),
+                context.viewport.clone(),
+                context.policy,
+            )
+        };
+        if !headers.is_empty() {
             self.apply_extra_headers()?;
         }
-        if !self.routes.lock().unwrap().is_empty() {
+        if !routes {
             self.arm_routes()?;
         }
-        if let Some((width, height, dpr)) = self.viewport.clone() {
+        if let Some((width, height, dpr)) = viewport {
             self.apply_viewport(width, height, dpr.as_deref())?;
         }
         // A fresh session has no CSS channel and no sheet; the zoom, if
@@ -194,15 +316,14 @@ impl CdpPage {
         self.css_on = false;
         self.inspector_sheet = None;
         self.apply_text_zoom()?;
-        self.apply_policy()?;
+        self.apply_policy(policy)?;
         Ok(false)
     }
 
     /// The context's policy, on the page's own session: certificate
     /// failures ignored, requests bypassing the controlling service
     /// worker, from this page on.
-    fn apply_policy(&mut self) -> Result<(), PageError> {
-        let policy = self.policy;
+    fn apply_policy(&mut self, policy: crate::page::ContextPolicy) -> Result<(), PageError> {
         let session = self
             .session
             .as_ref()
@@ -212,7 +333,7 @@ impl CdpPage {
                 crate::protocol::security::SetIgnoreCertificateErrorsParams { ignore: true };
             session.command(&params).map_err(backend)?;
         }
-        if policy.block_service_workers {
+        if policy.blocks_service_workers() {
             let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
             session.command(&params).map_err(backend)?;
         }
@@ -220,22 +341,10 @@ impl CdpPage {
     }
 
     /// Park the current page, when one is current, and make the parked
-    /// page at `at` current.
+    /// page at `at` of the current context current.
     fn restore(&mut self, at: usize) {
-        if let Some(session) = self.session.take() {
-            self.parked.push(Parked {
-                name: self.current_name.take(),
-                session,
-                frames: std::mem::take(&mut self.frames),
-                pointer: self.pointer,
-                watch: std::mem::take(&mut self.watch),
-                net: self.net.take(),
-                net_error: self.net_error.take(),
-                sheet: self.inspector_sheet.take(),
-                css_on: self.css_on,
-            });
-        }
-        let page = self.parked.swap_remove(at);
+        self.park_current_into_context();
+        let page = self.contexts[self.current].parked.swap_remove(at);
         self.session = Some(page.session);
         self.current_name = page.name;
         self.frames = page.frames;
@@ -252,11 +361,15 @@ impl CdpPage {
         self.session.is_some() && self.current_name.is_none()
     }
 
-    /// Park the current page, when one is current, keeping its name,
-    /// frames and watches for the re-entry that restores it.
-    pub(crate) fn park_current_impl(&mut self) {
+    /// Park the current page into its own context, when one is current,
+    /// keeping its name, frames and watches for the re-entry that
+    /// restores it.
+    pub(crate) fn park_current_into_context(&mut self) {
+        let Some(context) = self.contexts.get_mut(self.current) else {
+            return;
+        };
         if let Some(session) = self.session.take() {
-            self.parked.push(Parked {
+            context.parked.push(Parked {
                 name: self.current_name.take(),
                 session,
                 frames: std::mem::take(&mut self.frames),
@@ -268,6 +381,12 @@ impl CdpPage {
                 css_on: self.css_on,
             });
         }
+    }
+
+    /// Park the current page, when one is current, keeping its name,
+    /// frames and watches for the re-entry that restores it.
+    pub(crate) fn park_current_impl(&mut self) {
+        self.park_current_into_context();
     }
 
     /// Close one named page of the current context.
@@ -285,11 +404,16 @@ impl CdpPage {
             return Ok(());
         }
         let at = self
+            .contexts
+            .get(self.current)
+            .ok_or_else(|| {
+                PageError::Backend(Error::Protocol("a page closed with no context".into()))
+            })?
             .parked
             .iter()
             .position(|page| page.name.as_deref() == Some(name))
             .ok_or_else(|| PageError::LocatorZero(format!("a page {name:?} to close")))?;
-        let page = self.parked.remove(at);
+        let page = self.contexts[self.current].parked.remove(at);
         self.driver.close_target(&page.session).map_err(backend)
     }
 
@@ -520,24 +644,28 @@ impl CdpPage {
         Ok(rows)
     }
 
-    /// The context's extra request headers, applied to every page it
-    /// opens and to the current page now.
+    /// The current context's extra request headers, applied to every
+    /// page it opens and to the current page now.
     pub(crate) fn set_extra_headers_impl(
         &mut self,
         headers: &[(String, String)],
     ) -> Result<(), PageError> {
         self.gate(Capability::NetworkEvents)?;
-        self.extra_headers = headers.to_vec();
+        if let Some(context) = self.context_mut() {
+            context.extra_headers = headers.to_vec();
+        }
         if self.session.is_some() {
             self.apply_extra_headers()?;
         }
         Ok(())
     }
 
-    /// Add one route rule; the context's pages route by every rule.
+    /// Add one route rule; the current context's pages route by every rule.
     pub(crate) fn add_route_impl(&mut self, rule: RouteRule) -> Result<(), PageError> {
         self.gate(Capability::FetchRouting)?;
-        self.routes.lock().unwrap().push(rule);
+        if let Some(context) = self.context_mut() {
+            context.routes.lock().unwrap().push(rule);
+        }
         if self.session.is_some() {
             self.arm_routes()?;
         }
@@ -550,7 +678,10 @@ impl CdpPage {
         let Some(session) = self.session.clone() else {
             return Ok(());
         };
-        let patterns: Vec<Json> = self
+        let Some(context) = self.context() else {
+            return Ok(());
+        };
+        let patterns: Vec<Json> = context
             .routes
             .lock()
             .unwrap()
@@ -565,17 +696,22 @@ impl CdpPage {
         session
             .call("Fetch.enable", json!({ "patterns": patterns }))
             .map_err(backend)?;
-        spawn_router(session, Arc::clone(&self.routes));
+        let rules = Arc::clone(&self.contexts[self.current].routes);
+        spawn_router(session, rules);
         Ok(())
     }
 
-    /// Apply the context's extra headers to the current page's session.
+    /// Apply the current context's extra headers to the current page's
+    /// session.
     fn apply_extra_headers(&mut self) -> Result<(), PageError> {
         let Some(session) = self.session.clone() else {
             return Ok(());
         };
+        let Some(context) = self.context() else {
+            return Ok(());
+        };
         let mut headers = serde_json::Map::new();
-        for (name, value) in &self.extra_headers {
+        for (name, value) in &context.extra_headers {
             headers.insert(name.clone(), json!(value));
         }
         session
@@ -584,8 +720,8 @@ impl CdpPage {
         Ok(())
     }
 
-    /// The context's viewport, applied to every page it opens and to the
-    /// current page now.
+    /// The current context's viewport, applied to every page it opens
+    /// and to the current page now.
     pub(crate) fn set_viewport_impl(
         &mut self,
         width: u64,
@@ -593,9 +729,14 @@ impl CdpPage {
         dpr: Option<String>,
     ) -> Result<(), PageError> {
         self.gate(Capability::EmulationViewport)?;
-        self.viewport = Some((width, height, dpr));
+        if let Some(context) = self.context_mut() {
+            context.viewport = Some((width, height, dpr));
+        }
         if self.session.is_some() {
-            let dpr = self.viewport.as_ref().and_then(|(_, _, dpr)| dpr.clone());
+            let dpr = self
+                .context()
+                .and_then(|context| context.viewport.clone())
+                .and_then(|(_, _, dpr)| dpr);
             self.apply_viewport(width, height, dpr.as_deref())?;
         }
         Ok(())
@@ -624,11 +765,11 @@ impl CdpPage {
         Ok(())
     }
 
-    /// The rule the context's text zoom asks of the current document:
-    /// a root font size in percent, or nothing at 100, where an empty
-    /// sheet restores the unaugmented size.
+    /// The rule the current context's text zoom asks of the current
+    /// document: a root font size in percent, or nothing at 100, where
+    /// an empty sheet restores the unaugmented size.
     pub(crate) fn zoom_rule(&self) -> String {
-        match self.text_zoom {
+        match self.context().and_then(|context| context.text_zoom) {
             Some(pct) if pct != 100 => format!(":root{{font-size:{pct}% !important}}"),
             _ => String::new(),
         }
@@ -676,10 +817,14 @@ impl CdpPage {
         Ok(())
     }
 
-    /// Apply the context's text zoom to the current document. The
-    /// sheet lives in one document, so every navigation re-applies.
+    /// Apply the current context's text zoom to the current document.
+    /// The sheet lives in one document, so every navigation re-applies.
     pub(crate) fn apply_text_zoom(&mut self) -> Result<(), PageError> {
-        if self.text_zoom.is_none() {
+        if self
+            .context()
+            .and_then(|context| context.text_zoom)
+            .is_none()
+        {
             return Ok(());
         }
         let rule = self.zoom_rule();
@@ -764,7 +909,9 @@ impl CdpPage {
         }
         if let Some(pct) = text_zoom {
             self.gate(Capability::TextZoom)?;
-            self.text_zoom = Some(pct);
+            if let Some(context) = self.context_mut() {
+                context.text_zoom = Some(pct);
+            }
             self.apply_text_zoom()?;
             observed.push(format!("text-zoom={pct}%"));
         }
@@ -918,7 +1065,7 @@ impl CdpPage {
                     "behavior": "allow",
                     "downloadPath": dir,
                     "eventsEnabled": true,
-                    "browserContextId": self.context,
+                    "browserContextId": self.context().and_then(|context| context.id.clone()),
                 }),
             )
             .map_err(backend)?;

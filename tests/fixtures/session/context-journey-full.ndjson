@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"full","label":"context-journey"}
+{"v":1,"id":"c2","type":"run","kdl":"context \"a\" { page \"a1\" { goto \"{{BASE}}/ctx-a\"\nfill \"css=#field\" \"kept-by-name\" } }"}
+{"v":1,"id":"c3","type":"run","kdl":"context \"a\" { page \"a1\" { value \"css=#field\" as=kept\nexpect \"${kept}\" eq \"kept-by-name\" label=\"the named page re-enters holding its own state\" } }"}
+{"v":1,"id":"c4","type":"close"}

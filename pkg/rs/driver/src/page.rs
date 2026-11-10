@@ -123,6 +123,16 @@ pub enum PageError {
     WaitUnsupported(String),
     #[error("this browser's declaration does not support {0}")]
     CapabilityRefused(&'static str),
+    #[error(
+        "the context {0:?} is re-entered with options it did not open with; a session's context \
+         options are single-assignment"
+    )]
+    ContextOptionsDiffer(String),
+    #[error(
+        "the browser-process options froze when the session opened its first context; {0:?} \
+         asks for different ones"
+    )]
+    ProcessOptionsFrozen(String),
     #[error("the key chord {0:?} names no key the input layer dispatches")]
     KeyUnknown(String),
     #[error("a cookie named {0:?} matched {1} cookies, not one")]
@@ -189,10 +199,21 @@ pub trait BrowserDriver {
     /// it, so its waits answer only their own deadlines.
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel);
     /// Open the run's next browser context: the jar and the pages of
-    /// the block that follows belong to it.
+    /// the block that follows belong to it. One context at a time —
+    /// a context opened while another is live is refused.
     fn open_context(&mut self) -> Result<(), PageError>;
     /// Close the current context and every page it holds.
     fn close_context(&mut self) -> Result<(), PageError>;
+    /// Open the session's context `name` names, or re-enter the context
+    /// that name already opened: the answer says whether it re-entered.
+    /// An unnamed context addresses the session's persistent default.
+    /// A named context persists until the session ends; re-entry with
+    /// different options is refused by name.
+    fn open_named_context(&mut self, name: Option<&str>) -> Result<bool, PageError>;
+    /// A session's next command starts from the default context: the
+    /// current page parks into its own context and the pointer returns
+    /// to the default, opening nothing.
+    fn enter_default_context(&mut self);
     /// A persistent-profile run shares the browser's own default
     /// context instead of creating one: the reused profile's jar is the
     /// jar the run reads and writes.
@@ -461,26 +482,28 @@ pub struct Scroll {
     pub to: Option<webprobe_kdl::types::ScrollTo>,
 }
 
-/// The CDP page: one browser context holding the jar, its live pages
-/// opened and parked by name, the current page's target attached,
-/// `about:blank` until a navigation names somewhere else.
+/// The CDP page: the browser contexts the run or session holds — the
+/// unnamed default first among them, named contexts beside it — each
+/// context owning its jar, its parked pages and the settings its pages
+/// open under, the current context's page attached, `about:blank` until
+/// a navigation names somewhere else.
 pub struct CdpPage {
     pub(crate) driver: Driver,
     pub(crate) session: Option<Session>,
     /// The current page's name; an anonymous page has none.
     pub(crate) current_name: Option<String>,
-    /// The current context's other live pages, parked while not current.
-    pub(crate) parked: Vec<crate::context::Parked>,
-    /// The current browser context, when one is open.
-    pub(crate) context: Option<String>,
-    /// The context's route rules, shared with its router threads.
-    pub(crate) routes: std::sync::Arc<std::sync::Mutex<Vec<crate::context::RouteRule>>>,
-    /// The context's extra request headers.
-    pub(crate) extra_headers: Vec<(String, String)>,
-    /// The context's init scripts, installed on every page it opens.
-    pub(crate) init_scripts: Vec<String>,
-    /// The context's viewport, applied at every page open.
-    pub(crate) viewport: Option<(u64, u64, Option<String>)>,
+    /// The browser contexts, in the order they opened; `current` picks
+    /// the one whose settings and parked pages the page operations
+    /// address. The unnamed entry is the session's (or run's) default.
+    pub(crate) contexts: Vec<crate::context::ContextState>,
+    pub(crate) current: usize,
+    /// The policy the next context the caller opens runs its pages
+    /// under; the open applies it, and a re-entry compares against it.
+    pub(crate) pending_policy: ContextPolicy,
+    /// The browser-process stance (certificate failures ignored) frozen
+    /// at the first context a session opens; a later context asking for
+    /// a different one is refused by name.
+    pub(crate) process_stance: Option<bool>,
     /// The response capture's channels, armed by a `response` container.
     pub(crate) responses: Option<(
         std::sync::mpsc::Receiver<crate::transport::Event>,
@@ -512,12 +535,6 @@ pub struct CdpPage {
     /// context: its jar is the reused profile's, so no context is
     /// created or disposed.
     pub(crate) shared_profile: bool,
-    /// The current context's policy, applied to every page it opens.
-    pub(crate) policy: ContextPolicy,
-    /// The context's text zoom, a percent of the root font size; 100
-    /// is the unaugmented size. The sheet lives in one document, so
-    /// every navigation re-applies it.
-    pub(crate) text_zoom: Option<u64>,
     /// The driver sheet of the current document — the DevTools
     /// inspector channel, browser-applied so no page CSP is
     /// consulted — or `None` until the next write creates it.
@@ -532,15 +549,27 @@ pub struct CdpPage {
 
 /// What a context asks of the browser for every page it opens. Both
 /// fields are per-session commands, so two contexts of one browser may
-/// differ.
+/// differ; the `service-workers` stance is compared exactly, so a
+/// re-entry that writes a stance the context did not open with refuses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ContextPolicy {
     /// `ignore-https-errors`: server-certificate failures are ignored
     /// for this context's pages.
     pub ignore_https_errors: bool,
-    /// `service-workers block`: every request of this context's pages
-    /// bypasses the controlling service worker.
-    pub block_service_workers: bool,
+    /// The context's `service-workers` stance, when it wrote one; only
+    /// `block` asks the browser for anything.
+    pub service_workers: Option<webprobe_kdl::types::ServiceWorkers>,
+}
+
+impl ContextPolicy {
+    /// Whether the stance asks the browser to bypass the controlling
+    /// service worker for this context's pages.
+    pub fn blocks_service_workers(&self) -> bool {
+        matches!(
+            self.service_workers,
+            Some(webprobe_kdl::types::ServiceWorkers::Block)
+        )
+    }
 }
 
 impl CdpPage {
@@ -549,12 +578,10 @@ impl CdpPage {
             driver,
             session: None,
             current_name: None,
-            parked: Vec::new(),
-            context: None,
-            routes: std::sync::Arc::new(std::sync::Mutex::new(Vec::new())),
-            extra_headers: Vec::new(),
-            init_scripts: Vec::new(),
-            viewport: None,
+            contexts: Vec::new(),
+            current: 0,
+            pending_policy: ContextPolicy::default(),
+            process_stance: None,
             responses: None,
             download: None,
             frames: Vec::new(),
@@ -567,12 +594,28 @@ impl CdpPage {
             requests: None,
             har: None,
             shared_profile: false,
-            policy: ContextPolicy::default(),
-            text_zoom: None,
             inspector_sheet: None,
             css_on: false,
             cancel: crate::cancel::Cancel::new(),
         }
+    }
+
+    /// The current context, when one stands. Every page operation and
+    /// every per-context setting addresses it.
+    pub(crate) fn context(&self) -> Option<&crate::context::ContextState> {
+        self.contexts.get(self.current)
+    }
+
+    /// The current context, mutable, when one stands.
+    pub(crate) fn context_mut(&mut self) -> Option<&mut crate::context::ContextState> {
+        self.contexts.get_mut(self.current)
+    }
+
+    /// The default context's place, when it stands.
+    pub(crate) fn default_at(&self) -> Option<usize> {
+        self.contexts
+            .iter()
+            .position(|context| context.name.is_none())
     }
 
     /// Hand the browser back for the whole-scope teardown.
@@ -1099,16 +1142,27 @@ impl BrowserDriver for CdpPage {
         self.close_context_impl()
     }
 
+    fn open_named_context(&mut self, name: Option<&str>) -> Result<bool, PageError> {
+        self.open_named_context_impl(name)
+    }
+
+    fn enter_default_context(&mut self) {
+        if let Some(at) = self.default_at() {
+            self.park_current_into_context();
+            self.current = at;
+        }
+    }
+
     fn enable_shared_profile(&mut self) {
         self.shared_profile = true;
     }
 
     fn set_context_policy(&mut self, policy: ContextPolicy) {
-        self.policy = policy;
+        self.pending_policy = policy;
     }
 
     fn context_live(&self) -> bool {
-        self.context.is_some() || self.session.is_some() || !self.parked.is_empty()
+        self.default_at().is_some()
     }
 
     fn open_page(&mut self) -> Result<(), PageError> {

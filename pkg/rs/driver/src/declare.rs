@@ -32,6 +32,10 @@ pub const FULL: Declaration = declare(&[
     (PointerCoordinate, Yes),
     (ScrollCoordinate, Yes),
     (MultiPageContext, Yes),
+    // Two created contexts live at once, pages under their own context
+    // ids, jars isolated: a cookie written in one is invisible in the
+    // other (recorded probe, 2026-11-10, managed 156.0.8078.73).
+    (MultiBrowserContext, Yes),
     (PersistentProfile, Yes),
     (Extensions, Yes),
     (ClientCert, Yes),
@@ -94,6 +98,11 @@ pub const LIGHT: Declaration = declare(&[
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
     (MultiPageContext, No),
+    // Target.createBrowserContext refuses a second context ("Cannot
+    // have more than one browser context at a time") on the verified
+    // build (recorded probe, 2026-11-10, managed 1.0.2): one at a time
+    // is the recorded cardinality.
+    (MultiBrowserContext, No),
     (PersistentProfile, No),
     (Extensions, No),
     (ClientCert, No),
@@ -140,6 +149,9 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
     (MultiPageContext, No),
+    // 1.0.2, the only verified light revision, refuses a second browser
+    // context, so the worst case across verified revisions is No.
+    (MultiBrowserContext, No),
     (PersistentProfile, No),
     (Extensions, No),
     (ClientCert, No),
@@ -174,6 +186,7 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     (PointerCoordinate, Yes),
     (ScrollCoordinate, Yes),
     (MultiPageContext, Yes),
+    (MultiBrowserContext, Yes),
     (PersistentProfile, Yes),
     (Extensions, Yes),
     (ClientCert, Yes),
@@ -224,6 +237,7 @@ pub const FIREFOX: Declaration = declare(&[
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
     (MultiPageContext, No),
+    (MultiBrowserContext, No),
     (PersistentProfile, No),
     (Extensions, No),
     (ClientCert, No),
@@ -267,6 +281,7 @@ pub const WEBKIT: Declaration = declare(&[
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
     (MultiPageContext, No),
+    (MultiBrowserContext, No),
     (PersistentProfile, No),
     (Extensions, No),
     (ClientCert, No),
