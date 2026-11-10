@@ -4,21 +4,14 @@
 //! when the toolchain is missing.
 
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::time::{Duration, Instant};
 
 use serde_json::Value as Json;
 use webprobe_lease::{Program, Stream};
+use webprobe_provider::subprocess::Launcher;
 use webprobe_report::Code;
 
 use crate::Failure;
-
-/// How an external tool's child starts: under the run's held grant,
-/// inside its scope — the one spawn the lease owns, like the browser
-/// and the providers.
-pub(crate) trait Spawner {
-    fn spawn(&self, program: Program) -> Result<Child, String>;
-}
 
 /// The pinned external specs. Third-party tools, never bundled assets
 /// and never crate dependencies; the pin moves only as a deliberate
@@ -191,11 +184,12 @@ struct ToolAnswer {
     err: Vec<u8>,
 }
 
-/// One bounded tool run: spawn under the grant, drain both streams,
-/// and answer (status, stdout, stderr). A run past its deadline is
-/// killed through the ladder and answered as a timeout.
+/// One bounded tool run: the child starts through the provider
+/// launcher, under the run's held grant, and both streams are
+/// drained. A run past its deadline is killed through the ladder
+/// and answered as a timeout.
 fn run(
-    spawner: &dyn Spawner,
+    spawner: &dyn Launcher,
     program: Program,
     argv: Vec<String>,
     deadline: Duration,
@@ -204,7 +198,7 @@ fn run(
     for arg in argv {
         program = program.arg(arg);
     }
-    let mut child = spawner.spawn(program).map_err(|why| {
+    let mut child = spawner.launch(program).map_err(|why| {
         Failure::coded(
             Code::NodeToolchainUnavailable,
             format!("the audit tool never started under the run's grant: {why}"),
@@ -303,7 +297,7 @@ fn tail(bytes: &[u8]) -> String {
 /// Resolve the pinned axe-core bundle text through the toolchain. The
 /// fetch is one short-lived child under the grant; its stdout is the
 /// bundle, verbatim.
-pub(crate) fn axe_bundle(spawner: &dyn Spawner, deadline: Duration) -> Result<String, Failure> {
+pub(crate) fn axe_bundle(spawner: &dyn Launcher, deadline: Duration) -> Result<String, Failure> {
     let toolchain = resolve_toolchain()?;
     let argv = toolchain.argv(AXE_CORE_SPEC, &["node", "-e", AXE_RESOLVER]);
     let ToolAnswer { code, out, err } = run(spawner, toolchain.program(&[]), argv, deadline)?;
@@ -330,7 +324,7 @@ pub(crate) fn axe_bundle(spawner: &dyn Spawner, deadline: Duration) -> Result<St
 /// against the run's budget and the scope's teardown kills it. The
 /// JSON report is the answer.
 pub(crate) fn lighthouse(
-    spawner: &dyn Spawner,
+    spawner: &dyn Launcher,
     url: &str,
     categories: &[String],
     chrome: &Path,

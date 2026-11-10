@@ -287,9 +287,9 @@ pub(crate) struct Execution<'a> {
     /// provider — vet refused every provider step before the lease, so
     /// dispatch holds only the fail-closed name.
     pub(crate) providers: Option<&'a mut dyn webprobe_provider::Host>,
-    /// How an external-tool audit step spawns its children, under the
+    /// How an external-tool audit step starts its children, under the
     /// run's held grant. `None` where no grant backs the execution.
-    pub(crate) external: Option<&'a dyn external::Spawner>,
+    pub(crate) external: Option<&'a dyn webprobe_provider::subprocess::Launcher>,
     /// The browser binary the run resolved and launched: the full-class
     /// install an external tool reuses as its own engine.
     pub(crate) browser: Option<PathBuf>,
@@ -608,9 +608,9 @@ struct Interp<'a, 'p> {
     seeded: BTreeSet<String>,
     /// How a `provider` step is served, when the caller wired one.
     providers: Option<&'p mut dyn webprobe_provider::Host>,
-    /// How an external-tool audit step spawns children, under the
+    /// How an external-tool audit step starts children, under the
     /// grant; `None` where no grant backs this walk.
-    external: Option<&'a dyn external::Spawner>,
+    external: Option<&'a dyn webprobe_provider::subprocess::Launcher>,
     /// The browser binary the run launched, an external tool's engine.
     browser: Option<PathBuf>,
     /// The axe-core bundle the toolchain resolved this run, fetched

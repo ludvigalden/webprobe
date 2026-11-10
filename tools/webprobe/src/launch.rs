@@ -634,8 +634,10 @@ pub(crate) fn without_grant() -> Failure {
     )
 }
 
-/// How a provider subprocess starts: under the run's held grant, like
-/// the browser, inside its scope — the one spawn the lease owns.
+/// How a subprocess starts under the run's held grant, like the
+/// browser, inside its scope — the one spawn the lease owns. The
+/// provider transport and the external audit tools share it, so a
+/// Lighthouse run's own browser stays inside the budget too.
 pub(crate) struct GrantLauncher<'a> {
     pub(crate) shared: &'a Shared,
 }
@@ -647,15 +649,6 @@ impl webprobe_provider::subprocess::Launcher for GrantLauncher<'_> {
             return Err("no grant is held for the provider".to_owned());
         };
         webprobe_lease::launch(&holding.grant, program).map_err(|error| error.to_string())
-    }
-}
-
-/// An external-tool audit child starts exactly like a provider: under
-/// the run's held grant, inside its scope, so its cost — including the
-/// browser Lighthouse launches of its own — never leaves the budget.
-impl crate::exec::external::Spawner for GrantLauncher<'_> {
-    fn spawn(&self, program: webprobe_lease::Program) -> Result<std::process::Child, String> {
-        webprobe_provider::subprocess::Launcher::launch(self, program)
     }
 }
 
