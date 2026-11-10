@@ -1,0 +1,27 @@
+exclude = ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**', '**/.output/**', '**/target/**']
+include = ['**/*.toml']
+
+[formatting]
+column_width = 130
+indent_string = '  '
+indent_tables = false
+reorder_keys = true
+trailing_newline = true
+
+[[rule]]
+include = ['**/Cargo.toml']
+
+[rule.formatting]
+reorder_keys = false
+
+[[rule]]
+include = ['**/pyproject.toml']
+
+[rule.formatting]
+reorder_keys = false
+
+[[rule]]
+include = ['.config/*.toml']
+
+[rule.formatting]
+reorder_keys = false

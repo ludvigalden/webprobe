@@ -3,7 +3,7 @@
   "generator_set": "23df6561cb280daf56abcb7619fd07fe9cd41d65de650be12b0cc7625ebe3879",
   "inputs": {
     "deps.toml": "947a2206e03eb788d6d3b3c0e088cab47fc36be420c4fb83b319a086fe7e21d7",
-    "git.toml": "d856cf447e8265f690d87e2309700d5e76296b437eb2d99846f7b1bc1142f907",
+    "git.toml": "a68f1ba4714aa31860a4fcbf449c8f538a88d0ef9bcffd4700a79ea7dad7d6cc",
     "lint.toml": "31462b92de97c81dbed0bf0c2aa91e60ae3ac318735f1f88b34dfd69b3c85986",
     "project.toml": "8b324276a4e1727d339c701c8476b06fc0e964a033345e6c363f28c85f2f27ad"
   },
@@ -13,7 +13,7 @@
       "origin": "generated"
     },
     ".config/generated/scripts/ci/.stamp": {
-      "sha256": "fdc77640978249c513971d2c232f52908621f86b99f50f32c4e810d7b665cfe8",
+      "sha256": "cc5a0208b7f8f668e63f50a7742579a10e72fca567a854de956a781a37e21b25",
       "origin": "generated"
     },
     ".config/generated/scripts/ci/_lib.sh": {
@@ -50,6 +50,10 @@
       "sha256": "f57f191fa97ee44df54051be9353be4b9ff73b22be9c7a725fb879be6a1789c3",
       "origin": "generated"
     },
+    ".config/generated/tools/toml/.taplo.toml": {
+      "sha256": "d276568305e9cbe636e07dd70027d2bbc932ba2ef4d40a530ce807bd35599f21",
+      "origin": "generated"
+    },
     ".config/generated/tools/yaml/.yamlfmt": {
       "sha256": "c9cd9deec23f3f7fbef5ffd5cd8f54983239fa2d59944994db6bb85fd0c20e93",
       "origin": "generated"
@@ -58,8 +62,5 @@
       "sha256": "f83fd31789a3fa79a29f03dfa2a6be20c599a128027c2755ca52bec55e58ad92",
       "origin": "generated"
     }
-  },
-  "overrides": {
-    ".config/toml/.taplo.toml": "f19e447a6636bb0beba41e5461b8361e19991b1f12292b84081a51cfd2bb7cda"
   }
 }
