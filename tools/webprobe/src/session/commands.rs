@@ -719,7 +719,7 @@ pub(super) fn session_exit(
         Abort::Protocol(reason) => raised.push((Exit::Usage, reason.clone())),
         Abort::InputTooLarge => raised.push((
             Exit::Infra,
-            "input_too_large: a line exceeded the cap".to_owned(),
+            "input-too-large: a line exceeded the cap".to_owned(),
         )),
         Abort::SignalLike => raised.push((
             Exit::Sigint,

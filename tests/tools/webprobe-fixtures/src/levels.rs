@@ -439,7 +439,7 @@ fn progress_lines(script: &str) -> Result<Vec<ProgressLine>, String> {
                 }
                 vec![
                     ("position", number(n)?),
-                    ("aheadOf", Value::Array(ahead)),
+                    ("ahead_of", Value::Array(ahead)),
                     ("budget", budget),
                 ]
             }

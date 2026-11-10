@@ -114,7 +114,7 @@ fn routed(dir: &Path) -> Result<(), String> {
                         let position = progress[0];
                         if position["type"] != "queue"
                             || position["position"] != 1
-                            || position["aheadOf"] != serde_json::json!([])
+                            || position["ahead_of"] != serde_json::json!([])
                             || position["budget"] != BUDGET
                         {
                             return Err(format!("{at}: position {position}"));

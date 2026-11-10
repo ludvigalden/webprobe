@@ -67,7 +67,7 @@ pub(super) enum Msg {
         reason: String,
         line: u64,
     },
-    /// A line past the cap: `input_too_large`, never truncation.
+    /// A line past the cap: `input-too-large`, never truncation.
     Overflow {
         line: u64,
     },

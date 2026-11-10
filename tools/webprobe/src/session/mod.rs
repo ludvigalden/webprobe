@@ -157,14 +157,14 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             return protocol_end(shared, &mut wire, &reason, line);
         }
         Ok(Msg::Overflow { line }) => {
-            // A line past the cap is `input_too_large`: infra, never
+            // A line past the cap is `input-too-large`: infra, never
             // truncation and never a plain usage error.
             let vault = interrupt::lock(shared).secrets.clone();
             let _ = wire.event(
                 "protocol_error",
                 None,
                 json!({
-                    "reason": "input_too_large: a line exceeded the cap",
+                    "reason": "input-too-large: a line exceeded the cap",
                     "line": line,
                     "code": "input-too-large"
                 }),
@@ -173,7 +173,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             return decide(
                 shared,
                 Exit::Infra,
-                "input_too_large: a line exceeded the cap",
+                "input-too-large: a line exceeded the cap",
                 None,
                 None,
             );
@@ -549,7 +549,7 @@ fn finish(
             "protocol_error",
             None,
             json!({
-                "reason": "input_too_large: a line exceeded the cap",
+                "reason": "input-too-large: a line exceeded the cap",
                 "line": 0,
                 "code": "input-too-large"
             }),

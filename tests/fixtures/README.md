@@ -369,7 +369,7 @@ the counts, one entry per failing step, the durations and the artifact
 paths; every note and progress line goes to stderr. A `progress` line is the
 structured queue or lease payload: in `ndjson` its object carries
 `type`, `event` and exactly the fields the line gives (`position`,
-`aheadOf[{label, purpose, class}]` and `budget`, null unless the budget
+`ahead_of[{label, purpose, class}]` and `budget`, null unless the budget
 blocks; `by` and `count`; `id` and `queued_ms`; `code` and `message`;
 `waited_ms`; or `id`), and its text line opens with `<kind> <event>`
 and ends in `; budget <line>` exactly when a budget is given. The json

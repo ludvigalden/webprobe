@@ -478,7 +478,7 @@ struct Case {
     /// The event types a session case expects, in order.
     events: Vec<String>,
     /// Feed one line past the session's 16 MiB cap before the input
-    /// ends, and expect the `input_too_large` exit.
+    /// ends, and expect the `input-too-large` exit.
     overflow: bool,
     /// A committed provider manifest, `tests/fixtures/providers/<name>`,
     /// passed as `--providers`.

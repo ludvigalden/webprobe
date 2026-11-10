@@ -216,7 +216,7 @@ fn progress_fields(progress: &crate::progress::Progress, object: &mut Object) {
         }) => {
             object.field("position", count(*position));
             object.field(
-                "aheadOf",
+                "ahead_of",
                 Value::List(
                     ahead_of
                         .iter()
