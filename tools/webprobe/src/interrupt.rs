@@ -66,6 +66,9 @@ pub(crate) struct Run {
     /// The session's wall-clock budget ran out; the running command
     /// aborts at its next step boundary.
     pub(crate) session_deadline: bool,
+    /// The one-shot run's `timeout run-ms` whole-run budget ran out;
+    /// the walk and the queue wait abort at their next boundaries.
+    pub(crate) run_deadline: bool,
     /// The cancellation cell every abort source trips beside its
     /// boundary flag: an armed driver wait returns within one poll
     /// slice of a trip instead of at the wait's own deadline. Reset
@@ -127,6 +130,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         session_cancel: None,
         provider_answer: None,
         session_deadline: false,
+        run_deadline: false,
         cancel: webprobe_driver::Cancel::new(),
         finished: false,
     }));

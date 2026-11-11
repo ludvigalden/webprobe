@@ -109,6 +109,14 @@ impl Failure {
         )
     }
 
+    /// The one-shot run's `timeout run-ms` whole-run budget ran out.
+    pub(crate) fn run_timeout() -> Self {
+        Self::coded(
+            Code::RunTimeout,
+            "the document's whole-run deadline ran out".to_owned(),
+        )
+    }
+
     /// The session's client cancelled the running command at a step
     /// boundary. The command's result is `interrupted`, not a session
     /// exit; the exit here only marks the class.
@@ -470,6 +478,9 @@ pub(crate) struct Accepted {
     pub(crate) client_cert: bool,
     /// The document root host-file reads resolve under.
     pub(crate) root: PathBuf,
+    /// The `timeout run-ms` whole-run deadline, when the document
+    /// declared one.
+    pub(crate) run_timeout_ms: Option<u64>,
     /// The executable program.
     pub(crate) program: webprobe_plan::Program,
     /// The validated provider manifest the run's provider steps serve,
@@ -928,6 +939,7 @@ pub(crate) fn vet_document(
                 digest,
                 tree,
                 client_cert: plan.client_cert(),
+                run_timeout_ms: plan.run_timeout_ms(),
                 root: root.clone(),
                 program: plan.program().clone(),
                 manifest,

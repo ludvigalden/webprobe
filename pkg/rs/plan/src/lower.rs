@@ -26,6 +26,7 @@ pub struct Plan {
     imports: usize,
     reserve: Option<ReserveDecl>,
     client_cert: bool,
+    run_timeout_ms: Option<u64>,
     program: Program,
 }
 
@@ -54,6 +55,12 @@ impl Plan {
     /// The effective cap on a `wait-at-least`.
     pub fn wait_cap_ms(&self) -> u64 {
         self.wait_cap_ms
+    }
+
+    /// The `timeout run-ms` whole-run deadline, when the document
+    /// declared one.
+    pub fn run_timeout_ms(&self) -> Option<u64> {
+        self.run_timeout_ms
     }
 
     /// Check sites after includes are expanded and both branches of every
@@ -309,6 +316,7 @@ fn lower_document(
         imports,
         reserve: header.reserve,
         client_cert,
+        run_timeout_ms: header.run_timeout_ms,
         program,
     })
 }
@@ -330,6 +338,8 @@ pub(crate) struct Header {
     /// The site of the `class` declaration, when the document made one.
     pub(crate) class_site: Option<Site>,
     pub(crate) wait_cap_ms: u64,
+    /// The `timeout run-ms` whole-run deadline, when declared.
+    pub(crate) run_timeout_ms: Option<u64>,
     pub(crate) reserve: Option<ReserveDecl>,
     pub(crate) serves: Vec<HeaderServe>,
     pub(crate) has_base: bool,
@@ -383,6 +393,7 @@ impl<'r> Lowering<'_, 'r> {
             class_source: ClassSource::Default,
             class_site: None,
             wait_cap_ms: WAIT_CAP_DEFAULT_MS,
+            run_timeout_ms: None,
             reserve: None,
             serves: Vec::new(),
             has_base: false,
@@ -443,6 +454,9 @@ impl<'r> Lowering<'_, 'r> {
                     } else {
                         header.wait_cap_ms = cap.ms;
                     }
+                }
+                Some(Item::Timeouts(timeouts)) => {
+                    header.run_timeout_ms = timeouts.run_ms;
                 }
                 Some(Item::Guard(guard)) => {
                     header.guards = Guards {

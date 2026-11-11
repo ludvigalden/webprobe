@@ -1,0 +1,15 @@
+// The `timeout run-ms` bound is the whole run's: the waits outlast
+// it, the deadline aborts the walk at its next boundary, and the run
+// ends by name, exit 4.
+probe "run-deadline" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    timeout run-ms=1500
+    page {
+        goto "/"
+        wait-at-least 800 reason="run-ms window"
+        wait-at-least 800 reason="run-ms window"
+        wait-at-least 800 reason="run-ms window"
+        expect "1" eq 1
+    }
+}

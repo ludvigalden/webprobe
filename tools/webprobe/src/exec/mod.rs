@@ -4030,6 +4030,9 @@ impl Interp<'_, '_> {
         if let Some(fault) = run.fault.take() {
             return Err(fault);
         }
+        if run.run_deadline {
+            return Err(Failure::run_timeout());
+        }
         if run.session_deadline {
             return Err(Failure::session_timeout());
         }

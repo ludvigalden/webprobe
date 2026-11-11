@@ -1,0 +1,12 @@
+// The same walk under a generous whole-run bound: nothing fires and
+// the run passes inside its budget.
+probe "run-headroom" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    timeout run-ms=60000
+    page {
+        goto "/"
+        wait-at-least 800 reason="run-ms window"
+        expect "1" eq 1
+    }
+}

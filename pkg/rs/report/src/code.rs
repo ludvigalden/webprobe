@@ -168,6 +168,8 @@ codes! {
         "the reservation can never fit within the resource budget";
     LeaseTimeout => "lease-timeout", Infra,
         "no lease was granted within the queue timeout";
+    RunTimeout => "run-timeout", Infra,
+        "the document's whole-run deadline (`timeout run-ms`) expired";
     CgroupDelegationMissing => "cgroup-delegation-missing", Infra,
         "the cgroup subtree needed for enforcement is not delegated";
     ScopeCreateFailed => "scope-create-failed", Infra,

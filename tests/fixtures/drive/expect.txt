@@ -114,6 +114,11 @@ exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 ce
 # per loop form (`repeat … until`, `retry-until`).
 exec-until-timeout               mode=exec doc=until-timeout class=light exit=3 codes=bound-exhausted
 exec-retry-timeout               mode=exec doc=retry-timeout class=light exit=3 codes=bound-exhausted
+# The `timeout run-ms` whole-run deadline: the outermost bound of a
+# one-shot run. A budget the waits outlast ends the run by name, exit
+# 4; the same walk under a generous budget completes and passes.
+exec-run-deadline                mode=exec doc=run-deadline class=light exit=4 codes=run-timeout
+exec-run-headroom                mode=exec doc=run-headroom class=light exit=0
 exec-unset-param                 mode=exec doc=unset-param class=light exit=3 codes=unset-variable
 exec-secrets                     mode=exec doc=secrets class=light exit=0 secret=drive-secret-token-4f9a2c,drive-secret-param-77e1 args=--set,api-token=drive-secret-param-77e1 env=WEBPROBE_SECRET_TOKEN:drive-secret-token-4f9a2c
 # The interaction verbs: the form journey and the DOM mutators run on
