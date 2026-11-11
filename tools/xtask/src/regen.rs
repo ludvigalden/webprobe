@@ -15,6 +15,8 @@ const CRATE_NAME: &str = "webprobe-kdl";
 const CRATE_DIR: &str = "pkg/rs/webprobe-kdl";
 const SCHEMA_ENTRY: &str = "schema/webprobe.kdl";
 const MANIFEST: &str = "Cargo.toml";
+const OUTPUT_MANIFEST: &str = "kdlith-manifest";
+const GENERATOR_LINE: &str = "#@ generator kdlith version=";
 const SIBLING_LINTS: &str = "[lints.clippy]\nall = { level = \"warn\", priority = -1 }\n";
 const WORKSPACE_LINTS: &str = "[lints]\nworkspace = true\n";
 
@@ -23,6 +25,7 @@ pub(crate) fn run(root: &Path, check: bool) -> Result<(), Vec<String>> {
     let files = generate(root)?;
     let out = root.join(CRATE_DIR);
     if check {
+        let files = at_committed_generator(files, &out);
         let findings = compare(&files, &out, CRATE_DIR, "regen")?;
         if findings.is_empty() {
             println!("ok: {CRATE_DIR} is current ({} files)", files.len());
@@ -96,6 +99,85 @@ fn normalize_manifest(text: &str) -> Result<String, String> {
         return Err("the generated manifest names no sibling kdlith dependency".to_owned());
     }
     Ok(out)
+}
+
+/// The generated files rewritten as the committed generator would
+/// have written them: the manifest's generator line and, when it
+/// names that version, the crate version take their committed
+/// spellings; anything else compares as written.
+fn at_committed_generator(files: Vec<(String, String)>, out: &Path) -> Vec<(String, String)> {
+    let Some(committed) = fs::read_to_string(out.join(OUTPUT_MANIFEST))
+        .ok()
+        .and_then(|text| {
+            text.lines()
+                .find(|line| line.starts_with(GENERATOR_LINE))
+                .map(str::to_owned)
+        })
+    else {
+        return files;
+    };
+    let recorded = committed[GENERATOR_LINE.len()..].to_owned();
+    let committed_version = fs::read_to_string(out.join(MANIFEST))
+        .ok()
+        .and_then(|text| package_version(&text).map(str::to_owned));
+    files
+        .into_iter()
+        .map(|(path, content)| {
+            let content = if path == OUTPUT_MANIFEST {
+                replace_first(
+                    &content,
+                    |line| line.starts_with(GENERATOR_LINE),
+                    &committed,
+                )
+            } else if path == MANIFEST && committed_version.as_deref() == Some(recorded.as_str()) {
+                let mut in_package = false;
+                replace_first(
+                    &content,
+                    |line| {
+                        if line.starts_with('[') {
+                            in_package = line == "[package]";
+                        }
+                        in_package && line.starts_with("version = ")
+                    },
+                    &format!("version = {recorded}"),
+                )
+            } else {
+                content
+            };
+            (path, content)
+        })
+        .collect()
+}
+
+/// The quoted `version` value of a manifest's `[package]` table.
+fn package_version(text: &str) -> Option<&str> {
+    let mut in_package = false;
+    for line in text.lines() {
+        if line.starts_with('[') {
+            in_package = line == "[package]";
+        } else if in_package && let Some(value) = line.strip_prefix("version = ") {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// `text` with its first line matching `wanted` replaced by `line`.
+fn replace_first(text: &str, mut wanted: impl FnMut(&str) -> bool, line: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut replaced = false;
+    for piece in text.split_inclusive('\n') {
+        if !replaced && wanted(piece.trim_end_matches('\n')) {
+            out.push_str(line);
+            if piece.ends_with('\n') {
+                out.push('\n');
+            }
+            replaced = true;
+        } else {
+            out.push_str(piece);
+        }
+    }
+    out
 }
 
 /// Format one generated source file with the toolchain's rustfmt, so

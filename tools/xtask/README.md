@@ -44,8 +44,13 @@ half-normalized. Vendoring a copy of kdlith in the sibling layout was
 rejected because it duplicates the pinned source in the tree.
 
 `--check` regenerates in memory and fails on any file that is missing,
-differs, or is not part of the generated crate. Never edit the crate by
-hand; change the schema and rerun `regen`.
+differs, or is not part of the generated crate. The generator version
+alone is not drift, the same rule kdlith's own `gen --check` applies:
+the committed `kdlith-manifest` keeps its `#@ generator` line, and the
+crate manifest keeps its `[package]` version while that equals the
+version the line records, so a kdlith upgrade that changes nothing else
+passes. Never edit the crate by hand; change the schema and rerun
+`regen`.
 
 ## cdp
 
