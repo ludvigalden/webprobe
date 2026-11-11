@@ -87,6 +87,9 @@ pub(super) struct Runner<'a> {
     /// The session's class as the interpreter spells it.
     pub(super) class_word: &'static str,
     pub(super) plan_class: webprobe_plan::Class,
+    /// The binary the session's browser launched from: an external
+    /// tool's engine, the same way a run's own binary serves one.
+    pub(super) browser: PathBuf,
     pub(super) level: Level,
     /// The session's page, `None` once the browser has torn down.
     pub(super) page: Option<CdpPage>,
@@ -361,6 +364,12 @@ impl Runner<'_> {
             subprocess: self.subprocess.as_mut(),
             seq: &mut self.provider_seq,
         };
+        // An external-tool audit step starts its children under the
+        // session's held grant, the same launcher a run hands its
+        // execution — one seam, not a session-side reimplementation.
+        let external = crate::launch::GrantLauncher {
+            shared: self.shared,
+        };
         let mut execution = exec::Execution {
             program: &program,
             shared: self.shared,
@@ -379,8 +388,8 @@ impl Runner<'_> {
             net: self.tree.path().join("net"),
             secrets: vault,
             providers: Some(&mut callback),
-            external: None,
-            browser: None,
+            external: Some(&external),
+            browser: Some(self.browser.clone()),
         };
         interrupt::lock(self.shared).session_running = Some(id.to_owned());
         // A stale trip from an earlier command must not cut this one's

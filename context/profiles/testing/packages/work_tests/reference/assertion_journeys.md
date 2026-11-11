@@ -62,4 +62,6 @@ about arranging it into a test.
    inside the run's grant, so a document that runs it reserves for
    two. Both are full-class steps, and both fail closed at exit 4
    (`node-toolchain-unavailable` and family) when the toolchain is
-   missing — see `fail_closed_expectations.md`.
+   missing — see `fail_closed_expectations.md`. Session segments run
+   both verbs identically, under the session's grant on a full-class
+   session.

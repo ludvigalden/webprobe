@@ -434,6 +434,7 @@ fn run_session(
         root,
         class_word,
         plan_class,
+        browser: resolved.path.clone(),
         level,
         page: Some(page),
         table: lower::table(),

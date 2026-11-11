@@ -465,3 +465,13 @@ session-cancel-wait-full   mode=session doc=cancel-wait class=full cancel=w1 pro
 session-context-full       mode=session doc=context-journey-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
 session-context-jar-full   mode=session doc=context-jar-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
 session-context-light-refused mode=session doc=context-light-refused exit=3 events=hello,queue,lease,ready,accepted,result,summary statuses=invalid,pass
+# The external-tool audits on the session wire: the same seam a run
+# uses (the pinned package through the global node toolchain, under
+# the session's grant), the audit riding the ordinary step/result
+# events and its capture staying bound for later commands (the vars
+# read-back). The toolchain legs mirror the exec rows: an empty PATH
+# ends the session at exit 4 by name, and the light class refuses the
+# audit verbs at validation exactly as a run's vet does.
+session-axe-full           mode=session doc=axe class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
+session-axe-toolchain-full mode=session doc=axe-toolchain class=full exit=4 codes=node-toolchain-unavailable events=hello,ready,accepted,result,summary statuses=infra page=a11y-clean.html env=PATH:
+session-axe-light-refused  mode=session doc=axe-light-refused exit=3 events=hello,ready,accepted,result,summary statuses=invalid,pass page=a11y-clean.html

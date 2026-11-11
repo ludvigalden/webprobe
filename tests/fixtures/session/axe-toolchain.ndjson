@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"full","label":"session-audit-toolchain"}
+{"v":1,"id":"c2","type":"run","kdl":"viewport 800 600\ngoto \"{{BASE}}/\"\naxe tags=\"wcag2a\" as=violations"}
+{"v":1,"id":"c3","type":"close"}

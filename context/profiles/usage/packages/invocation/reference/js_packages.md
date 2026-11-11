@@ -95,6 +95,18 @@ session exits with the same precedence as a one-shot run, computed over
 all its commands, and a session that executed no check at all exits 5.
 A protocol violation exits 6.
 
+The audit verbs run in sessions exactly as in one-shot runs: an `axe`
+segment step resolves the pinned axe-core through the global node
+toolchain under the session's grant, injects it into the session's own
+page, and reports through the same `step` and `result` events any
+other step uses — no audit-specific event exists. Its bound rows stay
+in the session scope for later commands. `lighthouse` runs the same
+way, launching its second browser inside the session's grant, so a
+session that runs it should reserve for two. Both are full-class only
+(a light session refuses them at validation), and a missing toolchain
+ends the session at exit 4 naming `node-toolchain-unavailable` —
+never a degraded or empty audit.
+
 The lease is released when the JavaScript process exits for any reason,
 because the pipe closes; no JavaScript-side cleanup is required.
 

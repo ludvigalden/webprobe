@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"session-audit-light"}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\naxe tags=\"wcag2a\" as=violations"}
+{"v":1,"id":"c3","type":"run","kdl":"goto \"{{BASE}}/\"\ntext \"css=h1\" as=heading\nexpect \"${heading}\" eq \"a11y clean\""}
+{"v":1,"id":"c4","type":"close"}

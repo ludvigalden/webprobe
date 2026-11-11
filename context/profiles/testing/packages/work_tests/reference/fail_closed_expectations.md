@@ -63,9 +63,10 @@ command=`'s health wait is the same evidence: the run's serve record
   run time — nothing is bundled — and a missing toolchain
   (`node-toolchain-unavailable`), a tool that fails
   (`node-package-failed`) or a run past its deadline
-  (`external-tool-timeout`) ends the run at exit 4 by name: never an
-  empty audit, never a skipped score. An audit past its row cap
-  refuses (`axe-truncated`, exit 3) rather than answer a prefix.
+  (`external-tool-timeout`) ends the run at exit 4 by name — and a
+  session the same way, the failing command infra and session-fatal —
+  never an empty audit, never a skipped score. An audit past its row
+  cap refuses (`axe-truncated`, exit 3) rather than answer a prefix.
 - **Record the literal exit code of the unpiped command.** In
   `webprobe run < doc.kdl | tee out.txt`, `$?` is `tee`'s status, not
   webprobe's. Run it unpiped, or read the pipeline's per-command
