@@ -1,0 +1,11 @@
+probe "run-ms-queued" {
+    class light
+    timeout run-ms=300
+    base "https://site.example.test"
+    page {
+        provider inbox otp as=code
+        goto "/"
+        text "css=h1" as=title
+        expect "${title}" contains "Example"
+    }
+}

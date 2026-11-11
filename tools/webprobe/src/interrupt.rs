@@ -67,7 +67,8 @@ pub(crate) struct Run {
     /// aborts at its next step boundary.
     pub(crate) session_deadline: bool,
     /// The one-shot run's `timeout run-ms` whole-run budget ran out;
-    /// the walk and the queue wait abort at their next boundaries.
+    /// armed at the lease grant, the walk aborts at its next step
+    /// boundary and the outer boundary flips the verdict.
     pub(crate) run_deadline: bool,
     /// The cancellation cell every abort source trips beside its
     /// boundary flag: an armed driver wait returns within one poll

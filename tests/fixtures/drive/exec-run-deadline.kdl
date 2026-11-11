@@ -1,6 +1,6 @@
-// The `timeout run-ms` bound is the whole run's: the waits outlast
-// it, the deadline aborts the walk at its next boundary, and the run
-// ends by name, exit 4.
+// The `timeout run-ms` bound is armed at the lease grant, so it bounds
+// the walk itself: the waits outlast it, the deadline aborts the walk
+// at its next boundary, and the run ends by name, exit 4.
 probe "run-deadline" {
     class {{CLASS}}
     base "{{BASE}}"

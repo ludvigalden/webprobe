@@ -236,20 +236,6 @@ fn launched(
     shared: &Shared,
     emitter: &mut Terminal,
 ) -> Result<Vetted, Failure> {
-    // The document's own whole-run bound, outermost over resolution,
-    // the queue and the walk: the watcher only flags and trips the
-    // cancel cell, and the boundaries judge it.
-    if let Some(ms) = accepted.run_timeout_ms {
-        let watched = std::sync::Arc::clone(shared);
-        let _ = std::thread::Builder::new()
-            .name("webprobe-run-deadline".to_owned())
-            .spawn(move || {
-                std::thread::sleep(Duration::from_millis(ms));
-                let mut run = crate::interrupt::lock(&watched);
-                run.run_deadline = true;
-                run.cancel.trip(webprobe_driver::CancelState::Deadline);
-            });
-    }
     // Before resolution and the queue: a `--set` naming no document
     // param is command-line misuse, whatever the document holds.
     for name in policy.sets.iter().map(|(name, _)| name) {
@@ -380,6 +366,21 @@ fn launched(
         shared,
         &mut flush_events,
     )?;
+    // The document's own whole-run bound, armed once the lease is
+    // granted: the queue wait is excluded, and from first execution to
+    // exit the watcher only flags and trips the cancel cell, the
+    // boundaries judge it.
+    if let Some(ms) = accepted.run_timeout_ms {
+        let watched = std::sync::Arc::clone(shared);
+        let _ = std::thread::Builder::new()
+            .name("webprobe-run-deadline".to_owned())
+            .spawn(move || {
+                std::thread::sleep(Duration::from_millis(ms));
+                let mut run = crate::interrupt::lock(&watched);
+                run.run_deadline = true;
+                run.cancel.trip(webprobe_driver::CancelState::Deadline);
+            });
+    }
     let vetted = crate::launch::drive(
         &resolved,
         accepted,
@@ -388,8 +389,8 @@ fn launched(
         emitter,
         realized.as_ref(),
     )?;
-    // The bound covers the whole run, past the last step: a walk that
-    // finished but overran its declared budget is no pass.
+    // The bound covers the run from its grant, past the last step: a
+    // walk that finished but overran its declared budget is no pass.
     if interrupt::lock(shared).run_deadline {
         return Err(Failure::run_timeout());
     }
@@ -586,20 +587,6 @@ pub(crate) fn leased(
     loop {
         let delay = {
             let mut run = interrupt::lock(shared);
-            // The whole-run bound covers the queue wait: a queued
-            // ticket whose run-ms ran out leaves the queue and the
-            // lease phase ends by name.
-            if run.run_deadline {
-                run.lease = Slot::None;
-                if let Some(provenance) = run.provenance.as_mut() {
-                    provenance.set_queue(now()?.saturating_sub(requested_at), "timeout");
-                }
-                if let (Some(tree), Some(provenance)) = (run.tree.as_ref(), run.provenance.as_ref())
-                {
-                    crate::write_record(tree, provenance)?;
-                }
-                return Err(Failure::run_timeout());
-            }
             let at = now()?;
             match &mut run.lease {
                 Slot::Queued(ticket) => ticket.next_delay_ms(at),
