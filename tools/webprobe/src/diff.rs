@@ -183,7 +183,7 @@ fn report(a: &Captured, b: &Captured) -> VerdictRecord {
         };
         let changed = left.status != right.status;
         let mut deltas = Vec::new();
-        if left.observed != right.observed {
+        if left.observed != right.observed && !timing_derived(&left.observed, &right.observed) {
             deltas.push(format!(
                 "observed {} → {}",
                 left.observed.as_deref().unwrap_or("-"),
@@ -347,6 +347,30 @@ fn deltas_of(entries: &[(&str, i64, i64)]) -> Vec<String> {
         .filter(|&(_, left, right)| left != right)
         .map(|(name, left, right)| format!("{name} {left} → {right}"))
         .collect()
+}
+
+/// A pair of observed strings that differs only in a trailing
+/// `after N ms` measured wait duration: timing jitter, not content —
+/// two replays of one document measure different durations for the
+/// same outcome, so the pair compares equal.
+fn timing_derived(a: &Option<String>, b: &Option<String>) -> bool {
+    match (a.as_deref(), b.as_deref()) {
+        (Some(a), Some(b)) => a != b && strip_measured(a) == strip_measured(b),
+        _ => false,
+    }
+}
+
+/// The text before a trailing `after N ms` measured-duration segment.
+fn strip_measured(text: &str) -> &str {
+    let Some(at) = text.rfind(" after ") else {
+        return text;
+    };
+    match text[at + " after ".len()..].strip_suffix(" ms") {
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+            &text[..at]
+        }
+        _ => text,
+    }
 }
 
 fn list_of(elisions: &[String]) -> String {

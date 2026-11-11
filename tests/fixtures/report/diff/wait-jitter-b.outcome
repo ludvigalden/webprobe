@@ -1,0 +1,5 @@
+# The second replay: same steps, same outcome, only the measured
+# duration moved.
+step ok expect path=page:main/1 node=expect value=3 expected=eq:3 ms=4
+step ok - path=page:main/2 node=wait value="visible after 87 ms" ms=87
+step ok expect path=page:main/3 node=expect value=3 expected=eq:3 ms=3

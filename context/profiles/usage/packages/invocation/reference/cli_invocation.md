@@ -110,7 +110,12 @@ count and elision-count deltas. Every encoding carries the same
 records: the text encoding prints the per-step table, `ndjson` and
 `json` carry them as structured fields, and `agent` prints the summary
 object. Step durations are presentation, not verdicts, so two runs of
-the same document differ in nothing. `diff` exits 0 when the runs
+the same document differ in nothing: the wait family reports its
+measured poll duration as a trailing `after N ms` on the observed
+string, and a pair of observed strings that differs only in that
+number compares equal — every other textual difference, including a
+different state word beside the same number, still counts. `diff`
+exits 0 when the runs
 agree, 1 when they differ, 2 when a run artifact is absent, unreadable
 or malformed (an interim `run.json`, a missing `result.json`, or two
 records naming different exits), and 6 on command-line misuse.

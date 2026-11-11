@@ -63,7 +63,8 @@ pub(crate) fn parse(text: &str) -> Result<Script, String> {
             continue;
         }
         lines += 1;
-        let fields: Vec<&str> = line.split_whitespace().collect();
+        let split = split(line).map_err(|why| format!("{}: {why}", index + 1))?;
+        let fields: Vec<&str> = split.iter().map(String::as_str).collect();
         state
             .entry(&fields)
             .map_err(|why| format!("{}: {why}", index + 1))?;
@@ -72,6 +73,38 @@ pub(crate) fn parse(text: &str) -> Result<Script, String> {
         return Err("0: the script names no step or condition".to_owned());
     }
     Ok(state.finish())
+}
+
+/// Whitespace-separated fields; a `"…"` span keeps its spaces and
+/// loses its quotes, the same rule the fixture manifests split by.
+fn split(line: &str) -> Result<Vec<String>, String> {
+    let mut fields = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut open = false;
+    for ch in line.chars() {
+        match ch {
+            '"' => {
+                quoted = !quoted;
+                open = true;
+            }
+            ch if quoted => field.push(ch),
+            ch if ch.is_whitespace() => {
+                if !field.is_empty() || open {
+                    fields.push(std::mem::take(&mut field));
+                    open = false;
+                }
+            }
+            ch => field.push(ch),
+        }
+    }
+    if quoted {
+        return Err("a quote is never closed".to_owned());
+    }
+    if !field.is_empty() || open {
+        fields.push(field);
+    }
+    Ok(fields)
 }
 
 /// The run so far, with the last step held back so `elision` lines can

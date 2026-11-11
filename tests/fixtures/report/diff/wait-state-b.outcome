@@ -1,0 +1,5 @@
+# The narrowness control: a different state word is a content
+# difference, not a timing one, so it still counts.
+step ok expect path=page:main/1 node=expect value=3 expected=eq:3 ms=4
+step ok - path=page:main/2 node=wait value="hidden after 84 ms" ms=84
+step ok expect path=page:main/3 node=expect value=3 expected=eq:3 ms=3

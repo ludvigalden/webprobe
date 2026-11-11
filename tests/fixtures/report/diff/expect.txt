@@ -20,3 +20,10 @@ malformed-result        2    -     a=same.outcome b=changed.outcome corrupt=resu
 absent-run-record       2    -     a=same.outcome b=changed.outcome absent=run.json stdout="run.json"
 absent-run              2    -     a=same.outcome path=no-such-run stdout="no-such-run"
 one-operand-usage       6    -     a=same.outcome operands=1
+# The wait family's observed strings carry their measured poll
+# duration as a trailing `after N ms`; that number is timing jitter,
+# not content, so a pair differing only in it compares equal — while a
+# different state word beside the same number still counts.
+wait-timing-jitter      0    -     a=wait-jitter-a.outcome b=wait-jitter-b.outcome stdout="same   page:main/2 ok"
+wait-state-still-counts 1    -     a=wait-jitter-a.outcome b=wait-state-b.outcome stdout="observed visible after 84 ms → hidden after 84 ms"
+network-idle-timing     0    -     a=idle-jitter-a.outcome b=idle-jitter-b.outcome stdout="same   page:main/2 ok"

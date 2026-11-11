@@ -1,0 +1,5 @@
+# The network-idle shape: the declared quiet window stays, only the
+# measured settle duration moves.
+step ok expect path=page:main/1 node=expect value=3 expected=eq:3 ms=4
+step ok - path=page:main/2 node=wait value="network idle for 300 ms after 84 ms" ms=84
+step ok expect path=page:main/3 node=expect value=3 expected=eq:3 ms=3
