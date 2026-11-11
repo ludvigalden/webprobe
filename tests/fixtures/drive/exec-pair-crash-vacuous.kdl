@@ -1,8 +1,8 @@
 // A kill window, then the vacuous tail: left alone the read after the
-// window succeeds and the optional miss leaves no check executed, so
-// the run would end 5; the browser dies mid-drive, that same read
-// learns the crash, and the infra class outranks vacuity, so the run
-// ends 4.
+// window succeeds and the only check never executes (it sits in an
+// untaken branch), so the run would end 5; the browser dies mid-drive,
+// that same read learns the crash, and the infra class outranks
+// vacuity, so the run ends 4.
 probe "pair-crash-vacuous" {
     class light
     wait-cap 5000 reason="hold past the ordinary cap for the census window"
@@ -14,7 +14,8 @@ probe "pair-crash-vacuous" {
             wait-at-least 5000 reason="a window the kill lands in mid-drive"
         }
         text "css=h1" as=after
-        goto "http://127.0.0.1:9/unreachable" optional=#true timeout-ms=2000
-        expect "${after}" eq "Exec fixture"
+        if "${after}" eq "no such heading" {
+            expect "${after}" eq "Exec fixture"
+        }
     }
 }

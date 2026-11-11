@@ -2,8 +2,8 @@
 // whitespace-normalised textContent — the same definition the text
 // read answers — the substring's whole-subtree match set with its
 // ordinal, an interaction over a matched element, zero as a value in
-// count, and an optional miss as the declared elision the journey
-// ends on.
+// count, and an optional miss as a declared elision the walk
+// continues past.
 probe "exec-text-locators" {
     class {{CLASS}}
     base "{{BASE}}"
@@ -25,5 +25,6 @@ probe "exec-text-locators" {
         count "text=\"Absent\"" as=zero
         expect "${zero}" eq "0" label="zero is a value in count"
         text "text=\"Absent\"" optional=#true as=missed
+        expect "1" eq 1 label="the walk continues past the miss"
     }
 }

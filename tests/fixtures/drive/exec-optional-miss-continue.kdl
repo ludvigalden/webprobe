@@ -1,0 +1,13 @@
+// An optional wait that misses its condition is a declared elision
+// only: the walk continues, and the check after the miss runs against
+// the page as it actually is — here it FAILs, so the run ends 1 with
+// the elision still counted in the summary.
+probe "optional-miss-continue" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "css=#never" visible timeout-ms=600 optional=#true
+        expect "1" eq 2 label="a check after an optional miss still runs and can fail"
+    }
+}

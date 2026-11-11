@@ -227,8 +227,6 @@ impl Row {
 enum Abort {
     /// A step errored; its record carries the code.
     Error,
-    /// An `optional` navigation absorbed its error into warn.
-    Miss,
 }
 
 /// What one step decided about its containing sequence.
@@ -667,7 +665,7 @@ impl Interp<'_, '_> {
         let mut aborted = None;
         for step in steps {
             match aborted {
-                Some(reason) => self.not_run(step, reason),
+                Some(_) => self.not_run_cause(step, NotRunCause::AbortedPage),
                 None => {
                     self.interrupted()?;
                     self.fire_guards()?;
@@ -3855,9 +3853,10 @@ impl Interp<'_, '_> {
         }
     }
 
-    /// A step error: recorded, with the page's remaining steps not run.
-    /// An `optional` absorbs a named error into warn — never a
-    /// capability refusal, which says the step cannot run here at all.
+    /// A step error: recorded, with the page's remaining steps not
+    /// run. An `optional` absorbs a named error into a declared
+    /// elision and the walk continues — never a capability refusal,
+    /// which says the step cannot run here at all.
     fn failed(
         &mut self,
         error: PageError,
@@ -3886,6 +3885,9 @@ impl Interp<'_, '_> {
                     return Err(Failure::coded(code, message));
                 }
                 if info.optional {
+                    // A miss is a declared elision only: the remainder
+                    // of the document runs against actual page state
+                    // and fails on its own checks.
                     let mut detail = detail;
                     detail.observed = Some(message);
                     detail.duration_ms = Some(elapsed_ms(started));
@@ -3894,7 +3896,7 @@ impl Interp<'_, '_> {
                         .with_code(code)
                         .with_elision(Elision::OptionalMiss { code });
                     self.record(record);
-                    Ok(Flow::Abort(Abort::Miss))
+                    Ok(Flow::Next)
                 } else {
                     self.error_flow(detail, info, code, message)
                 }
@@ -3919,35 +3921,6 @@ impl Interp<'_, '_> {
                 .with_code(code),
         );
         Ok(Flow::Abort(Abort::Error))
-    }
-
-    /// The record of a step that never ran because its page aborted.
-    fn not_run(&mut self, step: &Step, reason: Abort) {
-        if let Step::If {
-            then, otherwise, ..
-        } = step
-        {
-            for child in then {
-                self.not_run(child, reason);
-            }
-            for child in otherwise {
-                self.not_run(child, reason);
-            }
-            return;
-        }
-        if is_container(step) {
-            if let Some(children) = children_of(step) {
-                for child in children {
-                    self.not_run(child, reason);
-                }
-            }
-            return;
-        }
-        let cause = match reason {
-            Abort::Error => Some(NotRunCause::AbortedPage),
-            Abort::Miss => None,
-        };
-        self.not_run_as(step, cause);
     }
 
     /// The record of a step that never ran, with a named cause.

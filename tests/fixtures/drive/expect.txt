@@ -78,6 +78,12 @@ exec-fill-controlled-light        mode=exec doc=fill-controlled class=light exit
 # list field's `of` sub-locator refuses by name.
 exec-text-locators-light         mode=exec doc=text-locators class=light exit=0 page=text.html elisions=optional_misses:1
 exec-text-locators-full          mode=exec doc=text-locators class=full exit=0 page=text.html elisions=optional_misses:1
+# An optional miss continues the walk: the wait's miss is a declared
+# elision and the check after it still runs against the page as it
+# actually is — here it FAILs, so the run ends 1 with the elision
+# still counted.
+exec-optional-miss-continue-light  mode=exec doc=optional-miss-continue class=light exit=1 elisions=optional_misses:1
+exec-optional-miss-continue-full   mode=exec doc=optional-miss-continue class=full exit=1 elisions=optional_misses:1
 exec-text-code-exclusion-light   mode=exec doc=text-code-exclusion exit=0 page=text.html
 exec-text-code-exclusion-full    mode=exec doc=text-code-exclusion class=full exit=0 page=text.html
 exec-focused-locators-light      mode=exec doc=focused-locators class=light exit=0 page=text.html
