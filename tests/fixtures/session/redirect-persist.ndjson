@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"redirect-persist"}
+{"v":1,"id":"a","type":"run","kdl":"page {\n  goto \"{{BASE}}/\"\n  text \"role=heading\" as=h\n  expect \"${h}\" eq \"Redirect fixture\" label=\"the form renders\"\n}"}
+{"v":1,"id":"b","type":"run","kdl":"page {\n  fill \"label=\\\"E-postadress\\\"\" \"user@example.test\"\n  click \"role=button[name=\\\"Skicka inbjudan\\\"]\"\n  wait-at-least 800 reason=\"let the redirect land\"\n  url as=landed\n  expect \"${landed}\" contains \"/done\" label=\"the redirect landed\"\n}"}
+{"v":1,"id":"c","type":"run","kdl":"page {\n  text \"role=heading\" as=h2\n  expect \"${h2}\" eq \"Done\" label=\"the page persisted into the next command\"\n  text \"role=status\" as=saved\n  expect \"${saved}\" eq \"Ändringen är sparad.\" label=\"the landing state reads\"\n}"}
+{"v":1,"id":"c9","type":"close"}

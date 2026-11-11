@@ -241,6 +241,11 @@ pub trait BrowserDriver {
     /// next segment's default page restores instead of attaching a
     /// second target under the same name.
     fn park_current(&mut self);
+    /// A session's default page outlives its segments: an anonymous
+    /// page parks instead of closing at its block's end, and the next
+    /// anonymous open re-enters it — the same target, not a fresh one
+    /// at about:blank. One-shot runs keep the closing behavior.
+    fn enable_sticky_default_page(&mut self);
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError>;
     fn history(
@@ -542,6 +547,10 @@ pub struct CdpPage {
     /// Whether the current session's CSS channel is on; per-session,
     /// like the sheet it carries.
     pub(crate) css_on: bool,
+    /// A session's default page outlives its segments: the anonymous
+    /// page parks instead of closing, and the next anonymous open
+    /// re-enters it — the same target, its navigation intact.
+    pub(crate) sticky_default: bool,
     /// The armed cancellation cell; untripped until a session abort
     /// source trips it. One-shot runs keep the fresh cell.
     pub(crate) cancel: crate::cancel::Cancel,
@@ -596,6 +605,7 @@ impl CdpPage {
             shared_profile: false,
             inspector_sheet: None,
             css_on: false,
+            sticky_default: false,
             cancel: crate::cancel::Cancel::new(),
         }
     }
@@ -1157,6 +1167,10 @@ impl BrowserDriver for CdpPage {
         self.shared_profile = true;
     }
 
+    fn enable_sticky_default_page(&mut self) {
+        self.sticky_default = true;
+    }
+
     fn set_context_policy(&mut self, policy: ContextPolicy) {
         self.pending_policy = policy;
     }
@@ -1179,6 +1193,12 @@ impl BrowserDriver for CdpPage {
     fn close_page(&mut self) -> Result<(), PageError> {
         // A named page stays live for re-entry; its context closes it.
         if !self.page_is_anonymous() {
+            return Ok(());
+        }
+        // The session's default page parks for the next segment's
+        // re-entry instead of dying at this block's end.
+        if self.sticky_default {
+            self.park_current_into_context();
             return Ok(());
         }
         self.frames.clear();

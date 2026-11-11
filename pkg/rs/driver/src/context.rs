@@ -270,6 +270,18 @@ impl CdpPage {
             self.restore(at);
             return Ok(true);
         }
+        // The session's parked default page re-enters the same way: the
+        // target the last segment left, its navigation and jar intact.
+        if name.is_none()
+            && self.sticky_default
+            && let Some(at) = self.contexts[self.current]
+                .parked
+                .iter()
+                .position(|page| page.name.is_none())
+        {
+            self.restore(at);
+            return Ok(true);
+        }
         if self.session.is_some() || !self.contexts[self.current].parked.is_empty() {
             self.gate(Capability::MultiPageContext)?;
         }

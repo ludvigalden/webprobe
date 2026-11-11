@@ -496,6 +496,9 @@ pub(crate) fn execute_segment(
     // pointer the previous command left on a named context resets here,
     // so the next bare segment runs in the default context's page.
     driver.enter_default_context();
+    // The default page itself persists too: each segment parks it at
+    // its end and re-enters it at its start, the same target.
+    driver.enable_sticky_default_page();
     let mut interp = Interp {
         shared,
         driver,

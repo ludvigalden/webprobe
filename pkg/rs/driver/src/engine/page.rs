@@ -308,6 +308,11 @@ impl BrowserDriver for EnginePage {
         // One context is all an engine holds; the default is it.
     }
 
+    fn enable_sticky_default_page(&mut self) {
+        // Sessions run on the two classes only (chromium, lightpanda);
+        // an engine page is a one-shot run's, which closes.
+    }
+
     fn close_context(&mut self) -> Result<(), PageError> {
         self.parked.clear();
         self.current = None;

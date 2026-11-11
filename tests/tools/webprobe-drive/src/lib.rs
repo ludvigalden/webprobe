@@ -30,6 +30,10 @@ const NIGHTLY: &str = "/mnt/devbox/bin/lightpanda";
 const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
 /// How long a readiness wait may take.
 const READY: Duration = Duration::from_secs(30);
+/// How long the redirect server holds a POST before its 303: long
+/// enough that a wait polling across the redirect observes the
+/// document replacement, the race the redirect rows pin.
+const COMMIT_DELAY: Duration = Duration::from_millis(250);
 
 /// One suite verdict line per case; the run exits 1 on any failure.
 #[derive(Default)]
@@ -192,6 +196,7 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("page="))
                 .unwrap_or("exec.html")
                 .to_owned(),
+            redirect: row.options.iter().any(|o| o == "redirect=1"),
             elisions: row
                 .options
                 .iter()
@@ -421,6 +426,8 @@ struct Case {
     stdout_has: String,
     /// The fixture page an exec case serves, `{{BASE}}`'s root.
     page: String,
+    /// Serve the form-POST redirect pair instead of a static page.
+    redirect: bool,
     /// Elision counts the summary must record, `key:count` pairs.
     elisions: Vec<(String, i64)>,
     /// Limitation spellings the summary must declare.
@@ -796,6 +803,126 @@ impl Page {
             thread: Some(thread),
         })
     }
+
+    /// The form-POST redirect server: the fixture form page on every
+    /// GET, and a 303 to the landing page for the form's POST, the
+    /// answer held `COMMIT_DELAY` so a wait polling across the redirect
+    /// observes the document replacement — the race the redirect rows
+    /// pin.
+    fn serve_redirect(form: &Path, done: &Path) -> Result<Self, String> {
+        let form = fs::read(form).map_err(|e| format!("{}: {e}", form.display()))?;
+        let done = fs::read(done).map_err(|e| format!("{}: {e}", done.display()))?;
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("the port: {e}"))?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("the listener: {e}"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            use std::io::{ErrorKind, Read};
+            while !flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                        let mut stream = stream;
+                        let mut buffer = Vec::new();
+                        let mut chunk = [0u8; 1024];
+                        // The request head, to its blank line — the body
+                        // that shares a read with it is kept, not lost.
+                        let head_at = loop {
+                            match stream.read(&mut chunk) {
+                                Ok(0) => break None,
+                                Ok(read) => {
+                                    buffer.extend_from_slice(&chunk[..read]);
+                                    if let Some(at) =
+                                        buffer.windows(4).position(|window| window == b"\r\n\r\n")
+                                    {
+                                        break Some(at);
+                                    }
+                                    if buffer.len() > 64 * 1024 {
+                                        break None;
+                                    }
+                                }
+                                Err(error)
+                                    if error.kind() == ErrorKind::WouldBlock
+                                        || error.kind() == ErrorKind::TimedOut =>
+                                {
+                                    break None;
+                                }
+                                Err(_) => break None,
+                            }
+                        };
+                        let head = String::from_utf8_lossy(&buffer).to_string();
+                        let mut words = head.lines().next().unwrap_or_default().split_whitespace();
+                        let (method, path) = (
+                            words.next().unwrap_or_default(),
+                            words.next().unwrap_or_default(),
+                        );
+                        if method == "POST" {
+                            // The body the head's length names, drained so
+                            // the answer cannot race an unread request;
+                            // the bytes that shared the head's read count.
+                            let len: usize = head
+                                .lines()
+                                .find_map(|line| {
+                                    line.to_ascii_lowercase()
+                                        .strip_prefix("content-length:")
+                                        .and_then(|value| value.trim().parse().ok())
+                                })
+                                .unwrap_or(0);
+                            let seen = head_at
+                                .map(|at| buffer.len().saturating_sub(at + 4))
+                                .unwrap_or(0);
+                            let mut body = vec![0u8; len.saturating_sub(seen)];
+                            let mut drained = 0;
+                            while drained < body.len() {
+                                match stream.read(&mut body[drained..]) {
+                                    Ok(0) => break,
+                                    Ok(read) => drained += read,
+                                    Err(_) => break,
+                                }
+                            }
+                            thread::sleep(COMMIT_DELAY);
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 303 See Other\r\nLocation: /done\r\n\
+                                 Content-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                            let _ = stream.flush();
+                        } else {
+                            let bytes = if path.starts_with("/done") {
+                                &done
+                            } else {
+                                &form
+                            };
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                                bytes.len()
+                            );
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(bytes);
+                            let _ = stream.flush();
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Ok(Self {
+            url: format!("http://127.0.0.1:{port}/"),
+            stop,
+            thread: Some(thread),
+        })
+    }
 }
 
 impl Drop for Page {
@@ -805,6 +932,18 @@ impl Drop for Page {
             let _ = thread.join();
         }
     }
+}
+
+/// The page a case serves: one static fixture, or the form-POST
+/// redirect pair the `redirect=1` rows exercise.
+fn served(fixtures: &Path, case: &Case) -> Result<Page, String> {
+    if case.redirect {
+        return Page::serve_redirect(
+            &fixtures.join("redirect.html"),
+            &fixtures.join("redirect-done.html"),
+        );
+    }
+    Page::serve(&fixtures.join(&case.page))
 }
 
 /// `/usr/bin/pgrep` as the second instrument: nothing may match.
@@ -1742,7 +1881,7 @@ fn exec_case(
         .map_err(|e| format!("the exec document: {e}"))?;
 
     let doc = doc.replace("{{CLASS}}", class);
-    let page = Page::serve(&fixtures.join(&case.page))?;
+    let page = served(fixtures, case)?;
     let doc = doc.replace("{{BASE}}", page.url.trim_end_matches('/'));
     // A tmpfs case puts the run tree on a filesystem too small for
     // the captured artifact: the shot's write fails on real i/o,
@@ -2648,7 +2787,7 @@ fn session_case(
         .nth(3)
         .ok_or("the fixtures path names no repo root")?
         .to_path_buf();
-    let page = Page::serve(&fixtures.join(&case.page))?;
+    let page = served(fixtures, case)?;
     let base = page.url.trim_end_matches('/');
     let class = if case.class { "full" } else { "light" };
     let path = repo

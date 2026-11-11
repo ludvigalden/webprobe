@@ -404,6 +404,12 @@ ax-cost-full                     mode=ax-cost class=full
 # not close ends at end of input, the abort path that exits 130.
 session-journey-light      mode=session doc=journey-light exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass,pass
 session-journey-full       mode=session doc=journey-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
+# The default page persists across commands: a form POST that answers
+# 303 lands on the same page the next command reads — the session's
+# unnamed page re-enters its parked target instead of restarting at
+# about:blank (the redirect server's pair is the `redirect=1` fixture).
+session-redirect-persist-light mode=session doc=redirect-persist exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass redirect=1
+session-redirect-persist-full  mode=session doc=redirect-persist class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass redirect=1
 session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
