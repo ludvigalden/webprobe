@@ -1,0 +1,15 @@
+// The form-POST redirect journey in one shot: the click's POST answers
+// 303 and the landing page's status lands while the run keeps reading —
+// the navigation the segment must survive.
+probe "exec-redirect-wait" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        fill "label=\"E-postadress\"" "user@example.test"
+        click "role=button[name=\"Skicka inbjudan\"]"
+        wait "role=status" visible
+        text "role=status" as=saved
+        expect "${saved}" eq "Ändringen är sparad." label="the run survived the redirect"
+    }
+}

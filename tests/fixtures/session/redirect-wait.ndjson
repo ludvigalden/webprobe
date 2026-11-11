@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"redirect-wait"}
+{"v":1,"id":"s1","type":"run","kdl":"page {\n  goto \"{{BASE}}/\"\n  fill \"label=\\\"E-postadress\\\"\" \"user@example.test\"\n  click \"role=button[name=\\\"Skicka inbjudan\\\"]\"\n  wait \"role=status\" visible\n  text \"role=status\" as=saved\n  expect \"${saved}\" eq \"Ändringen är sparad.\" label=\"the segment survived the redirect\"\n}"}
+{"v":1,"id":"c9","type":"close"}

@@ -82,8 +82,22 @@ impl Session {
     /// the flat subtree `Accessibility.queryAXTree` answers for the
     /// document root, ignored nodes included. Callers filter and match
     /// client-side; chromium answers nothing without a node, so the
-    /// document root names the scope on every backend.
+    /// document root names the scope on every backend. The root and
+    /// the query over it can straddle a navigation commit; one bounded
+    /// re-fetch answers from the new document.
     pub fn ax_inventory(&self) -> Result<Vec<crate::protocol::accessibility::AxNode>, Error> {
+        self.ax_inventory_attempt().or_else(|error| {
+            if crate::page::stale_node(&error) {
+                std::thread::sleep(crate::page::STALE_RETRY);
+                self.ax_inventory_attempt()
+            } else {
+                Err(error)
+            }
+        })
+    }
+
+    /// One inventory read, no retry.
+    fn ax_inventory_attempt(&self) -> Result<Vec<crate::protocol::accessibility::AxNode>, Error> {
         let document = self.call("DOM.getDocument", json!({ "depth": 0 }))?;
         let root = document
             .pointer("/root/nodeId")

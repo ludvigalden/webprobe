@@ -1,0 +1,6 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"rapid-goto"}
+{"v":1,"id":"g1","type":"run","kdl":"page {\n  goto \"{{BASE}}/\"\n  text \"role=heading\" as=h1\n  expect \"${h1}\" eq \"Redirect fixture\"\n}"}
+{"v":1,"id":"g2","type":"run","kdl":"page {\n  goto \"{{BASE}}/done\"\n  text \"role=heading\" as=h2\n  expect \"${h2}\" eq \"Done\"\n}"}
+{"v":1,"id":"g3","type":"run","kdl":"page {\n  goto \"{{BASE}}/\"\n  text \"role=heading\" as=h3\n  expect \"${h3}\" eq \"Redirect fixture\"\n}"}
+{"v":1,"id":"g4","type":"run","kdl":"page {\n  goto \"{{BASE}}/done\"\n  text \"role=heading\" as=h4\n  expect \"${h4}\" eq \"Done\"\n}"}
+{"v":1,"id":"c9","type":"close"}

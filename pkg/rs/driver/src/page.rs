@@ -21,6 +21,24 @@ use crate::session::{CALL_TIMEOUT, Session};
 /// How long the history-settle poll sleeps between probes.
 const HISTORY_POLL: Duration = Duration::from_millis(30);
 
+/// How long a stale-id retry waits for the navigation's commit to land
+/// before it re-resolves.
+pub(crate) const STALE_RETRY: Duration = Duration::from_millis(60);
+
+/// Whether a protocol error is the navigation race — a node id the
+/// document's replacement invalidated between its fetch and its use:
+/// chromium spells it "node with given id", lightpanda "NodeNotFound".
+/// Resolution always re-fetches, so one bounded retry is honest: the
+/// new document answers where the old one's ids no longer do.
+pub(crate) fn stale_node(error: &Error) -> bool {
+    match error {
+        Error::Protocol(message) => {
+            message.contains("node with given id") || message.contains("NodeNotFound")
+        }
+        _ => false,
+    }
+}
+
 /// The `text` read's definition: one element's whitespace-normalised
 /// textContent with the subtree's script and style content excluded —
 /// code never answers as text. The read, the list field extractor and
@@ -748,8 +766,19 @@ impl CdpPage {
     /// markers for `resolved`.
     pub(crate) fn act_eval(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
         if self.is_ax(target) {
-            let (backend, count) = self.ax_single(target)?;
-            return self.ax_body(backend, count, body);
+            // The tree read and the object it names can straddle a
+            // navigation commit; the re-resolved tree answers.
+            let mut attempt = 0;
+            loop {
+                let (backend, count) = self.ax_single(target)?;
+                match self.ax_body(backend, count, body) {
+                    Err(PageError::Backend(error)) if attempt == 0 && stale_node(&error) => {
+                        attempt += 1;
+                        std::thread::sleep(STALE_RETRY);
+                    }
+                    other => return other,
+                }
+            }
         }
         if self.is_dom(target) {
             let (object, count) = self.dom_single_object(target)?;
@@ -905,26 +934,40 @@ impl CdpPage {
         let page = self.session()?;
         if !framed {
             page.call("DOM.enable", json!({})).map_err(backend)?;
-            let document = page
-                .call("DOM.getDocument", json!({ "depth": 0 }))
-                .map_err(backend)?;
-            let root = document
-                .pointer("/root/nodeId")
-                .and_then(Json::as_i64)
-                .ok_or_else(|| {
-                    PageError::Backend(Error::Protocol("DOM.getDocument named no root node".into()))
-                })?;
-            let found = page
-                .call(
+            // The document root and the query over it can straddle a
+            // navigation commit; the re-fetch answers from the new
+            // document where the old root's id no longer does.
+            let mut attempt = 0;
+            loop {
+                let document = page
+                    .call("DOM.getDocument", json!({ "depth": 0 }))
+                    .map_err(backend)?;
+                let root = document
+                    .pointer("/root/nodeId")
+                    .and_then(Json::as_i64)
+                    .ok_or_else(|| {
+                        PageError::Backend(Error::Protocol(
+                            "DOM.getDocument named no root node".into(),
+                        ))
+                    })?;
+                match page.call(
                     "DOM.querySelector",
                     json!({ "nodeId": root, "selector": quoted.trim_matches('"') }),
-                )
-                .map_err(backend)?;
-            found
-                .get("nodeId")
-                .and_then(Json::as_i64)
-                .filter(|id| *id != 0)
-                .ok_or_else(|| PageError::LocatorZero(target.to_owned()))
+                ) {
+                    Ok(found) => {
+                        return found
+                            .get("nodeId")
+                            .and_then(Json::as_i64)
+                            .filter(|id| *id != 0)
+                            .ok_or_else(|| PageError::LocatorZero(target.to_owned()));
+                    }
+                    Err(error) if attempt == 0 && stale_node(&error) => {
+                        attempt += 1;
+                        std::thread::sleep(STALE_RETRY);
+                    }
+                    Err(other) => return Err(backend(other)),
+                }
+            }
         } else {
             let out = page
                 .call(

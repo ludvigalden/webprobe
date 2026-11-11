@@ -303,14 +303,30 @@ impl CdpPage {
     /// inventory — an element that appears later is found either way.
     fn state_probe(&mut self, target: &str) -> Result<Json, PageError> {
         if self.is_ax(target) {
-            let (matched, ordinal) = self.ax_backends(target)?;
-            if ordinal.is_none() && matched.len() > 1 {
-                return Ok(json!({ "amb": 1, "n": matched.len() }));
+            // The tree read and the object it names can straddle a
+            // navigation commit — the form-POST redirect lands mid-poll —
+            // so the re-resolved tree answers where the stale id cannot.
+            let mut attempt = 0;
+            loop {
+                let (matched, ordinal) = self.ax_backends(target)?;
+                if ordinal.is_none() && matched.len() > 1 {
+                    return Ok(json!({ "amb": 1, "n": matched.len() }));
+                }
+                match matched.first() {
+                    None => return Ok(json!({ "z": 1 })),
+                    Some(&backend) => {
+                        match self.ax_body(backend, matched.len() as u64, Self::STATE_BODY) {
+                            Err(PageError::Backend(error))
+                                if attempt == 0 && crate::page::stale_node(&error) =>
+                            {
+                                attempt += 1;
+                                std::thread::sleep(crate::page::STALE_RETRY);
+                            }
+                            other => return other,
+                        }
+                    }
+                }
             }
-            return match matched.first() {
-                None => Ok(json!({ "z": 1 })),
-                Some(&backend) => self.ax_body(backend, matched.len() as u64, Self::STATE_BODY),
-            };
         }
         if self.is_dom(target) {
             return match self.dom_soft_pick(target)? {

@@ -410,6 +410,19 @@ session-journey-full       mode=session doc=journey-full class=full exit=0 event
 # about:blank (the redirect server's pair is the `redirect=1` fixture).
 session-redirect-persist-light mode=session doc=redirect-persist exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass redirect=1
 session-redirect-persist-full  mode=session doc=redirect-persist class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass redirect=1
+# The redirect crossing a live wait: the POST's 303 commits while the
+# wait polls the AX tree, so the node ids the poll resolved against
+# the outgoing document are re-resolved against the new one instead of
+# failing the segment infra — one-shot and session, both classes (the
+# stale id's spelling differs per backend, chromium's and
+# lightpanda's). The rapid-goto rows pin the same race across
+# segment-to-segment navigations.
+exec-redirect-wait-light         mode=exec doc=redirect-wait exit=0 redirect=1
+exec-redirect-wait-full          mode=exec doc=redirect-wait class=full exit=0 redirect=1
+session-redirect-wait-light      mode=session doc=redirect-wait exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass redirect=1
+session-redirect-wait-full       mode=session doc=redirect-wait class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass redirect=1
+session-rapid-goto-light         mode=session doc=rapid-goto exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
+session-rapid-goto-full          mode=session doc=rapid-goto class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
 session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
