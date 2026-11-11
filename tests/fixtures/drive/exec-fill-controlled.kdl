@@ -1,0 +1,15 @@
+// The framework-state wake of a fill: the fixture input is a
+// React-shaped controlled element whose delegated listener dedupes a
+// plain JS assignment, so the mirror updates only when the fill set
+// the value through the prototype's native setter and dispatched a
+// real bubbling input event.
+probe "exec-fill-controlled" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        fill "label=\"E-postadress\"" "user@example.test"
+        text "css=#mirror" as=mirror
+        expect "${mirror}" eq "user@example.test" label="the controlled state wakes"
+    }
+}

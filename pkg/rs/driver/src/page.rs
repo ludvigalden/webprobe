@@ -1587,7 +1587,14 @@ impl BrowserDriver for CdpPage {
             Ok(format!("fillNode {target}"))
         } else {
             let value = quote(value)?;
-            let body = "e.focus();e.value=VALUE;\
+            // The prototype's native setter, not a plain assignment:
+            // React-style frameworks shadow `value` with a tracker and
+            // drop an input whose value the tracker holds, so a plain
+            // assignment is deduped before the framework sees it.
+            let body = "e.focus();\
+                 const p=Object.getOwnPropertyDescriptor(\
+                 Object.getPrototypeOf(e),'value');\
+                 if(p&&p.set)p.set.call(e,VALUE);else e.value=VALUE;\
                  e.dispatchEvent(new Event('input',{bubbles:true}));\
                  e.dispatchEvent(new Event('change',{bubbles:true}));\
                  return JSON.stringify({v:VALUE});";

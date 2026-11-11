@@ -59,6 +59,14 @@ exec-ax-ambiguous-full           mode=exec doc=ax-ambiguous class=full exit=3 co
 exec-ax-ambiguous-light          mode=exec doc=ax-ambiguous class=light exit=3 codes=locator-ambiguous page=ax.html
 exec-ax-ordinal-range-full       mode=exec doc=ax-ordinal-range class=full exit=3 codes=locator-ordinal-range page=ax.html
 exec-ax-ordinal-range-light      mode=exec doc=ax-ordinal-range class=light exit=3 codes=locator-ordinal-range page=ax.html
+# The framework-state wake of a fill: the fixture input is a
+# React-shaped controlled element whose delegated listener dedupes a
+# plain JS assignment, so the mirror updates only when the value went
+# through the prototype's native setter and a real bubbling input
+# event followed. Full class is where the JS injection runs; light's
+# fill is the driver-side node fill, which no tracker dedupes.
+exec-fill-controlled-full         mode=exec doc=fill-controlled class=full exit=0 page=controlled.html
+exec-fill-controlled-light        mode=exec doc=fill-controlled class=light exit=0 page=controlled.html
 # The DOM-kinded locators: text= matches over the document's
 # normalised textContent — one definition with the text read, the same
 # matcher the AX kinds share — and focused over document.activeElement

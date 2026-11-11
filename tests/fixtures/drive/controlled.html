@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Controlled fixture</title>
+</head>
+<body>
+<h1>Controlled fixture</h1>
+<form method="get" action="/">
+<label>E-postadress<input id="mail" name="mail" autocomplete="off"></label>
+<button type="submit">Send</button>
+</form>
+<p id="mirror">(empty)</p>
+<script>
+// A React-shaped controlled input, no framework build: the instance's
+// `value` property is shadowed by a tracker, and the delegated input
+// listener ignores an event whose value the tracker already holds —
+// the dedupe a plain JS assignment trips and a prototype-setter
+// assignment survives.
+(function () {
+  const field = document.getElementById('mail');
+  const proto = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype, 'value');
+  let tracked = proto.get.call(field);
+  Object.defineProperty(field, 'value', {
+    get: function () { return proto.get.call(this); },
+    set: function (v) { tracked = v; proto.set.call(this, v); },
+  });
+  document.addEventListener('input', function (ev) {
+    const t = ev.target;
+    if (!t || t.id !== 'mail') return;
+    const current = proto.get.call(t);
+    if (current === tracked) return;
+    tracked = current;
+    document.getElementById('mirror').textContent = current;
+  });
+})();
+</script>
+</body>
+</html>
