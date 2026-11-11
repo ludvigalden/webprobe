@@ -1,0 +1,22 @@
+// Eval scripts are templates: ${name.path} interpolates before the
+// script reaches the page, with the same references and the same
+// unparseable-template refusals as every other template surface. A
+// `$` that opens no `${` passes through untouched, a backtick string
+// without a reference runs as written, and a template literal's
+// reference is substituted before the page's parser ever sees it.
+probe "exec-eval-interp" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        let site "webprobe"
+        eval "'run by ' + '${site}'" reason="a reference splices into a string" as=spliced
+        expect "${spliced}" eq "run by webprobe"
+        eval "`${site}`.toUpperCase()" reason="a reference inside a template literal" as=upper
+        expect "${upper}" eq "WEBPROBE"
+        eval "'$' + 'cash'" reason="a dollar sign that opens no reference" as=cash
+        expect "${cash}" eq "$cash"
+        eval "`plain literal`" reason="a backtick string without a reference" as=lit
+        expect "${lit}" eq "plain literal"
+    }
+}

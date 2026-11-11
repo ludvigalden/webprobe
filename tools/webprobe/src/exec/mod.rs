@@ -2548,9 +2548,9 @@ impl Interp<'_, '_> {
         }
     }
 
-    /// `eval`: opaque page script, JSON-only answer, both bounds held.
-    /// Every use — including one the bounds refuse — is a declared
-    /// elision, because opaque script ran either way.
+    /// `eval`: page script with `${…}` interpolated like every other
+    /// template surface, JSON-only answer, both bounds held. Every use
+    /// — even one that never delivers — is a declared elision.
     fn eval_step(&mut self, step: &Step) -> Result<Flow, Failure> {
         let Step::Eval { script, reason, .. } = step else {
             return Ok(Flow::Next);
@@ -2584,7 +2584,13 @@ impl Interp<'_, '_> {
             let _ = info;
             Ok(Flow::Abort(Abort::Error))
         };
-        match self.driver.eval_script(script, timeout) {
+        let script = match self.interp(script) {
+            Ok(script) => script,
+            Err(why) => {
+                return error_with_elision(self, detail, &info, Code::UnsetVariable, why);
+            }
+        };
+        match self.driver.eval_script(&script, timeout) {
             Err(error) => match step_error(&error) {
                 Some((code, message)) => error_with_elision(self, detail, &info, code, message),
                 None => Err(backend_failure(error)),

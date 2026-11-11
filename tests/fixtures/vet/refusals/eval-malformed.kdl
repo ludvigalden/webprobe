@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/"; eval "fetch(${open" reason="r"; expect "1" eq 1 } }

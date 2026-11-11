@@ -1,0 +1,10 @@
+// An eval script is a template: ${name.path} interpolates before the
+// script is delivered, and the references bind like any other use.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        count "css=a" as=n
+        eval "fetch('/x/' + ${n})" reason="r" as=answer
+        expect "${answer}" ne ""
+    }
+}

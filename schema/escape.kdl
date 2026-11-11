@@ -14,11 +14,16 @@ schema webprobe version="0" {
             field show Show {
                 fallback none
             }
-            field script Script
+            // A template: ${name.path} interpolates before the script
+            // is delivered, like every other template-delivered surface.
+            field script Template
             field reason String
         }
 
         object InitScript {
+            // Opaque text: a `${` anywhere in an init-script body is
+            // refused at bind, since a context option has no scope of
+            // bound names to interpolate against.
             field script "optional<Script>"
             field file "optional<HostPath>"
             field reason String

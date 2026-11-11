@@ -10,6 +10,7 @@ banner-conditional-check.kdl    0    -
 banner-explicit-check.kdl       0    -
 cross-app-shared-jar.kdl        0    -      stdout="1 imports"
 emulate-text-zoom.kdl           0    -
+eval-interp.kdl                 0    -
 frame-box.kdl                   0    -
 host-input-snippets.kdl         0    -
 http-capture.kdl                0    -

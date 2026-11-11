@@ -4,7 +4,7 @@
 
 use kdlith_engine::object_type;
 
-use super::{HostPath, Label, Script, Show, VarName};
+use super::{HostPath, Label, Script, Show, Template, VarName};
 
 object_type! {
     exhaustive;
@@ -15,7 +15,7 @@ object_type! {
         "as" => r#as: ::core::option::Option<VarName>,
         "secret" => secret: bool,
         "show" => show: Show,
-        "script" => script: Script,
+        "script" => script: Template,
         "reason" => reason: String,
     }
 }

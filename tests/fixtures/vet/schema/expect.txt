@@ -9,7 +9,6 @@ each-no-limit.kdl                    2    KDLITH-BND004
 else-outside-if.kdl                  2    KDLITH-BND001
 emulate-bad-enum.kdl                 2    KDLITH-BND003
 emulate-dpr.kdl                      2    KDLITH-BND005
-eval-interpolated.kdl                2    KDLITH-BND003
 expect-matches-block.kdl             2    KDLITH-BND001,KDLITH-BND004
 goto-fonts.kdl                       2    KDLITH-BND005
 hostpath-dot-segment.kdl             2    KDLITH-BND003

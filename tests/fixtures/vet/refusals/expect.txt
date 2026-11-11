@@ -18,6 +18,9 @@ emulate-media-under-light.kdl    2    full-only-under-light
 route-under-light.kdl            2    full-only-under-light
 emulate-under-light-form.kdl         2    full-only-under-light
 eval-timeout.kdl                     2    eval-timeout-exceeded
+eval-unbound.kdl                     2    unbound-variable
+eval-escape.kdl                      2    interpolation-escape
+eval-malformed.kdl                   2    interpolation-malformed
 forbidden.kdl                        2    forbidden
 full-only-under-light.kdl            2    full-only-under-light
 header-repeated.kdl                  2    header-repeated

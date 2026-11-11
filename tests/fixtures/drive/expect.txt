@@ -298,6 +298,13 @@ exec-eval-full                    mode=exec doc=eval class=full exit=0 elisions=
 exec-eval-light                   mode=exec doc=eval-light class=light exit=0 elisions=eval_uses:3
 exec-eval-large-full              mode=exec doc=eval-large class=full exit=3 codes=eval-result-too-large elisions=eval_uses:1
 exec-eval-slow-full               mode=exec doc=eval-slow class=full exit=3 codes=step-timeout elisions=eval_uses:1
+# An eval script interpolates like any template: a bound reference
+# splices into the delivered text (inside a template literal too —
+# substitution happens before the page parses the script), while a `$`
+# that opens no `${` and a backtick string without a reference pass
+# through untouched.
+exec-eval-interp-full              mode=exec doc=eval-interp class=full exit=0 elisions=eval_uses:4
+exec-eval-interp-light             mode=exec doc=eval-interp class=light exit=0 elisions=eval_uses:4
 # The persistent-profile pair on the full class: a persistent profile keeps its
 # jar across two runs of one reused path (the seed run plants a cookie
 # with a lifetime, the judged run reads it from a page that plants

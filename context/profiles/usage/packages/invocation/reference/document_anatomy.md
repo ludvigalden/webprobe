@@ -158,8 +158,10 @@ Captures, params, loop variables and matrix axes share one namespace
 and are referenced as `${name}` or `${name.field}`. The probe, a
 context, a loop body, a matrix cell and a fragment each open a scope;
 `page` and `if` do not. Using a name that was never bound, or whose
-optional read missed, is an error, never an empty value. `${…}` is not
-interpolated inside `eval` or `init-script` text.
+optional read missed, is an error, never an empty value. `${…}`
+interpolates inside `eval` script text too, before the script is
+delivered; `init-script` text stays opaque, and a `${` anywhere in an
+init-script body is refused.
 
 There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
 a count. `if` takes one comparison; nest `if` blocks to combine
