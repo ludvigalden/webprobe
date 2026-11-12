@@ -47,7 +47,7 @@ fn generate(root: &Path) -> Result<Vec<(String, String)>, Vec<String>> {
     let tree = kdlith_codegen::generate_schema(
         &[schema.as_path()],
         &extensions,
-        CRATE_NAME,
+        Some(CRATE_NAME),
         ReadOptions::new(),
         Packaging::Sibling,
     )

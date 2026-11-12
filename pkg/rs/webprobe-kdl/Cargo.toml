@@ -2,7 +2,7 @@
 
 [package]
 name = "webprobe-kdl"
-version = "0.2.0"
+version = "0.3.0"
 description = "Generated kdlith processor for the webprobe schema."
 edition = "2024"
 rust-version = "1.85"
@@ -15,4 +15,4 @@ workspace = true
 kdlith-diagnostic = { workspace = true }
 kdlith-engine = { workspace = true }
 kdlith-model = { workspace = true }
-kdlith-superproc = { workspace = true }
+kdlith-schema-kdl = { workspace = true }
