@@ -1,0 +1,7 @@
+probe "url-filter" {
+    page {
+        let term "a b"
+        goto "https://a.test/search?q=${term|url}"
+        expect "${term|url}" eq "a%20b"
+    }
+}

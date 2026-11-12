@@ -259,8 +259,9 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 /// RFC 3986 percent-encoding: every byte outside the unreserved set,
-/// uppercase hex.
-fn url_encode(value: &str) -> String {
+/// uppercase hex. The `${…|url}` filter renders with this same
+/// function, so an encoded secret is always a registered form.
+pub fn url_encode(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {

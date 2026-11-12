@@ -1,0 +1,16 @@
+// The `url` template filter percent-encodes one interpolated value as a
+// URL component: the navigation carries the encoded query, a printed
+// line shows it beside the raw value, and a secret bound through the
+// same filter stays redacted in every stream and artifact.
+probe "exec-url-filter" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    param api-token secret=#true
+    page {
+        let term "a+b c/d&é"
+        goto "/search?q=${term|url}&k=${api-token|url}"
+        url as=landed
+        expect "${landed}" contains "q=a%2Bb%20c%2Fd%26%C3%A9&" label="the query carries the encoded term"
+        print "raw=${term} encoded=${term|url}"
+    }
+}

@@ -30,7 +30,20 @@ pub(crate) fn references(text: &str) -> Result<Vec<Reference>, (Code, String)> {
             ));
         };
         let body = &text[open + 2..close];
-        let whole = open == 0 && close + 1 == text.len();
+        let (body, filter) = split_filter(body);
+        if let Some(filter) = filter
+            && !FILTERS.contains(&filter)
+        {
+            return Err((
+                Code::InterpolationMalformed,
+                format!(
+                    "`|{filter}` in {text:?} is no filter; the filters are {}",
+                    FILTERS.join(", ")
+                ),
+            ));
+        }
+        // A filtered reference renders text, never the bound value itself.
+        let whole = filter.is_none() && open == 0 && close + 1 == text.len();
         head(body, whole, &mut found).ok_or_else(|| {
             (
                 Code::InterpolationMalformed,
@@ -40,6 +53,29 @@ pub(crate) fn references(text: &str) -> Result<Vec<Reference>, (Code, String)> {
         at = close + 1;
     }
     Ok(found)
+}
+
+/// The filters a reference may end in: `url` percent-encodes the
+/// rendered value as one URL component.
+pub const FILTERS: [&str; 1] = ["url"];
+
+/// A reference body and the filter after its last top-level `|`, if
+/// any. A `|` inside a nested `${…}` field segment is that segment's own.
+pub fn split_filter(body: &str) -> (&str, Option<&str>) {
+    let mut depth = 0usize;
+    let mut split = None;
+    for (at, byte) in body.bytes().enumerate() {
+        match byte {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b'|' if depth == 0 => split = Some(at),
+            _ => {}
+        }
+    }
+    match split {
+        Some(at) => (&body[..at], Some(&body[at + 1..])),
+        None => (body, None),
+    }
 }
 
 /// The index of the `}` closing the `{` at `open`, braces nested by

@@ -168,6 +168,14 @@ interpolates inside `eval` script text too, before the script is
 delivered; `init-script` text stays opaque, and a `${` anywhere in an
 init-script body is refused.
 
+A reference may end in the `url` filter, `${name|url}`, which
+percent-encodes the rendered value as one URL component (every byte
+outside `A–Z a–z 0–9 - . _ ~`), so a query value carrying `+`, `&`, a
+space or a slash arrives intact: `goto "/search?q=${term|url}"`. A
+filtered reference always renders text, never the bound value itself,
+and any other filter name is refused at vet (`interpolation-malformed`).
+An encoded secret stays redacted like its literal form.
+
 There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
 a count. `if` takes one comparison; nest `if` blocks to combine
 conditions. Reuse comes from fragments: `include <alias>.<fragment>`,

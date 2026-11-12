@@ -250,6 +250,8 @@ enum ResolvedShot {
 struct Reference<'a> {
     name: &'a str,
     path: &'a str,
+    /// The `|<filter>` the reference ends in, if any.
+    filter: Option<&'a str>,
     /// Where the rendered text starts and ends, when splicing.
     open: usize,
     close: usize,
@@ -4253,7 +4255,13 @@ impl Interp<'_, '_> {
         while let Some(reference) = next_reference(text, at) {
             out.push_str(&text[at..reference.open]);
             let value = self.resolve(reference.name, reference.path)?;
-            let rendered = value.render();
+            let rendered = match reference.filter {
+                None => value.render(),
+                Some("url") => webprobe_report::url_encode(&value.render()),
+                // Vet refuses any other filter; one reaching the run is
+                // never rendered as if it were absent.
+                Some(other) => return Err(format!("`|{other}` is no filter")),
+            };
             if self.secret_names.contains(reference.name) && whole.is_none() {
                 self.taint(reference.name, &out, &rendered, &text[reference.close..]);
             }
@@ -4390,6 +4398,7 @@ impl Interp<'_, '_> {
             && reference.open == 0
             && reference.close == text.len()
             && !reference.path.is_empty()
+            && reference.filter.is_none()
         {
             return self.resolve(reference.name, reference.path);
         }
@@ -5262,7 +5271,7 @@ fn next_reference(text: &str, at: usize) -> Option<Reference<'_>> {
     if close == open {
         return None;
     }
-    let body = &text[open..close];
+    let (body, filter) = webprobe_plan::split_filter(&text[open..close]);
     let end = body.find(['.', '[']).unwrap_or(body.len());
     let name = &body[..end];
     let valid = |word: &str| {
@@ -5274,6 +5283,7 @@ fn next_reference(text: &str, at: usize) -> Option<Reference<'_>> {
     valid(name).then(|| Reference {
         name,
         path: &body[end..],
+        filter,
         open: open - 2,
         close: close + 1,
     })

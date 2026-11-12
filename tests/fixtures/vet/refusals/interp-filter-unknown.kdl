@@ -1,0 +1,1 @@
+probe "b" { page { let term "x"; goto "https://a.test/?q=${term|base64}"; expect "1" eq 1 } }

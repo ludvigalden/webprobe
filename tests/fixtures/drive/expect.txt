@@ -146,6 +146,11 @@ exec-run-deadline                mode=exec doc=run-deadline class=light exit=4 c
 exec-run-headroom                mode=exec doc=run-headroom class=light exit=0
 exec-unset-param                 mode=exec doc=unset-param class=light exit=3 codes=unset-variable
 exec-secrets                     mode=exec doc=secrets class=light exit=0 secret=drive-secret-token-4f9a2c,drive-secret-param-77e1 args=--set,api-token=drive-secret-param-77e1 env=WEBPROBE_SECRET_TOKEN:drive-secret-token-4f9a2c
+# The `${name|url}` filter: the encoded term reaches the navigation on
+# both classes, and a secret encoded through it never leaves a byte —
+# literal or encoded — in any output.
+exec-url-filter-light            mode=exec doc=url-filter class=light exit=0 stdout=encoded=a%2Bb%20c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
+exec-url-filter-full             mode=exec doc=url-filter class=full exit=0 stdout=encoded=a%2Bb%20c%2Fd%26%C3%A9 secret=tok+en/9z,tok%2Ben%2F9z args=--set,api-token=tok+en/9z
 # The interaction verbs: the form journey and the DOM mutators run on
 # both classes (node-addressed LP.* dispatch on light, trusted input on
 # full); the F-W9 counter-case document declares light while holding
