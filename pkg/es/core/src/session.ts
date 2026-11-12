@@ -172,7 +172,7 @@ export async function openSession(options: SessionOptions): Promise<Session> {
 	if (options.root !== undefined) init["root"] = options.root;
 	if (options.label !== undefined) init["label"] = options.label;
 	if (options.level !== undefined) init["level"] = options.level;
-	const session = new LiveSession(child, wire, options);
+	const session = new LiveSession(wire, options);
 	wire.send(init);
 	// A refused init answers with a `result` for the init id, not a
 	// `ready`; surface its refusals instead of waiting out the timeout.
@@ -421,7 +421,6 @@ class LiveSession implements Session {
 	private summary: SessionSummary | null = null;
 
 	constructor(
-		private readonly child: ChildProcess,
 		private readonly wire: WireClient,
 		private readonly options: SessionOptions,
 	) {

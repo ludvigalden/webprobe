@@ -70,7 +70,7 @@ pub fn run() -> ExitCode {
         for (name, leg) in LEGS {
             let driven = (|| -> Result<(), String> {
                 let mut lab = lab(engine)?;
-                let site = Site::serve()?;
+                let _site = Site::serve()?;
                 let outcome = leg(&mut lab.page, engine);
                 let teardown = lab.page.close();
                 let release = lab.grant.release(&mut |_| {});
@@ -257,7 +257,7 @@ fn leg_refusals(page: &mut EnginePage, _engine: Engine) -> Result<(), String> {
         },
     ] {
         match refused {
-            Ok(name) if matches!(&name[..], "layout" | "paint" | "eval-script") => {}
+            Ok("layout" | "paint" | "eval-script") => {}
             Ok(name) => return Err(format!("a refusal named {name:?}")),
             Err(why) => return Err(why),
         }

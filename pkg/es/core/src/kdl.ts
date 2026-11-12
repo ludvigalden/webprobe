@@ -15,7 +15,7 @@ const secretBrand = Symbol("webprobe.secret");
  * sends it in the session's secret envelope.
  */
 export class Secret {
-	private readonly [secretBrand] = true;
+	private declare readonly [secretBrand]: true;
 
 	private constructor(readonly value: string) {}
 
