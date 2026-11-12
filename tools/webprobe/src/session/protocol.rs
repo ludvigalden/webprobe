@@ -29,6 +29,7 @@ pub(super) enum In {
         providers: Vec<String>,
         level: Option<String>,
         timeout_ms: Option<u64>,
+        ignore_https_errors: bool,
     },
     Run {
         id: String,
@@ -286,6 +287,11 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             timeout_ms: object.get("timeout_ms").and_then(Value::as_u64),
+            ignore_https_errors: match object.get("ignore_https_errors") {
+                None => false,
+                Some(Value::Bool(flag)) => *flag,
+                Some(_) => return Err("init ignore_https_errors is no boolean".to_owned()),
+            },
         },
         "run" => In::Run {
             kdl: object

@@ -73,9 +73,9 @@ diagnostics on stderr.
 1. webprobe writes `hello` with its protocol versions and capabilities.
 2. The client's first command is `init`: the protocol version, the class
    (default `full`), an optional reservation raise, the document root, a
-   label, the provider names it will serve, the level and a session
-   timeout. webprobe queues, then writes `ready` once the lease is held.
-   No browser exists before `ready`.
+   label, the provider names it will serve, the level, a session
+   timeout and `ignore_https_errors`. webprobe queues, then writes
+   `ready` once the lease is held. No browser exists before `ready`.
 3. The client sends `run` commands (a KDL segment, the body of an
    implicit `probe`) or `op` commands (one step as JSON, lowered to the
    same KDL node). It can also send `vars`, `provide`, `cancel` and
@@ -92,6 +92,14 @@ diagnostics on stderr.
 5. On `close`, or when stdin reaches end of file, webprobe finishes or
    cancels the running command, writes a `summary`, releases the lease
    and exits.
+
+`ignore_https_errors: true` sets the certificate stance of the
+session's default context, so a bare segment reaches a self-signed
+origin; it defaults to `false`, and any other value is a protocol
+violation. A segment's own `context` may carry `ignore-https-errors`
+as a run's does. The stance belongs to the one browser process: it
+freezes at `init`, or at the first context a session opens, and a
+later context asking for the other stance fails at exit 4.
 
 Captures from one segment stay bound for later segments. Each segment
 is validated before it touches the browser; a refused segment does not

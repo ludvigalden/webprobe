@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"tls-context"}
+{"v":1,"id":"c2","type":"run","kdl":"context \"secure\" {\n    ignore-https-errors\n    page {\n        goto \"{{TLS}}/index.html\"\n        text \"testid=tls\" as=mark\n        expect \"${mark}\" eq \"tls-ok\" label=\"a segment context carries its own stance\"\n    }\n}"}
+{"v":1,"id":"c3","type":"close"}

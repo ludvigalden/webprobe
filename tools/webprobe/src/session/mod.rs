@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use clap::Args;
 use serde_json::json;
-use webprobe_driver::{CdpPage, Identity, LaunchConfig};
+use webprobe_driver::{BrowserDriver as _, CdpPage, Identity, LaunchConfig};
 use webprobe_lease::Class;
 use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
 
@@ -125,6 +125,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 providers,
                 level,
                 timeout_ms,
+                ignore_https_errors,
             } => Init {
                 id,
                 version,
@@ -135,6 +136,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 providers,
                 level,
                 timeout_ms,
+                ignore_https_errors,
             },
             other => {
                 let reason = format!(
@@ -201,6 +203,9 @@ struct Init {
     providers: Vec<String>,
     level: Option<String>,
     timeout_ms: Option<u64>,
+    /// The certificate stance of the session's default context, and so
+    /// of its one browser process: every later context must match it.
+    ignore_https_errors: bool,
 }
 
 /// The session past `init`: validate the rest, take the lease, launch
@@ -380,10 +385,25 @@ fn run_session(
     }
     // The browser, launched once for the session's life.
     let launched = launch(&resolved, &tree, shared);
-    let (page, sampler) = match launched {
+    let (mut page, sampler) = match launched {
         Ok(launched) => launched,
         Err(failure) => return infra(shared, &failure),
     };
+    // An init stance opens the default context now, so it freezes the
+    // process stance before any segment: a bare segment's page runs
+    // under it, and a context asking otherwise is refused.
+    if init.ignore_https_errors {
+        page.set_context_policy(webprobe_driver::ContextPolicy {
+            ignore_https_errors: true,
+            service_workers: None,
+        });
+        if let Err(error) = page.open_named_context(None) {
+            let failure = Failure::infra(format!("session: the default context: {error}"));
+            let _ = page.into_driver().close();
+            let _ = sampler.and_then(Sampler::stop);
+            return infra(shared, &failure);
+        }
+    }
     // ready: the grant is held and the browser is up.
     let grant = {
         let run = interrupt::lock(shared);

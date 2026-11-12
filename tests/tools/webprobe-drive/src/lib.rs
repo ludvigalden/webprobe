@@ -3047,7 +3047,17 @@ fn session_case(
         .join("tests/fixtures/session")
         .join(format!("{}.ndjson", case.doc));
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let text = text.replace("{{BASE}}", base).replace("{{CLASS}}", class);
+    // A TLS row serves one self-signed origin as `{{TLS}}`, as an exec
+    // row's does.
+    let tls = if case.tls {
+        Some(Tls::start(dir, None)?)
+    } else {
+        None
+    };
+    let text = text
+        .replace("{{BASE}}", base)
+        .replace("{{CLASS}}", class)
+        .replace("{{TLS}}", tls.as_ref().map_or("", |tls| &tls.origin));
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     if case.overflow {
         let pad = "x".repeat(17 * 1024 * 1024);
