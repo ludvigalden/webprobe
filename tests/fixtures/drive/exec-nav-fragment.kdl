@@ -1,0 +1,20 @@
+// A same-page fragment goto on both classes: the navigation stays in
+// the document, so chromium fires no load event after it, and the
+// step settles on the same-document navigation instead of waiting its
+// bound out. A read after the hop proves the page is still driven.
+probe "nav-fragment" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        goto "exec.html#two" timeout-ms=5000
+        url as=at
+        expect "${at}" ends-with "exec.html#two" label="the fragment goto settled"
+        goto "exec.html#one" timeout-ms=5000
+        url as=again
+        expect "${again}" ends-with "exec.html#one" label="a second fragment hop settled"
+        title as=title
+        expect "${title}" eq "exec fixture" label="the page still answers after the hops"
+    }
+}

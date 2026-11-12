@@ -1285,6 +1285,12 @@ impl BrowserDriver for CdpPage {
                 return Err(PageError::NavigationFailed(reason.to_owned()));
             }
         }
+        // A same-document navigation (a fragment hop) answers without a
+        // loader: the document stays, so no load event will follow and
+        // the navigation itself is the settle.
+        if answered.get("loaderId").is_none() {
+            return Ok(());
+        }
         self.frames.clear();
         // The new document owns no sheet: retire the old one and carry
         // the context's zoom across, as the target-level emulations

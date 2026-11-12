@@ -1,0 +1,15 @@
+// The rendering class keeps the document across a fragment goto: page
+// state set before the hop survives it, so the settle is the
+// same-document navigation itself, never a reload.
+probe "nav-fragment-kept" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        eval "(window.__kept = 'kept', 'set')" reason="mark the document before the hop" as=marked
+        goto "exec.html#two" timeout-ms=5000
+        eval "String(window.__kept)" reason="the same document survived the hop" as=kept
+        expect "${kept}" eq "kept" label="the fragment goto kept the document"
+    }
+}

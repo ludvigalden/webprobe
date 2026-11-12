@@ -187,6 +187,12 @@ exec-wait-commit-full            mode=exec doc=wait-commit class=full exit=4 cod
 # classes.
 exec-nav-history-light           mode=exec doc=nav-history exit=0 serves=1
 exec-nav-history-full            mode=exec doc=nav-history class=full exit=0 serves=1
+# A same-page fragment goto settles on the same-document navigation
+# on both classes, never on a load event that does not come; under the
+# rendering class the document the hop leaves is the one it lands in.
+exec-nav-fragment-light          mode=exec doc=nav-fragment exit=0 serves=1
+exec-nav-fragment-full           mode=exec doc=nav-fragment class=full exit=0 serves=1
+exec-nav-fragment-kept-full      mode=exec doc=nav-fragment-kept class=full exit=0 serves=1 elisions=eval_uses:2
 # The one goto error-status contract across both classes: chromium
 # refuses an error-status navigation itself; the light class observes
 # the document's status after the load and fails it the same way, so
