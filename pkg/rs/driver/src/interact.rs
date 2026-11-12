@@ -103,9 +103,16 @@ pub(crate) struct Key {
 }
 
 /// The key a chord's last segment names. The schema admits any
-/// alphanumeric word; the ones without a dispatch table refuse here.
+/// alphanumeric word; the ones without a dispatch table refuse here. A
+/// held Shift changes what a character key types: the browser takes
+/// the event's text as given, so the shifted character is spelled here.
 pub(crate) fn key_of(chord: &str) -> Result<Key, PageError> {
     let word = chord.rsplit('+').next().unwrap_or_default();
+    let shifted = chord
+        .split('+')
+        .rev()
+        .skip(1)
+        .any(|prefix| prefix == "Shift");
     let named = |spelling: &str, code: &str, virtual_code: i64| Key {
         spelling: spelling.to_owned(),
         code: Some(code.to_owned()),
@@ -137,6 +144,11 @@ pub(crate) fn key_of(chord: &str) -> Result<Key, PageError> {
             let one = characters.next().filter(|_| characters.next().is_none());
             one.map(|character| {
                 let upper = character.to_ascii_uppercase();
+                let typed = if shifted {
+                    shift_of(character)
+                } else {
+                    character
+                };
                 let code = character
                     .is_ascii_alphabetic()
                     .then(|| format!("Key{}", upper))
@@ -146,15 +158,33 @@ pub(crate) fn key_of(chord: &str) -> Result<Key, PageError> {
                             .then(|| format!("Digit{character}"))
                     });
                 Key {
-                    spelling: character.to_string(),
+                    spelling: typed.to_string(),
                     code,
                     virtual_code: Some(i64::from(u32::from(upper))),
-                    text: Some(character.to_string()),
+                    text: Some(typed.to_string()),
                 }
             })
         }
     };
     key.ok_or_else(|| PageError::KeyUnknown(chord.to_owned()))
+}
+
+/// The character a shifted key types on the US layout the key codes
+/// above already assume: a letter's upper case, a digit's symbol.
+fn shift_of(character: char) -> char {
+    match character {
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        other => other.to_ascii_uppercase(),
+    }
 }
 
 pub(crate) fn set_key_fields(event: &mut Json, key: &Key) {

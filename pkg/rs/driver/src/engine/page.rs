@@ -16,8 +16,7 @@ use crate::engine::wk::Wk;
 use crate::launch::Teardown;
 use crate::page::{
     AxeViolation, BrowserDriver, ContextPolicy, ListField, Overflow, PageError, Scroll,
-    StabilityJump,
-    TEXT_NORM, locator_parts,
+    StabilityJump, TEXT_NORM, locator_parts,
 };
 
 /// The wait poll's slice and the waits' own bound.

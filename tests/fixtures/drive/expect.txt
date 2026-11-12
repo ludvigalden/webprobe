@@ -179,6 +179,11 @@ exec-engine-webkit-fragment       mode=exec doc=nav-fragment class=full args=--e
 exec-engine-webkit-dead-origin   mode=exec doc=engine-dead-origin class=full args=--engine,webkit exit=3 codes=navigation-failed
 exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light,in-frame-unsupported-under-light
 exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
+# A held Shift types the shifted character on both classes: `Shift+b`
+# types `B` and `Shift+1` types `!`, while the unshifted keys around
+# them stay as written.
+exec-press-shift-light           mode=exec doc=press-shift class=light exit=0
+exec-press-shift-full            mode=exec doc=press-shift class=full exit=0
 # The waits and guards. The condition waits run on both classes over
 # the same cascade; the one duration wait runs at the default cap and
 # is a counted elision. The network-idle wait sits through a fetch that

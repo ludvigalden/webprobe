@@ -1,0 +1,13 @@
+// A chord whose last key is a letter types that letter as the held
+// modifiers make it: `Shift+c` types `C`, a bare `c` stays `c`, and a
+// shifted digit types the US-layout symbol above it.
+probe "exec-press-shift" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        press "a" "Shift+b" "c" "Shift+1" on="css=#name-field"
+        value "css=#name-field" as=typed
+        expect "${typed}" eq "aBc!" label="Shift types the shifted character"
+    }
+}
