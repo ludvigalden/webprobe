@@ -120,6 +120,12 @@ pub fn run() -> ExitCode {
             "--light" => light = value("--light", &mut words),
             "--binary" => binary = value("--binary", &mut words),
             "--fixtures" => fixtures = PathBuf::from(value("--fixtures", &mut words)),
+            // One case per run: a second selection would silently win,
+            // so it is refused as the binary refuses a repeated flag.
+            "--only" if !only.is_empty() => {
+                eprintln!("webprobe-drive: --only cannot be used multiple times");
+                return ExitCode::from(2);
+            }
             "--only" => only = value("--only", &mut words),
             other => {
                 eprintln!("webprobe-drive: unknown flag {other:?}");
