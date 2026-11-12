@@ -32,16 +32,18 @@ with the match count so `~<n>` can disambiguate.
 
 ## How much this touches
 
-In the design corpus's journey suites (13 journey files, re-counted
-2026-11-06), 277 accessibility lookups split as follows:
+In the design corpus's journey suites, the accessibility lookups
+split roughly as follows:
 
-- 158 `getByRole` uses: 140 carry a name — 62 already spell
-  `exact: true` (migrate to `name="…"`), 78 rely on the substring
-  default (must become `[name~="…"]`); 18 match the role alone.
-- 119 `getByLabel` uses: 4 spell `exact: true` (migrate to `label=`),
-  115 rely on the substring default (must become `label~=`).
+- Over 150 `getByRole` uses, most of them carrying a name. Of the
+  named ones, fewer than half already spell `exact: true` (migrate to
+  `name="…"`); the rest rely on the substring default (must become
+  `[name~="…"]`). A small share match the role alone.
+- Over 100 `getByLabel` uses, nearly all relying on the substring
+  default (must become `label~=`); only a handful spell `exact: true`
+  (migrate to `label=`).
 
-So 193 of the 277 lookups depended on the loose default. A mechanical
+So about seven in ten lookups depended on the loose default. A mechanical
 `~=` migration preserves every one of them; each can be tightened to
 `=` where the string is the whole name or label.
 
