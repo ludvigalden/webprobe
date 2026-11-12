@@ -1,0 +1,21 @@
+// `hover` moves a trusted mouse pointer, so a handler gated on
+// `pointerType === "mouse"` opens, after its own delay, under a bounded
+// wait; a programmatic `focus` matches `:focus-visible`, so a
+// focus-visible gate opens too.
+probe "hover-gates" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        viewport 1280 800
+        goto "hover.html"
+        hover "css=#hover-trigger"
+        wait "css=#hover-menu" visible
+        text "css=#hover-menu" as=menu
+        expect "${menu}" eq "opened by pointer" label="a mouse-gated hover handler opens"
+        focus "css=#focus-trigger"
+        wait "css=#focus-tip" visible
+        text "css=#focus-tip" as=tip
+        expect "${tip}" eq "opened by focus" label="a focus-visible gate opens"
+    }
+}

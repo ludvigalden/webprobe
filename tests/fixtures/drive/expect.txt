@@ -145,6 +145,7 @@ exec-secrets                     mode=exec doc=secrets class=light exit=0 secret
 # form is observed through the page's own event logs.
 exec-interact-light              mode=exec doc=interact class=light exit=0
 exec-interact-full               mode=exec doc=interact class=full exit=0
+exec-hover-gates-full            mode=exec doc=hover-gates class=full exit=0 serves=1
 # The engines' sign-in journeys: the same navigation + read + check
 # shape over each engine's own protocol adapter — firefox over
 # WebDriver BiDi, webkit over the remote-inspector automation

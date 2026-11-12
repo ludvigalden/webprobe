@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>hover fixture</title>
+  </head>
+  <body>
+    <button id="hover-trigger">menu</button>
+    <ul id="hover-menu" hidden><li>opened by pointer</li></ul>
+    <button id="focus-trigger">help</button>
+    <p id="focus-tip" hidden>opened by focus</p>
+    <script>
+      const menu = document.getElementById("hover-menu");
+      const hover = document.getElementById("hover-trigger");
+      hover.addEventListener("pointermove", (event) => {
+        if (event.pointerType !== "mouse") return;
+        setTimeout(() => (menu.hidden = false), 200);
+      });
+      const tip = document.getElementById("focus-tip");
+      const focus = document.getElementById("focus-trigger");
+      focus.addEventListener("focus", () => {
+        if (focus.matches(":focus-visible")) tip.hidden = false;
+      });
+    </script>
+  </body>
+</html>
