@@ -120,6 +120,8 @@ codes! {
         "a page step with no page to run in";
     ContextDuplicate => "context-duplicate",
         "two contexts with one name";
+    ContextOpensNothing => "context-opens-nothing",
+        "a context that opens no page or request, so nothing it sets up is ever used";
     ContextOptionOrder => "context-option-order",
         "a context option after the context's first page or request";
     ProcessOptionMismatch => "process-option-mismatch",

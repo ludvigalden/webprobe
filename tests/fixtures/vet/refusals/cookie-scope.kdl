@@ -1,1 +1,1 @@
-probe "b" { class light; context { set-cookie "a" "b"; expect "1" eq 1 } }
+probe "b" { class light; context { set-cookie "a" "b"; page { goto "https://a.test/"; expect "1" eq 1 } } }

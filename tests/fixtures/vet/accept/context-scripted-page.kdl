@@ -1,0 +1,24 @@
+probe "scripted" {
+    class full
+    base "https://a.test"
+    context {
+        init-script "window.armed = 1" reason="arm a hook"
+        page {
+            goto "/"
+            eval "String(window.armed)" as=armed reason="read the hook"
+            expect "${armed}" eq "1" label="the hook is armed"
+        }
+    }
+    context {
+        init-script "window.armed = 2" reason="arm a hook per width"
+        matrix {
+            axis width 320 1280
+            page {
+                viewport "${width}" 800
+                goto "/"
+                eval "String(window.armed)" as=armed reason="read the hook"
+                expect "${armed}" eq "2" label="the hook is armed at every width"
+            }
+        }
+    }
+}

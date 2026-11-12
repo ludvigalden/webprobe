@@ -65,7 +65,12 @@ appear in the header; they bind values before the first page.
 
 A `context` owns the cookie jar, storage and context options. Several
 pages in one context share the jar, and `http` requests use it too. A
-bare `page` gets an implicit context. Context options include the
+bare `page` gets an implicit context, so a page written beside a
+`context` never sees that context's options, init scripts or cookies:
+put the page inside it. A `context` that opens no `page` or `http` is
+refused at vet (`context-opens-nothing`, exit 2); a session segment is
+exempt, because its named contexts persist for later segments to open
+pages in. Context options include the
 client-certificate and browser-profile forms: `client-cert`,
 `persistent-profile`, `extension`, `force-extension`,
 `service-workers` and

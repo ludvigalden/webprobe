@@ -1,0 +1,11 @@
+probe "b" {
+    class full
+    base "https://a.test"
+    context {
+        init-script "window.armed = 1" reason="arm a hook"
+    }
+    page {
+        goto "/"
+        expect "1" eq 1
+    }
+}

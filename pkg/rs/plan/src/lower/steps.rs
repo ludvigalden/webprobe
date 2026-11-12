@@ -528,6 +528,19 @@ pub(super) fn lifecycle(lowering: &mut Lowering<'_, '_>, probe: At) {
     }
     let mut process: Vec<(At, Vec<String>)> = Vec::new();
     for context in &contexts {
+        // A document's context closes at its block's end, so one that
+        // opens nothing configures nothing that runs. A session's
+        // contexts persist to later segments, which may open the pages.
+        if !lowering.segment && !opens_something(lowering, *context) {
+            lowering.refuse(
+                Code::ContextOpensNothing,
+                *context,
+                "this context opens no page or request, so its options, scripts and cookies \
+                 reach nothing; a `page` beside it runs in its own implicit context, so put \
+                 the page inside the context"
+                    .to_owned(),
+            );
+        }
         options(lowering, *context);
         pages(lowering, *context);
         process.push((*context, process_options(lowering, *context)));
@@ -583,6 +596,21 @@ fn collect(lowering: &Lowering<'_, '_>, at: At, name: &str, found: &mut Vec<At>)
             collect(lowering, child, name, found);
         }
     }
+}
+
+/// Whether a context holds a page or a request, directly or in a matrix.
+fn opens_something(lowering: &Lowering<'_, '_>, at: At) -> bool {
+    lowering.forest.node(at).children.iter().any(|child| {
+        let child = At {
+            doc: at.doc,
+            node: *child,
+        };
+        match lowering.forest.node(child).name.as_str() {
+            "page" | "http" => true,
+            "matrix" => opens_something(lowering, child),
+            _ => false,
+        }
+    })
 }
 
 /// Pages with no context around them, each its own implicit context.

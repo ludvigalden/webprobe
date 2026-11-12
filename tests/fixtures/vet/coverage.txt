@@ -51,6 +51,7 @@ header-repeated                refusals/header-repeated.kdl
 step-outside-page              refusals/step-outside-page.kdl
 context-duplicate              refusals/context-dup.kdl
 context-option-order           refusals/context-order.kdl
+context-opens-nothing          refusals/context-opens-nothing.kdl
 process-option-mismatch        refusals/process-mismatch.kdl
 process-option-repeated        refusals/process-repeated.kdl
 page-closed                    refusals/page-closed.kdl

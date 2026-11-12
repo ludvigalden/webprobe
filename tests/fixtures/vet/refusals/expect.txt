@@ -6,6 +6,7 @@ capture-only.kdl                     2    static-vacuous                       l
 client-cert-light.kdl                2    full-only-under-light
 context-dup.kdl                      2    context-duplicate
 context-order.kdl                    2    context-option-order
+context-opens-nothing.kdl            2    context-opens-nothing
 count-expected-invalid.kdl           2    count-expected-invalid
 csp-under-light.kdl                  2    full-only-under-light
 dead-axis.kdl                        2    dead-axis

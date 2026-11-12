@@ -8,6 +8,7 @@ axe.kdl                         0    -
 axis-read.kdl                   0    -
 banner-conditional-check.kdl    0    -
 banner-explicit-check.kdl       0    -
+context-scripted-page.kdl       0    -
 cross-app-shared-jar.kdl        0    -      stdout="1 imports"
 emulate-text-zoom.kdl           0    -
 eval-interp.kdl                 0    -
