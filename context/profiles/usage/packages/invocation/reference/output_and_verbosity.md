@@ -70,9 +70,9 @@ nothing, and is one line in every encoding (`type: flow` plus a
   runs;
 - `cell <label>/{axis=value …}` — one per matrix cell, before it runs;
 - `include enter: <alias.fragment> [as=<name>] [inputs=<a,b>] (line N)`
-  before an `include` runs its fragment, and `include exit:
-  <alias.fragment> (line N)` once it is done, whatever the outcome. The
-  enter event names the inputs and never their values.
+  before an `include` runs its fragment, and
+  `include exit: <alias.fragment> (line N)` once it is done, whatever
+  the outcome. The enter event names the inputs and never their values.
 
 Under `webprobe session` they stream between a command's `accepted` and
 its `result`, filtered by the init level like steps.

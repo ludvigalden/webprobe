@@ -2547,7 +2547,9 @@ fn check_bodies(runs: &Path, result: &Value, sizes: &[usize]) -> Result<(), Stri
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
         if &digest != sha {
-            return Err(format!("{rel} digests {digest}, but its step declared {sha}"));
+            return Err(format!(
+                "{rel} digests {digest}, but its step declared {sha}"
+            ));
         }
         seen.push(bytes.len());
     }
