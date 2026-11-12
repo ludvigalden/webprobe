@@ -58,7 +58,10 @@ about arranging it into a test.
    expect "${violations.count}" eq 0 label="no wcag2aa violations"
    ```
    Each row carries `rule`, `impact`, `help`, `url`, `target` and
-   `html`, so a FAIL names the rule and where. A scoped audit narrows
+   `html`, so a FAIL names the rule and where. Every audit also lands
+   those rows, redacted, in the run tree's `audits/axe-NNNN.json`
+   (one file per `axe` step, declared as the step's `axe` artifact),
+   so the per-node evidence survives a text run. A scoped audit narrows
    to one element (`axe "css=#main" tags="wcag2a"`). `lighthouse <url>`
    binds one `{category, score}` row per audited category and, with
    `threshold=`, judges each as a check; it drives a second browser

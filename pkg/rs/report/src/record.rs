@@ -235,20 +235,22 @@ pub enum ArtifactKind {
     Download,
     Html,
     Har,
+    Axe,
 }
 
 impl ArtifactKind {
     /// Every artifact kind, in table order.
-    pub const ALL: [ArtifactKind; 4] = [
+    pub const ALL: [ArtifactKind; 5] = [
         ArtifactKind::Screenshot,
         ArtifactKind::Download,
         ArtifactKind::Html,
         ArtifactKind::Har,
+        ArtifactKind::Axe,
     ];
 
     /// The kind as printed.
     pub fn spelling(self) -> &'static str {
-        ["screenshot", "download", "html", "har"][self as usize]
+        ["screenshot", "download", "html", "har", "axe"][self as usize]
     }
 }
 
@@ -304,6 +306,7 @@ const _: () = assert!(
         "download",
         "html",
         "har",
+        "axe",
     ]),
     "elision, limitation, skip, not-run and flag spellings must be kebab-case"
 );

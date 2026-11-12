@@ -384,6 +384,7 @@ impl Runner<'_> {
             root: self.root.clone(),
             downloads: self.tree.path().join("downloads"),
             shots: self.tree.path().join("shots"),
+            audits: self.tree.path().join("audits"),
             har: program.har,
             net: self.tree.path().join("net"),
             secrets: vault,

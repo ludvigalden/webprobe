@@ -363,6 +363,17 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("har="))
                 .and_then(|count| count.parse::<i64>().ok()),
+            audits: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("audits="))
+                .map(|counts| {
+                    counts
+                        .split(',')
+                        .filter(|count| !count.is_empty())
+                        .map(|count| count.parse::<usize>().unwrap_or(usize::MAX))
+                        .collect()
+                }),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -465,6 +476,11 @@ struct Case {
     /// The `har` header's capture: how many entries `net/har.har` must
     /// hold, every entry a request with a url and a response status.
     har: Option<i64>,
+    /// The `axe` record files: the violation count of each
+    /// `audits/axe-NNNN.json`, in step order, every file declared as an
+    /// `axe` artifact by its step with the digest it holds; empty
+    /// (`audits=`) demands that no record file landed.
+    audits: Option<Vec<usize>>,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
@@ -2317,6 +2333,9 @@ fn exec_case(
     if let Some(min) = case.har {
         check_har(&runs, &record, min)?;
     }
+    if let Some(counts) = &case.audits {
+        check_audits(&runs, &result, counts)?;
+    }
     if case.cells.is_some() || case.cells_skipped.is_some() {
         check_cells(&result, case.cells, case.cells_skipped)?;
     }
@@ -2470,6 +2489,93 @@ fn check_har(runs: &Path, record: &Value, min: i64) -> Result<(), String> {
     Ok(())
 }
 
+/// The run tree's `axe` record files match the `axe` artifacts the
+/// steps declared, file for file and digest for digest; an undeclared
+/// or missing file fails.
+fn check_audits(runs: &Path, result: &Value, counts: &[usize]) -> Result<(), String> {
+    let mut declared = Vec::new();
+    fn visit(value: &Value, declared: &mut Vec<(String, String)>) {
+        match value {
+            Value::Object(map) => {
+                if map.get("kind").and_then(Value::as_str) == Some("axe")
+                    && let (Some(rel), Some(sha)) = (
+                        map.get("rel").and_then(Value::as_str),
+                        map.get("sha256").and_then(Value::as_str),
+                    )
+                    && !declared.iter().any(|(r, _)| r == rel)
+                {
+                    declared.push((rel.to_owned(), sha.to_owned()));
+                }
+                for (_, inner) in map {
+                    visit(inner, declared);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    visit(item, declared);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(result, &mut declared);
+    declared.sort();
+    let mut present = Vec::new();
+    for run in fs::read_dir(runs).map_err(|e| format!("{}: {e}", runs.display()))? {
+        let dir = run.map_err(|e| e.to_string())?.path().join("audits");
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            present.push((format!("audits/{name}"), path));
+        }
+    }
+    present.sort();
+    let names: Vec<&str> = present.iter().map(|(rel, _)| rel.as_str()).collect();
+    let wanted: Vec<&str> = declared.iter().map(|(rel, _)| rel.as_str()).collect();
+    if names != wanted {
+        return Err(format!(
+            "audits/ holds {names:?}, but the steps declared {wanted:?}"
+        ));
+    }
+    let mut seen = Vec::new();
+    for ((rel, path), (_, sha)) in present.iter().zip(&declared) {
+        let bytes = fs::read(path).map_err(|e| format!("{rel}: {e}"))?;
+        let digest = Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if &digest != sha {
+            return Err(format!(
+                "{rel} digests {digest}, but its step declared {sha}"
+            ));
+        }
+        let records: Value = serde_json::from_slice(&bytes).map_err(|e| format!("{rel}: {e}"))?;
+        let violations = records
+            .get("violations")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("{rel} names no violations list"))?;
+        for violation in violations {
+            for field in ["rule", "impact", "help", "url", "target", "html"] {
+                if violation.get(field).and_then(Value::as_str).is_none() {
+                    return Err(format!("{rel}: a violation lacks {field}: {violation}"));
+                }
+            }
+        }
+        seen.push(violations.len());
+    }
+    if seen != counts {
+        return Err(format!("audit violation counts {seen:?}, want {counts:?}"));
+    }
+    Ok(())
+}
+
 /// A command serve's record: the executable webprobe spawned, the
 /// health path it waited on, and the first-healthy duration it
 /// recorded — a health wait that left no duration never happened.
@@ -2556,6 +2662,12 @@ fn check_serves(record: &Value, count: usize) -> Result<(), String> {
 /// One named record file under a run root, walked; more than one is a
 /// failure, none is a failure.
 fn run_file(root: &Path, name: &str) -> Result<Value, String> {
+    let text = run_text(root, name)?;
+    serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The one file named `name` under the runs root, as text.
+fn run_text(root: &Path, name: &str) -> Result<String, String> {
     let mut found = Vec::new();
     fn walk(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -2578,8 +2690,7 @@ fn run_file(root: &Path, name: &str) -> Result<Value, String> {
             found.len()
         ));
     };
-    let text = fs::read_to_string(one).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))
+    fs::read_to_string(one).map_err(|e| e.to_string())
 }
 
 /// The row's `stdout=` token must appear and its `stdout-lacks=` token
@@ -3103,12 +3214,24 @@ fn session_case(
         }
     }
     if !case.skip_record {
-        let record = run_record(&state.join("webprobe").join("runs"))?;
+        let runs = state.join("webprobe").join("runs");
+        let record = run_record(&runs)?;
         if record.get("exit_code") != Some(&json!(want)) {
             return Err(format!(
                 "run.json exit_code {:?} is not {want}",
                 record.get("exit_code")
             ));
+        }
+        // A session's step records live in its events stream, always
+        // at trace level, whatever the wire's init level admitted.
+        if let Some(counts) = &case.audits {
+            let stream = run_text(&runs, "events.ndjson")?;
+            let steps = stream
+                .lines()
+                .map(serde_json::from_str)
+                .collect::<Result<Vec<Value>, _>>()
+                .map_err(|e| format!("events.ndjson: {e}"))?;
+            check_audits(&runs, &Value::Array(steps), counts)?;
         }
     }
     drop(page);

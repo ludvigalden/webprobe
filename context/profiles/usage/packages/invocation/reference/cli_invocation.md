@@ -85,6 +85,8 @@ runs/<runid>/
 ├── shots/           screenshots, each with a JSON sidecar
 ├── downloads/       downloaded files
 ├── net/             response captures
+├── audits/          each axe step's violation records, created by the first
+│                    audit
 └── logs/            browser, console and provider logs
 ```
 

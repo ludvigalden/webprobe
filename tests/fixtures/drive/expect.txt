@@ -313,9 +313,12 @@ exec-stability-elide-full         mode=exec doc=stability-elide class=full exit=
 # missing, the tool failing against an origin nothing answers, and
 # the deadline passed. The Lighthouse documents reserve for two
 # browsers: the tool launches its own chromium inside the grant.
-exec-axe-violation-full           mode=exec doc=axe-violation class=full exit=1 page=a11y-bad.html stdout=image-alt env=PATH:/usr/local/bin:/usr/bin:/bin
-exec-axe-clean-full               mode=exec doc=axe-clean class=full exit=0 page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
-exec-axe-truncated-full           mode=exec doc=axe-truncated class=full exit=3 page=a11y-many.html codes=axe-truncated env=PATH:/usr/local/bin:/usr/bin:/bin
+# audits= names each axe step's record file in the run tree's audits/
+# by its violation count, in step order; an empty list demands that a
+# refused audit left no partial file.
+exec-axe-violation-full           mode=exec doc=axe-violation class=full exit=1 page=a11y-bad.html stdout=image-alt audits=3,1 env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-axe-clean-full               mode=exec doc=axe-clean class=full exit=0 page=a11y-clean.html audits=0 env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-axe-truncated-full           mode=exec doc=axe-truncated class=full exit=3 page=a11y-many.html codes=axe-truncated audits= env=PATH:/usr/local/bin:/usr/bin:/bin
 exec-lighthouse-full              mode=exec doc=lighthouse class=full exit=0 page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
 exec-lighthouse-threshold-full    mode=exec doc=lighthouse-threshold class=full exit=1 page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
 exec-axe-toolchain-full           mode=exec doc=axe-toolchain class=full exit=4 page=a11y-clean.html codes=node-toolchain-unavailable env=PATH:
@@ -519,6 +522,6 @@ session-context-light-refused mode=session doc=context-light-refused exit=3 even
 # read-back). The toolchain legs mirror the exec rows: an empty PATH
 # ends the session at exit 4 by name, and the light class refuses the
 # audit verbs at validation exactly as a run's vet does.
-session-axe-full           mode=session doc=axe class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
+session-axe-full           mode=session doc=axe class=full exit=0 audits=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
 session-axe-toolchain-full mode=session doc=axe-toolchain class=full exit=4 codes=node-toolchain-unavailable events=hello,ready,accepted,result,summary statuses=infra page=a11y-clean.html env=PATH:
 session-axe-light-refused  mode=session doc=axe-light-refused exit=3 events=hello,ready,accepted,result,summary statuses=invalid,pass page=a11y-clean.html

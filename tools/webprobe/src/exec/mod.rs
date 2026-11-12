@@ -277,6 +277,9 @@ pub(crate) struct Execution<'a> {
     pub(crate) downloads: PathBuf,
     /// The run tree's shots directory, where screenshot steps land.
     pub(crate) shots: PathBuf,
+    /// The run tree's audits directory, where each `axe` step's
+    /// violation records land.
+    pub(crate) audits: PathBuf,
     /// The `har` header's opt-in capture: one HAR of the run's browser
     /// traffic at the end.
     pub(crate) har: bool,
@@ -357,6 +360,7 @@ pub(crate) fn execute(
         root,
         downloads,
         shots,
+        audits,
         secrets,
         providers,
         external,
@@ -382,6 +386,8 @@ pub(crate) fn execute(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        audits: audits.clone(),
+        audit_seq: 0,
         har: *har,
         net: net.clone(),
         runid: runid.to_string(),
@@ -467,6 +473,7 @@ pub(crate) fn execute_segment(
         root,
         downloads,
         shots,
+        audits,
         secrets,
         providers,
         external,
@@ -519,6 +526,8 @@ pub(crate) fn execute_segment(
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
+        audits: audits.clone(),
+        audit_seq: 0,
         har: *har,
         net: net.clone(),
         runid: runid.to_string(),
@@ -599,6 +608,10 @@ struct Interp<'a, 'p> {
     /// last shot written.
     shots: PathBuf,
     shot_seq: u64,
+    /// The run tree's audits directory, and the sequence number of the
+    /// last `axe` record file written.
+    audits: PathBuf,
+    audit_seq: u64,
     /// The `har` header's opt-in capture, and the run tree's `net`
     /// directory its artifact lands in.
     har: bool,
@@ -946,6 +959,43 @@ impl Interp<'_, '_> {
         }
         let sha256 = crate::input::sha256(document.as_bytes());
         crate::run::record(self.shared, |provenance| provenance.set_har(&sha256))
+    }
+
+    /// Land one `axe` step's violation records in the run tree's
+    /// `audits/`, redacted like every text artifact. A record file that
+    /// cannot be redacted or written fails the run by name: the audit's
+    /// per-node evidence never ends as silence.
+    fn write_audit(&mut self, records: &serde_json::Value) -> Result<Artifact, Failure> {
+        let mut text = records.to_string();
+        self.vault.redact(&mut text).map_err(|_| {
+            Failure::coded(
+                Code::RedactionFailed,
+                "secret bytes survived redaction".to_owned(),
+            )
+        })?;
+        text.push('\n');
+        self.audit_seq += 1;
+        let name = format!("axe-{:04}.json", self.audit_seq);
+        let path = self.audits.join(&name);
+        std::fs::create_dir_all(&self.audits).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", self.audits.display()),
+            )
+        })?;
+        std::fs::write(&path, text.as_bytes()).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", path.display()),
+            )
+        })?;
+        let sha256 = crate::input::sha256(text.as_bytes());
+        Ok(Artifact::new(
+            ArtifactKind::Axe,
+            path,
+            format!("audits/{name}"),
+            sha256,
+        ))
     }
 
     /// One step. Infrastructure failures end the run; step errors are
@@ -2791,6 +2841,25 @@ impl Interp<'_, '_> {
                 rules.sort_unstable();
                 rules.dedup();
                 let observed = format!("{} violations, {}", violations.len(), rules.join(", "));
+                let records = serde_json::json!({
+                    "schemaVersion": webprobe_report::SCHEMA_VERSION,
+                    "path": detail.path,
+                    "scope": scope,
+                    "tags": tags,
+                    "violations": violations
+                        .iter()
+                        .map(|row| serde_json::json!({
+                            "rule": row.rule,
+                            "impact": row.impact,
+                            "help": row.help,
+                            "url": row.url,
+                            "target": row.target,
+                            "html": row.html,
+                        }))
+                        .collect::<Vec<_>>(),
+                });
+                let artifact = self.write_audit(&records)?;
+                detail.artifacts.push(artifact);
                 let value = Val::List(
                     violations
                         .into_iter()
