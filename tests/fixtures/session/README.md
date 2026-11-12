@@ -13,3 +13,6 @@ with `cancel=<id>` sends the cancel for the named command once the
 wire accepts it, as a client cancelling an overlong wait would; its
 `prompt_ms=<bound>` bounds the interrupted result's duration against
 the cancelled wait's own timeout.
+A row with `step-nodes=<a,b,…>` judges the node of every `step` event
+the stream carries, exactly and in order, so it pins what the init
+level admits onto the wire.

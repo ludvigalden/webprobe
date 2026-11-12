@@ -82,7 +82,13 @@ diagnostics on stderr.
    `close`.
 4. For each command webprobe streams `step` events (the same step
    record as a one-shot run) and ends with one `result` carrying that
-   command's own outcome and exit code.
+   command's own outcome and exit code. The `init` level filters those
+   events as `--level` filters a run (see `output_and_verbosity.md`).
+   At the default `steps`, a successful action such as a `click` or
+   `fill` streams no event; a failed one always does. Set
+   `level: "trace"` to stream every step, including what each action
+   observed. The session's run directory records `trace` whatever the
+   level.
 5. On `close`, or when stdin reaches end of file, webprobe finishes or
    cancels the running command, writes a `summary`, releases the lease
    and exits.

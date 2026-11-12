@@ -461,6 +461,14 @@ session-redirect-wait-light      mode=session doc=redirect-wait exit=0 events=he
 session-redirect-wait-full       mode=session doc=redirect-wait class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass redirect=1
 session-rapid-goto-light         mode=session doc=rapid-goto exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
 session-rapid-goto-full          mode=session doc=rapid-goto class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
+# Interaction steps on the wire: at `level: trace` every action
+# (goto, fill, select, check, click) streams its own step record before
+# the read and check; at the default `steps` level a passing action is
+# not a reporting step, so only the read and check stream; a failed
+# action is a step event at every level.
+session-interact-trace     mode=session doc=interact-trace exit=0 events=hello,ready,accepted,step,result,summary statuses=pass step-nodes=goto,fill,select,check,click,value,expect
+session-interact-steps     mode=session doc=interact-steps exit=0 events=hello,ready,accepted,step,result,summary statuses=pass step-nodes=value,expect
+session-interact-error     mode=session doc=interact-error exit=3 events=hello,ready,accepted,step,result,summary statuses=error step-nodes=click,expect
 session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value

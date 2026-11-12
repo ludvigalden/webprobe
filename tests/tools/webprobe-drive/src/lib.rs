@@ -297,6 +297,11 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("events="))
                 .map(|list| list.split(',').map(str::to_owned).collect())
                 .unwrap_or_default(),
+            step_nodes: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("step-nodes="))
+                .map(|list| list.split(',').map(str::to_owned).collect()),
             overflow: row.options.iter().any(|o| o == "overflow=1"),
             profiles_clean: row.options.iter().any(|o| o == "profiles-clean=1"),
             providers: row
@@ -495,6 +500,9 @@ struct Case {
     statuses: Vec<String>,
     /// The event types a session case expects, in order.
     events: Vec<String>,
+    /// The node of every `step` event a session case streams, exactly
+    /// and in order: what the level admitted onto the wire.
+    step_nodes: Option<Vec<String>>,
     /// Feed one line past the session's 16 MiB cap before the input
     /// ends, and expect the `input-too-large` exit.
     overflow: bool,
@@ -2955,6 +2963,7 @@ fn session_case(
     let mut statuses: Vec<String> = Vec::new();
     let mut durations: Vec<Option<i64>> = Vec::new();
     let mut summary_exit: Option<i64> = None;
+    let mut step_nodes: Vec<String> = Vec::new();
     for line in stdout.lines() {
         let value: Value = serde_json::from_str(line)
             .map_err(|e| format!("the wire line {line:?} is not JSON: {e}"))?;
@@ -2971,6 +2980,15 @@ fn session_case(
         }
         if kind == "summary" {
             summary_exit = value.get("exit_code").and_then(Value::as_i64);
+        }
+        if kind == "step" {
+            step_nodes.push(
+                value
+                    .get("node")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
         }
         events.push(kind);
     }
@@ -2995,6 +3013,11 @@ fn session_case(
             "result statuses {statuses:?}, want {:?}",
             case.statuses
         ));
+    }
+    if let Some(want) = &case.step_nodes
+        && &step_nodes != want
+    {
+        return Err(format!("step events {step_nodes:?}, want {want:?}"));
     }
     // The interrupted result answered within the bound the row names:
     // promptness against the cancelled wait's own, much longer timeout.
