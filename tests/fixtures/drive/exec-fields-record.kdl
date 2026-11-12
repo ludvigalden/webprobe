@@ -1,0 +1,23 @@
+// `expect-fields` over a single record, field by field: one named
+// cookie's attributes and one `http` answer's headers, each an `is` row
+// of its own check. The headers namespace judges as one record.
+probe "exec-fields-record" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site csp="default-src 'self'"
+    base "${site}"
+    page {
+        set-cookie "probe-session" "token-alpha" url="${site}/" http-only=#true
+        goto "save.html"
+        cookies "probe-session" as=one
+        expect-fields "${one}" label="one cookie's attributes" {
+            is value eq "token-alpha"
+            is http-only eq #true
+            is path eq "/"
+        }
+        http GET "${site}/exec.html" as=home
+        expect-fields "${home.headers}" label="one answer's headers" {
+            is content-security-policy eq "default-src 'self'"
+            is content-type contains "text/html"
+        }
+    }
+}

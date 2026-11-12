@@ -3713,14 +3713,30 @@ impl Interp<'_, '_> {
                 self.check_record(&info, started, Check::Expect, held)
             }
             Step::ExpectFields { actual, rows, .. } => {
-                let records = match self.operand(actual) {
+                let records = match self.record_operand(actual) {
                     Ok(Val::List(rows)) => rows,
+                    Ok(Val::Row(row @ Row::Record(_))) => vec![row],
+                    Ok(Val::Namespace(fields)) => match namespace_record(&fields) {
+                        Some(row) => vec![row],
+                        None => {
+                            return self.error_flow(
+                                self.detail(&info),
+                                &info,
+                                Code::UnsetVariable,
+                                "the actual operand of `expect-fields` is a namespace whose \
+                                 fields are not all values; name the record inside it"
+                                    .to_owned(),
+                            );
+                        }
+                    },
                     Ok(_) => {
                         return self.error_flow(
                             self.detail(&info),
                             &info,
                             Code::UnsetVariable,
-                            "the actual operand of `expect-fields` is not a list".to_owned(),
+                            "the actual operand of `expect-fields` is neither a record nor a \
+                             list of records"
+                                .to_owned(),
                         );
                     }
                     Err(why) => {
@@ -4276,6 +4292,21 @@ impl Interp<'_, '_> {
             KdlValue::Null => Ok(Val::Scalar(Scalar::Null)),
             _ => Err("the operand is not a scalar".to_owned()),
         }
+    }
+
+    /// The `expect-fields` operand: a whole reference with a path, such
+    /// as `${home.headers}`, resolves to the structured value it names
+    /// rather than to its rendered text.
+    fn record_operand(&self, value: &KdlValue) -> Result<Val, String> {
+        if let KdlValue::String(text) = value
+            && let Some(reference) = next_reference(text, 0)
+            && reference.open == 0
+            && reference.close == text.len()
+            && !reference.path.is_empty()
+        {
+            return self.resolve(reference.name, reference.path);
+        }
+        self.operand(value)
     }
 
     fn scalar(&self, value: &KdlValue) -> Result<Scalar, String> {
@@ -4995,6 +5026,19 @@ fn number(value: f64) -> String {
     } else {
         format!("{value}")
     }
+}
+
+/// A namespace of scalar fields (an `http` answer's `headers`) as the
+/// one record `expect-fields` judges; `None` when any field nests.
+fn namespace_record(fields: &BTreeMap<String, Val>) -> Option<Row> {
+    fields
+        .iter()
+        .map(|(name, value)| match value {
+            Val::Scalar(scalar) => Some((name.clone(), scalar.render())),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()
+        .map(Row::Record)
 }
 
 /// A single-match read binds its one row; `all` binds the list.

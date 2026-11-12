@@ -243,6 +243,12 @@ exec-context-jar-full             mode=exec doc=context-jar class=full exit=0 se
 # the by-name and whole-jar reads after it, and clear-cookies by name.
 exec-cookie-jar-light            mode=exec doc=cookie-jar exit=0 serves=1
 exec-cookie-jar-full             mode=exec doc=cookie-jar class=full exit=0 serves=1
+# `expect-fields` over one record: a named cookie's attributes and an
+# `http` answer's headers judge field by field, one check per row; a
+# field that does not hold is that row's FAIL.
+exec-fields-record-light         mode=exec doc=fields-record exit=0 serves=1
+exec-fields-record-full          mode=exec doc=fields-record class=full exit=0 serves=1
+exec-fields-record-fail          mode=exec doc=fields-record-fail exit=1 serves=1
 exec-light-sequential-light       mode=exec doc=light-sequential exit=0 serves=1
 exec-network-full                 mode=exec doc=network class=full exit=0 serves=1
 # A response container over a reply with no body reads back the status

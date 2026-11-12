@@ -1,0 +1,15 @@
+// The negative leg: a single record's field that does not hold is a
+// FAIL of its own row, never a refusal of the operand.
+probe "exec-fields-record-fail" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        set-cookie "probe-session" "token-alpha" url="${site}/"
+        goto "save.html"
+        cookies "probe-session" as=one
+        expect-fields "${one}" label="one cookie's attributes" {
+            is value eq "token-beta"
+        }
+    }
+}

@@ -35,10 +35,13 @@ about arranging it into a test.
    expect "${req.status}" eq 202 label="code requested"
    ```
 6. **Use the check that fits.** `expect-fields` checks a captured
-   record field by field (cookie flags, response headers),
-   `expect-focused` asserts the active element, `expect-ordered` and
-   `expect-same-set` compare lists. All are checks; a plain capture
-   never is.
+   record field by field (cookie flags, response headers), one check
+   per `is` row. Its operand can be one record (a named `cookies`
+   read, a single `style` read, an `http` answer's
+   `${req.headers}`) or a list of records, where every record must
+   hold each row. `expect-focused` asserts the active element,
+   `expect-ordered` and `expect-same-set` compare lists. All are
+   checks; a plain capture never is.
 7. **Collect, do not bail.** Inside a page, every check runs and
    reports even after a FAIL; an execution error (navigation failure,
    locator matching nothing) aborts the rest of that page and makes the
