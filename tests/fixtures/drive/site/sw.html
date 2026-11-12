@@ -1,6 +1,8 @@
 <!doctype html><html><head><title>sw fixture</title></head><body>
 <span data-testid="sw-state">registering</span>
 <span data-testid="sw-served">unset</span>
+<button data-testid="sw-refetch" type="button">probe again</button>
+<button data-testid="sw-relay" type="button">relay</button>
 <script>
 const state = document.querySelector('[data-testid="sw-state"]');
 const served = document.querySelector('[data-testid="sw-served"]');
@@ -17,5 +19,9 @@ async function probe() {
     served.textContent = await answer.text();
 }
 addEventListener('load', probe);
+const button = document.querySelector('button[data-testid=sw-refetch]');
+button.addEventListener('click', probe);
+const relay = document.querySelector('button[data-testid=sw-relay]');
+relay.addEventListener('click', () => fetch('late.json').then((answer) => answer.text()));
 </script>
 </body></html>

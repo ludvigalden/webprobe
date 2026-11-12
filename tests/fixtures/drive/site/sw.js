@@ -12,5 +12,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
     if (event.request.url.endsWith('probed.txt')) {
         event.respondWith(caches.match('probed.txt'));
+    } else if (event.request.url.endsWith('late.json')) {
+        event.respondWith(fetch(event.request));
     }
 });

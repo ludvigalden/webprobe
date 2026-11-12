@@ -1,0 +1,29 @@
+// A `response` container under a controlling service worker: a reply
+// the worker answers from its cache and a request it relays to the
+// network both reach the page's own network events, so the container
+// reads each back, status and body, with no worker-target filter.
+probe "sw-response" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        service-workers allow
+        page {
+            goto "sw.html"
+            retry-until every-ms=500 max=30 {
+                text "css=span[data-testid=sw-served]" as=answer
+                until "${answer}" eq "from-sw-cache"
+            }
+            response "**/probed.txt" as=cached timeout-ms=8000 {
+                click "testid=sw-refetch"
+            }
+            expect "${cached.status}" eq 200 label="the worker's cached reply was read back"
+            expect "${cached.body}" eq "from-sw-cache" label="its body is the cache's"
+            response "**/late.json" as=relayed timeout-ms=8000 {
+                click "testid=sw-relay"
+            }
+            expect "${relayed.status}" eq 200 label="the worker-relayed reply was read back"
+            expect "${relayed.body}" contains "late" label="its body came from the network"
+        }
+    }
+}

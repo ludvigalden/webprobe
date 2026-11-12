@@ -358,6 +358,10 @@ exec-shell-override-full         mode=exec doc=shell-run class=full shell-stub=1
 exec-shell-under-light           mode=exec doc=pass class=light exit=6 args=--variant,headless-shell stderr=light
 exec-sw-allow-full               mode=exec doc=sw-allow class=full exit=0 serves=1
 exec-sw-block-full               mode=exec doc=sw-block class=full exit=0 serves=1
+# Under a controlling worker the page's network events carry both the
+# worker's cached reply and the request it relays, so a response
+# container reads each back with no worker-target filter.
+exec-sw-response-full            mode=exec doc=sw-response class=full exit=0 serves=1
 exec-https-ok-full               mode=exec doc=https-ok class=full tls=1 exit=0
 exec-https-refused-full          mode=exec doc=https-refused class=full tls=1 exit=3 codes=navigation-failed
 exec-cert-realized-full          mode=exec doc=cert class=full certs=1 root=scratch exit=3 codes=navigation-failed profiles-clean=1
