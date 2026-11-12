@@ -45,7 +45,9 @@ matches as a value.
 ## Vacuity
 
 Every document needs at least one check (`expect`, `expect-fields`,
-`expect-focused`, `expect-ordered` or `expect-same-set`). Reads,
+`expect-focused`, `expect-ordered` or `expect-same-set`). The `until`
+of a `repeat` or `retry-until` loop also counts: it records a check
+when it holds and is an error when its bound exhausts. Reads,
 captures, actions, waits, screenshots and `print` are not checks.
 
 - A document with no check anywhere, counting both branches of every

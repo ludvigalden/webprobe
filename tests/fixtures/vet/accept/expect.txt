@@ -30,6 +30,7 @@ recipes/keyboard_focus_journey.kdl 0    -
 recipes/network_leak.kdl        0    -
 recipes/typography_from_token.kdl 0   -
 recipes/viewport_geometry.kdl   0    -
+retry-until-only.kdl            0    -      stdout="accepted: 1 check sites"
 scroll-forms.kdl                0    -
 screenshot-animations.kdl       0    -
 serve-command.kdl              0    -

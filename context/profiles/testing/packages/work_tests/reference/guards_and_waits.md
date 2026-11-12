@@ -56,6 +56,13 @@ execution error (exit 3), never a pass. A `repeat … until` or
 `retry-until` whose condition never holds inside its bound exhausts
 the bound: also an execution error, named `bound-exhausted`.
 
+Inside `retry-until`, a read whose target is not there yet (a locator
+matching nothing, or an element without the attribute, value or field
+read) ends that poll as "not yet", and the next poll reads again. So a
+poll can wait for an attribute that a script sets later. If no poll
+ever finds the target, the bound exhausts, and the `bound-exhausted`
+message names the miss that ended the last poll.
+
 ### The one duration wait
 
 ```kdl

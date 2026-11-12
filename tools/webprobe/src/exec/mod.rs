@@ -227,6 +227,9 @@ impl Row {
 enum Abort {
     /// A step errored; its record carries the code.
     Error,
+    /// A `retry-until` poll's read found its target absent: the poll
+    /// ends without a record and the next one reads again.
+    Miss,
 }
 
 /// What one step decided about its containing sequence.
@@ -396,6 +399,7 @@ pub(crate) fn execute(
         browser: browser.clone(),
         axe_bundle: None,
         external_allow: BTreeSet::new(),
+        poll: None,
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -534,6 +538,7 @@ pub(crate) fn execute_segment(
         browser: browser.clone(),
         axe_bundle: None,
         external_allow: BTreeSet::new(),
+        poll: None,
     };
     for limit in limits {
         interp.report.declare(*limit);
@@ -630,6 +635,9 @@ struct Interp<'a, 'p> {
     /// origin, the base, and each URL the run itself navigates to. A
     /// request anywhere else is a leak.
     external_allow: BTreeSet<String>,
+    /// Inside a `retry-until` poll: the absent-target miss of the
+    /// current poll, if one ended it.
+    poll: Option<Option<String>>,
 }
 
 impl Interp<'_, '_> {
@@ -671,6 +679,7 @@ impl Interp<'_, '_> {
                     self.fire_guards()?;
                     match self.one(step) {
                         Ok(Flow::Next) => {}
+                        Ok(Flow::Abort(Abort::Miss)) => return Ok(Flow::Abort(Abort::Miss)),
                         Ok(Flow::Abort(reason)) => aborted = Some(reason),
                         Err(failure) => {
                             // The current anonymous page closes on the way
@@ -1320,10 +1329,13 @@ impl Interp<'_, '_> {
         };
         let mut flow = Flow::Next;
         let mut held = false;
+        let mut missed = None;
         self.scopes.push(BTreeMap::new());
         for attempt in 1..=*max {
             self.groups.push(format!("retry[{attempt}]"));
+            let outer = self.poll.replace(None);
             let one = self.sequence(children);
+            missed = std::mem::replace(&mut self.poll, outer).flatten();
             self.groups.pop();
             match one {
                 Ok(next) => flow = next,
@@ -1332,10 +1344,15 @@ impl Interp<'_, '_> {
                     return Err(failure);
                 }
             }
-            if !matches!(flow, Flow::Next) {
-                break;
-            }
-            match self.judge(check) {
+            let judged = match flow {
+                Flow::Abort(Abort::Miss) => {
+                    flow = Flow::Next;
+                    Ok(false)
+                }
+                Flow::Abort(Abort::Error) => break,
+                Flow::Next => self.judge(check),
+            };
+            match judged {
                 Err((code, why)) => {
                     let row_info = self.cond_info(&check.site, check, "until");
                     let detail = self.detail(&row_info);
@@ -1371,12 +1388,11 @@ impl Interp<'_, '_> {
         } else if matches!(flow, Flow::Next) {
             let row_info = self.cond_info(&check.site, check, "until");
             let detail = self.detail(&row_info);
-            flow = self.error_flow(
-                detail,
-                &row_info,
-                Code::BoundExhausted,
-                format!("`until` never held within the retry bound of {max}"),
-            )?;
+            let mut why = format!("`until` never held within the retry bound of {max}");
+            if let Some(miss) = missed {
+                why.push_str(&format!("; the last poll's read missed: {miss}"));
+            }
+            flow = self.error_flow(detail, &row_info, Code::BoundExhausted, why)?;
         }
         Ok(flow)
     }
@@ -3889,6 +3905,21 @@ impl Interp<'_, '_> {
                 // `optional` may absorb it.
                 if code.class() != Exit::Error {
                     return Err(Failure::coded(code, message));
+                }
+                // Inside a `retry-until` poll an absent target is a
+                // condition that has not held yet, never the step's
+                // error: the poll ends and the next one reads again.
+                if let Some(miss) = self.poll.as_mut()
+                    && matches!(
+                        code,
+                        Code::LocatorZero
+                            | Code::AttrAbsent
+                            | Code::ValueAbsent
+                            | Code::FieldAbsent
+                    )
+                {
+                    *miss = Some(message);
+                    return Ok(Flow::Abort(Abort::Miss));
                 }
                 if info.optional {
                     // A miss is a declared elision only: the remainder

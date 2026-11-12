@@ -1,0 +1,14 @@
+// The negative leg: an attribute no poll ever finds exhausts the
+// bound, and the exhaustion names the miss that ended the last poll.
+probe "exec-retry-absent-never" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        retry-until every-ms=50 max=3 {
+            attr "css=#ready" "data-never" as=never
+            until "${never}" eq "1" label="never appears"
+        }
+        expect "1" eq 1
+    }
+}

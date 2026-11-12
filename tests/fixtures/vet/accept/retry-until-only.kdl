@@ -1,0 +1,12 @@
+// A document whose only judgement is a `retry-until` condition: the
+// held `until` is a check at run time, so it is a check site at vet.
+probe "retry-until-only" {
+    class light
+    page {
+        goto "https://site.example.test/"
+        retry-until every-ms=250 max=20 {
+            count "css=.ready" as=ready
+            until "${ready}" ge 1
+        }
+    }
+}

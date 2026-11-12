@@ -1,0 +1,17 @@
+// A `retry-until` whose read targets an attribute set only 3500 ms
+// after load: the early polls find it absent, and an absent target
+// inside a poll is a condition that has not held yet, so the next
+// poll reads again instead of the first one erroring `attr-absent`.
+probe "exec-retry-absent" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        retry-until every-ms=1000 max=8 {
+            attr "css=#ready" "data-ready" as=ready
+            until "${ready}" eq "1" label="the late attribute appears"
+        }
+        attr "css=#ready" "data-ready" as=after
+        expect "${after}" eq "1" label="the attribute is set once the poll held"
+    }
+}
