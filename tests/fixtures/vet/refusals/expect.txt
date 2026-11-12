@@ -72,6 +72,7 @@ scrape-unbound-name.kdl              2    unbound-variable
 screenshot-both.kdl                  2    screenshot-one-of
 screenshot-none.kdl                  2    screenshot-one-of
 secret-literal.kdl                   2    secret-literal
+secret-body-saved.kdl                2    secret-body-saved
 serve-dir-missing.kdl                2    serve-dir-missing
 serve-form-both.kdl                  2    serve-form
 serve-form-neither.kdl               2    serve-form

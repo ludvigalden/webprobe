@@ -456,6 +456,9 @@ pub enum Step {
         /// The `capture` posture: an answer outside 2xx is captured
         /// instead of raising `http-failed`.
         any_status: bool,
+        /// `save-body=#true`: the answer's body lands in the run tree as
+        /// a declared, redacted artifact.
+        save_body: bool,
     },
     /// `response`: run its children, then read back the first matching
     /// response.
@@ -1916,6 +1919,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 })
                 .unwrap_or_default(),
             any_status: http.capture,
+            save_body: http.save_body,
         },
         ("response", _) => Step::Response {
             site,

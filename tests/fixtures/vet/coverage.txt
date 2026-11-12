@@ -27,6 +27,7 @@ rebinding                      refusals/rebinding.kdl
 interpolation-malformed        refusals/interp-malformed.kdl
 interpolation-escape           refusals/interp-escape.kdl
 secret-literal                 refusals/secret-literal.kdl
+secret-body-saved              refusals/secret-body-saved.kdl
 literal-list                   refusals/literal-list.kdl
 list-compare-mode              refusals/list-compare-mode.kdl
 list-operand-required          refusals/list-operand-required.kdl

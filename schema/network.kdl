@@ -31,6 +31,9 @@ schema webprobe version="0" {
             field capture Bool {
                 fallback #false
             }
+            field save-body Bool {
+                fallback #false
+            }
         }
 
         object Response {
@@ -73,6 +76,9 @@ schema webprobe version="0" {
         // headers, body) instead of raising `http-failed`. The error
         // default stands.
         field capture property=capture
+        // `save-body=#true`: the answer's body is written to the run
+        // tree as a declared artifact, redacted. Off unless written.
+        field save-body property=save-body
         children header
     }
 

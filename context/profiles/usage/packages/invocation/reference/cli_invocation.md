@@ -84,7 +84,8 @@ runs/<runid>/
 │                    `--format json --level trace` output
 ├── shots/           screenshots, each with a JSON sidecar
 ├── downloads/       downloaded files
-├── net/             response captures
+├── net/             the `har` capture and each `http` body saved with
+│                    `save-body=#true`
 ├── audits/          each axe step's violation records, created by the first
 │                    audit
 └── logs/            browser, console and provider logs

@@ -1,0 +1,6 @@
+probe "http-save-body" {
+    page {
+        http GET "https://a.test/account.json" as=account save-body=#true
+        expect "${account.json.user.name}" eq "ada"
+    }
+}

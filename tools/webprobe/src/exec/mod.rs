@@ -391,6 +391,7 @@ pub(crate) fn execute(
         shot_seq: 0,
         audits: audits.clone(),
         audit_seq: 0,
+        body_seq: 0,
         har: *har,
         net: net.clone(),
         runid: runid.to_string(),
@@ -532,6 +533,7 @@ pub(crate) fn execute_segment(
         shot_seq: 0,
         audits: audits.clone(),
         audit_seq: 0,
+        body_seq: 0,
         har: *har,
         net: net.clone(),
         runid: runid.to_string(),
@@ -623,6 +625,8 @@ struct Interp<'a, 'p> {
     /// directory its artifact lands in.
     har: bool,
     net: PathBuf,
+    /// The sequence number of the last `http` body saved under `net`.
+    body_seq: u64,
     runid: String,
     class_source: String,
     queued_ms: u64,
@@ -1001,6 +1005,41 @@ impl Interp<'_, '_> {
             ArtifactKind::Axe,
             path,
             format!("audits/{name}"),
+            sha256,
+        ))
+    }
+
+    /// Write one `http` answer's body to `net/http-NNNN.body` through the
+    /// secret funnel. A body that cannot be redacted or written fails the
+    /// run by name: an opt-in save never ends as silence.
+    fn write_body(&mut self, body: &str) -> Result<Artifact, Failure> {
+        let mut text = body.to_owned();
+        self.vault.redact(&mut text).map_err(|_| {
+            Failure::coded(
+                Code::RedactionFailed,
+                "secret bytes survived redaction".to_owned(),
+            )
+        })?;
+        self.body_seq += 1;
+        let name = format!("http-{:04}.body", self.body_seq);
+        let path = self.net.join(&name);
+        std::fs::create_dir_all(&self.net).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", self.net.display()),
+            )
+        })?;
+        std::fs::write(&path, text.as_bytes()).map_err(|error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", path.display()),
+            )
+        })?;
+        let sha256 = crate::input::sha256(text.as_bytes());
+        Ok(Artifact::new(
+            ArtifactKind::HttpBody,
+            path,
+            format!("net/{name}"),
             sha256,
         ))
     }
@@ -2058,6 +2097,7 @@ impl Interp<'_, '_> {
             body_file,
             headers,
             any_status,
+            save_body,
             ..
         } = step
         else {
@@ -2122,8 +2162,19 @@ impl Interp<'_, '_> {
         if !answer.set_cookies.is_empty() {
             observed.push_str(&format!(" (+{} cookie(s))", answer.set_cookies.len()));
         }
+        if *save_body {
+            let artifact = self.write_body(&answer.body)?;
+            detail.artifacts.push(artifact);
+        }
+        // A body that parses as JSON is also field-addressable as
+        // `${name.json.<field>}`; any other body leaves `json` unbound,
+        // so a field read of it names the absence instead of guessing.
+        let json = serde_json::from_str::<serde_json::Value>(&answer.body)
+            .ok()
+            .map(|parsed| ("json".to_owned(), json_value(&parsed)));
         let value = Val::Namespace(
-            vec![
+            json.into_iter()
+                .chain(vec![
                 (
                     "status".to_owned(),
                     Val::Scalar(Scalar::Str(answer.status.to_string())),
@@ -2148,9 +2199,8 @@ impl Interp<'_, '_> {
                             .collect(),
                     ),
                 ),
-            ]
-            .into_iter()
-            .collect(),
+            ])
+                .collect(),
         );
         detail.observed = Some(observed);
         if let Some(into) = info.capture.as_deref() {

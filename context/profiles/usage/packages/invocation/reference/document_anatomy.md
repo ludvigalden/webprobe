@@ -102,6 +102,19 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
 so no later read ever answers an error page's content.
 
+`http <METHOD> <url> as=<var>` binds `status`, `url`, `body` and
+`headers` (lower-case names); `capture=#true` captures an answer outside
+2xx instead of failing `http-failed`. A body that parses as JSON is also
+bound as `json`, so its fields read as `${account.json.user.name}` or
+`${account.json.roles[0]}`; a non-JSON body leaves `json` unbound, and a
+field read of it is an error. `save-body=#true` writes the body to the
+run tree as `net/http-NNNN.body`, a declared artifact with its digest,
+passed through the same secret redaction as every text artifact — only
+secrets bound before the step are masked, so declare them first. A body
+that cannot be redacted or written fails the run (exit 4). The save is
+off unless written, and vet refuses it on a `secret=#true` request
+(`secret-body-saved`).
+
 Common properties: `as=<var>` captures a result, `label="…"` names the
 reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
 capture secret, `show=` chooses how a capture prints in text output

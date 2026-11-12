@@ -374,6 +374,17 @@ pub fn run() -> ExitCode {
                         .map(|count| count.parse::<usize>().unwrap_or(usize::MAX))
                         .collect()
                 }),
+            bodies: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("bodies="))
+                .map(|sizes| {
+                    sizes
+                        .split(',')
+                        .filter(|size| !size.is_empty())
+                        .map(|size| size.parse::<usize>().unwrap_or(usize::MAX))
+                        .collect()
+                }),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -481,6 +492,11 @@ struct Case {
     /// `axe` artifact by its step with the digest it holds; empty
     /// (`audits=`) demands that no record file landed.
     audits: Option<Vec<usize>>,
+    /// The `http` bodies saved with `save-body=#true`: the byte length of
+    /// each `net/http-NNNN.body`, in step order, every file declared as
+    /// an `http-body` artifact with the digest it holds; empty
+    /// (`bodies=`) demands that no body file landed.
+    bodies: Option<Vec<usize>>,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
@@ -2336,6 +2352,9 @@ fn exec_case(
     if let Some(counts) = &case.audits {
         check_audits(&runs, &result, counts)?;
     }
+    if let Some(sizes) = &case.bodies {
+        check_bodies(&runs, &result, sizes)?;
+    }
     if case.cells.is_some() || case.cells_skipped.is_some() {
         check_cells(&result, case.cells, case.cells_skipped)?;
     }
@@ -2487,6 +2506,88 @@ fn check_har(runs: &Path, record: &Value, min: i64) -> Result<(), String> {
         return Err(format!("run.json declares no har artifact: {record:?}"));
     }
     Ok(())
+}
+
+/// The run tree's saved `http` bodies match the `http-body` artifacts
+/// the steps declared, file for file and digest for digest, each of the
+/// byte length the row names.
+fn check_bodies(runs: &Path, result: &Value, sizes: &[usize]) -> Result<(), String> {
+    let declared = declared_artifacts(result, "http-body");
+    let mut present = Vec::new();
+    for run in fs::read_dir(runs).map_err(|e| format!("{}: {e}", runs.display()))? {
+        let dir = run.map_err(|e| e.to_string())?.path().join("net");
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            if name.ends_with(".body") {
+                present.push((format!("net/{name}"), path));
+            }
+        }
+    }
+    present.sort();
+    let names: Vec<&str> = present.iter().map(|(rel, _)| rel.as_str()).collect();
+    let wanted: Vec<&str> = declared.iter().map(|(rel, _)| rel.as_str()).collect();
+    if names != wanted {
+        return Err(format!(
+            "net/ holds bodies {names:?}, but the steps declared {wanted:?}"
+        ));
+    }
+    let mut seen = Vec::new();
+    for ((rel, path), (_, sha)) in present.iter().zip(&declared) {
+        let bytes = fs::read(path).map_err(|e| format!("{rel}: {e}"))?;
+        let digest = Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        if &digest != sha {
+            return Err(format!("{rel} digests {digest}, but its step declared {sha}"));
+        }
+        seen.push(bytes.len());
+    }
+    if seen != sizes {
+        return Err(format!("saved body sizes {seen:?}, want {sizes:?}"));
+    }
+    Ok(())
+}
+
+/// Every artifact of one kind the records declare, as (rel, sha256),
+/// sorted and deduplicated by rel.
+fn declared_artifacts(result: &Value, kind: &str) -> Vec<(String, String)> {
+    fn visit(value: &Value, kind: &str, declared: &mut Vec<(String, String)>) {
+        match value {
+            Value::Object(map) => {
+                if map.get("kind").and_then(Value::as_str) == Some(kind)
+                    && let (Some(rel), Some(sha)) = (
+                        map.get("rel").and_then(Value::as_str),
+                        map.get("sha256").and_then(Value::as_str),
+                    )
+                    && !declared.iter().any(|(r, _)| r == rel)
+                {
+                    declared.push((rel.to_owned(), sha.to_owned()));
+                }
+                for (_, inner) in map {
+                    visit(inner, kind, declared);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    visit(item, kind, declared);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut declared = Vec::new();
+    visit(result, kind, &mut declared);
+    declared.sort();
+    declared
 }
 
 /// The run tree's `axe` record files match the `axe` artifacts the

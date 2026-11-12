@@ -72,6 +72,8 @@ codes! {
         "`$${`, which is not an escape: no literal `${` is defined";
     SecretLiteral => "secret-literal",
         "a secret given as a literal in the document";
+    SecretBodySaved => "secret-body-saved",
+        "an `http` step that both marks its answer secret and saves its body to the run tree";
     LiteralList => "literal-list",
         "a literal where only a captured or file-sourced list is admitted";
     ListCompareMode => "list-compare-mode",

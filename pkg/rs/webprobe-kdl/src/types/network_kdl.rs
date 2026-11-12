@@ -33,6 +33,7 @@ object_type! {
         "body-file" => body_file: ::core::option::Option<HostPath>,
         "headers" => headers: ::core::option::Option<::kdlith_engine::OrderedMap<String, Header>>,
         "capture" => capture: bool,
+        "save-body" => save_body: bool,
     }
 }
 

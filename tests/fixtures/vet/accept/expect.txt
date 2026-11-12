@@ -15,6 +15,7 @@ eval-interp.kdl                 0    -
 frame-box.kdl                   0    -
 host-input-snippets.kdl         0    -
 http-capture.kdl                0    -
+http-save-body.kdl              0    -
 hover-pill-matrix.kdl           0    -
 har.kdl                         0    -
 if-else-binds.kdl               0    -

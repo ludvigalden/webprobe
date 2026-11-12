@@ -141,6 +141,11 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
             at,
             format!("secret `{}` has a default, which would sit verbatim in the persisted input", param.name),
         ),
+        Item::Http(http) if http.secret && http.save_body => lowering.refuse(
+            Code::SecretBodySaved,
+            at,
+            "`save-body=#true` on a `secret=#true` request would persist a body that is a secret whole; mark the secrets inside it instead".to_owned(),
+        ),
         Item::Let(binding) if binding.secret && !interpolates(&binding.value) => lowering.refuse(
             Code::SecretLiteral,
             at,

@@ -274,6 +274,13 @@ exec-response-empty-full          mode=exec doc=response-empty class=full exit=0
 # headers ride the capture namespace.
 exec-http-capture-light          mode=exec doc=http-capture exit=0 serves=1
 exec-http-capture-full           mode=exec doc=http-capture class=full exit=0 serves=1
+# The `http` body: JSON fields address through `${name.json.…}`, and
+# `save-body=#true` lands each body in `net/` as a declared, digested
+# artifact. The funnel masks what is declared secret when the body is
+# written: the first save precedes the token's binding and keeps its
+# 82 bytes, the second follows it and holds the redaction marker.
+exec-http-body-light             mode=exec doc=http-body exit=0 serves=1 bodies=82,74
+exec-http-body-full              mode=exec doc=http-body class=full exit=0 serves=1 bodies=82,74
 exec-download-full                mode=exec doc=download class=full exit=0 serves=1
 exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves=1
 # The full-only reads, capture and eval vocabulary (the F-E1

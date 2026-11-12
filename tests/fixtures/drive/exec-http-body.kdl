@@ -1,0 +1,19 @@
+// An `http` answer's body: a JSON body is field-addressable as
+// `${name.json.<field>}`, and `save-body=#true` writes it to the run
+// tree's `net/` as a declared artifact, redacted. The second request
+// saves nothing; a body token captured secret stays masked on disk.
+probe "exec-http-body" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        http GET "${site}/account.json" as=account save-body=#true
+        expect "${account.json.user.name}" eq "ada" label="a JSON field of the body"
+        expect "${account.json.user.roles[1]}" eq "editor" label="an indexed JSON field"
+        let token "${account.json.token}" secret=#true
+        http GET "${site}/account.json" as=again save-body=#true
+        http GET "${site}/exec.html" as=plain
+        expect "${plain.status}" eq 200
+    }
+}
