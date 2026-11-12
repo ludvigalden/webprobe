@@ -2,7 +2,7 @@
 
 [package]
 name = "webprobe-kdl"
-version = "0.1.1"
+version = "0.2.0"
 description = "Generated kdlith processor for the webprobe schema."
 edition = "2024"
 rust-version = "1.85"

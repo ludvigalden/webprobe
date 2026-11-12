@@ -146,7 +146,7 @@ impl<'r> Forest<'r> {
 /// Parse one document into its node table.
 fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String> {
     let mut parser = Parser::new(text);
-    let mut locator = Locator::new(text);
+    let locator = Locator::new(text);
     let mut nodes: Vec<Node<'r>> = Vec::new();
     let mut roots = Vec::new();
     let mut open: Vec<usize> = Vec::new();
