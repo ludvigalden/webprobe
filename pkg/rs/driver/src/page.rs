@@ -528,10 +528,7 @@ pub struct CdpPage {
     /// a different one is refused by name.
     pub(crate) process_stance: Option<bool>,
     /// The response capture's channels, armed by a `response` container.
-    pub(crate) responses: Option<(
-        std::sync::mpsc::Receiver<crate::transport::Event>,
-        std::sync::mpsc::Receiver<crate::transport::Event>,
-    )>,
+    pub(crate) responses: Option<crate::context::ResponseWatch>,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// The documents of the `in-frame` blocks the walk is inside, each

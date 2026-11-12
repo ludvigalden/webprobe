@@ -231,6 +231,10 @@ exec-cookie-jar-light            mode=exec doc=cookie-jar exit=0 serves=1
 exec-cookie-jar-full             mode=exec doc=cookie-jar class=full exit=0 serves=1
 exec-light-sequential-light       mode=exec doc=light-sequential exit=0 serves=1
 exec-network-full                 mode=exec doc=network class=full exit=0 serves=1
+# A response container over a reply with no body reads back the status
+# and an empty body from its headers, never infra exit 4.
+exec-response-empty-light         mode=exec doc=response-empty exit=0 serves=1
+exec-response-empty-full          mode=exec doc=response-empty class=full exit=0 serves=1
 # The http capture widening over the run's own served origin: a 404 is
 # a captured record, never the http-failed error, and the response
 # headers ride the capture namespace.

@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>empty reply</title>
+  </head>
+  <body>
+    <!-- The fetch answers a zero-length file: a reply with no body. -->
+    <button id="fetch" type="button">Fetch</button>
+    <script>
+      document.getElementById("fetch").addEventListener("click", function () {
+        fetch("/empty.txt");
+      });
+    </script>
+  </body>
+</html>

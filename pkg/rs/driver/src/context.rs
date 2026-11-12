@@ -116,6 +116,14 @@ impl ContextState {
     }
 }
 
+/// The network events a `response` container reads its match from.
+pub(crate) struct ResponseWatch {
+    requests: Receiver<Event>,
+    responses: Receiver<Event>,
+    finished: Receiver<Event>,
+    failed: Receiver<Event>,
+}
+
 /// The download a `download` container watches for.
 pub(crate) struct DownloadWatch {
     dir: std::path::PathBuf,
@@ -943,10 +951,12 @@ impl CdpPage {
                 "a response container with no page".into(),
             )));
         };
-        self.responses = Some((
-            session.subscribe("Network.requestWillBeSent"),
-            session.subscribe("Network.responseReceived"),
-        ));
+        self.responses = Some(ResponseWatch {
+            requests: session.subscribe("Network.requestWillBeSent"),
+            responses: session.subscribe("Network.responseReceived"),
+            finished: session.subscribe("Network.loadingFinished"),
+            failed: session.subscribe("Network.loadingFailed"),
+        });
         Ok(())
     }
 
@@ -960,17 +970,18 @@ impl CdpPage {
         method: Option<&str>,
         timeout: Duration,
     ) -> Result<ResponseRecord, PageError> {
-        let Some((requests, responses)) = self.responses.take() else {
+        let Some(watch) = self.responses.take() else {
             return Err(PageError::ResponseUnmatched(pattern.to_owned()));
         };
         let session = self.page_mut()?.clone();
         let mut methods: Vec<(String, String)> = Vec::new();
+        let mut ended: Vec<(String, Result<(), String>)> = Vec::new();
         let started = Instant::now();
         loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            while let Ok(event) = requests.try_recv() {
+            while let Ok(event) = watch.requests.try_recv() {
                 if let Some(theirs) = event.session_id.as_deref()
                     && theirs != session.session_id.as_str()
                 {
@@ -991,7 +1002,7 @@ impl CdpPage {
                         .to_owned(),
                 ));
             }
-            while let Ok(event) = responses.try_recv() {
+            while let Ok(event) = watch.responses.try_recv() {
                 if let Some(theirs) = event.session_id.as_deref()
                     && theirs != session.session_id.as_str()
                 {
@@ -1024,24 +1035,41 @@ impl CdpPage {
                     .pointer("/response/status")
                     .and_then(Json::as_u64)
                     .unwrap_or_default();
-                // The body is stored at loadingFinished, which trails
-                // responseReceived; the read-back waits for it within
-                // the step's own bound.
-                let body = loop {
-                    if self.cancel.tripped() {
-                        return Err(PageError::Cancelled);
-                    }
-                    let answer =
-                        session.call("Network.getResponseBody", json!({ "requestId": id }));
-                    match answer {
-                        Ok(body) => break body,
-                        Err(Error::Protocol(why))
-                            if why.contains("No data found") && started.elapsed() < timeout =>
-                        {
-                            std::thread::sleep(Duration::from_millis(30));
+                // A reply whose status or headers say it carries no
+                // body is complete at its headers: chromium stores
+                // nothing for it, and may cancel the unread stream, so
+                // waiting on the load or reading a body would only fail.
+                let body = if bodiless(&event.params) {
+                    json!({ "body": "" })
+                } else {
+                    // The body is stored at loadingFinished, which
+                    // trails responseReceived: the read-back waits for
+                    // the request to end within the step's own bound,
+                    // then reads the body once.
+                    let finished = loop {
+                        if self.cancel.tripped() {
+                            return Err(PageError::Cancelled);
                         }
-                        Err(other) => return Err(backend(other)),
+                        if let Some(outcome) = settled(&watch, &session.session_id, id, &mut ended)
+                        {
+                            break outcome;
+                        }
+                        if started.elapsed() >= timeout {
+                            return Err(PageError::TimedOut(
+                                format!("the body of {url}"),
+                                timeout.as_millis() as u64,
+                            ));
+                        }
+                        std::thread::sleep(Duration::from_millis(30));
+                    };
+                    if let Err(why) = finished {
+                        return Err(PageError::Backend(Error::Protocol(format!(
+                            "the response {url} failed to load: {why}"
+                        ))));
                     }
+                    session
+                        .call("Network.getResponseBody", json!({ "requestId": id }))
+                        .map_err(backend)?
                 };
                 let text = body.get("body").and_then(Json::as_str).unwrap_or_default();
                 let decoded = if body.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
@@ -1256,4 +1284,69 @@ pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
 
 fn backend(error: Error) -> PageError {
     PageError::Backend(error)
+}
+
+/// Drain the watch's finish and failure events into `ended`, answering
+/// how request `id` on `session` ended once it has.
+fn settled(
+    watch: &ResponseWatch,
+    session: &str,
+    id: &str,
+    ended: &mut Vec<(String, Result<(), String>)>,
+) -> Option<Result<(), String>> {
+    let ours = |event: &Event| {
+        event
+            .session_id
+            .as_deref()
+            .is_none_or(|theirs| theirs == session)
+    };
+    let request = |event: &Event| {
+        event
+            .params
+            .get("requestId")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    while let Ok(event) = watch.finished.try_recv() {
+        if ours(&event) {
+            ended.push((request(&event), Ok(())));
+        }
+    }
+    while let Ok(event) = watch.failed.try_recv() {
+        if ours(&event) {
+            let why = event
+                .params
+                .get("errorText")
+                .and_then(Json::as_str)
+                .unwrap_or("the load failed")
+                .to_owned();
+            ended.push((request(&event), Err(why)));
+        }
+    }
+    ended
+        .iter()
+        .find(|(request, _)| request == id)
+        .map(|(_, outcome)| outcome.clone())
+}
+
+/// A reply that by its own status or headers carries no body, so the
+/// browser storing none is the body, not a failed read.
+fn bodiless(received: &Json) -> bool {
+    let status = received
+        .pointer("/response/status")
+        .and_then(Json::as_u64)
+        .unwrap_or_default();
+    if matches!(status, 204 | 205 | 304) {
+        return true;
+    }
+    received
+        .pointer("/response/headers")
+        .and_then(Json::as_object)
+        .is_some_and(|headers| {
+            headers.iter().any(|(name, value)| {
+                name.eq_ignore_ascii_case("content-length")
+                    && value.as_str().map(str::trim) == Some("0")
+            })
+        })
 }

@@ -1,0 +1,18 @@
+// A `response` container over a reply with no body: the served
+// zero-length file answers 200 with `Content-Length: 0`, and the
+// read-back binds the status and an empty body from the headers, never
+// polling for a body the browser does not keep until the step's bound
+// runs out.
+probe "response-empty" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "empty.html"
+        response "**/empty.txt" as=empty timeout-ms=5000 {
+            click "css=#fetch"
+        }
+        expect "${empty.status}" eq 200 label="the empty reply was read back"
+        expect "${empty.body}" eq "" label="its body is empty"
+    }
+}
