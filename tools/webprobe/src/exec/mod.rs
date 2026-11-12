@@ -374,6 +374,7 @@ pub(crate) fn execute(
         base: program.base.clone(),
         class: (*class).to_owned(),
         guards: program.guards,
+        step_timeout_ms: program.step_timeout_ms,
         report: webprobe_report::Run::new(),
         events: Vec::new(),
         scopes: vec![BTreeMap::new()],
@@ -514,6 +515,7 @@ pub(crate) fn execute_segment(
         base: program.base.clone(),
         class: (*class).to_owned(),
         guards: program.guards,
+        step_timeout_ms: program.step_timeout_ms,
         report: webprobe_report::Run::new(),
         events: Vec::new(),
         scopes: vec![seeded],
@@ -588,6 +590,9 @@ struct Interp<'a, 'p> {
     base: Option<String>,
     class: String,
     guards: Guards,
+    /// The header's `timeout step-ms`, the bound of a browser or `http`
+    /// step that names none of its own.
+    step_timeout_ms: Option<u64>,
     report: webprobe_report::Run,
     events: Vec<Event>,
     /// The scope stack: the probe's frame first, then one frame per
@@ -1197,12 +1202,22 @@ impl Interp<'_, '_> {
         self.driver.open_page().map_err(backend_failure)
     }
 
+    /// A browser or `http` step's bound: its own `timeout-ms`, else the
+    /// header's `timeout step-ms`, else the built-in default.
+    fn step_bound(&self, info: &Info) -> Duration {
+        Duration::from_millis(
+            info.timeout_ms
+                .or(self.step_timeout_ms)
+                .unwrap_or(DEFAULT_TIMEOUT_MS),
+        )
+    }
+
     /// `goto`, `reload`, `back`, `forward` and `wait-load`.
     fn navigation(&mut self, step: &Step) -> Result<Flow, Failure> {
         let started = Instant::now();
         let info = info(step);
         let mut detail = self.detail(&info);
-        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let timeout = self.step_bound(&info);
         let attempted = match step {
             Step::Goto {
                 url, wait_until, ..
@@ -1251,7 +1266,7 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let mut detail = self.detail(&info);
-        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let timeout = self.step_bound(&info);
         let attempted = match step {
             Step::Wait { target, state, .. } => match self.interp(target) {
                 Ok(target) => self
@@ -2081,7 +2096,7 @@ impl Interp<'_, '_> {
                 .join("; ");
             sent.insert(0, ("Cookie".to_owned(), jar));
         }
-        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let timeout = self.step_bound(&info);
         let answer = match send_http(
             method,
             &url,
@@ -2179,7 +2194,7 @@ impl Interp<'_, '_> {
         if !matches!(flow, Ok(Flow::Next)) {
             return flow;
         }
-        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let timeout = self.step_bound(&info);
         let read = self
             .driver
             .take_response(&pattern, method.as_deref(), timeout);
@@ -2243,7 +2258,7 @@ impl Interp<'_, '_> {
         if !matches!(flow, Ok(Flow::Next)) {
             return flow;
         }
-        let timeout = Duration::from_millis(info.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS));
+        let timeout = self.step_bound(&info);
         match self.driver.take_download(timeout) {
             Ok(path) => {
                 let mut detail = detail;
@@ -2630,6 +2645,7 @@ impl Interp<'_, '_> {
         let mut detail = self.detail(&info);
         let timeout = Duration::from_millis(
             info.timeout_ms
+                .or(self.step_timeout_ms)
                 .unwrap_or(EVAL_TIMEOUT_MAX_MS)
                 .min(EVAL_TIMEOUT_MAX_MS),
         );

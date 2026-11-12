@@ -190,6 +190,15 @@ exec-network-idle-light           mode=exec doc=network-idle exit=0 page=waits.h
 exec-network-idle-full            mode=exec doc=network-idle class=full exit=0 page=waits.html
 exec-wait-timeout-light          mode=exec doc=wait-timeout class=light exit=3 codes=step-timeout page=waits.html
 exec-wait-timeout-full           mode=exec doc=wait-timeout class=full exit=3 codes=step-timeout page=waits.html
+# The header `timeout step-ms` bounds every browser step that names no
+# `timeout-ms` of its own: the wait times out at the header's 1234 ms,
+# not the built-in 30 s. A step's own `timeout-ms` outranks the header:
+# under a 150 ms `step-ms` the navigation and the 400 ms reveal still
+# pass on their own bounds.
+exec-step-ms-light               mode=exec doc=step-ms class=light exit=3 codes=step-timeout page=waits.html stdout=1234
+exec-step-ms-full                mode=exec doc=step-ms class=full exit=3 codes=step-timeout page=waits.html stdout=1234
+exec-step-ms-own-light           mode=exec doc=step-ms-own class=light exit=0 page=waits.html
+exec-step-ms-own-full            mode=exec doc=step-ms-own class=full exit=0 page=waits.html
 # A load-state wait form with no verified event is an infra condition,
 # never a step record: the run names driver-unavailable and exits 4,
 # and the outcome model must not refuse it. `secret=refused` holds the

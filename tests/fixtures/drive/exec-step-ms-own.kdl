@@ -1,0 +1,10 @@
+probe "exec-step-ms-own" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    timeout step-ms=150
+    page {
+        goto "/" timeout-ms=10000
+        wait "css=#reveal" visible timeout-ms=5000
+        expect "1" eq 1
+    }
+}

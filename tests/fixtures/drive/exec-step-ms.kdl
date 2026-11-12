@@ -1,0 +1,10 @@
+probe "exec-step-ms" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    timeout step-ms=1234
+    page {
+        goto "/"
+        wait "css=#never" visible
+        expect "1" eq 1
+    }
+}

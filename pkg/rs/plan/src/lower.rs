@@ -307,6 +307,7 @@ fn lower_document(
         serves,
         header.guards,
         header.har,
+        header.step_timeout_ms,
     );
     Ok(Plan {
         class: header.class,
@@ -340,6 +341,9 @@ pub(crate) struct Header {
     pub(crate) wait_cap_ms: u64,
     /// The `timeout run-ms` whole-run deadline, when declared.
     pub(crate) run_timeout_ms: Option<u64>,
+    /// The `timeout step-ms` default bound of a browser or `http` step
+    /// that names no `timeout-ms` of its own, when declared.
+    pub(crate) step_timeout_ms: Option<u64>,
     pub(crate) reserve: Option<ReserveDecl>,
     pub(crate) serves: Vec<HeaderServe>,
     pub(crate) has_base: bool,
@@ -394,6 +398,7 @@ impl<'r> Lowering<'_, 'r> {
             class_site: None,
             wait_cap_ms: WAIT_CAP_DEFAULT_MS,
             run_timeout_ms: None,
+            step_timeout_ms: None,
             reserve: None,
             serves: Vec::new(),
             has_base: false,
@@ -457,6 +462,7 @@ impl<'r> Lowering<'_, 'r> {
                 }
                 Some(Item::Timeouts(timeouts)) => {
                     header.run_timeout_ms = timeouts.run_ms;
+                    header.step_timeout_ms = timeouts.step_ms;
                 }
                 Some(Item::Guard(guard)) => {
                     header.guards = Guards {

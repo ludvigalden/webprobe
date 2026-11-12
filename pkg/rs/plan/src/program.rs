@@ -907,6 +907,10 @@ pub struct Program {
     /// The `har` header: capture the run's browser traffic as one HAR
     /// file in the run tree's `net/`. Off unless written.
     pub har: bool,
+    /// The header's `timeout step-ms`: the bound of a browser or `http`
+    /// step that names no `timeout-ms` of its own. Audit and provider
+    /// steps keep their own defaults.
+    pub step_timeout_ms: Option<u64>,
     pub process: ProcessOptions,
     pub body: Vec<Step>,
 }
@@ -1158,6 +1162,7 @@ pub(crate) fn build(
     serves: Vec<Serve>,
     guards: Guards,
     har: bool,
+    step_timeout_ms: Option<u64>,
 ) -> Program {
     let starts: Vec<At> = match lowering.probe() {
         Some(probe) => vec![probe],
@@ -1203,6 +1208,7 @@ pub(crate) fn build(
         params,
         guards,
         har,
+        step_timeout_ms,
         process,
         body,
     }
