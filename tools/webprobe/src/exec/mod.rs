@@ -1332,6 +1332,10 @@ impl Interp<'_, '_> {
         let mut missed = None;
         self.scopes.push(BTreeMap::new());
         for attempt in 1..=*max {
+            self.flow_note(format!(
+                "loop retry[{attempt}] of {max} (line {})",
+                site_of(step).line
+            ));
             self.groups.push(format!("retry[{attempt}]"));
             let outer = self.poll.replace(None);
             let one = self.sequence(children);
@@ -3386,6 +3390,15 @@ impl Interp<'_, '_> {
                 } else {
                     (otherwise, then)
                 };
+                let branch = if held { "if" } else { "else" };
+                let label = when
+                    .label
+                    .as_deref()
+                    .map_or_else(String::new, |label| format!(" {label}"));
+                self.flow_note(format!(
+                    "branch taken: {branch}{label} (line {})",
+                    site.line
+                ));
                 self.branch_not_run(untaken);
                 self.sequence(taken)
             }
@@ -3482,6 +3495,10 @@ impl Interp<'_, '_> {
         self.scopes.push(BTreeMap::new());
         for (at, row) in rows.into_iter().take(taken).enumerate() {
             self.bind_loop(item, index, at, Val::Row(row));
+            self.flow_note(format!(
+                "loop each[{at}] of {taken} (line {})",
+                info.site.line
+            ));
             self.groups.push(format!("each[{at}]"));
             let one = self.sequence(children);
             self.groups.pop();
@@ -3522,6 +3539,10 @@ impl Interp<'_, '_> {
             if let Some(index) = index {
                 self.bind(index, Val::Scalar(Scalar::Str(at.to_string())), None);
             }
+            self.flow_note(format!(
+                "loop repeat[{at}] of {times} (line {})",
+                site_of(step).line
+            ));
             self.groups.push(format!("repeat[{at}]"));
             let one = self.sequence(children);
             self.groups.pop();
@@ -3606,8 +3627,9 @@ impl Interp<'_, '_> {
             for (name, value) in &coords {
                 self.bind(name, Val::Scalar(Scalar::Str(value.clone())), None);
             }
-            self.groups
-                .push(format!("{prefix}{}", id.trim_start_matches("matrix")));
+            let group = format!("{prefix}{}", id.trim_start_matches("matrix"));
+            self.flow_note(format!("cell {group}"));
+            self.groups.push(group);
             let flow = self.sequence(children);
             self.groups.pop();
             self.scopes.pop();
@@ -4036,6 +4058,13 @@ impl Interp<'_, '_> {
         if let Some(last) = self.report.steps().last() {
             self.events.push(Event::step(last.clone()));
         }
+    }
+
+    /// A branch, loop-iteration or matrix-cell boundary on the event
+    /// stream: no record, nothing judged, only where the walk went.
+    fn flow_note(&mut self, text: String) {
+        self.events
+            .push(Event::note(webprobe_report::NoteKind::Flow, text));
     }
 
     fn interrupted(&self) -> Result<(), Failure> {

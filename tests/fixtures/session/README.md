@@ -16,3 +16,5 @@ the cancelled wait's own timeout.
 A row with `step-nodes=<a,b,…>` judges the node of every `step` event
 the stream carries, exactly and in order, so it pins what the init
 level admits onto the wire.
+A row with `stdout=<token>` or `stdout-lacks=<token>` judges the raw
+wire text for that token's presence or absence.

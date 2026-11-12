@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"flow"}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\ncount \"css=li.item\" as=n\nif \"${n}\" eq \"3\" {\n    expect \"${n}\" eq \"3\" label=\"then branch taken\"\n}\nrepeat 2 index=i {\n    count \"css=li.item\" as=seen\n    until \"${seen}\" eq \"3\"\n}"}
+{"v":1,"id":"c3","type":"close"}

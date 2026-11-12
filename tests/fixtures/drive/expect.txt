@@ -120,6 +120,10 @@ exec-pass-json                   mode=exec doc=pass class=full exit=0 format=jso
 # values steps over host files, an optional env miss as a counted
 # elision, and the failure shapes the issue names.
 exec-flow-light                  mode=exec doc=flow class=light exit=0
+# Branch, loop-iteration and matrix-cell boundaries are `flow` events
+# at the default level: the taken branch names itself, each iteration
+# its index and bound, each cell its coordinates.
+exec-flow-events                 mode=exec doc=flow class=light exit=0 format=ndjson stdout="type":"flow","message":"cell
 exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
 exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
 exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
@@ -469,6 +473,11 @@ session-rapid-goto-full          mode=session doc=rapid-goto class=full exit=0 e
 session-interact-trace     mode=session doc=interact-trace exit=0 events=hello,ready,accepted,step,result,summary statuses=pass step-nodes=goto,fill,select,check,click,value,expect
 session-interact-steps     mode=session doc=interact-steps exit=0 events=hello,ready,accepted,step,result,summary statuses=pass step-nodes=value,expect
 session-interact-error     mode=session doc=interact-error exit=3 events=hello,ready,accepted,step,result,summary statuses=error step-nodes=click,expect
+# Flow events ride the session wire at the default level, between the
+# accepted command and its result, and the init level filters them as
+# it filters steps: under `quiet` none streams.
+session-flow               mode=session doc=flow exit=0 events=hello,ready,accepted,flow,step,flow,step,result,summary statuses=pass stdout="message":"branch
+session-flow-quiet         mode=session doc=flow-quiet exit=0 events=hello,ready,accepted,result,summary statuses=pass stdout-lacks="type":"flow"
 session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value

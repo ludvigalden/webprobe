@@ -57,6 +57,22 @@ The run directory always receives the `trace` event set and the final
 `result.json`, whatever the level, so a `quiet` run still leaves full
 evidence (see `cli_invocation.md`).
 
+### Flow events
+
+A `flow` event marks where the walk went. It carries no status, judges
+nothing, and is one line in every encoding (`type: flow` plus a
+`message`):
+
+- `branch taken: if|else [<label>] (line N)` — which side of an `if`
+  ran;
+- `loop each[i] of n`, `loop repeat[i] of n` or
+  `loop retry[i] of max` `(line N)` — one per iteration, before it
+  runs;
+- `cell <label>/{axis=value …}` — one per matrix cell, before it runs.
+
+Under `webprobe session` they stream between a command's `accepted` and
+its `result`, filtered by the init level like steps.
+
 ## The step record
 
 Every step produces one record with the same fields in every encoding.

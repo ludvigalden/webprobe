@@ -454,7 +454,9 @@ impl Runner<'_> {
                     self.events.push(event.clone());
                     self.report.push((**step).clone());
                 }
-                other @ (Event::Note(_) | Event::Progress(_)) => {
+                other @ (Event::Note(_) | Event::Progress(_))
+                    if self.level.admits(other.grade()) =>
+                {
                     self.record(other);
                 }
                 other => {

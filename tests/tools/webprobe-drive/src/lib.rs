@@ -190,6 +190,12 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("stdout="))
                 .unwrap_or_default()
                 .to_owned(),
+            stdout_lacks: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("stdout-lacks="))
+                .unwrap_or_default()
+                .to_owned(),
             page: row
                 .options
                 .iter()
@@ -429,6 +435,8 @@ struct Case {
     stderr_has: String,
     /// One word the stdout of any case must also carry.
     stdout_has: String,
+    /// A token stdout must never carry.
+    stdout_lacks: String,
     /// The fixture page an exec case serves, `{{BASE}}`'s root.
     page: String,
     /// Serve the form-POST redirect pair instead of a static page.
@@ -2187,9 +2195,7 @@ fn exec_case(
     if !case.stderr_has.is_empty() && !stderr.contains(&case.stderr_has) {
         return Err(format!("stderr lacks {:?}: {stderr:?}", case.stderr_has));
     }
-    if !case.stdout_has.is_empty() && !stdout.contains(&case.stdout_has) {
-        return Err(format!("stdout lacks {:?}: {stdout:?}", case.stdout_has));
-    }
+    stdout_tokens(case, &stdout)?;
     match case.format.as_str() {
         "json" => serde_json::from_str::<Value>(&stdout)
             .map_err(|e| format!("the json stdout does not parse: {e}"))?,
@@ -2562,6 +2568,21 @@ fn run_file(root: &Path, name: &str) -> Result<Value, String> {
     };
     let text = fs::read_to_string(one).map_err(|e| e.to_string())?;
     serde_json::from_str(&text).map_err(|e| format!("{name}: {e}"))
+}
+
+/// The row's `stdout=` token must appear and its `stdout-lacks=` token
+/// must not.
+fn stdout_tokens(case: &Case, stdout: &str) -> Result<(), String> {
+    if !case.stdout_has.is_empty() && !stdout.contains(&case.stdout_has) {
+        return Err(format!("stdout lacks {:?}: {stdout:?}", case.stdout_has));
+    }
+    if !case.stdout_lacks.is_empty() && stdout.contains(&case.stdout_lacks) {
+        return Err(format!(
+            "stdout carries {:?}: {stdout:?}",
+            case.stdout_lacks
+        ));
+    }
+    Ok(())
 }
 
 /// The executed-check count of a result document.
@@ -3019,6 +3040,7 @@ fn session_case(
     {
         return Err(format!("step events {step_nodes:?}, want {want:?}"));
     }
+    stdout_tokens(case, &stdout)?;
     // The interrupted result answered within the bound the row names:
     // promptness against the cancelled wait's own, much longer timeout.
     if let Some(bound) = case.prompt_ms {
