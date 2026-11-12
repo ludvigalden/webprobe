@@ -128,6 +128,8 @@ codes! {
         "a browser-process option that differs between the run's contexts";
     ProcessOptionRepeated => "process-option-repeated",
         "a browser-process option written twice in one context";
+    ExtensionProfileMissing => "extension-profile-missing",
+        "an `extension` whose content scripts run only in the browser's default context, so the run must also name a `persistent-profile`";
     ExtensionForceInvalid => "extension-force-invalid",
         "a `force-extension` whose id or update url is not one the browser policy accepts";
     PageClosed => "page-closed",

@@ -1,1 +1,1 @@
-probe "b" { class light; context { extension "frags"; page { goto "https://a.test/"; expect "1" eq 1 } } }
+probe "b" { class light; context { persistent-profile "p"; extension "frags"; page { goto "https://a.test/"; expect "1" eq 1 } } }

@@ -4,6 +4,7 @@ probe "ext-shell" {
     class {{CLASS}}
     base "{{BASE}}"
     context {
+        persistent-profile "shell-reuse"
         extension "tests/fixtures/drive/ext/hello"
         page {
             goto "/"

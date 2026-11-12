@@ -149,7 +149,10 @@ extension: `force-extension <id> update-url=<url>` writes the
 `ExtensionInstallForcelist` policy, and the browser installs the
 extension from the update url — a forced extension's content scripts
 run only in the browser's own default context, so the run must also
-name a `persistent-profile`. `webprobe doctor` reports the host inputs
+name a `persistent-profile`. The same holds for an unpacked
+`extension`: without a `persistent-profile` the run is refused at vet
+(`extension-profile-missing`), because the context webprobe creates
+would never see its content scripts. `webprobe doctor` reports the host inputs
 of the realization as a `limited` line rather than a failure.
 
 `eval` runs under `class light` inside a layout-API tripwire: the

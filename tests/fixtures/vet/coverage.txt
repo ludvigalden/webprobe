@@ -15,6 +15,7 @@ engine-lacks-capability        class/engine-lacks-capability.kdl
 class-conflict                 run/class-conflict.kdl
 opaque-under-light             refusals/opaque-init-script.kdl
 extension-force-invalid        refusals/extension-force-invalid.kdl
+extension-profile-missing     refusals/extension-profile-missing.kdl
 light-cardinality              refusals/light-cardinality.kdl
 cookie-scope-missing            refusals/cookie-scope.kdl
 forbidden                      refusals/forbidden.kdl

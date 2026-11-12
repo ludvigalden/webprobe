@@ -568,10 +568,21 @@ pub(super) fn lifecycle(lowering: &mut Lowering<'_, '_>, probe: At) {
     // A forced extension's content scripts run only in the browser's
     // own default context; in a created context nothing injects, and a
     // silent non-injection is never a passing run.
+    let mut unpacked = Vec::new();
     let mut forced = Vec::new();
     let mut profiles = Vec::new();
+    collect(lowering, probe, "extension", &mut unpacked);
     collect(lowering, probe, "force-extension", &mut forced);
     collect(lowering, probe, "persistent-profile", &mut profiles);
+    if let (Some(at), true) = (unpacked.first(), profiles.is_empty()) {
+        lowering.refuse(
+            Code::ExtensionProfileMissing,
+            *at,
+            "an extension's content scripts run only in the browser's own default \
+             context, so the run must also name a `persistent-profile`"
+                .to_owned(),
+        );
+    }
     if let (Some(at), true) = (forced.first(), profiles.is_empty()) {
         lowering.refuse(
             Code::ExtensionForceInvalid,

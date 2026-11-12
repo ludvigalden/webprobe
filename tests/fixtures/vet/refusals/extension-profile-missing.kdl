@@ -1,0 +1,10 @@
+probe "unpacked" {
+    class full
+    context {
+        extension "ext/hello"
+        page {
+            goto "https://site.example.test/"
+            expect "1" eq 1
+        }
+    }
+}
