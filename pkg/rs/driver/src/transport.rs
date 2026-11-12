@@ -180,7 +180,10 @@ impl Transport {
         self.shared.slots.lock().unwrap().remove(&id);
         match answer {
             Ok(Ok(value)) => Ok(value),
-            Ok(Err(Ended::Rejected(why))) => Err(Error::Protocol(why)),
+            // The method rides along: a bare rejection such as "No
+            // resource with given identifier found" cannot say which call
+            // met it.
+            Ok(Err(Ended::Rejected(why))) => Err(Error::Protocol(format!("{method}: {why}"))),
             Ok(Err(Ended::Ended(why))) => Err(Error::BackendCrashed(why)),
             Err(RecvTimeoutError::Timeout) => Err(Error::CallDeadline(format!(
                 "{method} answered nothing within {} ms",
