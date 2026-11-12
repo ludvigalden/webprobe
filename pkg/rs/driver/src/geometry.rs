@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, Overflow, PageError};
 
 /// One screenshot request: exactly one scope, as the plan's one-of
 /// refusal already guarantees. A rect is page coordinates.
@@ -68,16 +68,17 @@ impl CdpPage {
         self.over_matches(target, body, all)
     }
 
-    /// `overflow-x [<within>]`: scroll and client width of the page, or
-    /// of the one element `within` names.
-    pub(crate) fn read_overflow_x(
-        &mut self,
-        within: Option<&str>,
-    ) -> Result<(u64, u64), PageError> {
+    /// `overflow-x [<within>]`: scroll and client width and height of
+    /// the page, or of the one element `within` names.
+    pub(crate) fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError> {
         self.gate(Capability::Layout)?;
-        let pair: (f64, f64) = match within {
+        let read: (f64, f64, f64, f64) = match within {
             Some(within) => self
-                .over_matches(within, "return [e.scrollWidth,e.clientWidth];", false)?
+                .over_matches(
+                    within,
+                    "return [e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight];",
+                    false,
+                )?
                 .pop()
                 .ok_or_else(|| {
                     PageError::Backend(Error::Protocol(
@@ -86,13 +87,18 @@ impl CdpPage {
                 })?,
             None => serde_json::from_value(self.evaluate_json(
                 "(function(){const s=document.scrollingElement||document.documentElement;\
-                     return JSON.stringify([s.scrollWidth,s.clientWidth]);})()",
+                     return JSON.stringify([s.scrollWidth,s.clientWidth,s.scrollHeight,s.clientHeight]);})()",
             )?)
             .map_err(|error| {
                 PageError::Backend(Error::Protocol(format!("the overflow read: {error}")))
             })?,
         };
-        Ok((pair.0.round() as u64, pair.1.round() as u64))
+        Ok(Overflow {
+            scroll_width: read.0.round() as u64,
+            client_width: read.1.round() as u64,
+            scroll_height: read.2.round() as u64,
+            client_height: read.3.round() as u64,
+        })
     }
 
     /// `hit-test <x> <y>`: the element one viewport point hits, as its

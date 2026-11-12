@@ -286,6 +286,11 @@ exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves
 # backend where the same read observes the pill. The eval journeys
 # bind JSON answers and hold both D7 bounds, every use an elision.
 exec-reads-full                   mode=exec doc=reads class=full exit=0 page=reads.html
+# The overflow read's vertical extents: the document scroll height and
+# the viewport client height, and a scroll container's own pair. Layout
+# is full-only, so the light row is the class refusal before the lease.
+exec-scroll-height-full           mode=exec doc=scroll-height class=full exit=0 page=scroll-height.html
+exec-scroll-height-light          mode=exec doc=scroll-height class=light exit=2 codes=full-only-under-light page=scroll-height.html
 # The closed list comparison modes over captured lists: count-eq
 # against the captured length and zero over an empty match,
 # contains-any with a scalar and with a list candidate, both classes;

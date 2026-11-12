@@ -7,15 +7,15 @@ values, and a check on made-up numbers would pass or fail by accident
 (see the usage profile's `browser_classes.md`). A document without a
 `class` header already runs on full.
 
-| Step                                | Captures                                                                        |
-| ----------------------------------- | ------------------------------------------------------------------------------- |
-| `style <locator> { props <name>… }` | a record of the listed computed properties, e.g. `${btn.background-color}`      |
-| `box <locator>`                     | the element's box: `x`, `y`, `width`, `height` in CSS pixels                    |
-| `overflow-x [<locator>]`            | `scroll-width` and `client-width` of the page, or of the given scroll container |
-| `natural <locator>`                 | an image's natural (decoded) size                                               |
-| `cls`                               | the cumulative layout shift observed so far                                     |
-| `stability-arm`                     | opens the jump window; jumps before it are dropped                              |
-| `stability`                         | one row per element that jumped: `name`, `distance` (px), `frames`              |
+| Step                                | Captures                                                                                                          |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `style <locator> { props <name>… }` | a record of the listed computed properties, e.g. `${btn.background-color}`                                        |
+| `box <locator>`                     | the element's box: `x`, `y`, `width`, `height` in CSS pixels                                                      |
+| `overflow-x [<locator>]`            | `scroll-width`, `client-width`, `scroll-height` and `client-height` of the page, or of the given scroll container |
+| `natural <locator>`                 | an image's natural (decoded) size                                                                                 |
+| `cls`                               | the cumulative layout shift observed so far                                                                       |
+| `stability-arm`                     | opens the jump window; jumps before it are dropped                                                                |
+| `stability`                         | one row per element that jumped: `name`, `distance` (px), `frames`                                                |
 
 `style` also takes `pseudo=before|after` to read a pseudo-element, and
 `style` and `box` take `all=#true` to read every match instead of

@@ -1755,10 +1755,12 @@ impl Interp<'_, '_> {
                 };
                 self.driver
                     .read_overflow_x(resolved.as_deref())
-                    .map(|(scroll, client)| {
+                    .map(|read| {
                         Val::Row(Row::Record(vec![
-                            ("scroll-width".to_owned(), scroll.to_string()),
-                            ("client-width".to_owned(), client.to_string()),
+                            ("scroll-width".to_owned(), read.scroll_width.to_string()),
+                            ("client-width".to_owned(), read.client_width.to_string()),
+                            ("scroll-height".to_owned(), read.scroll_height.to_string()),
+                            ("client-height".to_owned(), read.client_height.to_string()),
                         ]))
                     })
             }

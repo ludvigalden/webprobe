@@ -1,0 +1,17 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>scroll-height fixture</title>
+    <style>
+      html, body { margin: 0; padding: 0; }
+      #tall { width: 100px; height: 3000px; }
+      #pane { width: 100px; height: 50px; overflow-y: scroll; }
+      #pane-inner { height: 400px; }
+    </style>
+  </head>
+  <body>
+    <div id="tall"></div>
+    <div id="pane"><div id="pane-inner"></div></div>
+  </body>
+</html>

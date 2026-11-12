@@ -1,0 +1,18 @@
+// The vertical extents of an overflow read: the document's scroll
+// height is its laid-out content (a 3000 px block plus a 50 px pane
+// under zeroed margins), the client height is the viewport, and a
+// scroll container reports its own inner height against its box.
+probe "exec-scroll-height" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "/"
+        overflow-x as=doc
+        expect "${doc.scroll-height}" eq "3050" label="document scroll height"
+        expect "${doc.client-height}" eq "600" label="viewport client height"
+        overflow-x "css=#pane" as=pane
+        expect "${pane.scroll-height}" eq "400" label="pane scroll height"
+        expect "${pane.client-height}" eq "50" label="pane client height"
+    }
+}

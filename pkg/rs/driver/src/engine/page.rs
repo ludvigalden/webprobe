@@ -15,7 +15,8 @@ use crate::engine::bidi::Bidi;
 use crate::engine::wk::Wk;
 use crate::launch::Teardown;
 use crate::page::{
-    AxeViolation, BrowserDriver, ContextPolicy, ListField, PageError, Scroll, StabilityJump,
+    AxeViolation, BrowserDriver, ContextPolicy, ListField, Overflow, PageError, Scroll,
+    StabilityJump,
     TEXT_NORM, locator_parts,
 };
 
@@ -631,7 +632,7 @@ impl BrowserDriver for EnginePage {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
     }
 
-    fn read_overflow_x(&mut self, _within: Option<&str>) -> Result<(u64, u64), PageError> {
+    fn read_overflow_x(&mut self, _within: Option<&str>) -> Result<Overflow, PageError> {
         Err(PageError::CapabilityRefused(Capability::Layout.spelling()))
     }
 

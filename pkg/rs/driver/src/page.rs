@@ -185,6 +185,16 @@ pub struct StabilityJump {
     pub to_frame: u64,
 }
 
+/// What an `overflow-x` read answers: the scroll and client extents of
+/// the page or of one scroll container, in whole CSS pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct Overflow {
+    pub scroll_width: u64,
+    pub client_width: u64,
+    pub scroll_height: u64,
+    pub client_height: u64,
+}
+
 /// How many jump events the instrument buffers before it stops
 /// recording and the read refuses. A page that animates without end
 /// fills it; the refusal names the cause instead of answering a silent
@@ -307,9 +317,9 @@ pub trait BrowserDriver {
         target: &str,
         all: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError>;
-    /// `overflow-x`: scroll and client width of the page, or of the one
-    /// scroll container `within` names.
-    fn read_overflow_x(&mut self, within: Option<&str>) -> Result<(u64, u64), PageError>;
+    /// `overflow-x`: scroll and client extents of the page, or of the
+    /// one scroll container `within` names.
+    fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError>;
     /// `hit-test <x> <y>`: the record of the element the point hits.
     fn hit_test(&mut self, x: f64, y: f64) -> Result<Vec<(String, String)>, PageError>;
     /// `cls`: the cumulative layout shift, eliding the shifts of the
@@ -1566,7 +1576,7 @@ impl BrowserDriver for CdpPage {
         self.read_page_box(target, all)
     }
 
-    fn read_overflow_x(&mut self, within: Option<&str>) -> Result<(u64, u64), PageError> {
+    fn read_overflow_x(&mut self, within: Option<&str>) -> Result<Overflow, PageError> {
         self.read_overflow_x(within)
     }
 
