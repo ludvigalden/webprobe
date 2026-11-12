@@ -372,6 +372,26 @@ fn is_poll(error: &WsError) -> bool {
     matches!(error, WsError::Io(error) if is_quiet(error))
 }
 
+/// The text of an error reply. CDP nests its message in an `error`
+/// object; WebDriver BiDi puts a bare error class in `error` and the
+/// detail beside it in `message`, so the class alone ("unknown error")
+/// would hide why the command failed.
+fn rejection(reply: &Value, error: &Value) -> String {
+    if let Some(message) = error.get("message").and_then(Value::as_str) {
+        return message.to_owned();
+    }
+    let detail = reply
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|message| !message.is_empty());
+    match (error.as_str(), detail) {
+        (Some(class), Some(detail)) => format!("{class}: {detail}"),
+        (Some(class), None) => class.to_owned(),
+        (None, Some(detail)) => detail.to_owned(),
+        (None, None) => error.to_string(),
+    }
+}
+
 /// Route one text frame: a reply to its slot, or an event to its
 /// subscribers.
 fn dispatch(shared: &Shared, text: &str) {
@@ -383,13 +403,7 @@ fn dispatch(shared: &Shared, text: &str) {
         let wait = shared.slots.lock().unwrap().remove(&id);
         if let Some(wait) = wait {
             let answer = match value.get("error") {
-                Some(error) => Err(Ended::Rejected(
-                    error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| error.to_string()),
-                )),
+                Some(error) => Err(Ended::Rejected(rejection(&value, error))),
                 None => Ok(value.get("result").cloned().unwrap_or(Value::Null)),
             };
             let _ = wait.send(answer);

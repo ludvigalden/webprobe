@@ -155,8 +155,11 @@ exec-engine-firefox-journey      mode=exec doc=engine-journey class=full args=--
 exec-engine-webkit-journey       mode=exec doc=engine-journey class=full args=--engine,webkit exit=0
 # A dead origin under each engine: the goto must fail named, never
 # leave reads answering from the blank page the failed navigation
-# stayed on.
-exec-engine-firefox-dead-origin  mode=exec doc=engine-dead-origin class=full args=--engine,firefox exit=3 codes=navigation-failed
+# stayed on. Firefox's reason travels beside its bare error class, so
+# the message carries it rather than "unknown error" alone.
+exec-engine-firefox-dead-origin  mode=exec doc=engine-dead-origin class=full args=--engine,firefox exit=3 codes=navigation-failed stdout=deniedPortAccess
+exec-engine-firefox-fragment      mode=exec doc=nav-fragment class=full args=--engine,firefox exit=0 serves=1
+exec-engine-webkit-fragment       mode=exec doc=nav-fragment class=full args=--engine,webkit exit=0 serves=1
 exec-engine-webkit-dead-origin   mode=exec doc=engine-dead-origin class=full args=--engine,webkit exit=3 codes=navigation-failed
 exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light,in-frame-unsupported-under-light
 exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
