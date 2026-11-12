@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"flow-include-quiet","level":"quiet"}
+{"v":1,"id":"c2","type":"run","kdl":"import \"tests/fixtures/drive/frags/flow.kdl\" as=flow\npage {\n    goto \"{{BASE}}/\"\n    text \"css=h1\" as=heading\n    include flow.checks as=frag {\n        input heading \"${heading}\"\n    }\n    expect \"${frag.frag-heading}\" eq \"Exec fixture\" label=\"the fragment exported its capture\"\n}"}
+{"v":1,"id":"c3","type":"close"}

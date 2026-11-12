@@ -1213,11 +1213,11 @@ impl Interp<'_, '_> {
             Step::Matrix { .. } => self.matrix(step),
             Step::Include {
                 site,
+                fragment,
                 export,
                 inputs,
                 children,
-                ..
-            } => self.include(site, export.as_deref(), inputs, children),
+            } => self.include(site, fragment, export.as_deref(), inputs, children),
             Step::Page { .. } => self.page(step),
             Step::ClosePage { .. } => self.close_page_step(step),
             Step::Http { .. } => self.http(step),
@@ -2175,31 +2175,31 @@ impl Interp<'_, '_> {
         let value = Val::Namespace(
             json.into_iter()
                 .chain(vec![
-                (
-                    "status".to_owned(),
-                    Val::Scalar(Scalar::Str(answer.status.to_string())),
-                ),
-                (
-                    "url".to_owned(),
-                    Val::Scalar(Scalar::Str(answer.url.clone())),
-                ),
-                (
-                    "body".to_owned(),
-                    Val::Scalar(Scalar::Str(answer.body.clone())),
-                ),
-                (
-                    "headers".to_owned(),
-                    Val::Namespace(
-                        answer
-                            .headers
-                            .iter()
-                            .map(|(name, value)| {
-                                (name.clone(), Val::Scalar(Scalar::Str(value.clone())))
-                            })
-                            .collect(),
+                    (
+                        "status".to_owned(),
+                        Val::Scalar(Scalar::Str(answer.status.to_string())),
                     ),
-                ),
-            ])
+                    (
+                        "url".to_owned(),
+                        Val::Scalar(Scalar::Str(answer.url.clone())),
+                    ),
+                    (
+                        "body".to_owned(),
+                        Val::Scalar(Scalar::Str(answer.body.clone())),
+                    ),
+                    (
+                        "headers".to_owned(),
+                        Val::Namespace(
+                            answer
+                                .headers
+                                .iter()
+                                .map(|(name, value)| {
+                                    (name.clone(), Val::Scalar(Scalar::Str(value.clone())))
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ])
                 .collect(),
         );
         detail.observed = Some(observed);
@@ -3793,6 +3793,7 @@ impl Interp<'_, '_> {
     fn include(
         &mut self,
         site: &Site,
+        fragment: &str,
         export: Option<&str>,
         inputs: &[(String, KdlValue)],
         children: &[Step],
@@ -3807,6 +3808,19 @@ impl Interp<'_, '_> {
             secret: false,
             show: SchemaShow::None,
         };
+        // Input names only: a value may be a secret, and the names
+        // already say which bindings the fragment opens with.
+        let names: Vec<&str> = inputs.iter().map(|(name, _)| name.as_str()).collect();
+        let export_word = export.map_or_else(String::new, |name| format!(" as={name}"));
+        let inputs_word = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" inputs={}", names.join(","))
+        };
+        self.flow_note(format!(
+            "include enter: {fragment}{export_word}{inputs_word} (line {})",
+            site.line
+        ));
         self.scopes.push(BTreeMap::new());
         let mut seeded = true;
         for (name, value) in inputs {
@@ -3814,7 +3828,11 @@ impl Interp<'_, '_> {
                 Ok(value) => self.bind(name, value, None),
                 Err(why) => {
                     let detail = self.detail(&info);
-                    self.error_flow(detail, &info, Code::UnsetVariable, why)?;
+                    if let Err(failure) = self.error_flow(detail, &info, Code::UnsetVariable, why) {
+                        self.scopes.pop();
+                        self.flow_note(format!("include exit: {fragment} (line {})", site.line));
+                        return Err(failure);
+                    }
                     seeded = false;
                     break;
                 }
@@ -3829,6 +3847,7 @@ impl Interp<'_, '_> {
         if let Some(export) = export {
             self.bind(export, Val::Namespace(frame), None);
         }
+        self.flow_note(format!("include exit: {fragment} (line {})", site.line));
         flow
     }
 

@@ -124,6 +124,7 @@ exec-flow-light                  mode=exec doc=flow class=light exit=0
 # at the default level: the taken branch names itself, each iteration
 # its index and bound, each cell its coordinates.
 exec-flow-events                 mode=exec doc=flow class=light exit=0 format=ndjson stdout="type":"flow","message":"cell
+exec-flow-include                mode=exec doc=flow class=light exit=0 format=ndjson stdout="type":"flow","message":"include
 exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
 exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
 exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
@@ -513,6 +514,11 @@ session-interact-error     mode=session doc=interact-error exit=3 events=hello,r
 # it filters steps: under `quiet` none streams.
 session-flow               mode=session doc=flow exit=0 events=hello,ready,accepted,flow,step,flow,step,result,summary statuses=pass stdout="message":"branch
 session-flow-quiet         mode=session doc=flow-quiet exit=0 events=hello,ready,accepted,result,summary statuses=pass stdout-lacks="type":"flow"
+# An include marks where it enters and leaves its fragment: the enter
+# event names the fragment, its export and its input names (never the
+# values), the exit event the fragment again; both obey the init level.
+session-flow-include       mode=session doc=flow-include exit=0 events=hello,ready,accepted,flow,flow,result,summary statuses=pass stdout="message":"include
+session-flow-include-quiet mode=session doc=flow-include-quiet exit=0 events=hello,ready,accepted,result,summary statuses=pass stdout-lacks="type":"flow"
 session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value

@@ -721,6 +721,8 @@ pub enum Step {
     /// namespace afterwards.
     Include {
         site: Site,
+        /// The fragment as the include site spells it, `alias.name`.
+        fragment: String,
         export: Option<String>,
         inputs: Vec<(String, Value)>,
         children: Vec<Step>,
@@ -1290,6 +1292,7 @@ fn child_of(lowering: &Lowering<'_, '_>, at: At, into: &mut Vec<Step>) {
             }
             into.push(Step::Include {
                 site: lowering.forest.node(at).site.clone(),
+                fragment: include.fragment.written().to_owned(),
                 export: include.r#as.as_ref().map(|name| name.as_str().to_owned()),
                 inputs,
                 children: built,
