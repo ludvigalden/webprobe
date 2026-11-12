@@ -138,6 +138,12 @@ pub fn run() -> ExitCode {
         eprintln!("webprobe-drive: the manifest named no case");
         return ExitCode::from(2);
     }
+    // A selection that matches no case would run only the witness check
+    // and report it passed: a vacuous green, refused by name instead.
+    if !only.is_empty() && !rows.iter().any(|row| row.name == only) {
+        eprintln!("webprobe-drive: --only {only:?} names no case in the manifest");
+        return ExitCode::from(2);
+    }
     let mut report = Report::default();
     let mut witnesses: Vec<(String, String)> = Vec::new();
     for row in rows {
