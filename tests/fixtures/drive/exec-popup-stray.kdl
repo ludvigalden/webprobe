@@ -1,0 +1,14 @@
+// A popup no block wrapped is closed and recorded as a warning; the
+// run still passes on its own checks.
+probe "popup-stray" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "stray.html"
+        click "css=#open"
+        wait-at-least 500 reason="the stray popup is announced after the click returns"
+        title as=title
+        expect "${title}" eq "stray" label="the opener stays current"
+    }
+}

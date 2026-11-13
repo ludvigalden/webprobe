@@ -15,8 +15,14 @@ pub(crate) const NODES: &[NodeShape] = &[
         .record()
         .ty("ClosePage"),
     NodeShape::new("page")
-        .under(&["probe", "context", "matrix"])
+        .under(&["probe", "context", "matrix", "popup"])
         .container()
         .ty("PageDef"),
+    NodeShape::new("popup")
+        .under(&[
+            "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix",
+        ])
+        .container()
+        .ty("PopupDef"),
     NodeShape::new("fragment").declaration().ty("FragmentDef"),
 ];

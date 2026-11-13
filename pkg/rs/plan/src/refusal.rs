@@ -42,6 +42,12 @@ codes! {
         "a `download` under `class light`, where downloads are full-only";
     InFrameUnsupportedUnderLight => "in-frame-unsupported-under-light",
         "an `in-frame` under `class light`, where frame scoping is full-only";
+    PopupsUnsupportedUnderLight => "popups-unsupported-under-light",
+        "a `popup` under `class light`, where the engine announces no popup target";
+    PopupPageName => "popup-page-name",
+        "a `page` inside a `popup` block that does not carry the block's name";
+    PopupNameTaken => "popup-name-taken",
+        "a `popup` whose name is already a page name of the document";
     ClassConflict => "class-conflict",
         "a command-line class that would lower the document's own declared class";
     OpaqueUnderLight => "opaque-under-light",

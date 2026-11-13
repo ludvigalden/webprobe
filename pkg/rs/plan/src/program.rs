@@ -564,6 +564,17 @@ pub enum Step {
         show: Show,
         children: Vec<Step>,
     },
+    /// `popup "name"`: run the trigger children on the opener, bind
+    /// the page they open under `name` in the opener's context, run the
+    /// nested `page "name"` there, and close the popup at the block's
+    /// end whatever the outcome.
+    Popup {
+        site: Site,
+        label: Option<String>,
+        timeout_ms: Option<u64>,
+        name: String,
+        children: Vec<Step>,
+    },
     /// `screenshot`: one scope — viewport, full page, one element, or a
     /// rect — written to the run tree's `shots/`.
     Screenshot {
@@ -951,6 +962,7 @@ const EXECUTORS: &[&str] = &[
     "context",
     "page",
     "close-page",
+    "popup",
     "in-frame",
     // Navigation.
     "goto",
@@ -2044,6 +2056,13 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             capture: prop_text(lowering.forest.node(at), "as"),
             secret: prop_bool(lowering, at, "secret"),
             show: show_of_node(lowering, at),
+            children: children(lowering, at),
+        },
+        ("popup", _) => Step::Popup {
+            site,
+            label: prop_label(lowering, at),
+            timeout_ms: prop_u64(lowering, at, "timeout-ms"),
+            name: name_arg(lowering).unwrap_or_default(),
             children: children(lowering, at),
         },
         ("group", _) => Step::Group {

@@ -410,6 +410,7 @@ pub(crate) fn execute(
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
+        popup_bound: false,
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -426,6 +427,11 @@ pub(crate) fn execute(
     // watching them there stands as a declared limit, never a claim.
     if interp.class == "light" && !matches!(interp.guards.csp_violation, GuardMode::Off) {
         interp.declare_limit(Limitation::CspUnobservableOnLight);
+    }
+    // The light engine announces no popup target: a page the walk did
+    // not wrap can be neither closed nor reported there.
+    if interp.class == "light" {
+        interp.declare_limit(Limitation::PopupsUnobservableOnLight);
     }
     interp.seed(program, origins, sets);
     // The external guard's allowed origins, after the seed so a `base`
@@ -553,6 +559,7 @@ pub(crate) fn execute_segment(
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
+        popup_bound: false,
     };
     for limit in limits {
         interp.report.declare(*limit);
@@ -562,6 +569,11 @@ pub(crate) fn execute_segment(
     }
     if interp.class == "light" && !matches!(interp.guards.csp_violation, GuardMode::Off) {
         interp.declare_limit(Limitation::CspUnobservableOnLight);
+    }
+    // The light engine announces no popup target: a page the walk did
+    // not wrap can be neither closed nor reported there.
+    if interp.class == "light" {
+        interp.declare_limit(Limitation::PopupsUnobservableOnLight);
     }
     // A segment's allowed origins start from those earlier segments
     // reached and its own base; every navigation inside the walk widens
@@ -662,6 +674,8 @@ struct Interp<'a, 'p> {
     /// Inside a `retry-until` poll: the absent-target miss of the
     /// current poll, if one ended it.
     poll: Option<Option<String>>,
+    /// Whether a popup has bound, declaring its first load unguarded.
+    popup_bound: bool,
 }
 
 impl Interp<'_, '_> {
@@ -1223,6 +1237,7 @@ impl Interp<'_, '_> {
             Step::Http { .. } => self.http(step),
             Step::Response { .. } => self.response(step),
             Step::Download { .. } => self.download(step),
+            Step::Popup { .. } => self.popup(step),
             Step::StorageRead { .. } | Step::CookiesRead { .. } | Step::ConsoleRead { .. } => {
                 self.ensure_open()?;
                 self.read(step)
@@ -1517,6 +1532,9 @@ impl Interp<'_, '_> {
                 webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
                 webprobe_driver::GuardEvent::PageError { .. } => self.guards.page_error,
                 webprobe_driver::GuardEvent::CspViolation { .. } => self.guards.csp_violation,
+                // A popup no block wrapped is closed and recorded, never
+                // a failure: nothing it would have shown was checked.
+                webprobe_driver::GuardEvent::Popup { .. } => GuardMode::Warn,
                 _ => continue,
             };
             let status = match mode {
@@ -2337,6 +2355,114 @@ impl Interp<'_, '_> {
             }
             Err(error) => self.failed(error, &info, detail, started),
         }
+    }
+
+    /// `popup "name"`: the triggers run on the opener, the page they
+    /// opened binds where the block's own `page "name"` stands and runs
+    /// it, and the popup closes at the block's end whatever happens.
+    fn popup(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Popup { name, children, .. } = step else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        self.ensure_open()?;
+        if let Err(error) = self.driver.arm_popup() {
+            return self.failed(error, &info, detail, started);
+        }
+        let walked = self.popup_body(name, children, &info, detail, started);
+        let closed = self.driver.close_popup();
+        match (walked, closed) {
+            (Ok(flow), Ok(())) => Ok(flow),
+            (Ok(_), Err(error)) => Err(backend_failure(error)),
+            (Err(failure), _) => Err(failure),
+        }
+    }
+
+    /// The popup block's body: trigger steps on the opener until the
+    /// first `page`, the bind, then the rest in order.
+    fn popup_body(
+        &mut self,
+        name: &str,
+        children: &[Step],
+        info: &Info,
+        detail: Detail,
+        started: Instant,
+    ) -> Result<Flow, Failure> {
+        let split = children
+            .iter()
+            .position(|child| matches!(child, Step::Page { .. }))
+            .unwrap_or(children.len());
+        let (triggers, rest) = children.split_at(split);
+        let flow = self.sequence(triggers)?;
+        if !matches!(flow, Flow::Next) {
+            for child in rest {
+                self.not_run_cause(child, NotRunCause::AbortedPage);
+            }
+            return Ok(flow);
+        }
+        let timeout = self.step_bound(info);
+        match self.driver.bind_popup(name, timeout) {
+            Ok(url) => {
+                self.allow_origin(&url);
+                // The popup is attached once its first document has
+                // loaded: what that load logged or requested was never
+                // seen by a guard.
+                if !self.popup_bound {
+                    self.popup_bound = true;
+                    self.declare_limit(Limitation::PopupFirstLoadUnguarded);
+                }
+                let mut detail = detail;
+                detail.observed = Some(format!("popup {name} at {url}"));
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
+            }
+            Err(error) => {
+                let flow = self.failed(error, info, detail, started)?;
+                if !matches!(flow, Flow::Next) {
+                    for child in rest {
+                        self.not_run_cause(child, NotRunCause::AbortedPage);
+                    }
+                }
+                return Ok(flow);
+            }
+        }
+        let mut aborted = None;
+        for child in rest {
+            if aborted.is_some() {
+                self.not_run_cause(child, NotRunCause::AbortedPage);
+                continue;
+            }
+            self.interrupted()?;
+            self.fire_guards()?;
+            let flow = match child {
+                Step::Page { children, .. } => {
+                    let entered = self.driver.open_named_page(Some(name));
+                    match entered {
+                        Ok(_) => {
+                            let flow = self.sequence(children);
+                            let back = self.driver.resume_opener();
+                            let flow = flow?;
+                            back.map_err(backend_failure)?;
+                            flow
+                        }
+                        Err(error) => {
+                            let child_info = self::info(child);
+                            let detail = self.detail(&child_info);
+                            self.failed(error, &child_info, detail, Instant::now())?
+                        }
+                    }
+                }
+                other => self.one(other)?,
+            };
+            match flow {
+                Flow::Next => {}
+                Flow::Abort(Abort::Miss) => return Ok(Flow::Abort(Abort::Miss)),
+                reason => aborted = Some(reason),
+            }
+        }
+        Ok(aborted.unwrap_or(Flow::Next))
     }
 
     /// `screenshot`: capture one scope, mask what the document masks,
@@ -4726,7 +4852,8 @@ fn children_of(step: &Step) -> Option<&[Step]> {
         | Step::RetryUntil { children, .. }
         | Step::InFrame { children, .. }
         | Step::Response { children, .. }
-        | Step::Download { children, .. } => Some(children),
+        | Step::Download { children, .. }
+        | Step::Popup { children, .. } => Some(children),
         _ => None,
     }
 }
@@ -4739,6 +4866,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::Http { site, .. }
         | Step::Response { site, .. }
         | Step::Download { site, .. }
+        | Step::Popup { site, .. }
         | Step::StorageRead { site, .. }
         | Step::CookiesRead { site, .. }
         | Step::ConsoleRead { site, .. }
@@ -4820,6 +4948,7 @@ fn name_of(step: &Step) -> &str {
         Step::Http { .. } => "http",
         Step::Response { .. } => "response",
         Step::Download { .. } => "download",
+        Step::Popup { .. } => "popup",
         Step::StorageRead { .. } => "storage",
         Step::CookiesRead { .. } => "cookies",
         Step::ConsoleRead { .. } => "console",
@@ -4961,6 +5090,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::Http { label, .. }
         | Step::Response { label, .. }
         | Step::Download { label, .. }
+        | Step::Popup { label, .. }
         | Step::StorageRead { label, .. }
         | Step::CookiesRead { label, .. }
         | Step::SetCookie { label, .. }
@@ -5075,6 +5205,7 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::Http { timeout_ms, .. }
         | Step::Response { timeout_ms, .. }
         | Step::Download { timeout_ms, .. }
+        | Step::Popup { timeout_ms, .. }
         | Step::StorageRead { timeout_ms, .. }
         | Step::CookiesRead { timeout_ms, .. }
         | Step::ConsoleRead { timeout_ms, .. }
@@ -5294,6 +5425,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::CookieUnmatched(_, _) => Code::CookieUnmatched,
         PageError::CookieWriteFailed(_) => Code::CookieWriteFailed,
         PageError::ProcessOptionsFrozen(_) => Code::ProcessOptionsFrozen,
+        PageError::PopupSetupLate(_) => Code::PopupSetupLate,
         PageError::ContextOptionsDiffer(_) => Code::ContextOptionsDiffer,
         PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
         PageError::DownloadFailed(_) => Code::DownloadFailed,

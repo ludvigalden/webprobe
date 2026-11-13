@@ -16,6 +16,7 @@ mod har;
 mod interact;
 pub mod launch;
 pub mod page;
+mod popup;
 // Public as at the vendoring: the generated types are the protocol
 // surface tools construct commands from, and a private module would
 // dead-code every type no caller uses yet.

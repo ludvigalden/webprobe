@@ -767,6 +767,14 @@ impl<'r> Lowering<'_, 'r> {
                          document declares `class light`"
                             .to_owned(),
                     )
+                } else if name == "popup" {
+                    (
+                        Code::PopupsUnsupportedUnderLight,
+                        "`popup` under `class light`: the light engine announces no target for a \
+                         page its opener creates, so no popup can be bound; popups are full-only \
+                         and the document declares `class light`"
+                            .to_owned(),
+                    )
                 } else {
                     (
                         Code::FullOnlyUnderLight,

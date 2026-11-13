@@ -1,0 +1,33 @@
+// A popup each way a page opens one: the `window.open` popup's own
+// steps run on it, act back on its opener and read its heading; the
+// `target=_blank` popup binds the same way; after each block the opener
+// is current again and the popup is gone.
+probe "popup" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "opener.html"
+        popup "child" timeout-ms=10000 {
+            click "css=#open"
+            page "child" {
+                text "css=#heading" as=heading
+                url as=child-url
+                click "css=#tell"
+            }
+        }
+        expect "${heading}" eq "Child" label="the popup's steps ran on the popup"
+        expect "${child-url}" contains "/child.html" label="the popup loaded its own document"
+        text "css=#status" as=status
+        expect "${status}" eq "told" label="the opener is current after the block"
+        popup "linked" timeout-ms=10000 {
+            click "css=#blank"
+            page "linked" {
+                url as=linked-url
+            }
+        }
+        expect "${linked-url}" contains "via=link" label="a target=_blank link binds as a popup"
+        title as=after
+        expect "${after}" eq "opener" label="the opener is current after the second block"
+    }
+}

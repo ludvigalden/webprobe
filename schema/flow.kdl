@@ -136,6 +136,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group
@@ -227,6 +228,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group
@@ -315,6 +317,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group
@@ -406,6 +409,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group
@@ -495,6 +499,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group
@@ -601,6 +606,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group
@@ -718,6 +724,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group

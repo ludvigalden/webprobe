@@ -4,27 +4,35 @@
 
 use kdlith_engine::NodeShape;
 
-const PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_PARENTS: &[&str] =
-    &[
-        "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix",
-        "response", "download",
-    ];
+const PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_POPUP_PARENTS:
+    &[&str] = &[
+    "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix", "response",
+    "download", "popup",
+];
 
 pub(crate) const NODES: &[NodeShape] = &[
     NodeShape::new("goto")
-        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_PARENTS)
+        .under(
+            PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_POPUP_PARENTS,
+        )
         .record()
         .ty("Goto"),
     NodeShape::new("reload")
-        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_PARENTS)
+        .under(
+            PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_POPUP_PARENTS,
+        )
         .record()
         .ty("HistoryNav"),
     NodeShape::new("back")
-        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_PARENTS)
+        .under(
+            PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_POPUP_PARENTS,
+        )
         .record()
         .ty("HistoryNav"),
     NodeShape::new("forward")
-        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_PARENTS)
+        .under(
+            PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_POPUP_PARENTS,
+        )
         .record()
         .ty("HistoryNav"),
 ];

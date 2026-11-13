@@ -28,6 +28,59 @@ pub enum GuardEvent {
     PageError { message: String },
     /// A Content-Security-Policy violation report.
     CspViolation { message: String },
+    /// A page no `popup` block wrapped, closed when it was seen.
+    Popup { message: String },
+}
+
+/// What a page's session subscribes the moment its target attaches:
+/// the guard channels, the console lines, the network accounting and
+/// the external guard's request channel.
+pub(crate) struct Watches {
+    guards: Vec<Receiver<Event>>,
+    console: Vec<Receiver<Event>>,
+    net: Option<NetWatch>,
+    net_error: Option<String>,
+    requests: Receiver<Event>,
+}
+
+/// Subscribe the guard channels and arm the network accounting the
+/// moment the page's target attaches — before any navigation, which is
+/// when the network domain must be enabled for a request started later
+/// in the page's life to be reported. `Log` events only arrive where
+/// that domain was enabled at attach.
+pub(crate) fn watches(page: &crate::session::Session) -> Watches {
+    let guards = vec![
+        page.subscribe("Runtime.consoleAPICalled"),
+        page.subscribe("Runtime.exceptionThrown"),
+        page.subscribe("Log.entryAdded"),
+    ];
+    // The console read keeps its own channels: every line of the page's
+    // console, from this attach on, not only what a guard judges.
+    let console = vec![
+        page.subscribe("Runtime.consoleAPICalled"),
+        page.subscribe("Log.entryAdded"),
+    ];
+    let mut net = Some(NetWatch {
+        sent: page.subscribe("Network.requestWillBeSent"),
+        done: page.subscribe("Network.loadingFinished"),
+        failed: page.subscribe("Network.loadingFailed"),
+        inflight: BTreeSet::new(),
+    });
+    // The external guard's own channel: draining it never steals from
+    // the idle accounting's subscription.
+    let requests = page.subscribe("Network.requestWillBeSent");
+    let mut net_error = None;
+    if let Err(error) = page.call("Network.enable", json!({})) {
+        net = None;
+        net_error = Some(error.to_string());
+    }
+    Watches {
+        guards,
+        console,
+        net,
+        net_error,
+        requests,
+    }
 }
 
 /// The page's network accounting, armed at attach: the request
@@ -46,6 +99,7 @@ impl GuardEvent {
             GuardEvent::ConsoleError { .. } => "console",
             GuardEvent::PageError { .. } => "page-error",
             GuardEvent::CspViolation { .. } => "csp-violation",
+            GuardEvent::Popup { .. } => "popup",
         }
     }
 
@@ -54,47 +108,21 @@ impl GuardEvent {
         match self {
             GuardEvent::ConsoleError { message }
             | GuardEvent::PageError { message }
-            | GuardEvent::CspViolation { message } => message,
+            | GuardEvent::CspViolation { message }
+            | GuardEvent::Popup { message } => message,
         }
     }
 }
 
 impl CdpPage {
-    /// Subscribe the guard channels and arm the network accounting the
-    /// moment the page's target attaches — before any navigation, which
-    /// is when the network domain must be enabled for a request started
-    /// later in the page's life to be reported. `Log` events only arrive
-    /// where that domain was enabled at attach.
-    pub(crate) fn watch_now(&mut self) {
-        let Some(page) = self.session.as_ref() else {
-            return;
-        };
-        self.watch = vec![
-            page.subscribe("Runtime.consoleAPICalled"),
-            page.subscribe("Runtime.exceptionThrown"),
-            page.subscribe("Log.entryAdded"),
-        ];
-        // The console read keeps its own channels: every line of the
-        // page's console, from this attach on, not only what a guard
-        // judges.
-        self.console = vec![
-            page.subscribe("Runtime.consoleAPICalled"),
-            page.subscribe("Log.entryAdded"),
-        ];
+    /// Take over the watches a page's session armed at attach.
+    pub(crate) fn install_watches(&mut self, watches: Watches) {
+        self.watch = watches.guards;
+        self.console = watches.console;
         self.console_lines = Vec::new();
-        self.net = Some(NetWatch {
-            sent: page.subscribe("Network.requestWillBeSent"),
-            done: page.subscribe("Network.loadingFinished"),
-            failed: page.subscribe("Network.loadingFailed"),
-            inflight: BTreeSet::new(),
-        });
-        // The external guard's own channel: draining it never steals
-        // from the idle accounting's subscription.
-        self.requests = Some(page.subscribe("Network.requestWillBeSent"));
-        if let Err(error) = page.call("Network.enable", json!({})) {
-            self.net = None;
-            self.net_error = Some(error.to_string());
-        }
+        self.net = watches.net;
+        self.net_error = watches.net_error;
+        self.requests = Some(watches.requests);
     }
 
     /// Fold every network event since the last drain into the in-flight
@@ -142,6 +170,7 @@ impl CdpPage {
                 }
             }
         }
+        events.extend(self.drain_stray_popups());
         events
     }
 

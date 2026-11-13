@@ -32,7 +32,7 @@ with-optional-miss-vacuous.outcome         5     dynamic-vacuous  optional="1" n
 without-optional-miss-vacuous.outcome      5     dynamic-vacuous  optional="0" not-run="branch=1 aborted-page=0 bail=0 unattributed=0"
 all-four-classes.outcome                   1     -                waits="2 (750 ms)" optional="1" eval="2 (init-script 1)" skipped="1 of 2" stdout="elision 3 duration-wait 500ms reason="
 each-truncated.outcome                     0     -                limits="each truncated: 7 items past limit" waits="0 (0 ms)" optional="0" eval="0 (init-script 0)" skipped="0 of 0"
-all-limitations.outcome                    0     -                limits="binary-artifacts-unscanned; csp-unobservable-on-light; scroll-lazy-load-on-light; wait-fonts-trivial-on-light; persistent-context-start-state; mtls-not-over-quic; each truncated: 3 items past limit" waits="0 (0 ms)" optional="0" eval="0 (init-script 0)" skipped="0 of 0"
+all-limitations.outcome                    0     -                limits="binary-artifacts-unscanned; csp-unobservable-on-light; popups-unobservable-on-light; popup-first-load-unguarded; scroll-lazy-load-on-light; wait-fonts-trivial-on-light; persistent-context-start-state; mtls-not-over-quic; each truncated: 3 items past limit" waits="0 (0 ms)" optional="0" eval="0 (init-script 0)" skipped="0 of 0"
 each-truncated-zero.outcome                125   -                stderr="a limitation declares nothing"
 not-run-by-cause.outcome                   1     -                not-run="branch=1 aborted-page=0 bail=2 unattributed=1" sites="5"
 not-run-aborted-page.outcome               3     locator-zero     not-run="branch=0 aborted-page=2 bail=0 unattributed=0"

@@ -46,6 +46,11 @@ pub const FULL: Declaration = declare(&[
     // CSS.setStyleSheetText) answers and reflows a rem-sized box on the
     // verified build (recorded probe, 2026-11-08).
     (TextZoom, Yes),
+    // A `window.open` and a `target=_blank` link each announce a page
+    // target whose openerId is the opener, inside the opener's own
+    // browser context (recorded probe, 2026-11-13, managed
+    // 156.0.8078.73).
+    (Popups, Yes),
 ]);
 
 const _: () = assert!(FULL.all_yes(), "the full class declares every capability");
@@ -116,6 +121,10 @@ pub const LIGHT: Declaration = declare(&[
     // verified build (recorded probe, 2026-11-08). An accepted reply on
     // the enable is not the channel.
     (TextZoom, No),
+    // window.open answers a window object but no target is announced:
+    // no Target.targetCreated, and getTargets lists the opener alone
+    // (recorded probe, 2026-11-13, managed 1.0.2).
+    (Popups, No),
 ]);
 
 /// The conservative light set: the 1.0.2 declaration with its pending
@@ -157,6 +166,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (ClientCert, No),
     (EvalScript, Yes),
     (TextZoom, No),
+    (Popups, No),
 ]);
 
 /// The conservative set for the full class: every verified revision to
@@ -194,6 +204,7 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     // an eval refuses the step instead of answering faux numbers.
     (EvalScript, Yes),
     (TextZoom, Yes),
+    (Popups, Yes),
 ]);
 
 const _: () = assert!(
@@ -243,6 +254,7 @@ pub const FIREFOX: Declaration = declare(&[
     (ClientCert, No),
     (EvalScript, No),
     (TextZoom, No),
+    (Popups, No),
 ]);
 
 /// The webkit engine at the pinned build (the binary's own version
@@ -287,6 +299,7 @@ pub const WEBKIT: Declaration = declare(&[
     (ClientCert, No),
     (EvalScript, No),
     (TextZoom, No),
+    (Popups, No),
 ]);
 
 /// The conservative firefox set: no firefox revision has a verified

@@ -18,6 +18,12 @@ schema webprobe version="0" {
             field name "optional<Ident>"
         }
 
+        object PopupDef {
+            field name Ident
+            field label "optional<Label>"
+            field timeout-ms "optional<U64>"
+        }
+
         object FragmentDef {
             field name Ident
         }
@@ -89,7 +95,7 @@ schema webprobe version="0" {
     }
 
     node page role=container type=PageDef {
-        parents probe context matrix
+        parents probe context matrix popup
         field name arg=0
         children goto
         children reload
@@ -164,6 +170,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group
@@ -174,6 +181,37 @@ schema webprobe version="0" {
         children matrix
         children include
         children print
+    }
+
+    // `popup "name" { … }`: the trigger steps run on the opener; the
+    // page the opener's `window.open` (or `target=_blank`) creates is
+    // bound under `name` in the opener's context, and a nested
+    // `page "name"` runs its steps there. The popup closes at the
+    // block's end, whatever the outcome.
+    node popup role=container type=PopupDef {
+        parents page group if else each repeat fragment in-frame matrix
+        field name arg=0
+        field label property=label
+        field timeout-ms property=timeout-ms
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children page
     }
 
     node fragment role=declaration type=FragmentDef {
@@ -254,6 +292,7 @@ schema webprobe version="0" {
         children screenshot
         children pixels
         children download
+        children popup
         children http
         children response
         children group

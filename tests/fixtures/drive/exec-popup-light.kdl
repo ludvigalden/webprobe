@@ -1,0 +1,11 @@
+// A light run declares that popups are unobservable on its class.
+probe "popup-light" {
+    class light
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "opener.html"
+        title as=title
+        expect "${title}" eq "opener"
+    }
+}

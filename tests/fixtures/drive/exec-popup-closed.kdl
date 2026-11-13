@@ -1,0 +1,27 @@
+// The popup closes at the block's end whatever the outcome: a failing
+// check inside the first popup's page still leaves no popup behind, so
+// the second block's `window.open` of the same window name creates a
+// new page (a live window of that name would be reused, and no popup
+// would arrive), and the run ends on the first check's failure.
+probe "popup-closed" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "opener.html"
+        popup "first" timeout-ms=10000 {
+            click "css=#open"
+            page "first" {
+                text "css=#heading" as=first-heading
+                expect "${first-heading}" eq "not the heading" label="a failing check inside the popup"
+            }
+        }
+        popup "second" timeout-ms=5000 {
+            click "css=#open"
+            page "second" {
+                text "css=#heading" as=second-heading
+            }
+        }
+        expect "${second-heading}" eq "Child" label="the same window name opened a new popup"
+    }
+}

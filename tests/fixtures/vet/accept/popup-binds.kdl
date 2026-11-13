@@ -1,0 +1,1 @@
+probe "popup-binds" { page { goto "https://a.test/"; popup "help" timeout-ms=5000 label="help opens" { click "css=a"; page "help" { title as=t } }; expect "${t}" ne "" } }

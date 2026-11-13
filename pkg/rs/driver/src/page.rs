@@ -151,6 +151,11 @@ pub enum PageError {
          asks for different ones"
     )]
     ProcessOptionsFrozen(String),
+    #[error(
+        "the popup's first document loaded before webprobe could attach to it, so its \
+         context's {0} cannot have applied to it"
+    )]
+    PopupSetupLate(String),
     #[error("the key chord {0:?} names no key the input layer dispatches")]
     KeyUnknown(String),
     #[error("a cookie named {0:?} matched {1} cookies, not one")]
@@ -505,6 +510,18 @@ pub trait BrowserDriver {
     fn arm_download(&mut self, dir: std::path::PathBuf) -> Result<(), PageError>;
     /// The download that began after the arm: its file, once complete.
     fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError>;
+    /// Arm a `popup` block on the current page: the page the triggers
+    /// open next is the block's.
+    fn arm_popup(&mut self) -> Result<(), PageError>;
+    /// Bind the armed block's popup as page `name` of the opener's
+    /// context, once loaded, and answer its url; the opener stays
+    /// current. No popup within `timeout` is a timed-out step.
+    fn bind_popup(&mut self, name: &str, timeout: Duration) -> Result<String, PageError>;
+    /// Make the armed block's opener the current page again.
+    fn resume_opener(&mut self) -> Result<(), PageError>;
+    /// End the armed block whatever its outcome: close its popup and
+    /// leave the opener current.
+    fn close_popup(&mut self) -> Result<(), PageError>;
 }
 
 /// One scroll request, in whichever form the document wrote.
@@ -541,6 +558,10 @@ pub struct CdpPage {
     pub(crate) responses: Option<crate::context::ResponseWatch>,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
+    /// The run-wide popup log, where the backend announces popups.
+    pub(crate) popup_log: Option<crate::popup::PopupLog>,
+    /// The `popup` block armed on the current page, if any.
+    pub(crate) popup: Option<crate::popup::PopupWatch>,
     /// The documents of the `in-frame` blocks the walk is inside, each
     /// a JS expression naming a Document; the last one is current.
     pub(crate) frames: Vec<String>,
@@ -618,6 +639,8 @@ impl CdpPage {
             process_stance: None,
             responses: None,
             download: None,
+            popup_log: None,
+            popup: None,
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             watch: Vec::new(),
@@ -2152,6 +2175,22 @@ impl BrowserDriver for CdpPage {
 
     fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError> {
         self.take_download_impl(timeout)
+    }
+
+    fn arm_popup(&mut self) -> Result<(), PageError> {
+        self.arm_popup_impl()
+    }
+
+    fn bind_popup(&mut self, name: &str, timeout: Duration) -> Result<String, PageError> {
+        self.bind_popup_impl(name, timeout)
+    }
+
+    fn resume_opener(&mut self) -> Result<(), PageError> {
+        self.resume_opener_impl()
+    }
+
+    fn close_popup(&mut self) -> Result<(), PageError> {
+        self.close_popup_impl()
     }
 }
 

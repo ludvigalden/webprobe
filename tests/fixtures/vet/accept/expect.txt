@@ -60,3 +60,4 @@ scraping/light_class_patterns.kdl 0    -
 scraping/link_follow_patterns.kdl 0    -
 scraping/list_to_detail.kdl     0    -
 scraping/rendering_patterns.kdl  0    -
+popup-binds.kdl                  0    -

@@ -272,85 +272,6 @@ impl CdpPage {
         Ok(rows)
     }
 
-    /// Arm the layout-shift observer on the current page and on every
-    /// document the page navigates to: `performance.getEntriesByType`
-    /// answers nothing for layout shift, so the driver keeps its own
-    /// buffered collection.
-    pub(crate) fn arm_layout_shift(&mut self) -> Result<(), PageError> {
-        const OBSERVER: &str = "(function(){\
-             if(window.__webprobeShifts)return;\
-             const shifts=[];\
-             try{new PerformanceObserver(function(list){\
-             for(const e of list.getEntries()){\
-             shifts.push({v:e.value,h:e.hadRecentInput,\
-             s:(e.sources||[]).map(function(x){return x.node;})});}\
-             }).observe({type:'layout-shift',buffered:true});\
-             }catch(_e){}\
-             window.__webprobeShifts=shifts;})();";
-        let page = self.page_mut()?.clone();
-        page.call("Runtime.evaluate", json!({ "expression": OBSERVER }))
-            .map_err(backend)?;
-        page.call(
-            "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": OBSERVER }),
-        )
-        .map_err(backend)?;
-        Ok(())
-    }
-
-    /// Install the per-element jump instrument on the current page and
-    /// on every document the page navigates to. One frame loop
-    /// webprobe owns: it compares each element's page-coordinate box
-    /// between animation frames and buffers one event per element that
-    /// moved a whole CSS pixel or more, so a `stability` read names
-    /// what jumped without any author-written script. The buffer caps
-    /// at [`crate::page::STABILITY_CAP`] events; a page that animates
-    /// without end fills it, and the read refuses rather than report a
-    /// silent prefix.
-    pub(crate) fn install_stability_observer(&mut self) -> Result<(), PageError> {
-        const CAP: usize = crate::page::STABILITY_CAP;
-        let observer = format!(
-            "(function(){{\
-             if(window.__webprobeStability)return;\
-             const events=[];\
-             const S=window.__webprobeStability={{\
-             arm:function(){{events.length=0;S.truncated=false;}},\
-             events:events,truncated:false}};\
-             let frame=0;let seen=new WeakMap();\
-             function name(el){{\
-             if(el.id)return'#'+el.id;\
-             const t=el.getAttribute('data-testid');if(t)return'testid='+t;\
-             return el.tagName.toLowerCase();}}\
-             function tick(){{\
-             frame+=1;const sx=window.scrollX||0,sy=window.scrollY||0;\
-             const all=document.body?document.body.querySelectorAll('*'):[];\
-             const next=new WeakMap();\
-             for(const el of all){{\
-             const r=el.getBoundingClientRect();if(!r.width&&!r.height)continue;\
-             const x=r.x+sx,y=r.y+sy;next.set(el,[x,y]);\
-             const p=seen.get(el);if(!p)continue;\
-             const d=Math.max(Math.abs(x-p[0]),Math.abs(y-p[1]));\
-             if(d>=1){{\
-             if(events.length>={CAP}){{S.truncated=true;}}\
-             else{{events.push({{n:name(el),d:Math.round(d*10)/10,\
-             f:[frame-1,frame],e:el}});}}}}}}\
-             seen=next;requestAnimationFrame(tick);}}\
-             if(window.requestAnimationFrame)requestAnimationFrame(tick);}})();"
-        );
-        let page = self.page_mut()?.clone();
-        page.call(
-            "Runtime.evaluate",
-            json!({ "expression": observer, "returnByValue": true }),
-        )
-        .map_err(backend)?;
-        page.call(
-            "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": observer }),
-        )
-        .map_err(backend)?;
-        Ok(())
-    }
-
     /// The capture freeze: CSS animations and transitions hold their
     /// non-animated state, so every capture answers the same pixels.
     /// `animation: none` is deterministic; a pause would freeze the
@@ -486,21 +407,13 @@ impl CdpPage {
         Ok(())
     }
 
-    /// Install every context init script on a freshly attached page.
+    /// Install every context init script on the current page.
     pub(crate) fn apply_init_scripts(&mut self) -> Result<(), PageError> {
         let scripts = match self.context() {
             Some(context) if !context.init_scripts.is_empty() => context.init_scripts.clone(),
             _ => return Ok(()),
         };
-        for script in &scripts {
-            self.session()?
-                .call(
-                    "Page.addScriptToEvaluateOnNewDocument",
-                    json!({ "source": script }),
-                )
-                .map_err(backend)?;
-        }
-        Ok(())
+        install_init_scripts(self.session()?, &scripts)
     }
 
     /// Run `body` over one locator's matches, returning each match's
@@ -574,4 +487,87 @@ fn deadline(error: Error, what: &str, timeout: Duration) -> PageError {
         Error::CallDeadline(_) => PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64),
         other => PageError::Backend(other),
     }
+}
+
+/// The layout-shift observer, installed on every document a page with
+/// layout loads: `performance.getEntriesByType` answers nothing for
+/// layout shift, so the driver keeps its own buffered collection.
+const LAYOUT_SHIFT_OBSERVER: &str = "(function(){\
+             if(window.__webprobeShifts)return;\
+             const shifts=[];\
+             try{new PerformanceObserver(function(list){\
+             for(const e of list.getEntries()){\
+             shifts.push({v:e.value,h:e.hadRecentInput,\
+             s:(e.sources||[]).map(function(x){return x.node;})});}\
+             }).observe({type:'layout-shift',buffered:true});\
+             }catch(_e){}\
+             window.__webprobeShifts=shifts;})();";
+
+/// The jump instrument a `stability` read drains: one event per element
+/// that moved a whole CSS pixel between frames, capped so a full buffer
+/// refuses the read rather than report a silent prefix.
+fn stability_observer() -> String {
+    const CAP: usize = crate::page::STABILITY_CAP;
+    format!(
+        "(function(){{\
+             if(window.__webprobeStability)return;\
+             const events=[];\
+             const S=window.__webprobeStability={{\
+             arm:function(){{events.length=0;S.truncated=false;}},\
+             events:events,truncated:false}};\
+             let frame=0;let seen=new WeakMap();\
+             function name(el){{\
+             if(el.id)return'#'+el.id;\
+             const t=el.getAttribute('data-testid');if(t)return'testid='+t;\
+             return el.tagName.toLowerCase();}}\
+             function tick(){{\
+             frame+=1;const sx=window.scrollX||0,sy=window.scrollY||0;\
+             const all=document.body?document.body.querySelectorAll('*'):[];\
+             const next=new WeakMap();\
+             for(const el of all){{\
+             const r=el.getBoundingClientRect();if(!r.width&&!r.height)continue;\
+             const x=r.x+sx,y=r.y+sy;next.set(el,[x,y]);\
+             const p=seen.get(el);if(!p)continue;\
+             const d=Math.max(Math.abs(x-p[0]),Math.abs(y-p[1]));\
+             if(d>=1){{\
+             if(events.length>={CAP}){{S.truncated=true;}}\
+             else{{events.push({{n:name(el),d:Math.round(d*10)/10,\
+             f:[frame-1,frame],e:el}});}}}}}}\
+             seen=next;requestAnimationFrame(tick);}}\
+             if(window.requestAnimationFrame)requestAnimationFrame(tick);}})();"
+    )
+}
+
+/// Install the layout instruments on a page's session: on the document
+/// it holds now and on every document it navigates to.
+pub(crate) fn install_layout_observers(page: &crate::session::Session) -> Result<(), PageError> {
+    for source in [LAYOUT_SHIFT_OBSERVER.to_owned(), stability_observer()] {
+        page.call(
+            "Runtime.evaluate",
+            json!({ "expression": source, "returnByValue": true }),
+        )
+        .map_err(backend)?;
+        page.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": source }),
+        )
+        .map_err(backend)?;
+    }
+    Ok(())
+}
+
+/// Install init scripts on a page's session, for every document it
+/// loads from here on.
+pub(crate) fn install_init_scripts(
+    page: &crate::session::Session,
+    scripts: &[String],
+) -> Result<(), PageError> {
+    for script in scripts {
+        page.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": script }),
+        )
+        .map_err(backend)?;
+    }
+    Ok(())
 }

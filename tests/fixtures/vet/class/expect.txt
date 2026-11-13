@@ -22,5 +22,7 @@ engine-under-light.kdl                2    engine-under-light        args="vet -
 engine-lacks-capability.kdl           2    engine-lacks-capability   args="vet --engine webkit"
 engine-style-refused-firefox.kdl      2    engine-lacks-capability   args="vet --engine firefox"
 engine-shot-refused-webkit.kdl        2    engine-lacks-capability   args="vet --engine webkit"
+popup-engine-firefox.kdl              2    engine-lacks-capability   args="vet --engine firefox"
+popup-engine-webkit.kdl               2    engine-lacks-capability   args="vet --engine webkit"
 har-under-light.kdl             0    -                          stdout="class light (declared)"
 har-engine-firefox.kdl          2    engine-lacks-capability   args="vet --engine firefox"

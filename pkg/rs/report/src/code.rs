@@ -112,6 +112,8 @@ codes! {
         "a session context asks for browser-process options other than the ones its first context froze";
     ContextOptionsDiffer => "context-options-differ", Error,
         "a session re-enters a named context with options it did not open with";
+    PopupSetupLate => "popup-setup-late", Error,
+        "a popup whose context asks for setup that must precede its first document";
     ResponseUnmatched => "response-unmatched", Error,
         "no response matched the pattern a response container waited for";
     DownloadFailed => "download-failed", Error,

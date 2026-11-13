@@ -1206,4 +1206,21 @@ impl BrowserDriver for EnginePage {
             Capability::Downloads.spelling(),
         ))
     }
+
+    fn arm_popup(&mut self) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(Capability::Popups.spelling()))
+    }
+
+    fn bind_popup(&mut self, _name: &str, _timeout: Duration) -> Result<String, PageError> {
+        Err(PageError::CapabilityRefused(Capability::Popups.spelling()))
+    }
+
+    // Nothing was armed: the arm refused.
+    fn resume_opener(&mut self) -> Result<(), PageError> {
+        Ok(())
+    }
+
+    fn close_popup(&mut self) -> Result<(), PageError> {
+        Ok(())
+    }
 }

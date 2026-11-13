@@ -77,6 +77,7 @@ const PERSISTENT_PROFILE: Capabilities = one(Capability::PersistentProfile);
 const ANIMATIONS: Capabilities = one(Capability::Animations);
 const LAYOUT: Capabilities = one(Capability::Layout);
 const PAINT: Capabilities = one(Capability::Paint);
+const POPUPS: Capabilities = one(Capability::Popups);
 
 const NEEDS: &[(&str, Need)] = &[
     // Header and structure.
@@ -98,6 +99,9 @@ const NEEDS: &[(&str, Need)] = &[
     ("context", Need::None),
     ("close-page", Need::None),
     ("page", Need::None),
+    // A popup is a page the opener creates: the backend must announce
+    // the target it opened.
+    ("popup", Need::Flags(POPUPS)),
     ("fragment", Need::None),
     // Values.
     ("let", Need::None),

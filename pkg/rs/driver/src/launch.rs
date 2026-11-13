@@ -290,6 +290,21 @@ impl Driver {
         Ok(session)
     }
 
+    /// Attach to a target the browser opened on its own (a popup) and
+    /// enable its domains; the teardown closes it with the rest.
+    pub fn attach_existing(&mut self, target: &str) -> Result<Session, Error> {
+        let session = crate::session::attach_existing(&self.transport, target, self.class)?;
+        self.targets.push(session.target_id.clone());
+        Ok(session)
+    }
+
+    /// Close one target by id, whether or not a session is attached.
+    pub fn close_target_id(&mut self, target: &str) -> Result<(), Error> {
+        close_target(&self.transport, target)?;
+        self.targets.retain(|known| known != target);
+        Ok(())
+    }
+
     /// Create a browser context and return its id.
     pub fn create_context(&mut self) -> Result<String, Error> {
         let params = serde_json::to_value(&crate::protocol::target::CreateBrowserContextParams {

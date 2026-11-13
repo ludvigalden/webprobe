@@ -1,0 +1,1 @@
+probe "popup-page-name" { page { goto "https://a.test/"; popup "help" { click "css=a"; page "other" { title as=t } }; expect "${t}" ne "" } }

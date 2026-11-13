@@ -36,6 +36,15 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct PopupDef {
+        "name" => name: Ident,
+        "label" => label: ::core::option::Option<Label>,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct FragmentDef {
         "name" => name: Ident,
     }
@@ -52,5 +61,6 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <ContextDef as ::kdlith_engine::Shaped>::SHAPE,
     <ClosePage as ::kdlith_engine::Shaped>::SHAPE,
     <PageDef as ::kdlith_engine::Shaped>::SHAPE,
+    <PopupDef as ::kdlith_engine::Shaped>::SHAPE,
     <FragmentDef as ::kdlith_engine::Shaped>::SHAPE,
 ];

@@ -292,6 +292,25 @@ exec-http-capture-full           mode=exec doc=http-capture class=full exit=0 se
 exec-http-body-light             mode=exec doc=http-body exit=0 serves=1 bodies=82,74
 exec-http-body-full              mode=exec doc=http-body class=full exit=0 serves=1 bodies=82,74
 exec-download-full                mode=exec doc=download class=full exit=0 serves=1
+# Popups: a `popup "name"` block runs its triggers on the opener and
+# binds the page they open — `window.open` or a `target=_blank` link —
+# in the opener's context; its nested `page "name"` runs there and the
+# opener is current again after it. A trigger that opens nothing fails
+# `step-timeout`; the popup closes at the block's end even when a check
+# inside it fails; a popup nothing wrapped is closed and recorded as a
+# warning. The popup is attached once its first document has loaded,
+# so a run that binds one declares that load unguarded, and a context
+# whose setup must precede a document (an init script, routes, extra
+# headers, a service-worker block, an ignored certificate) refuses the
+# bind `popup-setup-late`. The light engine announces no popup target,
+# so every light run declares popups unobservable (and vet refuses
+# `popup` by name).
+exec-popup-full                   mode=exec doc=popup class=full exit=0 serves=1 stdout-lacks=guard/popup limits=popup-first-load-unguarded
+exec-popup-missing-full           mode=exec doc=popup-missing class=full exit=3 codes=step-timeout serves=1
+exec-popup-closed-full            mode=exec doc=popup-closed class=full exit=1 serves=1
+exec-popup-stray-full             mode=exec doc=popup-stray class=full exit=0 serves=1 stdout=guard/popup
+exec-popup-setup-late-full        mode=exec doc=popup-setup-late class=full exit=3 codes=popup-setup-late serves=1
+exec-popup-light-limit            mode=exec doc=popup-light exit=0 serves=1 limits=popups-unobservable-on-light
 exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves=1
 # The full-only reads, capture and eval vocabulary (the F-E1
 # counter-case included). The read journey checks computed style

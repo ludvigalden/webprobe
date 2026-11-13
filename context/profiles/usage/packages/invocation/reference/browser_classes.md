@@ -50,7 +50,10 @@ check on light would pass or fail on made-up numbers. So:
   `in-frame` (the light engine exposes no `contentDocument`, so no
   frame-scoped locator can resolve under it; frame scoping is full-only
   and the refusal names the step:
-  `in-frame-unsupported-under-light`);
+  `in-frame-unsupported-under-light`), and `popup` (the light engine
+  announces no target for a page its opener creates, so no popup can be
+  bound; popups are full-only and the refusal names the step:
+  `popups-unsupported-under-light`);
 - `init-script` runs arbitrary page script whose effects webprobe
   cannot see, and is refused under `class light`. `eval` runs under
   light inside the layout-API tripwire described below, so a layout
@@ -59,7 +62,10 @@ check on light would pass or fail on made-up numbers. So:
   `persistent-profile` are refused under light, because the light
   engine supports none of them;
 - on light, a context holds a single page, so documents with several
-  pages in one context need full.
+  pages in one context need full;
+- a popup no block wraps cannot be seen on light, so it can be neither
+  closed nor reported: every light run declares the
+  `popups-unobservable-on-light` limitation.
 
 What light does run: clicks, fills, checks and focus are dispatched to
 the DOM element, not to screen coordinates; keys go to the focused
@@ -126,7 +132,9 @@ declaration, recorded from driver facts — never probed, never assumed —
 and until an engine's facts are recorded, every capability it has not
 declared is a vet refusal naming the engine and the capability
 (`engine-lacks-capability`): an engine document fails closed rather
-than running on unverified capabilities. The engine's install answers
+than running on unverified capabilities. Neither engine declares
+`popups`, so a `popup` block under `--engine firefox` or `--engine
+webkit` is refused the same way. The engine's install answers
 `browsers list` and `browsers prune --kind firefox|webkit` like any
 other install, and `webprobe doctor` checks it the same way.
 

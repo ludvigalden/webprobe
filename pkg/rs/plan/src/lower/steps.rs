@@ -536,6 +536,7 @@ pub(super) fn lifecycle(lowering: &mut Lowering<'_, '_>, probe: At) {
             }
         }
     }
+    popups(lowering);
     let mut process: Vec<(At, Vec<String>)> = Vec::new();
     for context in &contexts {
         // A document's context closes at its block's end, so one that
@@ -740,6 +741,98 @@ fn pages(lowering: &mut Lowering<'_, '_>, context: At) {
             }
             _ => {}
         }
+    }
+}
+
+/// A `popup` binds its page under the block's own name: a nested
+/// `page` re-enters that page by the same name, and the name may not
+/// already be a page name of the document, which would make the
+/// re-entry ambiguous.
+fn popups(lowering: &mut Lowering<'_, '_>) {
+    // Fragments stand beside the probe, in this document and in the
+    // imported ones; a popup in either binds the same way.
+    let mut found = Vec::new();
+    let mut pages = Vec::new();
+    for doc in 0..lowering.forest.docs.len() {
+        for root in lowering.forest.docs[doc].roots.clone() {
+            let at = At { doc, node: root };
+            collect_all(lowering, at, "popup", &mut found);
+            collect_all(lowering, at, "page", &mut pages);
+        }
+    }
+    let named = |lowering: &Lowering<'_, '_>, at: At| {
+        lowering
+            .forest
+            .node(at)
+            .arg(0)
+            .and_then(Scalar::text)
+            .map(str::to_owned)
+    };
+    let mut popup_names = Vec::new();
+    for popup in &found {
+        let Some(name) = named(lowering, *popup) else {
+            continue;
+        };
+        let inner: Vec<At> = lowering
+            .forest
+            .node(*popup)
+            .children
+            .iter()
+            .map(|child| At {
+                doc: popup.doc,
+                node: *child,
+            })
+            .filter(|child| lowering.forest.node(*child).name == "page")
+            .collect();
+        for page in &inner {
+            let written = named(lowering, *page);
+            if written.as_deref() != Some(name.as_str()) {
+                lowering.refuse(
+                    Code::PopupPageName,
+                    *page,
+                    format!(
+                        "a `page` inside `popup {name:?}` re-enters the popup by its name, so it \
+                         is written `page {name:?}`, not {}",
+                        written.map_or_else(
+                            || "an unnamed page".to_owned(),
+                            |w| format!("`page {w:?}`")
+                        )
+                    ),
+                );
+            }
+        }
+        popup_names.push((*popup, name, inner));
+    }
+    for (popup, name, inner) in &popup_names {
+        let clash = pages.iter().any(|page| {
+            !inner.contains(page) && named(lowering, *page).as_deref() == Some(name.as_str())
+        }) || popup_names
+            .iter()
+            .any(|(other, theirs, _)| other != popup && theirs == name);
+        if clash {
+            lowering.refuse(
+                Code::PopupNameTaken,
+                *popup,
+                format!(
+                    "`popup {name:?}` names a page the document already names; a popup's name \
+                     is its own, so its nested `page {name:?}` can only mean the popup"
+                ),
+            );
+        }
+    }
+}
+
+/// Every descendant named `name`, descending into matches too.
+fn collect_all(lowering: &Lowering<'_, '_>, at: At, name: &str, found: &mut Vec<At>) {
+    for child in lowering.forest.node(at).children.clone() {
+        let child = At {
+            doc: at.doc,
+            node: child,
+        };
+        if lowering.forest.node(child).name == name {
+            found.push(child);
+        }
+        collect_all(lowering, child, name, found);
     }
 }
 

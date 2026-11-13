@@ -12,6 +12,9 @@ csp-under-light.kdl                  2    full-only-under-light
 dead-axis.kdl                        2    dead-axis
 dead-axis-literal-scheme.kdl         2    dead-axis
 download-under-light.kdl            2    downloads-unsupported-under-light
+popup-under-light.kdl               2    popups-unsupported-under-light
+popup-page-name.kdl                 2    popup-page-name
+popup-name-taken.kdl                2    popup-name-taken
 each-handle.kdl                      2    each-handle
 each-item-handle.kdl                 2    each-handle
 emulate-environment-under-light.kdl 2    full-only-under-light

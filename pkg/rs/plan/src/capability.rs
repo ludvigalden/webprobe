@@ -56,6 +56,7 @@ capabilities! {
     ClientCert => "client-cert",
     EvalScript => "eval-script",
     TextZoom => "text-zoom",
+    Popups => "popups",
 }
 
 const COUNT: usize = Capability::ALL.len();

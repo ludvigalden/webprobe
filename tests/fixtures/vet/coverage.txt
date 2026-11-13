@@ -10,6 +10,9 @@ capability-unverified-under-light  retired=2026-11-06
 full-only-under-light          refusals/full-only-under-light.kdl
 downloads-unsupported-under-light  refusals/download-under-light.kdl
 in-frame-unsupported-under-light  refusals/in-frame-under-light.kdl
+popups-unsupported-under-light  refusals/popup-under-light.kdl
+popup-page-name                refusals/popup-page-name.kdl
+popup-name-taken               refusals/popup-name-taken.kdl
 engine-under-light             class/engine-under-light.kdl
 engine-lacks-capability        class/engine-lacks-capability.kdl
 class-conflict                 run/class-conflict.kdl

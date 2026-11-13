@@ -100,6 +100,13 @@ pub(crate) struct ContextState {
     pub(crate) text_zoom: Option<u64>,
 }
 
+impl Parked {
+    /// The target the parked page's session is attached to.
+    pub(crate) fn target_id(&self) -> &str {
+        &self.session.target_id
+    }
+}
+
 impl ContextState {
     fn new(name: Option<String>, id: Option<String>, policy: crate::page::ContextPolicy) -> Self {
         Self {
@@ -302,62 +309,56 @@ impl CdpPage {
             .map_err(backend)?;
         self.session = Some(session);
         self.current_name = name.map(str::to_owned);
-        self.frames.clear();
-        self.pointer = (0.0, 0.0);
-        self.watch_now();
-        self.apply_init_scripts()?;
-        // The layout-shift observer and the jump instrument arm on
-        // classes that can read geometry; a class without layout never
-        // carries the machinery.
-        if self.declaration().support(Capability::Layout) == webprobe_plan::Support::Yes {
-            self.arm_layout_shift()?;
-            self.install_stability_observer()?;
-        }
-        let (headers, routes, viewport, policy) = {
-            let context = &self.contexts[self.current];
-            (
-                context.extra_headers.clone(),
-                context.routes.lock().unwrap().is_empty(),
-                context.viewport.clone(),
-                context.policy,
-            )
-        };
-        if !headers.is_empty() {
-            self.apply_extra_headers()?;
-        }
-        if !routes {
-            self.arm_routes()?;
-        }
-        if let Some((width, height, dpr)) = viewport {
-            self.apply_viewport(width, height, dpr.as_deref())?;
-        }
-        // A fresh session has no CSS channel and no sheet; the zoom, if
-        // the context set one, reaches this page's document now.
-        self.css_on = false;
-        self.inspector_sheet = None;
-        self.apply_text_zoom()?;
-        self.apply_policy(policy)?;
+        self.setup_current_page()?;
         Ok(false)
     }
 
-    /// The context's policy, on the page's own session: certificate
-    /// failures ignored, requests bypassing the controlling service
-    /// worker, from this page on.
-    fn apply_policy(&mut self, policy: crate::page::ContextPolicy) -> Result<(), PageError> {
-        let session = self
-            .session
-            .as_ref()
-            .ok_or_else(|| PageError::Backend(Error::Protocol("no page for the policy".into())))?;
-        if policy.ignore_https_errors {
-            let params =
-                crate::protocol::security::SetIgnoreCertificateErrorsParams { ignore: true };
-            session.command(&params).map_err(backend)?;
+    /// Everything a freshly attached page of the current context gets
+    /// before its first step, then made the current page's state.
+    pub(crate) fn setup_current_page(&mut self) -> Result<(), PageError> {
+        let session = self.page_mut()?.clone();
+        let setup = self.page_setup();
+        self.watch_popups()?;
+        let prepared = prepare(&session, &setup)?;
+        self.install_prepared(prepared);
+        self.apply_text_zoom()
+    }
+
+    /// What the current context applies to every page it opens.
+    pub(crate) fn page_setup(&self) -> PageSetup {
+        let layout = self.declaration().support(Capability::Layout) == webprobe_plan::Support::Yes;
+        match self.context() {
+            Some(context) => PageSetup {
+                init_scripts: context.init_scripts.clone(),
+                layout,
+                extra_headers: context.extra_headers.clone(),
+                routes: (!context.routes.lock().unwrap().is_empty())
+                    .then(|| Arc::clone(&context.routes)),
+                viewport: context.viewport.clone(),
+                policy: context.policy,
+            },
+            None => PageSetup {
+                layout,
+                ..PageSetup::default()
+            },
         }
-        if policy.blocks_service_workers() {
-            let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
-            session.command(&params).map_err(backend)?;
-        }
-        Ok(())
+    }
+
+    /// Make a prepared page's watches the current page's, with a fresh
+    /// frame stack, pointer and stylesheet channel.
+    pub(crate) fn install_prepared(&mut self, prepared: crate::waits::Watches) {
+        self.frames.clear();
+        self.pointer = (0.0, 0.0);
+        self.install_watches(prepared);
+        // A fresh session has no CSS channel and no sheet; the zoom, if
+        // the context set one, reaches this page's document after.
+        self.css_on = false;
+        self.inspector_sheet = None;
+    }
+
+    /// Make the parked page at `at` of the current context current.
+    pub(crate) fn restore_parked(&mut self, at: usize) {
+        self.restore(at);
     }
 
     /// Park the current page, when one is current, and make the parked
@@ -701,24 +702,8 @@ impl CdpPage {
         let Some(context) = self.context() else {
             return Ok(());
         };
-        let patterns: Vec<Json> = context
-            .routes
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|rule| {
-                json!({
-                    "urlPattern": rule.pattern.replace("**", "*"),
-                    "requestStage": "Request",
-                })
-            })
-            .collect();
-        session
-            .call("Fetch.enable", json!({ "patterns": patterns }))
-            .map_err(backend)?;
-        let rules = Arc::clone(&self.contexts[self.current].routes);
-        spawn_router(session, rules);
-        Ok(())
+        let rules = Arc::clone(&context.routes);
+        arm_routes_on(&session, rules)
     }
 
     /// Apply the current context's extra headers to the current page's
@@ -730,14 +715,7 @@ impl CdpPage {
         let Some(context) = self.context() else {
             return Ok(());
         };
-        let mut headers = serde_json::Map::new();
-        for (name, value) in &context.extra_headers {
-            headers.insert(name.clone(), json!(value));
-        }
-        session
-            .call("Network.setExtraHTTPHeaders", json!({ "headers": headers }))
-            .map_err(backend)?;
-        Ok(())
+        extra_headers_on(&session, &context.extra_headers)
     }
 
     /// The current context's viewport, applied to every page it opens
@@ -768,21 +746,11 @@ impl CdpPage {
         height: u64,
         dpr: Option<&str>,
     ) -> Result<(), PageError> {
-        let scale = dpr
-            .and_then(|spelled| spelled.parse::<f64>().ok())
-            .unwrap_or(1.0);
-        let params = json!({
-            "width": width,
-            "height": height,
-            "deviceScaleFactor": scale,
-            "mobile": false,
-        });
-        self.session
+        let session = self
+            .session
             .as_ref()
-            .ok_or_else(|| PageError::Backend(Error::Protocol("no page".into())))?
-            .call("Emulation.setDeviceMetricsOverride", params)
-            .map_err(backend)?;
-        Ok(())
+            .ok_or_else(|| PageError::Backend(Error::Protocol("no page".into())))?;
+        viewport_on(session, width, height, dpr)
     }
 
     /// The rule the current context's text zoom asks of the current
@@ -1280,6 +1248,130 @@ pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
         }
     }
     inner(pattern.as_bytes(), url.as_bytes())
+}
+
+/// What a context applies to every page it opens: its init scripts,
+/// whether the class carries the layout instruments, and its headers,
+/// routes, viewport and policy. A snapshot, so a popup's setup can run
+/// while the opener's state stays where it is.
+#[derive(Clone, Default)]
+pub(crate) struct PageSetup {
+    init_scripts: Vec<String>,
+    layout: bool,
+    extra_headers: Vec<(String, String)>,
+    routes: Option<Arc<Mutex<Vec<RouteRule>>>>,
+    viewport: Option<(u64, u64, Option<String>)>,
+    policy: crate::page::ContextPolicy,
+}
+
+impl PageSetup {
+    /// The first setup item that must reach a page before its document
+    /// loads to hold at all, if the context carries one.
+    pub(crate) fn before_document(&self) -> Option<&'static str> {
+        if !self.init_scripts.is_empty() {
+            Some("init-script")
+        } else if self.routes.is_some() {
+            Some("route")
+        } else if !self.extra_headers.is_empty() {
+            Some("extra-headers")
+        } else if self.policy.blocks_service_workers() {
+            Some("service-workers block")
+        } else if self.policy.ignore_https_errors {
+            Some("ignore-https-errors")
+        } else {
+            None
+        }
+    }
+}
+
+/// Set a freshly attached page's session up as its context asks, before
+/// any of its documents runs a script; answers the watches it armed.
+pub(crate) fn prepare(
+    session: &Session,
+    setup: &PageSetup,
+) -> Result<crate::waits::Watches, PageError> {
+    let watches = crate::waits::watches(session);
+    crate::geometry::install_init_scripts(session, &setup.init_scripts)?;
+    // The layout-shift observer and the jump instrument arm on classes
+    // that can read geometry; a class without layout never carries the
+    // machinery.
+    if setup.layout {
+        crate::geometry::install_layout_observers(session)?;
+    }
+    if !setup.extra_headers.is_empty() {
+        extra_headers_on(session, &setup.extra_headers)?;
+    }
+    if let Some(rules) = &setup.routes {
+        arm_routes_on(session, Arc::clone(rules))?;
+    }
+    if let Some((width, height, dpr)) = &setup.viewport {
+        viewport_on(session, *width, *height, dpr.as_deref())?;
+    }
+    // The context's policy, on the page's own session: certificate
+    // failures ignored, requests bypassing the controlling service
+    // worker, from this page on.
+    if setup.policy.ignore_https_errors {
+        let params = crate::protocol::security::SetIgnoreCertificateErrorsParams { ignore: true };
+        session.command(&params).map_err(backend)?;
+    }
+    if setup.policy.blocks_service_workers() {
+        let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
+        session.command(&params).map_err(backend)?;
+    }
+    Ok(watches)
+}
+
+/// Intercept by every rule's pattern on `session`, and start the router
+/// that answers its paused requests by the rules.
+fn arm_routes_on(session: &Session, rules: Arc<Mutex<Vec<RouteRule>>>) -> Result<(), PageError> {
+    let patterns: Vec<Json> = rules
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|rule| {
+            json!({
+                "urlPattern": rule.pattern.replace("**", "*"),
+                "requestStage": "Request",
+            })
+        })
+        .collect();
+    session
+        .call("Fetch.enable", json!({ "patterns": patterns }))
+        .map_err(backend)?;
+    spawn_router(session.clone(), rules);
+    Ok(())
+}
+
+fn extra_headers_on(session: &Session, extra: &[(String, String)]) -> Result<(), PageError> {
+    let mut headers = serde_json::Map::new();
+    for (name, value) in extra {
+        headers.insert(name.clone(), json!(value));
+    }
+    session
+        .call("Network.setExtraHTTPHeaders", json!({ "headers": headers }))
+        .map_err(backend)?;
+    Ok(())
+}
+
+fn viewport_on(
+    session: &Session,
+    width: u64,
+    height: u64,
+    dpr: Option<&str>,
+) -> Result<(), PageError> {
+    let scale = dpr
+        .and_then(|spelled| spelled.parse::<f64>().ok())
+        .unwrap_or(1.0);
+    let params = json!({
+        "width": width,
+        "height": height,
+        "deviceScaleFactor": scale,
+        "mobile": false,
+    });
+    session
+        .call("Emulation.setDeviceMetricsOverride", params)
+        .map_err(backend)?;
+    Ok(())
 }
 
 fn backend(error: Error) -> PageError {

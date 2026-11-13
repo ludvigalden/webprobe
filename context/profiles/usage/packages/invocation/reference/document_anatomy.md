@@ -76,6 +76,44 @@ client-certificate and browser-profile forms: `client-cert`,
 `service-workers` and
 `ignore-https-errors`. Teardown runs whatever the outcome.
 
+### Popups
+
+A page the current page opens — `window.open`, or a `target=_blank`
+link — is bound by a `popup "<name>"` block written around the step
+that opens it:
+
+```kdl
+popup "help" timeout-ms=5000 {
+    click "role=link[name=Help]"
+    page "help" {
+        text "css=h1" as=heading
+    }
+}
+expect "${heading}" eq "Help"
+```
+
+The steps before the block's `page` run on the opener and trigger the
+popup. The popup is bound as page `help` of the opener's own context —
+it shares the opener's jar — and the nested `page "help"` runs its
+steps there; the opener is the current page again after it. A trigger
+that opens no popup within the block's bound fails `step-timeout`
+(exit 3), and the popup closes at the block's end whatever the outcome,
+so nothing leaks into the steps after it. The nested `page` carries the
+block's name (`popup-page-name`), and that name may not also name
+another page of the document (`popup-name-taken`); both are refused at
+vet.
+
+The popup is attached once its first document has loaded, so a run
+that binds one declares that load unguarded
+(`popup-first-load-unguarded`): what it logged or requested before the
+attach was not seen by a guard. For the same reason a popup whose
+context carries setup that must precede a document — `init-script`,
+`route`, `extra-headers`, `service-workers block` or
+`ignore-https-errors` — refuses the bind with `popup-setup-late`
+(exit 3) rather than claim that setup held. A popup no block wraps is
+closed as soon as it is seen and recorded as a `guard/popup` warning.
+Popups are full-only (see `browser_classes.md`).
+
 ## Steps
 
 | Group         | Steps                                                                                                                                                                                       |
@@ -87,7 +125,7 @@ client-certificate and browser-profile forms: `client-cert`,
 | Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`, `stability-arm`, `stability` |
 | Audits        | `axe [<scope>] tags=`, `lighthouse <url> categories= threshold=`                                                                                                                            |
 | Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                                            |
-| Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`                                                                                                                       |
+| Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`, `popup`                                                                                                              |
 | Network       | `http`, `response`                                                                                                                                                                          |
 | Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                                          |
 | Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                                    |

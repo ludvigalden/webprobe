@@ -139,10 +139,20 @@ pub fn attach(
         CALL_TIMEOUT,
     )?;
     let created: CreateTargetReturns = decode(created, "Target.createTarget")?;
+    attach_existing(transport, &created.target_id, class)
+}
+
+/// Attach to a target the browser already holds (a page its opener
+/// created) with `flatten`, and enable the same domains as [`attach`].
+pub fn attach_existing(
+    transport: &Transport,
+    target: &str,
+    class: Class,
+) -> Result<Session, Error> {
     let attached = transport.call(
         <AttachToTargetParams as Command>::METHOD,
         command_value(&AttachToTargetParams {
-            target_id: created.target_id.clone(),
+            target_id: target.to_owned(),
             flatten: Some(true),
         })?,
         None,
@@ -153,7 +163,7 @@ pub fn attach(
         .and_then(Value::as_str)
         .ok_or_else(|| Error::Protocol("Target.attachToTarget named no session".to_owned()))?
         .to_owned();
-    let session = Session::new(transport.clone(), session_id, created.target_id.clone());
+    let session = Session::new(transport.clone(), session_id, target.to_owned());
     let enables: &[&str] = match class {
         Class::Light => &["Runtime.enable", "Page.enable"],
         _ => &["Runtime.enable", "Page.enable", "Log.enable"],

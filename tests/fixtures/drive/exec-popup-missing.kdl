@@ -1,0 +1,17 @@
+// A trigger that opens nothing: the block waits its own bound for a
+// popup that never comes and fails `step-timeout`, its page not run.
+probe "popup-missing" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "opener.html"
+        popup "child" timeout-ms=1500 {
+            click "css=#nothing"
+            page "child" {
+                title as=never
+            }
+        }
+        expect "${never}" eq "unreached" label="never runs: the block timed out first"
+    }
+}
