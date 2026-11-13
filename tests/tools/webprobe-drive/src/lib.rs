@@ -321,6 +321,12 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("step-nodes="))
                 .map(|list| list.split(',').map(str::to_owned).collect()),
             overflow: row.options.iter().any(|o| o == "overflow=1"),
+            records: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("records="))
+                .map(|list| list.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
             profiles_clean: row.options.iter().any(|o| o == "profiles-clean=1"),
             providers: row
                 .options
@@ -558,6 +564,11 @@ struct Case {
     /// Feed one line past the session's 16 MiB cap before the input
     /// ends, and expect the `input-too-large` exit.
     overflow: bool,
+    /// Step records an exec case must hold, `suffix|status[|observed]`
+    /// each: exactly one record whose path ends in `/<suffix>`, with
+    /// that status and, when named, that observed text (`~` spells a
+    /// space).
+    records: Vec<String>,
     /// A committed provider manifest, `tests/fixtures/providers/<name>`,
     /// passed as `--providers`.
     providers: String,
@@ -2364,6 +2375,9 @@ fn exec_case(
     for limit in &case.limits {
         check_limit(&result, limit)?;
     }
+    for want in &case.records {
+        check_record(&result, want)?;
+    }
     for secret in &case.secret {
         check_secret(secret, &output.stdout, &stderr, &runs)?;
     }
@@ -2433,6 +2447,61 @@ fn check_limit(result: &Value, limit: &str) -> Result<(), String> {
         .ok_or("the result names no summary limits")?;
     if !declared.iter().any(|held| held.as_str() == Some(limit)) {
         return Err(format!("the summary limits lack {limit:?}: {declared:?}"));
+    }
+    Ok(())
+}
+
+/// Exactly one step record ends its path in the entry's suffix, with
+/// the status and observed text the entry names.
+fn check_record(result: &Value, want: &str) -> Result<(), String> {
+    let mut parts = want.splitn(3, '|');
+    let (Some(suffix), Some(status)) = (parts.next(), parts.next()) else {
+        return Err(format!("records= entry {want:?} names no status"));
+    };
+    let observed = parts.next().map(|text| text.replace('~', " "));
+    let tail = format!("/{suffix}");
+    let mut found = Vec::new();
+    fn visit<'a>(value: &'a Value, tail: &str, found: &mut Vec<&'a Value>) {
+        match value {
+            Value::Object(map) => {
+                if map.get("type").and_then(Value::as_str) == Some("step")
+                    && map
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .is_some_and(|path| path.ends_with(tail))
+                {
+                    found.push(value);
+                }
+                for (_, inner) in map {
+                    visit(inner, tail, found);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    visit(item, tail, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    visit(result, &tail, &mut found);
+    let [step] = found.as_slice() else {
+        return Err(format!(
+            "{} step records end in {tail:?}, want exactly one: {found:?}",
+            found.len()
+        ));
+    };
+    if step.get("status").and_then(Value::as_str) != Some(status) {
+        return Err(format!(
+            "the record at {tail:?} is not {status:?}: {step:?}"
+        ));
+    }
+    if let Some(observed) = observed
+        && step.get("observed").and_then(Value::as_str) != Some(observed.as_str())
+    {
+        return Err(format!(
+            "the record at {tail:?} did not observe {observed:?}: {step:?}"
+        ));
     }
     Ok(())
 }

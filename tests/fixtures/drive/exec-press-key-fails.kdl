@@ -1,0 +1,13 @@
+// The second key of a multi-key press names no dispatchable key: its
+// own record errors, the first key's record stays ok, and the key after
+// it never runs.
+probe "exec-press-key-fails" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        press "a" "Nope" "b" on="css=#name-field"
+        value "css=#name-field" as=typed
+        expect "${typed}" eq "a"
+    }
+}

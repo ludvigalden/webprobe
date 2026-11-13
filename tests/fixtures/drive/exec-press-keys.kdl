@@ -1,0 +1,14 @@
+// A multi-key press records one result per key, in order, each naming
+// its key and its place in the sequence; a single-key press keeps its
+// one record.
+probe "exec-press-keys" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        press "a" "b" on="css=#name-field"
+        press "c"
+        value "css=#name-field" as=typed
+        expect "${typed}" eq "abc" label="every key typed once"
+    }
+}

@@ -1916,6 +1916,11 @@ impl Interp<'_, '_> {
     /// one driver call whose observed detail names the mechanism it
     /// dispatched through.
     fn interaction(&mut self, step: &Step) -> Result<Flow, Failure> {
+        if let Step::Press { keys, on, .. } = step
+            && keys.len() > 1
+        {
+            return self.press_keys(step, keys, on.as_deref());
+        }
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
@@ -2051,6 +2056,61 @@ impl Interp<'_, '_> {
             }
             Err(error) => self.failed(error, &info, detail, started),
         }
+    }
+
+    /// A multi-key `press`: one `key[i]` record per key, so a failure
+    /// names the exact keystroke; the keys after a failed one are
+    /// `not-run`.
+    fn press_keys(
+        &mut self,
+        step: &Step,
+        keys: &[String],
+        on: Option<&str>,
+    ) -> Result<Flow, Failure> {
+        let info = info(step);
+        let on = match on.map(|on| self.interp(on)).transpose() {
+            Ok(on) => on,
+            Err(why) => {
+                let detail = self.detail(&info);
+                return self.error_flow(detail, &info, Code::UnsetVariable, why);
+            }
+        };
+        let total = keys.len();
+        for (at, key) in keys.iter().enumerate() {
+            let started = Instant::now();
+            let mut detail = self.detail(&info);
+            detail.path = format!("{}/key[{}]", detail.path, at + 1);
+            let focus = if at == 0 { on.as_deref() } else { None };
+            let attempted = self.driver.press(std::slice::from_ref(key), focus);
+            let flow = match attempted {
+                Ok(observed) => {
+                    detail.observed = Some(format!("{observed} ({}/{total})", at + 1));
+                    detail.duration_ms = Some(elapsed_ms(started));
+                    self.record(Record::new(Status::Ok, None).with_detail(detail));
+                    Flow::Next
+                }
+                Err(error) => self.failed(error, &info, detail, started)?,
+            };
+            if let Flow::Abort(why) = flow {
+                // A poll miss ends the poll without records, as for
+                // every other step.
+                if matches!(why, Abort::Miss) {
+                    return Ok(flow);
+                }
+                for rest in at + 1..total {
+                    let mut detail = self.detail(&info);
+                    detail.path = format!("{}/key[{}]", detail.path, rest + 1);
+                    self.record(
+                        Record::new(Status::NotRun, None)
+                            .with_detail(detail)
+                            .with_duration(0)
+                            .with_not_run_cause(NotRunCause::AbortedPage),
+                    );
+                }
+                return Ok(Flow::Abort(why));
+            }
+        }
+        Ok(Flow::Next)
     }
 
     /// `expect-focused`: one driver-read judgement, recorded as a check.

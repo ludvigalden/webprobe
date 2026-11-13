@@ -79,9 +79,11 @@ its `result`, filtered by the init level like steps.
 
 ## The step record
 
-Every step produces one record with the same fields in every encoding.
+Every step produces one record with the same fields in every encoding;
+a multi-key `press` produces one record per key (see
+`document_anatomy.md`).
 The fields include a stable step path (for example `page:main/3.2`,
-with loop, matrix-cell and fragment segments), the source line, the
+with loop, matrix-cell, fragment and per-key segments), the source line, the
 node name, the label, the status (`ok`, `FAIL`, `warn`, `error` or
 `not-run`), a named code for anything other than `ok`, the observed and
 expected values, the capture, declared elisions, artifact paths with

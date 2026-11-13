@@ -153,6 +153,16 @@ that cannot be redacted or written fails the run (exit 4). The save is
 off unless written, and vet refuses it on a `secret=#true` request
 (`secret-body-saved`).
 
+`press <key>…` types its keys one after another, never as a chord; a
+modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
+focuses the target once, before the first key. A multi-key `press`
+reports one record per key, addressed `…/key[i]` under the step and
+observing `pressed <key> (i/n)`, so a failure names the exact
+keystroke: the keys before it stay `ok` and the keys after it record
+`not-run`. A single-key `press` keeps its one record. Nothing can be
+checked between the keys of one `press`; to check the page after each
+key, write one `press` per key with the check between them.
+
 Common properties: `as=<var>` captures a result, `label="…"` names the
 reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
 capture secret, `show=` chooses how a capture prints in text output
