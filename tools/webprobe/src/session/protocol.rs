@@ -6,6 +6,8 @@ use std::io::{BufRead, Read};
 use std::sync::mpsc::Sender;
 
 use serde_json::Value;
+use webprobe_kdl::types::{ExternalMode, GuardMode};
+use webprobe_plan::Guards;
 
 use crate::interrupt::{self, Shared};
 
@@ -30,6 +32,7 @@ pub(super) enum In {
         level: Option<String>,
         timeout_ms: Option<u64>,
         ignore_https_errors: bool,
+        guards: Guards,
     },
     Run {
         id: String,
@@ -292,6 +295,7 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 Some(Value::Bool(flag)) => *flag,
                 Some(_) => return Err("init ignore_https_errors is no boolean".to_owned()),
             },
+            guards: guards_of(object.get("guard"))?,
         },
         "run" => In::Run {
             kdl: object
@@ -382,4 +386,44 @@ fn set_of(set: Option<&Value>) -> Result<Vec<(String, String, bool)>, String> {
         out.push((name.clone(), value, secret));
     }
     Ok(out)
+}
+
+/// The init `guard` object, keyed and defaulted as the header `guard`.
+/// An unknown key or mode is a violation: a misspelled tripwire never
+/// silently stands down.
+fn guards_of(value: Option<&Value>) -> Result<Guards, String> {
+    let mut guards = Guards::default();
+    let Some(value) = value else {
+        return Ok(guards);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| "init guard is no object".to_owned())?;
+    for (key, mode) in object {
+        let word = mode
+            .as_str()
+            .ok_or_else(|| format!("init guard {key} is no string"))?;
+        let unknown = || format!("init guard {key} {word:?} is no mode it takes");
+        let mode_of = || {
+            GuardMode::MEMBERS
+                .iter()
+                .find(|(spelled, _)| *spelled == word)
+                .map(|(_, mode)| *mode)
+                .ok_or_else(unknown)
+        };
+        match key.as_str() {
+            "console" => guards.console = mode_of()?,
+            "page_error" => guards.page_error = mode_of()?,
+            "csp_violation" => guards.csp_violation = mode_of()?,
+            "external" => {
+                guards.external = ExternalMode::MEMBERS
+                    .iter()
+                    .find(|(spelled, _)| *spelled == word)
+                    .map(|(_, mode)| *mode)
+                    .ok_or_else(unknown)?;
+            }
+            other => return Err(format!("init guard names {other:?}, which is no guard")),
+        }
+    }
+    Ok(guards)
 }

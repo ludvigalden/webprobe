@@ -308,6 +308,10 @@ pub(crate) struct Execution<'a> {
 #[derive(Clone, Default)]
 pub(crate) struct SessionScope {
     bindings: BTreeMap<String, (Val, bool)>,
+    /// The origins the external guard holds internal: the session's
+    /// page persists past its segments, so the targets an earlier
+    /// segment navigated to stay internal to the later ones.
+    allowed: BTreeSet<String>,
 }
 
 impl SessionScope {
@@ -559,8 +563,10 @@ pub(crate) fn execute_segment(
     if interp.class == "light" && !matches!(interp.guards.csp_violation, GuardMode::Off) {
         interp.declare_limit(Limitation::CspUnobservableOnLight);
     }
-    // A segment's allowed origins start from its base alone; every
-    // navigation inside the walk widens the set with its own target.
+    // A segment's allowed origins start from those earlier segments
+    // reached and its own base; every navigation inside the walk widens
+    // the set with its own target.
+    interp.external_allow.clone_from(&scope.allowed);
     if matches!(interp.guards.external, ExternalMode::Block)
         && let Some(base) = &program.base
         && let Ok(resolved) = interp.interp(base)
@@ -4291,6 +4297,7 @@ impl Interp<'_, '_> {
     /// every name the walk bound beyond the ones it was seeded with,
     /// with the secrecy the walk marked them by.
     fn harvest(&mut self, scope: &mut SessionScope) {
+        scope.allowed.clone_from(&self.external_allow);
         let Some(frame) = self.scopes.first() else {
             return;
         };

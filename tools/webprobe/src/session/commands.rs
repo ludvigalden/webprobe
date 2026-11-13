@@ -95,6 +95,8 @@ pub(super) struct Runner<'a> {
     pub(super) page: Option<CdpPage>,
     pub(super) table: OpTable,
     pub(super) scope: exec::SessionScope,
+    /// The init `guard` tripwires, armed for every segment.
+    pub(super) guards: webprobe_plan::Guards,
     pub(super) ordinal: u64,
     pub(super) records: Vec<CommandRecord>,
     /// Every step record the session ran, for its own summary.
@@ -288,7 +290,7 @@ impl Runner<'_> {
             &webprobe_driver::LIGHT,
             Some(self.plan_class),
         );
-        let program = match lowered {
+        let mut program = match lowered {
             Ok(plan) => plan.program().clone(),
             Err(webprobe_plan::LowerError::Refused(refusals)) => {
                 let said: Vec<String> = refusals
@@ -309,6 +311,8 @@ impl Runner<'_> {
                 return self.infra(id, Failure::infra(format!("vet: {other:?}")), started);
             }
         };
+        // A segment holds no `guard` header; it runs under the session's.
+        program.guards = self.guards;
         // The segment's provider calls against the client's claims and
         // the discovered manifest — the session's vet is per command,
         // but the refusal is the same one a run sees before its lease.

@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"guard-external-carry","guard":{"external":"block"}}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\ntitle as=t\nexpect \"${t}\" contains \"exec fixture\" label=\"the page loads\""}
+{"v":1,"id":"c3","type":"run","kdl":"eval \"var r = new XMLHttpRequest(); r.open('GET', location.origin + '/again', false); r.send(); String(r.status)\" as=status reason=\"the persisted page requests its own origin\"\nexpect \"${status}\" eq \"200\" label=\"an origin an earlier segment navigated to stays internal\""}
+{"v":1,"id":"c4","type":"run","kdl":"eval \"var alt = location.hostname === 'localhost' ? '127.0.0.1' : 'localhost'; try { var r = new XMLHttpRequest(); r.open('GET', '//' + alt + ':' + location.port + '/leak', false); r.send(); } catch (e) {} 'sent'\" as=sent reason=\"the persisted page leaks to the other host spelling\"\nexpect \"${sent}\" eq \"sent\" label=\"the leak request went out\""}
+{"v":1,"id":"c5","type":"close"}

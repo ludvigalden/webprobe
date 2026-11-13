@@ -529,6 +529,20 @@ session-flow-quiet         mode=session doc=flow-quiet exit=0 events=hello,ready
 session-flow-include       mode=session doc=flow-include exit=0 events=hello,ready,accepted,flow,flow,result,summary statuses=pass stdout="message":"include
 session-flow-include-quiet mode=session doc=flow-include-quiet exit=0 events=hello,ready,accepted,result,summary statuses=pass stdout-lacks="type":"flow"
 session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
+# Session guards: a session's segments run under the run defaults
+# (console and page errors fail) until init's `guard` object sets them,
+# with the header `guard` keys and modes. `external` block fails the
+# command that observed the leak (exit 1); a mode the guard does not
+# take is a protocol violation (exit 6); a failing CSP guard on light
+# is refused at init (exit 2), as a run's header is refused at vet.
+session-guard-default-light   mode=session doc=guard-default exit=1 page=console-error.html statuses=fail stdout=guard/console
+session-guard-console-off     mode=session doc=guard-console-off exit=0 page=console-error.html statuses=pass stdout-lacks=guard/console
+session-guard-external-light  mode=session doc=guard-external exit=1 page=external-leak.html statuses=fail stdout=guard/external
+session-guard-external-full   mode=session doc=guard-external class=full exit=1 page=external-leak.html statuses=fail stdout=guard/external
+session-guard-external-carry-light mode=session doc=guard-external-carry exit=1 statuses=pass,pass,fail stdout=guard/external
+session-guard-external-carry-full mode=session doc=guard-external-carry class=full exit=1 statuses=pass,pass,fail stdout=guard/external
+session-guard-mode-type       mode=session doc=guard-mode-type exit=6 skip-record events=hello,protocol-error codes=console
+session-guard-csp-light-refused mode=session doc=guard-csp-light-refused exit=2 skip-record statuses=invalid
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
 # Captures and `let` names are segment-local; `set` is the one binding

@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use serde_json::json;
 use webprobe_driver::{BrowserDriver as _, CdpPage, Identity, LaunchConfig};
+use webprobe_kdl::types::GuardMode;
 use webprobe_lease::Class;
 use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, Value, VerdictRecord};
 
@@ -126,6 +127,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 level,
                 timeout_ms,
                 ignore_https_errors,
+                guards,
             } => Init {
                 id,
                 version,
@@ -137,6 +139,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 level,
                 timeout_ms,
                 ignore_https_errors,
+                guards,
             },
             other => {
                 let reason = format!(
@@ -206,6 +209,9 @@ struct Init {
     /// The certificate stance of the session's default context, and so
     /// of its one browser process: every later context must match it.
     ignore_https_errors: bool,
+    /// The background tripwires every segment runs under, as a run's
+    /// header `guard` sets them for its whole walk.
+    guards: webprobe_plan::Guards,
 }
 
 /// The session past `init`: validate the rest, take the lease, launch
@@ -298,6 +304,22 @@ fn run_session(
             }
         }
     };
+    // A failing CSP guard claims what the light class cannot observe:
+    // refused at init, as a run's header `guard` is refused at vet.
+    if matches!(lease_class, Class::Light)
+        && matches!(init.guards.csp_violation, GuardMode::Fail)
+        && !matches!(
+            webprobe_driver::LIGHT.support(webprobe_plan::Capability::CspEvents),
+            webprobe_plan::Support::Yes
+        )
+    {
+        return refused(
+            shared,
+            wire,
+            &init.id,
+            "init guard csp_violation fail needs csp-events, which the light class does not have",
+        );
+    }
     let timeout_ms = init.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS);
 
     // The run tree the session's records live in.
@@ -459,6 +481,7 @@ fn run_session(
         page: Some(page),
         table: lower::table(),
         scope: crate::exec::SessionScope::new(),
+        guards: init.guards,
         ordinal: 0,
         records: Vec::new(),
         report: webprobe_report::Run::new(),
