@@ -108,6 +108,10 @@ codes! {
         "a cookie read by name matched zero or several cookies, not one";
     CookieWriteFailed => "cookie-write-failed", Error,
         "the browser refused to store a cookie in the context's jar";
+    ProcessOptionsFrozen => "process-options-frozen", Error,
+        "a session context asks for browser-process options other than the ones its first context froze";
+    ContextOptionsDiffer => "context-options-differ", Error,
+        "a session re-enters a named context with options it did not open with";
     ResponseUnmatched => "response-unmatched", Error,
         "no response matched the pattern a response container waited for";
     DownloadFailed => "download-failed", Error,

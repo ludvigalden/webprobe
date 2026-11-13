@@ -98,8 +98,11 @@ session's default context, so a bare segment reaches a self-signed
 origin; it defaults to `false`, and any other value is a protocol
 violation. A segment's own `context` may carry `ignore-https-errors`
 as a run's does. The stance belongs to the one browser process: it
-freezes at `init`, or at the first context a session opens, and a
-later context asking for the other stance fails at exit 4.
+freezes at `init`, or at the first context a session opens. A later
+context asking for the other stance fails only that command with
+`process-options-frozen` (exit 3), and the session carries on. A named
+context re-entered with options it did not open with fails the same
+way with `context-options-differ`.
 
 Captures from one segment stay bound for later segments. Each segment
 is validated before it touches the browser; a refused segment does not

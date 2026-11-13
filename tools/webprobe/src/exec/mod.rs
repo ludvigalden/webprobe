@@ -5266,6 +5266,8 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         }
         PageError::CookieUnmatched(_, _) => Code::CookieUnmatched,
         PageError::CookieWriteFailed(_) => Code::CookieWriteFailed,
+        PageError::ProcessOptionsFrozen(_) => Code::ProcessOptionsFrozen,
+        PageError::ContextOptionsDiffer(_) => Code::ContextOptionsDiffer,
         PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
         PageError::DownloadFailed(_) => Code::DownloadFailed,
         PageError::LocatorUnparseable(locator) => {

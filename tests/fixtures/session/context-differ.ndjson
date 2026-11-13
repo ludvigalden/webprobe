@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"full","label":"context-differ"}
+{"v":1,"id":"c2","type":"run","kdl":"context \"a\" { page \"a1\" { goto \"{{BASE}}/\"\ntext \"css=h1\" as=first\nexpect \"${first}\" eq \"Exec fixture\" } }"}
+{"v":1,"id":"c3","type":"run","kdl":"context \"a\" {\n    service-workers block\n    page \"a1\" {\n        text \"css=h1\" as=again\n    }\n}"}
+{"v":1,"id":"c4","type":"run","kdl":"context \"a\" { page \"a1\" { text \"css=h1\" as=third\nexpect \"${third}\" eq \"Exec fixture\" label=\"the session outlives the refused re-entry\" } }"}
+{"v":1,"id":"c5","type":"close"}

@@ -556,14 +556,19 @@ session-context-light-refused mode=session doc=context-light-refused exit=3 even
 # the default context's, so a bare segment reaches a self-signed origin;
 # without it the same segment fails on the certificate. A segment's
 # own `context` carries the flag as a run's does. The stance freezes
-# at init, so a later context asking otherwise is refused by name, and
-# a non-boolean init value is a protocol violation.
+# at init, so a later context asking otherwise fails that command alone
+# with `process-options-frozen` and the session carries on; a non-boolean
+# init value is a protocol violation.
 session-tls-init-full      mode=session doc=tls-init class=full tls=1 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass
 session-tls-init-light     mode=session doc=tls-init tls=1 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass
 session-tls-refused-full   mode=session doc=tls-refused class=full tls=1 exit=3 statuses=error codes=navigation-failed
 session-tls-context-full   mode=session doc=tls-context class=full tls=1 exit=0 statuses=pass
-session-tls-frozen-full    mode=session doc=tls-frozen class=full tls=1 exit=4 statuses=infra codes=froze
+session-tls-frozen-full    mode=session doc=tls-frozen class=full tls=1 exit=3 events=hello,queue,lease,ready,accepted,result,accepted,result,summary statuses=error,pass codes=process-options-frozen
 session-tls-init-type      mode=session doc=tls-init-type exit=6 skip-record events=hello,protocol-error codes=ignore_https_errors
+# A named context re-entered with options it did not open with fails
+# that command alone with `context-options-differ`; the next command
+# re-enters it as opened and passes.
+session-context-differ-full mode=session doc=context-differ class=full exit=3 events=hello,queue,lease,ready,accepted,result,accepted,result,accepted,result,summary statuses=pass,error,pass codes=context-options-differ
 # The external-tool audits on the session wire: the same seam a run
 # uses (the pinned package through the global node toolchain, under
 # the session's grant), the audit riding the ordinary step/result
