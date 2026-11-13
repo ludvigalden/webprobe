@@ -125,6 +125,10 @@ exec-flow-light                  mode=exec doc=flow class=light exit=0
 # its index and bound, each cell its coordinates.
 exec-flow-events                 mode=exec doc=flow class=light exit=0 format=ndjson stdout="type":"flow","message":"cell
 exec-flow-include                mode=exec doc=flow class=light exit=0 format=ndjson stdout="type":"flow","message":"include
+# In a one-shot run a `set` binds like a `let` for the rest of the run;
+# only a session carries it past the segment.
+exec-set-var-light             mode=exec doc=set-var class=light exit=0
+exec-set-var-full              mode=exec doc=set-var class=full exit=0
 exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
 exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
 exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
@@ -527,6 +531,15 @@ session-flow-include-quiet mode=session doc=flow-include-quiet exit=0 events=hel
 session-fail-check         mode=session doc=fail-check exit=1 events=hello,ready,accepted,step,result,summary statuses=fail
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
+# Captures and `let` names are segment-local; `set` is the one binding
+# a session carries to later commands. A capture name is unbound in the
+# next segment (refused, the session continues) and free to bind again;
+# `vars` reads persisted names only. A `set` — wire or document — may
+# replace a persisted name, a `let` may not; a segment vet refuses rolls
+# its wire `set` values back.
+session-set-scope          mode=session doc=set-scope exit=3 events=hello,ready,accepted,result,accepted,result,accepted,result,result,result,summary statuses=pass,invalid,pass,pass,invalid
+session-set-rebind         mode=session doc=set-rebind exit=3 statuses=pass,pass,pass,invalid,pass stdout="vars":{"step":"three"}
+session-set-rollback       mode=session doc=set-rollback exit=3 statuses=pass,invalid,pass,pass stdout="vars":{"token":"retry","fresh":"y"}
 session-init-refused       mode=session doc=init-refused exit=2 skip-record statuses=invalid
 session-provider-callback       mode=session doc=provider-callback exit=0 events=hello,ready,provider_call,step,result,summary statuses=pass provide={"word":"text=hi"}
 session-provider-timeout        mode=session doc=provider-callback-timeout exit=4 events=hello,ready,provider_call,result,summary statuses=infra

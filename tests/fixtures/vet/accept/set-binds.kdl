@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/"; text "css=h1" as=h; set kept "${h}"; expect "${kept}" eq "x" } }

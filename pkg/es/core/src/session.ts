@@ -126,6 +126,7 @@ export interface Session {
 		args: Record<string, unknown>,
 		options?: { as?: string; timeoutMs?: number },
 	): Promise<CommandResult>;
+	/** Read back persisted names: those a segment or a `run` bound with `set`. */
 	vars(...names: string[]): Promise<Record<string, string>>;
 	close(): Promise<SessionSummary>;
 	[Symbol.asyncDispose](): Promise<void>;

@@ -51,7 +51,7 @@ item_type! {
         Har => Har,
         ClosePage => ClosePage,
         FragmentDef => FragmentDef,
-        Let => Let,
+        Let => Let | Set,
         ConstFrom => ConstFrom,
         ReadFile => ReadFile,
         Glob => Glob,

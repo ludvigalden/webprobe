@@ -89,7 +89,7 @@ client-certificate and browser-profile forms: `client-cert`,
 | Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                                            |
 | Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`                                                                                                                       |
 | Network       | `http`, `response`                                                                                                                                                                          |
-| Values        | `let`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                                                 |
+| Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                                          |
 | Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                                    |
 | Opaque script | `eval`, `init-script`                                                                                                                                                                       |
 
@@ -180,6 +180,12 @@ optional read missed, is an error, never an empty value. `${…}`
 interpolates inside `eval` script text too, before the script is
 delivered; `init-script` text stays opaque, and a `${` anywhere in an
 init-script body is refused.
+
+`set <name> <value>` binds like `let` and may stand only at the
+probe's top level, in a `context` or in a `page`; it binds at the
+probe's own scope. In a one-shot run that is the only difference. In a
+`webprobe session` a `set` name is the one binding that outlives its
+segment, and a later `set` may replace it (see `js_packages.md`).
 
 A reference may end in the `url` filter, `${name|url}`, which
 percent-encodes the rendered value as one URL component (every byte

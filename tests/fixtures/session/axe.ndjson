@@ -1,4 +1,4 @@
 {"v":1,"id":"c1","type":"init","version":1,"class":"full","label":"session-audit"}
-{"v":1,"id":"c2","type":"run","kdl":"viewport 800 600\ngoto \"{{BASE}}/\"\naxe tags=\"wcag2a\" as=violations show=value\nexpect \"${violations.count}\" eq 0 label=\"no wcag2a violations on a clean page\""}
+{"v":1,"id":"c2","type":"run","kdl":"viewport 800 600\ngoto \"{{BASE}}/\"\naxe tags=\"wcag2a\" as=found show=value\nexpect \"${found.count}\" eq 0 label=\"no wcag2a violations on a clean page\"\nset violations \"${found}\""}
 {"v":1,"id":"c3","type":"vars","names":["violations"]}
 {"v":1,"id":"c4","type":"close"}

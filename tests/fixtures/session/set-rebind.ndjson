@@ -1,0 +1,7 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"set-rebind"}
+{"v":1,"id":"c2","type":"run","set":{"step":"one"},"kdl":"goto \"{{BASE}}/\"\nexpect \"${step}\" eq \"one\""}
+{"v":1,"id":"c3","type":"run","set":{"step":"two"},"kdl":"expect \"${step}\" eq \"two\" label=\"a wire set replaces a persisted name\""}
+{"v":1,"id":"c4","type":"run","kdl":"set step \"three\"\nexpect \"${step}\" eq \"three\" label=\"a document set replaces it too\""}
+{"v":1,"id":"c5","type":"run","kdl":"let step \"four\"\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c6","type":"vars","names":["step"]}
+{"v":1,"id":"c7","type":"close"}

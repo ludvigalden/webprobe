@@ -41,6 +41,7 @@ schema webprobe version="0" {
         children page
         children matrix
         children let
+        children set
         children const-from
         children read-file
         children glob
@@ -56,6 +57,7 @@ schema webprobe version="0" {
         children matrix
         children http
         children let
+        children set
         children const-from
         children read-file
         children glob
@@ -152,6 +154,7 @@ schema webprobe version="0" {
         children expect-ordered
         children expect-same-set
         children let
+        children set
         children const-from
         children read-file
         children glob

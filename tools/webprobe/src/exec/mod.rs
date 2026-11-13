@@ -301,11 +301,11 @@ pub(crate) struct Execution<'a> {
     pub(crate) browser: Option<PathBuf>,
 }
 
-/// The session-scope bindings a segment sees and leaves: every top-level
-/// capture, `let` and `run` `set` value, held across commands with their
-/// secrecy. The interpreter owns the value type; the session module
+/// The session-scope bindings a segment sees and leaves: every `set`
+/// a segment ran and every `run` `set` value, held across commands with
+/// their secrecy. The interpreter owns the value type; the session module
 /// holds this opaquely.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct SessionScope {
     bindings: BTreeMap<String, (Val, bool)>,
 }
@@ -317,10 +317,6 @@ impl SessionScope {
 
     pub(crate) fn names(&self) -> Vec<String> {
         self.bindings.keys().cloned().collect()
-    }
-
-    pub(crate) fn contains(&self, name: &str) -> bool {
-        self.bindings.contains_key(name)
     }
 
     /// Bind one string value; the caller has already refused a rebind.
@@ -403,7 +399,7 @@ pub(crate) fn execute(
         persistent: program.process.persistent_profile.is_some(),
         ignore_https_errors: program.process.ignore_https_errors,
         session: None,
-        seeded: BTreeSet::new(),
+        persisted: BTreeSet::new(),
         providers: providers.take(),
         external: *external,
         browser: browser.clone(),
@@ -499,7 +495,6 @@ pub(crate) fn execute_segment(
         .filter(|name| scope.secret(name))
         .cloned()
         .collect();
-    let seeded_names: BTreeSet<String> = seeded.keys().cloned().collect();
     // The session's cancellation cell rides with the walk: every abort
     // source has tripped or will trip it beside its boundary flag, and
     // the driver's wait loops observe it within one poll slice.
@@ -547,7 +542,7 @@ pub(crate) fn execute_segment(
         session: Some(SessionMode {
             default_context: true,
         }),
-        seeded: seeded_names,
+        persisted: BTreeSet::new(),
         providers: providers.take(),
         external: *external,
         browser: browser.clone(),
@@ -642,9 +637,8 @@ struct Interp<'a, 'p> {
     ignore_https_errors: bool,
     /// The session modes, `None` for a one-shot walk.
     session: Option<SessionMode>,
-    /// The names a segment was seeded with, so its harvest keeps only
-    /// what it bound itself.
-    seeded: BTreeSet<String>,
+    /// The names a `set` bound: the only ones a session carries on.
+    persisted: BTreeSet<String>,
     /// How a `provider` step is served, when the caller wired one.
     providers: Option<&'p mut dyn webprobe_provider::Host>,
     /// How an external-tool audit step starts children, under the
@@ -3380,9 +3374,33 @@ impl Interp<'_, '_> {
                 name,
                 value,
                 secret,
+                persist,
                 ..
             } => match self.operand(value) {
-                Ok(value) => Ok((name.clone(), value, secret.then(|| SecretSource::Let))),
+                Ok(value) => {
+                    if *persist {
+                        // A `set` binds at the walk's top level, past any
+                        // context frame, and is the one binding a
+                        // session carries on.
+                        let source = secret.then(|| SecretSource::Let);
+                        let rendered = value.render();
+                        if let Some(source) = source {
+                            self.vault.bind(name, source, &rendered);
+                            self.secret_names.insert(name.clone());
+                        }
+                        if let Some(frame) = self.scopes.first_mut() {
+                            frame.insert(name.clone(), value);
+                        }
+                        self.persisted.insert(name.clone());
+                        detail.observed = Some(rendered);
+                        detail.capture =
+                            Some(Capture::new(name.clone(), info.name.clone(), *secret));
+                        detail.duration_ms = Some(elapsed_ms(started));
+                        self.record(Record::new(Status::Ok, None).with_detail(detail));
+                        return Ok(Flow::Next);
+                    }
+                    Ok((name.clone(), value, secret.then(|| SecretSource::Let)))
+                }
                 Err(why) => Err((Code::UnsetVariable, why)),
             },
             Step::Env {
@@ -4276,12 +4294,13 @@ impl Interp<'_, '_> {
         let Some(frame) = self.scopes.first() else {
             return;
         };
-        for (name, value) in frame {
-            if self.seeded.contains(name) {
-                continue;
+        // Captures and `let` names are the segment's own; only what a
+        // `set` bound outlives it.
+        for name in &self.persisted {
+            if let Some(value) = frame.get(name) {
+                let secret = self.secret_names.contains(name);
+                scope.bindings.insert(name.clone(), (value.clone(), secret));
             }
-            let secret = self.secret_names.contains(name);
-            scope.bindings.insert(name.clone(), (value.clone(), secret));
         }
     }
 
@@ -4872,6 +4891,7 @@ fn name_of(step: &Step) -> &str {
         Step::ExpectFields { .. } => "expect-fields",
         Step::ExpectOrdered { .. } => "expect-ordered",
         Step::ExpectSameSet { .. } => "expect-same-set",
+        Step::Let { persist: true, .. } => "set",
         Step::Let { .. } => "let",
         Step::ConstFrom { .. } => "const-from",
         Step::ReadFile { .. } => "read-file",

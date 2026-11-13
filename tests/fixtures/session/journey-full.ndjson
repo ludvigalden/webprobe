@@ -1,4 +1,4 @@
 {"v":1,"id":"c1","type":"init","version":1,"class":"full","label":"journey"}
-{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\ntitle as=page-title"}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\ntitle as=t\nset page-title \"${t}\""}
 {"v":1,"id":"c3","type":"op","op":"expect","args":{"actual":"${page-title}","op":"eq","expected":"exec fixture"}}
 {"v":1,"id":"c4","type":"close"}

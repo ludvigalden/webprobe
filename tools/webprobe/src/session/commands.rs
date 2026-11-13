@@ -142,17 +142,22 @@ impl Runner<'_> {
     /// One `run` command: bind its `set` values, then the segment
     /// pipeline.
     pub(super) fn run(&mut self, id: &str, kdl: &str, set: &[(String, String, bool)]) -> Status {
+        // A wire `set` binds like a document `set`: it persists, and it
+        // may replace a name an earlier command persisted. The scope as
+        // it stood comes back if the segment never ran.
+        let before = self.scope.clone();
         for (name, value, secret) in set {
-            if self.scope.contains(name) {
-                return self.invalid(id, &[format!("`{name}` is already bound in this session")]);
-            }
             if *secret {
                 self.vault()
                     .bind(name, webprobe_report::SecretSource::Param, value);
             }
             self.scope.bind(name, value, *secret);
         }
-        self.segment(id, kdl)
+        let status = self.segment(id, kdl);
+        if status == Status::Invalid {
+            self.scope = before;
+        }
+        status
     }
 
     /// One `op` command: lower the typed op to its KDL node, then the

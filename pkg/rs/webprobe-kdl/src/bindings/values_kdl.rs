@@ -27,6 +27,10 @@ pub(crate) const NODES: &[NodeShape] = &[
         ])
         .record()
         .ty("Let"),
+    NodeShape::new("set")
+        .under(&["probe", "context", "page"])
+        .record()
+        .ty("Let"),
     NodeShape::new("const-from")
         .under(PROBE_CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()

@@ -104,7 +104,18 @@ context asking for the other stance fails only that command with
 context re-entered with options it did not open with fails the same
 way with `context-options-differ`.
 
-Captures from one segment stay bound for later segments. Each segment
+A segment's captures (`as=`) and `let` names belong to that segment
+alone; a later segment can bind the same names afresh. The way a value
+reaches later commands is `set`: `set <name> <value>` at the segment's
+top level, in its `page` or in a `context`, or a `set` entry on the
+`run` command itself. A `set` name persists for the session's life,
+and another `set` of it — from the wire or a later segment — replaces
+the value; a `let` or capture of a persisted name is refused. A
+segment refused at validation binds nothing: its `run` `set` values
+roll back. `vars` (`Session.vars` in `@ludvigalden/webprobe-core`)
+reads persisted names only; naming a capture is refused.
+
+Each segment
 is validated before it touches the browser; a refused segment does not
 end the session, but counts as an error in the session's exit code.
 An infrastructure failure ends the session with exit 4. Otherwise the
@@ -116,8 +127,8 @@ The audit verbs run in sessions exactly as in one-shot runs: an `axe`
 segment step resolves the pinned axe-core through the global node
 toolchain under the session's grant, injects it into the session's own
 page, and reports through the same `step` and `result` events any
-other step uses — no audit-specific event exists. Its bound rows stay
-in the session scope for later commands. `lighthouse` runs the same
+other step uses — no audit-specific event exists. Like any capture its bound rows
+end with the segment; `set` them to keep them for later commands. `lighthouse` runs the same
 way, launching its second browser inside the session's grant, so a
 session that runs it should reserve for two. Both are full-class only
 (a light session refuses them at validation), and a missing toolchain

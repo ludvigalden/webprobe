@@ -43,6 +43,7 @@ const PAGELESS: &[&str] = &[
     "page",
     "matrix",
     "let",
+    "set",
     "const-from",
     "read-file",
     "glob",
@@ -146,11 +147,15 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
             at,
             "`save-body=#true` on a `secret=#true` request would persist a body that is a secret whole; mark the secrets inside it instead".to_owned(),
         ),
-        Item::Let(binding) if binding.secret && !interpolates(&binding.value) => lowering.refuse(
+        Item::Let(binding) | Item::Set(binding)
+            if binding.secret && !interpolates(&binding.value) =>
+        {
+            lowering.refuse(
             Code::SecretLiteral,
             at,
             format!("secret `{}` is a literal; secrets enter through the caller, the environment or a provider", binding.name),
-        ),
+        );
+        }
         _ => {}
     }
 }

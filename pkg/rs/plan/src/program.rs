@@ -646,11 +646,14 @@ pub enum Step {
         expected: Value,
     },
     /// `let`: one binding, from the document or interpolated.
+    /// `let`, or `set` when `persist`: a `set` binds at the walk's
+    /// top level, and a session carries it to later commands.
     Let {
         site: Site,
         name: String,
         value: Value,
         secret: bool,
+        persist: bool,
     },
     ConstFrom {
         site: Site,
@@ -1028,6 +1031,7 @@ const EXECUTORS: &[&str] = &[
     "init-script",
     // Values, flow and providers.
     "let",
+    "set",
     "const-from",
     "read-file",
     "glob",
@@ -1835,11 +1839,12 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             actual: same.actual.clone(),
             expected: same.expected.clone(),
         },
-        ("let", Some(Item::Let(let_))) => Step::Let {
+        ("let" | "set", Some(Item::Let(let_) | Item::Set(let_))) => Step::Let {
             site,
             name: let_.name.as_str().to_owned(),
             value: let_.value.clone(),
             secret: let_.secret,
+            persist: name == "set",
         },
         ("const-from", Some(Item::ConstFrom(from))) => Step::ConstFrom {
             site,

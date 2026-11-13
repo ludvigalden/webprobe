@@ -6,6 +6,7 @@ audit/battery.kdl               0    -
 ax-locator-under-light.kdl      0    -
 axe.kdl                         0    -
 axis-read.kdl                   0    -
+set-binds.kdl                   0    -
 banner-conditional-check.kdl    0    -
 banner-explicit-check.kdl       0    -
 context-scripted-page.kdl       0    -

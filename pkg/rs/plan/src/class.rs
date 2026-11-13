@@ -101,6 +101,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("fragment", Need::None),
     // Values.
     ("let", Need::None),
+    ("set", Need::None),
     ("const-from", Need::None),
     ("read-file", Need::None),
     ("glob", Need::None),

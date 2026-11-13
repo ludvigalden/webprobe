@@ -19,6 +19,9 @@ enum Held {
     Handles,
     /// An `each` loop variable.
     LoopItem,
+    /// A session segment's persisted name, seeded as a `param`: a
+    /// `set` may rebind it, nothing else may.
+    Persisted,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -111,7 +114,12 @@ impl Walker<'_, '_, '_> {
                 _ => None,
             };
             if let Some(name) = name.map(str::to_owned) {
-                self.bind(at, &name, Held::Value);
+                let held = if self.lowering.segment && node.name == "param" {
+                    Held::Persisted
+                } else {
+                    Held::Value
+                };
+                self.bind(at, &name, held);
             }
         }
         for child in children {
@@ -408,7 +416,7 @@ impl Walker<'_, '_, '_> {
         let node = self.lowering.forest.node(at);
         let name = node.name.clone();
         let bound = match name.as_str() {
-            "let" => node.arg(0),
+            "let" | "set" => node.arg(0),
             "field" | "axis" | "param" | "serve" => None,
             _ => node.prop("as"),
         };
@@ -423,6 +431,18 @@ impl Walker<'_, '_, '_> {
     }
 
     fn bind(&mut self, at: At, name: &str, held: Held) {
+        // A `set` overwrites a persisted session name, once per segment:
+        // the seed is replaced, so a second `set` of it is a rebinding.
+        let resets = self.lowering.forest.node(at).name == "set";
+        if resets
+            && let Some(frame) = self.frames.first_mut()
+            && frame
+                .names
+                .get(name)
+                .is_some_and(|binding| binding.held == Held::Persisted)
+        {
+            frame.names.remove(name);
+        }
         if self.lookup(name).is_some() {
             self.lowering.refuse(
                 Code::Rebinding,
@@ -431,13 +451,17 @@ impl Walker<'_, '_, '_> {
             );
             return;
         }
-        self.top().names.insert(
-            name.to_owned(),
-            Binding {
-                definite: true,
-                held,
-            },
-        );
+        let binding = Binding {
+            definite: true,
+            held,
+        };
+        // A `set` binds at the probe's own level wherever it stands, the
+        // level a session carries to its later commands.
+        if resets && let Some(frame) = self.frames.first_mut() {
+            frame.names.insert(name.to_owned(), binding);
+            return;
+        }
+        self.top().names.insert(name.to_owned(), binding);
     }
 
     fn lookup(&self, name: &str) -> Option<Binding> {

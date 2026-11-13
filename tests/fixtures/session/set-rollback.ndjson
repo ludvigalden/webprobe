@@ -1,0 +1,6 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"set-rollback"}
+{"v":1,"id":"c2","type":"run","set":{"token":"first"},"kdl":"goto \"{{BASE}}/\"\nexpect \"${token}\" eq \"first\""}
+{"v":1,"id":"c3","type":"run","set":{"token":"second","fresh":"x"},"kdl":"expect \"${nowhere}\" eq \"1\""}
+{"v":1,"id":"c4","type":"run","set":{"token":"retry","fresh":"y"},"kdl":"expect \"${token}\" eq \"retry\" label=\"a refused segment neither keeps nor burns its names\"\nexpect \"${fresh}\" eq \"y\""}
+{"v":1,"id":"c5","type":"vars","names":["token","fresh"]}
+{"v":1,"id":"c6","type":"close"}

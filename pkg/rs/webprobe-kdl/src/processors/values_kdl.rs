@@ -6,7 +6,14 @@ use super::Item;
 use crate::types::{ConstFrom, EnvRead, Glob, Let, ProviderCall, ReadFile};
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
-    ::kdlith_engine::Handler::record::<Let>(),
+    ::kdlith_engine::Handler::record_with::<Let>(|fields| {
+        ::kdlith_engine::read_fields(fields).map(Item::Let)
+    })
+    .node("let"),
+    ::kdlith_engine::Handler::record_with::<Let>(|fields| {
+        ::kdlith_engine::read_fields(fields).map(Item::Set)
+    })
+    .node("set"),
     ::kdlith_engine::Handler::record::<ConstFrom>(),
     ::kdlith_engine::Handler::record::<ReadFile>(),
     ::kdlith_engine::Handler::record::<Glob>(),

@@ -1,0 +1,11 @@
+// `set` in a one-shot run binds like `let`, for the rest of the run.
+probe "exec-set-var" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        set kept "${heading}"
+        expect "${kept}" eq "Exec fixture" label="a set binds like a let"
+    }
+}

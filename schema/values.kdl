@@ -81,6 +81,15 @@ schema webprobe version="0" {
         field secret property=secret
     }
 
+    // `set` binds like `let`, and in a session its name outlives the
+    // segment: the one way a value reaches a later command.
+    node set role=record type=Let {
+        parents probe context page
+        field name arg=0
+        field value arg=1
+        field secret property=secret
+    }
+
     node const-from role=record type=ConstFrom {
         parents probe context page group if else each repeat fragment in-frame matrix
         field label property=label
