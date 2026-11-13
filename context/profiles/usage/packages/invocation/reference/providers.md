@@ -40,8 +40,8 @@ says which channel answered in its `provider_via` field (`callback` or
 
 ## The provider manifest
 
-The manifest is a KDL file in the consumer's tree. `webprobe run`
-looks for it in this order and uses the first it finds: the
+The manifest is a KDL file in the consumer's tree. `webprobe vet` and
+`webprobe run` look for it in this order and use the first they find: the
 `--providers <file>` flag, then `$WEBPROBE_PROVIDERS`, then
 `webprobe-providers.kdl` in the document root. A `webprobe session`
 discovers it the same way without the flag: the environment, then the
@@ -76,7 +76,11 @@ provider-spec db {
 A document that calls a provider no manifest entry or session claim
 declares is refused at vet (exit 2, `provider-undeclared`); a manifest
 that cannot be read, parsed or contained is refused the same way
-(`provider-manifest-invalid`). `optional=#true` on a provider step is
+(`provider-manifest-invalid`). A manifest named by the flag or the
+environment is checked even when the document calls no provider, so
+`webprobe vet --providers <file>` validates a manifest on its own; the
+root's own file is read only when the document calls a provider.
+`optional=#true` on a provider step is
 refused at vet too: a provider miss is never absorbed into a warn.
 
 ## The subprocess protocol

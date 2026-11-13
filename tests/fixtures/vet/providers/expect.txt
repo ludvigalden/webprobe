@@ -2,9 +2,20 @@
 # (a command leaving the root, an absolute program, a document the
 # schema refuses), and `optional=#true` where no absence can land. A
 # root= option points a case at its manifest tree under manifests/.
+# `vet --providers FILE` validates a named manifest even for a document
+# that calls no provider, and the flag outranks $WEBPROBE_PROVIDERS.
+# manifests/corpus holds the two corpus manifests: the default file name
+# and a custom one, both reachable only through the flag.
 # case                            exit  codes
 provider-undeclared.kdl          2    provider-undeclared
 provider-manifest-escape.kdl     2    provider-manifest-invalid   root=manifests/escape
 provider-manifest-absolute.kdl   2    provider-manifest-invalid   root=manifests/absolute
 provider-manifest-broken.kdl     2    provider-manifest-invalid   root=manifests/broken
 provider-optional.kdl            2    optional-not-applicable
+provider-corpus.kdl              0    -                           args="vet --providers manifests/corpus/webprobe-providers.kdl"
+providers-flag-default-name      0    -                           doc=provider-free.kdl args="vet --providers manifests/corpus/webprobe-providers.kdl"
+providers-flag-custom-name       0    -                           doc=provider-free.kdl args="vet --providers manifests/corpus/custom/custom-name.kdl"
+providers-flag-broken            2    provider-manifest-invalid   doc=provider-free.kdl args="vet --providers manifests/broken/webprobe-providers.kdl" stderr="command under provider-spec occurs 0 times"
+providers-flag-over-env          0    -                           doc=provider-free.kdl args="vet --providers manifests/corpus/custom/custom-name.kdl" providers-env=manifests/broken/webprobe-providers.kdl
+providers-flag-broken-over-env   2    provider-manifest-invalid   doc=provider-free.kdl args="vet --providers manifests/broken/webprobe-providers.kdl" providers-env=manifests/corpus/webprobe-providers.kdl stderr="manifests/broken/webprobe-providers.kdl"
+providers-env-broken             2    provider-manifest-invalid   doc=provider-free.kdl args="vet" providers-env=manifests/broken/webprobe-providers.kdl

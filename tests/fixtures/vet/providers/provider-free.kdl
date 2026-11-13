@@ -1,0 +1,9 @@
+probe "provider-free" {
+    class light
+    base "https://example.test"
+    page {
+        goto "/"
+        text "css=h1" as=title
+        expect "${title}" contains "Example"
+    }
+}

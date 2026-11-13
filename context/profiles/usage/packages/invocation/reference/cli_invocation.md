@@ -28,6 +28,13 @@ Run `webprobe vet` before handing a document to `run`. An invalid
 document is refused before any browser is requested, and `vet` exits
 with 0 (valid), 2 (refused), 4 (infrastructure) or 6 (usage) only.
 
+`vet` takes `--root`, `--engine`, `--format`, `--level` and
+`--providers FILE` with the same meaning as on `run`. A manifest named
+by `--providers` or `$WEBPROBE_PROVIDERS` is validated even when the
+document calls no provider, so `vet --providers FILE` checks a
+standalone manifest under any file name; a manifest that fails is a
+refusal (`provider-manifest-invalid`, exit 2).
+
 `vet` needs no ledger: it mints its interim run id from kernel
 randomness plus a timestamp and records nothing. `run` does need a
 usable ledger location and exits 4 (`ledger-unusable`) without one.

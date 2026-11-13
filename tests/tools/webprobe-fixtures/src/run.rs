@@ -137,6 +137,9 @@ pub(crate) fn run(
     if let Some(level) = case.option("level-env") {
         command.env("WEBPROBE_LEVEL", level);
     }
+    if let Some(manifest) = case.option("providers-env") {
+        command.env("WEBPROBE_PROVIDERS", dir.join(manifest));
+    }
     let arranged = if verb == "run" {
         let mut added = Vec::new();
         let arranged =

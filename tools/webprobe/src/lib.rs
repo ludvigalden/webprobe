@@ -167,7 +167,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Validate the document on stdin without leasing a browser
-    Vet(Output),
+    Vet(VetArgs),
     /// Validate the document on stdin, lease a browser and run it
     Run(run::RunArgs),
     /// Install and list webprobe's own browser builds
@@ -192,6 +192,18 @@ enum Command {
     /// Compare two captured runs' step results, aligned by step path;
     /// read-only over the run trees
     Diff(diff::DiffArgs),
+}
+
+/// `vet`'s flags: the shared output flags and the manifest source.
+#[derive(Args)]
+struct VetArgs {
+    #[command(flatten)]
+    output: Output,
+    /// The provider manifest to validate with the document, overriding
+    /// `$WEBPROBE_PROVIDERS` and the document root's own
+    /// `webprobe-providers.kdl`
+    #[arg(long, value_name = "FILE")]
+    providers: Option<PathBuf>,
 }
 
 /// The output flags `vet` and `run` share.
@@ -276,7 +288,7 @@ pub fn run() -> Exit {
         }
         match Cli::try_parse() {
             Ok(cli) => match cli.command {
-                Command::Vet(output) => vet(output, shared),
+                Command::Vet(args) => vet(args, shared),
                 Command::Run(args) => run::run(args, shared),
                 Command::Browsers(args) => browsers::browsers(args, shared),
                 Command::Prune(args) => prune::prune(args, shared),
@@ -493,13 +505,16 @@ pub(crate) struct Accepted {
 /// Run one vet. The level shapes only the terminal; the run tree gets
 /// every event at trace level. The verdict is recorded before the
 /// terminal is written, so a blocked terminal never hides it.
-fn vet(output: Output, shared: &Shared) -> Exit {
+fn vet(args: VetArgs, shared: &Shared) -> Exit {
+    let VetArgs { output, providers } = args;
     let Some((root, level)) = output_usage("vet", &output, shared) else {
         return Exit::Usage;
     };
     let vault = interrupt::lock(shared).secrets.clone();
     let outcome = match engine_flag_or_env(output.engine) {
-        Ok(engine) => vet_document(root, shared, None, None, engine, &[]).map(|(vetted, _)| vetted),
+        Ok(engine) => {
+            vet_document(root, shared, None, providers, engine, &[]).map(|(vetted, _)| vetted)
+        }
         Err(message) => {
             decide_usage(shared, &message);
             eprintln!("webprobe: {message}");

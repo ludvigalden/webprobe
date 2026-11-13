@@ -1,0 +1,11 @@
+provider-spec inbox {
+    command "tools/inbox-provider" "--profile" "test"
+    env-pass INBOX_API_TOKEN
+    timeout-ms 30000
+    secret-ops otp
+    ops otp message
+}
+provider-spec db {
+    command "python3" "tools/db-provider.py"
+    timeout-ms 10000
+}

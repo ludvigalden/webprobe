@@ -27,6 +27,8 @@ The options are:
 - `runs=<n>` sets how many run directories must exist afterwards.
 - `args="…"` replaces the command line.
 - `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
+- `providers-env=<file>` sets `WEBPROBE_PROVIDERS` to that file,
+  relative to the manifest's directory.
 - `stdout=` and `stderr=` give text the stream must contain;
   `stdout-lacks=` gives text stdout must not contain.
 - `levels=all` runs the case at all twelve `--format` × `--level`

@@ -1,0 +1,10 @@
+probe "provider-corpus" {
+    class light
+    base "https://example.test"
+    page {
+        goto "/"
+        provider inbox otp as=code
+        provider db row as=row
+        expect "${row}" eq "1"
+    }
+}
