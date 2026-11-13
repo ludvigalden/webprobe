@@ -6,7 +6,7 @@ probe "schema-draft-snippets" {
     read-file "assets/sitemap.txt" format=lines as=urls
     glob "assets/media/*.webp" as=media
     context main {
-        init-script file="fixtures/clock.js" reason="frozen calendar today"
+        init-script file="assets/clock.js" reason="frozen calendar today"
         page {
             goto "https://site.example.test/"
             wait-at-least 1200 reason="hover intent delay plus settle"

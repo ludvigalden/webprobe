@@ -98,8 +98,6 @@ codes! {
         "a list comparison whose actual operand is not a list at run time";
     CountExpectedInvalid => "count-expected-invalid", Error,
         "a `count-eq` whose expected operand is not a nonnegative integer at run time";
-    HostFileMissing => "host-file-missing", Error,
-        "a host file an `upload`, `route`, `http` or `init-script` step names does not exist under the root";
     DriverCapabilityRefused => "driver-capability-refused", Error,
         "the driver refused a step its browser class cannot perform";
     KeyUnsupported => "key-unsupported", Error,

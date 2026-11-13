@@ -16,6 +16,7 @@ eval-interp.kdl                 0    -
 frame-box.kdl                   0    -
 host-input-snippets.kdl         0    -
 host-reads-pre-lease.kdl        0    -      run-json="assets/cells/large.txt"
+host-deliveries-pre-lease.kdl   0    -      run-json="cb6135ba82b6e358154d7a9b44f27979a7fff9156d95900326a00683c313d65a"
 http-capture.kdl                0    -
 http-save-body.kdl              0    -
 hover-pill-matrix.kdl           0    -

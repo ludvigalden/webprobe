@@ -1,0 +1,1 @@
+probe "b" { context c { route "**/app.js" fulfill body-file="host/missing.js"; page { goto "https://a.test/"; expect "1" eq 1 } } }

@@ -203,6 +203,9 @@ exec-engine-webkit-fragment       mode=exec doc=nav-fragment class=full args=--e
 exec-engine-webkit-dead-origin   mode=exec doc=engine-dead-origin class=full args=--engine,webkit exit=3 codes=navigation-failed
 exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light,in-frame-unsupported-under-light
 exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
+# An upload file is read and digested at vet; the browser takes it by
+# path once its bytes still match the digest.
+exec-upload-digest               mode=exec doc=fw9 exit=0 args=--class,full run-json="path":"tests/fixtures/drive/exec.html","sha256":"501ebbf3007428f9886a2ebc439ea051c306cd1ea05e091c1035ef3ece396c5c"
 # A held Shift types the shifted character on both classes: `Shift+b`
 # types `B` and `Shift+1` types `!`, while the unshifted keys around
 # them stay as written.
@@ -303,6 +306,9 @@ exec-fields-record-full          mode=exec doc=fields-record class=full exit=0 s
 exec-fields-record-fail          mode=exec doc=fields-record-fail exit=1 serves=1
 exec-light-sequential-light       mode=exec doc=light-sequential exit=0 serves=1
 exec-network-full                 mode=exec doc=network class=full exit=0 serves=1
+# A route's body-file is read at vet, before the lease: run.json records
+# its path and digest, and the route fulfils the bytes vet read.
+exec-route-body-digest            mode=exec doc=network class=full exit=0 serves=1 run-json="path":"tests/fixtures/drive/data/route-body.js","sha256":"22832a5b0429c5a5c1351ce5d7d621534cf522e4d53a05edfea436036abee46f"
 # A response container over a reply with no body reads back the status
 # and an empty body from its headers, never infra exit 4.
 exec-response-empty-light         mode=exec doc=response-empty exit=0 serves=1
@@ -600,6 +606,9 @@ session-set-secret-short   mode=session doc=set-secret-short exit=3 statuses=inv
 # file refuses the command as invalid, as any vet refusal does there,
 # and the next command's present file reads.
 session-host-missing       mode=session doc=host-missing exit=3 statuses=invalid,pass stdout=host-file-missing
+# A delivered file is vetted the same way: an `http` body-file that is
+# missing refuses its command as invalid before anything is sent.
+session-host-delivery-missing mode=session doc=host-delivery-missing exit=3 statuses=invalid,pass stdout=host-file-missing
 # Captures and `let` names are segment-local; `set` is the one binding
 # a session carries to later commands. A capture name is unbound in the
 # next segment (refused, the session continues) and free to bind again;

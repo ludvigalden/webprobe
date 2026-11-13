@@ -1,5 +1,6 @@
-//! The host reads — `const-from`, `read-file` and `glob` — resolved and
-//! read before the lease; the interpreter binds only what was read here.
+//! The host reads — `const-from`, `read-file`, `glob`, and the files of
+//! `upload`, `body-file` and `init-script file=` — resolved and read
+//! before the lease; the interpreter uses only what was read here.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -25,7 +26,19 @@ pub(crate) struct HostRead {
     pub(crate) site: Site,
     pub(crate) verb: &'static str,
     pub(crate) files: Vec<HostFile>,
-    value: Val,
+    taken: Taken,
+}
+
+/// What a host read hands the interpreter.
+#[derive(Clone, Debug)]
+enum Taken {
+    /// The bound value of a values read.
+    Value(Val),
+    /// The bytes a `body-file` or `init-script file=` delivers.
+    Bytes(Vec<u8>),
+    /// An `upload` file, handed to the browser by path; its digest is
+    /// what the interpreter checks the file against.
+    Upload,
 }
 
 /// Every host read of a document, keyed by its site and its path as
@@ -37,9 +50,31 @@ pub(crate) struct HostReads(BTreeMap<(Site, String), HostRead>);
 impl HostReads {
     /// The value the read at `site` took from `path`, when it was read.
     pub(super) fn value(&self, site: &Site, path: &str) -> Option<&Val> {
-        self.0
-            .get(&(site.clone(), path.to_owned()))
-            .map(|read| &read.value)
+        match &self.get(site, path)?.taken {
+            Taken::Value(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// The bytes the read at `site` took from `path`, when it was read.
+    pub(super) fn bytes(&self, site: &Site, path: &str) -> Option<&[u8]> {
+        match &self.get(site, path)?.taken {
+            Taken::Bytes(bytes) => Some(bytes),
+            _ => None,
+        }
+    }
+
+    /// The digest the `upload` at `site` took of `path`, when it was read.
+    pub(super) fn upload_digest(&self, site: &Site, path: &str) -> Option<&str> {
+        let read = self.get(site, path)?;
+        match (&read.taken, read.files.as_slice()) {
+            (Taken::Upload, [file]) => Some(&file.sha256),
+            _ => None,
+        }
+    }
+
+    fn get(&self, site: &Site, path: &str) -> Option<&HostRead> {
+        self.0.get(&(site.clone(), path.to_owned()))
     }
 
     pub(crate) fn reads(&self) -> impl Iterator<Item = &HostRead> {
@@ -181,6 +216,10 @@ impl Pass {
                     }
                     self.walk(children, &mut inner);
                 }
+                Step::Upload { .. }
+                | Step::Route { .. }
+                | Step::Http { .. }
+                | Step::InitScript { .. } => self.files(step, known),
                 other => {
                     if let Some(children) = children_of(other) {
                         self.walk(children, known);
@@ -188,6 +227,127 @@ impl Pass {
                 }
             }
         }
+    }
+
+    /// Read the files one `upload`, `route`, `http` or `init-script`
+    /// delivers, or refuse them.
+    fn files(&mut self, step: &Step, known: &Known) {
+        match step {
+            Step::Upload { site, files, .. } => {
+                for path in files {
+                    self.deliver(site, "upload", path, known, |_| Ok(Taken::Upload));
+                }
+            }
+            Step::Route {
+                site,
+                body_file: Some(path),
+                ..
+            } => self.deliver(site, "route", path, known, |bytes| Ok(Taken::Bytes(bytes))),
+            Step::Http {
+                site,
+                body: None,
+                body_file: Some(path),
+                ..
+            } => self.deliver(site, "http", path, known, |bytes| Ok(Taken::Bytes(bytes))),
+            Step::InitScript {
+                site,
+                script: None,
+                file,
+                ..
+            } => {
+                match file {
+                    Some(path) => self.deliver(site, "init-script", path, known, |bytes| {
+                        match std::str::from_utf8(&bytes) {
+                            Ok(_) => Ok(Taken::Bytes(bytes)),
+                            Err(_) => Err("it is not utf-8 script text".to_owned()),
+                        }
+                    }),
+                    None => self.refuse(
+                        site,
+                        Code::HostFileMissing,
+                        "the `init-script` names neither script text nor a `file=`".to_owned(),
+                    ),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Read one delivered file whole, kept as `take` makes of its bytes.
+    fn deliver(
+        &mut self,
+        site: &Site,
+        verb: &'static str,
+        path: &str,
+        known: &Known,
+        take: impl FnOnce(Vec<u8>) -> Result<Taken, String>,
+    ) {
+        let Some((key, rendered)) = self.resolve(site, verb, path, known) else {
+            return;
+        };
+        let read = self.file(&rendered).and_then(|(bytes, file)| {
+            take(bytes)
+                .map(|taken| (taken, vec![file]))
+                .map_err(|why| (Code::HostReadUnmatched, format!("{rendered:?}: {why}")))
+        });
+        match read {
+            Ok((taken, files)) => {
+                self.reads.0.insert(
+                    key,
+                    HostRead {
+                        site: site.clone(),
+                        verb,
+                        files,
+                        taken,
+                    },
+                );
+            }
+            Err((code, why)) => self.refuse(site, code, format!("`{verb}`: {why}")),
+        }
+    }
+
+    /// One host path rendered and checked to stay a relative path, with
+    /// its read key; `None` when it was refused or was already read.
+    fn resolve(
+        &mut self,
+        site: &Site,
+        verb: &str,
+        path: &str,
+        known: &Known,
+    ) -> Option<((Site, String), String)> {
+        let rendered = match render(path, known) {
+            Ok(rendered) => rendered,
+            Err(reference) => {
+                self.refuse(
+                    site,
+                    Code::HostPathUnresolved,
+                    format!(
+                        "`{verb} {path:?}` interpolates `{reference}`, known only once the run \
+                         executes; a host path may use literals, params, plain `let` values and \
+                         matrix axes, all read before the lease"
+                    ),
+                );
+                return None;
+            }
+        };
+        let key = (site.clone(), rendered.clone());
+        if self.reads.0.contains_key(&key) {
+            return None;
+        }
+        // An interpolated value may spell what the schema refuses in a
+        // written path.
+        if Path::new(&rendered)
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            self.refuse(
+                site,
+                Code::PathEscapesRoot,
+                format!("`{verb} {path:?}` renders {rendered:?}, which leaves the document root"),
+            );
+            return None;
+        }
+        Some((key, rendered))
     }
 
     /// Read one host read, or refuse it.
@@ -198,36 +358,9 @@ impl Pass {
             Step::Glob { site, pattern, .. } => (site, "glob", pattern),
             _ => return,
         };
-        let rendered = match render(path, known) {
-            Ok(rendered) => rendered,
-            Err(reference) => {
-                return self.refuse(
-                    site,
-                    Code::HostPathUnresolved,
-                    format!(
-                        "`{verb} {path:?}` interpolates `{reference}`, known only once the run \
-                         executes; a host path may use literals, params, plain `let` values and \
-                         matrix axes, all read before the lease"
-                    ),
-                );
-            }
-        };
-        let key = (site.clone(), rendered.clone());
-        if self.reads.0.contains_key(&key) {
+        let Some((key, rendered)) = self.resolve(site, verb, path, known) else {
             return;
-        }
-        // An interpolated value may spell what the schema refuses in a
-        // written path.
-        if Path::new(&rendered)
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_)))
-        {
-            return self.refuse(
-                site,
-                Code::PathEscapesRoot,
-                format!("`{verb} {path:?}` renders {rendered:?}, which leaves the document root"),
-            );
-        }
+        };
         let read = match step {
             Step::ReadFile { format, .. } => self.file(&rendered).and_then(|(bytes, file)| {
                 file_value(&bytes, *format)
@@ -261,7 +394,7 @@ impl Pass {
                         site: site.clone(),
                         verb,
                         files,
-                        value,
+                        taken: Taken::Value(value),
                     },
                 );
             }

@@ -64,18 +64,24 @@ set either. Misused flags exit 6 before stdin is read.
 
 ## The document root
 
-Imports and host-file reads (`const-from`, `read-file`, `glob`) resolve
-against one document root, chosen in this order: `--root`, then the
+Imports and host-file reads resolve against one document root, chosen in this order: `--root`, then the
 document's `root` header item, then the working directory. Paths are
 relative; an absolute path, a `.` or `..` segment, or a path that leaves
 the root after symlinks are resolved is refused. Imports go one level
 deep: an imported fragment file cannot import further.
 
-Every host read is resolved and read by `vet`, before any lease, so the
-files must be present under the root when the document is vetted. A
-missing file (`host-file-missing`), a `glob` matching no file, or a
-`json-path` or `pattern` selecting nothing (`host-read-unmatched`) is a
-refusal at exit 2, never a run-time error. A host path may interpolate
+The host reads are the values reads (`const-from`, `read-file`,
+`glob`) and the files a step delivers: each `upload` file, a `route` or
+`http` `body-file`, and an `init-script file=`. Every host read is
+resolved and read by `vet`, before any lease, so the files must be
+present under the root when the document is vetted. A missing file, or
+an `init-script` naming neither script text nor a file
+(`host-file-missing`), a `glob` matching no file, a `json-path` or
+`pattern` selecting nothing, or an `init-script` file that is not UTF-8
+(`host-read-unmatched`) is a refusal at exit 2, never a run-time error.
+A run delivers the bytes vet read; an `upload` hands the browser the
+file by path, so a file whose bytes changed after vet fails the run as
+infrastructure (exit 4). A host path may interpolate
 only values known before the lease: params (their default or
 `--set`), plain `let` values and matrix axes. One built from a capture,
 an `env` read, a provider answer, a loop variable or a secret is

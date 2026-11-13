@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"host-delivery-missing"}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\nhttp POST \"{{BASE}}/\" body-file=\"tests/fixtures/drive/data/missing.json\" as=sent\nexpect \"${sent.status}\" ne 0"}
+{"v":1,"id":"c3","type":"run","kdl":"goto \"{{BASE}}/\"\nexpect \"1\" eq \"1\" label=\"the session continues past an invalid segment\""}
+{"v":1,"id":"c4","type":"close"}

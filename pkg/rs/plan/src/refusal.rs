@@ -115,7 +115,7 @@ codes! {
     PathEscapesRoot => "path-escapes-root",
         "a host path that resolves outside the document root";
     HostFileMissing => "host-file-missing",
-        "a `const-from` or `read-file` file that does not exist or cannot be read under the document root";
+        "a host file a `const-from`, `read-file`, `upload`, `body-file` or `init-script` names that does not exist or cannot be read under the document root, or an `init-script` naming neither text nor a file";
     HostReadUnmatched => "host-read-unmatched",
         "a host read that selects nothing: a `glob` matching no file, a `json-path` or `pattern` selecting nothing, a file that is not the format named";
     HostPathUnresolved => "host-path-unresolved",

@@ -1,0 +1,1 @@
+probe "b" { context c { init-script file="host/missing.js" reason="r"; page { goto "https://a.test/"; expect "1" eq 1 } } }

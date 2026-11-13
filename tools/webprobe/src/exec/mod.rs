@@ -2010,19 +2010,19 @@ impl Interp<'_, '_> {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
             },
-            Step::Upload { target, files, .. } => {
+            Step::Upload {
+                site,
+                target,
+                files,
+                ..
+            } => {
                 let resolved = match self.interp(target) {
                     Ok(target) => target,
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
                 let mut paths = Vec::new();
                 for file in files {
-                    match self.host_path(file) {
-                        Ok(path) => paths.push(path),
-                        Err(why) => {
-                            return self.error_flow(detail, &info, Code::HostFileMissing, why);
-                        }
-                    }
+                    paths.push(self.upload_path(site, &info, file)?);
                 }
                 self.driver.upload(&resolved, &paths)
             }
@@ -2217,10 +2217,7 @@ impl Interp<'_, '_> {
                 Ok(text) => Some(text.into_bytes()),
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             },
-            (None, Some(file)) => match self.host_file(file) {
-                Ok(bytes) => Some(bytes),
-                Err(why) => return self.error_flow(detail, &info, Code::HostFileMissing, why),
-            },
+            (None, Some(file)) => Some(self.delivered(site_of(step), &info, file)?),
             _ => None,
         };
         let cookies = match self.driver.read_cookies(None, Some(&url)) {
@@ -3031,29 +3028,22 @@ impl Interp<'_, '_> {
         let mut detail = self.detail(&info);
         let text = match (script, file) {
             (Some(script), _) => script.clone(),
-            (None, Some(file)) => match self.host_file(file) {
-                Ok(bytes) => match String::from_utf8(bytes) {
-                    Ok(text) => text,
-                    Err(_) => {
-                        return self.error_flow(
-                            detail,
-                            &info,
-                            Code::HostFileMissing,
-                            format!("{file:?} is not utf-8 script text"),
-                        );
-                    }
-                },
-                Err(why) => {
-                    return self.error_flow(detail, &info, Code::HostFileMissing, why);
-                }
-            },
+            (None, Some(file)) => {
+                let bytes = self.delivered(site_of(step), &info, file)?;
+                String::from_utf8(bytes).map_err(|_| {
+                    Failure::infra(format!(
+                        "`{}` at line {}: the file vet read is not utf-8 script text",
+                        info.name,
+                        site_of(step).line
+                    ))
+                })?
+            }
             _ => {
-                return self.error_flow(
-                    detail,
-                    &info,
-                    Code::HostFileMissing,
-                    "the init-script names neither script text nor a file".to_owned(),
-                );
+                return Err(Failure::infra(format!(
+                    "`{}` at line {} names no script, and vet did not refuse it",
+                    info.name,
+                    site_of(step).line
+                )));
             }
         };
         match self.driver.add_init_script(&text) {
@@ -3446,12 +3436,7 @@ impl Interp<'_, '_> {
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
                 let body = match body_file {
-                    Some(file) => match self.host_file(file) {
-                        Ok(bytes) => bytes,
-                        Err(why) => {
-                            return self.error_flow(detail, &info, Code::HostFileMissing, why);
-                        }
-                    },
+                    Some(file) => self.delivered(site_of(step), &info, file)?,
                     None => Vec::new(),
                 };
                 self.driver
@@ -4773,24 +4758,55 @@ impl Interp<'_, '_> {
         Ok((self.operand(actual)?, self.operand(expected)?))
     }
 
-    /// One host path, resolved under the document root and read whole.
-    /// A path that escapes or names nothing is a named step error.
-    fn host_file(&self, path: &str) -> Result<Vec<u8>, String> {
-        let real = self.host_path(path)?;
-        std::fs::read(&real).map_err(|_| format!("`{path}` cannot be read"))
+    /// The bytes vet read for the file the step at `site` delivers. Vet
+    /// refused any it could not read, so a miss is the plan and the run
+    /// disagreeing, never a document error.
+    fn delivered(&self, site: &Site, info: &Info, path: &str) -> Result<Vec<u8>, Failure> {
+        self.interp(path)
+            .ok()
+            .and_then(|path| self.hosts.bytes(site, &path))
+            .map(<[u8]>::to_vec)
+            .ok_or_else(|| {
+                Failure::infra(format!(
+                    "`{}` at line {} delivers {path:?}, which was not read before the lease",
+                    info.name, site.line
+                ))
+            })
     }
 
-    /// One host path, resolved to its canonical absolute form under the
-    /// document root; a path that escapes or names nothing is an error.
-    fn host_path(&self, path: &str) -> Result<PathBuf, String> {
-        let joined = self.root.join(path);
-        let real = joined
+    /// The canonical path of one `upload` file. The browser takes the
+    /// file by path, so it is read again here and must still hold the
+    /// bytes vet digested; anything else fails the run as
+    /// infrastructure.
+    fn upload_path(&self, site: &Site, info: &Info, path: &str) -> Result<PathBuf, Failure> {
+        let unread = || {
+            Failure::infra(format!(
+                "`{}` at line {} uploads {path:?}, which was not read before the lease",
+                info.name, site.line
+            ))
+        };
+        let rendered = self.interp(path).map_err(|_| unread())?;
+        let digest = self
+            .hosts
+            .upload_digest(site, &rendered)
+            .ok_or_else(unread)?;
+        let real = self
+            .root
+            .join(&rendered)
             .canonicalize()
-            .map_err(|_| format!("`{path}` does not resolve under the document root"))?;
-        if !real.starts_with(&self.root) {
-            return Err(format!("`{path}` resolves outside the document root"));
+            .ok()
+            .filter(|real| real.starts_with(&self.root));
+        let now = real
+            .as_ref()
+            .and_then(|real| std::fs::read(real).ok())
+            .map(|bytes| crate::input::sha256(&bytes));
+        match (real, now) {
+            (Some(real), Some(now)) if now == digest => Ok(real),
+            _ => Err(Failure::infra(format!(
+                "`{}` at line {}: {rendered:?} no longer holds the bytes vet read before the lease",
+                info.name, site.line
+            ))),
         }
-        Ok(real)
     }
 
     /// The run's verdict from its records, the leak scan over its

@@ -1,0 +1,1 @@
+probe "b" { env "UPLOAD_DIR" as=dir; page { goto "https://a.test/"; upload "css=#file" "${dir}/meta.json"; expect "1" eq 1 } }

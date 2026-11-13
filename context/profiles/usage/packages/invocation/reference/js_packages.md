@@ -134,7 +134,7 @@ counts it as an error. `vars` (`Session.vars` in `@ludvigalden/webprobe-core`)
 reads persisted names only; naming a capture is refused.
 
 Each segment
-is validated before it touches the browser, its host reads included; a refused segment does not
+is validated before it touches the browser, its host reads and delivered files included; a refused segment does not
 end the session, but counts as an error in the session's exit code.
 An infrastructure failure ends the session with exit 4. Otherwise the
 session exits with the same precedence as a one-shot run, computed over
