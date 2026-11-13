@@ -78,7 +78,8 @@ grows additively only.
 runs/<runid>/
 ├── input.kdl        the stdin bytes, verbatim
 ├── run.json         provenance: run id, input digests, root, class, lease,
-│                    timings, exit, the resolved browser and how it was chosen
+│                    timings, exit, the resolved browser and how it was chosen,
+│                    the nested-loop worst case (`loop_iterations`)
 ├── events.ndjson    the per-step event stream, always at trace level
 ├── result.json      the end-of-run document, byte-identical to
 │                    `--format json --level trace` output

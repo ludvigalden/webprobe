@@ -48,6 +48,8 @@ locator-predicate.kdl                2    locator-predicate
 locator-regex.kdl                    2    locator-regex
 locator-schema.kdl                   2    KDLITH-BND003
 loop-escape.kdl                      2    unbound-variable
+loop-ceiling.kdl                     2    loop-ceiling-exceeded  stderr="10001 iterations"
+loop-ceiling-include.kdl             2    loop-ceiling-exceeded  stderr="10100 iterations along `matrix` of 20 cells"
 loop-zero.kdl                        2    loop-bound-zero
 retry-until-condition.kdl           2    KDLITH-BND002,KDLITH-BND004
 maybe-unbound.kdl                    2    unbound-variable

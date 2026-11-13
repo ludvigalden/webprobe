@@ -1,5 +1,6 @@
 //! Lowering a typed reading into a validated plan.
 
+mod loops;
 mod paths;
 mod scope;
 mod steps;
@@ -27,6 +28,7 @@ pub struct Plan {
     reserve: Option<ReserveDecl>,
     client_cert: bool,
     run_timeout_ms: Option<u64>,
+    loop_iterations: u64,
     program: Program,
 }
 
@@ -81,6 +83,13 @@ impl Plan {
     /// Whether a context the run reaches presents a client certificate.
     pub fn client_cert(&self) -> bool {
         self.client_cert
+    }
+
+    /// The worst-case iteration count of the document's nested loops:
+    /// the largest product of loop bounds along one nesting path, 1
+    /// when the document has no loop.
+    pub fn loop_iterations(&self) -> u64 {
+        self.loop_iterations
     }
 
     /// The executable program of the document.
@@ -271,6 +280,7 @@ fn lower_document(
     lowering.structure();
     let expanded = lowering.expand()?;
     lowering.axes(&expanded);
+    let loop_iterations = loops::check(&mut lowering)?;
     lowering.classes(&header, &expanded, light);
     lowering.engines(&header, &expanded, engine);
     lowering.forbidden(&header, &expanded);
@@ -318,6 +328,7 @@ fn lower_document(
         reserve: header.reserve,
         client_cert,
         run_timeout_ms: header.run_timeout_ms,
+        loop_iterations,
         program,
     })
 }

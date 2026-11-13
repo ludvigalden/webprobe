@@ -909,6 +909,7 @@ pub(crate) fn vet_document(
             };
             if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
                 provenance.set_class(&class, source);
+                provenance.set_loop_iterations(plan.loop_iterations());
             }
             let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
             let mut verdict = VerdictRecord::new(Exit::Pass)

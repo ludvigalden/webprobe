@@ -244,8 +244,14 @@ and any other filter name is refused at vet (`interpolation-malformed`).
 An encoded secret stays redacted like its literal form.
 
 There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
-a count. `if` takes one comparison; nest `if` blocks to combine
-conditions. Reuse comes from fragments: `include <alias>.<fragment>`,
+a count. Vet multiplies the bounds of nested loops along every nesting
+path — each `each limit=`, `repeat` count, `retry-until max=` and
+matrix cell count, through included fragments at every place they are
+included — and refuses a document whose worst case exceeds 10,000
+iterations (`loop-ceiling-exceeded`, naming the path and the product).
+The ceiling is fixed; no header raises it. `run.json` records the
+worst case as `loop_iterations`. `if` takes one comparison; nest `if`
+blocks to combine conditions. Reuse comes from fragments: `include <alias>.<fragment>`,
 with `input` children supplying the fragment's values.
 
 Secret values never appear as literals in a document. They enter

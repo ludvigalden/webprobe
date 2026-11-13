@@ -66,6 +66,7 @@ screenshot-one-of              refusals/screenshot-none.kdl
 tol-without-approx             refusals/tol.kdl
 optional-not-applicable        refusals/optional-na.kdl
 loop-bound-zero                refusals/loop-zero.kdl
+loop-ceiling-exceeded          refusals/loop-ceiling.kdl
 retry-until-condition-missing     refusals/retry-until-condition.kdl via=KDLITH-BND002
 locator-malformed              refusals/locator-malformed.kdl
 locator-ordinal                refusals/locator-ordinal.kdl

@@ -23,6 +23,7 @@ if-else-binds.kdl               0    -
 import-fragment.kdl             0    -      stdout="1 imports"
 list-to-detail.kdl              0    -
 locator-forms.kdl               0    -
+loop-ceiling-at.kdl             0    -      run-json=": 10000"
 loops.kdl                       0    -
 minimal.kdl                     0    -      levels=all
 provider-call.kdl               0    -

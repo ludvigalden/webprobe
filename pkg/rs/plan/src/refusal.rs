@@ -156,6 +156,8 @@ codes! {
         "`optional=#true` on a read that has no absence to absorb";
     LoopBoundZero => "loop-bound-zero",
         "a loop bound of zero";
+    LoopCeilingExceeded => "loop-ceiling-exceeded",
+        "nested loops whose worst-case iteration count, the product of the bounds along one nesting path, exceeds the fixed ceiling";
     RetryUntilConditionMissing => "retry-until-condition-missing",
         "a `retry-until` with no `until` condition to retry toward";
     LocatorMalformed => "locator-malformed",

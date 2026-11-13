@@ -22,3 +22,9 @@ pub const IMPORT_MAX_COUNT: usize = 64;
 
 /// The deepest chain of fragments including fragments.
 pub const INCLUDE_MAX_DEPTH: usize = 16;
+
+/// The most iterations nested loops may multiply to along one nesting
+/// path: the product of every `each limit=`, `repeat` count,
+/// `retry-until max=` and matrix cell count from the document's top to
+/// the innermost loop, across includes. Fixed; no header raises it.
+pub const LOOP_ITERATIONS_MAX: u64 = 10_000;

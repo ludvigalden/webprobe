@@ -1,0 +1,1 @@
+probe "b" { page { goto "https://a.test/"; list "css=a" as=l { field h attr "href" }; repeat 100 { each "${l}" as=i limit=100 { print "${i.h}" } }; expect "1" eq 1 } }

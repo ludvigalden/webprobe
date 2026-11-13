@@ -229,6 +229,12 @@ impl Provenance {
         self.value["class_source"] = json!(source);
     }
 
+    /// The worst-case iteration count of the document's nested loops,
+    /// as vet computed it.
+    pub(crate) fn set_loop_iterations(&mut self, iterations: u64) {
+        self.value["loop_iterations"] = json!(iterations);
+    }
+
     /// The `har` header's captured artifact, once its bytes landed.
     pub(crate) fn set_har(&mut self, sha256: &str) {
         self.value["har"] = json!({ "path": "net/har.har", "sha256": sha256 });
