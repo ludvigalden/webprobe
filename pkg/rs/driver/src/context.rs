@@ -1159,8 +1159,10 @@ impl CdpPage {
 /// by the rules it shares with the driver. It ends with the transport,
 /// like every subscriber.
 fn spawn_router(session: Session, rules: Arc<Mutex<Vec<RouteRule>>>) {
+    // Subscribed before the thread runs: a page released from a start
+    // pause can pause its first request before a late subscriber exists.
+    let paused = session.subscribe("Fetch.requestPaused");
     std::thread::spawn(move || {
-        let paused = session.subscribe("Fetch.requestPaused");
         while let Ok(event) = paused.recv() {
             if let Some(theirs) = event.session_id.as_deref()
                 && theirs != session.session_id.as_str()
@@ -1264,26 +1266,6 @@ pub(crate) struct PageSetup {
     policy: crate::page::ContextPolicy,
 }
 
-impl PageSetup {
-    /// The first setup item that must reach a page before its document
-    /// loads to hold at all, if the context carries one.
-    pub(crate) fn before_document(&self) -> Option<&'static str> {
-        if !self.init_scripts.is_empty() {
-            Some("init-script")
-        } else if self.routes.is_some() {
-            Some("route")
-        } else if !self.extra_headers.is_empty() {
-            Some("extra-headers")
-        } else if self.policy.blocks_service_workers() {
-            Some("service-workers block")
-        } else if self.policy.ignore_https_errors {
-            Some("ignore-https-errors")
-        } else {
-            None
-        }
-    }
-}
-
 /// Set a freshly attached page's session up as its context asks, before
 /// any of its documents runs a script; answers the watches it armed.
 pub(crate) fn prepare(
@@ -1321,9 +1303,92 @@ pub(crate) fn prepare(
     Ok(watches)
 }
 
+/// Set up a page that is paused at its start (a popup the browser
+/// auto-attached) and release it. A paused target answers nothing until
+/// it runs, yet takes every command sent before the release in order, so
+/// the whole setup goes on the wire first and the answers are read after:
+/// awaiting each command in turn would wait on the pause forever.
+pub(crate) fn prepare_paused(
+    session: &Session,
+    setup: &PageSetup,
+) -> Result<crate::waits::Watches, PageError> {
+    let mut commands: Vec<(&str, Json)> = vec![
+        ("Runtime.enable", json!({})),
+        ("Page.enable", json!({})),
+        ("Log.enable", json!({})),
+    ];
+    for script in &setup.init_scripts {
+        commands.push((
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": script }),
+        ));
+    }
+    if setup.layout {
+        for source in crate::geometry::layout_observer_sources() {
+            commands.push((
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": source }),
+            ));
+        }
+    }
+    if !setup.extra_headers.is_empty() {
+        commands.push((
+            "Network.setExtraHTTPHeaders",
+            headers_param(&setup.extra_headers),
+        ));
+    }
+    if let Some(rules) = &setup.routes {
+        commands.push(("Fetch.enable", routes_param(rules)));
+        spawn_router(session.clone(), Arc::clone(rules));
+    }
+    if let Some((width, height, dpr)) = &setup.viewport {
+        commands.push((
+            "Emulation.setDeviceMetricsOverride",
+            viewport_param(*width, *height, dpr.as_deref()),
+        ));
+    }
+    if setup.policy.ignore_https_errors {
+        commands.push((
+            "Security.setIgnoreCertificateErrors",
+            json!({ "ignore": true }),
+        ));
+    }
+    if setup.policy.blocks_service_workers() {
+        commands.push(("Network.setBypassServiceWorker", json!({ "bypass": true })));
+    }
+    let watches = crate::waits::watches_deferred(session);
+    let transport = session.transport();
+    let id = Some(session.session_id.as_str());
+    let network = transport
+        .send("Network.enable", json!({}), id)
+        .map_err(backend)?;
+    let mut sent = Vec::new();
+    for (method, params) in commands {
+        sent.push(transport.send(method, params, id).map_err(backend)?);
+    }
+    sent.push(
+        transport
+            .send("Runtime.runIfWaitingForDebugger", json!({}), id)
+            .map_err(backend)?,
+    );
+    let watches = watches.network_answered(network.wait(crate::session::CALL_TIMEOUT));
+    for answer in sent {
+        answer.wait(crate::session::CALL_TIMEOUT).map_err(backend)?;
+    }
+    Ok(watches)
+}
+
 /// Intercept by every rule's pattern on `session`, and start the router
 /// that answers its paused requests by the rules.
 fn arm_routes_on(session: &Session, rules: Arc<Mutex<Vec<RouteRule>>>) -> Result<(), PageError> {
+    session
+        .call("Fetch.enable", routes_param(&rules))
+        .map_err(backend)?;
+    spawn_router(session.clone(), rules);
+    Ok(())
+}
+
+fn routes_param(rules: &Mutex<Vec<RouteRule>>) -> Json {
     let patterns: Vec<Json> = rules
         .lock()
         .unwrap()
@@ -1335,22 +1400,22 @@ fn arm_routes_on(session: &Session, rules: Arc<Mutex<Vec<RouteRule>>>) -> Result
             })
         })
         .collect();
-    session
-        .call("Fetch.enable", json!({ "patterns": patterns }))
-        .map_err(backend)?;
-    spawn_router(session.clone(), rules);
-    Ok(())
+    json!({ "patterns": patterns })
 }
 
 fn extra_headers_on(session: &Session, extra: &[(String, String)]) -> Result<(), PageError> {
+    session
+        .call("Network.setExtraHTTPHeaders", headers_param(extra))
+        .map_err(backend)?;
+    Ok(())
+}
+
+fn headers_param(extra: &[(String, String)]) -> Json {
     let mut headers = serde_json::Map::new();
     for (name, value) in extra {
         headers.insert(name.clone(), json!(value));
     }
-    session
-        .call("Network.setExtraHTTPHeaders", json!({ "headers": headers }))
-        .map_err(backend)?;
-    Ok(())
+    json!({ "headers": headers })
 }
 
 fn viewport_on(
@@ -1359,19 +1424,25 @@ fn viewport_on(
     height: u64,
     dpr: Option<&str>,
 ) -> Result<(), PageError> {
+    session
+        .call(
+            "Emulation.setDeviceMetricsOverride",
+            viewport_param(width, height, dpr),
+        )
+        .map_err(backend)?;
+    Ok(())
+}
+
+fn viewport_param(width: u64, height: u64, dpr: Option<&str>) -> Json {
     let scale = dpr
         .and_then(|spelled| spelled.parse::<f64>().ok())
         .unwrap_or(1.0);
-    let params = json!({
+    json!({
         "width": width,
         "height": height,
         "deviceScaleFactor": scale,
         "mobile": false,
-    });
-    session
-        .call("Emulation.setDeviceMetricsOverride", params)
-        .map_err(backend)?;
-    Ok(())
+    })
 }
 
 fn backend(error: Error) -> PageError {

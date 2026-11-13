@@ -3,7 +3,6 @@ step ok expect
 limit binary-artifacts-unscanned
 limit csp-unobservable-on-light
 limit popups-unobservable-on-light
-limit popup-first-load-unguarded
 limit scroll-lazy-load-on-light
 limit wait-fonts-trivial-on-light
 limit persistent-context-start-state

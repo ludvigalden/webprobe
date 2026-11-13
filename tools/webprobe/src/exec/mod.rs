@@ -415,7 +415,6 @@ pub(crate) fn execute(
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
-        popup_bound: false,
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -566,7 +565,6 @@ pub(crate) fn execute_segment(
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
-        popup_bound: false,
     };
     for limit in limits {
         interp.report.declare(*limit);
@@ -683,8 +681,6 @@ struct Interp<'a, 'p> {
     /// Inside a `retry-until` poll: the absent-target miss of the
     /// current poll, if one ended it.
     poll: Option<Option<String>>,
-    /// Whether a popup has bound, declaring its first load unguarded.
-    popup_bound: bool,
 }
 
 impl Interp<'_, '_> {
@@ -2493,13 +2489,6 @@ impl Interp<'_, '_> {
         match self.driver.bind_popup(name, timeout) {
             Ok(url) => {
                 self.allow_origin(&url);
-                // The popup is attached once its first document has
-                // loaded: what that load logged or requested was never
-                // seen by a guard.
-                if !self.popup_bound {
-                    self.popup_bound = true;
-                    self.declare_limit(Limitation::PopupFirstLoadUnguarded);
-                }
                 let mut detail = detail;
                 detail.observed = Some(format!("popup {name} at {url}"));
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -5517,7 +5506,6 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::CookieUnmatched(_, _) => Code::CookieUnmatched,
         PageError::CookieWriteFailed(_) => Code::CookieWriteFailed,
         PageError::ProcessOptionsFrozen(_) => Code::ProcessOptionsFrozen,
-        PageError::PopupSetupLate(_) => Code::PopupSetupLate,
         PageError::ContextOptionsDiffer(_) => Code::ContextOptionsDiffer,
         PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
         PageError::DownloadFailed(_) => Code::DownloadFailed,

@@ -541,7 +541,7 @@ fn stability_observer() -> String {
 /// Install the layout instruments on a page's session: on the document
 /// it holds now and on every document it navigates to.
 pub(crate) fn install_layout_observers(page: &crate::session::Session) -> Result<(), PageError> {
-    for source in [LAYOUT_SHIFT_OBSERVER.to_owned(), stability_observer()] {
+    for source in layout_observer_sources() {
         page.call(
             "Runtime.evaluate",
             json!({ "expression": source, "returnByValue": true }),
@@ -554,6 +554,11 @@ pub(crate) fn install_layout_observers(page: &crate::session::Session) -> Result
         .map_err(backend)?;
     }
     Ok(())
+}
+
+/// The layout-shift observer and the stability instrument, as scripts.
+pub(crate) fn layout_observer_sources() -> [String; 2] {
+    [LAYOUT_SHIFT_OBSERVER.to_owned(), stability_observer()]
 }
 
 /// Install init scripts on a page's session, for every document it

@@ -93,8 +93,6 @@ pub enum Limitation {
     CspUnobservableOnLight,
     /// A popup no block wrapped is unobservable on light.
     PopupsUnobservableOnLight,
-    /// A bound popup's first document loaded before its guards armed.
-    PopupFirstLoadUnguarded,
     /// `scroll` cannot reproduce lazy loading faithfully on light.
     ScrollLazyLoadOnLight,
     /// `wait-fonts` holds trivially on light.
@@ -126,7 +124,6 @@ impl Limitation {
             Limitation::BinaryArtifactsUnscanned => "binary-artifacts-unscanned",
             Limitation::CspUnobservableOnLight => "csp-unobservable-on-light",
             Limitation::PopupsUnobservableOnLight => "popups-unobservable-on-light",
-            Limitation::PopupFirstLoadUnguarded => "popup-first-load-unguarded",
             Limitation::ScrollLazyLoadOnLight => "scroll-lazy-load-on-light",
             Limitation::WaitFontsTrivialOnLight => "wait-fonts-trivial-on-light",
             Limitation::PersistentContextStartState => "persistent-context-start-state",
@@ -140,11 +137,10 @@ impl Limitation {
     }
 
     /// Every limitation kind; `EachTruncated` with no items.
-    pub const ALL: [Limitation; 13] = [
+    pub const ALL: [Limitation; 12] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::PopupsUnobservableOnLight,
-        Limitation::PopupFirstLoadUnguarded,
         Limitation::ScrollLazyLoadOnLight,
         Limitation::WaitFontsTrivialOnLight,
         Limitation::PersistentContextStartState,

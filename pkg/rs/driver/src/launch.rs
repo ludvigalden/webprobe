@@ -290,12 +290,10 @@ impl Driver {
         Ok(session)
     }
 
-    /// Attach to a target the browser opened on its own (a popup) and
-    /// enable its domains; the teardown closes it with the rest.
-    pub fn attach_existing(&mut self, target: &str) -> Result<Session, Error> {
-        let session = crate::session::attach_existing(&self.transport, target, self.class)?;
-        self.targets.push(session.target_id.clone());
-        Ok(session)
+    /// Count a target the browser opened on its own (a popup webprobe
+    /// set up) among the ones the teardown closes.
+    pub(crate) fn adopt_target(&mut self, target: &str) {
+        self.targets.push(target.to_owned());
     }
 
     /// Close one target by id, whether or not a session is attached.

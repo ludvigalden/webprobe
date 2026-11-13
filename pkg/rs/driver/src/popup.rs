@@ -3,18 +3,78 @@
 //! popup no block wrapped is closed and reported.
 
 use std::collections::BTreeSet;
-use std::sync::mpsc::Receiver;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 use webprobe_plan::{Capability, Support};
 
 use crate::Error;
-use crate::context::prepare;
+use crate::context::{PageSetup, prepare_paused};
 use crate::page::{CdpPage, PageError};
-use crate::session::CALL_TIMEOUT;
-use crate::transport::Event;
-use crate::waits::GuardEvent;
+use crate::session::{CALL_TIMEOUT, Session};
+use crate::transport::{Event, Transport};
+use crate::waits::{GuardEvent, Watches};
+
+/// Browser-level auto-attach over page targets, each paused at its
+/// start until released.
+fn auto_attach(on: bool) -> Json {
+    if on {
+        json!({
+            "autoAttach": true,
+            "waitForDebuggerOnStart": true,
+            "flatten": true,
+            "filter": [{ "type": "page" }],
+        })
+    } else {
+        // chromium refuses a filter on the call that turns it off.
+        json!({ "autoAttach": false, "waitForDebuggerOnStart": false, "flatten": true })
+    }
+}
+
+/// The release thread: the first page the opener opens is set up while
+/// paused and handed to the bind; every other paused page is released
+/// at once, since a paused page holds the input that opened it.
+fn release(
+    transport: &Transport,
+    attached: &Receiver<Event>,
+    opener: &str,
+    setup: &PageSetup,
+    answer: &mpsc::Sender<Result<Prepared, PageError>>,
+    stop: &AtomicBool,
+) {
+    let mut bound = false;
+    while !stop.load(Ordering::SeqCst) {
+        let event = match attached.recv_timeout(POLL) {
+            Ok(event) => event,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let params = &event.params;
+        let Some(session_id) = params.get("sessionId").and_then(Json::as_str) else {
+            continue;
+        };
+        let info = params.get("targetInfo");
+        let field = |key: &str| info.and_then(|info| info.get(key)).and_then(Json::as_str);
+        let paused = params.get("waitingForDebugger").and_then(Json::as_bool) == Some(true);
+        if !bound && field("type") == Some("page") && field("openerId") == Some(opener) {
+            bound = true;
+            let target = field("targetId").unwrap_or_default().to_owned();
+            let session = Session::new(transport.clone(), session_id.to_owned(), target);
+            let prepared =
+                prepare_paused(&session, setup).map(|watches| Prepared { session, watches });
+            let _ = answer.send(prepared);
+        } else if paused {
+            let _ = transport.send(
+                "Runtime.runIfWaitingForDebugger",
+                json!({}),
+                Some(session_id),
+            );
+        }
+    }
+}
 
 /// How long the bind sleeps between looks.
 const POLL: Duration = Duration::from_millis(30);
@@ -34,9 +94,18 @@ pub(crate) struct PopupLog {
 pub(crate) struct PopupWatch {
     /// The opener's target: the page current when the block armed.
     opener: String,
-    created: Receiver<Event>,
-    /// The popup the block bound or refused, once seen.
+    /// The popup the release thread set up, or why it could not.
+    prepared: Receiver<Result<Prepared, PageError>>,
+    /// Tells the release thread the block ended.
+    stop: Arc<AtomicBool>,
+    /// The popup the block bound, once seen.
     target: Option<String>,
+}
+
+/// A popup set up while paused at its start, then released.
+pub(crate) struct Prepared {
+    session: Session,
+    watches: Watches,
 }
 
 impl CdpPage {
@@ -67,15 +136,39 @@ impl CdpPage {
     }
 
     /// Arm a `popup` block on the current page: the next page this
-    /// page opens is the block's.
+    /// page opens is the block's. Every page the browser opens while
+    /// the block is armed is attached paused at its start; the block's
+    /// popup gets its context's setup before its first document loads,
+    /// every other page is released untouched.
     pub(crate) fn arm_popup_impl(&mut self) -> Result<(), PageError> {
         self.gate(Capability::Popups)?;
         self.watch_popups()?;
         let opener = self.page_mut()?.target_id.clone();
-        let created = self.driver.transport().subscribe("Target.targetCreated");
+        let setup = self.page_setup();
+        let transport = self.driver.transport().clone();
+        let attached = transport.subscribe("Target.attachedToTarget");
+        transport
+            .call(
+                "Target.setAutoAttach",
+                auto_attach(true),
+                None,
+                CALL_TIMEOUT,
+            )
+            .map_err(PageError::Backend)?;
+        let (answer, prepared) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let theirs = opener.clone();
+        std::thread::Builder::new()
+            .name("webprobe-popup".to_owned())
+            .spawn(move || release(&transport, &attached, &theirs, &setup, &answer, &stopped))
+            .map_err(|error| {
+                PageError::Backend(Error::Protocol(format!("the popup thread: {error}")))
+            })?;
         self.popup = Some(PopupWatch {
             opener,
-            created,
+            prepared,
+            stop,
             target: None,
         });
         Ok(())
@@ -85,34 +178,21 @@ impl CdpPage {
     /// context, once its document has loaded, and answer its url; the
     /// opener stays the current page. No popup within `timeout` is a
     /// timed-out step.
-    ///
-    /// The popup is attached after the browser announces it, never
-    /// paused: a paused popup blocks the opener's trusted click
-    /// (recorded probe, 2026-11-13, managed 156.0.8078.73).
     pub(crate) fn bind_popup_impl(
         &mut self,
         name: &str,
         timeout: Duration,
     ) -> Result<String, PageError> {
         let deadline = Instant::now() + timeout;
-        let target = self.await_popup(timeout, deadline)?;
+        let Prepared { session, watches } = self.await_popup(timeout, deadline)?;
+        let target = session.target_id.clone();
         if let Some(watch) = self.popup.as_mut() {
             watch.target = Some(target.clone());
         }
         if let Some(log) = self.popup_log.as_mut() {
             log.bound.insert(target.clone());
         }
-        // Its first document has loaded already, so setup that must
-        // precede a document cannot have held there.
-        let setup = self.page_setup();
-        if let Some(what) = setup.before_document() {
-            return Err(PageError::PopupSetupLate(what.to_owned()));
-        }
-        let session = self
-            .driver
-            .attach_existing(&target)
-            .map_err(PageError::Backend)?;
-        let watches = prepare(&session, &setup)?;
+        self.driver.adopt_target(&target);
         self.park_current_into_context();
         self.session = Some(session.clone());
         self.current_name = Some(name.to_owned());
@@ -143,15 +223,14 @@ impl CdpPage {
             }
             std::thread::sleep(POLL);
         };
-        // The popup's document owns no sheet yet: the context's zoom
-        // reaches it now that it has loaded.
+        // The text zoom rides a stylesheet of the loaded document.
         self.apply_text_zoom()?;
         self.resume_opener_impl()?;
         Ok(url)
     }
 
-    /// The first page target the armed block's opener creates.
-    fn await_popup(&mut self, timeout: Duration, deadline: Instant) -> Result<String, PageError> {
+    /// The armed block's popup, once the release thread set it up.
+    fn await_popup(&mut self, timeout: Duration, deadline: Instant) -> Result<Prepared, PageError> {
         loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
@@ -160,21 +239,13 @@ impl CdpPage {
                 .popup
                 .as_ref()
                 .ok_or_else(|| PageError::Backend(Error::Protocol("no popup was armed".into())))?;
-            while let Ok(event) = watch.created.try_recv() {
-                if event.session_id.is_some() {
-                    continue;
-                }
-                let Some(info) = event.params.get("targetInfo") else {
-                    continue;
-                };
-                let page = info.get("type").and_then(Json::as_str) == Some("page");
-                let ours =
-                    info.get("openerId").and_then(Json::as_str) == Some(watch.opener.as_str());
-                if page
-                    && ours
-                    && let Some(target) = info.get("targetId").and_then(Json::as_str)
-                {
-                    return Ok(target.to_owned());
+            match watch.prepared.recv_timeout(POLL) {
+                Ok(prepared) => return prepared,
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(PageError::Backend(Error::Protocol(
+                        "the popup thread ended before a popup arrived".into(),
+                    )));
                 }
             }
             if Instant::now() >= deadline {
@@ -183,7 +254,6 @@ impl CdpPage {
                     timeout.as_millis() as u64,
                 ));
             }
-            std::thread::sleep(POLL);
         }
     }
 
@@ -219,7 +289,9 @@ impl CdpPage {
             return Ok(());
         };
         let mut first = self.resume_opener_impl().err();
-        self.popup = None;
+        if let Some(watch) = self.popup.take() {
+            watch.stop.store(true, Ordering::SeqCst);
+        }
         if let Some(target) = target {
             if let Some(context) = self.context_mut()
                 && let Some(at) = context
@@ -232,6 +304,16 @@ impl CdpPage {
             if let Err(error) = self.driver.close_target_id(&target) {
                 first.get_or_insert(PageError::Backend(error));
             }
+        }
+        // Off once the popup is gone: turning auto-attach off detaches
+        // the sessions it made, the popup's own among them.
+        if let Err(error) = self.driver.transport().call(
+            "Target.setAutoAttach",
+            auto_attach(false),
+            None,
+            CALL_TIMEOUT,
+        ) {
+            first.get_or_insert(PageError::Backend(error));
         }
         first.map_or(Ok(()), Err)
     }

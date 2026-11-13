@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>popup setup</title>
+    <!-- Recorded as the first document parses: the init script's mark,
+         the routed script's marker and the viewport width. A setup
+         applied after this load would leave them unset or wrong. -->
+    <script>
+      window.__early = [String(window.__marked), String(innerWidth)];
+    </script>
+    <script src="/popup-blocked.js"></script>
+  </head>
+  <body>
+    <p id="init"></p>
+    <p id="width"></p>
+    <p id="routed"></p>
+    <p id="echo">none</p>
+    <script>
+      document.getElementById("init").textContent = window.__early[0];
+      document.getElementById("width").textContent = window.__early[1];
+      document.getElementById("routed").textContent = String(window.__routed);
+      fetch("/_webprobe/echo")
+        .then(function (answer) {
+          return answer.json();
+        })
+        .then(function (seen) {
+          document.getElementById("echo").textContent =
+            seen.headers["x-webprobe-marker"] || "absent";
+        });
+    </script>
+  </body>
+</html>

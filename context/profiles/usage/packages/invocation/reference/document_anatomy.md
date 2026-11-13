@@ -107,16 +107,12 @@ block's name (`popup-page-name`), and that name may not also name
 another page of the document (`popup-name-taken`); both are refused at
 vet.
 
-The popup is attached once its first document has loaded, so a run
-that binds one declares that load unguarded
-(`popup-first-load-unguarded`): what it logged or requested before the
-attach was not seen by a guard. For the same reason a popup whose
-context carries setup that must precede a document — `init-script`,
-`route`, `extra-headers`, `service-workers block` or
-`ignore-https-errors` — refuses the bind with `popup-setup-late`
-(exit 3) rather than claim that setup held. A popup no block wraps is
-closed as soon as it is seen and recorded as a `guard/popup` warning.
-Popups are full-only (see `browser_classes.md`).
+The popup is attached paused, before its first document loads, so its
+context's setup — `init-script`, `route`, `extra-headers`, viewport,
+`service-workers block`, `ignore-https-errors` — and its guards hold
+from that first document on, as they do for any page the context opens.
+A popup no block wraps is closed as soon as it is seen and recorded as a
+`guard/popup` warning. Popups are full-only (see `browser_classes.md`).
 
 ## Steps
 

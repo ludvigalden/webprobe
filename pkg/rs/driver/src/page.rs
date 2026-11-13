@@ -151,11 +151,6 @@ pub enum PageError {
          asks for different ones"
     )]
     ProcessOptionsFrozen(String),
-    #[error(
-        "the popup's first document loaded before webprobe could attach to it, so its \
-         context's {0} cannot have applied to it"
-    )]
-    PopupSetupLate(String),
     #[error("the key chord {0:?} names no key the input layer dispatches")]
     KeyUnknown(String),
     #[error("a cookie named {0:?} matched {1} cookies, not one")]

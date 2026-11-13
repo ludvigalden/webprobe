@@ -1,0 +1,42 @@
+// A context's setup reaches its popups' first documents: the popup page
+// records, as it parses, the init script's mark, the routed script's
+// marker and its viewport width, and reads back the header the origin
+// saw (the poll's bound fails the row when it never arrives). Both ways a page opens a popup are pinned.
+probe "popup-setup" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        init-script "window.__marked = 'held'" reason="marks every document the context opens"
+        extra-headers { header "X-Webprobe-Marker" "reached-popup" }
+        route "**/popup-blocked.js" fulfill status=200 content-type="text/javascript" body-file="tests/fixtures/drive/data/popup-route-body.js"
+        viewport 777 555
+        page {
+            goto "opener.html"
+            popup "scripted" timeout-ms=10000 {
+                click "css=#setup"
+                page "scripted" {
+                    text "css=#init" as=init
+                    text "css=#width" as=width
+                    text "css=#routed" as=routed
+                    retry-until every-ms=100 max=50 {
+                        text "css=#echo" as=echo
+                        until "${echo}" eq "reached-popup"
+                    }
+                }
+            }
+            expect "${init}" eq "held" label="the init script ran on the popup's first document"
+            expect "${width}" eq "777" label="the viewport held on the popup's first document"
+            expect "${routed}" eq "held" label="the route answered the popup's first document"
+            popup "linked" timeout-ms=10000 {
+                click "css=#setup-link"
+                page "linked" {
+                    text "css=#init" as=link-init
+                    text "css=#routed" as=link-routed
+                }
+            }
+            expect "${link-init}" eq "held" label="a target=_blank popup gets the init script too"
+            expect "${link-routed}" eq "held" label="a target=_blank popup is routed too"
+        }
+    }
+}

@@ -49,6 +49,15 @@ pub(crate) struct Watches {
 /// in the page's life to be reported. `Log` events only arrive where
 /// that domain was enabled at attach.
 pub(crate) fn watches(page: &crate::session::Session) -> Watches {
+    let watches = watches_deferred(page);
+    let enabled = page.call("Network.enable", json!({}));
+    watches.network_answered(enabled)
+}
+
+/// The watches' subscriptions, without enabling the network domain: the
+/// caller sends `Network.enable` and hands its answer to
+/// [`Watches::network_answered`].
+pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
     let guards = vec![
         page.subscribe("Runtime.consoleAPICalled"),
         page.subscribe("Runtime.exceptionThrown"),
@@ -60,7 +69,7 @@ pub(crate) fn watches(page: &crate::session::Session) -> Watches {
         page.subscribe("Runtime.consoleAPICalled"),
         page.subscribe("Log.entryAdded"),
     ];
-    let mut net = Some(NetWatch {
+    let net = Some(NetWatch {
         sent: page.subscribe("Network.requestWillBeSent"),
         done: page.subscribe("Network.loadingFinished"),
         failed: page.subscribe("Network.loadingFailed"),
@@ -69,17 +78,23 @@ pub(crate) fn watches(page: &crate::session::Session) -> Watches {
     // The external guard's own channel: draining it never steals from
     // the idle accounting's subscription.
     let requests = page.subscribe("Network.requestWillBeSent");
-    let mut net_error = None;
-    if let Err(error) = page.call("Network.enable", json!({})) {
-        net = None;
-        net_error = Some(error.to_string());
-    }
     Watches {
         guards,
         console,
         net,
-        net_error,
+        net_error: None,
         requests,
+    }
+}
+
+impl Watches {
+    /// The network accounting stands only where `Network.enable` held.
+    pub(crate) fn network_answered(mut self, enabled: Result<Json, Error>) -> Self {
+        if let Err(error) = enabled {
+            self.net = None;
+            self.net_error = Some(error.to_string());
+        }
+        self
     }
 }
 

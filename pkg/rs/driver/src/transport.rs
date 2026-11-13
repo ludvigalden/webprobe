@@ -94,6 +94,38 @@ pub struct Transport {
     reader: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
+/// A command on the wire whose reply has not been read yet.
+pub struct Sent {
+    id: u64,
+    method: String,
+    wait: Receiver<Reply>,
+    shared: Arc<Shared>,
+}
+
+impl Sent {
+    /// The command's reply, within `deadline` from now.
+    pub fn wait(self, deadline: Duration) -> Result<Value, Error> {
+        let answer = self.wait.recv_timeout(deadline);
+        self.shared.slots.lock().unwrap().remove(&self.id);
+        let method = self.method;
+        match answer {
+            Ok(Ok(value)) => Ok(value),
+            // The method rides along: a bare rejection such as "No
+            // resource with given identifier found" cannot say which call
+            // met it.
+            Ok(Err(Ended::Rejected(why))) => Err(Error::Protocol(format!("{method}: {why}"))),
+            Ok(Err(Ended::Ended(why))) => Err(Error::BackendCrashed(why)),
+            Err(RecvTimeoutError::Timeout) => Err(Error::CallDeadline(format!(
+                "{method} answered nothing within {} ms",
+                deadline.as_millis()
+            ))),
+            Err(RecvTimeoutError::Disconnected) => Err(Error::BackendCrashed(
+                shared_dead(&self.shared).unwrap_or_else(|| "the reader ended".to_owned()),
+            )),
+        }
+    }
+}
+
 impl Transport {
     /// Connect to `url` (loopback `ws://`), completing the handshake
     /// within `HANDSHAKE_TIMEOUT`. A refused endpoint or a handshake
@@ -152,6 +184,30 @@ impl Transport {
         page_proxy: Option<&str>,
         deadline: Duration,
     ) -> Result<Value, Error> {
+        self.send_routed(method, params, session_id, page_proxy)?
+            .wait(deadline)
+    }
+
+    /// Send one command now and answer a handle to its reply, so a
+    /// caller can put several on the wire before any answers: a target
+    /// paused at start answers nothing until it is released, yet takes
+    /// the commands sent before the release in order.
+    pub fn send(
+        &self,
+        method: &str,
+        params: Value,
+        session_id: Option<&str>,
+    ) -> Result<Sent, Error> {
+        self.send_routed(method, params, session_id, None)
+    }
+
+    fn send_routed(
+        &self,
+        method: &str,
+        params: Value,
+        session_id: Option<&str>,
+        page_proxy: Option<&str>,
+    ) -> Result<Sent, Error> {
         if let Some(why) = shared_dead(&self.shared) {
             return Err(Error::BackendCrashed(why));
         }
@@ -176,23 +232,12 @@ impl Transport {
                 "the reader is gone; the request was never sent".to_owned(),
             ));
         }
-        let answer = wait.recv_timeout(deadline);
-        self.shared.slots.lock().unwrap().remove(&id);
-        match answer {
-            Ok(Ok(value)) => Ok(value),
-            // The method rides along: a bare rejection such as "No
-            // resource with given identifier found" cannot say which call
-            // met it.
-            Ok(Err(Ended::Rejected(why))) => Err(Error::Protocol(format!("{method}: {why}"))),
-            Ok(Err(Ended::Ended(why))) => Err(Error::BackendCrashed(why)),
-            Err(RecvTimeoutError::Timeout) => Err(Error::CallDeadline(format!(
-                "{method} answered nothing within {} ms",
-                deadline.as_millis()
-            ))),
-            Err(RecvTimeoutError::Disconnected) => Err(Error::BackendCrashed(
-                shared_dead(&self.shared).unwrap_or_else(|| "the reader ended".to_owned()),
-            )),
-        }
+        Ok(Sent {
+            id,
+            method: method.to_owned(),
+            wait,
+            shared: Arc::clone(&self.shared),
+        })
     }
 
     /// Every event whose method is `method`, from this call on. The

@@ -38,6 +38,11 @@ impl Session {
         }
     }
 
+    /// The transport the session's commands ride.
+    pub(crate) fn transport(&self) -> &Transport {
+        &self.transport
+    }
+
     /// One session-scoped command with the default deadline.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, Error> {
         self.transport
@@ -142,13 +147,9 @@ pub fn attach(
     attach_existing(transport, &created.target_id, class)
 }
 
-/// Attach to a target the browser already holds (a page its opener
-/// created) with `flatten`, and enable the same domains as [`attach`].
-pub fn attach_existing(
-    transport: &Transport,
-    target: &str,
-    class: Class,
-) -> Result<Session, Error> {
+/// Attach to a target the browser already holds with `flatten`, and
+/// enable the same domains as [`attach`].
+fn attach_existing(transport: &Transport, target: &str, class: Class) -> Result<Session, Error> {
     let attached = transport.call(
         <AttachToTargetParams as Command>::METHOD,
         command_value(&AttachToTargetParams {
