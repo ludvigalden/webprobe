@@ -1,0 +1,18 @@
+// Host paths built from values known before the lease: a param's
+// default, a plain `let`, and a matrix axis fanned out per cell. Every
+// file is read at vet, and run.json records each one's digest.
+probe "host-reads-pre-lease" {
+    param dir "assets"
+    let cells "cells"
+    read-file "${dir}/meta.json" format=json as=meta
+    glob "${dir}/media/*.webp" as=media
+    page {
+        goto "https://site.example.test/"
+        expect "${meta.hero.width}" eq 1280
+        matrix {
+            axis size "small" "large"
+            read-file "${dir}/${cells}/${size}.txt" as=line
+            expect "${line}" contains "${size}"
+        }
+    }
+}

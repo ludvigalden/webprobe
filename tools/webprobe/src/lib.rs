@@ -476,8 +476,10 @@ pub(crate) struct Accepted {
     /// The run presents a client certificate, so its browser needs a
     /// per-run managed policy.
     pub(crate) client_cert: bool,
-    /// The document root host-file reads resolve under.
+    /// The document root host paths resolve under.
     pub(crate) root: PathBuf,
+    /// The host reads vet resolved and read before the lease.
+    pub(crate) hosts: exec::host::HostReads,
     /// The `timeout run-ms` whole-run deadline, when the document
     /// declared one.
     pub(crate) run_timeout_ms: Option<u64>,
@@ -497,7 +499,7 @@ fn vet(output: Output, shared: &Shared) -> Exit {
     };
     let vault = interrupt::lock(shared).secrets.clone();
     let outcome = match engine_flag_or_env(output.engine) {
-        Ok(engine) => vet_document(root, shared, None, None, engine).map(|(vetted, _)| vetted),
+        Ok(engine) => vet_document(root, shared, None, None, engine, &[]).map(|(vetted, _)| vetted),
         Err(message) => {
             decide_usage(shared, &message);
             eprintln!("webprobe: {message}");
@@ -786,6 +788,7 @@ pub(crate) fn vet_document(
     class: Option<webprobe_plan::Class>,
     providers_flag: Option<PathBuf>,
     engine: crate::browsers::Engine,
+    sets: &[(String, String)],
 ) -> Result<(Vetted, Option<Accepted>), Failure> {
     let verb = interrupt::lock(shared).verb;
     let bytes = input::read_stdin()?;
@@ -896,6 +899,25 @@ pub(crate) fn vet_document(
             )?;
             let mut refusals = reserve_events;
             refusals.extend(provider_events);
+            // Every host read is resolved and read here, before the
+            // lease: what it cannot read refuses the document.
+            let hosts = match exec::host::read(plan.program(), &root, sets) {
+                Ok(hosts) => hosts,
+                Err(host_refusals) => {
+                    for refusal in host_refusals {
+                        refusals.push(Event::refusal(Refusal::new(
+                            display(&refusal.site.path),
+                            refusal.site.line,
+                            refusal.site.column,
+                            refusal.code.spelling(),
+                            refusal
+                                .message
+                                .replace(&*shown.to_string_lossy(), "<stdin>"),
+                        )));
+                    }
+                    exec::host::HostReads::default()
+                }
+            };
             if !refusals.is_empty() {
                 let count = refusals.len();
                 let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
@@ -910,6 +932,7 @@ pub(crate) fn vet_document(
             if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
                 provenance.set_class(&class, source);
                 provenance.set_loop_iterations(plan.loop_iterations());
+                provenance.add_host_files(host_files(&hosts, &display));
             }
             let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
             let mut verdict = VerdictRecord::new(Exit::Pass)
@@ -942,6 +965,7 @@ pub(crate) fn vet_document(
                 client_cert: plan.client_cert(),
                 run_timeout_ms: plan.run_timeout_ms(),
                 root: root.clone(),
+                hosts,
                 program: plan.program().clone(),
                 manifest,
             };
@@ -978,6 +1002,26 @@ pub(crate) fn vet_document(
         Err(LowerError::Inconsistent(why)) => Err(Failure::infra(format!("vet: {why}"))),
         Err(_) => Err(Failure::infra("vet: lowering failed".to_owned())),
     }
+}
+
+/// The run record's entries for the files the host reads took in: the
+/// read's verb and site, each file's path under the root and digest.
+pub(crate) fn host_files(
+    hosts: &exec::host::HostReads,
+    display: &dyn Fn(&str) -> String,
+) -> Vec<serde_json::Value> {
+    let mut files = Vec::new();
+    for read in hosts.reads() {
+        for file in &read.files {
+            files.push(serde_json::json!({
+                "verb": read.verb,
+                "site": format!("{}:{}:{}", display(&read.site.path), read.site.line, read.site.column),
+                "path": file.path,
+                "sha256": file.sha256,
+            }));
+        }
+    }
+    files
 }
 
 /// The interim run record, written as far as the run got.

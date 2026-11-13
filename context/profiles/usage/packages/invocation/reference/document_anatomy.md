@@ -59,7 +59,10 @@ A `serve` names exactly one of `dir` and `command`; `health=` and
 form, `csp=` to the directory form) and are refused otherwise.
 
 `let`, `const-from`, `read-file`, `glob`, `env` and `provider` may also
-appear in the header; they bind values before the first page.
+appear in the header; they bind values before the first page. The host
+reads (`const-from`, `read-file`, `glob`) are read by vet before the
+lease wherever they stand, so their paths may use only params, plain
+`let` values and matrix axes; see `cli_invocation.md` for the refusals.
 
 ## Contexts and pages
 

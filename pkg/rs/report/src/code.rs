@@ -99,9 +99,7 @@ codes! {
     CountExpectedInvalid => "count-expected-invalid", Error,
         "a `count-eq` whose expected operand is not a nonnegative integer at run time";
     HostFileMissing => "host-file-missing", Error,
-        "a host file a values step names does not exist under the root";
-    HostReadUnmatched => "host-read-unmatched", Error,
-        "a json-path or pattern selected nothing from the host file";
+        "a host file an `upload`, `route`, `http` or `init-script` step names does not exist under the root";
     DriverCapabilityRefused => "driver-capability-refused", Error,
         "the driver refused a step its browser class cannot perform";
     KeyUnsupported => "key-unsupported", Error,

@@ -235,6 +235,18 @@ impl Provenance {
         self.value["loop_iterations"] = json!(iterations);
     }
 
+    /// The files the host reads took in before the lease, each with its
+    /// digest; a session appends its segments' as each is vetted.
+    pub(crate) fn add_host_files(&mut self, files: Vec<serde_json::Value>) {
+        let entry = &mut self.value["host_files"];
+        if !entry.is_array() {
+            *entry = json!([]);
+        }
+        if let Some(list) = entry.as_array_mut() {
+            list.extend(files);
+        }
+    }
+
     /// The `har` header's captured artifact, once its bytes landed.
     pub(crate) fn set_har(&mut self, sha256: &str) {
         self.value["har"] = json!({ "path": "net/har.har", "sha256": sha256 });

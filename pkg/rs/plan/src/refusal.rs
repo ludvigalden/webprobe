@@ -114,6 +114,12 @@ codes! {
         "more imports than the import count bound";
     PathEscapesRoot => "path-escapes-root",
         "a host path that resolves outside the document root";
+    HostFileMissing => "host-file-missing",
+        "a `const-from` or `read-file` file that does not exist or cannot be read under the document root";
+    HostReadUnmatched => "host-read-unmatched",
+        "a host read that selects nothing: a `glob` matching no file, a `json-path` or `pattern` selecting nothing, a file that is not the format named";
+    HostPathUnresolved => "host-path-unresolved",
+        "a host path interpolating a value not known before the lease: a capture, env read, provider answer, loop variable, secret, or a param with no value";
     ServeDirMissing => "serve-dir-missing",
         "a `serve` whose directory does not resolve under the document root";
     ServeForm => "serve-form",

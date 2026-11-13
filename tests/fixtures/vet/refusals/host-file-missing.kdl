@@ -1,0 +1,1 @@
+probe "b" { read-file "host/missing.txt" as=t; page { goto "https://a.test/"; expect "${t}" ne "" } }

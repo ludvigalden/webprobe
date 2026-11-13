@@ -15,6 +15,7 @@ emulate-text-zoom.kdl           0    -
 eval-interp.kdl                 0    -
 frame-box.kdl                   0    -
 host-input-snippets.kdl         0    -
+host-reads-pre-lease.kdl        0    -      run-json="assets/cells/large.txt"
 http-capture.kdl                0    -
 http-save-body.kdl              0    -
 hover-pill-matrix.kdl           0    -

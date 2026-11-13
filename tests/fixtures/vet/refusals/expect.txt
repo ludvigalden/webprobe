@@ -97,3 +97,9 @@ until-unbound.kdl                    2    unbound-variable
 wait-stable-under-light.kdl          2    full-only-under-light
 use-before-bind.kdl                  2    unbound-variable
 wait-cap-exceeded-raised.kdl         2    wait-cap-exceeded
+host-file-missing.kdl                2    host-file-missing                    stderr="does not exist under the document root"
+host-glob-empty.kdl                  2    host-read-unmatched                  stderr="matches no file"
+host-json-path-unmatched.kdl         2    host-read-unmatched                  stderr="selects no `height`"
+host-pattern-unmatched.kdl           2    host-read-unmatched                  stderr="matched nothing"
+host-path-capture.kdl                2    host-path-unresolved                 stderr="interpolates `${name}`"
+host-path-env.kdl                    2    host-path-unresolved                 stderr="interpolates `${dir}`"

@@ -48,6 +48,9 @@ import-not-fragment            containment/root/import-not-fragment.kdl
 import-repeated                containment/root/import-repeated.kdl                via=KDLITH-IMP003
 import-count                   containment/root/import-count.kdl
 path-escapes-root              containment/root/host-path-symlink-escape.kdl
+host-file-missing              refusals/host-file-missing.kdl
+host-read-unmatched            refusals/host-glob-empty.kdl
+host-path-unresolved           refusals/host-path-capture.kdl
 serve-dir-missing              refusals/serve-dir-missing.kdl
 serve-form                     refusals/serve-form-both.kdl
 serve-command-missing          refusals/serve-command-missing.kdl

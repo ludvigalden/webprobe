@@ -184,35 +184,36 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     // An engine under a light class is refused by the plan's engine
     // pass inside vet, one named refusal whatever made the class light.
     let mut inuse = None;
-    let outcome = match crate::vet_document(root, shared, args.class, args.providers, engine) {
-        Err(failure) => Err(failure),
-        Ok((vetted, None)) => Ok(vetted),
-        Ok((vetted, Some(accepted))) => {
-            let events = vetted.events;
-            {
-                let mut run = interrupt::lock(shared);
-                if let Some(recorder) = run.recorder.as_mut() {
-                    for event in &events {
-                        let _ = recorder.emit(event.clone());
+    let outcome =
+        match crate::vet_document(root, shared, args.class, args.providers, engine, &args.sets) {
+            Err(failure) => Err(failure),
+            Ok((vetted, None)) => Ok(vetted),
+            Ok((vetted, Some(accepted))) => {
+                let events = vetted.events;
+                {
+                    let mut run = interrupt::lock(shared);
+                    if let Some(recorder) = run.recorder.as_mut() {
+                        for event in &events {
+                            let _ = recorder.emit(event.clone());
+                        }
                     }
+                    run.pending.extend(events);
                 }
-                run.pending.extend(events);
+                let policy = RunPolicy {
+                    sets: args.sets.clone(),
+                    bail: args.bail,
+                };
+                launched(
+                    &accepted,
+                    &overrides,
+                    args.lease_timeout,
+                    &policy,
+                    &mut inuse,
+                    shared,
+                    &mut emitter,
+                )
             }
-            let policy = RunPolicy {
-                sets: args.sets.clone(),
-                bail: args.bail,
-            };
-            launched(
-                &accepted,
-                &overrides,
-                args.lease_timeout,
-                &policy,
-                &mut inuse,
-                shared,
-                &mut emitter,
-            )
-        }
-    };
+        };
     let (events, mut said) = crate::decide(outcome, shared);
     drop(inuse);
     for message in said.drain(..) {

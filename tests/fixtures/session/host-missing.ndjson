@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"host-missing"}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\nread-file \"tests/fixtures/drive/data/missing.txt\" as=gone\nexpect \"${gone}\" ne \"\""}
+{"v":1,"id":"c3","type":"run","kdl":"goto \"{{BASE}}/\"\nconst-from \"tests/fixtures/drive/data/meta.json\" json-path=\"$.hero.width\" as=width\nexpect \"${width}\" eq \"320\" label=\"a present host file reads\""}
+{"v":1,"id":"c4","type":"close"}

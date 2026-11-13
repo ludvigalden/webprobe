@@ -208,6 +208,12 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("stdout-lacks="))
                 .unwrap_or_default()
                 .to_owned(),
+            run_json: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("run-json="))
+                .unwrap_or_default()
+                .to_owned(),
             page: row
                 .options
                 .iter()
@@ -477,6 +483,8 @@ struct Case {
     stdout_has: String,
     /// A token stdout must never carry.
     stdout_lacks: String,
+    /// A substring the run's `run.json` must carry.
+    run_json: String,
     /// The fixture page an exec case serves, `{{BASE}}`'s root.
     page: String,
     /// Serve the form-POST redirect pair instead of a static page.
@@ -2282,6 +2290,9 @@ fn exec_case(
     }
     let record = run_record(&runs)?;
     let result = run_file(&runs, "result.json")?;
+    if !case.run_json.is_empty() && !record.to_string().contains(&case.run_json) {
+        return Err(format!("run.json lacks {:?}: {record}", case.run_json));
+    }
     // A decided execution carries its summary; a refusal that ended
     // the run early (infra) carries none to count.
     let executed = executed_checks(&result);

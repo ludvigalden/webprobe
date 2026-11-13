@@ -64,6 +64,18 @@ relative; an absolute path, a `.` or `..` segment, or a path that leaves
 the root after symlinks are resolved is refused. Imports go one level
 deep: an imported fragment file cannot import further.
 
+Every host read is resolved and read by `vet`, before any lease, so the
+files must be present under the root when the document is vetted. A
+missing file (`host-file-missing`), a `glob` matching no file, or a
+`json-path` or `pattern` selecting nothing (`host-read-unmatched`) is a
+refusal at exit 2, never a run-time error. A host path may interpolate
+only values known before the lease: params (their default or
+`--set`), plain `let` values and matrix axes. One built from a capture,
+an `env` read, a provider answer, a loop variable or a secret is
+refused (`host-path-unresolved`). Under `webprobe session` each
+segment's host reads are vetted with it, and a refusal answers that
+command `invalid`.
+
 ## Run artifacts
 
 Every run gets one directory under
@@ -79,7 +91,9 @@ runs/<runid>/
 ├── input.kdl        the stdin bytes, verbatim
 ├── run.json         provenance: run id, input digests, root, class, lease,
 │                    timings, exit, the resolved browser and how it was chosen,
-│                    the nested-loop worst case (`loop_iterations`)
+│                    the nested-loop worst case (`loop_iterations`), and
+│                    each file a host read took in with its digest
+│                    (`host_files`)
 ├── events.ndjson    the per-step event stream, always at trace level
 ├── result.json      the end-of-run document, byte-identical to
 │                    `--format json --level trace` output

@@ -329,6 +329,48 @@ impl Runner<'_> {
         };
         // A segment holds no `guard` header; it runs under the session's.
         program.guards = self.guards;
+        // The segment's host reads, resolved and read before it runs:
+        // the names the session carries are its params, known now
+        // unless secret.
+        let carried: Vec<(String, String)> = self
+            .scope
+            .names()
+            .into_iter()
+            .filter(|name| !self.scope.secret(name))
+            .filter_map(|name| self.scope.rendered(&name).map(|value| (name, value)))
+            .collect();
+        let hosts = match exec::host::read(&program, &self.root, &carried) {
+            Ok(hosts) => hosts,
+            Err(refusals) => {
+                let said: Vec<String> = refusals
+                    .iter()
+                    .map(|refusal| {
+                        format!(
+                            "{}:{}: {}: {}",
+                            refusal.site.line,
+                            refusal.site.column,
+                            refusal.code.spelling(),
+                            refusal.message
+                        )
+                    })
+                    .collect();
+                return self.invalid(id, &said);
+            }
+        };
+        let shown = copy.to_string_lossy().into_owned();
+        let files = crate::host_files(&hosts, &|path: &str| {
+            if path == shown {
+                format!("session/{name}")
+            } else {
+                path.to_owned()
+            }
+        });
+        if !files.is_empty()
+            && let Err(failure) =
+                crate::run::record(self.shared, |provenance| provenance.add_host_files(files))
+        {
+            return self.infra(id, failure, started);
+        }
         // The segment's provider calls against the client's claims and
         // the discovered manifest — the session's vet is per command,
         // but the refusal is the same one a run sees before its lease.
@@ -407,6 +449,7 @@ impl Runner<'_> {
             sets: &[],
             bail: false,
             root: self.root.clone(),
+            hosts: &hosts,
             downloads: self.tree.path().join("downloads"),
             shots: self.tree.path().join("shots"),
             audits: self.tree.path().join("audits"),

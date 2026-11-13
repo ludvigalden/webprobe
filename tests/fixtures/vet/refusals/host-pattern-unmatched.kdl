@@ -1,0 +1,1 @@
+probe "b" { const-from "host/nav.ts" pattern="CLOSE_DELAY_MS = (\\d+)" group=1 as=d; page { goto "https://a.test/"; expect "${d}" eq 1 } }

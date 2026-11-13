@@ -22,6 +22,7 @@ use crate::interrupt::Shared;
 use crate::{Failure, Vetted};
 
 pub(crate) mod external;
+pub(crate) mod host;
 
 /// One webprobe-side request. No browser semantics ride it: only the
 /// headers the document wrote, the jar's `Cookie`, and the body.
@@ -273,8 +274,10 @@ pub(crate) struct Execution<'a> {
     pub(crate) sets: &'a [(String, String)],
     /// Whether `--bail` stops the matrix at the first non-passing cell.
     pub(crate) bail: bool,
-    /// The document root host-file reads resolve under.
+    /// The document root host paths resolve under.
     pub(crate) root: PathBuf,
+    /// The host reads vet resolved and read before the lease.
+    pub(crate) hosts: &'a host::HostReads,
     /// The run tree's downloads directory, where download steps land.
     pub(crate) downloads: PathBuf,
     /// The run tree's shots directory, where screenshot steps land.
@@ -360,6 +363,7 @@ pub(crate) fn execute(
         sets,
         bail,
         root,
+        hosts,
         downloads,
         shots,
         audits,
@@ -386,6 +390,7 @@ pub(crate) fn execute(
         cell: None,
         bail: *bail,
         root: root.clone(),
+        hosts,
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
@@ -481,6 +486,7 @@ pub(crate) fn execute_segment(
         queued_ms,
         limits,
         root,
+        hosts,
         downloads,
         shots,
         audits,
@@ -533,6 +539,7 @@ pub(crate) fn execute_segment(
         cell: None,
         bail: false,
         root: root.clone(),
+        hosts,
         downloads: downloads.clone(),
         shots: shots.clone(),
         shot_seq: 0,
@@ -625,6 +632,8 @@ struct Interp<'a, 'p> {
     cell: Option<usize>,
     bail: bool,
     root: PathBuf,
+    /// The host reads vet resolved and read before the lease.
+    hosts: &'a host::HostReads,
     downloads: PathBuf,
     /// The run tree's shots directory, and the sequence number of the
     /// last shot written.
@@ -3671,54 +3680,34 @@ impl Interp<'_, '_> {
                 )),
             },
             Step::ReadFile {
-                path, format, into, ..
-            } => match self.host_file(path) {
-                Ok(bytes) => match file_value(&bytes, *format) {
-                    Ok(value) => Ok((into.clone(), value, None)),
-                    Err(why) => Err((Code::HostReadUnmatched, why)),
-                },
-                Err(why) => Err((Code::HostFileMissing, why)),
-            },
-            Step::Glob { pattern, into, .. } => match self.glob(pattern) {
-                Ok(paths) => Ok((
-                    into.clone(),
-                    Val::List(
-                        paths
-                            .into_iter()
-                            .map(|path| Row::Item(Scalar::Str(path)))
-                            .collect(),
-                    ),
-                    None,
-                )),
-                Err(why) => Err((Code::HostFileMissing, why)),
-            },
-            Step::ConstFrom {
-                path,
-                json_path,
-                pattern,
-                group,
+                site, path, into, ..
+            }
+            | Step::ConstFrom {
+                site, path, into, ..
+            }
+            | Step::Glob {
+                site,
+                pattern: path,
                 into,
                 ..
-            } => match self.host_file(path) {
-                Ok(bytes) => {
-                    let text = String::from_utf8_lossy(&bytes).into_owned();
-                    match (json_path, pattern) {
-                        (Some(json_path), _) => match json_select(&text, json_path) {
-                            Ok(value) => Ok((into.clone(), value, None)),
-                            Err(why) => Err((Code::HostReadUnmatched, why)),
-                        },
-                        (_, Some(pattern)) => match regex_group(&text, pattern, *group) {
-                            Ok(value) => Ok((into.clone(), Val::Scalar(Scalar::Str(value)), None)),
-                            Err(why) => Err((Code::HostReadUnmatched, why)),
-                        },
-                        _ => Err((
-                            Code::HostReadUnmatched,
-                            format!("`const-from {path}` names neither json-path nor pattern"),
-                        )),
+            } => {
+                // Read before the lease; vet refused any read that could
+                // not be, so a miss here is the plan and the run
+                // disagreeing, never a document error.
+                let read = self
+                    .interp(path)
+                    .ok()
+                    .and_then(|path| self.hosts.value(site, &path));
+                match read {
+                    Some(value) => Ok((into.clone(), value.clone(), None)),
+                    None => {
+                        return Err(Failure::infra(format!(
+                            "`{}` at line {} was not read before the lease",
+                            info.name, site.line
+                        )));
                     }
                 }
-                Err(why) => Err((Code::HostFileMissing, why)),
-            },
+            }
             _ => return Ok(Flow::Next),
         };
         // Every env read is redacted, but only one marked secret is
@@ -4773,75 +4762,6 @@ impl Interp<'_, '_> {
             return Err(format!("`{path}` resolves outside the document root"));
         }
         Ok(real)
-    }
-
-    /// One glob walk under the document root: `*` and `?` within a
-    /// segment, `**` across segments, in sorted order.
-    fn glob(&self, pattern: &str) -> Result<Vec<String>, String> {
-        if pattern.contains("..") {
-            return Err(format!("`{pattern}` walks above the document root"));
-        }
-        let mut found = Vec::new();
-        let parts: Vec<&str> = pattern.split('/').collect();
-        self.glob_walk(&self.root, &parts, "", &mut found);
-        if !found.is_empty() || self.root.join(pattern).exists() {
-            found.sort();
-            return Ok(found);
-        }
-        // An empty result is an honest empty list, so the root must at
-        // least exist for the walk to have meant anything.
-        if !self.root.is_dir() {
-            return Err("the document root is not a directory".to_owned());
-        }
-        Ok(found)
-    }
-
-    fn glob_walk(
-        &self,
-        dir: &std::path::Path,
-        parts: &[&str],
-        prefix: &str,
-        found: &mut Vec<String>,
-    ) {
-        let Some(part) = parts.first() else {
-            if dir.is_file() {
-                found.push(prefix.to_owned());
-            }
-            return;
-        };
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        if *part == "**" {
-            self.glob_walk(dir, &parts[1..], prefix, found);
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    let name = prefix.to_owned() + &entry.file_name().to_string_lossy() + "/";
-                    self.glob_walk(&path, parts, &name, found);
-                }
-            }
-            return;
-        }
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !wildcard_match(part, &name) {
-                continue;
-            }
-            let path = entry.path();
-            let spelled = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}{name}")
-            };
-            if parts.len() == 1 {
-                if path.is_file() {
-                    found.push(spelled);
-                }
-            } else if path.is_dir() {
-                self.glob_walk(&path, &parts[1..], &format!("{spelled}/"), found);
-            }
-        }
     }
 
     /// The run's verdict from its records, the leak scan over its

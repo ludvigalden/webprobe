@@ -1,0 +1,1 @@
+probe "b" { const-from "host/meta.json" json-path="$.hero.height" as=h; page { goto "https://a.test/"; expect "${h}" eq 1 } }

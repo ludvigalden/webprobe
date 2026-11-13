@@ -125,6 +125,9 @@ exec-flow-light                  mode=exec doc=flow class=light exit=0
 # its index and bound, each cell its coordinates.
 exec-flow-events                 mode=exec doc=flow class=light exit=0 format=ndjson stdout="type":"flow","message":"cell
 exec-flow-include                mode=exec doc=flow class=light exit=0 format=ndjson stdout="type":"flow","message":"include
+# Host reads are resolved and read before the lease: run.json records
+# each file a read took in, its path under the root and its digest.
+exec-host-digest                 mode=exec doc=flow class=light exit=0 run-json="path":"tests/fixtures/drive/data/meta.json","sha256":"f2f9ebf9ca9a1e468cdb507c7061e784867a942475e940a9bde216b2a5227b0b"
 # In a one-shot run a `set` binds like a `let` for the rest of the run;
 # only a session carries it past the segment.
 exec-set-var-light             mode=exec doc=set-var class=light exit=0
@@ -588,6 +591,10 @@ session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready
 # invalid before anything binds; the next command binds a 4-byte one,
 # and the session's exit weighs the refusal as an error.
 session-set-secret-short   mode=session doc=set-secret-short exit=3 statuses=invalid,pass stdout=bytes;
+# A segment's host reads are vetted with it, before it runs: a missing
+# file refuses the command as invalid, as any vet refusal does there,
+# and the next command's present file reads.
+session-host-missing       mode=session doc=host-missing exit=3 statuses=invalid,pass stdout=host-file-missing
 # Captures and `let` names are segment-local; `set` is the one binding
 # a session carries to later commands. A capture name is unbound in the
 # next segment (refused, the session continues) and free to bind again;

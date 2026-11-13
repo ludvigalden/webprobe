@@ -2,9 +2,9 @@ probe "schema-draft-snippets" {
     class full
     wait-cap 1500 reason="hover-intent delay is 1200 ms in the design system"
     const-from "src/nav.tsx" pattern="OPEN_DELAY_MS = (\\d+)" group=1 as=open-delay
-    const-from "dist/meta.json" json-path="$.hero.width" as=hero-width
-    read-file "dist/sitemap.txt" format=lines as=urls
-    glob "dist/media/*.webp" as=media
+    const-from "assets/meta.json" json-path="$.hero.width" as=hero-width
+    read-file "assets/sitemap.txt" format=lines as=urls
+    glob "assets/media/*.webp" as=media
     context main {
         init-script file="fixtures/clock.js" reason="frozen calendar today"
         page {
