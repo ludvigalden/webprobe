@@ -265,6 +265,11 @@ that is a usage error (exit 6), refused before any lease. A secret
 bound at run time below it fails the step that binds it with
 `secret-too-short` (exit 3) and binds nothing: a capture or provider
 answer marked secret, a `let` or `set` with `secret=#true`, and an
-`env` read marked `env "NAME" as=x secret=#true`. Every `env` read is
+`env` read marked `env "NAME" as=x secret=#true`. On a step marked
+`optional=#true` the refusal is a declared elision instead: the step
+records a warn carrying `secret-too-short`, the name stays unbound,
+and the walk continues. `let`, `set`, `http`, `response`,
+`download`, `storage` and `cookies` take no `optional`, so on them the
+refusal always fails the step. Every `env` read is
 redacted whether marked or not; only a marked one is held to the
 floor, so mark the reads whose values must stay secret.

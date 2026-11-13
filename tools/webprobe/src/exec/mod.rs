@@ -905,7 +905,7 @@ impl Interp<'_, '_> {
                     let source = secret.then_some(SecretSource::Provider);
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
-                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
                 }
@@ -1909,7 +1909,7 @@ impl Interp<'_, '_> {
                     let source = info.secret.then_some(SecretSource::Capture);
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
-                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
                 }
@@ -2303,7 +2303,7 @@ impl Interp<'_, '_> {
             let source = info.secret.then_some(SecretSource::Capture);
             if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                 detail.capture = None;
-                return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                return self.short_secret(detail, &info, started, why);
             }
             self.bind(into, value, source);
         }
@@ -2378,7 +2378,7 @@ impl Interp<'_, '_> {
                     let source = info.secret.then_some(SecretSource::Capture);
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
-                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
                 }
@@ -2427,7 +2427,7 @@ impl Interp<'_, '_> {
                     let value = Val::Scalar(Scalar::Str(shown));
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
-                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
                 }
@@ -2672,7 +2672,7 @@ impl Interp<'_, '_> {
             let value = Val::Scalar(Scalar::Str(shown));
             if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                 detail.capture = None;
-                return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                return self.short_secret(detail, &info, started, why);
             }
             self.bind(into, value, source);
         }
@@ -2873,7 +2873,7 @@ impl Interp<'_, '_> {
                     let value = Val::Scalar(Scalar::Str(value));
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
-                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
                 }
@@ -2993,7 +2993,7 @@ impl Interp<'_, '_> {
                     let source = info.secret.then_some(SecretSource::Capture);
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
-                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
                 }
@@ -3181,7 +3181,7 @@ impl Interp<'_, '_> {
                     let source = info.secret.then_some(SecretSource::Capture);
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
-                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        return self.short_secret(detail, &info, started, why);
                     }
                     self.bind(into, value, source);
                 }
@@ -3308,7 +3308,7 @@ impl Interp<'_, '_> {
             let source = info.secret.then_some(SecretSource::Capture);
             if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                 detail.capture = None;
-                return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                return self.short_secret(detail, &info, started, why);
             }
             self.bind(into, value, source);
         }
@@ -3628,7 +3628,7 @@ impl Interp<'_, '_> {
                         // session carries on.
                         let source = secret.then(|| SecretSource::Let);
                         if let Some(why) = source.and_then(|_| below_floor(name, &value)) {
-                            return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                            return self.short_secret(detail, &info, started, why);
                         }
                         let rendered = value.render();
                         if let Some(source) = source {
@@ -3722,7 +3722,7 @@ impl Interp<'_, '_> {
                     .filter(|_| floored)
                     .and_then(|_| below_floor(&name, &value))
                 {
-                    return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    return self.short_secret(detail, &info, started, why);
                 }
                 let rendered = value.render();
                 detail.observed = Some(rendered.clone());
@@ -4378,20 +4378,49 @@ impl Interp<'_, '_> {
                     // A miss is a declared elision only: the remainder
                     // of the document runs against actual page state
                     // and fails on its own checks.
-                    let mut detail = detail;
-                    detail.observed = Some(message);
-                    detail.duration_ms = Some(elapsed_ms(started));
-                    let record = Record::new(Status::Warn, None)
-                        .with_detail(detail)
-                        .with_code(code)
-                        .with_elision(Elision::OptionalMiss { code });
-                    self.record(record);
-                    Ok(Flow::Next)
+                    Ok(self.optional_miss(detail, code, message, started))
                 } else {
                     self.error_flow(detail, info, code, message)
                 }
             }
         }
+    }
+
+    /// A secret under the floor, refused before it binds. An
+    /// `optional` step absorbs the refusal into a declared elision and
+    /// the walk continues with the name unbound, so a later use errors.
+    fn short_secret(
+        &mut self,
+        detail: Detail,
+        info: &Info,
+        started: Instant,
+        why: String,
+    ) -> Result<Flow, Failure> {
+        if info.optional {
+            Ok(self.optional_miss(detail, Code::SecretTooShort, why, started))
+        } else {
+            self.error_flow(detail, info, Code::SecretTooShort, why)
+        }
+    }
+
+    /// Record an `optional` step's named error as a warn carrying a
+    /// declared elision; the walk continues.
+    fn optional_miss(
+        &mut self,
+        detail: Detail,
+        code: Code,
+        message: String,
+        started: Instant,
+    ) -> Flow {
+        let mut detail = detail;
+        detail.observed = Some(message);
+        detail.duration_ms = Some(elapsed_ms(started));
+        let record = Record::new(Status::Warn, None)
+            .with_detail(detail)
+            .with_code(code)
+            .with_elision(Elision::OptionalMiss { code });
+        self.record(record);
+        Flow::Next
     }
 
     /// Record an errored step and abort its sequence.

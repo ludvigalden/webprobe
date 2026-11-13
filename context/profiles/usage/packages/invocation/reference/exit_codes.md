@@ -40,7 +40,9 @@ empty capture and never a FAIL. `optional=#true` turns the miss into a
 counted `warn` and leaves the variable unset; the run continues with
 the next step, which reads the page as it actually is, and using an
 unset variable later is an error too. `count` and `list` treat zero
-matches as a value.
+matches as a value. An `optional` step whose secret capture holds
+fewer than 4 bytes is absorbed the same way: a counted `warn` carrying
+`secret-too-short`, with the name left unset.
 
 ## Vacuity
 
