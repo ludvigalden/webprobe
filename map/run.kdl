@@ -1,0 +1,196 @@
+// What this repository checks and tests beyond what the libraries
+// select on their own: the lint configuration where it lives, the
+// generated reader crate and protocol types, the repository checks of
+// xtask, and the fixture suites under tests/tools.
+repo webprobe {
+    // No unit tests by policy: the fixture suites below are the tests,
+    // and cargo test over the workspace runs none.
+    disable rust.test
+    enable core.shell-lint core.taplo-format core.yaml-lint security.betterleaks-check
+
+    // yamllint's configuration is written by the configuration sync,
+    // where yamllint does not look for it.
+    configure core.yaml-lint {
+        config ".config/generated/tools/yaml/.yamllint.yaml"
+    }
+    // So is the secret scan's.
+    configure security.betterleaks-check {
+        config ".config/generated/tools/security/betterleaks.toml"
+    }
+
+    // ---- xtask: generated code and repository checks ---------------------------
+
+    // xtask prints each finding as `xtask: TASK: MESSAGE` on stderr and
+    // exits 1.
+    parser xtask format=lines {
+        match #"^xtask: (?<rule>[a-z]+): (?<message>.*)$"#
+        match #"^xtask: (?<message>.*)$"#
+    }
+    // The reader crate, generated from the schema by the pinned kdlith
+    // and normalized by xtask.
+    action reader kind=generate {
+        about "Keeps the document reader crate in step with the schema"
+        on repo
+        needs rust.build
+        attach "tools/xtask"
+        inputs "schema/**"
+        outputs "pkg/rs/webprobe-kdl/**"
+        check "{capture.build.xtask}" "regen" "--check" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask severity=error fixable=#true
+        }
+        run "{capture.build.xtask}" "regen"
+    }
+    // The driver's protocol types, generated from the vendored subset.
+    action cdp-types kind=generate {
+        about "Keeps the driver's protocol types in step with the vendored subset"
+        on repo
+        needs rust.build
+        attach "tools/xtask"
+        inputs "pkg/rs/driver/protocol/**"
+        outputs "pkg/rs/driver/src/protocol/**"
+        check "{capture.build.xtask}" "cdp" "--check" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask severity=error fixable=#true
+        }
+        run "{capture.build.xtask}" "cdp"
+    }
+    // The dependency boundary: kdlith from one revision, no path
+    // dependency outside the workspace, no forbidden dependency.
+    action lockcheck kind=lint {
+        about "Checks Cargo.lock against the dependency boundary"
+        on repo
+        needs rust.build
+        attach "tools/xtask"
+        inputs "Cargo.lock" "Cargo.toml" "**/Cargo.toml"
+        check "{capture.build.xtask}" "lockcheck" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask severity=error
+        }
+    }
+    // The browser manifest's form, offline.
+    action browser-manifest kind=lint {
+        about "Checks the browser manifest's form"
+        on repo
+        needs rust.build
+        attach "tools/xtask"
+        inputs "tools/webprobe/browsers.manifest.json"
+        check "{capture.build.xtask}" "manifest" "--check" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask severity=error
+        }
+    }
+    // The release surface: version, triple and formula templates.
+    action release-surface kind=lint {
+        about "Checks the release surface offline"
+        on repo
+        needs rust.build
+        attach "tools/xtask"
+        inputs "Cargo.toml" "tools/xtask/formulae/**"
+        check "{capture.build.xtask}" "release" "--check" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask severity=error
+        }
+    }
+
+    // ---- fixture suites ----------------------------------------------------------
+
+    // The suites print one verdict line per case: `pass  NAME`,
+    // `ok   NAME`, `FAIL  NAME …`, or `case NAME ok|FAIL|ELIDED`.
+    parser cases format=lines {
+        test #"^case (?<name>\S+) (?<status>ok|FAIL|ELIDED)\b"# {
+            map ok passed
+            map FAIL failed
+            map ELIDED skipped
+        }
+        test #"^(?<status>pass|ok|FAIL)\s+(?<name>[^\s:]+)"# {
+            map pass passed
+            map ok passed
+            map FAIL failed
+        }
+    }
+    // vet, run, report and replay: the binary and the replay tool just
+    // built, no browser and no network.
+    action fixtures kind=test {
+        about "Runs the fixture suite against the webprobe just built"
+        on repo
+        needs rust.build
+        attach "tools/webprobe" "tests/tools/webprobe-fixtures" "tests/tools/webprobe-report-replay"
+        inputs "tests/fixtures/**"
+        timeout "1h"
+        // A case runs the binary as an unprivileged user from the
+        // temporary directory, which a task's own scratch does not let
+        // it reach.
+        env TMPDIR "/tmp"
+        run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" "--replay" "{capture.build.webprobe-report-replay}" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+    }
+    action install-fixtures kind=test {
+        about "Runs the browser install, list and prune suite"
+        on repo
+        needs rust.build
+        attach "tools/webprobe" "tests/tools/webprobe-install-fixtures"
+        inputs "tests/fixtures/install/**"
+        run "{capture.build.webprobe-install-fixtures}" "--binary" "{capture.build.webprobe}" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+    }
+    action lease-fixtures kind=test {
+        about "Runs the lease suite"
+        on repo
+        needs rust.build
+        attach "pkg/rs/lease" "tests/tools/webprobe-lease-fixtures"
+        inputs "tests/fixtures/lease/**"
+        // Two cases run the binary as an unprivileged user from the
+        // temporary directory, which a task's own scratch (mode 0700)
+        // does not let it reach.
+        env TMPDIR "/tmp"
+        run "{capture.build.webprobe-lease-fixtures}" "run" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+    }
+    action manifest-fixtures kind=test {
+        about "Runs the browser manifest form suite"
+        on repo
+        needs rust.build
+        attach "tools/xtask"
+        inputs "tests/fixtures/manifest/**"
+        run "sh" "tests/fixtures/manifest/run.sh" "{capture.build.xtask}" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+    }
+    // Real browsers through their managed installs: on request, on a
+    // host where `webprobe browsers install` has put them.
+    action drive kind=test {
+        about "Runs the real-browser work tests"
+        on repo
+        label browser
+        needs rust.build
+        attach "tools/webprobe" "pkg/rs/driver" "tests/tools/webprobe-drive"
+        inputs "tests/fixtures/drive/**"
+        run "{capture.build.webprobe-drive}" "--binary" "{capture.build.webprobe}" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+    }
+}

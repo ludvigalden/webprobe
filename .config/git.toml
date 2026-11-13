@@ -49,6 +49,7 @@ patterns = [
   "tests/tools/*/testtool.flexbin.yaml",
   "tests/fixtures/**",
   "schema/**",
+  "map/**",
   "context/**",
   "README.md",
   "LICENSE",
