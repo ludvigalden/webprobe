@@ -111,7 +111,9 @@ value derived from one. All output passes through one funnel that
 redacts secrets before encoding, so redaction holds in every encoding,
 at every level, and in every text artifact. Redacted values print as
 `«secret:<name>»`; comparisons on secrets run on the real values and
-print redacted operands. There is no flag that reveals them.
+print redacted operands. There is no flag that reveals them. A secret
+shorter than 4 bytes is refused rather than redacted (see
+`document_anatomy.md`), since scrubbing it would shred every line.
 
 After a run that bound a secret, every text artifact is scanned again
 for the secret's literal and encoded forms. A hit fails the run with

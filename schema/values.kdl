@@ -49,6 +49,9 @@ schema webprobe version="0" {
             field optional Bool {
                 fallback #false
             }
+            field secret Bool {
+                fallback #false
+            }
         }
 
         object ProviderInput {
@@ -120,6 +123,7 @@ schema webprobe version="0" {
         field name arg=0
         field as property=as
         field optional property=optional
+        field secret property=secret
     }
 
     node provider role=record type=ProviderCall {

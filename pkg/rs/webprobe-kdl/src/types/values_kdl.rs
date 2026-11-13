@@ -61,6 +61,7 @@ object_type! {
         "name" => name: String,
         "as" => r#as: VarName,
         "optional" => optional: bool,
+        "secret" => secret: bool,
     }
 }
 

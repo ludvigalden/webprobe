@@ -693,6 +693,9 @@ pub enum Step {
         name: String,
         into: String,
         optional: bool,
+        /// Marked `secret=#true`: the value must clear the secret
+        /// floor. Every env read is redacted, marked or not.
+        secret: bool,
     },
     /// A labelled block: no scope of its own, its label rides the step
     /// path of everything inside it.
@@ -1885,6 +1888,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             name: read.name.clone(),
             into: read.r#as.as_str().to_owned(),
             optional: read.optional,
+            secret: read.secret,
         },
         ("provider", Some(Item::ProviderCall(call))) => Step::Provider {
             site,

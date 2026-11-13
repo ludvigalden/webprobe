@@ -238,15 +238,24 @@ fn launched(
 ) -> Result<Vetted, Failure> {
     // Before resolution and the queue: a `--set` naming no document
     // param is command-line misuse, whatever the document holds.
-    for name in policy.sets.iter().map(|(name, _)| name) {
-        if !accepted
+    for (name, value) in &policy.sets {
+        let Some(param) = accepted
             .program
             .params
             .iter()
-            .any(|param| &param.name == name)
-        {
+            .find(|param| &param.name == name)
+        else {
             return Err(Failure::usage(format!(
                 "--set {name} names no `param` of the document"
+            )));
+        };
+        // A secret too short to keep secret is refused here, before
+        // anything is leased; the message names its length only.
+        if param.secret && value.len() < webprobe_report::SECRET_FLOOR {
+            return Err(Failure::usage(format!(
+                "--set {name} binds a secret of {} bytes; a secret needs at least {}",
+                value.len(),
+                webprobe_report::SECRET_FLOOR
             )));
         }
     }

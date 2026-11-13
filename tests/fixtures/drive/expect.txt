@@ -151,6 +151,18 @@ exec-run-deadline                mode=exec doc=run-deadline class=light exit=4 c
 exec-run-headroom                mode=exec doc=run-headroom class=light exit=0
 exec-unset-param                 mode=exec doc=unset-param class=light exit=3 codes=unset-variable
 exec-secrets                     mode=exec doc=secrets class=light exit=0 secret=drive-secret-token-4f9a2c,drive-secret-param-77e1 args=--set,api-token=drive-secret-param-77e1 env=WEBPROBE_SECRET_TOKEN:drive-secret-token-4f9a2c
+# The 4-byte secret floor. A `--set` secret below it is usage, refused
+# before the lease; one bound at run time (a marked env read, a
+# provider's secret op, a capture, a `let`) fails its own step with
+# `secret-too-short`. Four bytes bind from every source, and an env
+# read not marked secret is exempt at any length, still redacted.
+exec-secret-set-short            mode=exec doc=secret-set-short class=light exit=6 skip-record args=--set,pin=abc stderr=bytes;
+exec-secret-env-short            mode=exec doc=secret-env-short class=light exit=3 codes=secret-too-short env=WEBPROBE_SHORT_PIN:q7z records=env:8|error|secret~`pin`~holds~3~bytes;~a~secret~needs~at~least~4
+exec-secret-provider-short       mode=exec doc=secret-provider-short class=light exit=3 codes=secret-too-short providers=echo.kdl records=provider:8|error|secret~`pin`~holds~2~bytes;~a~secret~needs~at~least~4
+exec-secret-capture-short        mode=exec doc=secret-capture-short class=light exit=3 codes=secret-too-short records=attr:8|error|secret~`order`~holds~1~bytes;~a~secret~needs~at~least~4
+exec-secret-let-short            mode=exec doc=secret-let-short class=light exit=3 codes=secret-too-short records=let:9|error|secret~`token`~holds~1~bytes;~a~secret~needs~at~least~4
+exec-secret-floor                mode=exec doc=secret-floor class=light exit=0 secret=w8zq,k3vx args=--set,pin=w8zq env=WEBPROBE_FLOOR_PIN:k3vx
+exec-secret-env-unmarked         mode=exec doc=secret-env-unmarked class=light exit=0 secret=q7z env=WEBPROBE_SHORT_PIN:q7z
 # The `${name|url}` filter: the encoded term reaches the navigation on
 # both classes, and a secret encoded through it never leaves a byte —
 # literal or encoded — in any output.
@@ -572,6 +584,10 @@ session-guard-mode-type       mode=session doc=guard-mode-type exit=6 skip-recor
 session-guard-csp-light-refused mode=session doc=guard-csp-light-refused exit=2 skip-record statuses=invalid
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
+# A wire secret below the 4-byte floor refuses its `run` command as
+# invalid before anything binds; the next command binds a 4-byte one,
+# and the session's exit weighs the refusal as an error.
+session-set-secret-short   mode=session doc=set-secret-short exit=3 statuses=invalid,pass stdout=bytes;
 # Captures and `let` names are segment-local; `set` is the one binding
 # a session carries to later commands. A capture name is unbound in the
 # next segment (refused, the session continues) and free to bind again;

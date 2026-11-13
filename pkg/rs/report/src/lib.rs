@@ -31,7 +31,7 @@ pub use record::{
     Artifact, ArtifactKind, Capture, Cell, Detail, Elision, EvalSource, Expected, Limitation,
     NotRunCause, Show, SkipReason,
 };
-pub use secrets::{RedactionFailed, SecretSource, SecretVault, Secrets, url_encode};
+pub use secrets::{RedactionFailed, SECRET_FLOOR, SecretSource, SecretVault, Secrets, url_encode};
 pub use summary::{
     CellReport, Declared, ElisionCounts, Grant, LeakScan, NotRunCounts, RunMeta, Summary, Tally,
 };

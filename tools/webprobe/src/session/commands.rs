@@ -148,6 +148,22 @@ impl Runner<'_> {
         // may replace a name an earlier command persisted. The scope as
         // it stood comes back if the segment never ran.
         let before = self.scope.clone();
+        // A secret below the floor refuses the whole command before
+        // anything binds, as `--set` refuses before the lease.
+        let short: Vec<String> = set
+            .iter()
+            .filter(|(_, value, secret)| *secret && value.len() < webprobe_report::SECRET_FLOOR)
+            .map(|(name, value, _)| {
+                format!(
+                    "set {name} binds a secret of {} bytes; a secret needs at least {}",
+                    value.len(),
+                    webprobe_report::SECRET_FLOOR
+                )
+            })
+            .collect();
+        if !short.is_empty() {
+            return self.invalid(id, &short);
+        }
         for (name, value, secret) in set {
             if *secret {
                 self.vault()

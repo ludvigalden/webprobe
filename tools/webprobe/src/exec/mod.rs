@@ -16,7 +16,7 @@ use webprobe_report::{
     Artifact, ArtifactKind, Capture, Check, Code, Detail, Elision, Event, Exit, Expected, LeakScan,
     Limitation, NotRunCause, RunMeta, Show, Status, Step as Record, VerdictRecord,
 };
-use webprobe_report::{Cell, SecretSource, SecretVault, SkipReason};
+use webprobe_report::{Cell, SECRET_FLOOR, SecretSource, SecretVault, SkipReason};
 
 use crate::interrupt::Shared;
 use crate::{Failure, Vetted};
@@ -894,6 +894,10 @@ impl Interp<'_, '_> {
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), secret));
                     let source = secret.then_some(SecretSource::Provider);
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    }
                     self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -1894,6 +1898,10 @@ impl Interp<'_, '_> {
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    }
                     self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -2284,6 +2292,10 @@ impl Interp<'_, '_> {
         if let Some(into) = info.capture.as_deref() {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
+            if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                detail.capture = None;
+                return self.error_flow(detail, &info, Code::SecretTooShort, why);
+            }
             self.bind(into, value, source);
         }
         detail.duration_ms = Some(elapsed_ms(started));
@@ -2355,6 +2367,10 @@ impl Interp<'_, '_> {
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    }
                     self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -2399,7 +2415,12 @@ impl Interp<'_, '_> {
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
-                    self.bind(into, Val::Scalar(Scalar::Str(shown)), source);
+                    let value = Val::Scalar(Scalar::Str(shown));
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    }
+                    self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
                 let reporting = info.show != SchemaShow::None;
@@ -2639,7 +2660,12 @@ impl Interp<'_, '_> {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
             let shown = path.display().to_string();
-            self.bind(into, Val::Scalar(Scalar::Str(shown)), source);
+            let value = Val::Scalar(Scalar::Str(shown));
+            if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                detail.capture = None;
+                return self.error_flow(detail, &info, Code::SecretTooShort, why);
+            }
+            self.bind(into, value, source);
         }
         detail
             .artifacts
@@ -2835,7 +2861,12 @@ impl Interp<'_, '_> {
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
-                    self.bind(into, Val::Scalar(Scalar::Str(value)), source);
+                    let value = Val::Scalar(Scalar::Str(value));
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    }
+                    self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
                 let reporting = info.show != SchemaShow::None;
@@ -2951,6 +2982,10 @@ impl Interp<'_, '_> {
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    }
                     self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -3135,6 +3170,10 @@ impl Interp<'_, '_> {
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                    }
                     self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -3258,6 +3297,10 @@ impl Interp<'_, '_> {
         if let Some(into) = info.capture.as_deref() {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
+            if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                detail.capture = None;
+                return self.error_flow(detail, &info, Code::SecretTooShort, why);
+            }
             self.bind(into, value, source);
         }
         detail.duration_ms = Some(elapsed_ms(started));
@@ -3575,6 +3618,9 @@ impl Interp<'_, '_> {
                         // context frame, and is the one binding a
                         // session carries on.
                         let source = secret.then(|| SecretSource::Let);
+                        if let Some(why) = source.and_then(|_| below_floor(name, &value)) {
+                            return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                        }
                         let rendered = value.render();
                         if let Some(source) = source {
                             self.vault.bind(name, source, &rendered);
@@ -3675,8 +3721,20 @@ impl Interp<'_, '_> {
             },
             _ => return Ok(Flow::Next),
         };
+        // Every env read is redacted, but only one marked secret is
+        // held to the floor: an unmarked read may be any length.
+        let floored = match step {
+            Step::Env { secret, .. } => *secret,
+            _ => true,
+        };
         match bound {
             Ok((name, value, source)) => {
+                if let Some(why) = source
+                    .filter(|_| floored)
+                    .and_then(|_| below_floor(&name, &value))
+                {
+                    return self.error_flow(detail, &info, Code::SecretTooShort, why);
+                }
                 let rendered = value.render();
                 detail.observed = Some(rendered.clone());
                 detail.capture = Some(Capture::new(
@@ -5302,6 +5360,15 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::Provider { capture, .. } => capture.as_deref(),
         _ => None,
     }
+}
+
+/// Why a secret value is refused before it binds: fewer bytes than the
+/// floor. The message names the length, never the value.
+fn below_floor(name: &str, value: &Val) -> Option<String> {
+    let bytes = value.render().len();
+    (bytes < SECRET_FLOOR).then(|| {
+        format!("secret `{name}` holds {bytes} bytes; a secret needs at least {SECRET_FLOOR}")
+    })
 }
 
 fn secret_of(step: &Step) -> bool {

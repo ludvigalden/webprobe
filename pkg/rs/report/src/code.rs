@@ -90,6 +90,8 @@ codes! {
         "a list field's sub-locator matched nothing in one item";
     UnsetVariable => "unset-variable", Error,
         "a variable left unset by an optional miss was used";
+    SecretTooShort => "secret-too-short", Error,
+        "a secret bound at run time is shorter than the secret floor";
     ListCompareMode => "list-compare-mode", Error,
         "a comparison over a list-typed operand outside `count-eq` and `contains-any`";
     ListOperandRequired => "list-operand-required", Error,

@@ -41,6 +41,10 @@ impl SecretSource {
     }
 }
 
+/// The fewest bytes a secret may hold. A shorter value carries no
+/// secrecy, and scrubbing it would shred every line of output.
+pub const SECRET_FLOOR: usize = 4;
+
 /// What redaction leaves behind where a secret occurred inside a longer
 /// string.
 const SCRUBBED: &str = "«redacted»";

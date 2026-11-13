@@ -128,7 +128,9 @@ top level, in its `page` or in a `context`, or a `set` entry on the
 and another `set` of it — from the wire or a later segment — replaces
 the value; a `let` or capture of a persisted name is refused. A
 segment refused at validation binds nothing: its `run` `set` values
-roll back. `vars` (`Session.vars` in `@ludvigalden/webprobe-core`)
+roll back. A secret `set` value shorter than 4 bytes refuses its `run`
+command as `invalid` before anything binds, and the session's exit
+counts it as an error. `vars` (`Session.vars` in `@ludvigalden/webprobe-core`)
 reads persisted names only; naming a capture is refused.
 
 Each segment

@@ -256,3 +256,12 @@ with `input` children supplying the fragment's values.
 
 Secret values never appear as literals in a document. They enter
 through `--set`, `env`, providers, or captures marked `secret=#true`.
+
+A secret holds at least 4 bytes. A `--set` of a secret `param` below
+that is a usage error (exit 6), refused before any lease. A secret
+bound at run time below it fails the step that binds it with
+`secret-too-short` (exit 3) and binds nothing: a capture or provider
+answer marked secret, a `let` or `set` with `secret=#true`, and an
+`env` read marked `env "NAME" as=x secret=#true`. Every `env` read is
+redacted whether marked or not; only a marked one is held to the
+floor, so mark the reads whose values must stay secret.

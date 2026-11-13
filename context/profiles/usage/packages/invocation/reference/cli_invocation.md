@@ -38,7 +38,7 @@ else `/tmp/webprobe`.
 
 | Flag                                 | Effect                                                                                                                                                         |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`; repeatable, last wins                                                         |
+| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`; repeatable, last wins; a secret `param` needs at least 4 bytes, or the run exits 6 before any lease                                                         |
 | `--root DIR`                         | the document root for imports and host-file reads                                                                                                              |
 | `--class light\|full`                | treated exactly like a `class` declaration; it raises a light document to full, and a value that would lower a declared class is a refusal                     |
 | `--format text\|ndjson\|json\|agent` | the output encoding (default `text`; `agent` prints compact per-step verdict lines and one summary JSON object)                                                |
