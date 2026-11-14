@@ -1,22 +1,13 @@
 // What this repository checks and tests beyond what the libraries
-// select on their own: the lint configuration where it lives, the
-// generated reader crate and protocol types, the repository checks of
-// xtask, and the fixture suites under tests/tools.
+// select on their own: the generated reader crate and protocol types,
+// the repository checks of xtask, and the fixture suites under
+// tests/tools.
 repo webprobe {
     // No unit tests by policy: the fixture suites below are the tests,
     // and cargo test over the workspace runs none.
     disable rust.test
     enable core.shell-lint core.taplo-format core.yaml-lint security.betterleaks-check
 
-    // yamllint's configuration is written by the configuration sync,
-    // where yamllint does not look for it.
-    configure core.yaml-lint {
-        config ".config/generated/tools/yaml/.yamllint.yaml"
-    }
-    // So is the secret scan's.
-    configure security.betterleaks-check {
-        config ".config/generated/tools/security/betterleaks.toml"
-    }
 
     // ---- xtask: generated code and repository checks ---------------------------
 
