@@ -240,6 +240,16 @@ code `list-compare-mode`; a list mode whose actual is not a list and a
 needs at least one check; reads alone never make a run pass
 (see `exit_codes.md`).
 
+To compare one list with another, use the list checks rather than
+`expect`: `expect-same-set "${a}" "${b}"` holds when both lists carry
+the same items in any order, counting repeats, and `expect-ordered
+"${rows}" asc|desc [key=<field>] [strict=#true]` holds when the list is
+sorted, by one record field when `key=` names it (`strict=#true` also
+refuses two equal neighbours). Neither is a list
+mode of `expect`, and there is no list `ne` or list `contains`: write
+the negative as its own check, for example `expect "${extra.count}"
+eq 0` over a list read of the items that must not be there.
+
 ## Locators
 
 | Form                                   | Matches                                                    |
