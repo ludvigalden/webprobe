@@ -43,20 +43,20 @@ else `/tmp/webprobe`.
 
 ## Flags on `run`
 
-| Flag                                 | Effect                                                                                                                                                         |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`; repeatable, last wins; a secret `param` needs at least 4 bytes, or the run exits 6 before any lease                                                         |
-| `--root DIR`                         | the document root for imports and host-file reads                                                                                                              |
-| `--class light\|full`                | treated exactly like a `class` declaration; it raises a light document to full, and a value that would lower a declared class is a refusal                     |
-| `--format text\|ndjson\|json\|agent` | the output encoding (default `text`; `agent` prints compact per-step verdict lines and one summary JSON object)                                                |
-| `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                                                                          |
-| `--bail`                             | stop at the first non-passing matrix cell instead of running every cell; the cells left unrun are declared elisions                                            |
-| `--lease-timeout DURATION`           | how long to wait in the queue for a lease (`ms`, `s` or `m`; default `10m`)                                                                                    |
-| `--providers FILE`                   | the provider manifest (see `providers.md`); also `$WEBPROBE_PROVIDERS`, or `webprobe-providers.kdl` at the document root                                       |
-| `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                                             |
-| `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                                            |
-| `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`)                                         |
-| `--engine chromium\|firefox\|webkit` | which engine `class full` runs, beside the class; `chromium` is the default, an engine never combines with `--variant` or `--browser-path` (`WEBPROBE_ENGINE`) |
+| Flag                                 | Effect                                                                                                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--set NAME=VALUE`                   | binds a document `param`, for example `--set base=https://staging.example.test`; repeatable, last wins; a secret `param` needs at least 4 bytes, or the run exits 6 before any lease |
+| `--root DIR`                         | the document root for imports and host-file reads                                                                                                                                    |
+| `--class light\|full`                | treated exactly like a `class` declaration; it raises a light document to full, and a value that would lower a declared class is a refusal                                           |
+| `--format text\|ndjson\|json\|agent` | the output encoding (default `text`; `agent` prints compact per-step verdict lines and one summary JSON object)                                                                      |
+| `--level quiet\|steps\|trace\|debug` | the verbosity level (default `steps`)                                                                                                                                                |
+| `--bail`                             | stop at the first non-passing matrix cell instead of running every cell; the cells left unrun are declared elisions                                                                  |
+| `--lease-timeout DURATION`           | how long to wait in the queue for a lease (`ms`, `s` or `m`; default `10m`)                                                                                                          |
+| `--providers FILE`                   | the provider manifest (see `providers.md`); also `$WEBPROBE_PROVIDERS`, or `webprobe-providers.kdl` at the document root                                                             |
+| `--browser-path PATH`                | the full-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                                                                   |
+| `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                                                                  |
+| `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`)                                                               |
+| `--engine chromium\|firefox\|webkit` | which engine `class full` runs, beside the class; `chromium` is the default, an engine never combines with `--variant` or `--browser-path` (`WEBPROBE_ENGINE`)                       |
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot
