@@ -80,6 +80,40 @@ client-certificate and browser-profile forms: `client-cert`,
 `service-workers` and
 `ignore-https-errors`. Teardown runs whatever the outcome.
 
+Every context of a run shares one browser process, so the
+process-wide options — `persistent-profile`, `extension`,
+`force-extension`, `client-cert` and `ignore-https-errors` — must be
+written identically in each context, implicit ones included; a run
+whose contexts differ is refused at vet (`process-option-mismatch`,
+exit 2). A contrast between two stances, such as a client certificate
+against none, is two runs, one document each:
+
+```kdl
+probe "with-cert" {
+    context device {
+        client-cert "https://device.example.test" cert-file="certs/client.pem" key-file="certs/client.key"
+        page {
+            goto "https://device.example.test/"
+            title as=t
+            expect "${t}" contains "Device"
+        }
+    }
+}
+```
+
+```kdl
+probe "self-signed" {
+    context insecure {
+        ignore-https-errors #true
+        page {
+            goto "https://self-signed.example.test/"
+            url as=u
+            expect "${u}" starts-with "https://self-signed"
+        }
+    }
+}
+```
+
 ### Popups
 
 A page the current page opens — `window.open`, or a `target=_blank`
