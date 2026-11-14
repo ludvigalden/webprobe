@@ -1,5 +1,5 @@
 # Everything at the top is ignored but what the map tracks
-/*
+/?*
 !/.cargo/
 !/.gitattributes
 !/.gitignore
