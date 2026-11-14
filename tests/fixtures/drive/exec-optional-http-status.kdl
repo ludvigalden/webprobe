@@ -1,0 +1,13 @@
+// An optional `http` whose answer is outside 2xx without `capture`:
+// the `http-failed` miss is a declared elision, the name stays
+// unbound, and the walk continues to the check after it.
+probe "exec-optional-http-status" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        http GET "${site}/absent-path" as=absent optional=#true
+        expect "1" eq 1 label="a check after the elided request still runs"
+    }
+}

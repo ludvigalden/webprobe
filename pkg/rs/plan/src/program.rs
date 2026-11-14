@@ -664,6 +664,7 @@ pub enum Step {
         name: String,
         value: Value,
         secret: bool,
+        optional: bool,
         persist: bool,
     },
     ConstFrom {
@@ -1859,6 +1860,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             name: let_.name.as_str().to_owned(),
             value: let_.value.clone(),
             secret: let_.secret,
+            optional: let_.optional,
             persist: name == "set",
         },
         ("const-from", Some(Item::ConstFrom(from))) => Step::ConstFrom {

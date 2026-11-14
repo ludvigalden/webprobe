@@ -34,6 +34,14 @@ struct HttpAnswer {
     set_cookies: Vec<String>,
 }
 
+/// Why an `http` request has no answer. Only an answer outside 2xx is
+/// the verb's own miss an `optional` may absorb; every other cause is
+/// a transport or request defect and always errors.
+enum HttpFailure {
+    Status(String),
+    Other(String),
+}
+
 fn send_http(
     method: &str,
     url: &str,
@@ -41,7 +49,7 @@ fn send_http(
     body: Option<&[u8]>,
     timeout: Duration,
     any_status: bool,
-) -> Result<HttpAnswer, String> {
+) -> Result<HttpAnswer, HttpFailure> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(5)
         // The `capture` posture turns the 4xx/5xx error off, so the
@@ -53,17 +61,21 @@ fn send_http(
         .into();
     let uri: ureq::http::Uri = url
         .parse()
-        .map_err(|error| format!("{method} {url}: the uri: {error}"))?;
+        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the uri: {error}")))?;
     let mut request = ureq::http::Request::builder().method(method).uri(uri);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
     let request = request
         .body(body.map(<[u8]>::to_vec).unwrap_or_default())
-        .map_err(|error| format!("{method} {url}: the request: {error}"))?;
-    let response = agent
-        .run(request)
-        .map_err(|error| format!("{method} {url}: {error}"))?;
+        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the request: {error}")))?;
+    let response = agent.run(request).map_err(|error| {
+        let why = format!("{method} {url}: {error}");
+        match error {
+            ureq::Error::StatusCode(_) => HttpFailure::Status(why),
+            _ => HttpFailure::Other(why),
+        }
+    })?;
     let set_cookies: Vec<String> = response
         .headers()
         .get_all("set-cookie")
@@ -94,7 +106,7 @@ fn send_http(
         let mut reader = response.into_body().into_with_config().reader();
         reader
             .read_to_string(&mut body)
-            .map_err(|error| format!("{method} {url}: the body: {error}"))?;
+            .map_err(|error| HttpFailure::Other(format!("{method} {url}: the body: {error}")))?;
     }
     Ok(HttpAnswer {
         status,
@@ -1921,7 +1933,21 @@ impl Interp<'_, '_> {
                 self.record(record);
                 Ok(Flow::Next)
             }
-            Err(error) => self.failed(error, &info, detail, started),
+            Err(error) => {
+                // A jar or storage read always yields a value; its one
+                // absorbable miss is a named cookie matching other than
+                // once, so any other failure here ignores `optional`.
+                let absorbable = match step {
+                    Step::StorageRead { .. } => false,
+                    Step::CookiesRead { .. } => matches!(error, PageError::CookieUnmatched(_, _)),
+                    _ => true,
+                };
+                let info = Info {
+                    optional: info.optional && absorbable,
+                    ..info
+                };
+                self.failed(error, &info, detail, started)
+            }
         }
     }
 
@@ -2216,9 +2242,15 @@ impl Interp<'_, '_> {
             (None, Some(file)) => Some(self.delivered(site_of(step), &info, file)?),
             _ => None,
         };
+        // Only the answer's own miss is the `optional`'s to absorb: the
+        // jar and its write-back are host defects that always error.
+        let strict = Info {
+            optional: false,
+            ..info.clone()
+        };
         let cookies = match self.driver.read_cookies(None, Some(&url)) {
             Ok(cookies) => cookies,
-            Err(error) => return self.failed(error, &info, detail, started),
+            Err(error) => return self.failed(error, &strict, detail, started),
         };
         if !cookies.is_empty() {
             let jar = cookies
@@ -2238,12 +2270,17 @@ impl Interp<'_, '_> {
             *any_status,
         ) {
             Ok(answer) => answer,
-            Err(why) => return self.error_flow(detail, &info, Code::HttpFailed, why),
+            Err(HttpFailure::Status(why)) if info.optional => {
+                return Ok(self.optional_miss(detail, Code::HttpFailed, why, started));
+            }
+            Err(HttpFailure::Status(why) | HttpFailure::Other(why)) => {
+                return self.error_flow(detail, &info, Code::HttpFailed, why);
+            }
         };
         for raw in &answer.set_cookies {
             let written = self.driver.write_cookie(&set_cookie_of(&url, raw));
             if let Err(error) = written {
-                return self.failed(error, &info, detail, started);
+                return self.failed(error, &strict, detail, started);
             }
         }
         let mut observed = format!("{} {}", answer.status, answer.url);
@@ -2333,8 +2370,12 @@ impl Interp<'_, '_> {
             Ok(pattern) => pattern,
             Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
         };
+        let strict = Info {
+            optional: false,
+            ..info.clone()
+        };
         if let Err(error) = self.driver.arm_response() {
-            return self.failed(error, &info, detail, started);
+            return self.failed(error, &strict, detail, started);
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
@@ -2387,7 +2428,12 @@ impl Interp<'_, '_> {
                 self.record(record);
                 Ok(Flow::Next)
             }
-            Err(error) => self.failed(error, &info, detail, started),
+            // No matching response within the bound is the verb's own
+            // miss; a body that never finished loading is not.
+            Err(error @ PageError::ResponseUnmatched(_)) => {
+                self.failed(error, &info, detail, started)
+            }
+            Err(error) => self.failed(error, &strict, detail, started),
         }
     }
 
@@ -2401,8 +2447,12 @@ impl Interp<'_, '_> {
         let info = info(step);
         let detail = self.detail(&info);
         self.ensure_open()?;
+        let strict = Info {
+            optional: false,
+            ..info.clone()
+        };
         if let Err(error) = self.driver.arm_download(self.downloads.clone()) {
-            return self.failed(error, &info, detail, started);
+            return self.failed(error, &strict, detail, started);
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
@@ -2436,7 +2486,12 @@ impl Interp<'_, '_> {
                 self.record(record);
                 Ok(Flow::Next)
             }
-            Err(error) => self.failed(error, &info, detail, started),
+            // The download not completing within the bound, or the
+            // browser canceling it, is the verb's own miss.
+            Err(error @ (PageError::TimedOut(_, _) | PageError::DownloadFailed(_))) => {
+                self.failed(error, &info, detail, started)
+            }
+            Err(error) => self.failed(error, &strict, detail, started),
         }
     }
 
@@ -5229,6 +5284,12 @@ fn optional_of(step: &Step) -> bool {
         | Step::InFrame { optional, .. }
         | Step::Env { optional, .. }
         | Step::ConsoleRead { optional, .. }
+        | Step::Http { optional, .. }
+        | Step::Response { optional, .. }
+        | Step::Download { optional, .. }
+        | Step::StorageRead { optional, .. }
+        | Step::CookiesRead { optional, .. }
+        | Step::Let { optional, .. }
         | Step::Provider { optional, .. } => *optional,
         _ => false,
     }

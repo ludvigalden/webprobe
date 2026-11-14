@@ -12,6 +12,7 @@ object_type! {
         "name" => name: VarName,
         "value" => value: ::kdlith_engine::ValueExpr,
         "secret" => secret: bool,
+        "optional" => optional: bool,
     }
 }
 

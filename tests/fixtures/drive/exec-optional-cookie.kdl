@@ -1,0 +1,12 @@
+// An optional named `cookies` read that matches no cookie:
+// `cookie-unmatched` is a declared elision and the walk continues.
+probe "exec-optional-cookie" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "save.html"
+        cookies "absent" as=gone optional=#true
+        expect "1" eq 1 label="a check after the elided cookie read still runs"
+    }
+}

@@ -103,10 +103,18 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
             let name = lowering.forest.node(at).name.clone();
             not_applicable(lowering, at, &name);
         }
-        Item::StorageRead(read) if read.optional => not_applicable(lowering, at, "storage"),
+        Item::StorageRead(read) if read.optional && !read.secret => {
+            secret_only(lowering, at, "storage");
+        }
         Item::ConsoleRead(read) if read.optional => not_applicable(lowering, at, "console"),
-        Item::CookiesRead(read) if read.optional && read.name.is_none() => {
-            not_applicable(lowering, at, "cookies");
+        Item::CookiesRead(read) if read.optional && read.name.is_none() && !read.secret => {
+            secret_only(lowering, at, "cookies");
+        }
+        Item::Let(binding) if binding.optional && !binding.secret => {
+            secret_only(lowering, at, "let");
+        }
+        Item::Set(binding) if binding.optional && !binding.secret => {
+            secret_only(lowering, at, "set");
         }
         Item::ProviderCall(call) if call.optional => {
             not_applicable(lowering, at, "provider");
@@ -165,6 +173,19 @@ fn not_applicable(lowering: &mut Lowering<'_, '_>, at: At, name: &str) {
         Code::OptionalNotApplicable,
         at,
         format!("`{name}` always yields a value, so `optional=#true` has no absence to absorb"),
+    );
+}
+
+/// A step whose only absorbable miss is a secret under the floor:
+/// `optional=#true` is meaningful only beside `secret=#true`.
+fn secret_only(lowering: &mut Lowering<'_, '_>, at: At, name: &str) {
+    lowering.refuse(
+        Code::OptionalNotApplicable,
+        at,
+        format!(
+            "`{name}` always yields a value, so its only absorbable miss is a short secret; \
+             `optional=#true` needs `secret=#true`"
+        ),
     );
 }
 

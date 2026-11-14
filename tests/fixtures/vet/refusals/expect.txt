@@ -61,6 +61,8 @@ extension-force-no-profile.kdl       2    extension-force-invalid
 extension-force-twice.kdl            2    process-option-repeated
 optional-na.kdl                      2    optional-not-applicable
 optional-na-list.kdl                 2    optional-not-applicable
+optional-secret-only.kdl             2    optional-not-applicable              stderr="its only absorbable miss is a short secret"
+forbidden-optional-verbs.kdl         2    forbidden                            stderr="`optional=#true` on `let` is excluded"
 page-closed.kdl                      2    page-closed
 page-unknown.kdl                     2    page-unknown
 probe-repeated.kdl                   2    probe-repeated

@@ -169,6 +169,20 @@ exec-secret-let-short            mode=exec doc=secret-let-short class=light exit
 # stays unbound, so a later use of it errors as unset.
 exec-secret-optional-short       mode=exec doc=secret-optional-short class=light exit=0 codes=secret-too-short elisions=optional_misses:1 records=attr:8|warn|secret~`order`~holds~1~bytes;~a~secret~needs~at~least~4,expect:9|ok
 exec-secret-optional-unbound     mode=exec doc=secret-optional-unbound class=light exit=3 codes=secret-too-short,unset-variable elisions=optional_misses:1 records=attr:8|warn,expect:9|error
+# `optional` on the network, jar, storage and values verbs absorbs
+# each verb's own miss into a declared elision and the walk continues:
+# a non-2xx `http` answer, an unmatched `response`, a download that
+# never completes, a named cookie that matches none, and a short
+# secret from `storage`, `cookies`, `let` and `set`. A refused
+# connection is a transport failure, never the verb's miss, so it
+# still errors.
+exec-optional-http-status-light  mode=exec doc=optional-http-status exit=0 serves=1 codes=http-failed elisions=optional_misses:1 records=http:10|warn,expect:11|ok
+exec-optional-http-refused-light mode=exec doc=optional-http-refused exit=3 serves=1 codes=http-failed records=http:10|error
+exec-optional-response-light     mode=exec doc=optional-response exit=0 serves=1 codes=response-unmatched elisions=optional_misses:1 records=response:10|warn,expect:13|ok
+exec-optional-download-full      mode=exec doc=optional-download class=full exit=0 serves=1 codes=step-timeout elisions=optional_misses:1 records=download:10|warn,expect:13|ok
+exec-optional-cookie-light       mode=exec doc=optional-cookie exit=0 serves=1 codes=cookie-unmatched elisions=optional_misses:1 records=cookies:9|warn,expect:10|ok
+exec-optional-secret-reads-light mode=exec doc=optional-secret-reads exit=0 serves=1 codes=secret-too-short elisions=optional_misses:2 records=storage:10|warn,cookies:11|warn,expect:12|ok
+exec-optional-secret-values      mode=exec doc=optional-secret-values class=light exit=0 codes=secret-too-short elisions=optional_misses:2 records=let:9|warn,set:10|warn,expect:11|ok
 exec-secret-floor                mode=exec doc=secret-floor class=light exit=0 secret=w8zq,k3vx args=--set,pin=w8zq env=WEBPROBE_FLOOR_PIN:k3vx
 exec-secret-env-unmarked         mode=exec doc=secret-env-unmarked class=light exit=0 secret=q7z env=WEBPROBE_SHORT_PIN:q7z
 # The `${name|url}` filter: the encoded term reaches the navigation on

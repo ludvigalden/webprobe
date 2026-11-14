@@ -1,0 +1,15 @@
+// An optional `response` whose pattern matches nothing within its
+// bound: `response-unmatched` is a declared elision and the walk
+// continues.
+probe "exec-optional-response" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "empty.html"
+        response "**/never.txt" as=never timeout-ms=600 optional=#true {
+            click "css=#fetch"
+        }
+        expect "1" eq 1 label="a check after the elided response still runs"
+    }
+}

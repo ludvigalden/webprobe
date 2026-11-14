@@ -168,7 +168,14 @@ reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
 capture secret, `show=` chooses how a capture prints in text output
 (`none`, `value`, `json`, `table`, `path`), and `optional=#true` turns a
 missing target into a counted `warn` instead of an error while the
-walk continues.
+walk continues. Beyond a missing target, `optional` absorbs each
+verb's own miss: an `http` answer outside 2xx without `capture=#true`
+(`http-failed`; a connection, DNS, TLS or timeout failure still
+errors), a `response` that matched nothing within its bound
+(`response-unmatched`), a `download` that did not complete
+(`step-timeout`, `download-failed`), and a named `cookies` read that
+matched other than one cookie (`cookie-unmatched`). An unset
+`${…}` reference is never absorbed.
 
 ## Checks and comparisons
 
@@ -265,8 +272,9 @@ answer marked secret, a `let` or `set` with `secret=#true`, and an
 `env` read marked `env "NAME" as=x secret=#true`. On a step marked
 `optional=#true` the refusal is a declared elision instead: the step
 records a warn carrying `secret-too-short`, the name stays unbound,
-and the walk continues. `let`, `set`, `http`, `response`,
-`download`, `storage` and `cookies` take no `optional`, so on them the
-refusal always fails the step. Every `env` read is
+and the walk continues. On `let`, `set`, `storage` and `cookies`
+without a name a short secret is the only miss there is, so vet
+refuses `optional=#true` there unless `secret=#true` stands beside it
+(`optional-not-applicable`). Every `env` read is
 redacted whether marked or not; only a marked one is held to the
 floor, so mark the reads whose values must stay secret.

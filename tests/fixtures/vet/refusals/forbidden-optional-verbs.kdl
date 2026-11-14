@@ -1,0 +1,1 @@
+probe "b" { forbid optional; page { goto "https://a.test/"; text "css=h1" as=h; http GET "https://a.test/x" as=r optional=#true; let a "${h}" secret=#true optional=#true; expect "1" eq 1 } }

@@ -1,0 +1,15 @@
+// An optional `download` whose trigger starts no download: the step
+// timing out is the verb's miss, a declared elision, and the walk
+// continues.
+probe "exec-optional-download" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "save.html"
+        download as=saved timeout-ms=600 optional=#true {
+            click "css=h1"
+        }
+        expect "1" eq 1 label="a check after the elided download still runs"
+    }
+}

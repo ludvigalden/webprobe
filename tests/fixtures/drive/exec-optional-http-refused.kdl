@@ -1,0 +1,13 @@
+// An optional `http` to a port nothing listens on: a transport failure
+// is not the verb's miss, so `optional` does not absorb it and the
+// step errors.
+probe "exec-optional-http-refused" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        http GET "http://127.0.0.1:1/" as=nothing optional=#true timeout-ms=2000
+        expect "1" eq 1 label="never reached: the refused connection errors"
+    }
+}
