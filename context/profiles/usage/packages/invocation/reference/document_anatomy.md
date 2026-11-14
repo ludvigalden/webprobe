@@ -174,6 +174,15 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
 so no later read ever answers an error page's content.
 
+A page that sets no `viewport` runs at the browser's own default
+window, which is narrow on full: the managed chromium opens at about
+780 × 437 CSS pixels, below the width where many sites switch to their
+mobile layout. A desktop journey that does not set its width tests the
+mobile layout without saying so. Write a `viewport` step, such as
+`viewport 1280 800`, before the first `goto` of every page whose layout
+matters, or drive the widths from a `matrix` (see the testing
+profile's `viewport_matrices.md`).
+
 `http <METHOD> <url> as=<var>` binds `status`, `url`, `body` and
 `headers` (lower-case names); `capture=#true` captures an answer outside
 2xx instead of failing `http-failed`. A body that parses as JSON is also
