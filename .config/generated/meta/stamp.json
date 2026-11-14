@@ -3,7 +3,7 @@
   "generator_set": "23df6561cb280daf56abcb7619fd07fe9cd41d65de650be12b0cc7625ebe3879",
   "inputs": {
     "deps.toml": "947a2206e03eb788d6d3b3c0e088cab47fc36be420c4fb83b319a086fe7e21d7",
-    "git.toml": "a68f1ba4714aa31860a4fcbf449c8f538a88d0ef9bcffd4700a79ea7dad7d6cc",
+    "git.toml": "390f774b354f006d25544f8892a4e726ca15d2e446477d6a05c44ee71c38bb9b",
     "lint.toml": "31462b92de97c81dbed0bf0c2aa91e60ae3ac318735f1f88b34dfd69b3c85986",
     "project.toml": "8b324276a4e1727d339c701c8476b06fc0e964a033345e6c363f28c85f2f27ad"
   },
@@ -13,7 +13,7 @@
       "origin": "generated"
     },
     ".config/generated/scripts/ci/.stamp": {
-      "sha256": "cc5a0208b7f8f668e63f50a7742579a10e72fca567a854de956a781a37e21b25",
+      "sha256": "c2e6e0f83aad8f69455ca1c994a32f5af14d818836da9d95851c85fd13370819",
       "origin": "generated"
     },
     ".config/generated/scripts/ci/_lib.sh": {

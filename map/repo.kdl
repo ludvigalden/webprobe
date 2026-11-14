@@ -1,0 +1,38 @@
+// webprobe, as relmap sees it: the Rust workspace (the driver, lease,
+// plan, provider and report crates, the command line, the xtask
+// maintenance tool and the test harnesses), the document schema under
+// schema/, the JavaScript packages under pkg/es, and the fixture corpus
+// the harnesses read.
+repo webprobe {
+    import "$relmap/profiles/core/tools.kdl"
+    import "$relmap/profiles/kdl/profile.kdl"
+    import "$relmap/profiles/node/tools.kdl"
+    import "$relmap/profiles/ruby/profile.kdl"
+    import "$relmap/profiles/rust/tools.kdl"
+    import "$relmap/profiles/security/tools.kdl"
+
+    area "."
+    area "tests/fixtures" role=fixture
+
+    // The configuration sync writes .config/generated/; it is never
+    // edited by hand.
+    class config-sync-output {
+        tags generated
+        glob "*" {
+            in-dir ".config/generated"
+        }
+    }
+    // The driver's protocol types, which xtask cdp writes from the
+    // vendored protocol subset.
+    class cdp-types {
+        tags rust generated
+        glob "*.rs" {
+            in-dir "pkg/rs/driver/src/protocol"
+        }
+    }
+    // The protocol methods the light browser answers, a plain list.
+    class text {
+        tags docs
+        glob "*.txt"
+    }
+}
