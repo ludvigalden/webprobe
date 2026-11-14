@@ -257,6 +257,24 @@ regular expression. A trailing `~<n>` picks the n-th match (1-based).
 A single-element step whose locator matches nothing, or more than one
 element without `~<n>`, is an execution error — never a silent first
 match. `count` and `list` accept any number of matches, including zero.
+
+`~<n>` always binds to the whole locator: it counts the full match
+list in document order, never one part of a compound selector.
+`css=.card a~3` is the third `a` inside any `.card` on the page, not
+the third `a` of each card; to scope to one card, say so in the
+selector (`css=.card:nth-of-type(2) a`). Because the count moves when
+the page adds or removes matches, prefer a locator that matches once
+by construction.
+
+A `text=` locator matches every element whose own whitespace-normalised
+text matches, so an element and the ancestors that hold nothing else
+all match the same text — a link inside a list item matches with the
+item. That is an ambiguity error, by design, never a silent pick. For
+controls, use the role and its accessible name, which name one element:
+`role=button[name="Save"]` rather than `text="Save"`, and
+`role=link[name="Help"]` rather than `text="Help"`; keep `text=` for
+static content, with `~<n>` or a narrower locator where ancestors share
+the text.
 Role and label locators resolve over the accessibility tree on both
 classes. Two semantics hold on both: a live region (`role=status`,
 `role=alert`) has an empty accessible name, so a name predicate on it
