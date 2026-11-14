@@ -75,6 +75,27 @@ poll can wait for an attribute that a script sets later. If no poll
 ever finds the target, the bound exhausts, and the `bound-exhausted`
 message names the miss that ended the last poll.
 
+`retry-until` polls reads only: an action inside it (`click`, `fill`,
+`press`, `goto`) is refused at vet. To retry an action until the page
+answers it, write a `repeat` with an `until` child. Each pass runs the
+whole body, and the loop stops after the first pass whose `until`
+holds:
+
+```kdl
+repeat 5 {
+    click "role=button[name=\"Submit\"]"
+    wait "role=status" visible
+    text "role=status" as=status
+    until "${status}" contains "Saved"
+}
+```
+
+Bound every pass with a condition wait rather than a duration wait,
+so a slow answer is waited for and a missing one exhausts the count as
+`bound-exhausted` rather than passing. Unlike `retry-until`, a read in
+a `repeat` body that misses its target is an execution error, not a
+"not yet", so wait for the element before reading it.
+
 ### The one duration wait
 
 ```kdl
