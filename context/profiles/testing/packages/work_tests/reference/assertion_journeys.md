@@ -34,6 +34,13 @@ about arranging it into a test.
    }
    expect "${req.status}" eq 202 label="code requested"
    ```
+   The pattern is a glob over the request's whole absolute URL —
+   scheme, host, port, path and query — and it must match all of it:
+   `*` matches within one `/`-separated segment and `**` across
+   segments. A path alone (`"/api/sign-in/code"`) or a single leading
+   `*` never matches, because the URL starts with `http`; lead with
+   `**` to match any origin, and end with `**` if a query string may
+   follow. `route` patterns read the same way.
 6. **Use the check that fits.** `expect-fields` checks a captured
    record field by field (cookie flags, response headers), one check
    per `is` row. Its operand can be one record (a named `cookies`
