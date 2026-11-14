@@ -61,8 +61,12 @@ check on light would pass or fail on made-up numbers. So:
 - `client-cert`, `extension`, `force-extension` and
   `persistent-profile` are refused under light, because the light
   engine supports none of them;
-- on light, a context holds a single page, so documents with several
-  pages in one context need full;
+- on light, one page is live at a time: pages in one context may
+  follow one another, sharing its jar, but a page that opens while
+  another is still live is refused (`light-cardinality`). An anonymous
+  `page` closes at its block's end; a named page stays live until
+  `close-page <name>`, so close it before the next page opens.
+  Documents that hold several pages open at once need full;
 - a popup no block wraps cannot be seen on light, so it can be neither
   closed nor reported: every light run declares the
   `popups-unobservable-on-light` limitation.
@@ -168,8 +172,3 @@ answer is JSON like any other, and a layout read inside the script
 refuses the step (`tripwire-layout-read`) instead of answering numbers
 no layout engine produced. `init-script` stays refused under `class
 light` (`opaque-under-light`).
-
-## Open
-
-Whether several sequential pages can share a light context is open;
-until it is settled, it stays refused as above.

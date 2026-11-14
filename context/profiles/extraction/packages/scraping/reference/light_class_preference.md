@@ -28,7 +28,7 @@ needs:
 - `init-script`, which runs page script whose effects webprobe cannot
   see (`eval` runs under light inside the layout tripwire, but a
   layout read inside it refuses the step);
-- more than one page in a context;
+- a page that opens while another page is still live;
 - applied colour-scheme, reduced-motion or media emulation.
 
 Under `class light`, any of these is refused at vet with exit 2, and
