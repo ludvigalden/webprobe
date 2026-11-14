@@ -42,6 +42,14 @@ expect "${jumps.count}" eq 0 label="nothing jumped but the caption box"
   overflow-x as=ov
   expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
   ```
+  `overflow-x` binds a record, never a yes-or-no value, so compare its
+  fields: `${ov.scroll-width}` against `${ov.client-width}` for the
+  horizontal axis, `scroll-height` against `client-height` for the
+  vertical one. With a locator, `overflow-x "css=.carousel" as=ov`
+  binds the same four fields for that scroll container. A comparison
+  against `${ov}` itself is an error at run time
+  (`list-compare-mode`), and `expect-fields "${ov}"` checks one field
+  per `is` row against a literal, such as `is scroll-width eq 300`.
 - **Design-token colours.** Compare the computed `color` or
   `background-color` against the exact string the browser reports,
   such as `"rgb(31, 95, 153)"`.
