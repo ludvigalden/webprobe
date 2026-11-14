@@ -60,6 +60,14 @@ execution error (exit 3), never a pass. A `repeat … until` or
 `retry-until` whose condition never holds inside its bound exhausts
 the bound: also an execution error, named `bound-exhausted`.
 
+`wait-url` holds the moment the URL first satisfies the comparison, so
+a loose comparison can hold on the page you are leaving. During
+client-side routing, `wait-url contains "/login"` holds on
+`/login?next=/account` before the sign-in redirect has happened, and
+the steps after it read the wrong page. Wait for the destination with
+`eq` and the full URL — `wait-url eq "${base}/account"` — or with a
+comparison only the destination can satisfy, such as `ends-with`.
+
 Inside `retry-until`, a read whose target is not there yet (a locator
 matching nothing, or an element without the attribute, value or field
 read) ends that poll as "not yet", and the next poll reads again. So a
