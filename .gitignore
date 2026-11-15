@@ -3,6 +3,7 @@
 !/.cargo/
 !/.gitattributes
 !/.gitignore
+!/.prettierignore
 !/.taplo.toml
 !/.yamllint
 !/Cargo.lock

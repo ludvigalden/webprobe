@@ -6,5 +6,5 @@ description: >-
   path, then `WEBPROBE_BINARY_PATH`, then a `PATH` probe — each
   candidate verified with `webprobe --version`, and an explicit source
   that fails never falls back to the next.
-entrypoint: ['webprobe', 'run']
+entrypoint: ["webprobe", "run"]
 read_only: true
