@@ -13,5 +13,3 @@ Cargo.lock linguist-generated
 
 # What the generators write
 /**/Cargo.lock linguist-generated
-/pkg/rs/driver/src/protocol/** linguist-generated
-/pkg/rs/webprobe-kdl/** linguist-generated
