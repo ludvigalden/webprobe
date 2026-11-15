@@ -1,5 +1,5 @@
 // The `har` header under `class light`: the light engine observes
-// network events (recorded against lightpanda 1.0.2), so the capture
+// network events (recorded against lightpanda 1.0.4), so the capture
 // is admitted there — the same document refused under an engine that
 // lacks the capability (the engine rows below).
 probe "har-under-light" {

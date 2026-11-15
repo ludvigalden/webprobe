@@ -55,43 +55,44 @@ pub const FULL: Declaration = declare(&[
 
 const _: () = assert!(FULL.all_yes(), "the full class declares every capability");
 
-/// The light class: lightpanda, as verified at 1.0.2 (the managed
+/// The light class: lightpanda, as verified at 1.0.4 (the managed
 /// default). DOM and script without layout or paint.
 pub const LIGHT: Declaration = declare(&[
     (Dom, Yes),
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    // Fetch.enable is accepted but intercepts nothing on the verified
-    // build: a route-aborted script still runs (recorded probe,
-    // 2026-11-04). An accepted reply is not behaviour.
+    // Recorded No on 2026-11-04: a route-aborted script still ran. A raw
+    // Fetch.failRequest on 1.0.4 does stop the script, but routing
+    // through the driver's router is unverified, so No stands.
     (FetchRouting, No),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),
     (EmulationViewport, Yes),
-    // setLocaleOverride, setTimezoneOverride, setScriptExecutionDisabled:
-    // absent from the backend's dispatch.
+    // The locale and timezone overrides are accepted but change neither
+    // navigator.language nor the time zone; setScriptExecutionDisabled
+    // is refused by name. Recorded against 1.0.4.
     (EmulationEnvironment, No),
     (CertIgnore, Yes),
     // No ServiceWorker domain exists and navigator.serviceWorker is
     // absent on the verified build: there is nothing to block. Recorded
-    // against 1.0.2 by the light capability probes.
+    // against 1.0.4 by the light capability probes.
     (SwBlock, No),
     // navigator.serviceWorker is absent; a registration cannot even be
-    // attempted. Recorded against 1.0.2 by the light capability probes.
+    // attempted. Recorded against 1.0.4 by the light capability probes.
     (SwRegister, No),
-    // Browser.setDownloadBehavior is accepted, but no file ever lands:
-    // an accepted reply is not behaviour. Recorded against 1.0.2 by
-    // the light capability probes.
+    // The v1 posture refuses download under light by name. On 1.0.4
+    // Browser.setDownloadBehavior lands the file (the light capability
+    // probes); accepting it is a separate decision, not this record.
     (Downloads, No),
     // queryAXTree answers by node id and marks display:none subtrees
     // ignored, and the cross-class locator comparison passed with zero
-    // differences on 2026-11-06: role and label resolve on light,
-    // recorded against 1.0.2.
+    // differences on 2026-11-06 and again on 1.0.4: role and label
+    // resolve on light.
     (AxTree, Yes),
     // No Log, console or loadingFailed event observes a content-security
-    // policy violation on the verified build. Recorded against 1.0.2
+    // policy violation on the verified build. Recorded against 1.0.4
     // by the light capability probes.
     (CspEvents, No),
     (Layout, No),
@@ -102,11 +103,14 @@ pub const LIGHT: Declaration = declare(&[
     (HoverElement, No),
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
+    // 1.0.4 grants a second concurrent target in one context (the light
+    // capability probes), where 1.0.2 refused it; the cardinality stays
+    // one page until multi-page routing is verified.
     (MultiPageContext, No),
     // Target.createBrowserContext refuses a second context ("Cannot
     // have more than one browser context at a time") on the verified
-    // build (recorded probe, 2026-11-10, managed 1.0.2): one at a time
-    // is the recorded cardinality.
+    // build (recorded probe, 2026-11-10, re-recorded against 1.0.4):
+    // one at a time is the recorded cardinality.
     (MultiBrowserContext, No),
     (PersistentProfile, No),
     (Extensions, No),
@@ -123,11 +127,11 @@ pub const LIGHT: Declaration = declare(&[
     (TextZoom, No),
     // window.open answers a window object but no target is announced:
     // no Target.targetCreated, and getTargets lists the opener alone
-    // (recorded probe, 2026-11-13, managed 1.0.2).
+    // (recorded probe, 2026-11-13, re-recorded against 1.0.4).
     (Popups, No),
 ]);
 
-/// The conservative light set: the 1.0.2 declaration with its pending
+/// The conservative light set: the 1.0.4 declaration with its pending
 /// entries floored — every verified light revision's worst case in
 /// one. Recompute whenever a revision is verified or retired.
 pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
@@ -145,7 +149,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (SwBlock, No),
     (SwRegister, No),
     (Downloads, No),
-    // 1.0.2, the only verified light revision, declares AxTree Yes, so
+    // 1.0.4, the only verified light revision, declares AxTree Yes, so
     // the worst case across verified revisions is Yes: an unverified
     // override runs role and label locators too.
     (AxTree, Yes),
@@ -158,7 +162,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
     (MultiPageContext, No),
-    // 1.0.2, the only verified light revision, refuses a second browser
+    // 1.0.4, the only verified light revision, refuses a second browser
     // context, so the worst case across verified revisions is No.
     (MultiBrowserContext, No),
     (PersistentProfile, No),
@@ -315,7 +319,7 @@ pub const CONSERVATIVE_WEBKIT: Declaration = WEBKIT;
 /// lightpanda under a full declaration still refuses what only a
 /// rendering engine has.
 const VERIFIED: &[(&str, Declaration)] = &[
-    ("1.0.2", LIGHT),
+    ("1.0.4", LIGHT),
     ("156.0.8078.73", FULL),
     ("159.0", FIREFOX),
     ("2.55.0", WEBKIT),
@@ -399,7 +403,7 @@ impl Identity {
 /// `VERIFIED` entry, the pairing the table's own order keeps honest.
 fn name_of(version: &str) -> Option<&'static str> {
     match version {
-        "1.0.2" => Some("light"),
+        "1.0.4" => Some("light"),
         "156.0.8078.73" => Some("full"),
         "159.0" => Some("firefox"),
         "2.55.0" => Some("webkit"),

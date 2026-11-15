@@ -50,7 +50,7 @@ exec-locator-unparseable         mode=exec doc=locator-unparseable exit=3 codes=
 # client-side, label restricted to the labellable roles, the ordinal in
 # document order. Both classes run them: the cross-class comparison
 # passed with zero resolution differences on the journey locator set,
-# so the light class carries them verified (managed lightpanda 1.0.2).
+# so the light class carries them verified (managed lightpanda 1.0.4).
 exec-ax-locators-full            mode=exec doc=ax-locators class=full exit=0 page=ax.html
 exec-ax-locators-light           mode=exec doc=ax-locators class=light exit=0 page=ax.html
 exec-ax-zero-full                mode=exec doc=ax-zero class=full exit=3 codes=locator-zero page=ax.html
@@ -737,7 +737,7 @@ session-cancel-wait-full   mode=session doc=cancel-wait class=full cancel=w1 pro
 # page persist by name across commands (the re-entered page still sits
 # at the url the first command navigated it to), and two live contexts
 # hold isolated jars (the cookie written in context a never reaches
-# context b). Lightpanda 1.0.2 refuses a second browser context
+# context b). Lightpanda 1.0.4 refuses a second browser context
 # outright (recorded probe), so the light row pins the fail-closed
 # named refusal — the command is invalid, and the session continues.
 session-context-full       mode=session doc=context-journey-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass

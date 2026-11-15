@@ -44,7 +44,9 @@ pub(crate) fn recorded(case: &str) -> &'static [(&'static str, bool)] {
             ("autoattach-flatten", true),
         ],
         "capability" => &[
-            ("download-lands", false),
+            // Lands on 1.0.4; the light download refusal is a ruled v1
+            // posture, not this probe's record.
+            ("download-lands", true),
             ("sw-register", false),
             ("fontfaceset", true),
             ("no-cert-surface", true),
@@ -69,7 +71,8 @@ pub(crate) fn recorded(case: &str) -> &'static [(&'static str, bool)] {
             ("ax-hidden-marked", true),
         ],
         "sequential" => &[
-            ("concurrent-target-refused", true),
+            // 1.0.4 grants a second concurrent target; 1.0.2 refused it.
+            ("concurrent-target-refused", false),
             ("jar-retained-close-recreate", true),
         ],
         "contexts" => &[
