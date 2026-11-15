@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"error","duration_ms":0,"checks":0,"detail":"error (step 2 locator-zero)","sub":[{"name":"page/click:5","status":"errored","reason":"locator-zero"},{"name":"page/expect:6","status":"not-run","reason":"aborted-page"}]}
+{"type":"end","dispatched":1,"terminal":1}

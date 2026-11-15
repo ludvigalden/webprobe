@@ -805,3 +805,46 @@ witnesses. Run it from the repository root:
 ```sh
 webprobe-install-fixtures --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
 ```
+
+`adapter/` is the fixture suite for `webprobe-relmap-adapter`, run by
+`adapter/run.sh`. Each row of `records/expect.txt` names a `records`
+case: the stream fed on stdin, the `--exit` given (`-` for none), the
+adapter's exit and a text its stderr must contain (`-` for an empty
+stderr). A case the adapter accepts must print `<case>.records` byte
+for byte, and a refused stream must print nothing. The streams have
+three origins, grouped in the table. The recorded ones are the stdout
+of the webprobe binary on a host with no managed browser and no
+cgroup-v2 delegation, so they are the runs that end before a lease: a
+refused document, static vacuity included (exit 2), a missing browser
+of each class and an unreadable resource probe (exit 4), a usage error
+with and without a verdict (exit 6), a run interrupted by each signal
+while it waited on stdin (130 and 143, no output), and two streams the
+adapter must refuse, a `vet` pass and the text encoding; the directory
+the binary ran in reads `/recording` in them. No stream of a judged run
+is recorded, since judging needs a leased browser. Those are the
+rendered ones: what the report crate writes for the `*.outcome` script
+beside each, through `webprobe-report-replay --format ndjson --level
+steps`, for a pass, a pass with an absorbed optional miss and an
+untaken branch, a FAIL, a fail-guard firing twice at one path, an
+execution error and a dynamic vacuity. The suite renders every script
+again and fails when a stream no longer matches, so a change to the
+encoding cannot leave one behind. The written ones are composed by
+hand from the shapes the binary's source builds: a queue timeout and an
+uncoded infra failure, a pass whose summary names an artifact
+directory, unknown keys beside an unknown record kind, a stream cut
+before its verdict, and one stream per refusal. Each row of
+`ready/expect.txt` names a `ready` case: a stand-in webprobe answers
+`doctor --format json` with the named document and exit, reached
+through the flag, `WEBPROBE_BINARY_PATH` or `PATH`, and the adapter's
+exit and output are checked for the class asked. `nothing-installed.json`
+and `chromium-override.json` are recorded doctor answers, the second
+with `--browser-path` naming the host's own chrome, so it exits 4 for
+the missing lightpanda while chromium checks ok; the rest are that
+answer edited by hand. The usage refusals are checked last. A stream or
+an expected output that no row names fails the run. Run it from the
+repository root with the two built binaries:
+
+```sh
+tests/fixtures/adapter/run.sh "${CARGO_TARGET_DIR:-target}/debug/webprobe-relmap-adapter" \
+    "${CARGO_TARGET_DIR:-target}/debug/webprobe-report-replay"
+```

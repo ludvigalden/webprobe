@@ -1,0 +1,2 @@
+{"schemaVersion":1,"type":"step","status":"error","code":"static-vacuous","source":"<stdin>","line":1,"column":1,"message":"the document has no check site after expansion, so no run of it can pass"}
+{"schemaVersion":1,"type":"verdict","exit_code":2,"exit_name":"invalid","reason":"1 refusal","verb":"run","runid":"01M7EBX5CRSVG5497Q8D5HW10Y","refusals":1}

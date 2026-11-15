@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"lightpanda-missing","detail":"lightpanda-missing: no managed lightpanda is installed under /recording/browsers and no override is given; nothing is launched"}
+{"type":"end","dispatched":1,"terminal":1}

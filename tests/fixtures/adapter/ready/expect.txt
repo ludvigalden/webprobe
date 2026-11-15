@@ -1,0 +1,24 @@
+# One row per `ready` case. A stand-in webprobe answers
+# `doctor --format json` with <document>.json and exits with the
+# doctor column; `via` is how the adapter is pointed at it (the
+# --webprobe flag, WEBPROBE_BINARY_PATH, or PATH), and `missing` names
+# a binary that does not exist. The text must be on stdout when the
+# adapter exits 0 and on stderr otherwise.
+#
+# nothing-installed and chromium-override are recorded: stdout of
+# `webprobe doctor --format json` on a host with no managed browser,
+# the second with --browser-path naming the host's own chrome; the
+# path of the directory it ran in reads /recording. The others are
+# chromium-override edited by hand.
+
+# case                 document           doctor via     class adapter text
+full-missing           nothing-installed  4      flag    full  1  current:chromium fail browser-install-missing: absent
+light-missing          nothing-installed  4      flag    light 1  current:lightpanda fail lightpanda-missing: absent
+full-by-override       chromium-override  4      flag    full  0  current:chromium ok: absent: no chromium is installed; the given override is used instead
+light-beside-override  chromium-override  4      env     light 1  current:lightpanda fail lightpanda-missing
+full-on-path           chromium-override  4      path    full  0  current:chromium ok
+full-limited           chromium-limited   0      flag    full  1  current:chromium limited: a declared limitation of this build
+no-current-checks      no-current-checks  0      flag    full  4  doctor reports no check named current:chromium
+no-checks              no-checks          0      flag    light 4  doctor's verdict lists no checks
+not-json               not-json           4      flag    full  4  printed no JSON document
+no-binary              -                  -      missing full  4  No such file or directory

@@ -1,0 +1,8 @@
+# A pass that is not all ok: an optional miss absorbed as a warn, and a
+# check in a branch that was not taken, beside the check that ran.
+note class full (default)
+step ok - path=page/goto:4 node=goto ms=140
+step warn - locator-zero path=page/remove:5 node=remove ms=5
+elision optional-miss locator-zero
+step ok expect path=page/expect:6 node=expect label=greeting expected=contains:Welcome ms=1
+step not-run expect cause=branch path=page/if/expect:8 node=expect label=banner

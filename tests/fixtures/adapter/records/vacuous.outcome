@@ -1,0 +1,6 @@
+# The only check sits in a branch that was not taken: check sites
+# exist, none executed, and the run exits 5.
+note class full (default)
+step ok - path=page/goto:4 node=goto ms=130
+step ok - path=page/count:5 node=count as=n value=0 show=value ms=3
+step not-run expect cause=branch path=page/if/expect:7 node=expect label=banner

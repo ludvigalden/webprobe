@@ -1,0 +1,6 @@
+{"schemaVersion":1,"type":"queue","event":"granted","id":"01JQ0000000000000000000001","queued_ms":12}
+{"schemaVersion":1,"type":"lease","event":"granted","id":"01JQ0000000000000000000001"}
+{"schemaVersion":1,"type":"class","message":"full (default)"}
+{"schemaVersion":1,"type":"step","seq":2,"path":"page/text:5","line":null,"node":"text","label":"heading","status":"ok","code":null,"observed":"Welcome","expected":null,"capture":{"as":"title","type":"string","secret":false},"show":"value","elisions":[],"artifacts":[],"started_ms":0,"duration_ms":6,"class":null}
+{"schemaVersion":1,"type":"step","seq":3,"path":"page/expect:6","line":null,"node":"expect","label":"greeting","status":"ok","code":null,"observed":null,"expected":{"op":"contains","value":"Welcome","tol":null},"capture":null,"show":null,"elisions":[],"artifacts":[],"started_ms":0,"duration_ms":1,"class":null}
+{"schemaVersion":1,"type":"lease","event":"released","id":"01JQ0000000000000000000001"}

@@ -17,6 +17,7 @@ members = [
   "tests/tools/webprobe-policy-spike",
   "tests/tools/webprobe-engine-spike",
   "tools/webprobe",
+  "tools/webprobe-relmap-adapter",
   "tools/xtask",
 ]
 

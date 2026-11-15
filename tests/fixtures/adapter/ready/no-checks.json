@@ -1,0 +1,1 @@
+{"schemaVersion":1,"events":[],"verdict":{"type":"verdict","exit_code":4,"exit_name":"infra","reason":"14 checks: 12 ok, 1 limited, 1 fail","code":"lightpanda-missing","verb":"doctor"}}

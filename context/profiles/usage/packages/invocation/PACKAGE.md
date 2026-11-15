@@ -47,6 +47,7 @@ Read on demand:
 - the exit codes, their precedence, vacuity and elisions — `reference/exit_codes.md`
 - consumer-supplied providers (OTP codes, inbox reads, database queries) — `reference/providers.md`
 - driving webprobe from JavaScript and vitest, and `webprobe session` — `reference/js_packages.md` (private packages; not published)
+- reporting documents to relmap as test cases, and the browser readiness probe — `reference/relmap_adapter.md`
 - release archives, channels, the Homebrew tap, and the shared queue directory's administrator recipe — `reference/distribution.md`
 
 A minimal example document is in `examples/minimal.kdl`.

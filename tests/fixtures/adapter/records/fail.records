@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"failed","duration_ms":0,"checks":2,"detail":"fail (step 3)","sub":[{"name":"page/text:5","status":"passed"},{"name":"page/expect:6","status":"failed"},{"name":"page/expect:7","status":"passed"}]}
+{"type":"end","dispatched":1,"terminal":1}

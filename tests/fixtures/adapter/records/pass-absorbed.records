@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"passed","duration_ms":0,"checks":1,"sub":[{"name":"page/remove:5","status":"passed","reason":"locator-zero"},{"name":"page/expect:6","status":"passed"},{"name":"page/if/expect:8","status":"not-run","reason":"branch"}]}
+{"type":"end","dispatched":1,"terminal":1}

@@ -1,0 +1,2 @@
+{"schemaVersion":1,"type":"class","message":"full (default)"}
+{"schemaVersion":1,"type":"verdict","exit_code":0,"exit_name":"pass","reason":"accepted: 1 check sites, 0 imports, wait cap 1000 ms","verb":"vet","runid":"01M7EBX7E7GX0997FWY241AMJ5","class":"full","class_source":"default","check_sites":1,"imports":0,"wait_cap_ms":1000}

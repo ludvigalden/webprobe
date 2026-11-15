@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"infra","detail":"run record: No space left on device (os error 28)"}
+{"type":"end","dispatched":1,"terminal":1}

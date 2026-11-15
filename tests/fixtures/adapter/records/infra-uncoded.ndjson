@@ -1,0 +1,2 @@
+{"schemaVersion":1,"type":"class","message":"full (default)"}
+{"schemaVersion":1,"type":"verdict","exit_code":4,"exit_name":"infra","reason":"run record: No space left on device (os error 28)","verb":"run"}

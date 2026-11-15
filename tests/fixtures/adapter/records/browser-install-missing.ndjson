@@ -1,0 +1,2 @@
+{"schemaVersion":1,"type":"class","message":"full (default)"}
+{"schemaVersion":1,"type":"verdict","exit_code":4,"exit_name":"infra","reason":"browser-install-missing: no managed chromium is installed under /recording/browsers and no override is given; nothing is launched","verb":"run","code":"browser-install-missing"}

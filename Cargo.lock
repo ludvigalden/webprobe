@@ -1102,6 +1102,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "webprobe-relmap-adapter"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "serde",
+ "serde_json",
+ "webprobe-report",
+]
+
+[[package]]
 name = "webprobe-report"
 version = "0.1.0"
 dependencies = [

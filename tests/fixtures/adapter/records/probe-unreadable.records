@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"probe-unreadable","detail":"probe-unreadable: /sys/fs/cgroup/cgroup.controllers: No such file or directory (os error 2)"}
+{"type":"end","dispatched":1,"terminal":1}

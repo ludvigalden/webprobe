@@ -1,0 +1,7 @@
+# The console guard fires twice at one path beside a passing check:
+# two FAIL records with the same path.
+note class full (default)
+step ok - path=page/goto:4 node=goto ms=150
+step FAIL fail-guard path=guard/console node=guard value=boom ms=0
+step ok expect path=page/expect:6 node=expect label=greeting expected=contains:Welcome ms=1
+step FAIL fail-guard path=guard/console node=guard value=boom-again ms=0

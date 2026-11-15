@@ -1,0 +1,2 @@
+{"schemaVersion":1,"type":"step","status":"error","code":"KDLITH-BND001","source":"<stdin>","line":5,"column":9,"message":"unknown node clikc under page"}
+{"schemaVersion":1,"type":"verdict","exit_code":2,"exit_name":"invalid","reason":"1 refusal","verb":"run","runid":"01M7EBX53DNKW8D9GBKQST01C0","refusals":1}

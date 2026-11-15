@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"lease-timeout","detail":"lease-timeout: waited 10000 ms of a 10000 ms queue timeout"}
+{"type":"end","dispatched":1,"terminal":1}

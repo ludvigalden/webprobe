@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"invalid","detail":"1 refusal","sub":[{"name":"<stdin>:1:1","status":"errored","reason":"static-vacuous"}]}
+{"type":"end","dispatched":1,"terminal":1}

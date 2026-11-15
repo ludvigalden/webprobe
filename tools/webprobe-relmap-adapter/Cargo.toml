@@ -1,0 +1,15 @@
+[package]
+name = "webprobe-relmap-adapter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+webprobe-report = { path = "../../pkg/rs/report" }

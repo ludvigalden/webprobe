@@ -1,0 +1,6 @@
+# A click whose locator matches nothing: the page stops there, the
+# check after it never runs, and the run exits 3.
+note class full (default)
+step ok - path=page/goto:4 node=goto ms=170
+step error - locator-zero path=page/click:5 node=click ms=5000
+step not-run expect cause=aborted-page path=page/expect:6 node=expect label=greeting

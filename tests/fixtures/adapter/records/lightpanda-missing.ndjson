@@ -1,0 +1,2 @@
+{"schemaVersion":1,"type":"class","message":"light (declared)"}
+{"schemaVersion":1,"type":"verdict","exit_code":4,"exit_name":"infra","reason":"lightpanda-missing: no managed lightpanda is installed under /recording/browsers and no override is given; nothing is launched","verb":"run","code":"lightpanda-missing"}

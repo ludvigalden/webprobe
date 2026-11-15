@@ -1,0 +1,58 @@
+# One row per `records` case: the stream fed on stdin, the `--exit`
+# given (`-` for none), the adapter's exit and what its stderr holds
+# (`-` for nothing). A case the adapter exits 0 on must print
+# <case>.records byte for byte; a refused one must print nothing.
+# Every case is reported as `--case landing.kdl`.
+#
+# Where each stream comes from:
+#   recorded  stdout of the webprobe binary, run on a host with no
+#             managed browser and no cgroup-v2 delegation; the path of
+#             the directory it ran in reads /recording
+#   rendered  what the report crate writes for <stream>.outcome
+#             (webprobe-report-replay --format ndjson --level steps);
+#             no browser ran, and the suite re-renders each to compare
+#   written   by hand, from the shapes the binary's source builds
+
+# case                     stream                   exit adapter stderr
+
+# recorded
+invalid                    invalid                    2  0  -
+static-vacuous             static-vacuous             2  0  -
+browser-install-missing    browser-install-missing    4  0  -
+lightpanda-missing         lightpanda-missing         4  0  -
+probe-unreadable           probe-unreadable           4  0  -
+usage-unbound-set          usage-unbound-set          6  0  -
+usage-unknown-flag         usage-unknown-flag         6  0  no verdict that judges landing.kdl
+interrupted-sigterm        interrupted-sigterm      143  0  no verdict that judges landing.kdl
+interrupted-sigint         interrupted-sigint       130  0  no verdict that judges landing.kdl
+vet-pass                   vet-pass                   0  2  the verdict passes but counts no executed check
+text-encoding              text-encoding              2  2  line 1 is not JSON
+
+# rendered
+pass                       pass                       0  0  -
+pass-exit-not-given        pass                       -  0  -
+pass-exit-disagrees        pass                       1  2  the verdict names exit 0, but the run exited 1
+pass-absorbed              pass-absorbed              0  0  -
+fail                       fail                       1  0  -
+fail-guard-twice           fail-guard-twice           1  0  -
+error                      error                      3  0  -
+vacuous                    vacuous                    5  0  -
+
+# written
+lease-timeout              lease-timeout              4  0  -
+infra-uncoded              infra-uncoded              4  0  -
+pass-artifact-dir          pass-artifact-dir          0  0  -
+pass-unknown-keys          pass-unknown-keys          0  0  -
+cut-short                  cut-short                130  0  no verdict that judges landing.kdl
+cut-short-exit-not-given   cut-short                  -  0  no verdict that judges landing.kdl
+second-verdict             second-verdict             0  2  line 8 is a second verdict
+step-after-verdict         step-after-verdict         0  2  line 8 is a step after the verdict
+pass-with-failed-step      pass-with-failed-step      0  2  the verdict passes but step page/expect:6 is failed
+pass-zero-checks           pass-zero-checks           0  2  the verdict passes but counts no executed check
+unknown-step-status        unknown-step-status        0  2  line 5 has the unknown step status "skipped"
+unknown-exit-code          unknown-exit-code          9  2  the verdict's exit 9 is not in webprobe's exit table
+verdict-without-exit-code  verdict-without-exit-code  -  2  the verdict names no exit_code
+other-schema-version       other-schema-version       0  2  line 1 has schemaVersion 2; this adapter reads 1
+not-an-object              not-an-object              0  2  line 2 is not a JSON object
+no-record-type             no-record-type             0  2  line 1 names no record type
+not-utf8                   not-utf8                   0  2  the stream is not UTF-8

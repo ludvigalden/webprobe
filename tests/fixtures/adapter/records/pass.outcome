@@ -1,0 +1,10 @@
+# The landing document passing: a navigation, a capture and one check,
+# after a short queue.
+progress queue granted 01JQ0000000000000000000001 12
+progress lease granted 01JQ0000000000000000000001
+queued 12 granted
+note class full (default)
+step ok - path=page/goto:4 node=goto ms=182
+step ok - path=page/text:5 node=text as=title value=Welcome show=value label=heading ms=6
+step ok expect path=page/expect:6 node=expect label=greeting expected=contains:Welcome ms=1
+progress lease released 01JQ0000000000000000000001

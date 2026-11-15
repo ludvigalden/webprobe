@@ -1,0 +1,4 @@
+{"schemaVersion":1,"type":"class","message":"full (default)"}
+{"schemaVersion":1,"type":"queue","event":"position","position":1,"ahead_of":[],"budget":"mem 96% cpu 32% psi-mem 0.35%"}
+{"schemaVersion":1,"type":"queue","event":"timeout","waited_ms":10000}
+{"schemaVersion":1,"type":"verdict","exit_code":4,"exit_name":"infra","reason":"lease-timeout: waited 10000 ms of a 10000 ms queue timeout","verb":"run","code":"lease-timeout"}

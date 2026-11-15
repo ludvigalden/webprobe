@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"browser-install-missing","detail":"browser-install-missing: no managed chromium is installed under /recording/browsers and no override is given; nothing is launched"}
+{"type":"end","dispatched":1,"terminal":1}

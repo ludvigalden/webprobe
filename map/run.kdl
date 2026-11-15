@@ -169,6 +169,20 @@ repo webprobe {
             parse webprobe.cases
         }
     }
+    // The relmap adapter over recorded and rendered run streams and
+    // doctor answers: no webprobe process, no browser and no lease.
+    action adapter-fixtures kind=test {
+        about "Runs the relmap adapter suite"
+        on repo
+        needs rust.build
+        attach "tools/webprobe-relmap-adapter" "pkg/rs/report" "tests/tools/webprobe-report-replay"
+        inputs "tests/fixtures/adapter/**"
+        run "sh" "tests/fixtures/adapter/run.sh" "{capture.build.webprobe-relmap-adapter}" "{capture.build.webprobe-report-replay}" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+    }
     // Real browsers through their managed installs: on request, on a
     // host where `webprobe browsers install` has put them.
     action drive kind=test {

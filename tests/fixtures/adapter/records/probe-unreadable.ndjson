@@ -1,0 +1,2 @@
+{"schemaVersion":1,"type":"class","message":"full (default)"}
+{"schemaVersion":1,"type":"verdict","exit_code":4,"exit_name":"infra","reason":"probe-unreadable: /sys/fs/cgroup/cgroup.controllers: No such file or directory (os error 2)","verb":"run","code":"probe-unreadable"}

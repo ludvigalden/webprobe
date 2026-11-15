@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"errored","reason":"vacuous","duration_ms":0,"checks":0,"detail":"vacuous (dynamic-vacuous)","sub":[{"name":"page/count:5","status":"passed"},{"name":"page/if/expect:7","status":"not-run","reason":"branch"}]}
+{"type":"end","dispatched":1,"terminal":1}

@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"failed","duration_ms":0,"checks":3,"detail":"fail (step 2)","sub":[{"name":"guard/console","status":"failed"},{"name":"page/expect:6","status":"passed"},{"name":"guard/console#2","status":"failed"}]}
+{"type":"end","dispatched":1,"terminal":1}

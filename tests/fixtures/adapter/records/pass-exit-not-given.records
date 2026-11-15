@@ -1,0 +1,2 @@
+{"type":"case","id":"landing.kdl","status":"passed","duration_ms":0,"checks":1,"sub":[{"name":"page/text:5","status":"passed"},{"name":"page/expect:6","status":"passed"}]}
+{"type":"end","dispatched":1,"terminal":1}
