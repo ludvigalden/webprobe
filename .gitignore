@@ -10,6 +10,7 @@
 !/Cargo.toml
 !/LICENSE
 !/README.md
+!/changelog/
 !/clippy.toml
 !/context/
 !/map/
