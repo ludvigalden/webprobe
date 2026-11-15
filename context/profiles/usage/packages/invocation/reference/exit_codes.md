@@ -42,10 +42,12 @@ the next step, which reads the page as it actually is, and using an
 unset variable later is an error too. `count` and `list` treat zero
 matches as a value. An `optional` step whose secret capture holds
 fewer than 4 bytes is absorbed the same way: a counted `warn` carrying
-`secret-too-short`, with the name left unset. The same holds for the
-own misses of `http`, `response`, `download` and named `cookies`
-reads, and for a short secret on `let`, `set` and `storage`; their
-transport and setup failures still error.
+`secret-too-short`, with the name left unset. The same holds for a
+failed navigation, a wait that timed out, and the own misses of
+`http`, `response`, `download` and named `cookies` reads, and for a
+short secret on `let`, `set` and `storage`; their transport and setup
+failures still error, and so does an `eval` that throws. The full list
+is under "Optional steps" in `document_anatomy.md`.
 
 ## Vacuity
 

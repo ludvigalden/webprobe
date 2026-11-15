@@ -209,16 +209,50 @@ key, write one `press` per key with the check between them.
 Common properties: `as=<var>` captures a result, `label="…"` names the
 reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
 capture secret, `show=` chooses how a capture prints in text output
-(`none`, `value`, `json`, `table`, `path`), and `optional=#true` turns a
-missing target into a counted `warn` instead of an error while the
-walk continues. Beyond a missing target, `optional` absorbs each
-verb's own miss: an `http` answer outside 2xx without `capture=#true`
-(`http-failed`; a connection, DNS, TLS or timeout failure still
-errors), a `response` that matched nothing within its bound
-(`response-unmatched`), a `download` that did not complete
-(`step-timeout`, `download-failed`), and a named `cookies` read that
-matched other than one cookie (`cookie-unmatched`). An unset
-`${…}` reference is never absorbed.
+(`none`, `value`, `json`, `table`, `path`), and `optional=#true`
+marks a step whose failure is a declared elision instead of an error.
+
+### Optional steps
+
+An `optional` step that fails with a step-level error records a
+counted `warn` carrying that error's code, binds nothing, and the walk
+continues with the next step, which reads the page as it actually is.
+This holds for every verb that takes `optional`:
+
+- reads, actions, frame entry, capture verbs and a scoped `axe`: a
+  locator that matches nothing or more than one element
+  (`locator-zero`, `locator-ambiguous`), or a read whose element lacks
+  the attribute or value it asks for;
+- navigation: a `goto`, `reload`, `back` or `forward` that fails
+  (`navigation-failed`);
+- waits: a condition that does not hold within its bound
+  (`step-timeout`);
+- `http`: an answer outside 2xx without `capture=#true`
+  (`http-failed`); a connection, DNS, TLS or timeout failure still
+  errors;
+- `response`: nothing matched within its bound
+  (`response-unmatched`);
+- `download`: the download did not complete (`step-timeout`,
+  `download-failed`);
+- a named `cookies` read that matched other than one cookie
+  (`cookie-unmatched`);
+- any step marked `secret=#true` whose bound value is shorter than 4
+  bytes (`secret-too-short`; see Variables below).
+
+Some failures are never absorbed. An infrastructure-class failure
+(exit 4) ends the run whatever the step says. An unset `${…}`
+reference is never absorbed. An `eval` that throws or answers no JSON
+still errors: on `eval`, `optional` absorbs only a short secret.
+Where a verb has no miss of its own — `url`, `title`, `count`, `list`,
+`console`, `provider` — vet refuses `optional=#true`
+(`optional-not-applicable`); on `let`, `set`, `storage` and an unnamed
+`cookies` read it is accepted only beside `secret=#true`, because a
+short secret is their only miss.
+
+Because the walk continues, a later step that depends on what the
+optional step would have done meets the page as it is and fails on its
+own terms. Use `optional` for what is genuinely sometimes absent, and
+`forbid optional` for suites that must contain none.
 
 ## Checks and comparisons
 
