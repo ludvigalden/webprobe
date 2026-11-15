@@ -159,7 +159,11 @@ because the pipe closes; no JavaScript-side cleanup is required.
 In `@ludvigalden/webprobe-core`, `openSession(options)` returns a
 `Session` with `run`, `op`, `vars` and `close`; `providers` handlers in
 the options answer provider calls over the session callback (see
-`providers.md`).
+`providers.md`). The options carry `ignoreHttpsErrors` (boolean) and
+`guard` (`console`, `pageError`, `cspViolation` each `fail`, `warn` or
+`off`; `external` `block`, `record` or `allow`) with the same spellings
+and defaults as the wire's `ignore_https_errors` and `guard`, sent only
+when set.
 
 ## vitest
 

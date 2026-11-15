@@ -92,6 +92,18 @@ export interface SessionSummary {
 	readonly checksExecuted: number;
 }
 
+/**
+ * The background tripwires a session runs every segment under, keyed
+ * as the wire's `guard` object (snake_case on the wire: `page_error`,
+ * `csp_violation`). Absent keys keep the header defaults.
+ */
+export interface SessionGuard {
+	console?: "fail" | "warn" | "off";
+	pageError?: "fail" | "warn" | "off";
+	cspViolation?: "fail" | "warn" | "off";
+	external?: "block" | "record" | "allow";
+}
+
 /** Options for {@link openSession}. */
 export interface SessionOptions extends ResolveOptions {
 	class?: "light" | "full";
@@ -99,6 +111,10 @@ export interface SessionOptions extends ResolveOptions {
 	root?: string;
 	label?: string;
 	level?: Level;
+	/** The certificate stance of the session's default context. */
+	ignoreHttpsErrors?: boolean;
+	/** The background tripwires every segment runs under. */
+	guard?: SessionGuard;
 	/** The session's wall-clock budget, sent as the init timeout. */
 	timeoutMs: number;
 	/** The default per-command timeout (default 120000 ms). */
@@ -173,6 +189,25 @@ export async function openSession(options: SessionOptions): Promise<Session> {
 	if (options.root !== undefined) init["root"] = options.root;
 	if (options.label !== undefined) init["label"] = options.label;
 	if (options.level !== undefined) init["level"] = options.level;
+	if (options.ignoreHttpsErrors !== undefined) {
+		init["ignore_https_errors"] = options.ignoreHttpsErrors;
+	}
+	if (options.guard !== undefined) {
+		const guard: Record<string, unknown> = {};
+		if (options.guard.console !== undefined) {
+			guard["console"] = options.guard.console;
+		}
+		if (options.guard.pageError !== undefined) {
+			guard["page_error"] = options.guard.pageError;
+		}
+		if (options.guard.cspViolation !== undefined) {
+			guard["csp_violation"] = options.guard.cspViolation;
+		}
+		if (options.guard.external !== undefined) {
+			guard["external"] = options.guard.external;
+		}
+		init["guard"] = guard;
+	}
 	const session = new LiveSession(wire, options);
 	wire.send(init);
 	// A refused init answers with a `result` for the init id, not a
