@@ -1,84 +1,46 @@
 ---
 description: >-
-  How the webprobe binary is distributed: release archives and checksums,
-  the stable and beta channels, the Homebrew tap, host-local
-  registration, and the administrator recipe for the shared queue
-  directory. No crates.io publishing.
+  How the webprobe binary is distributed: building from source, the
+  managed-host build cache, release lines and channels recorded in the
+  repository's changelog, host-local registration, and the
+  administrator recipe for the shared queue directory. No crates.io
+  publishing.
 binds_to_depth: main...
 ---
 
 # Distribution
 
-webprobe ships as a single static binary per platform. There is no
-crates.io publishing, by decision: the binary archives and the
-Homebrew tap below are the whole distribution surface.
+webprobe ships as a single binary built from the repository. There is
+no crates.io publishing, by decision: source builds, the managed-host
+build cache below, and archives the owner cuts from a tagged release
+are the whole distribution surface.
 
-## Release archives
-
-A release is one archive per target triple:
-
-```text
-webprobe-<version>-<target>.tar.gz
-webprobe-<version>-<target>.tar.gz.sha256
-```
-
-The archive holds exactly one entry — the `webprobe` binary, mode
-0755, owned by uid/gid 0, with the release commit's timestamp as its
-modification time — so the same commit always packs to the same bytes
-and the same checksum. The `.sha256` sidecar carries the digest in
-`sha256sum -c` form:
+## Building from source
 
 ```sh
-sha256sum -c webprobe-0.1.0-aarch64-unknown-linux-gnu.tar.gz.sha256
-tar -xzf webprobe-0.1.0-aarch64-unknown-linux-gnu.tar.gz
-install -m 0755 webprobe "${HOME}/.local/bin/webprobe"
+cargo build --release -p webprobe
+install -m 0755 target/release/webprobe "${HOME}/.local/bin/webprobe"
 ```
 
-The version is always the workspace's own version: the packaging task
-refuses to ship a binary whose `--version` answers anything else.
+The version the binary answers is the repository's own version:
+`webprobe --version` prints the version relmap reports for the
+webprobe component when the build could ask a relmap, else the Cargo
+version.
 
-## Building a release
+## Releases and channels
 
-From a checkout, the repository's maintenance task builds and packages
-the release for the host triple:
+Releases are declared, not built by tooling in this repository. The
+`map/` declaration names the release lines — `webprobe` for the
+shipped binary and the crates it is built from, `es` for the
+TypeScript packages consumers install from this repository's git tags
+(`reference/js_packages.md`) — their channels, stable and beta, and
+the tag each release cuts (`v<version>` and `es-v<version>`). The
+`changelog/` records hold what each release contains, and `relmap
+decide` says whether a line needs one.
 
-```sh
-cargo run -p xtask -- release            # build, verify, package
-cargo run -p xtask -- release --check    # validate the surface offline
-cargo run -p xtask -- release --target aarch64-apple-darwin
-```
-
-`--check` validates the version shape, the host triple and the formula
-templates without building. `--target` names any rustc target triple
-for the archive and the build; a host without that target's toolchain
-fails the build loudly — the task never degrades or skips a leg.
-
-The task stops at packaging. Tagging the commit, creating the GitHub
-release, pushing, and updating the tap are operator actions, performed
-deliberately by hand.
-
-## Channels and the Homebrew tap
-
-There are two channels:
-
-- **stable** — plain `MAJOR.MINOR.PATCH`, published from `main`;
-- **beta** — `MAJOR.MINOR.PATCH-beta.N`, published from `beta`.
-
-A release touches exactly one channel and one Homebrew formula: stable
-updates `webprobe`, beta updates `webprobe-beta`, so a beta release can
-never overwrite the stable formula. The formula templates live in the
-repository at `tools/xtask/formulae/`; the packaging task renders the
-channel's formula with the version, the archive URL and the checksum
-beside the archive it just built.
-
-The tap repository `ludvigalden/homebrew-webprobe` is created by the
-owner at the first tagged release; until then Homebrew is not an
-installation path. Once it exists:
-
-```sh
-brew tap ludvigalden/webprobe
-brew install webprobe        # or webprobe-beta
-```
+The repository keeps no packaging task: when an archive is cut, the
+owner builds it by hand from the tagged commit. No Homebrew tap
+exists; until the owner creates one, installation is from source.
 
 ## Host-local registration
 
@@ -104,11 +66,9 @@ deliberate drop, not a gap.
 
 ## macOS status
 
-The darwin build legs are established (`--target aarch64-apple-darwin`
-and `--target x86_64-apple-darwin` route through the packaging task),
-but no darwin artifact has been produced or verified: no macOS build
-host has run them. Until one does, darwin releases do not exist, and
-the lease side keeps its fail-closed darwin refusals (the memory guard
+No darwin artifact has been produced or verified: no macOS build host
+has built one. Until one does, darwin releases do not exist, and the
+lease side keeps its fail-closed darwin refusals (the memory guard
 has no darwin source implemented). Closing this needs the repository
 owner to provide a macOS host; it is not closable from a Linux host.
 

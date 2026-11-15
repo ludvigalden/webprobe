@@ -5,7 +5,6 @@ mod cdp;
 mod lockcheck;
 mod manifest;
 mod regen;
-mod release;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -56,20 +55,6 @@ enum Task {
         #[arg(long, value_name = "PATH", requires = "check")]
         file: Option<PathBuf>,
     },
-    /// Build and package the release archive for the workspace
-    /// version — the deterministic tarball, its .sha256 sidecar, and
-    /// the rendered formula; tagging, pushing and the tap update stay
-    /// operator actions
-    Release {
-        /// Validate the release surface (version, triple, formula
-        /// templates) without building
-        #[arg(long)]
-        check: bool,
-        /// Build for an explicit rustc target triple instead of the
-        /// host's (the darwin cross legs)
-        #[arg(long, value_name = "TRIPLE")]
-        target: Option<String>,
-    },
 }
 
 /// Parse the task and run it.
@@ -85,11 +70,6 @@ pub fn run() -> ExitCode {
             manifest::check(&file.unwrap_or_else(|| root.join(manifest::MANIFEST)))
         }
         Task::Manifest { check: false, .. } => manifest::build(&root),
-        Task::Release { check: true, .. } => release::check(),
-        Task::Release {
-            check: false,
-            target,
-        } => release::run(&root, target.as_deref()),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

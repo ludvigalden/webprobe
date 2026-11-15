@@ -79,20 +79,6 @@ repo webprobe {
             parse webprobe.xtask severity=error
         }
     }
-    // The release surface: version, triple and formula templates.
-    action release-surface kind=lint {
-        about "Checks the release surface offline"
-        on repo
-        needs rust.build
-        attach "tools/xtask"
-        inputs "Cargo.toml" "tools/xtask/formulae/**"
-        check "{capture.build.xtask}" "release" "--check" {
-            ok 0
-            findings 1
-            stream stderr
-            parse webprobe.xtask severity=error
-        }
-    }
 
     // ---- fixture suites ----------------------------------------------------------
 
