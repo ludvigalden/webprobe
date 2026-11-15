@@ -128,6 +128,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 timeout_ms,
                 ignore_https_errors,
                 guards,
+                serve,
             } => Init {
                 id,
                 version,
@@ -140,6 +141,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 timeout_ms,
                 ignore_https_errors,
                 guards,
+                serve,
             },
             other => {
                 let reason = format!(
@@ -212,6 +214,9 @@ struct Init {
     /// The background tripwires every segment runs under, as a run's
     /// header `guard` sets them for its whole walk.
     guards: webprobe_plan::Guards,
+    /// The static roots the session serves for its life, name to dir,
+    /// resolved under the root once it is known.
+    serve: Vec<(String, String)>,
 }
 
 /// The session past `init`: validate the rest, take the lease, launch
@@ -264,6 +269,30 @@ fn run_session(
             }
         },
     };
+    // The serve dirs, resolved under the canonical root with the same
+    // refusal a run's header `serve` meets at vet.
+    let mut serve_dirs = Vec::new();
+    for (name, dir) in &init.serve {
+        let real = root
+            .join(dir)
+            .canonicalize()
+            .ok()
+            .filter(|real| real.is_dir() && real.starts_with(&root));
+        match real {
+            Some(real) => serve_dirs.push((name.clone(), real)),
+            None => {
+                return refused(
+                    shared,
+                    wire,
+                    &init.id,
+                    &format!(
+                        "`serve {dir}` does not resolve to a directory under the document root {}",
+                        root.display()
+                    ),
+                );
+            }
+        }
+    }
     // The reservation: raise-only, within the budget.
     let declared = match init.reserve {
         None => webprobe_lease::Declared::default(),
@@ -405,6 +434,12 @@ fn run_session(
             return infra(shared, &failure);
         }
     }
+    // The serves, placed under the grant before the browser launches —
+    // the order a run's serves take — so none outlives the grant.
+    let serves = match start_serves(shared, &serve_dirs) {
+        Ok(serves) => serves,
+        Err(failure) => return infra(shared, &failure),
+    };
     // The browser, launched once for the session's life.
     let launched = launch(&resolved, &tree, shared);
     let (mut page, sampler) = match launched {
@@ -493,6 +528,11 @@ fn run_session(
         subprocess: None,
         provider_seq: 0,
     };
+    // Each serve's origin is a persisted session name: a segment
+    // reaches it as `${name}`, and `vars` reads it back.
+    for handle in &serves {
+        runner.scope.bind(&handle.name, &handle.origin, false);
+    }
     let mut abort = Abort::None;
     loop {
         if interrupt::arrived() {
@@ -565,7 +605,7 @@ fn run_session(
         }
     }
     finish(
-        shared, runner, abort, sampler, queued_ms, class_word, started,
+        shared, runner, abort, serves, sampler, queued_ms, class_word, started,
     )
 }
 
@@ -576,6 +616,7 @@ fn finish(
     shared: &Shared,
     mut runner: Runner<'_>,
     abort: Abort,
+    serves: Vec<webprobe_ext::serve::Handle>,
     sampler: Result<Sampler, Failure>,
     queued_ms: u64,
     class_word: &str,
@@ -610,6 +651,10 @@ fn finish(
     // The teardown's report rides the run tree, like a run's does.
     let teardown = runner.page.take().map(|page| page.into_driver().close());
     let _ = teardown;
+    // The serves stop after the browser tears down and before the
+    // release; a stop failure when the session otherwise passed is the
+    // failure that names it, as a run's is.
+    let serve_stop = crate::launch::stop_placed(serves);
     let stopped = sampler.and_then(Sampler::stop);
     // The session's exit over every command and the end condition.
     let (exit, reason, code) = session_exit(&runner.records, runner.checks_executed, &abort);
@@ -641,7 +686,95 @@ fn finish(
             }
         }
     };
+    let exit = match serve_stop {
+        None => exit,
+        Some(failure) => {
+            eprintln!("webprobe: {}", failure.message);
+            if exit == Exit::Pass {
+                Exit::Infra
+            } else {
+                exit
+            }
+        }
+    };
     decide(shared, exit, &reason, Some(&mut runner), code)
+}
+
+/// Place and gate every init `serve` under the held grant, before the
+/// browser launches, and record what the serves hold in the run tree.
+/// A failure stops what was placed.
+fn start_serves(
+    shared: &Shared,
+    dirs: &[(String, std::path::PathBuf)],
+) -> Result<Vec<webprobe_ext::serve::Handle>, Failure> {
+    if dirs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let exe = std::env::current_exe()
+        .map_err(|error| Failure::infra(format!("session: the serve binary: {error}")))?;
+    let mut placed = Vec::new();
+    for (name, dir) in dirs {
+        let spec = webprobe_ext::serve::Spec {
+            dir: dir.clone(),
+            command: None,
+            health: None,
+            name: name.clone(),
+            csp: None,
+        };
+        // The spawn runs under the run lock, like the browser's; the
+        // readiness gate runs outside it.
+        let pending = {
+            let run = interrupt::lock(shared);
+            let crate::lease::Slot::Granted(holding) = &run.lease else {
+                return Err(crate::launch::without_grant());
+            };
+            webprobe_ext::serve::place(&holding.grant, &exe, &spec)
+        };
+        let pending = match pending {
+            Ok(pending) => pending,
+            Err(error) => {
+                let failure = crate::launch::serve_failure(error);
+                stop_placed(placed);
+                return Err(failure);
+            }
+        };
+        match pending.ready(crate::launch::SERVE_READINESS) {
+            Ok(handle) => placed.push(handle),
+            Err(error) => {
+                let failure = crate::launch::serve_failure(error);
+                stop_placed(placed);
+                return Err(failure);
+            }
+        }
+    }
+    let records: Vec<serde_json::Value> = placed
+        .iter()
+        .map(|handle| {
+            json!({
+                "dir": handle.dir.to_string_lossy(),
+                "origin": handle.origin,
+                "port": handle.port,
+                "pid": handle.pid,
+                "cgroup": handle.cgroup,
+            })
+        })
+        .collect();
+    if let Err(failure) = crate::run::record(shared, |provenance| {
+        provenance.set_serves(records);
+    }) {
+        stop_placed(placed);
+        return Err(failure);
+    }
+    Ok(placed)
+}
+
+/// Stop serves placed so far, on a failed way out: the placement
+/// failure still names itself; a stop failure after it is reported on
+/// stderr.
+fn stop_placed(placed: Vec<webprobe_ext::serve::Handle>) {
+    if let Some(failure) = crate::launch::stop_placed(placed) {
+        eprintln!("webprobe: {}", failure.message);
+    }
 }
 
 /// Launch the session's browser once: one private home and profile,

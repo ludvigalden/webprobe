@@ -19,3 +19,7 @@ the stream carries, exactly and in order, so it pins what the init
 level admits onto the wire.
 A row with `stdout=<token>` or `stdout-lacks=<token>` judges the raw
 wire text for that token's presence or absence.
+An init may carry `serve`, mapping names to directories resolved under
+the init `root` (relative to the suite's working directory, the repo
+root); the origin binds as the named session variable, and a dir that
+escapes the root refuses the init (exit 2).

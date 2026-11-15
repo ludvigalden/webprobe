@@ -732,6 +732,12 @@ session-set-scope          mode=session doc=set-scope exit=3 events=hello,ready,
 session-set-rebind         mode=session doc=set-rebind exit=3 statuses=pass,pass,pass,invalid,pass stdout="vars":{"step":"three"}
 session-set-rollback       mode=session doc=set-rollback exit=3 statuses=pass,invalid,pass,pass stdout="vars":{"token":"retry","fresh":"y"}
 session-init-refused       mode=session doc=init-refused exit=2 skip-record statuses=invalid
+# The init `serve`: one static root served under the session's grant,
+# its origin a persisted name a segment reaches and `vars` reads back;
+# a dir outside the root refuses the init exactly as a run's `serve`
+# is refused at vet.
+session-serve-light        mode=session doc=session-serve exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass stdout=site.localhost
+session-serve-outside     mode=session doc=session-serve-outside exit=2 skip-record statuses=invalid stdout=does not resolve to a directory under the document root
 session-provider-callback       mode=session doc=provider-callback exit=0 events=hello,ready,provider_call,step,result,summary statuses=pass provide={"word":"text=hi"}
 session-provider-timeout        mode=session doc=provider-callback-timeout exit=4 events=hello,ready,provider_call,result,summary statuses=infra
 session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol-error statuses=pass

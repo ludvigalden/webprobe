@@ -255,7 +255,7 @@ fn start_serves(
 
 /// Stop serves placed so far, in reverse; the first failure is
 /// reported, the rest still stop.
-fn stop_placed(placed: Vec<webprobe_ext::serve::Handle>) -> Option<Failure> {
+pub(crate) fn stop_placed(placed: Vec<webprobe_ext::serve::Handle>) -> Option<Failure> {
     let mut failure = None;
     for handle in placed.into_iter().rev() {
         if let Err(error) = handle.stop() {
@@ -266,7 +266,7 @@ fn stop_placed(placed: Vec<webprobe_ext::serve::Handle>) -> Option<Failure> {
 }
 
 /// How long a serve may take to accept its first connection.
-const SERVE_READINESS: Duration = Duration::from_secs(5);
+pub(crate) const SERVE_READINESS: Duration = Duration::from_secs(5);
 
 /// The browser's launch, proof, the executed program and its teardown.
 fn browser(
@@ -616,7 +616,7 @@ fn flush(shared: &Shared, emitter: &mut Terminal) {
 
 /// A serve's failures onto the exit table: every named variant is an
 /// infrastructure code by design; nothing about a serve degrades.
-fn serve_failure(error: webprobe_ext::serve::Error) -> Failure {
+pub(crate) fn serve_failure(error: webprobe_ext::serve::Error) -> Failure {
     let code = match &error {
         webprobe_ext::serve::Error::PortOccupied { .. } => Code::ServePortOccupied,
         webprobe_ext::serve::Error::ReadinessExpired { .. } => Code::ServeReadinessExpired,

@@ -33,6 +33,7 @@ pub(super) enum In {
         timeout_ms: Option<u64>,
         ignore_https_errors: bool,
         guards: Guards,
+        serve: Vec<(String, String)>,
     },
     Run {
         id: String,
@@ -296,6 +297,22 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 Some(_) => return Err("init ignore_https_errors is no boolean".to_owned()),
             },
             guards: guards_of(object.get("guard"))?,
+            serve: match object.get("serve") {
+                None => Vec::new(),
+                Some(entry) => {
+                    let map = entry
+                        .as_object()
+                        .ok_or_else(|| "init serve is no object".to_owned())?;
+                    let mut out = Vec::new();
+                    for (name, dir) in map {
+                        let dir = dir
+                            .as_str()
+                            .ok_or_else(|| format!("init serve {name} is no string"))?;
+                        out.push((name.clone(), dir.to_owned()));
+                    }
+                    out
+                }
+            },
         },
         "run" => In::Run {
             kdl: object

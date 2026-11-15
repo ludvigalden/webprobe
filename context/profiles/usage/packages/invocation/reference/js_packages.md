@@ -74,8 +74,9 @@ diagnostics on stderr.
 2. The client's first command is `init`: the protocol version, the class
    (default `full`), an optional reservation raise, the document root, a
    label, the provider names it will serve, the level, a session
-   timeout, `ignore_https_errors` and `guard`. webprobe queues, then writes
-   `ready` once the lease is held. No browser exists before `ready`.
+   timeout, `ignore_https_errors`, `guard` and `serve`. webprobe queues,
+   then writes `ready` once the lease is held. No browser exists before
+   `ready`.
 3. The client sends `run` commands (a KDL segment, the body of an
    implicit `probe`) or `op` commands (one step as JSON, lowered to the
    same KDL node). It can also send `vars`, `provide`, `cancel` and
@@ -119,6 +120,12 @@ segment reached stays internal), and a watch webprobe cannot arm is an infrastru
 failure (exit 4), never a pass. An unknown key or mode is a protocol
 violation (exit 6), and `csp_violation: "fail"` on the light class is
 refused at init (exit 2), because light cannot observe CSP.
+
+`serve` maps names to directories resolved under the session root;
+each is served on a derived loopback port for the session's life, its
+origin bound as a persisted session name (readable via `vars`), with
+the same outside-root refusal as a run's `serve`, and the server stops
+at session end.
 
 A segment's captures (`as=`) and `let` names belong to that segment
 alone; a later segment can bind the same names afresh. The way a value

@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"session-serve","root":"tests/fixtures/drive","serve":{"site":"site"}}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"${site}/exec.html\"\ntext \"css=h1\" as=h\nexpect \"${h}\" eq \"Exec fixture\""}
+{"v":1,"id":"c3","type":"vars","names":["site"]}
+{"v":1,"id":"c4","type":"close"}

@@ -115,6 +115,11 @@ export interface SessionOptions extends ResolveOptions {
 	ignoreHttpsErrors?: boolean;
 	/** The background tripwires every segment runs under. */
 	guard?: SessionGuard;
+	/**
+	 * Static roots served for the session's life, name to directory
+	 * resolved under the session root; the origin binds as the name.
+	 */
+	serve?: Record<string, string>;
 	/** The session's wall-clock budget, sent as the init timeout. */
 	timeoutMs: number;
 	/** The default per-command timeout (default 120000 ms). */
@@ -208,6 +213,7 @@ export async function openSession(options: SessionOptions): Promise<Session> {
 		}
 		init["guard"] = guard;
 	}
+	if (options.serve !== undefined) init["serve"] = options.serve;
 	const session = new LiveSession(wire, options);
 	wire.send(init);
 	// A refused init answers with a `result` for the init id, not a
