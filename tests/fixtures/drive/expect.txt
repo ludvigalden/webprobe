@@ -200,6 +200,94 @@ exec-url-filter-full             mode=exec doc=url-filter class=full exit=0 stdo
 exec-interact-light              mode=exec doc=interact class=light exit=0
 exec-interact-full               mode=exec doc=interact class=full exit=0
 exec-hover-gates-full            mode=exec doc=hover-gates class=full exit=0 serves=1
+# Every verb over a css= floor locator on the full class answers the
+# resolution the read path and click already answer: nothing matched
+# and an ordinal past the matches are locator-zero, several matched
+# without an ordinal is locator-ambiguous — never an ok over an
+# element the step never reached. The locator arrives through --set,
+# so one document per verb covers the three cases.
+exec-floor-fill-zero-full                mode=exec doc=floor-fill class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-fill-ambiguous-full           mode=exec doc=floor-fill class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-fill-ordinal-full             mode=exec doc=floor-fill class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-focus-zero-full               mode=exec doc=floor-focus class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-focus-ambiguous-full          mode=exec doc=floor-focus class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-focus-ordinal-full            mode=exec doc=floor-focus class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-hide-zero-full                mode=exec doc=floor-hide class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-hide-ambiguous-full           mode=exec doc=floor-hide class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-hide-ordinal-full             mode=exec doc=floor-hide class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-remove-zero-full              mode=exec doc=floor-remove class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-remove-ambiguous-full         mode=exec doc=floor-remove class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-remove-ordinal-full           mode=exec doc=floor-remove class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-set-attr-zero-full            mode=exec doc=floor-set-attr class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-set-attr-ambiguous-full       mode=exec doc=floor-set-attr class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-set-attr-ordinal-full         mode=exec doc=floor-set-attr class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-remove-attr-zero-full         mode=exec doc=floor-remove-attr class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-remove-attr-ambiguous-full    mode=exec doc=floor-remove-attr class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-remove-attr-ordinal-full      mode=exec doc=floor-remove-attr class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-uncheck-zero-full             mode=exec doc=floor-uncheck class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-uncheck-ambiguous-full        mode=exec doc=floor-uncheck class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-uncheck-ordinal-full          mode=exec doc=floor-uncheck class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-scroll-zero-full              mode=exec doc=floor-scroll class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-scroll-ambiguous-full         mode=exec doc=floor-scroll class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-scroll-ordinal-full           mode=exec doc=floor-scroll class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-press-on-zero-full            mode=exec doc=floor-press-on class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-press-on-ambiguous-full       mode=exec doc=floor-press-on class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-press-on-ordinal-full         mode=exec doc=floor-press-on class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-select-zero-full              mode=exec doc=floor-select class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-select-ambiguous-full         mode=exec doc=floor-select class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-select-ordinal-full           mode=exec doc=floor-select class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-attr-zero-full                mode=exec doc=floor-attr class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-attr-ambiguous-full           mode=exec doc=floor-attr class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-attr-ordinal-full             mode=exec doc=floor-attr class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-in-frame-zero-full            mode=exec doc=floor-in-frame class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-in-frame-ambiguous-full       mode=exec doc=floor-in-frame class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-in-frame-ordinal-full         mode=exec doc=floor-in-frame class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+exec-floor-wait-animations-zero-full     mode=exec doc=floor-wait-animations class=full exit=3 codes=locator-zero args=--set,sel=css=.absent
+exec-floor-wait-animations-ambiguous-full mode=exec doc=floor-wait-animations class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-wait-animations-ordinal-full  mode=exec doc=floor-wait-animations class=full exit=3 codes=locator-zero args=--set,sel=css=p.dupe~3
+# The engines' adapter answers the same resolution over the same
+# floor script: each verb the engine page drives over one element.
+exec-floor-fill-zero-firefox             mode=exec doc=floor-fill class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=.absent
+exec-floor-fill-ambiguous-firefox        mode=exec doc=floor-fill class=full exit=3 codes=locator-ambiguous args=--engine,firefox,--set,sel=css=p.dupe
+exec-floor-fill-ordinal-firefox          mode=exec doc=floor-fill class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=p.dupe~3
+exec-floor-focus-zero-firefox            mode=exec doc=floor-focus class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=.absent
+exec-floor-focus-ambiguous-firefox       mode=exec doc=floor-focus class=full exit=3 codes=locator-ambiguous args=--engine,firefox,--set,sel=css=p.dupe
+exec-floor-focus-ordinal-firefox         mode=exec doc=floor-focus class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=p.dupe~3
+exec-floor-press-on-zero-firefox         mode=exec doc=floor-press-on class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=.absent
+exec-floor-press-on-ambiguous-firefox    mode=exec doc=floor-press-on class=full exit=3 codes=locator-ambiguous args=--engine,firefox,--set,sel=css=p.dupe
+exec-floor-press-on-ordinal-firefox      mode=exec doc=floor-press-on class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=p.dupe~3
+exec-floor-scroll-zero-firefox           mode=exec doc=floor-scroll-to class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=.absent
+exec-floor-scroll-ambiguous-firefox      mode=exec doc=floor-scroll-to class=full exit=3 codes=locator-ambiguous args=--engine,firefox,--set,sel=css=p.dupe
+exec-floor-scroll-ordinal-firefox        mode=exec doc=floor-scroll-to class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=p.dupe~3
+exec-floor-select-zero-firefox           mode=exec doc=floor-select class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=.absent
+exec-floor-select-ambiguous-firefox      mode=exec doc=floor-select class=full exit=3 codes=locator-ambiguous args=--engine,firefox,--set,sel=css=p.dupe
+exec-floor-select-ordinal-firefox        mode=exec doc=floor-select class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=p.dupe~3
+exec-floor-in-frame-zero-firefox         mode=exec doc=floor-in-frame class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=.absent
+exec-floor-in-frame-ambiguous-firefox    mode=exec doc=floor-in-frame class=full exit=3 codes=locator-ambiguous args=--engine,firefox,--set,sel=css=p.dupe
+exec-floor-in-frame-ordinal-firefox      mode=exec doc=floor-in-frame class=full exit=3 codes=locator-zero args=--engine,firefox,--set,sel=css=p.dupe~3
+exec-floor-fill-zero-webkit              mode=exec doc=floor-fill class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=.absent
+exec-floor-fill-ambiguous-webkit         mode=exec doc=floor-fill class=full exit=3 codes=locator-ambiguous args=--engine,webkit,--set,sel=css=p.dupe
+exec-floor-fill-ordinal-webkit           mode=exec doc=floor-fill class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=p.dupe~3
+exec-floor-focus-zero-webkit             mode=exec doc=floor-focus class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=.absent
+exec-floor-focus-ambiguous-webkit        mode=exec doc=floor-focus class=full exit=3 codes=locator-ambiguous args=--engine,webkit,--set,sel=css=p.dupe
+exec-floor-focus-ordinal-webkit          mode=exec doc=floor-focus class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=p.dupe~3
+exec-floor-press-on-zero-webkit          mode=exec doc=floor-press-on class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=.absent
+exec-floor-press-on-ambiguous-webkit     mode=exec doc=floor-press-on class=full exit=3 codes=locator-ambiguous args=--engine,webkit,--set,sel=css=p.dupe
+exec-floor-press-on-ordinal-webkit       mode=exec doc=floor-press-on class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=p.dupe~3
+exec-floor-scroll-zero-webkit            mode=exec doc=floor-scroll-to class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=.absent
+exec-floor-scroll-ambiguous-webkit       mode=exec doc=floor-scroll-to class=full exit=3 codes=locator-ambiguous args=--engine,webkit,--set,sel=css=p.dupe
+exec-floor-scroll-ordinal-webkit         mode=exec doc=floor-scroll-to class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=p.dupe~3
+exec-floor-select-zero-webkit            mode=exec doc=floor-select class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=.absent
+exec-floor-select-ambiguous-webkit       mode=exec doc=floor-select class=full exit=3 codes=locator-ambiguous args=--engine,webkit,--set,sel=css=p.dupe
+exec-floor-select-ordinal-webkit         mode=exec doc=floor-select class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=p.dupe~3
+exec-floor-in-frame-zero-webkit          mode=exec doc=floor-in-frame class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=.absent
+exec-floor-in-frame-ambiguous-webkit     mode=exec doc=floor-in-frame class=full exit=3 codes=locator-ambiguous args=--engine,webkit,--set,sel=css=p.dupe
+exec-floor-in-frame-ordinal-webkit       mode=exec doc=floor-in-frame class=full exit=3 codes=locator-zero args=--engine,webkit,--set,sel=css=p.dupe~3
+# A wait over several matches errors at once on every page, never
+# waiting its bound out over an arbitrary first match.
+exec-floor-wait-ambiguous-full           mode=exec doc=floor-wait class=full exit=3 codes=locator-ambiguous args=--set,sel=css=p.dupe
+exec-floor-wait-ambiguous-firefox        mode=exec doc=floor-wait class=full exit=3 codes=locator-ambiguous args=--engine,firefox,--set,sel=css=p.dupe
+exec-floor-wait-ambiguous-webkit         mode=exec doc=floor-wait class=full exit=3 codes=locator-ambiguous args=--engine,webkit,--set,sel=css=p.dupe
 # The engines' sign-in journeys: the same navigation + read + check
 # shape over each engine's own protocol adapter — firefox over
 # WebDriver BiDi, webkit over the remote-inspector automation

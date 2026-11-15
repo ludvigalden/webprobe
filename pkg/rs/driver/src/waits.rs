@@ -494,11 +494,10 @@ impl CdpPage {
         }
         let scope = match within {
             Some(within) => {
-                let (_, selector, _) = self.parts(within)?;
-                format!(
-                    "const W={doc}.querySelectorAll({selector})[0];",
-                    doc = self.doc_expr()
-                )
+                // A subtree that matches nothing would widen the probe
+                // to the whole document, so the match is proven first.
+                self.single(within)?;
+                format!("const W={};", self.element_expr(within)?)
             }
             None => "const W=null;".to_owned(),
         };

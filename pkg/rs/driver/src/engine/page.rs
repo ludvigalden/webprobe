@@ -162,6 +162,15 @@ impl EnginePage {
         self.evaluate_json(&script)
     }
 
+    /// `act_eval` with the zero, ambiguous and out-of-range markers
+    /// turned into their errors: an action must never report done over
+    /// an element it never reached.
+    fn act_checked(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
+        let read = self.act_eval(target, body)?;
+        self.resolved(target, &read)?;
+        Ok(read)
+    }
+
     /// The element a locator matches as a script expression, for the
     /// frame nesting.
     fn element_expr(&self, target: &str) -> Result<String, PageError> {
@@ -697,12 +706,12 @@ impl BrowserDriver for EnginePage {
 
     fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        self.act_eval(
+        self.act_checked(
             target,
             "e.focus();e.select&&e.select();return JSON.stringify({v:1});",
         )?;
         self.insert_text(value)?;
-        let read = self.act_eval(target, "return JSON.stringify({v:e.value});")?;
+        let read = self.act_checked(target, "return JSON.stringify({v:e.value});")?;
         Ok(read
             .get("v")
             .and_then(Json::as_str)
@@ -713,7 +722,7 @@ impl BrowserDriver for EnginePage {
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {
         self.gate(Capability::Keyboard)?;
         if let Some(target) = on {
-            self.act_eval(target, "e.focus();return JSON.stringify({v:1});")?;
+            self.act_checked(target, "e.focus();return JSON.stringify({v:1});")?;
         }
         for key in keys {
             let raw = raw_key(key)?;
@@ -733,7 +742,7 @@ impl BrowserDriver for EnginePage {
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        self.act_eval(target, "e.focus();return JSON.stringify({v:1});")?;
+        self.act_checked(target, "e.focus();return JSON.stringify({v:1});")?;
         Ok(format!("focused {target}"))
     }
 
@@ -778,7 +787,7 @@ impl BrowserDriver for EnginePage {
                     ScrollTo::Top => "'start'",
                     ScrollTo::Bottom => "'end'",
                 };
-                self.act_eval(
+                self.act_checked(
                     target,
                     &format!("e.scrollIntoView({{block:{block}}});return JSON.stringify({{v:1}});"),
                 )?;
@@ -795,7 +804,7 @@ impl BrowserDriver for EnginePage {
                 ))?;
             }
             (None, Some(target)) => {
-                self.act_eval(
+                self.act_checked(
                     target,
                     "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
                      else e.scrollIntoView({block:'center'});return JSON.stringify({v:1});",
@@ -818,10 +827,14 @@ impl BrowserDriver for EnginePage {
             "for(const o of e.options){{if({matcher}){{e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{z:1,n:1}});"
+             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{o:0}});"
         );
-        let read = self.act_eval(target, &body)?;
-        self.resolved(target, &read)?;
+        let read = self.act_checked(target, &body)?;
+        if read.get("o").is_some() {
+            return Err(PageError::LocatorZero(format!(
+                "an option {option:?} of {target}"
+            )));
+        }
         Ok(read
             .get("v")
             .and_then(Json::as_str)
@@ -936,7 +949,7 @@ impl BrowserDriver for EnginePage {
 
     fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
-        let read = self.act_eval(
+        let read = self.act_checked(
             target,
             "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
         )?;
@@ -985,6 +998,12 @@ impl BrowserDriver for EnginePage {
             }
             let held = if over_element {
                 let read = self.act_eval(target, body)?;
+                // Ambiguity errors at once, as on the CDP page: a
+                // locator that matches several never waits its bound
+                // out. Zero is the poll's not-yet.
+                if read.get("a").is_some() {
+                    self.resolved(target, &read)?;
+                }
                 if read.get("z").is_some() {
                     false
                 } else {

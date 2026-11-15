@@ -1,0 +1,13 @@
+// The floor locator --set delivers must resolve to exactly one
+// element: zero, several, or an ordinal past the matches is the
+// step's error, never a silent ok.
+probe "exec-floor-remove" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    param sel "css=#name-field"
+    page {
+        goto "/"
+        remove "${sel}"
+        expect "1" eq 2 label="unreachable after the step's error"
+    }
+}

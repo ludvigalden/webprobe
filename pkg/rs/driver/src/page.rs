@@ -813,6 +813,15 @@ impl CdpPage {
         self.evaluate_json(&script)
     }
 
+    /// `act_eval` with the floor's zero, ambiguous and out-of-range
+    /// markers turned into their errors: an action must never report
+    /// done over an element it never reached.
+    pub(crate) fn act_checked(&mut self, target: &str, body: &str) -> Result<Json, PageError> {
+        let read = self.act_eval(target, body)?;
+        self.resolved(target, &read)?;
+        Ok(read)
+    }
+
     /// The one match of any locator, as its remote object and its
     /// match count: the AX read, the DOM kinds, or the floor selector —
     /// the resolution a `focused within` container and a frame entry
@@ -1032,7 +1041,7 @@ impl CdpPage {
     /// coordinate dispatch: a click at an off-screen centre would be
     /// clamped to the viewport and hit nothing.
     pub(crate) fn scroll_into_view(&mut self, target: &str) -> Result<(), PageError> {
-        self.act_eval(
+        self.act_checked(
             target,
             "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
              else e.scrollIntoView({block:'center'});             return JSON.stringify({done:1});",
@@ -1481,7 +1490,7 @@ impl BrowserDriver for CdpPage {
             "const v=e.getAttribute({attribute});\
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
-        let read = self.act_eval(locator, &script)?;
+        let read = self.act_checked(locator, &script)?;
         match read.get("v") {
             Some(Json::String(value)) => Ok(value.clone()),
             _ => Err(PageError::AttrAbsent(locator.to_owned(), name.to_owned())),
@@ -1692,7 +1701,7 @@ impl BrowserDriver for CdpPage {
                  e.dispatchEvent(new Event('input',{bubbles:true}));\
                  e.dispatchEvent(new Event('change',{bubbles:true}));\
                  return JSON.stringify({v:VALUE});";
-            self.act_eval(target, &body.replace("VALUE", &value))?;
+            self.act_checked(target, &body.replace("VALUE", &value))?;
             Ok(format!("filled {target}"))
         }
     }
@@ -1737,7 +1746,7 @@ impl BrowserDriver for CdpPage {
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        self.act_eval(target, "e.focus();return JSON.stringify({done:1});")?;
+        self.act_checked(target, "e.focus();return JSON.stringify({done:1});")?;
         Ok(format!("focused {target}"))
     }
 
@@ -1752,7 +1761,7 @@ impl BrowserDriver for CdpPage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        let read = self.act_eval(target, "return JSON.stringify({c:!!e.checked});")?;
+        let read = self.act_checked(target, "return JSON.stringify({c:!!e.checked});")?;
         let checked = read.get("c").and_then(Json::as_bool).unwrap_or(false);
         // The desired state is `!uncheck`; only a box not in it is
         // clicked.
@@ -1820,7 +1829,12 @@ impl BrowserDriver for CdpPage {
             return Ok(format!("scrolled {target}"));
         }
         let (scope, on) = match &scroll.target {
-            Some(target) => (self.element_expr(target)?, format!(" {target}")),
+            Some(target) => {
+                // The scope falls back to the window when it names
+                // nothing, so the match is proven before the script.
+                self.single(target)?;
+                (self.element_expr(target)?, format!(" {target}"))
+            }
             None => ("null".to_owned(), String::new()),
         };
         let action = match (scroll.x, scroll.y, scroll.to) {
@@ -1851,11 +1865,14 @@ impl BrowserDriver for CdpPage {
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
              return JSON.stringify({{v:o.value}});}}}}\
-             return JSON.stringify({{z:1,n:1}});"
+             return JSON.stringify({{o:0}});"
         );
-        let read = self.act_eval(target, &body.replace("WANT", &quote(option)?))?;
-        self.resolved(target, &read)
-            .map_err(|_| PageError::LocatorZero(format!("an option {option:?} of {target}")))?;
+        let read = self.act_checked(target, &body.replace("WANT", &quote(option)?))?;
+        if read.get("o").is_some() {
+            return Err(PageError::LocatorZero(format!(
+                "an option {option:?} of {target}"
+            )));
+        }
         Ok(read
             .get("v")
             .and_then(Json::as_str)
@@ -1924,7 +1941,7 @@ impl BrowserDriver for CdpPage {
             "e.remove();return JSON.stringify({done:1});"
         };
         for target in targets {
-            self.act_eval(target, action)?;
+            self.act_checked(target, action)?;
         }
         Ok(format!(
             "{} {} element(s)",
@@ -1936,7 +1953,7 @@ impl BrowserDriver for CdpPage {
     fn set_attr(&mut self, target: &str, name: &str, value: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let action = "e.setAttribute(NAME,VALUE);return JSON.stringify({done:1});";
-        self.act_eval(
+        self.act_checked(
             target,
             &action
                 .replace("NAME", &quote(name)?)
@@ -1948,7 +1965,7 @@ impl BrowserDriver for CdpPage {
     fn remove_attr(&mut self, target: &str, name: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let action = "e.removeAttribute(NAME);return JSON.stringify({done:1});";
-        self.act_eval(target, &action.replace("NAME", &quote(name)?))?;
+        self.act_checked(target, &action.replace("NAME", &quote(name)?))?;
         Ok(format!("{name} off {target}"))
     }
 
@@ -2006,6 +2023,7 @@ impl BrowserDriver for CdpPage {
             "return JSON.stringify({v:!!(e.contentDocument&&e.contentWindow)});",
         )?;
         let read = self.evaluate_json(&script)?;
+        self.resolved(target, &read)?;
         if read.get("v").and_then(Json::as_bool) != Some(true) {
             return Err(PageError::LocatorZero(format!("{target} as a frame")));
         }
