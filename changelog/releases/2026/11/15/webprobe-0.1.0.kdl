@@ -1,0 +1,5 @@
+release webprobe version="0.1.0" channel=stable {
+    summary "Baseline of the webprobe command line"
+    paragraph "webprobe runs KDL probe documents against a leased browser. This pre-1.0 baseline marks where relmap adoption starts; nothing was published."
+    sealed at="20ed9a2e7cdfe5c686fc5ddeac11e1fb62eb54e8"
+}

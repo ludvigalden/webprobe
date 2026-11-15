@@ -9,7 +9,7 @@ repo webprobe {
     track "pkg/es/pnpm-workspace.yaml" "pkg/es/pnpm-lock.yaml" "pkg/es/tsconfig.base.json" "pkg/es/*/package.json"
     track "pkg/es/*/tsconfig.json" "pkg/es/*/src/" "tools/*/Cargo.toml" "tools/*/src/" "tests/tools/*/Cargo.toml"
     track "tests/tools/*/src/" "tests/tools/*/tests/" "tests/tools/*/build.rs" "tests/tools/*/testtool.flexbin.yaml"
-    track "tests/fixtures/" "schema/" "map/" "context/" "README.md" "LICENSE" ".prettierignore"
+    track "tests/fixtures/" "schema/" "map/" "changelog/" "context/" "CHANGELOG.md" "README.md" "LICENSE" ".prettierignore"
 
     // The old skip_dirs: only what is never committed (vendor/ is
     // committed fixture data here).

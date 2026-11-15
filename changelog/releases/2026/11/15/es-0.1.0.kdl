@@ -1,0 +1,5 @@
+release es version="0.1.0" channel=stable {
+    summary "Baseline of the TypeScript packages"
+    paragraph "The webprobe-core and webprobe-vitest workspace packages, installed from this repository's git tags, before their first tagged release. Nothing was published; this record marks where relmap adoption starts."
+    sealed at="20ed9a2e7cdfe5c686fc5ddeac11e1fb62eb54e8"
+}
