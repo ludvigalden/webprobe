@@ -1,0 +1,18 @@
+// A download on the light class: the light engine emits no download
+// events, so completion is the polled file itself. With no
+// Content-Disposition the link's `download` attribute names the file,
+// as on full; the declared naming limitation (a Content-Disposition
+// filename wins, the attribute is ignored) applies only when the
+// server sends one.
+probe "download-light" {
+    class light
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "save-renamed.html"
+        download as=saved show=path timeout-ms=10000 {
+            click "css=#save"
+        }
+        expect "${saved}" contains "renamed" label="the polled download landed under its attribute name"
+    }
+}

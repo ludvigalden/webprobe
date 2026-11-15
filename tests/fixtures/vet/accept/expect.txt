@@ -12,6 +12,7 @@ banner-conditional-check.kdl    0    -
 banner-explicit-check.kdl       0    -
 context-scripted-page.kdl       0    -
 cross-app-shared-jar.kdl        0    -      stdout="1 imports"
+download-under-light.kdl        0    -
 emulate-text-zoom.kdl           0    -
 eval-interp.kdl                 0    -
 frame-box.kdl                   0    -

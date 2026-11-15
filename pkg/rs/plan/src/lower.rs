@@ -768,14 +768,15 @@ impl<'r> Lowering<'_, 'r> {
             let (no, pending) = light.missing(needs);
             if !no.is_empty() {
                 // Downloads refuse by name, not as one capability among
-                // many: the posture is full-only, and the named code
-                // says so.
+                // many: the guard stays armed for a light revision whose
+                // declaration drops downloads again — the verified 1.0.4
+                // declaration carries them, so no document reaches it.
                 let (code, message) = if name == "download" {
                     (
                         Code::DownloadsUnsupportedUnderLight,
-                        "`download` under `class light`: downloads are full-only, and the light \
-                         engine accepts Browser.setDownloadBehavior but no file ever lands; the \
-                         document declares `class light`"
+                        "`download` under `class light`: downloads are not declared for this \
+                         light revision, and no file can be watched for; the document declares \
+                         `class light`"
                             .to_owned(),
                     )
                 } else if name == "popup" {

@@ -82,10 +82,14 @@ pub const LIGHT: Declaration = declare(&[
     // navigator.serviceWorker is absent; a registration cannot even be
     // attempted. Recorded against 1.0.4 by the light capability probes.
     (SwRegister, No),
-    // The v1 posture refuses download under light by name. On 1.0.4
-    // Browser.setDownloadBehavior lands the file (the light capability
-    // probes); accepting it is a separate decision, not this record.
-    (Downloads, No),
+    // Browser.setDownloadBehavior lands byte-exact files (recorded
+    // probe, 2026-11-15, lightpanda 1.0.4), with a declared limitation:
+    // the engine emits no CDP download events at all, so completion is
+    // observed by polling the sink for the file's appearance and a
+    // stable size, and a server Content-Disposition filename wins over
+    // the link's `download` attribute (which full honours; without the
+    // header the attribute names the file on both classes).
+    (Downloads, Yes),
     // queryAXTree answers by node id and marks display:none subtrees
     // ignored, and the cross-class locator comparison passed with zero
     // differences on 2026-11-06 and again on 1.0.4: role and label
@@ -139,7 +143,10 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    (FetchRouting, No),
+    // 1.0.4, the only verified light revision, routes fetches in the
+    // driver's router shape, so the worst case across verified
+    // revisions is Yes.
+    (FetchRouting, Yes),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),
@@ -148,7 +155,10 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (CertIgnore, Yes),
     (SwBlock, No),
     (SwRegister, No),
-    (Downloads, No),
+    // 1.0.4, the only verified light revision, lands downloads by
+    // polling (no completion events), so the worst case across verified
+    // revisions is Yes.
+    (Downloads, Yes),
     // 1.0.4, the only verified light revision, declares AxTree Yes, so
     // the worst case across verified revisions is Yes: an unverified
     // override runs role and label locators too.
@@ -161,7 +171,10 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (HoverElement, No),
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
-    (MultiPageContext, No),
+    // 1.0.4, the only verified light revision, grants concurrent page
+    // targets with per-target event routing, so the worst case across
+    // verified revisions is Yes.
+    (MultiPageContext, Yes),
     // 1.0.4, the only verified light revision, refuses a second browser
     // context, so the worst case across verified revisions is No.
     (MultiBrowserContext, No),

@@ -428,6 +428,10 @@ exec-http-capture-full           mode=exec doc=http-capture class=full exit=0 se
 exec-http-body-light             mode=exec doc=http-body exit=0 serves=1 bodies=82,74
 exec-http-body-full              mode=exec doc=http-body class=full exit=0 serves=1 bodies=82,74
 exec-download-full                mode=exec doc=download class=full exit=0 serves=1
+# The light class lands the same download with no completion events:
+# the polled file is the completion. Without a Content-Disposition the
+# link's `download` attribute names it, as on full.
+exec-download-light               mode=exec doc=download-light exit=0 serves=1
 # Popups: a `popup "name"` block runs its triggers on the opener and
 # binds the page they open — `window.open` or a `target=_blank` link —
 # in the opener's context; its nested `page "name"` runs there and the

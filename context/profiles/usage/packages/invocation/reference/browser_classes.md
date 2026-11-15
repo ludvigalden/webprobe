@@ -2,7 +2,7 @@
 
 | Class   | Engine                                             | Use it for                                                                                                                                        |
 | ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection                     |
+| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, downloads                     |
 | `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input |
 
 Light is cheaper to reserve, so it queues faster. Choose it on purpose
@@ -44,10 +44,7 @@ check on light would pass or fail on made-up numbers. So:
   stylesheet channel the zoom rides does not exist on the light
   engine), and `emulate color-scheme=`,
   `reduced-motion=` or `media=` (light accepts these settings without
-  applying them), and `download` (the light engine accepts the download
-  command but no file ever lands, so downloads are full-only and the
-  refusal names the step: `downloads-unsupported-under-light`), and
-  `in-frame` (the light engine exposes no `contentDocument`, so no
+  applying them), and `in-frame` (the light engine exposes no `contentDocument`, so no
   frame-scoped locator can resolve under it; frame scoping is full-only
   and the refusal names the step:
   `in-frame-unsupported-under-light`), and `popup` (the light engine
@@ -69,7 +66,13 @@ check on light would pass or fail on made-up numbers. So:
   Documents that hold several pages open at once need full;
 - a popup no block wraps cannot be seen on light, so it can be neither
   closed nor reported: every light run declares the
-  `popups-unobservable-on-light` limitation.
+  `popups-unobservable-on-light` limitation;
+- downloads run on light with a declared limitation: the light engine
+  delivers byte-exact files but emits no download events, so webprobe
+  watches for completion by polling the landed file, and when the
+  server sends a `Content-Disposition` filename it wins over the
+  link's `download` attribute (full lets the attribute win); with no
+  Content-Disposition the attribute names the file on both classes.
 
 What light does run: clicks, fills, checks and focus are dispatched to
 the DOM element, not to screen coordinates; keys go to the focused

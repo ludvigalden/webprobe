@@ -11,7 +11,6 @@ count-expected-invalid.kdl           2    count-expected-invalid
 csp-under-light.kdl                  2    full-only-under-light
 dead-axis.kdl                        2    dead-axis
 dead-axis-literal-scheme.kdl         2    dead-axis
-download-under-light.kdl            2    downloads-unsupported-under-light
 popup-under-light.kdl               2    popups-unsupported-under-light
 popup-page-name.kdl                 2    popup-page-name
 popup-name-taken.kdl                2    popup-name-taken

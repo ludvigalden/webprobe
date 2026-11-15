@@ -131,12 +131,22 @@ pub(crate) struct ResponseWatch {
     failed: Receiver<Event>,
 }
 
-/// The download a `download` container watches for.
-pub(crate) struct DownloadWatch {
-    dir: std::path::PathBuf,
-    begin: Receiver<Event>,
-    progress: Receiver<Event>,
-    session: String,
+/// The download a `download` container watches for. The full class
+/// reads CDP download events; the light engine emits none at all
+/// (recorded probe, lightpanda 1.0.4), so its watch polls the sink for
+/// a file that was not there at the arm and whose size has stopped
+/// moving.
+pub(crate) enum DownloadWatch {
+    Events {
+        dir: std::path::PathBuf,
+        begin: Receiver<Event>,
+        progress: Receiver<Event>,
+        session: String,
+    },
+    Poll {
+        dir: std::path::PathBuf,
+        present: Vec<String>,
+    },
 }
 
 impl CdpPage {
@@ -1065,6 +1075,7 @@ impl CdpPage {
     /// Begin watching for a download into `dir` on the current page.
     pub(crate) fn arm_download_impl(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {
         self.gate(Capability::Downloads)?;
+        let light = self.driver.class() == webprobe_lease::Class::Light;
         let session = self.page_mut()?.clone();
         session
             .call(
@@ -1072,16 +1083,32 @@ impl CdpPage {
                 json!({
                     "behavior": "allow",
                     "downloadPath": dir,
-                    "eventsEnabled": true,
+                    "eventsEnabled": !light,
                     "browserContextId": self.context().and_then(|context| context.id.clone()),
                 }),
             )
             .map_err(backend)?;
-        self.download = Some(DownloadWatch {
-            dir,
-            begin: session.subscribe("Page.downloadWillBegin"),
-            progress: session.subscribe("Browser.downloadProgress"),
-            session: session.session_id.clone(),
+        self.download = Some(if light {
+            // No download event ever arrives, so the sink itself is the
+            // only channel: the baseline of files already present tells
+            // the polling take which file is the download.
+            let mut present: Vec<String> = std::fs::read_dir(&dir)
+                .map(|entries| {
+                    entries
+                        .filter_map(Result::ok)
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .collect()
+                })
+                .unwrap_or_default();
+            present.sort();
+            DownloadWatch::Poll { dir, present }
+        } else {
+            DownloadWatch::Events {
+                dir,
+                begin: session.subscribe("Page.downloadWillBegin"),
+                progress: session.subscribe("Browser.downloadProgress"),
+                session: session.session_id.clone(),
+            }
         });
         Ok(())
     }
@@ -1094,6 +1121,27 @@ impl CdpPage {
         let Some(watch) = self.download.take() else {
             return Err(PageError::DownloadFailed("no download was armed".into()));
         };
+        match watch {
+            DownloadWatch::Events {
+                dir,
+                begin,
+                progress,
+                session,
+            } => self.take_download_events(dir, begin, progress, session, timeout),
+            DownloadWatch::Poll { dir, present } => self.take_download_poll(dir, present, timeout),
+        }
+    }
+
+    /// The events channel: `downloadWillBegin` names the file and
+    /// `downloadProgress` its completion.
+    fn take_download_events(
+        &mut self,
+        watch_dir: std::path::PathBuf,
+        watch_begin: Receiver<Event>,
+        watch_progress: Receiver<Event>,
+        watch_session: String,
+        timeout: Duration,
+    ) -> Result<std::path::PathBuf, PageError> {
         let started = Instant::now();
         let mut name = None;
         let mut guid = String::new();
@@ -1101,9 +1149,9 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            while let Ok(event) = watch.begin.try_recv() {
+            while let Ok(event) = watch_begin.try_recv() {
                 if let Some(theirs) = event.session_id.as_deref()
-                    && theirs != watch.session.as_str()
+                    && theirs != watch_session.as_str()
                 {
                     continue;
                 }
@@ -1121,7 +1169,7 @@ impl CdpPage {
             }
             if let Some(name) = &name {
                 let mut state = None;
-                while let Ok(event) = watch.progress.try_recv() {
+                while let Ok(event) = watch_progress.try_recv() {
                     if event.params.get("guid").and_then(Json::as_str) != Some(guid.as_str()) {
                         continue;
                     }
@@ -1131,7 +1179,7 @@ impl CdpPage {
                 }
                 match state.as_deref() {
                     Some("completed") => {
-                        let path = watch.dir.join(name);
+                        let path = watch_dir.join(name);
                         if path.is_file() {
                             return Ok(path);
                         }
@@ -1143,6 +1191,67 @@ impl CdpPage {
                     }
                     _ => {}
                 }
+            }
+            if started.elapsed() >= timeout {
+                return Err(PageError::TimedOut(
+                    "the download to complete".to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    /// The polling channel: the light engine emits no download events,
+    /// so completion is the first file the arm's baseline did not hold
+    /// whose size has stood still for longer than the settle window.
+    fn take_download_poll(
+        &mut self,
+        dir: std::path::PathBuf,
+        present: Vec<String>,
+        timeout: Duration,
+    ) -> Result<std::path::PathBuf, PageError> {
+        const SETTLE: Duration = Duration::from_millis(300);
+        let started = Instant::now();
+        let mut candidate: Option<(std::path::PathBuf, u64, Instant)> = None;
+        loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
+            let files = std::fs::read_dir(&dir);
+            let mut names: Vec<(String, u64)> = Vec::new();
+            if let Ok(entries) = files {
+                for entry in entries.filter_map(Result::ok) {
+                    if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                        continue;
+                    }
+                    let Some(len) = entry.metadata().ok().map(|meta| meta.len()) else {
+                        continue;
+                    };
+                    names.push((entry.file_name().to_string_lossy().into_owned(), len));
+                }
+            }
+            names.sort();
+            if let Some((name, len)) = names
+                .iter()
+                .find(|(name, _)| !present.iter().any(|old| old == name))
+            {
+                let path = dir.join(name);
+                match &candidate {
+                    Some((seen, seen_len, changed)) if seen == &path => {
+                        if seen_len != len {
+                            candidate = Some((path, *len, Instant::now()));
+                        }
+                    }
+                    // A different file makes the newer arrival the
+                    // candidate: a download never races another one.
+                    _ => candidate = Some((path, *len, Instant::now())),
+                }
+            }
+            if let Some((path, _, changed)) = &candidate
+                && changed.elapsed() >= SETTLE
+            {
+                return Ok(path.clone());
             }
             if started.elapsed() >= timeout {
                 return Err(PageError::TimedOut(

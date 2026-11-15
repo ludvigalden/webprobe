@@ -39,7 +39,7 @@ codes! {
     FullOnlyUnderLight => "full-only-under-light",
         "a step that needs a capability the light class does not have (layout, paint, coordinate input and the like) under `class light`";
     DownloadsUnsupportedUnderLight => "downloads-unsupported-under-light",
-        "a `download` under `class light`, where downloads are full-only";
+        "a `download` under a light revision whose declaration does not carry downloads";
     InFrameUnsupportedUnderLight => "in-frame-unsupported-under-light",
         "an `in-frame` under `class light`, where frame scoping is full-only";
     PopupsUnsupportedUnderLight => "popups-unsupported-under-light",
