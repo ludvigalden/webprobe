@@ -153,10 +153,17 @@ impl Failure {
     }
 }
 
+/// The version this build presents: relmap's for the webprobe binary
+/// when the build could ask relmap, else the Cargo version.
+const PRESENTED_VERSION: &str = match option_env!("WEBPROBE_PRESENTED_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 #[derive(Parser)]
 #[command(
     name = "webprobe",
-    version,
+    version = PRESENTED_VERSION,
     about = "Run a KDL probe document against a leased browser"
 )]
 struct Cli {
