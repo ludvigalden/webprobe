@@ -62,10 +62,11 @@ pub const LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    // Recorded No on 2026-11-04: a route-aborted script still ran. A raw
-    // Fetch.failRequest on 1.0.4 does stop the script, but routing
-    // through the driver's router is unverified, so No stands.
-    (FetchRouting, No),
+    // The driver's router shape (Fetch.enable patterns, requestPaused
+    // answered by fail/fulfill/continue) holds at 1.0.4 with exact
+    // full-class fidelity, 5/5 per mode (recorded probe, 2026-11-15),
+    // superseding the 2026-11-04 "intercepts nothing" record.
+    (FetchRouting, Yes),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),
@@ -144,7 +145,10 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    (FetchRouting, No),
+    // 1.0.4, the only verified light revision, routes fetches in the
+    // driver's router shape, so the worst case across verified
+    // revisions is Yes.
+    (FetchRouting, Yes),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),

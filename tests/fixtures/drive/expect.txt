@@ -412,6 +412,11 @@ exec-fields-record-full          mode=exec doc=fields-record class=full exit=0 s
 exec-fields-record-fail          mode=exec doc=fields-record-fail exit=1 serves=1
 exec-light-sequential-light       mode=exec doc=light-sequential exit=0 serves=1
 exec-network-full                 mode=exec doc=network class=full exit=0 serves=1
+# The same network journey on light: the driver's router fulfils the
+# absent script there too (FetchRouting, 1.0.4), and an aborted route
+# leaves the marker untouched.
+exec-network-light                mode=exec doc=network exit=0 serves=1
+exec-route-abort-light            mode=exec doc=route-abort-light exit=0 serves=1
 # A route's body-file is read at vet, before the lease: run.json records
 # its path and digest, and the route fulfils the bytes vet read.
 exec-route-body-digest            mode=exec doc=network class=full exit=0 serves=1 run-json="path":"tests/fixtures/drive/data/route-body.js","sha256":"22832a5b0429c5a5c1351ce5d7d621534cf522e4d53a05edfea436036abee46f"

@@ -1,0 +1,3 @@
+// A `route` under `class light` vets: the light declaration carries
+// fetch routing in the driver's own router shape.
+probe "b" { class light; context { route "**/x" abort; page { goto "https://a.test/"; expect "1" eq 1 } } }

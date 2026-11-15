@@ -1,0 +1,16 @@
+// An aborted route on the light class: the intercepted script never
+// runs, so its marker stays at the page's unrouted default.
+probe "route-abort-light" {
+    class light
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        route "**/blocked.js" abort
+        page {
+            goto "routed.html"
+            wait "css=.routed" visible timeout-ms=5000
+            text "css=.routed" as=marker show=value
+            expect "${marker}" eq "unrouted" label="the aborted route delivered no script"
+        }
+    }
+}

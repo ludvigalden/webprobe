@@ -18,7 +18,6 @@ each-handle.kdl                      2    each-handle
 each-item-handle.kdl                 2    each-handle
 emulate-environment-under-light.kdl 2    full-only-under-light
 emulate-media-under-light.kdl    2    full-only-under-light
-route-under-light.kdl            2    full-only-under-light
 emulate-under-light-form.kdl         2    full-only-under-light
 eval-timeout.kdl                     2    eval-timeout-exceeded
 eval-unbound.kdl                     2    unbound-variable
