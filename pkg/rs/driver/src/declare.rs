@@ -143,10 +143,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    // 1.0.4, the only verified light revision, routes fetches in the
-    // driver's router shape, so the worst case across verified
-    // revisions is Yes.
-    (FetchRouting, Yes),
+    (FetchRouting, No),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),
@@ -171,10 +168,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (HoverElement, No),
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
-    // 1.0.4, the only verified light revision, grants concurrent page
-    // targets with per-target event routing, so the worst case across
-    // verified revisions is Yes.
-    (MultiPageContext, Yes),
+    (MultiPageContext, No),
     // 1.0.4, the only verified light revision, refuses a second browser
     // context, so the worst case across verified revisions is No.
     (MultiBrowserContext, No),
