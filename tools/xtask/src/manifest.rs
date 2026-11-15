@@ -19,7 +19,7 @@ pub(crate) const MANIFEST: &str = "tools/webprobe/browsers.manifest.json";
 
 const CFT_VERSION: &str = "156.0.8078.73";
 const CFT_REVISION: &str = "1706539";
-const LIGHTPANDA_VERSION: &str = "1.0.2";
+const LIGHTPANDA_VERSION: &str = "1.0.4";
 
 /// No artifact is read past this many bytes.
 const BODY_LIMIT: u64 = 1 << 30;
