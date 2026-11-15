@@ -1,0 +1,64 @@
+// The configuration files relmap writes and checks, each adopted as it
+// was: Taplo's, yamllint's, Clippy's and rustfmt's.
+repo webprobe {
+    enable core.taplo-config core.yamllint-config rust.clippy-config rust.rustfmt-config
+
+    adopt core.taplo-config
+    configure core.taplo-config {
+        merge #"""
+            exclude = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.next/**", "**/.output/**", "**/target/**"]
+            include = ["**/*.toml"]
+
+            [formatting]
+            column_width = 130
+            indent_string = "  "
+            indent_tables = false
+            reorder_keys = true
+            trailing_newline = true
+
+            [[rule]]
+            include = ["**/Cargo.toml"]
+
+            [rule.formatting]
+            reorder_keys = false
+
+            [[rule]]
+            include = ["**/pyproject.toml"]
+
+            [rule.formatting]
+            reorder_keys = false
+
+            [[rule]]
+            include = [".config/*.toml"]
+
+            [rule.formatting]
+            reorder_keys = false
+
+            """#
+    }
+
+    adopt core.yamllint-config
+    configure core.yamllint-config {
+        merge #"""
+            ---
+            rules:
+              document-start: disable
+              line-length:
+                max: 120
+                allow-non-breakable-words: true
+                allow-non-breakable-inline-mappings: true
+              truthy:
+                check-keys: false
+
+            """#
+    }
+
+    adopt rust.clippy-config
+
+    adopt rust.rustfmt-config
+    configure rust.rustfmt-config {
+        delete "/style_edition"
+        delete "/max_width"
+        delete "/tab_spaces"
+    }
+}

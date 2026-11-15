@@ -1,0 +1,97 @@
+# Everything at the top is ignored but what the map tracks
+/?*
+!/.cargo/
+!/.gitattributes
+!/.gitignore
+!/.taplo.toml
+!/.yamllint
+!/Cargo.lock
+!/Cargo.toml
+!/LICENSE
+!/README.md
+!/clippy.toml
+!/context/
+!/map/
+!/pkg/
+!/rustfmt.toml
+!/schema/
+!/tests/
+!/tools/
+
+# Tracked paths below directories tracked only in part
+/.cargo/*
+!/.cargo/config.toml
+
+# core.local: what belongs to one machine
+*.local
+*.local.*
+.direnv/
+
+# core.os: what operating systems leave beside files
+$RECYCLE.BIN/
+*~
+.DS_Store
+.Spotlight-V100
+.Trashes
+._*
+.directory
+.fseventsd
+Desktop.ini
+Thumbs.db
+ehthumbs.db
+
+# core.secrets: credentials and the files that hold them
+*.key
+*.p12
+*.pem
+*.pfx
+.dev.vars
+.dev.vars.*
+.env
+.env.*.local
+.env.local
+aws-*.json
+azure-*.json
+deploy_key*
+gcp-*.json
+id_ed25519
+id_rsa
+service-account*.json
+
+# node.artifacts: installed packages and what the toolchain builds and caches
+*.tsbuildinfo
+.angular/
+.docusaurus/
+.eslintcache
+.next/
+.nuxt/
+.output/
+.parcel-cache/
+.pnpm-store/
+.react-router/
+.rollup.cache/
+.svelte-kit/
+.turbo/
+.vite/
+coverage/
+dist/
+node_modules/
+npm-debug.log*
+playwright-report/
+test-results/
+yarn-debug.log*
+yarn-error.log*
+
+# ruby.artifacts: installed gems and bundler's local settings
+.bundle/
+/vendor/bundle/
+
+# rust.artifacts: what cargo builds
+target/
+
+# relmap's local state, never committed
+/.work/
+/map.local/
+
+# The map's ignore and untracked paths
+.venv/
