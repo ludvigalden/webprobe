@@ -5768,10 +5768,20 @@ fn compare_vals(
             (Val::Scalar(left), Val::Scalar(right)) => {
                 compare(left, op, right, tol).map_err(|why| (Code::UnsetVariable, why))
             }
-            (_, Val::Scalar(_)) => Err((
+            (Val::Row(Row::Record(_)), Val::Scalar(_)) => Err((
+                Code::ListCompareMode,
+                "the actual operand is a record; compare one of its fields, or the whole record \
+                 under `expect-fields`"
+                    .to_owned(),
+            )),
+            (Val::List(_), Val::Scalar(_)) => Err((
                 Code::ListCompareMode,
                 "the actual operand is a list; a list compares under `count-eq` and `contains-any`"
                     .to_owned(),
+            )),
+            (_, Val::Scalar(_)) => Err((
+                Code::ListCompareMode,
+                "the actual operand is not a scalar".to_owned(),
             )),
             _ => Err((
                 Code::ListCompareMode,
