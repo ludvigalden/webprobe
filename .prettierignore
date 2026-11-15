@@ -1,0 +1,5 @@
+# Biome formats the TypeScript packages and their JSON.
+/pkg/es/**/*.ts
+/pkg/es/**/*.json
+# pnpm writes its lockfile in its own style.
+/pkg/es/pnpm-lock.yaml

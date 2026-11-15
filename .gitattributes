@@ -1,0 +1,17 @@
+# Line endings and the libraries' attributes
+* text=auto eol=lf
+
+# The classes' attributes
+pnpm-lock.yaml linguist-generated
+yarn.lock linguist-generated
+package-lock.json linguist-generated
+Gemfile.lock linguist-generated
+Cargo.lock linguist-generated
+
+# Fixture data, kept byte for byte
+/tests/fixtures/** -text
+
+# What the generators write
+/**/Cargo.lock linguist-generated
+/pkg/rs/driver/src/protocol/** linguist-generated
+/pkg/rs/webprobe-kdl/** linguist-generated

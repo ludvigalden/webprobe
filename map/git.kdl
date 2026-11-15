@@ -1,0 +1,22 @@
+// The git files, ported from .config/git.toml: [include] is the tracked
+// set, the rust artifact baseline the rust library's set, and the old
+// skip_dirs, never committed, the ignore lines. The repository kept no
+// .gitignore of its own.
+repo webprobe {
+    adopt core.gitignore core.gitattributes
+
+    track "Cargo.toml" "Cargo.lock" ".cargo/config.toml" "pkg/rs/*/Cargo.toml" "pkg/rs/*/src/" "pkg/es/package.json"
+    track "pkg/es/pnpm-workspace.yaml" "pkg/es/pnpm-lock.yaml" "pkg/es/tsconfig.base.json" "pkg/es/*/package.json"
+    track "pkg/es/*/tsconfig.json" "pkg/es/*/src/" "tools/*/Cargo.toml" "tools/*/src/" "tests/tools/*/Cargo.toml"
+    track "tests/tools/*/src/" "tests/tools/*/tests/" "tests/tools/*/build.rs" "tests/tools/*/testtool.flexbin.yaml"
+    track "tests/fixtures/" "schema/" "map/" "context/" "README.md" "LICENSE" ".prettierignore"
+
+    // The old skip_dirs: only what is never committed (vendor/ is
+    // committed fixture data here).
+    ignore "node_modules/" ".venv/"
+
+    commits {
+        max-subject 72
+        body #false
+    }
+}
