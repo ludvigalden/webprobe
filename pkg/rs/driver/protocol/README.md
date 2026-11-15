@@ -1,8 +1,9 @@
 # The driver's protocol subset
 
-The files here pin the CDP protocol subset `webprobe-driver` is
-generated from. They are never hand-edited; `xtask cdp --vendor`
-rewrites them.
+The files here pin the CDP protocol subset the driver's protocol
+module (`pkg/rs/driver/src/protocol`) was generated from. They are
+provenance for that module, which is maintained as source; nothing in
+the repository rewrites them.
 
 - `browser_protocol.json`, `js_protocol.json` — the subset extracted
   from the devtools-protocol JSON at commit
@@ -29,12 +30,8 @@ every vendored domain; there is no snapshot at that exact revision.
 | `browser_protocol.json` (upstream) | `d489df1f09c3370368ab974d78daa801af09da4f3859941925382c80e74a1d61` |
 | `js_protocol.json` (upstream)      | `a149807d24d43d462bc6f07368d3e54fb690e9170d801d8cccbd646565c42d2f` |
 
-Which domains, commands, events and types are vendored is defined in
-one place: the allowlist in the xtask `cdp` task. Every domain's types
-are the `$ref` closure of its commands and events, plus the types-only
-Accessibility domain. To change the subset, edit the allowlist and run
-`cargo run -p xtask -- cdp --vendor`; `cdp` regenerates offline from
-these files, and `cdp --check` compares without writing. An allowlisted
-name missing upstream, a `$ref` that leaves the vendored set, a domain
-not in the allowlist, a non-canonical file, or a methods line that is
-not a vendored command fails the task and writes nothing.
+Which domains, commands, events and types the subset holds is what
+these files carry, closed under each domain's commands and events
+(the `$ref` closure, plus the types-only Accessibility domain).
+Changing the subset means editing a vendored file and the protocol
+module together, by hand.

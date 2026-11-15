@@ -1,7 +1,6 @@
 // What this repository checks and tests beyond what the libraries
-// select on their own: the generated reader crate and protocol types,
-// the repository checks of xtask, and the fixture suites under
-// tests/tools.
+// select on their own: the repository checks of xtask and the fixture
+// suites under tests/tools.
 repo webprobe {
     // No unit tests by policy: the fixture suites below are the tests,
     // and cargo test over the workspace runs none.
@@ -9,46 +8,13 @@ repo webprobe {
     enable core.shell-lint core.taplo-format core.yaml-lint security.betterleaks-check
 
 
-    // ---- xtask: generated code and repository checks ---------------------------
+    // ---- xtask: repository checks ----------------------------------------------
 
     // xtask prints each finding as `xtask: TASK: MESSAGE` on stderr and
     // exits 1.
     parser xtask format=lines {
         match #"^xtask: (?<rule>[a-z]+): (?<message>.*)$"#
         match #"^xtask: (?<message>.*)$"#
-    }
-    // The reader crate, generated from the schema by the pinned kdlith
-    // and normalized by xtask.
-    action reader kind=generate {
-        about "Keeps the document reader crate in step with the schema"
-        on repo
-        needs rust.build
-        attach "tools/xtask"
-        inputs "schema/**"
-        outputs "pkg/rs/webprobe-kdl/**"
-        check "{capture.build.xtask}" "regen" "--check" {
-            ok 0
-            findings 1
-            stream stderr
-            parse webprobe.xtask severity=error fixable=#true
-        }
-        run "{capture.build.xtask}" "regen"
-    }
-    // The driver's protocol types, generated from the vendored subset.
-    action cdp-types kind=generate {
-        about "Keeps the driver's protocol types in step with the vendored subset"
-        on repo
-        needs rust.build
-        attach "tools/xtask"
-        inputs "pkg/rs/driver/protocol/**"
-        outputs "pkg/rs/driver/src/protocol/**"
-        check "{capture.build.xtask}" "cdp" "--check" {
-            ok 0
-            findings 1
-            stream stderr
-            parse webprobe.xtask severity=error fixable=#true
-        }
-        run "{capture.build.xtask}" "cdp"
     }
     // The dependency boundary: kdlith from one revision, no path
     // dependency outside the workspace, no forbidden dependency.
@@ -65,21 +31,6 @@ repo webprobe {
             parse webprobe.xtask severity=error
         }
     }
-    // The browser manifest's form, offline.
-    action browser-manifest kind=lint {
-        about "Checks the browser manifest's form"
-        on repo
-        needs rust.build
-        attach "tools/xtask"
-        inputs "tools/webprobe/browsers.manifest.json"
-        check "{capture.build.xtask}" "manifest" "--check" {
-            ok 0
-            findings 1
-            stream stderr
-            parse webprobe.xtask severity=error
-        }
-    }
-
     // ---- fixture suites ----------------------------------------------------------
 
     // The suites print one verdict line per case: `pass  NAME`,
@@ -138,18 +89,6 @@ repo webprobe {
         // does not let it reach.
         env TMPDIR "/tmp"
         run "{capture.build.webprobe-lease-fixtures}" "run" {
-            ok 0
-            findings 1
-            parse webprobe.cases
-        }
-    }
-    action manifest-fixtures kind=test {
-        about "Runs the browser manifest form suite"
-        on repo
-        needs rust.build
-        attach "tools/xtask"
-        inputs "tests/fixtures/manifest/**"
-        run "sh" "tests/fixtures/manifest/run.sh" "{capture.build.xtask}" {
             ok 0
             findings 1
             parse webprobe.cases

@@ -698,21 +698,6 @@ enablement cost. Run it from the repository root:
 webprobe-drive --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
 ```
 
-`manifest/` is the fixture suite for the browser manifest's form check.
-Each `*.json` file is checked with `xtask manifest --check --file`, and
-`expect.txt` gives its exit and a text its error must contain (`-` for
-none). `base.json` is a valid three-entry manifest (two chromium pins
-and the headless-shell pin of the same release); every other case
-breaks it in one way, `shell-wrong-url.json` naming the full build's
-artifact where the shell's is pinned. The committed manifest is checked
-last and must pass. A file listed in no row fails the run, as does a
-run of zero cases. Run it from the repository root with the built xtask
-binary:
-
-```sh
-tests/fixtures/manifest/run.sh "${CARGO_TARGET_DIR:-target}/debug/xtask"
-```
-
 `install/` is the fixture suite for `webprobe browsers install`,
 `webprobe browsers list` and `webprobe browsers prune`, run by
 `webprobe-install-fixtures`. Each row

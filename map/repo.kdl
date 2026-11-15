@@ -14,8 +14,8 @@ repo webprobe {
     area "."
     area "tests/fixtures" role=fixture
 
-    // The driver's protocol types, which xtask cdp writes from the
-    // vendored protocol subset.
+    // The driver's protocol types, generated from the vendored
+    // protocol subset.
     class cdp-types {
         tags rust generated
         glob "*.rs" {
