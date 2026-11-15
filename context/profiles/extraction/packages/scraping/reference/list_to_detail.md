@@ -43,6 +43,6 @@ each "${items}" as=item limit=20 overflow=elide {
 
 ## Class
 
-Keep the loop on `class light` unless a detail read needs layout. On
-light, one page is live at a time, so the loop navigates that one
-page from item to item rather than opening a page per item.
+Keep the loop on `class light` unless a detail read needs layout. A
+loop that navigates one page from item to item stays cheaper than
+opening a page per item, which light also allows.

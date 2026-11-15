@@ -396,6 +396,10 @@ exec-guard-external-leak-full    mode=exec doc=guard-external-leak class=full ex
 # journey witnesses the emulated scheme and viewport in the page's own
 # media queries.
 exec-context-jar-full             mode=exec doc=context-jar class=full exit=0 serves=1
+# Two pages live at once in one context on the light class (1.0.4
+# grants concurrent targets with per-target event routing), the same
+# shared-jar journey as the full row.
+exec-context-jar-light            mode=exec doc=context-jar exit=0 serves=1
 # The jar's write side on both classes: set-cookie before a navigation,
 # the by-name and whole-jar reads after it, and clear-cookies by name.
 exec-cookie-jar-light            mode=exec doc=cookie-jar exit=0 serves=1

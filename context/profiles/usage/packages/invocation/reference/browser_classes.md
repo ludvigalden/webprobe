@@ -2,7 +2,7 @@
 
 | Class   | Engine                                             | Use it for                                                                                                                                        |
 | ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, downloads                     |
+| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, downloads, several pages open at once                     |
 | `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input |
 
 Light is cheaper to reserve, so it queues faster. Choose it on purpose
@@ -58,12 +58,11 @@ check on light would pass or fail on made-up numbers. So:
 - `client-cert`, `extension`, `force-extension` and
   `persistent-profile` are refused under light, because the light
   engine supports none of them;
-- on light, one page is live at a time: pages in one context may
-  follow one another, sharing its jar, but a page that opens while
-  another is still live is refused (`light-cardinality`). An anonymous
-  `page` closes at its block's end; a named page stays live until
-  `close-page <name>`, so close it before the next page opens.
-  Documents that hold several pages open at once need full;
+- pages in one light context live beside one another as on full:
+  several named pages can be open at once, sharing the context's jar,
+  and events route to the page that caused them. An anonymous `page`
+  closes at its block's end; a named page stays live until
+  `close-page <name>`;
 - a popup no block wraps cannot be seen on light, so it can be neither
   closed nor reported: every light run declares the
   `popups-unobservable-on-light` limitation;

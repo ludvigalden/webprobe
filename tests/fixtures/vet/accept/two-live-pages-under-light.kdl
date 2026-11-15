@@ -1,1 +1,3 @@
+// Two pages live at once in one context under `class light`: the
+// verified 1.0.4 declaration grants concurrent page targets.
 probe "b" { class light; context { page one { goto "https://a.test/" }; page two { goto "https://a.test/"; expect "1" eq 1 } } }

@@ -107,10 +107,11 @@ pub const LIGHT: Declaration = declare(&[
     (HoverElement, No),
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
-    // 1.0.4 grants a second concurrent target in one context (the light
-    // capability probes), where 1.0.2 refused it; the cardinality stays
-    // one page until multi-page routing is verified.
-    (MultiPageContext, No),
+    // 1.0.4 grants a second concurrent target in one browser context
+    // and routes its events per target — console and frameNavigated
+    // arrive on the owning session, never crossed (recorded probe,
+    // 2026-11-15); 1.0.2 refused the second target outright.
+    (MultiPageContext, Yes),
     // Target.createBrowserContext refuses a second context ("Cannot
     // have more than one browser context at a time") on the verified
     // build (recorded probe, 2026-11-10, re-recorded against 1.0.4):
@@ -168,7 +169,10 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (HoverElement, No),
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
-    (MultiPageContext, No),
+    // 1.0.4, the only verified light revision, grants concurrent page
+    // targets with per-target event routing, so the worst case across
+    // verified revisions is Yes.
+    (MultiPageContext, Yes),
     // 1.0.4, the only verified light revision, refuses a second browser
     // context, so the worst case across verified revisions is No.
     (MultiBrowserContext, No),
