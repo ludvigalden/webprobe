@@ -1,9 +1,9 @@
 # Browser classes
 
-| Class   | Engine                                             | Use it for                                                                                                                                        |
-| ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once                     |
-| `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input |
+| Class   | Engine                                             | Use it for                                                                                                                                                                            |
+| ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once |
+| `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input                                     |
 
 Light is cheaper to reserve, so it queues faster. Choose it on purpose
 for content-only documents; full is the default.
