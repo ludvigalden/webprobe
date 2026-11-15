@@ -1,0 +1,8 @@
+change present-relmap-version {
+    summary "Present relmap's version of webprobe in --version"
+    category changed
+    impact public
+    touches "tools/webprobe"
+    commit "47b9f6a99046a5673b4e754db1a31fe65044f129"
+    detail "When the build finds relmap, through RELMAP_BIN or on PATH, webprobe --version prints the version relmap reports for the webprobe binary, so an unreleased build is told apart from a released one. Without relmap the build still succeeds and --version prints the Cargo version; a relmap that is found but fails fails the build."
+}
