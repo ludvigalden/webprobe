@@ -16,7 +16,7 @@ what the server sent, and once with scripts running.
 
 ```kdl
 probe "detect-rendering" {
-    class light
+    class full
     param url "https://shop.example.test/catalogue"
     page {
         emulate javascript=#false
@@ -31,7 +31,9 @@ probe "detect-rendering" {
 }
 ```
 
-This works on light because it compares DOM content, not layout.
+Run the detection on full. Light cannot disable page scripts, so vet
+refuses `emulate javascript=` under `class light`. The waits it picks
+work on both classes.
 
 ## Decide: one wait per model
 
