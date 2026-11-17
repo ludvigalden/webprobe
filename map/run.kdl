@@ -54,7 +54,9 @@ repo webprobe {
         on repo
         needs rust.build
         attach "tools/webprobe" "tests/tools/webprobe-fixtures" "tests/tools/webprobe-report-replay"
-        inputs "tests/fixtures/**"
+        // The suite reads the vet, report and prune corpora; the other
+        // directories under tests/fixtures are the other suites'.
+        inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" "tests/fixtures/prune/**"
         timeout "1h"
         // A case runs the binary as an unprivileged user from the
         // temporary directory, which a task's own scratch does not let
@@ -102,7 +104,9 @@ repo webprobe {
         label browser
         needs rust.build
         attach "tools/webprobe" "pkg/rs/driver" "tests/tools/webprobe-drive"
-        inputs "tests/fixtures/drive/**"
+        // Its cases also start the serve scripts, the provider manifests
+        // and the session documents beside the drive corpus.
+        inputs "tests/fixtures/drive/**" "tests/fixtures/serve/**" "tests/fixtures/providers/**" "tests/fixtures/session/**"
         run "{capture.build.webprobe-drive}" "--binary" "{capture.build.webprobe}" {
             ok 0
             findings 1
