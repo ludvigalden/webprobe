@@ -26,8 +26,8 @@ pub use admit::{
 #[cfg(target_os = "macos")]
 pub use cgroup::background_qos;
 pub use cgroup::{
-    CPU_PERIOD_US, Candidate, Delegated, Parent, REMEDY, SLICE, Scope, TERM_GRACE_MS, delegation,
-    not_a_grant_scope,
+    CPU_PERIOD_US, Candidate, Delegated, Parent, REMEDY, SLICE, Scope, Siblings, TERM_GRACE_MS,
+    delegation, not_a_grant_scope,
 };
 pub use fence::{FENCESTATS_ENV, Fence, TIMEOUT_MS};
 pub use grant::{Grant, Released, Standing};
@@ -40,8 +40,8 @@ pub use location::{
     locate_with, open_present, open_present_with,
 };
 pub use probe::{
-    Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, HostProbe, Pressure,
-    ProcRoots, Reported, Source, Totals, probe_host,
+    Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, Hierarchy, HostProbe,
+    Pressure, ProcRoots, Reported, Source, Totals, pid_cgroup, probe_host,
 };
 pub use progress::{
     BACKOFF_POLL_MS, Cadence, HEAD_POLL_MS, HOLDER_POLL_MS, LeaseEvent, Progress, QueueEvent,

@@ -1,6 +1,11 @@
 //! Linux enforcement: the delegation walk, the parent `webprobe.slice`
 //! capped at the budget, and one scope per grant whose hard memory
-//! limit is the over-reservation boundary.
+//! limit is the over-reservation boundary. On a cgroup v1 host the
+//! same slice and scopes are kept by the `legacy` module.
+
+mod legacy;
+
+pub use legacy::Siblings;
 
 use std::fs;
 use std::io;
@@ -12,8 +17,8 @@ use crate::admit::Request;
 use crate::id::Ulid;
 use crate::location::Ledger;
 use crate::probe::{
-    HostProbe, ProcRoots, Source, Totals, cgroup_path, cpu_max, digits, memory_max, memory_peak_of,
-    read_capped, single_line, unreadable,
+    Hierarchy, HostProbe, ProcRoots, Source, Totals, cgroup_path, cpu_max, digits, memory_max,
+    memory_peak_of, read_capped, single_line, unreadable,
 };
 
 /// The parent cgroup's name under the delegated ancestor.
@@ -54,6 +59,9 @@ pub struct Delegated {
     pub rel: String,
     /// Every cgroup examined, nearest first, ending at the chosen one.
     pub examined: Vec<Candidate>,
+    /// On a cgroup v1 host, the cgroups chosen in the hierarchies
+    /// beside `memory`, where `dir` is.
+    pub legacy: Option<Siblings>,
 }
 
 /// Walks from the process's own cgroup to the root and returns the
@@ -62,6 +70,9 @@ pub struct Delegated {
 /// exempt). Writability alone would select a busy cgroup when running
 /// as root, where the no-internal-processes rule then forbids children.
 pub fn delegation(roots: &ProcRoots) -> Result<Delegated, Error> {
+    if roots.hierarchy() == Hierarchy::Legacy {
+        return legacy::delegation(roots);
+    }
     let leaf = cgroup_path(&roots.proc.join("self/cgroup"))?;
     let mut examined = Vec::new();
     for depth in (0..=leaf.len()).rev() {
@@ -76,7 +87,12 @@ pub fn delegation(roots: &ProcRoots) -> Result<Delegated, Error> {
             rejected,
         });
         if found {
-            return Ok(Delegated { dir, rel, examined });
+            return Ok(Delegated {
+                dir,
+                rel,
+                examined,
+                legacy: None,
+            });
         }
     }
     let probed = examined
@@ -138,6 +154,9 @@ pub struct Parent {
     /// The slice already existed with these limits.
     pub reused: bool,
     pub delegated: Delegated,
+    /// On a cgroup v1 host, the slice's copies in the hierarchies
+    /// beside `memory`.
+    pub legacy: Option<Siblings>,
 }
 
 impl Ledger {
@@ -173,6 +192,9 @@ fn ensure_slice(roots: &ProcRoots, probe: &HostProbe) -> Result<Parent, Error> {
             why: format!("a {millicores} mc budget is below the kernel's minimum cpu.max quota"),
         });
     }
+    if let Some(siblings) = delegated.legacy.clone() {
+        return ensure_legacy_slice(delegated, &siblings, memory_bytes, cpu_quota_us);
+    }
     enable_controllers(&delegated.dir)?;
     let dir = delegated.dir.join(SLICE);
     match fs::create_dir(&dir) {
@@ -191,6 +213,7 @@ fn ensure_slice(roots: &ProcRoots, probe: &HostProbe) -> Result<Parent, Error> {
         cpu_quota_us,
         reused: false,
         delegated,
+        legacy: None,
     };
     let reused = parent.limits_hold()?.is_none();
     if !reused {
@@ -201,6 +224,34 @@ fn ensure_slice(roots: &ProcRoots, probe: &HostProbe) -> Result<Parent, Error> {
         )?;
     }
     enable_controllers(&parent.dir)?;
+    let parent = Parent { reused, ..parent };
+    parent.verify()?;
+    Ok(parent)
+}
+
+/// The same slice on a cgroup v1 host: one directory per hierarchy,
+/// the budget as the `memory` copy's limit and the `cpu` copy's quota.
+fn ensure_legacy_slice(
+    delegated: Delegated,
+    siblings: &Siblings,
+    memory_bytes: u64,
+    cpu_quota_us: u64,
+) -> Result<Parent, Error> {
+    legacy::create_slice(&delegated, siblings)?;
+    let parent = Parent {
+        rel: child_rel(&delegated.rel, SLICE),
+        dir: delegated.dir.join(SLICE),
+        memory_max_bytes: memory_bytes,
+        cpu_quota_us,
+        reused: false,
+        legacy: Some(siblings.child(SLICE)),
+        delegated,
+    };
+    let reused = parent.limits_hold()?.is_none();
+    if !reused {
+        let slice = siblings.child(SLICE);
+        legacy::set_slice_limits(&parent.dir, &slice, memory_bytes, cpu_quota_us)?;
+    }
     let parent = Parent { reused, ..parent };
     parent.verify()?;
     Ok(parent)
@@ -258,15 +309,27 @@ fn bytes_hold(asked: u64, read: u64) -> bool {
 }
 
 impl Parent {
-    /// The slice's `cpu.stat`, the counter admission smooths.
+    /// The slice's `cpu.stat`, the counter admission smooths; on a
+    /// cgroup v1 host, its `cpuacct.usage`.
     pub fn cpu_stat(&self) -> PathBuf {
-        self.dir.join("cpu.stat")
+        match &self.legacy {
+            Some(siblings) => siblings.cpu_usage(),
+            None => self.dir.join("cpu.stat"),
+        }
     }
 
     /// Re-reads the slice: it must exist with its limits and enabled
     /// controllers. Anything else means another cgroup manager removed
     /// or rewrote it, which refuses rather than runs unenforced.
     pub fn verify(&self) -> Result<(), Error> {
+        if self.legacy.is_some() {
+            // v1 has no controller switches to lose: the slice holds
+            // while its directories and limits do.
+            return match self.limits_hold()? {
+                None => Ok(()),
+                Some(why) => Err(Error::DelegationMissing { why }),
+            };
+        }
         if !self.dir.is_dir() {
             return Err(Error::DelegationMissing {
                 why: format!("{} is gone", self.dir.display()),
@@ -302,6 +365,14 @@ impl Parent {
 
     /// `None` when both limits read back as set; otherwise the drift.
     fn limits_hold(&self) -> Result<Option<String>, Error> {
+        if let Some(siblings) = &self.legacy {
+            return legacy::slice_drift(
+                &self.dir,
+                siblings,
+                self.memory_max_bytes,
+                self.cpu_quota_us,
+            );
+        }
         let memory = memory_max(&self.dir.join("memory.max"))?;
         let cpu_file = self.dir.join("cpu.max");
         let cpu = single_line(&cpu_file)?;
@@ -332,9 +403,14 @@ impl Parent {
             path: dir.clone(),
             why,
         };
-        fs::create_dir(&dir).map_err(|e| failed(e.to_string()))?;
+        let siblings = self.legacy.as_ref().map(|slice| slice.child(&name));
+        match &siblings {
+            Some(siblings) => legacy::create_scope(&dir, siblings).map_err(&failed)?,
+            None => fs::create_dir(&dir).map_err(|e| failed(e.to_string()))?,
+        }
         let reservation = request.memory_bytes();
         let scope = Scope {
+            legacy: siblings,
             rel: child_rel(&self.rel, &name),
             dir: dir.clone(),
             reservation_bytes: reservation,
@@ -346,8 +422,7 @@ impl Parent {
                 .max(1000),
         };
         if let Err(why) = scope.configure() {
-            let removed = remove_cgroup(&dir);
-            return Err(failed(match removed {
+            return Err(failed(match scope.remove() {
                 Ok(()) => why,
                 Err(e) => format!("{why}; removing it then failed: {e}"),
             }));
@@ -365,6 +440,9 @@ pub struct Scope {
     high_bytes: u64,
     max_bytes: u64,
     cpu_quota_us: u64,
+    /// On a cgroup v1 host, the scope's copies in the hierarchies
+    /// beside `memory`, where `dir` is.
+    legacy: Option<Siblings>,
 }
 
 impl Scope {
@@ -383,6 +461,52 @@ impl Scope {
         self.dir.join("cgroup.procs")
     }
 
+    /// The cgroup process `pid` runs in, in the form [`Scope::rel`]
+    /// has, so a launcher can witness its child's placement. On a
+    /// cgroup v1 host the answer is the scope's only when the process
+    /// is in the scope's copy in every hierarchy; otherwise it names
+    /// the hierarchy where it is not.
+    pub fn cgroup_of(&self, pid: u32) -> Result<String, Error> {
+        let roots = ProcRoots::host();
+        let recorded = crate::probe::pid_cgroup(&roots, pid)?;
+        let Some(siblings) = &self.legacy else {
+            return Ok(recorded);
+        };
+        if recorded != self.rel {
+            return Ok(recorded);
+        }
+        let proc = roots.proc.join(pid.to_string()).join("cgroup");
+        for (controller, dir) in [("cpu", &siblings.cpu), ("cpuacct", &siblings.cpuacct)] {
+            let parts = crate::probe::legacy_cgroup_path(&proc, controller)?;
+            let mut at = roots.cgroup.join(controller);
+            at.extend(&parts);
+            if at != *dir {
+                return Ok(format!("/{controller}/{}", parts.join("/")));
+            }
+        }
+        Ok(recorded)
+    }
+
+    /// Every file a child's pid is written to: one on cgroup v2, one
+    /// per hierarchy on cgroup v1. A child is in the scope once it is
+    /// in all of them.
+    pub fn procs_files(&self) -> Vec<PathBuf> {
+        match &self.legacy {
+            Some(siblings) => legacy::procs_files(&self.dir, siblings),
+            None => vec![self.procs_file()],
+        }
+    }
+
+    /// The scope's directories: one on cgroup v2, one per hierarchy on
+    /// cgroup v1.
+    fn dirs(&self) -> Vec<&Path> {
+        let mut dirs = vec![self.dir.as_path()];
+        if let Some(siblings) = &self.legacy {
+            dirs.extend(siblings.dirs());
+        }
+        dirs
+    }
+
     pub fn reservation_bytes(&self) -> u64 {
         self.reservation_bytes
     }
@@ -393,6 +517,15 @@ impl Scope {
     }
 
     fn configure(&self) -> Result<(), String> {
+        if let Some(siblings) = &self.legacy {
+            return legacy::configure_scope(
+                &self.dir,
+                siblings,
+                self.high_bytes,
+                self.max_bytes,
+                self.cpu_quota_us,
+            );
+        }
         let write = |file: &str, value: String| -> Result<(), String> {
             let path = self.dir.join(file);
             fs::write(&path, &value).map_err(|e| format!("writing {value:?} to {file}: {e}"))
@@ -431,6 +564,9 @@ impl Scope {
 
     /// The scope's live process ids.
     pub fn pids(&self) -> Result<Vec<i32>, Error> {
+        if self.legacy.is_some() {
+            return legacy::pids(&self.dirs());
+        }
         let path = self.procs_file();
         let text = read_capped(&path)?;
         text.lines()
@@ -446,6 +582,9 @@ impl Scope {
     /// Whether the scope reached its hard limit or the kernel killed
     /// inside it, from `memory.events`.
     pub fn breached(&self) -> Result<bool, Error> {
+        if self.legacy.is_some() {
+            return legacy::breached(&self.dir);
+        }
         let path = self.dir.join("memory.events");
         let text = read_capped(&path)?;
         let mut hits = 0u64;
@@ -477,7 +616,10 @@ impl Scope {
 
     /// The scope's cumulative CPU time, `cpu.stat` `usage_usec`.
     pub fn cpu_usage_usec(&self) -> Result<u64, Error> {
-        crate::usage::cpu_usage_usec(&self.dir.join("cpu.stat"))
+        match &self.legacy {
+            Some(siblings) => crate::usage::cpu_usage_usec(&siblings.cpu_usage()),
+            None => crate::usage::cpu_usage_usec(&self.dir.join("cpu.stat")),
+        }
     }
 
     /// The over-reservation rule: a scope that reached 1.5× its
@@ -515,6 +657,15 @@ impl Scope {
         if self.emptied_within(TERM_GRACE_MS)? {
             return Ok(());
         }
+        if self.legacy.is_some() {
+            return match legacy::kill(&self.dirs()).map_err(&failed)? {
+                true => Ok(()),
+                false => Err(failed(format!(
+                    "processes {:?} outlived SIGKILL",
+                    self.pids()?
+                ))),
+            };
+        }
         fs::write(self.dir.join("cgroup.kill"), "1")
             .map_err(|e| failed(format!("writing cgroup.kill: {e}")))?;
         if self.emptied_within(KILL_SETTLE_MS)? {
@@ -528,11 +679,20 @@ impl Scope {
     }
 
     fn emptied_within(&self, ms: u64) -> Result<bool, Error> {
+        if self.legacy.is_some() {
+            return legacy::emptied_within(&self.dirs(), ms);
+        }
         emptied_within(&self.dir, ms)
     }
 
     /// Removes the emptied scope. Its peak is gone afterwards.
     pub fn remove(&self) -> Result<(), Error> {
+        if let Some(siblings) = &self.legacy {
+            return legacy::remove(&self.dir, &siblings.dirs()).map_err(|e| Error::ScopeTeardown {
+                path: self.dir.clone(),
+                why: e.to_string(),
+            });
+        }
         remove_cgroup(&self.dir).map_err(|e| Error::ScopeTeardown {
             path: self.dir.clone(),
             why: e.to_string(),
@@ -578,6 +738,9 @@ pub(crate) fn reclaim_scope(dir: &Path) -> Result<bool, Error> {
         path: dir.to_path_buf(),
         why,
     };
+    if let Some(root) = legacy::root_of(dir) {
+        return reclaim_legacy_scope(&root, dir).map_err(failed);
+    }
     match fs::symlink_metadata(dir) {
         Ok(meta) if meta.is_dir() => {}
         Ok(_) => return Err(failed("not a cgroup directory".to_string())),
@@ -590,6 +753,36 @@ pub(crate) fn reclaim_scope(dir: &Path) -> Result<bool, Error> {
         return Err(failed("processes outlived SIGKILL".to_string()));
     }
     remove_cgroup(dir).map_err(|e| failed(e.to_string()))?;
+    Ok(true)
+}
+
+/// The same on a cgroup v1 host, where the scope's copies in the other
+/// hierarchies are found by its name and ended with it. `false` when
+/// no copy was left anywhere.
+fn reclaim_legacy_scope(root: &Path, dir: &Path) -> Result<bool, String> {
+    let name = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| "the scope has no name".to_string())?;
+    let copies = legacy::find_copies(root, name)?;
+    let here = match fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => true,
+        Ok(_) => return Err("not a cgroup directory".to_string()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e.to_string()),
+    };
+    if !here && copies.is_empty() {
+        return Ok(false);
+    }
+    let copies: Vec<&Path> = copies.iter().map(PathBuf::as_path).collect();
+    let mut dirs = copies.clone();
+    if here {
+        dirs.push(dir);
+    }
+    if !legacy::kill(&dirs)? {
+        return Err("processes outlived SIGKILL".to_string());
+    }
+    legacy::remove(dir, &copies).map_err(|e| e.to_string())?;
     Ok(true)
 }
 

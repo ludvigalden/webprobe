@@ -162,7 +162,12 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
                 "the grant has no scope to place the child in".to_string(),
             ));
         };
-        let procs = CString::new(scope.procs_file().as_os_str().as_bytes())
+        // One file on cgroup v2; one per hierarchy on cgroup v1.
+        let procs = scope
+            .procs_files()
+            .iter()
+            .map(|file| CString::new(file.as_os_str().as_bytes()))
+            .collect::<Result<Vec<_>, _>>()
             .map_err(|e| failed(e.to_string()))?;
         let mounts = program_mounts(&mount_pairs).map_err(failed)?;
         // SAFETY: the hook calls only open, write, close, dup2, unshare
@@ -170,7 +175,9 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
         // the mount paths were converted before the fork.
         unsafe {
             command.pre_exec(move || {
-                join_scope(&procs)?;
+                for file in &procs {
+                    join_scope(file)?;
+                }
                 if let Some(fd) = stderr_fd {
                     // SAFETY: a plain descriptor number the caller kept
                     // open for exactly this dup2.

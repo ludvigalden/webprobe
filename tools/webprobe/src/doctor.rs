@@ -1117,17 +1117,12 @@ fn reconcile_browsers() -> Check {
         if !resolved.starts_with(&root_real) {
             continue;
         }
-        let cgroup = match fs::read_to_string(format!("/proc/{pid}/cgroup")) {
-            Ok(text) => text,
-            Err(_) => {
-                unattributed += 1;
-                continue;
-            }
-        };
-        let mut unified = cgroup.lines().filter_map(|l| l.strip_prefix("0::"));
-        let rel = match (unified.next(), unified.next()) {
-            (Some(rel), None) => rel.trim_start_matches('/').to_owned(),
-            _ => {
+        let recorded = pid.parse::<u32>().ok().and_then(|pid| {
+            webprobe_lease::pid_cgroup(&webprobe_lease::ProcRoots::host(), pid).ok()
+        });
+        let rel = match recorded {
+            Some(rel) => rel.trim_start_matches('/').to_owned(),
+            None => {
                 unattributed += 1;
                 continue;
             }
@@ -1171,9 +1166,15 @@ fn reconcile_slices() -> Check {
     const NAME: &str = "reconcile:slices";
     const DEPTH: usize = 12;
     const VISIT_CAP: usize = 8192;
-    let root = webprobe_lease::ProcRoots::host()
-        .cgroup_root()
-        .to_path_buf();
+    let roots = webprobe_lease::ProcRoots::host();
+    let legacy = roots.hierarchy() == webprobe_lease::Hierarchy::Legacy;
+    // A cgroup v1 slice has a copy per hierarchy; the `memory` one is
+    // the one counted, and carries the memory limit.
+    let root = if legacy {
+        roots.cgroup_root().join("memory")
+    } else {
+        roots.cgroup_root().to_path_buf()
+    };
     let mut found = Vec::new();
     let mut stack = vec![(root.clone(), 0usize)];
     let mut visited = 0usize;
@@ -1208,6 +1209,16 @@ fn reconcile_slices() -> Check {
                     Ok(text) => Ok(text.trim().to_owned()),
                     Err(error) => Err(format!("{}: {error}", path.join(file).display())),
                 };
+                if legacy {
+                    match limits("memory.limit_in_bytes") {
+                        Ok(memory) => found.push(format!(
+                            "{} (cgroup v1, memory.limit_in_bytes {memory})",
+                            path.display()
+                        )),
+                        Err(why) => return Check::fail(NAME, None, why),
+                    }
+                    continue;
+                }
                 let memory = match limits("memory.max") {
                     Ok(memory) => memory,
                     Err(why) => return Check::fail(NAME, None, why),

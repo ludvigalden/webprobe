@@ -18,7 +18,7 @@ use webprobe_lease::Grant;
 use crate::Error;
 use crate::backend::{firefox, lightpanda, program, webkit};
 use crate::declare::Identity;
-use crate::launch::{LaunchConfig, Teardown, read_cgroup, stop};
+use crate::launch::{LaunchConfig, Teardown, stop};
 use crate::transport::{CLOSE_BOUND, Transport};
 
 /// How long the engine's endpoint may take to accept its one
@@ -98,7 +98,9 @@ pub fn start(
         }
     };
     let pid = child.id();
-    let cgroup = read_cgroup(pid)?;
+    let cgroup = scope
+        .cgroup_of(pid)
+        .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     if cgroup != scope.rel() {
         let mut child = child;
         let _ = child.kill();
