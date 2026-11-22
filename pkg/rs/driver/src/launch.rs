@@ -95,7 +95,9 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
     let child = webprobe_lease::launch(grant, launched)
         .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     let pid = child.id();
-    let cgroup = read_cgroup(pid)?;
+    let cgroup = scope
+        .cgroup_of(pid)
+        .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     if cgroup != scope.rel() {
         let mut child = child;
         let _ = child.kill();
@@ -459,20 +461,5 @@ fn wait_bounded(child: &mut Child, cap: Duration) -> Result<std::process::ExitSt
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(error) => return Err(Error::BackendCrashed(error.to_string())),
         }
-    }
-}
-
-/// The unified-hierarchy path of `pid`, from `/proc/<pid>/cgroup`.
-pub(crate) fn read_cgroup(pid: u32) -> Result<String, Error> {
-    let path = Path::new("/proc").join(pid.to_string()).join("cgroup");
-    let text = std::fs::read_to_string(&path)
-        .map_err(|error| Error::BackendLaunchFailed(format!("{}: {error}", path.display())))?;
-    let mut unified = text.lines().filter_map(|line| line.strip_prefix("0::"));
-    match (unified.next(), unified.next()) {
-        (Some(rel), None) => Ok(rel.to_owned()),
-        _ => Err(Error::Protocol(format!(
-            "{} has no single unified entry",
-            path.display()
-        ))),
     }
 }

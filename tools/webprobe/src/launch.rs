@@ -345,6 +345,10 @@ fn browser(
             run.limits.push(Limitation::UnverifiedBrowserIdentity);
             limits.push(Limitation::UnverifiedBrowserIdentity);
         }
+        if legacy_cgroups() {
+            run.limits.push(Limitation::CgroupV1Enforcement);
+            limits.push(Limitation::CgroupV1Enforcement);
+        }
     }
     crate::run::record_launch(shared, observed)?;
     let queued_ms = interrupt::lock(shared).queued_ms;
@@ -478,6 +482,10 @@ fn engine_browser(
             run.limits.push(Limitation::UnverifiedBrowserIdentity);
             limits.push(Limitation::UnverifiedBrowserIdentity);
         }
+        if legacy_cgroups() {
+            run.limits.push(Limitation::CgroupV1Enforcement);
+            limits.push(Limitation::CgroupV1Enforcement);
+        }
     }
     crate::run::record_launch(shared, observed)?;
     let queued_ms = interrupt::lock(shared).queued_ms;
@@ -535,6 +543,12 @@ fn engine_browser(
 }
 
 /// The launch record: what the connected browser proved about itself.
+/// Whether the grant is enforced through cgroup v1, which every run on
+/// such a host declares.
+fn legacy_cgroups() -> bool {
+    webprobe_lease::ProcRoots::host().hierarchy() == webprobe_lease::Hierarchy::Legacy
+}
+
 pub(crate) fn launch_observed(driver: &webprobe_driver::Driver, class: Class) -> Value {
     let identity = driver.identity();
     json!({

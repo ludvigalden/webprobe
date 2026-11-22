@@ -18,6 +18,10 @@ resource budget, not by a fixed count.
   being pushed further.
 - On Linux the kernel enforces the budget for everything webprobe
   spawns. On macOS the budget is enforced at admission only.
+- Linux enforcement uses cgroup v2, or on a host that mounts cgroup v1
+  its `memory`, `cpu` and `cpuacct` hierarchies; a host with neither is
+  refused. Under cgroup v1 every run declares the
+  `cgroup-v1-enforcement` limitation (below).
 
 ## Reservations
 
@@ -36,6 +40,12 @@ A browser that grows past its reservation is throttled first. One that
 exceeds 1.5 times its memory reservation is stopped, alone, and its run
 ends with an infrastructure exit (4). webprobe never stops another run
 to make room.
+
+Under cgroup v1 the same hard limit and CPU quota hold, with two
+differences the `cgroup-v1-enforcement` limitation stands for: nothing
+throttles a browser between its reservation and the limit, and when
+the kernel kills inside a grant it takes one process, the rest of the
+grant being stopped by webprobe within a holder round.
 
 ## Queue order
 

@@ -1,6 +1,8 @@
 //! The host probe: totals, enclosing cgroup limits, memory availability
 //! and pressure, taken once per fence round. An input it cannot read or
 //! parse refuses as `probe-unreadable`, naming the file; never a zero.
+//! The cgroup limits are read from the unified hierarchy, or from the
+//! `memory` and `cpu` hierarchies of a host that mounts cgroup v1.
 
 #[cfg(target_os = "macos")]
 mod darwin;
@@ -47,6 +49,29 @@ impl Source {
     }
 }
 
+/// The controllers enforcement needs on a cgroup v1 host, each a
+/// directory under the cgroup root: limits live in `memory` and `cpu`,
+/// CPU time in `cpuacct`.
+pub(crate) const LEGACY_CONTROLLERS: [&str; 3] = ["memory", "cpu", "cpuacct"];
+
+/// The file holding a v1 cgroup's cumulative CPU time, in nanoseconds.
+pub(crate) const LEGACY_CPU_USAGE: &str = "cpuacct.usage";
+
+/// A limit at or above this reads as "no limit" on cgroup v1, which
+/// prints its page-counter maximum where v2 prints `max`.
+const LEGACY_UNLIMITED: u64 = 1 << 62;
+
+/// How a host lays out its cgroups.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Hierarchy {
+    /// cgroup v2: one tree with every controller.
+    Unified,
+    /// cgroup v1: one tree per controller, each under its own
+    /// directory of the cgroup root.
+    Legacy,
+}
+
 /// The two roots a Linux-shaped probe reads; fixtures point them at
 /// synthetic trees.
 #[derive(Clone, Debug)]
@@ -69,9 +94,27 @@ impl ProcRoots {
         }
     }
 
-    /// The cgroup-v2 hierarchy root this source reads.
+    /// The cgroup root this source reads: the cgroup-v2 hierarchy
+    /// root, or on a v1 host the directory holding one tree per
+    /// controller.
     pub fn cgroup_root(&self) -> &Path {
         &self.cgroup
+    }
+
+    /// Which layout the cgroup root has. A root with `cgroup.controllers`
+    /// is unified, whatever else is mounted beside it; without it, a root
+    /// holding the `memory`, `cpu` and `cpuacct` trees is legacy. Any
+    /// other root reads as unified, where the missing file is refused.
+    pub fn hierarchy(&self) -> Hierarchy {
+        let unified = self.cgroup.join("cgroup.controllers").is_file();
+        let legacy = LEGACY_CONTROLLERS
+            .iter()
+            .all(|controller| self.cgroup.join(controller).is_dir());
+        if !unified && legacy {
+            Hierarchy::Legacy
+        } else {
+            Hierarchy::Unified
+        }
     }
 }
 
@@ -184,8 +227,10 @@ fn probe_proc(roots: &ProcRoots) -> Result<HostProbe, Error> {
     let cpu_psi = roots.proc.join("pressure/cpu");
     let cpu_some_avg60 = pressure_field(&cpu_psi, "some", "avg60")?;
     let self_cgroup = roots.proc.join("self/cgroup");
-    let leaf = cgroup_path(&self_cgroup)?;
-    let cgroups = ancestor_limits(&roots.cgroup, &leaf)?;
+    let cgroups = match roots.hierarchy() {
+        Hierarchy::Unified => ancestor_limits(&roots.cgroup, &cgroup_path(&self_cgroup)?)?,
+        Hierarchy::Legacy => legacy_ancestor_limits(&roots.cgroup, &self_cgroup)?,
+    };
 
     let host = Totals {
         memory_bytes: kib_to_bytes(&meminfo, mem_total_kib)?,
@@ -403,6 +448,48 @@ pub(crate) fn cgroup_path(path: &Path) -> Result<Vec<String>, Error> {
             "expected exactly one cgroup v2 `0::` line",
         ));
     };
+    plain_parts(path, rel)
+}
+
+/// The probing process's path in one cgroup v1 controller's hierarchy,
+/// from the `N:controllers:path` line that names the controller.
+pub(crate) fn legacy_cgroup_path(path: &Path, controller: &str) -> Result<Vec<String>, Error> {
+    let text = read_capped(path)?;
+    let mut found = text.lines().filter_map(|line| {
+        let mut fields = line.splitn(3, ':');
+        let (_, controllers, rel) = (fields.next()?, fields.next()?, fields.next()?);
+        controllers
+            .split(',')
+            .any(|c| c == controller)
+            .then_some(rel)
+    });
+    let (Some(rel), None) = (found.next(), found.next()) else {
+        return Err(unreadable(
+            path,
+            format!("expected exactly one cgroup v1 line for the {controller} controller"),
+        ));
+    };
+    plain_parts(path, rel)
+}
+
+/// The cgroup of process `pid` as a grant records one: its path below
+/// the cgroup root, with a leading `/`. On a cgroup v1 host that is its
+/// path in the `memory` hierarchy, below `/memory`.
+pub fn pid_cgroup(roots: &ProcRoots, pid: u32) -> Result<String, Error> {
+    let path = roots.proc.join(pid.to_string()).join("cgroup");
+    let parts = match roots.hierarchy() {
+        Hierarchy::Unified => cgroup_path(&path)?,
+        Hierarchy::Legacy => {
+            let mut parts = vec!["memory".to_string()];
+            parts.extend(legacy_cgroup_path(&path, "memory")?);
+            parts
+        }
+    };
+    Ok(format!("/{}", parts.join("/")))
+}
+
+/// An absolute cgroup path as its plain components.
+fn plain_parts(path: &Path, rel: &str) -> Result<Vec<String>, Error> {
     let Some(below) = rel.strip_prefix('/') else {
         return Err(unreadable(path, format!("{rel:?} is not absolute")));
     };
@@ -447,6 +534,59 @@ fn ancestor_limits(root: &Path, leaf: &[String]) -> Result<Vec<CgroupLimit>, Err
     Ok(out)
 }
 
+/// The same limits on a cgroup v1 host: `memory.limit_in_bytes` down
+/// the process's path in the `memory` hierarchy, and the CFS quota down
+/// its path in the `cpu` hierarchy. Each entry names its hierarchy.
+fn legacy_ancestor_limits(root: &Path, self_cgroup: &Path) -> Result<Vec<CgroupLimit>, Error> {
+    let mut out = Vec::new();
+    let mut dir = root.join("memory");
+    let leaf = legacy_cgroup_path(self_cgroup, "memory")?;
+    for (depth, part) in leaf.iter().enumerate() {
+        dir.push(part);
+        out.push(CgroupLimit {
+            path: format!("memory/{}", leaf[..=depth].join("/")),
+            memory_max: legacy_memory_limit(&dir.join("memory.limit_in_bytes"))?,
+            millicores_max: None,
+        });
+    }
+    let mut dir = root.join("cpu");
+    let leaf = legacy_cgroup_path(self_cgroup, "cpu")?;
+    for (depth, part) in leaf.iter().enumerate() {
+        dir.push(part);
+        out.push(CgroupLimit {
+            path: format!("cpu/{}", leaf[..=depth].join("/")),
+            memory_max: None,
+            millicores_max: legacy_cpu_quota(&dir)?,
+        });
+    }
+    Ok(out)
+}
+
+/// `memory.limit_in_bytes`; the kernel's "no limit" value is `None`.
+pub(crate) fn legacy_memory_limit(path: &Path) -> Result<Option<u64>, Error> {
+    let bytes = digits(path, &single_line(path)?)?;
+    Ok((bytes < LEGACY_UNLIMITED).then_some(bytes))
+}
+
+/// A v1 cgroup's CFS quota as millicores, rounded down; a quota of
+/// `-1` is no limit.
+pub(crate) fn legacy_cpu_quota(dir: &Path) -> Result<Option<u64>, Error> {
+    let period_file = dir.join("cpu.cfs_period_us");
+    let period = digits(&period_file, &single_line(&period_file)?)?;
+    if period == 0 {
+        return Err(unreadable(&period_file, "the period is zero"));
+    }
+    let quota_file = dir.join("cpu.cfs_quota_us");
+    let quota = single_line(&quota_file)?;
+    if quota == "-1" {
+        return Ok(None);
+    }
+    let quota = digits(&quota_file, &quota)?;
+    Ok(Some(
+        (u128::from(quota) * 1000 / u128::from(period)).min(u128::from(u64::MAX)) as u64,
+    ))
+}
+
 pub(crate) fn memory_max(path: &Path) -> Result<Option<u64>, Error> {
     let value = single_line(path)?;
     if value == "max" {
@@ -477,9 +617,10 @@ pub(crate) fn cpu_max(path: &Path) -> Result<Option<u64>, Error> {
     ))
 }
 
-/// A cgroup's peak memory in bytes: `memory.peak`, or on a kernel
-/// without it `memory.current − inactive_file`. A cgroup that is gone,
-/// or a `memory.peak` that exists but cannot be read, refuses.
+/// A cgroup's peak memory in bytes: `memory.peak`, on cgroup v1
+/// `memory.max_usage_in_bytes`, or on a v2 kernel without a peak
+/// `memory.current − inactive_file`. A cgroup that is gone, or a peak
+/// file that exists but cannot be read, refuses.
 pub(crate) fn memory_peak_of(dir: &Path) -> Result<u64, Error> {
     let peak = dir.join("memory.peak");
     if !dir.is_dir() {
@@ -488,6 +629,11 @@ pub(crate) fn memory_peak_of(dir: &Path) -> Result<u64, Error> {
     match std::fs::symlink_metadata(&peak) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         _ => return digits(&peak, &single_line(&peak)?),
+    }
+    let legacy_peak = dir.join("memory.max_usage_in_bytes");
+    match std::fs::symlink_metadata(&legacy_peak) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return digits(&legacy_peak, &single_line(&legacy_peak)?),
     }
     let current_path = dir.join("memory.current");
     let current = digits(&current_path, &single_line(&current_path)?)?;

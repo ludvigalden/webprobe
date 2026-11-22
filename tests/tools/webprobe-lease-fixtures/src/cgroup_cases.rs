@@ -10,8 +10,9 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use webprobe_lease::{
-    CPU_PERIOD_US, Class, Error, Grant, LeaseRequest, Ledger, Outcome, Parent, Probes, ProcRoots,
-    Program, REMEDY, Request, SLICE, Source, Stream, TERM_GRACE_MS, delegation, launch, now_ms,
+    CPU_PERIOD_US, Class, Error, Grant, Hierarchy, LeaseRequest, Ledger, Outcome, Parent, Probes,
+    ProcRoots, Program, REMEDY, Request, SLICE, Source, Stream, TERM_GRACE_MS, delegation, launch,
+    now_ms,
 };
 
 use crate::probe_cases::copy_tree;
@@ -364,7 +365,18 @@ pub(crate) fn populated(dir: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Whether this host mounts cgroup v1, where the slice and its scopes
+/// are kept once per hierarchy.
+fn host_legacy() -> bool {
+    ProcRoots::host().hierarchy() == Hierarchy::Legacy
+}
+
+/// A host the live witnesses can run on: cgroup v2, or cgroup v1 with
+/// its `memory`, `cpu` and `cpuacct` hierarchies.
 pub(crate) fn host_live() -> Result<(), String> {
+    if host_legacy() {
+        return Ok(());
+    }
     let line = fs::read_to_string("/proc/self/cgroup").map_err(|e| e.to_string())?;
     if !line.lines().any(|l| l.starts_with("0::")) {
         return Err("no cgroup v2 hierarchy".to_string());
@@ -377,9 +389,15 @@ pub(crate) fn host_live() -> Result<(), String> {
 
 fn live(report: &mut Report, dir: &Path) {
     if let Err(why) = host_live() {
-        // A Linux host without cgroup v2 is refused by the product; the
-        // live witnesses cannot run here.
+        // A Linux host with neither cgroup layout is refused by the
+        // product; the live witnesses cannot run here.
         report.elide("cgroup-live", &why);
+        return;
+    }
+    if host_legacy() {
+        // The witnesses below read cgroup v2 files by name; a v1 host
+        // has its own, over the same slice and scopes.
+        live_legacy(report, dir);
         return;
     }
     let existed = Path::new(HOST_CGROUP).exists() && slice_dir_now().is_some_and(|d| d.exists());
@@ -422,6 +440,151 @@ fn live(report: &mut Report, dir: &Path) {
         );
     }
     report.check("cgroup-live-cleanup", created.cleanup());
+}
+
+/// The live witnesses of a cgroup v1 host: the slice with the budget in
+/// every hierarchy, a scope's limits and its child's placement in all
+/// of them, release, and the over-reservation kill.
+fn live_legacy(report: &mut Report, dir: &Path) {
+    let mut created = Created {
+        slice: None,
+        scopes: Vec::new(),
+    };
+    let ledger = match ledger_at(dir) {
+        Ok(ledger) => ledger,
+        Err(why) => {
+            report.check("cgroup-legacy-slice", Err(why));
+            return;
+        }
+    };
+    let parent = match ledger.parent_slice(&Source::host()) {
+        Ok(parent) => parent,
+        Err(e) => {
+            report.check("cgroup-legacy-slice", Err(e.to_string()));
+            return;
+        }
+    };
+    report.check("cgroup-legacy-slice", legacy_slice(&parent));
+    report.check(
+        "cgroup-legacy-scope",
+        legacy_scope(&dir.join("scope"), &parent, &mut created),
+    );
+    report.check(
+        "cgroup-legacy-over-reservation",
+        live_over_reservation(&dir.join("over"), &parent, &mut created),
+    );
+    report.check("cgroup-legacy-cleanup", legacy_cleanup(&created));
+}
+
+/// The slice exists in every hierarchy, with the budget as its memory
+/// limit and CFS quota.
+fn legacy_slice(parent: &Parent) -> Result<(), String> {
+    let siblings = parent.legacy.as_ref().ok_or("the slice names no copies")?;
+    for dir in [&parent.dir, &siblings.cpu, &siblings.cpuacct] {
+        if !dir.is_dir() {
+            return Err(format!("{} is missing", dir.display()));
+        }
+    }
+    let limit: u64 = read_trim(&parent.dir.join("memory.limit_in_bytes"))?
+        .parse()
+        .map_err(|e: std::num::ParseIntError| e.to_string())?;
+    if limit > parent.memory_max_bytes || parent.memory_max_bytes - limit >= 4096 {
+        return Err(format!(
+            "memory.limit_in_bytes {limit}, want {}",
+            parent.memory_max_bytes
+        ));
+    }
+    let quota = read_trim(&siblings.cpu.join("cpu.cfs_quota_us"))?;
+    let period = read_trim(&siblings.cpu.join("cpu.cfs_period_us"))?;
+    if quota != parent.cpu_quota_us.to_string() || period != CPU_PERIOD_US.to_string() {
+        return Err(format!(
+            "cfs quota {quota} over {period}, want {} over {CPU_PERIOD_US}",
+            parent.cpu_quota_us
+        ));
+    }
+    parent.verify().map_err(|e| e.to_string())
+}
+
+/// A scope's limits as set, its child in the scope in every hierarchy,
+/// and release: the child ended, the peak read, every copy removed.
+fn legacy_scope(dir: &Path, parent: &Parent, created: &mut Created) -> Result<(), String> {
+    let ledger = ledger_at(dir)?;
+    let mut grant = granted(&ledger, parent, "scope", 96, 250)?;
+    let id = grant.id();
+    created.scopes.push(parent.dir.join(format!("{id}.scope")));
+    let scope = grant.attach_scope(parent).map_err(|e| e.to_string())?;
+    let sdir = scope.dir().to_path_buf();
+    let procs = scope.procs_files();
+    if procs.len() < 2 || procs[0] != sdir.join("cgroup.procs") {
+        return Err(format!("the scope's procs files are {procs:?}"));
+    }
+    let copies: Vec<PathBuf> = procs
+        .iter()
+        .filter_map(|file| file.parent().map(Path::to_path_buf))
+        .collect();
+    let mib = 96u64 << 20;
+    let limit = read_trim(&sdir.join("memory.limit_in_bytes"))?;
+    let soft = read_trim(&sdir.join("memory.soft_limit_in_bytes"))?;
+    if limit != (mib * 3 / 2).to_string() || soft != (mib * 5 / 4).to_string() {
+        return Err(format!("memory limit {limit}, soft limit {soft}"));
+    }
+    let cpu = copies
+        .iter()
+        .find(|dir| dir.join("cpu.cfs_quota_us").is_file())
+        .ok_or("no copy holds a CFS quota")?;
+    let quota = read_trim(&cpu.join("cpu.cfs_quota_us"))?;
+    if quota != "25000" {
+        return Err(format!("cfs quota {quota}, want 25000"));
+    }
+    let rel = format!("{}/{id}.scope", parent.rel);
+    if grant.record().cgroup_path.as_deref() != Some(rel.as_str()) {
+        return Err(format!(
+            "record cgroup_path {:?}",
+            grant.record().cgroup_path
+        ));
+    }
+    let mut child = launched(&grant, &["sleep", "30"])?;
+    let pid = child.id();
+    let scope = grant.scope().ok_or("no scope")?;
+    let placed = scope.cgroup_of(pid).map_err(|e| e.to_string())?;
+    if placed != rel {
+        return Err(format!("the child runs in {placed}, not {rel}"));
+    }
+    for file in &procs {
+        let listed = read_trim(file)?;
+        if listed != pid.to_string() {
+            return Err(format!("{} lists {listed:?}", file.display()));
+        }
+    }
+    let mut sink = |_: &webprobe_lease::Progress| {};
+    let released = grant.release(&mut sink).map_err(|e| e.to_string())?;
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if status.signal() != Some(libc::SIGTERM) {
+        return Err(format!("the child ended {status:?}, want SIGTERM"));
+    }
+    let peak = released.peak_bytes.ok_or("no peak")?;
+    if peak == 0 || peak > mib * 3 / 2 {
+        return Err(format!("peak {peak}"));
+    }
+    if let Some(left) = copies.iter().find(|dir| dir.exists()) {
+        return Err(format!("{} outlived release", left.display()));
+    }
+    Ok(())
+}
+
+/// No scope this run created is left in any hierarchy.
+fn legacy_cleanup(created: &Created) -> Result<(), String> {
+    let left: Vec<String> = created
+        .scopes
+        .iter()
+        .filter(|dir| dir.exists())
+        .map(|dir| dir.display().to_string())
+        .collect();
+    if left.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("left behind: {}", left.join(", ")))
+    }
 }
 
 /// The slice directory the walk would use on this host now.
@@ -547,12 +710,7 @@ pub(crate) fn granted_at<'l>(
     millicores: u64,
     artifact: &str,
 ) -> Result<webprobe_lease::Grant<'l>, String> {
-    let usage = fs::read_to_string(parent.cpu_stat()).map_err(|e| e.to_string())?;
-    let usage = usage
-        .lines()
-        .find_map(|l| l.strip_prefix("usage_usec "))
-        .ok_or("no usage_usec")?
-        .to_string();
+    let usage = slice_usage_usec(parent)?;
     let now = now_ms().map_err(|e| e.to_string())?;
     fs::write(
         ledger.root().join("usage-history"),
@@ -575,6 +733,25 @@ pub(crate) fn granted_at<'l>(
         Outcome::Granted(g) => Ok(g),
         other => Err(format!("the request ended {}", other.kind())),
     }
+}
+
+/// The slice's cumulative CPU time in microseconds: `usage_usec` of
+/// its `cpu.stat`, or on a cgroup v1 host its `cpuacct.usage`, which
+/// counts nanoseconds.
+fn slice_usage_usec(parent: &Parent) -> Result<u64, String> {
+    let text = fs::read_to_string(parent.cpu_stat()).map_err(|e| e.to_string())?;
+    if parent.legacy.is_some() {
+        return text
+            .trim()
+            .parse::<u64>()
+            .map(|nanoseconds| nanoseconds / 1000)
+            .map_err(|e| e.to_string());
+    }
+    text.lines()
+        .find_map(|l| l.strip_prefix("usage_usec "))
+        .ok_or("no usage_usec")?
+        .parse()
+        .map_err(|e: std::num::ParseIntError| e.to_string())
 }
 
 /// Starts `argv` through the grant's launch, with no standard streams.

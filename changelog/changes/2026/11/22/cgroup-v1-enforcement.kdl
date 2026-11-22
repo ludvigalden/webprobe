@@ -1,0 +1,9 @@
+change cgroup-v1-enforcement {
+    summary "Run on hosts that mount cgroup v1, with kernel limits kept"
+    category added
+    impact public
+    touches "pkg/rs/lease" "pkg/rs/driver" "pkg/rs/ext" "pkg/rs/report" "tools/webprobe"
+    commit "aa032e07cffbd6aa80b34f0088e78297c06f3948"
+    detail "A host without the cgroup v2 controllers was refused before any lease. Where such a host mounts the cgroup v1 memory, cpu and cpuacct hierarchies, webprobe now keeps its slice and each grant's scope in all three, nested under its own cgroups: the hard memory limit, the CPU quota, the over-reservation stop and the reclaim of a dead holder's scope all hold. cgroup v1 has no throttling band below the hard limit and no group OOM kill, so every run on such a host declares the new cgroup-v1-enforcement limitation. A host with neither layout is still refused."
+    note "tools/webprobe" "doctor reports a cgroup v1 slice by its memory copy, and browsers install works on such a host."
+}

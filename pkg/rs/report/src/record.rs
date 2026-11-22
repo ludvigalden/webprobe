@@ -115,6 +115,10 @@ pub enum Limitation {
     /// `guard external=record` is in force, but no executor observes
     /// external requests yet, so the verdict lists none.
     ExternalRequestsUnrecorded,
+    /// The host mounts cgroup v1: the grant's hard memory limit and CPU
+    /// quota hold, but nothing throttles below the limit and a kernel
+    /// OOM kill takes one process, the rest ended by the holder.
+    CgroupV1Enforcement,
 }
 
 impl Limitation {
@@ -133,11 +137,12 @@ impl Limitation {
             Limitation::SandboxDisabledAtRoot => "sandbox-disabled-at-root",
             Limitation::UnverifiedBrowserIdentity => "unverified-browser-identity",
             Limitation::ExternalRequestsUnrecorded => "external-requests-unrecorded",
+            Limitation::CgroupV1Enforcement => "cgroup-v1-enforcement",
         }
     }
 
     /// Every limitation kind; `EachTruncated` with no items.
-    pub const ALL: [Limitation; 12] = [
+    pub const ALL: [Limitation; 13] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::PopupsUnobservableOnLight,
@@ -150,6 +155,7 @@ impl Limitation {
         Limitation::SandboxDisabledAtRoot,
         Limitation::UnverifiedBrowserIdentity,
         Limitation::ExternalRequestsUnrecorded,
+        Limitation::CgroupV1Enforcement,
     ];
 }
 

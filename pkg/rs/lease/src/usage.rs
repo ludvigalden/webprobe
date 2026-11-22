@@ -160,7 +160,15 @@ fn entry_line(path: &Path, line: &[u8]) -> Result<UsageEntry, Error> {
 }
 
 /// The `usage_usec` of a cgroup's `cpu.stat`: exactly one such line.
+/// A cgroup v1 `cpuacct.usage` holds the same counter in nanoseconds.
 pub(crate) fn cpu_usage_usec(path: &Path) -> Result<u64, Error> {
+    if path
+        .file_name()
+        .is_some_and(|name| name == crate::probe::LEGACY_CPU_USAGE)
+    {
+        let line = crate::probe::single_line(path)?;
+        return digits(path, &line).map(|nanoseconds| nanoseconds / 1000);
+    }
     let text = read_capped(path)?;
     let mut found = text.lines().filter_map(|l| l.strip_prefix("usage_usec "));
     let (Some(value), None) = (found.next(), found.next()) else {

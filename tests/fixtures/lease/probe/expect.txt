@@ -6,6 +6,11 @@
 # quota x 1000 / period, the budget is 20% of memory and 40% of CPU,
 # rounded down. Pressures are hundredths of a percent.
 #
+# The `legacy-` cases lay a cgroup-v1-shaped tree beside the base's:
+# one directory per controller, the process at /box/job in `memory`
+# (4294967296 B at /box) and at /box in `cpu` (250000 us of 100000 us),
+# each limited cgroup counted once.
+#
 # case                     outcome           expectations
 base                       ok                host=16384000000/8000 effective=16384000000/8000 budget=3276800000/3200 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
 host-limited               ok                host=16384000000/8000 effective=16384000000/8000 budget=3276800000/3200 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
@@ -38,3 +43,7 @@ cpu-max-missing            probe-unreadable  file=cgroup/host.slice/user.slice/r
 memory-max-garbage         probe-unreadable  file=cgroup/host.slice/user.slice/memory.max
 cpu-max-no-period          probe-unreadable  file=cgroup/host.slice/user.slice/run.scope/cpu.max
 cpu-max-zero-period        probe-unreadable  file=cgroup/host.slice/cpu.max
+legacy-limited             ok                host=16384000000/8000 effective=4294967296/2500 budget=858993459/1000 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
+legacy-unlimited           ok                host=16384000000/8000 effective=16384000000/8000 budget=3276800000/3200 available=8192000000 mem-psi=35 cpu-psi=248 cgroups=3
+legacy-quota-garbage       probe-unreadable  file=cgroup/cpu/box/cpu.cfs_quota_us
+legacy-no-memory-line      probe-unreadable  file=proc/self/cgroup

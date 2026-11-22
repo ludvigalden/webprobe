@@ -194,12 +194,12 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
     let mut child =
         webprobe_lease::launch(grant, program).map_err(|error| Error::Launch(error.to_string()))?;
     let pid = child.id();
-    let cgroup = match read_cgroup(pid) {
+    let cgroup = match scope.cgroup_of(pid) {
         Ok(cgroup) => cgroup,
         Err(why) => {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(Error::Launch(why));
+            return Err(Error::Launch(why.to_string()));
         }
     };
     if cgroup != scope.rel() {
@@ -445,18 +445,6 @@ fn stderr_of(child: &mut Child) -> String {
         text
     } else {
         format!(": {text}")
-    }
-}
-
-/// The unified-hierarchy path of `pid`, from `/proc/<pid>/cgroup`.
-fn read_cgroup(pid: u32) -> Result<String, String> {
-    let path = Path::new("/proc").join(pid.to_string()).join("cgroup");
-    let text =
-        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let mut unified = text.lines().filter_map(|line| line.strip_prefix("0::"));
-    match (unified.next(), unified.next()) {
-        (Some(rel), None) => Ok(rel.to_owned()),
-        _ => Err(format!("{} has no single unified entry", path.display())),
     }
 }
 

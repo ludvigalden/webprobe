@@ -76,6 +76,35 @@ admission stays host-wide; an administrator-created delegated
 `distribution.md`) is optional hardening that makes enforcement
 host-wide too.
 
+### On a cgroup v1 host
+
+A host that mounts cgroup v1 (a root without `cgroup.controllers` that
+holds the `memory`, `cpu` and `cpuacct` trees) gets the same slice and
+scopes from `cgroup/legacy.rs`, kept once per hierarchy and nested
+under the process's own cgroup in each, so every enclosing limit stays
+in force. The `memory` copy is the one a grant records
+(`/memory/…/webprobe.slice/<id>.scope`); the copies in the other
+hierarchies follow it by name, which is how a dead holder's scope is
+reclaimed from the record alone.
+
+| cgroup v2                          | cgroup v1                                                        |
+| ---------------------------------- | ---------------------------------------------------------------- |
+| `memory.max`                       | `memory.limit_in_bytes`                                          |
+| `memory.high`                      | `memory.soft_limit_in_bytes`, which steers reclaim and throttles nothing |
+| `memory.swap.max 0`                | `memory.memsw.limit_in_bytes` at the limit, else `memory.swappiness 0` |
+| `memory.oom.group`                 | none: the holder's round ends the scope after a kernel kill      |
+| `memory.events`                    | `memory.failcnt`, and `oom_kill` of `memory.oom_control`         |
+| `memory.peak`                      | `memory.max_usage_in_bytes`                                      |
+| `cpu.max`                          | `cpu.cfs_quota_us` over `cpu.cfs_period_us`                      |
+| `cpu.stat` `usage_usec`            | `cpuacct.usage`, in nanoseconds                                  |
+| `cgroup.kill`                      | SIGKILL to each process, repeated until the scope is empty       |
+
+A child is written to the scope's `cgroup.procs` in every hierarchy
+before it executes, and a launcher witnesses all of them
+(`Scope::cgroup_of`). What v1 cannot do is declared, not hidden: every
+run on such a host carries the `cgroup-v1-enforcement` limitation. A
+host with neither layout is still refused.
+
 ## Coordination
 
 Lock files and a ledger, no daemon: the `fence` lock serializes every
