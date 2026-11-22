@@ -1,0 +1,11 @@
+title: webprobe (internal)
+description: >-
+  Development context for work on webprobe itself: the pipeline and
+  crate layout, the design decisions the CLI holds to, how the document
+  schema and its kdlith reader fit together, and the maintain profile
+  with the repository's layout, conventions, and verification gates.
+path: github.com/ludvigalden/webprobe/context.internal
+requires:
+  - github.com/ludvigalden/webprobe
+default_profiles:
+  - maintain

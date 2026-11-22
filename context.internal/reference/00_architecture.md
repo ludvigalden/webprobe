@@ -1,0 +1,71 @@
+# Architecture
+
+webprobe is one binary over six library crates and a generated reader.
+A document arrives on stdin and passes through a fixed sequence of
+stages; `vet` stops after the plan, so it never requests a browser.
+
+## The pipeline
+
+```
+stdin (one KDL document)
+  -> input     bounded read; persisted as <run>/input.kdl with its digest
+               before vet and before any lease
+  -> read      the kdlith reader generated from schema/ reads a
+               root-anchored copy, so imports resolve against the
+               caller's tree
+  -> plan      locator parse, class derivation, variables, imports,
+               host reads, refusals; vet ends here
+  -> lease     budget ledger, queue, grant, cgroup scope, liveness,
+               release on every exit path
+  -> driver    CDP to the leased backend (chromium, firefox, webkit or
+               lightpanda) behind one abstraction with declared
+               capabilities
+  -> report    per-step records, the run tree, the encodings and levels,
+               redaction and the leak scan
+  -> exit      the exit table and its precedence
+```
+
+`webprobe session` holds one lease for its whole life and drives the
+driver and report stages from NDJSON commands on stdin; one-shot `run`
+stays beside it. The TypeScript packages sit on top of both.
+
+## Crates
+
+| Path | Role | Depends on |
+|---|---|---|
+| `pkg/rs/webprobe-kdl/` | the typed reader `kdlith gen schema` writes from `schema/` | kdlith |
+| `pkg/rs/plan/` | typed items to a validated plan: locators, class derivation, variables, imports, host reads, the refusal table, the one policy-number table (`policy.rs`) | webprobe-kdl, kdlith |
+| `pkg/rs/lease/` | the host-wide ledger: locks, records, admission, queue, cgroup enforcement, learned peaks, the one launch under a grant | — |
+| `pkg/rs/driver/` | the CDP driver: transport, the generated protocol module, page, interaction, waits, geometry, audit, HAR, popups, the per-engine capability declarations (`declare.rs`) | webprobe-kdl, plan, lease |
+| `pkg/rs/report/` | run outcomes as data: the exit table, precedence, the code vocabulary, step records, the run tree, the encodings, secret redaction | — |
+| `pkg/rs/provider/` | the provider wire, the manifest, the subprocess and callback transports | lease |
+| `pkg/rs/ext/` | pixel analysis and the static `serve` child | lease |
+| `tools/webprobe/` | the binary: argument parsing, stdin input, execution, `browsers`, `prune`, `runs`, `doctor`, `status`, `probe`, `diff`, `session`; the browser manifest | every crate above |
+| `tools/xtask/` | `lockcheck`, the dependency-boundary check | — |
+| `pkg/es/core/`, `pkg/es/vitest/` | `@ludvigalden/webprobe-core` (binary resolution, one-shot runs, the session client) and `@ludvigalden/webprobe-vitest` (checks and verdicts as vitest results) | the binary, by subprocess |
+| `tests/tools/` | the fixture harnesses, the report replay tool, and the spikes | the binary, by subprocess |
+
+The report crate owns the exit code: step records and the run summary
+never feed it. The lease crate is the only place a browser process is
+spawned. `lockcheck` keeps the shipped binary's dependency closure free
+of anything under `tests/`.
+
+## Document shape
+
+A root `probe <name>` carries header items (`class`, `param`, `root`,
+`base`, `wait-cap`, `forbid`, `guard`, `timeout`, `reserve`, `serve`,
+`har`, `import`) and `context` blocks holding `page` blocks of steps;
+a bare `page` gets an implicit context. Client certificates,
+extensions and persistent profiles are context options. The context
+owns the cookie jar: several pages share it, and `http` steps use it.
+The full vocabulary is the consumer module's `document_anatomy.md`.
+
+## Output model
+
+Encoding (`text`, `ndjson`, `json`) is independent of level (`quiet`,
+`steps`, `trace`, `debug`), and each level is defined once as an event
+set. Secrets are redacted before encoding in every mode, and a secret
+found in any artifact is a FAIL. The per-run directory under
+`$XDG_STATE_HOME/webprobe/runs/<runid>/` (the run id is the grant's
+ULID) is the record; there is no cross-run store, and `webprobe prune`
+removes old runs by hand.

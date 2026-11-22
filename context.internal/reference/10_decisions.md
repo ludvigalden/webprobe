@@ -1,0 +1,74 @@
+# Decisions
+
+The decisions the CLI holds to, as built. Each is binding: changing
+one is a deliberate re-decision recorded with the change that makes
+it, never drift. The consumer module states the observable rules (the
+exit table, the class rule, the queue); this page records why they are
+what they are, and what webprobe deliberately does not do.
+
+## Scope
+
+| Decision | Consequence |
+|---|---|
+| webprobe is a standalone CLI whose only first-party dependency is kdlith | It reimplements what it borrowed from earlier in-house browser tooling (the lease/queue semantics, an interaction step grammar) and keeps no compatibility with their formats; none is a crate, subprocess or runtime dependency. |
+| One document format covers work tests, extraction and control flow | Scrapes and tests share the vocabulary, the class rule and the exit table. |
+| No product behavior in webprobe | No built-in providers, prologues or product data. Consumers plug in through providers and imported fragments. |
+| webprobe is the host's sole browser arbiter | Its queue admits every browser of either class on the host; there is no coexistence with another lease ledger. |
+| Raw CDP behind one driver abstraction, not a Playwright wrapper | A hand-rolled thin client over a vendored protocol subset with generated types, on one reader thread per connection (`tungstenite`, no async runtime). |
+
+## The document
+
+| Decision | Consequence |
+|---|---|
+| The schema is a kdlith schema definition, and the reader is the crate kdlith generates from it | `20_kdlith_integration.md`. |
+| Imports are depth 1 and confined to the document root | A fragment may not import; `.`/`..` segments and absolute paths are refused, and containment is checked plan-side. |
+| Fixed-time waits are capped and reasoned | `wait-at-least <ms> reason="…"`; 1000 ms by default, raisable by a `wait-cap` header to at most 5000 ms with a reason; every use is an elision. Condition waits (network idle with a quiet window, animations settled, bounded `retry-until`) are the alternative. |
+| `eval` is bounded and visible | JSON-only return of at most 64 KiB, at most 5 s, `${…}` refused inside script text, every use an elision. |
+| Host reads happen at vet | `const-from`, `read-file`, `glob` and the files `upload`, `route body-file`, `http body-file` and `init-script file=` deliver are read before the lease and digested into `run.json`; a missing file is a refusal (exit 2), never a run-time error. `upload` re-reads and re-digests at run time, and a mismatch is infrastructure (exit 4). |
+| Loops have a fixed ceiling | Nested loops whose worst case exceeds 10,000 iterations are refused at vet; no header raises it. |
+| Secrets have a floor | A secret holds at least 4 bytes. Short on the command line is usage (6); short when bound at run time fails the step (3), unless the step is `optional`. |
+| List comparisons use a closed mode set | `count-eq` and `contains-any`; anything else on a list operand is refused by name rather than opening a general query language. |
+| HAR is a document opt-in | `har #true` in the header, never a flag; vet refuses it where the backend declares no network events; a capture that cannot be taken, redacted or written fails the run by name. |
+| The run's deadline starts at the grant | `timeout run-ms` covers first execution to exit; the queue wait is bounded by `--lease-timeout` instead, so host congestion never consumes a run's budget. |
+
+## Classes and engines
+
+| Decision | Consequence |
+|---|---|
+| No `class` means full; light only by declaration; no `auto` | Deriving the class from the steps fails for opaque script, which the plan cannot see into (`30_browser_classes.md`). `--class full` is the sanctioned override; there is no substitution in either direction. |
+| Class is per run | Per context is the only extension considered; per page is rejected. |
+| Capabilities are declared data, recorded from verified facts | An accepted CDP reply is never evidence of behavior. An engine's undeclared capability is a vet refusal naming engine and capability. |
+| Firefox and WebKit are managed engines beside chromium | Selected with `--engine` on the command line, never in the document; each is a full-class renderer and leases with the full reservation. |
+| Browsers come from webprobe's own checksum-pinned installs | Chrome for Testing where a build exists, playwright CDN builds for firefox and webkit, the lightpanda release for light. Never a shared browser cache: an override that resolves into one is refused. |
+| The headless shell is an explicit variant | `--variant headless-shell` only, never automatic; documents needing extensions, client certificates or persistent profiles are refused under it. |
+| Client certificates use a per-run NSS database and managed policy | The policy is realized inside a private mount namespace over the managed install, so nothing machine-wide is written; there is no light-class client-certificate support. |
+
+## Leases and the budget
+
+| Decision | Consequence |
+|---|---|
+| Lease everything | No browser of either class starts without a live grant. |
+| A resource budget, not a browser count | Everything webprobe spawns stays within 20% of RAM and 40% of CPU, behind a host-health guard (`40_lease_queue.md`). |
+| Kernel cap plus smoothed admission | On Linux one parent cgroup holds everything webprobe spawns, and admission reads a smoothed average. macOS has no cgroups and no memory-pressure source, so until a darwin source for the host guard exists the lease side refuses there rather than admit without one. |
+| Lock files and a ledger, no daemon | One fence serializes ledger changes; one liveness lock per grant proves its holder alive; the webprobe process is its own keeper. |
+
+## Results
+
+| Decision | Consequence |
+|---|---|
+| The exit table and its precedence are data in the report crate | Error outranks fail: a run with one FAIL and one error exits 3, because part of the document went unchecked. |
+| Every document needs a check | Zero check sites is a vet refusal; zero executed is exit 5; captures never count, so capture-only scrapes are refused. |
+| Exactly four elision classes | Duration waits, `optional` misses, skipped matrix cells, `eval`/`init-script` uses; declared per step, counted, never changing the code alone. `forbid` in the header is the strictness lever; there is no `--warn-as-fail`. |
+| An `optional` miss scopes to its own step | The walk continues against the page as it actually is; only a step error stops the rest of its page. |
+| Every timeout names its subject | `step-timeout`, `session-timeout`, `lease-timeout`, `provider-timeout`, `external-tool-timeout`, `run-timeout`; loop exhaustion is `bound-exhausted` (3), never a FAIL, since an exhausted loop judged nothing. |
+| The run directory is the record | No cross-run store; `webprobe prune` is manual, dry-run by default, containment-checked and tiered. |
+| No visual diffing | Pixel `sample`, `contrast` and `dominant` only; no `diff` or baseline images. |
+
+## Integrations
+
+| Decision | Consequence |
+|---|---|
+| Providers: one wire, two transports | The session's JS callback and a consumer-owned NDJSON subprocess; unreachable or timed out is infrastructure (4), a well-formed op error is 3, and there is no default value on a miss. |
+| Audits and Lighthouse are external tools, never bundled | `axe` and `lighthouse` resolve pinned packages through the global pnpm (`npx` as fallback) at run time; a missing toolchain fails closed (4). |
+| The TypeScript packages are private workspace packages | TypeScript source checked by `tsc`, no build step, consumed from git tags; npm names under `@ludvigalden/webprobe-*` are reserved, with per-platform binary packages as the recorded plan. Binary resolution never falls back past a configured path that fails. |
+| No crates.io publishing, and no packaging task | Releases are declared in `map/lines.kdl` and recorded in `changelog/`; archives are cut by hand from a tagged commit. |

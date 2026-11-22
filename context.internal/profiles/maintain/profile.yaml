@@ -1,0 +1,8 @@
+title: webprobe - Maintain
+description: >-
+  Working on the webprobe repository: where things live, the workspace
+  conventions, the rules every change keeps, how a change is verified,
+  and where new context belongs.
+packages:
+  defaults:
+    - workspace
