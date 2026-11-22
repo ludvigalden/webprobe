@@ -119,3 +119,5 @@ Under `context.internal/reference/`:
   the pinned engine builds — `30_browser_classes.md`
 - the admission model behind the queue: budget, smoothing, hysteresis,
   bypass, learned peaks — `40_lease_queue.md`
+- pre-port notes on this repository's development, dated and preserved
+  verbatim where the current pages supersede them — `archive/`
