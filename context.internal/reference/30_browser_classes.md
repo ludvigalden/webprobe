@@ -1,0 +1,95 @@
+# Browser classes
+
+The consumer module's `browser_classes.md` states the class rule, the
+per-step classification and the resolution chain. This page records
+why the rule has the shape it has and how capabilities are maintained.
+
+## Why there is no automatic class
+
+The light engine, lightpanda, does not refuse layout reads.
+`getComputedStyle`, `getBoundingClientRect` and `scrollWidth` answer
+from a stand-in layout, so a geometry check on light would pass or
+fail on made-up numbers. Deriving a document's class from the steps it
+uses fails for opaque script — `eval` and JavaScript `until`
+predicates — because the plan cannot see whether the script reads
+layout, and such a step would resolve to light.
+
+Hence: no `class` header resolves to full; light runs only by explicit
+`class light`; there is no `auto`. Under declared light the plan
+derives the required class over the expanded document (both `if`
+branches) and refuses anything that needs layout, paint or real input
+coordinates at vet. `eval` under light runs inside the layout-API
+tripwire (`pkg/rs/driver/src/tripwire.rs`); `init-script` stays
+refused under light, because its effects cannot be seen.
+
+The same shape recurs at the CDP layer: lightpanda accepts
+`Emulation.setEmulatedMedia` (color scheme, reduced motion, media
+type) and silently ignores it. The principle is that **an accepted CDP
+reply is never evidence of behavior**.
+
+Pointer input follows from the same fact: `Input.dispatchMouseEvent`
+hit-tests at stand-in coordinates, so a coordinate click can land on
+the wrong element. On light, plain `click` and `fill` dispatch to the
+DOM node (lightpanda's own `LP.clickNode` / `LP.fillNode`, vendored in
+`pkg/rs/driver/protocol/lightpanda.json`), keys go to the focused
+element, and hover, coordinate forms and clicks with buttons, counts
+or modifiers are full-only.
+
+## Capabilities are declared data
+
+`pkg/rs/driver/src/declare.rs` holds one capability declaration per
+backend — `FULL`, `LIGHT`, `FIREFOX`, `WEBKIT` — and a conservative
+set for each. A declaration is recorded from facts the driver has
+verified on a pinned build, never probed at run time, and it follows
+the binary, never the class declared for it.
+
+- `VERIFIED` maps each pinned version to the declaration recorded
+  against it: lightpanda `1.0.4`, Chrome for Testing `156.0.8078.73`,
+  Firefox `159.0`, WPE WebKit `2.55.0`.
+- An override binary (`--browser-path`, `--light-binary`) whose
+  `--version` names no verified version runs on the conservative set
+  and declares `unverified-browser-identity`.
+- An engine capability not yet verified is `No`: recorded absent
+  verification, not absent capability. A step that needs it is the
+  vet refusal `engine-lacks-capability`, so an engine document fails
+  closed rather than running on unverified capabilities.
+- A retired refusal keeps its plan guard armed: when a later
+  lightpanda gained downloads, multi-page contexts and fetch routing,
+  the declaration moved to `Yes` and the refusals stopped firing, but
+  the guard still refuses if a future declaration drops them.
+
+Turning a capability on is a driver change plus a declaration change
+against a named version, with the fixture or drive case that proves
+it.
+
+## Light-class facts worth knowing
+
+- Downloads land byte-exact through `Browser.setDownloadBehavior`, but
+  lightpanda emits no download events, so the driver polls the sink
+  for the file's appearance and a stable size. A server
+  `Content-Disposition` filename wins over the link's `download`
+  attribute on light; full honors the attribute.
+- lightpanda exposes no `contentDocument`, so frame-scoped locators
+  refuse under light (`in-frame-unsupported-under-light`), and it
+  announces no target for a page its opener creates, so popups are
+  full-only.
+- `goto` on an HTTP error status fails `navigation-failed` (3) on both
+  classes. Light observes the status by re-fetching the settled URL
+  from the page, same-origin; a status it cannot observe fails rather
+  than passes.
+- Role and label locators over `queryAXTree` resolve identically on
+  both classes; the locator matching itself runs in Rust
+  (`pkg/rs/plan/src/locator.rs`, `pkg/rs/driver/src/ax.rs`).
+
+## Managed installs
+
+`tools/webprobe/browsers.manifest.json` pins every build by URL and
+sha256: Chrome for Testing (full and headless shell) for linux and
+macOS, the lightpanda release, and the playwright CDN builds of
+Firefox (build 1572) and WebKit (build 2388, Linux only — no macOS
+WebKit build publishes a version that could be recorded). Licensing
+and known limitations — the pinned WebKit build never commits an https
+navigation to iana.org, suspected WPE TLS behavior — are recorded in
+the manifest provenance and the declaration notes. A missing or
+mismatched install is an infrastructure exit, never a fallback to
+another browser on the host.
