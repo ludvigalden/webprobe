@@ -49,7 +49,7 @@ system-prompt:
     - "Fail closed: no degraded path exits 0; no silent full-to-light downgrade"
     - "No unit tests; work tests and fixtures only"
     - "Only the lint gate for linting; no other linters or hooks"
-    - "the context sync after .ctx edits; the config sync after .config edits; ctxmod vet after context edits"
+    - "the context sync after context-tree edits; the config sync after config edits; ctxmod vet after context edits"
     - "Never edit generated pre-port context tree directly"
   root-file:
     CLAUDE.md: "@CLAUDE.md"
@@ -147,7 +147,7 @@ Two context systems, as in ctxmod:
 - lightpanda: the light class resolves the managed install (1.0.4,
   pinned in `tools/webprobe/browsers.manifest.json`) by default; the
   declarations are recorded against the 1.0.4 identity. The nightly at
-  `/mnt/devbox/bin/lightpanda` (1.0.0-nightly.6736+63665f81) is an
+  `<host-bin>/lightpanda` (1.0.0-nightly.6736+63665f81) is an
   explicit `--light-binary` override only — an unverified one, since
   the 2026-11-05 a user answer ruling switched the default — and must be invoked
   by full path because `<home>/.local/bin/lightpanda` (0.3.3) shadows

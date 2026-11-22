@@ -55,7 +55,7 @@ visible|hidden` is cascade-based (L3′) and light-capable; `stable` is
 full-only. One lightpanda process = one context = one target held at
 1.0.2, making multi-page contexts full-class then; 1.0.4 grants
 additional page targets per context with per-target event routing, and
-ruling 26 (2026-11-15) retired that full-only classification.
+a ruling of 2026-11-15 retired that full-only classification.
 
 ## Class rules that are ratified
 
@@ -109,10 +109,10 @@ any layer); `client-cert` under light is a vet refusal.
   follows from the fail-closed design constraint (derived, not
   user-ratified; see `50-fail-closed.md`).
 - The light default is the managed lightpanda install (1.0.4,
-  manifest-pinned since ruling 24, 2026-11-15; 1.0.2 before), and the
+  manifest-pinned since 2026-11-15; 1.0.2 before), and the
   light declarations are recorded against the 1.0.4 identity (a user answer ruled
   2026-11-05: switch now). The nightly at
-  `/mnt/devbox/bin/lightpanda` (1.0.0-nightly.6736+63665f81) is an
+  `<host-bin>/lightpanda` (1.0.0-nightly.6736+63665f81) is an
   explicit `--light-binary` override only — unverified, so an
   overriding run declares `unverified-browser-identity` and runs the
   conservative set. It is invoked by full path because
@@ -156,7 +156,7 @@ unchanged.
 Extraction, counting, navigation, state waits, response/cookie/console
 inspection are light-capable. Also light (source-verified): `upload`,
 `viewport`, `emulate touch= javascript= locale= timezone=`, and — ruled
-2026-11-15 (ruling 25), re-probed at 1.0.4 — `download`, with a
+2026-11-15, re-probed at 1.0.4 — `download`, with a
 declared limitation: lightpanda 1.0.4 lands byte-exact files via
 `Browser.setDownloadBehavior` but emits no CDP download events, so the
 driver polls the sink for the file's appearance and a stable size; a
@@ -165,13 +165,13 @@ attribute (which full honours — without the header the attribute names
 the file on both classes; drive row exec-download-light, 2026-11-15).
 The named refusal `downloads-unsupported-under-light` is retired (its
 guard stays armed for a future revision that drops downloads).
-`route` is light too (ruled 2026-11-15, ruling 27): the driver's own
+`route` is light too (ruled 2026-11-15): the driver's own
 router shape (Fetch.enable patterns, requestPaused answered by
 fail/fulfill/continue) was re-probed at 1.0.4 with exact full-class
 fidelity 5/5 in every mode, superseding the 2026-11-04
 "intercepts nothing" record made through a different shape; the light
 declaration carries FetchRouting `Yes`. Multi-page contexts are light
-(ruled 2026-11-15, ruling 26): 1.0.4 grants a second concurrent
+(ruled 2026-11-15): 1.0.4 grants a second concurrent
 target in one browser context with per-target event routing
 (console, frameNavigated on the owning session, 5/5), so
 MultiPageContext `Yes` and the `light-cardinality` refusal is retired
