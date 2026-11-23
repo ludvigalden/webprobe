@@ -157,6 +157,8 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
     ] {
         match TcpListener::bind(addr) {
             Ok(listener) => drop(listener),
+            // A host without that loopback has nothing to occupy.
+            Err(error) if loopback_absent(&error) => {}
             Err(_) => return Err(Error::PortOccupied { port }),
         }
     }
@@ -296,6 +298,7 @@ impl Handle {
             match TcpStream::connect_timeout(&addr, CONNECT) {
                 Ok(_) => return Err(Error::PortLingering { port }),
                 Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {}
+                Err(error) if loopback_absent(&error) => {}
                 Err(_) => return Err(Error::PortLingering { port }),
             }
         }
@@ -446,6 +449,16 @@ fn stderr_of(child: &mut Child) -> String {
     } else {
         format!(": {text}")
     }
+}
+
+/// Whether an address could not be used because the host has no such
+/// loopback at all, as a container without IPv6 has no `::1`: the
+/// address family is unsupported, or the address is not the host's.
+pub(crate) fn loopback_absent(error: &std::io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EAFNOSUPPORT | libc::EADDRNOTAVAIL)
+    )
 }
 
 /// FNV-1a over the seed, the whole of it; a different construction from

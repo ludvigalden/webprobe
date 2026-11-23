@@ -31,7 +31,9 @@ pub fn run(dir: &Path, port: u16, csp: Option<&str>) -> i32 {
     let v4 = (Ipv4Addr::LOCALHOST, port);
     let v6 = (Ipv6Addr::LOCALHOST, port);
     let (first, second) = match (TcpListener::bind(v4), TcpListener::bind(v6)) {
-        (Ok(first), Ok(second)) => (first, second),
+        (Ok(first), Ok(second)) => (first, Some(second)),
+        // A host without an IPv6 loopback is served on IPv4 alone.
+        (Ok(first), Err(error)) if super::loopback_absent(&error) => (first, None),
         (first, second) => {
             let which = |listener: &Result<TcpListener, std::io::Error>, host: &str| {
                 listener
@@ -48,14 +50,16 @@ pub fn run(dir: &Path, port: u16, csp: Option<&str>) -> i32 {
         }
     };
     let live = &CONNECTIONS;
-    let v6_thread = {
+    let v6_thread = second.map(|second| {
         let root = root.clone();
         let csp = csp.map(str::to_owned);
         std::thread::spawn(move || listen(second, root, csp, live))
-    };
+    });
     let csp = csp.map(str::to_owned);
     listen(first, root, csp, live);
-    let _ = v6_thread.join();
+    if let Some(thread) = v6_thread {
+        let _ = thread.join();
+    }
     0
 }
 
