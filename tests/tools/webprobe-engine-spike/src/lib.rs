@@ -312,11 +312,20 @@ fn lab(engine: Engine) -> Result<Lab, String> {
         .parent_slice(&Source::host())
         .map_err(|e| e.to_string())?;
     let usage = fs::read_to_string(parent.cpu_stat()).map_err(|e| e.to_string())?;
-    let usage = usage
-        .lines()
-        .find_map(|l| l.strip_prefix("usage_usec "))
-        .ok_or("no usage_usec")?
-        .to_owned();
+    // `usage_usec` of the slice's `cpu.stat`, or on a cgroup v1 host its
+    // `cpuacct.usage`, which counts nanoseconds.
+    let usage = match &parent.legacy {
+        Some(_) => usage
+            .trim()
+            .parse::<u64>()
+            .map(|nanoseconds| (nanoseconds / 1000).to_string())
+            .map_err(|e| e.to_string())?,
+        None => usage
+            .lines()
+            .find_map(|l| l.strip_prefix("usage_usec "))
+            .ok_or("no usage_usec")?
+            .to_owned(),
+    };
     let now = now_ms().map_err(|e| e.to_string())?;
     fs::write(
         ledger.root().join("usage-history"),
