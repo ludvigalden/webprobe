@@ -833,9 +833,10 @@ fn witnessed(grant: &webprobe_lease::Grant<'_>) -> Result<usize, String> {
     let rel = scope.rel().to_owned();
     let pids = scope.pids().map_err(|e| e.to_string())?;
     for pid in &pids {
-        let text = fs::read_to_string(format!("/proc/{pid}/cgroup"))
-            .map_err(|e| format!("/proc/{pid}/cgroup: {e}"))?;
-        if !text.lines().any(|l| l.strip_prefix("0::") == Some(&rel)) {
+        // The scope's own witness reads either cgroup layout.
+        let pid_u32 = u32::try_from(*pid).map_err(|e| format!("pid {pid}: {e}"))?;
+        let placed = scope.cgroup_of(pid_u32).map_err(|e| e.to_string())?;
+        if placed != rel {
             return Err(format!("pid {pid} runs outside {rel}"));
         }
     }
@@ -1168,12 +1169,10 @@ fn serve_journey(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String
             return Err(format!("origin {origin:?} is not a *.localhost host"));
         }
         port_below_ephemeral(&format!("ws://127.0.0.1:{}/", handle.port))?;
-        let text = fs::read_to_string(format!("/proc/{}/cgroup", handle.pid))
-            .map_err(|e| format!("/proc/{}/cgroup: {e}", handle.pid))?;
-        if !text
-            .lines()
-            .any(|line| line.strip_prefix("0::") == Some(scope_rel.as_str()))
-        {
+        let placed =
+            webprobe_lease::pid_cgroup(&webprobe_lease::ProcRoots::host(), handle.pid)
+                .map_err(|e| e.to_string())?;
+        if placed != scope_rel {
             return Err(format!(
                 "serve pid {} runs outside {}",
                 handle.pid, scope_rel
