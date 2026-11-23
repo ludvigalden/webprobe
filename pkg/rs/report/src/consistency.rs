@@ -121,11 +121,10 @@ fn cells(run: &Run) -> Result<(), Unclassifiable> {
                     return Err(Unclassifiable::BailWithoutFailure { cell: index });
                 }
             }
-            Some(SkipReason::Infra) => {
-                if !infra_raised(run) {
-                    return Err(Unclassifiable::InfraSkipWithoutInfra { cell: index });
-                }
+            Some(SkipReason::Infra) if !infra_raised(run) => {
+                return Err(Unclassifiable::InfraSkipWithoutInfra { cell: index });
             }
+            Some(SkipReason::Infra) => {}
         }
     }
     Ok(())
