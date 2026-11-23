@@ -604,24 +604,22 @@ fn run_session(
             }
         }
     }
-    finish(
-        shared, runner, abort, serves, sampler, queued_ms, class_word, started,
-    )
+    finish(runner, abort, serves, sampler, queued_ms, started)
 }
 
 /// One session end: emit what the end owes (a protocol error when the
 /// channel desynchronised), the summary, the teardown, the release and
 /// the records, and return the session's exit.
 fn finish(
-    shared: &Shared,
     mut runner: Runner<'_>,
     abort: Abort,
     serves: Vec<webprobe_ext::serve::Handle>,
     sampler: Result<Sampler, Failure>,
     queued_ms: u64,
-    class_word: &str,
     started: Instant,
 ) -> Exit {
+    let shared = runner.shared;
+    let class_word = runner.class_word;
     let vault = interrupt::lock(shared).secrets.clone();
     if let Abort::Protocol(reason) = &abort {
         let _ = runner.wire.event(
