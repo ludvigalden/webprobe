@@ -1169,9 +1169,8 @@ fn serve_journey(binary: &str, fixtures: &Path, dir: &Path) -> Result<(), String
             return Err(format!("origin {origin:?} is not a *.localhost host"));
         }
         port_below_ephemeral(&format!("ws://127.0.0.1:{}/", handle.port))?;
-        let placed =
-            webprobe_lease::pid_cgroup(&webprobe_lease::ProcRoots::host(), handle.pid)
-                .map_err(|e| e.to_string())?;
+        let placed = webprobe_lease::pid_cgroup(&webprobe_lease::ProcRoots::host(), handle.pid)
+            .map_err(|e| e.to_string())?;
         if placed != scope_rel {
             return Err(format!(
                 "serve pid {} runs outside {}",

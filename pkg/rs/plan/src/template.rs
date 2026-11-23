@@ -122,14 +122,13 @@ fn head(body: &str, whole: bool, found: &mut Vec<Reference>) -> Option<()> {
                 return None;
             }
             rest = next;
-        } else if let Some(after) = rest.strip_prefix('[') {
+        } else {
+            let after = rest.strip_prefix('[')?;
             let end = after.find(']')?;
             if end == 0 || !after[..end].bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
             }
             rest = &after[end + 1..];
-        } else {
-            return None;
         }
     }
     Some(())
