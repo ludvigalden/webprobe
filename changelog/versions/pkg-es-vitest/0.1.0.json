@@ -1,0 +1,20 @@
+{
+  "artifacts": [
+    "es-vitest-source"
+  ],
+  "bump": "initial",
+  "changes": [],
+  "channel": "stable",
+  "component": "pkg-es-vitest",
+  "heads": [],
+  "id": "@ludvigalden/webprobe-vitest",
+  "identity": "blake3:81130060a5c4a0036f3929def2b674a299dc39e756dd4b12b615e1c97c62d027",
+  "line": "es",
+  "path": "pkg/es/vitest",
+  "promotes": null,
+  "reason": "line",
+  "rebuilt_at": null,
+  "release": "changelog/releases/2026/11/15/es-0.1.0.kdl",
+  "schema": 1,
+  "version": "0.1.0"
+}

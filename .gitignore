@@ -2,6 +2,7 @@
 /?*
 !/.cargo/
 !/.gitattributes
+!/.github/
 !/.gitignore
 !/.prettierignore
 !/.taplo.toml
