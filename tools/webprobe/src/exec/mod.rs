@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use webprobe_driver::HostRule;
 use webprobe_driver::{BrowserDriver, PageError, Shot};
 use webprobe_kdl::Value as KdlValue;
 use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
@@ -49,16 +50,31 @@ fn send_http(
     body: Option<&[u8]>,
     timeout: Duration,
     any_status: bool,
+    host_map: &[HostRule],
 ) -> Result<HttpAnswer, HttpFailure> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder()
         .max_redirects(5)
         // The `capture` posture turns the 4xx/5xx error off, so the
         // answer is a captured record whatever its status.
         .http_status_as_error(!any_status)
         .timeout_connect(Some(timeout))
         .timeout_recv_body(Some(timeout))
-        .build()
-        .into();
+        .build();
+    // A run that maps hostnames resolves them here as its browser
+    // does, every redirect hop included, so a mapped name never
+    // reaches the host the system resolver would name.
+    let agent = if host_map.is_empty() {
+        ureq::Agent::new_with_config(config)
+    } else {
+        ureq::Agent::with_parts(
+            config,
+            ureq::unversioned::transport::DefaultConnector::default(),
+            MappedResolver {
+                rules: host_map.to_vec(),
+                system: ureq::unversioned::resolver::DefaultResolver::default(),
+            },
+        )
+    };
     let uri: ureq::http::Uri = url
         .parse()
         .map_err(|error| HttpFailure::Other(format!("{method} {url}: the uri: {error}")))?;
@@ -115,6 +131,42 @@ fn send_http(
         headers,
         set_cookies,
     })
+}
+
+/// The `http` step's resolver under `--map-host`: a mapped hostname
+/// resolves to its rule's loopback target alone, never through the
+/// system; every other name resolves as it always does.
+#[derive(Debug)]
+struct MappedResolver {
+    rules: Vec<HostRule>,
+    system: ureq::unversioned::resolver::DefaultResolver,
+}
+
+impl ureq::unversioned::resolver::Resolver for MappedResolver {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: ureq::unversioned::transport::NextTimeout,
+    ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
+        let mapped = uri
+            .host()
+            .and_then(|host| webprobe_driver::hostmap::lookup(&self.rules, host));
+        let Some(rule) = mapped else {
+            return self.system.resolve(uri, config, timeout);
+        };
+        let port = match uri.port_u16() {
+            Some(port) => port,
+            None => match uri.scheme_str() {
+                Some("https") => 443,
+                Some("http") => 80,
+                _ => return Err(ureq::Error::HostNotFound),
+            },
+        };
+        let mut addrs = self.empty();
+        addrs.push(rule.socket(port));
+        Ok(addrs)
+    }
 }
 
 /// One `Set-Cookie` line as a jar write bound to the url it answered.
@@ -314,6 +366,9 @@ pub(crate) struct Execution<'a> {
     /// The browser binary the run resolved and launched: the full-class
     /// install an external tool reuses as its own engine.
     pub(crate) browser: Option<PathBuf>,
+    /// The `--map-host` rules the browser resolves under; an `http`
+    /// step resolves the same hostnames the same way.
+    pub(crate) host_map: &'a [HostRule],
 }
 
 /// The session-scope bindings a segment sees and leaves: every `set`
@@ -385,6 +440,7 @@ pub(crate) fn execute(
         browser,
         har,
         net,
+        host_map,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -424,6 +480,7 @@ pub(crate) fn execute(
         providers: providers.take(),
         external: *external,
         browser: browser.clone(),
+        host_map,
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
@@ -507,6 +564,7 @@ pub(crate) fn execute_segment(
         browser,
         har,
         net,
+        host_map,
         ..
     } = execution;
     let seeded: BTreeMap<String, Val> = scope
@@ -574,6 +632,7 @@ pub(crate) fn execute_segment(
         providers: providers.take(),
         external: *external,
         browser: browser.clone(),
+        host_map,
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
@@ -683,6 +742,8 @@ struct Interp<'a, 'p> {
     external: Option<&'a dyn webprobe_provider::subprocess::Launcher>,
     /// The browser binary the run launched, an external tool's engine.
     browser: Option<PathBuf>,
+    /// The `--map-host` rules, which an `http` step resolves under.
+    host_map: &'a [HostRule],
     /// The axe-core bundle the toolchain resolved this run, fetched
     /// once however many `axe` steps the document holds.
     axe_bundle: Option<String>,
@@ -2268,6 +2329,7 @@ impl Interp<'_, '_> {
             payload.as_deref(),
             timeout,
             *any_status,
+            self.host_map,
         ) {
             Ok(answer) => answer,
             Err(HttpFailure::Status(why)) if info.optional => {
@@ -4949,6 +5011,31 @@ pub(crate) fn provider_calls(steps: &[Step]) -> Vec<(String, Site)> {
         for step in steps {
             if let Step::Provider { site, provider, .. } = step {
                 found.push((provider.clone(), site.clone()));
+            }
+            if let Some(children) = children_of(step) {
+                walk(children, found);
+            }
+            if let Step::If {
+                then, otherwise, ..
+            } = step
+            {
+                walk(then, found);
+                walk(otherwise, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(steps, &mut found);
+    found
+}
+
+/// Every `lighthouse` step of the program, by site: each runs its own
+/// browser, outside the launch `--map-host` configures.
+pub(crate) fn lighthouse_sites(steps: &[Step]) -> Vec<Site> {
+    fn walk(steps: &[Step], found: &mut Vec<Site>) {
+        for step in steps {
+            if let Step::Lighthouse { site, .. } = step {
+                found.push(site.clone());
             }
             if let Some(children) = children_of(step) {
                 walk(children, found);

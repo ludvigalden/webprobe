@@ -411,6 +411,7 @@ fn lab(browser: &Browser, dir: &Path) -> Result<Lab, String> {
         extension: None,
         version: browser.version.as_deref(),
         mounts: &[],
+        host_map: &[],
     };
     let identity = match browser.version.as_deref() {
         Some(version) => webprobe_driver::Identity::of(browser.class, version),

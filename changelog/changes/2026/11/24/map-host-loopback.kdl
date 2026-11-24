@@ -1,0 +1,10 @@
+change map-host-loopback {
+    summary "Map exact hostnames to loopback with --map-host"
+    category added
+    impact public
+    touches "tools/webprobe" "pkg/rs/driver" "pkg/es/core"
+    commit "195412b13df8c3d2f6ad69b32e54d77fab0a7561"
+    detail "A site whose local stack answers on its production hostnames could only be reached by editing the host's resolver files. run --map-host HOST=ADDRESS[:PORT] now resolves one exact hostname to an IPv4 loopback address inside the run's chromium and its http steps, sending its connections to PORT when one is given, while urls, cookies and origins keep the hostname. Nothing on the host changes. A pattern, a host under localhost, a non-loopback or IPv6 address, a hostname mapped twice, a non-chromium engine, a light document and a document with a lighthouse step are refused as usage before any lease. run.json records the rules under host_map."
+    note "pkg/es/core" "run takes a mapHost option, hostname to ADDRESS[:PORT], passed as --map-host."
+    note "pkg/rs/driver" "HostRule parses and records one rule; LaunchConfig carries the rules, and a light or engine launch naming any is refused."
+}

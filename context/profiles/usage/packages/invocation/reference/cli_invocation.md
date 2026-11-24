@@ -57,10 +57,48 @@ else `/tmp/webprobe`.
 | `--light-binary PATH`                | the light-class browser binary to launch, instead of the managed install (see `browser_classes.md`)                                                                                  |
 | `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`)                                                               |
 | `--engine chromium\|firefox\|webkit` | which engine `class full` runs, beside the class; `chromium` is the default, an engine never combines with `--variant` or `--browser-path` (`WEBPROBE_ENGINE`)                       |
+| `--map-host HOST=ADDRESS[:PORT]`     | resolves one exact hostname to an IPv4 loopback address in the browser and `http` steps, connecting to `PORT` when given; repeatable, each hostname once (see below)                 |
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot
 set either. Misused flags exit 6 before stdin is read.
+
+## Mapping hostnames to loopback
+
+A site whose local stack answers on its production hostnames runs
+under `--map-host`: `--map-host account.example.test=127.0.0.1:8443`
+makes the run's browser resolve `account.example.test` to
+`127.0.0.1` and send its connections to port 8443, while every url,
+`Host` header, cookie and origin keeps the hostname. Without a port
+the url's own port is kept. Nothing on the host changes: no hosts
+file, no resolver configuration, and no other process sees the
+mapping. `*.localhost` resolves to `127.0.0.1` in every run without a
+flag.
+
+The mapping is deliberately narrow, and every misuse is a usage error
+(exit 6) before stdin is read:
+
+- the hostname is exact and lowercase, of at least two labels: no
+  `*` or other pattern, no IP literal or numeric last label, and
+  nothing under `localhost`;
+- the address is an IPv4 loopback address (`127.0.0.0/8`); any other
+  address, and any IPv6 address, is refused, so a mapped hostname can
+  never reach another host;
+- the port, when given, is `1..=65535`;
+- each hostname is mapped once; a second rule for it is refused, never
+  last-wins;
+- only chromium takes the rules, so `--map-host` does not combine with
+  `--engine firefox` or `--engine webkit`.
+
+A document that runs on `class light` is refused under `--map-host`
+after vet, before any lease, because lightpanda takes no resolver
+rules; so is a document with a `lighthouse` step, because Lighthouse
+runs a browser of its own that the mapping never reaches. Either way
+nothing is launched. `http` steps resolve a mapped hostname exactly as
+the browser does, every redirect included, so no request for it leaves
+the loopback. `run.json` records the rules under `host_map` (each
+`host`, `address`, and `port`, `null` where the url's port is kept),
+and the launch's `argv` carries them after the `*.localhost` rule.
 
 ## The document root
 

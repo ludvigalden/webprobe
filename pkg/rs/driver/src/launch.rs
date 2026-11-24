@@ -16,6 +16,7 @@ use crate::Error;
 use crate::backend::Readiness;
 use crate::backend::{Spawned, chromium, lightpanda, program};
 use crate::declare::Identity;
+use crate::hostmap::HostRule;
 use crate::protocol::Command;
 use crate::protocol::target::CloseTargetParams;
 use crate::session::{CALL_TIMEOUT, Session};
@@ -36,8 +37,10 @@ const STOP_GRACE: Duration = Duration::from_secs(5);
 /// browser runs its profile in (a fresh per-run directory or a reused
 /// caller path, both the caller's to place), the unpacked extension
 /// directory to load when the document named one, the version the
-/// resolution named, when it named one, and the bind mounts of a
-/// realized per-run policy, empty for a run that realized none.
+/// resolution named, when it named one, the bind mounts of a
+/// realized per-run policy, empty for a run that realized none, and
+/// the hostnames the browser resolves to loopback, empty for a run
+/// that maps none.
 pub struct LaunchConfig<'a> {
     pub binary: &'a Path,
     pub class: Class,
@@ -46,6 +49,7 @@ pub struct LaunchConfig<'a> {
     pub extension: Option<&'a Path>,
     pub version: Option<&'a str>,
     pub mounts: &'a [(std::path::PathBuf, std::path::PathBuf)],
+    pub host_map: &'a [HostRule],
 }
 
 impl LaunchConfig<'_> {
@@ -73,11 +77,19 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                         .to_owned(),
                 ));
             }
+            if !cfg.host_map.is_empty() {
+                return Err(Error::Protocol(
+                    "the light class takes no resolver rules, so a launch mapping hostnames \
+                     cannot be a light one"
+                        .to_owned(),
+                ));
+            }
             let port = lightpanda::pick_port(&grant.id().to_string())?;
             (lightpanda::argv(port), None, Readiness::FixedPort(port))
         }
         _ => {
-            let (args, sandbox) = chromium::argv(cfg.user_data_dir, cfg.extension);
+            crate::hostmap::distinct(cfg.host_map).map_err(Error::Protocol)?;
+            let (args, sandbox) = chromium::argv(cfg.user_data_dir, cfg.extension, cfg.host_map);
             (
                 args,
                 sandbox,

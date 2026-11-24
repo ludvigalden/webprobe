@@ -37,6 +37,15 @@ exec-serve-command-light         mode=exec doc=serve-command class=light exit=0 
 exec-serve-unhealthy             mode=exec doc=serve-unhealthy exit=4 codes=serve-unhealthy
 exec-serve-crash                 mode=exec doc=serve-crash exit=4 codes=serve-exited
 exec-serve-crash-mid-run         mode=exec doc=serve-crash-mid-run exit=4 codes=serve-crashed
+# Hostname mapping: a hostname no resolver knows (app.example.test)
+# reaches the case's loopback page on its default port only through
+# `--map-host`, which points it at 127.0.0.1 and the page's port inside
+# chromium and the `http` step; run.json records the one rule and the
+# launch carries it after the `*.localhost` rule. The same document
+# without the rule fails its goto by name. /etc/hosts holds the same
+# bytes across both runs: nothing on the host is touched.
+exec-map-host-full               mode=exec doc=map-host class=full exit=0 map-host=app.example.test hosts-unchanged=1
+exec-map-host-unmapped-full      mode=exec doc=map-host class=full exit=3 codes=navigation-failed map-host=none hosts-unchanged=1
 exec-fail-expect                 mode=exec doc=fail-expect exit=1 witness=1
 exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero witness=3
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous

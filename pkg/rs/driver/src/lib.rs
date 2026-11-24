@@ -13,6 +13,7 @@ pub mod engine;
 mod error;
 mod geometry;
 mod har;
+pub mod hostmap;
 mod interact;
 pub mod launch;
 pub mod page;
@@ -36,6 +37,7 @@ pub use declare::{
 pub use engine::{Engine, EngineDriver, EnginePage};
 pub use error::Error;
 pub use geometry::Shot;
+pub use hostmap::HostRule;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
 pub use page::{
     AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, ListField, PageError, Scroll,

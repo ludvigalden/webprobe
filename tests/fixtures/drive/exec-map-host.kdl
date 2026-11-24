@@ -1,0 +1,20 @@
+// A hostname no resolver knows, served on loopback: `--map-host`
+// points app.example.test at the case's page on 127.0.0.1 and its
+// port, inside the browser and webprobe's own `http` step alone. The
+// url keeps the hostname and the default port, so the page loads
+// only through the rule, and its location still names the hostname.
+// Without the rule the same goto fails to resolve.
+probe "exec-map-host" {
+    class {{CLASS}}
+    base "http://app.example.test"
+    page {
+        goto "/"
+        title as=page-title
+        expect "${page-title}" eq "exec fixture" label="the mapped hostname served the page"
+        url as=where
+        expect "${where}" eq "http://app.example.test/" label="the page keeps the mapped hostname"
+        http GET "http://app.example.test/" as=direct
+        expect "${direct.status}" eq 200 label="the http step resolved the mapped hostname"
+        expect "${direct.body}" contains "Exec fixture" label="the http step reached the same page"
+    }
+}
