@@ -12,8 +12,8 @@ binds_to_depth: main...
 
 webprobe ships as a single binary built from the repository. There is
 no crates.io publishing, by decision: source builds, the managed-host
-build cache below, and archives the owner cuts from a tagged release
-are the whole distribution surface.
+build cache below, and the archives each release publishes are the
+whole distribution surface.
 
 ## Building from source
 
@@ -29,18 +29,34 @@ version.
 
 ## Releases and channels
 
-Releases are declared, not built by tooling in this repository. The
-`map/` declaration names the release lines — `webprobe` for the
+The `map/` declaration names the release lines — `webprobe` for the
 shipped binary and the crates it is built from, `es` for the
 TypeScript packages consumers install from this repository's git tags
-(`reference/js_packages.md`) — their channels, stable and beta, and
-the tag each release cuts (`v<version>` and `es-v<version>`). The
-`changelog/` records hold what each release contains, and `relmap
-decide` says whether a line needs one.
+(`reference/js_packages.md`) — their channels, stable and beta, the
+tag each release cuts (`v<version>` and `es-v<version>`), and what
+each release ships. The `changelog/` records hold what each release
+contains, and `relmap decide` says whether a line needs one.
 
-The repository keeps no packaging task: when an archive is cut, the
-owner builds it by hand from the tagged commit. No Homebrew tap
-exists; until the owner creates one, installation is from source.
+Releases are published by relmap's reusable workflow
+(`.github/workflows/relmap.yml`), never by hand. On a push to main
+whose checks and tests pass, it asks `relmap decide` what to release
+and, one release after another in decide's order, builds the
+release's files from its release commit, mints the annotated tag at
+that commit and publishes the GitHub release:
+
+| Line       | Tag              | Ships                                                                                                                                    |
+| ---------- | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `webprobe` | `v<version>`     | `webprobe-<version>-x86_64-unknown-linux-gnu.tar.gz` and `webprobe-<version>-aarch64-unknown-linux-gnu.tar.gz`, with `SHA256SUMS`, on the GitHub release |
+| `es`       | `es-v<version>`  | the source at the tag, which consumers install from git; the tag alone, with no GitHub release                                           |
+
+Each archive holds `webprobe` at its top level and nothing else; it is
+built on a hosted runner of its own architecture, on the oldest Ubuntu
+image, so the binary asks for no newer glibc than that image has, and
+it is kept only when the binary unpacked from it answers `webprobe
+--version` with the release's version. No musl archive is built: the
+browsers webprobe installs are glibc builds. No Homebrew tap exists;
+until the owner creates one, installation is from source or from an
+archive.
 
 ## Host-local registration
 

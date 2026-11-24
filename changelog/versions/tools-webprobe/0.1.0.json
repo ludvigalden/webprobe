@@ -1,0 +1,20 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "initial",
+  "changes": [],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "heads": [],
+  "id": "webprobe",
+  "identity": "blake3:3522ac7bf5560dfd0dd1e83d347373f5450839689ab5dce2b296744179e45ada",
+  "line": "webprobe",
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "line",
+  "rebuilt_at": null,
+  "release": "changelog/releases/2026/11/15/webprobe-0.1.0.kdl",
+  "schema": 1,
+  "version": "0.1.0"
+}

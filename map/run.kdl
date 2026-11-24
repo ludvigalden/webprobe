@@ -5,7 +5,10 @@ repo webprobe {
     // No unit tests by policy: the fixture suites below are the tests,
     // and cargo test over the workspace runs none.
     disable rust.test
+    // The release workflow is linted by actionlint and planned by act,
+    // as relmap's own are, neither needing a container runtime.
     enable core.shell-lint core.taplo-format core.yaml-lint security.betterleaks-check
+    enable core.workflow-lint github.act-list
 
 
     // ---- xtask: repository checks ----------------------------------------------

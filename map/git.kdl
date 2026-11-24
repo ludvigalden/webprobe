@@ -1,7 +1,8 @@
 // The git files, ported from .config/git.toml: [include] is the tracked
 // set, the rust artifact baseline the rust library's set, and the old
 // skip_dirs, never committed, the ignore lines. The repository kept no
-// .gitignore of its own.
+// .gitignore of its own. .github/ holds the release workflow and the
+// script its release-build runs.
 repo webprobe {
     adopt core.gitignore core.gitattributes
 
@@ -10,7 +11,7 @@ repo webprobe {
     track "pkg/es/*/tsconfig.json" "pkg/es/*/src/" "tools/*/Cargo.toml" "tools/*/src/" "tests/tools/*/Cargo.toml"
     track "tests/tools/*/src/" "tests/tools/*/tests/" "tests/tools/*/build.rs" "tests/tools/*/testtool.flexbin.yaml"
     track "tests/fixtures/" "schema/" "map/" "changelog/" "context/" "context.internal/" "CHANGELOG.md" "README.md"
-    track "LICENSE" ".prettierignore"
+    track "LICENSE" ".prettierignore" ".github/"
 
     // The old skip_dirs: only what is never committed (vendor/ is
     // committed fixture data here).

@@ -1,0 +1,20 @@
+{
+  "artifacts": [
+    "es-core-source"
+  ],
+  "bump": "initial",
+  "changes": [],
+  "channel": "stable",
+  "component": "pkg-es-core",
+  "heads": [],
+  "id": "@ludvigalden/webprobe-core",
+  "identity": "blake3:ecb520cc1e30e4b8f6e793826483cb544c5095e8391755122c2401e3025dd197",
+  "line": "es",
+  "path": "pkg/es/core",
+  "promotes": null,
+  "reason": "line",
+  "rebuilt_at": null,
+  "release": "changelog/releases/2026/11/15/es-0.1.0.kdl",
+  "schema": 1,
+  "version": "0.1.0"
+}
