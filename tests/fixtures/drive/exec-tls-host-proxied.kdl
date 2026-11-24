@@ -1,0 +1,13 @@
+// An environment proxy never carries a mapped hostname: with
+// ALL_PROXY pointing at a closed port, the `http` step still reaches
+// the fronted hostname directly, while a hostname nothing maps goes
+// to the proxy as configured and fails.
+probe "exec-tls-host-proxied" {
+    class full
+    page {
+        http GET "https://login.app.example.test/" as=fronted
+        expect "${fronted.status}" eq 200 label="the fronted hostname bypassed the proxy"
+        http GET "{{BASE}}/" as=unmapped
+        expect "${unmapped.status}" eq 200 label="unreachable: an unmapped hostname takes the proxy"
+    }
+}

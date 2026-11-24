@@ -375,6 +375,17 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("map-host="))
                 .map(str::to_owned),
             hosts_unchanged: row.options.iter().any(|o| o == "hosts-unchanged=1"),
+            secure_page: row.options.iter().any(|o| o == "secure-page=1"),
+            tls_host: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("tls-host="))
+                .map(str::to_owned),
+            foreign_host: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("foreign-host="))
+                .map(str::to_owned),
             serve_healthy: row.options.iter().any(|o| o == "serve-healthy=1"),
             har: row
                 .options
@@ -609,6 +620,19 @@ struct Case {
     /// `/etc/hosts` must hold the same bytes, or stay absent, across
     /// the run.
     hosts_unchanged: bool,
+    /// Serve the secure-cookie origin instead of a static page: its
+    /// page sets `__Secure-x=1; Secure; Domain=.app.example.test`, and
+    /// its form's POST answers with the `Origin` and `Cookie` it got.
+    secure_page: bool,
+    /// The hostname an exec case reaches over https through the run's
+    /// TLS front: `--map-host HOST=127.0.0.1:<page port>` and
+    /// `--tls-host HOST`, judged against run.json's `tls` record, the
+    /// launch's pin and the certificates the run tree keeps.
+    tls_host: Option<String>,
+    /// A second hostname mapped, without `--tls-host`, onto the case's
+    /// self-signed TLS origin (`tls=1`): a certificate the run never
+    /// pinned.
+    foreign_host: Option<String>,
 }
 
 fn drive(
@@ -810,6 +834,7 @@ fn identity(grant: &webprobe_lease::Grant<'_>, browser: &Browser) -> Result<Iden
             version: None,
             mounts: &[],
             host_map: &[],
+            tls: None,
         };
         let line = webprobe_driver::launch::version_probe(grant, &cfg)
             .and_then(|probe| probe.line())
@@ -836,6 +861,7 @@ fn connect(
         version: browser.version.as_deref(),
         mounts: &[],
         host_map: &[],
+        tls: None,
     };
     let who = identity(grant, browser).map_err(DriverError::Protocol)?;
     webprobe_driver::launch::start(grant, &cfg).and_then(|spawned| spawned.connect(who))
@@ -1029,6 +1055,125 @@ impl Page {
     }
 }
 
+/// The cookie the secure-cookie origin sets: a `__Secure-` prefix,
+/// `Secure`, and the parent domain, which a browser keeps only from an
+/// https origin under that domain.
+const SECURE_COOKIE: &str = "__Secure-x=1; Secure; Path=/; Domain=.app.example.test";
+
+impl Page {
+    /// The secure-cookie origin, plain HTTP on loopback: every GET
+    /// answers a form page and sets [`SECURE_COOKIE`]; the form's POST
+    /// answers with the `Origin` and `Cookie` headers it arrived with,
+    /// 200 when they are the port-less https origin and the cookie,
+    /// 403 otherwise.
+    fn serve_secure() -> Result<Self, String> {
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("the port: {e}"))?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("the listener: {e}"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                        answer_secure(stream);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Ok(Self {
+            url: format!("http://127.0.0.1:{port}/"),
+            stop,
+            thread: Some(thread),
+        })
+    }
+}
+
+/// One request to the secure-cookie origin, answered and closed.
+fn answer_secure(mut stream: TcpStream) {
+    use std::io::Read;
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let head_at = loop {
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(read) => {
+                buffer.extend_from_slice(&chunk[..read]);
+                if let Some(at) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break at;
+                }
+                if buffer.len() > 64 * 1024 {
+                    return;
+                }
+            }
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..head_at]).to_string();
+    let header = |name: &str| {
+        head.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_owned())
+        })
+    };
+    let method = head
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let (status, extra, body) = if method == "POST" {
+        // The form body, drained so the answer never races it.
+        let len: usize = header("content-length")
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(0);
+        let mut seen = buffer.len().saturating_sub(head_at + 4);
+        while seen < len {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => seen += read,
+            }
+        }
+        let origin = header("origin").unwrap_or_else(|| "none".to_owned());
+        let cookie = header("cookie").unwrap_or_else(|| "none".to_owned());
+        let accepted = origin == "https://login.app.example.test"
+            && cookie.split("; ").any(|pair| pair == "__Secure-x=1");
+        let body = format!(
+            "<!doctype html><html><head><title>checked</title></head><body>\
+             <p data-testid=\"origin\">{origin}</p><p data-testid=\"cookie\">{cookie}</p>\
+             <p data-testid=\"verdict\">{}</p></body></html>",
+            if accepted { "accepted" } else { "refused" }
+        );
+        let status = if accepted { "200 OK" } else { "403 Forbidden" };
+        (status, String::new(), body)
+    } else {
+        let body = "<!doctype html><html><head><title>sign in</title></head><body>\
+                    <form method=\"post\" action=\"/check\"><input type=\"hidden\" name=\"a\" \
+                    value=\"b\"><button type=\"submit\">Check</button></form></body></html>"
+            .to_owned();
+        ("200 OK", format!("Set-Cookie: {SECURE_COOKIE}\r\n"), body)
+    };
+    let answer = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n{extra}Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(answer.as_bytes());
+    let _ = stream.flush();
+}
+
 impl Drop for Page {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -1041,6 +1186,9 @@ impl Drop for Page {
 /// The page a case serves: one static fixture, or the form-POST
 /// redirect pair the `redirect=1` rows exercise.
 fn served(fixtures: &Path, case: &Case) -> Result<Page, String> {
+    if case.secure_page {
+        return Page::serve_secure();
+    }
     if case.redirect {
         return Page::serve_redirect(
             &fixtures.join("redirect.html"),
@@ -1476,6 +1624,7 @@ fn launch_cfg<'a>(browser: &'a Browser, home: &'a Path, profile: &'a Path) -> La
         version: browser.version.as_deref(),
         mounts: &[],
         host_map: &[],
+        tls: None,
     }
 }
 
@@ -2127,6 +2276,28 @@ fn exec_case(
         extra_args.push("--map-host".to_owned());
         extra_args.push(format!("{host}=127.0.0.1:{page_port}"));
     }
+    // A TLS case maps its hostname onto the plain page and fronts it
+    // with the run's TLS; a foreign hostname is mapped, unfronted, onto
+    // the case's own self-signed TLS origin.
+    if let Some(host) = &case.tls_host {
+        extra_args.push("--map-host".to_owned());
+        extra_args.push(format!("{host}=127.0.0.1:{page_port}"));
+        extra_args.push("--tls-host".to_owned());
+        extra_args.push(host.clone());
+    }
+    let foreign = match &case.foreign_host {
+        Some(host) => {
+            let port = tls
+                .as_ref()
+                .and_then(|tls| tls.origin.rsplit(':').next())
+                .and_then(|port| port.parse::<u16>().ok())
+                .ok_or("a foreign-host case serves no TLS origin; add tls=1")?;
+            extra_args.push("--map-host".to_owned());
+            extra_args.push(format!("{host}=127.0.0.1:{port}"));
+            Some((host.clone(), port))
+        }
+        None => None,
+    };
     if case.broken_stub {
         // Resolves, then dies at launch: the run's own launch failure.
         let stub = dir.join("chrome-broken");
@@ -2410,6 +2581,9 @@ fn exec_case(
     if let Some(host) = &case.map_host {
         check_host_map(&record, host, page_port)?;
     }
+    if let Some(host) = &case.tls_host {
+        check_tls_host(&record, &runs, host, page_port, foreign.as_ref())?;
+    }
     if case.serve_healthy {
         check_serve_health(&record)?;
     }
@@ -2479,6 +2653,12 @@ fn check_host_map(record: &Value, host: &str, port: u16) -> Result<(), String> {
         }
         return Ok(());
     }
+    if !record["tls"].is_null() {
+        return Err(format!(
+            "a mapping run without --tls-host recorded tls {}",
+            record["tls"]
+        ));
+    }
     let want = json!([{ "host": host, "address": "127.0.0.1", "port": port }]);
     if record["host_map"] != want {
         return Err(format!(
@@ -2493,6 +2673,186 @@ fn check_host_map(record: &Value, host: &str, port: u16) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The run record and tree of a TLS case: the `--map-host` rules as
+/// given; one front for the hostname, relaying to the page's port from
+/// a listener of its own; the launch resolving the hostname onto that
+/// listener and pinning exactly the recorded SPKI hash, with no
+/// blanket certificate switch; the run tree keeping the two public
+/// certificates, whose leaf names exactly the hostname and hashes to
+/// the pin (recomputed with openssl), and no private key anywhere; and
+/// a front that refused nothing.
+fn check_tls_host(
+    record: &Value,
+    runs: &Path,
+    host: &str,
+    upstream: u16,
+    foreign: Option<&(String, u16)>,
+) -> Result<(), String> {
+    let mut want = vec![json!({ "host": host, "address": "127.0.0.1", "port": upstream })];
+    if let Some((other, port)) = foreign {
+        want.push(json!({ "host": other, "address": "127.0.0.1", "port": port }));
+    }
+    if record["host_map"] != json!(want) {
+        return Err(format!(
+            "run.json host_map is {}, not {}",
+            record["host_map"],
+            json!(want)
+        ));
+    }
+    let tls = &record["tls"];
+    if tls["hosts"] != json!([host]) || tls["private_keys"] != json!("memory") {
+        return Err(format!("run.json tls is {tls}"));
+    }
+    let fronts = tls["fronts"].as_array().cloned().unwrap_or_default();
+    let [front] = &fronts[..] else {
+        return Err(format!("run.json tls names fronts {}", tls["fronts"]));
+    };
+    if front["host"] != json!(host) || front["upstream"] != json!(format!("127.0.0.1:{upstream}")) {
+        return Err(format!("run.json tls front is {front}"));
+    }
+    let listen = front["listen"]
+        .as_str()
+        .and_then(|listen| listen.strip_prefix("127.0.0.1:"))
+        .and_then(|port| port.parse::<u16>().ok())
+        .filter(|port| *port != upstream)
+        .ok_or_else(|| format!("the front listens on {}", front["listen"]))?;
+    let spki = tls["spki_sha256"]
+        .as_str()
+        .ok_or("run.json tls names no spki_sha256")?;
+    let argv: Vec<&str> = record["browser"]["launch"]["argv"]
+        .as_array()
+        .map(|argv| argv.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let rules: Vec<&str> = argv
+        .iter()
+        .filter_map(|arg| arg.strip_prefix("--host-resolver-rules="))
+        .collect();
+    let mut rule = format!("MAP *.localhost 127.0.0.1,MAP {host} 127.0.0.1:{listen}");
+    if let Some((other, port)) = foreign {
+        rule.push_str(&format!(",MAP {other} 127.0.0.1:{port}"));
+    }
+    if rules != [rule.as_str()] {
+        return Err(format!(
+            "the launch carried rules {rules:?}, not [{rule:?}]"
+        ));
+    }
+    let trust: Vec<&str> = argv
+        .iter()
+        .copied()
+        .filter(|arg| arg.starts_with("--ignore-certificate-errors"))
+        .collect();
+    let pin = format!("--ignore-certificate-errors-spki-list={spki}");
+    if trust != [pin.as_str()] {
+        return Err(format!(
+            "the launch carried certificate switches {trust:?}, not [{pin:?}]"
+        ));
+    }
+    let record_path = run_text_path(runs, "run.json")?;
+    let tree = record_path
+        .parent()
+        .ok_or("the run record has no directory")?;
+    let file = tree.join(
+        tls["certificates"]
+            .as_str()
+            .ok_or("run.json tls names no certificates file")?,
+    );
+    let pem = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if pem.matches("-----BEGIN CERTIFICATE-----").count() != 2 {
+        return Err(format!(
+            "{} holds {pem:?}, not two certificates",
+            file.display()
+        ));
+    }
+    let public = openssl(&["x509", "-pubkey", "-noout", "-in"], Some(&file), None)?;
+    let der = openssl(&["pkey", "-pubin", "-outform", "der"], None, Some(&public))?;
+    let digest = openssl(&["dgst", "-sha256", "-binary"], None, Some(&der))?;
+    let encoded = openssl(&["base64", "-A"], None, Some(&digest))?;
+    let recomputed = String::from_utf8_lossy(&encoded).trim().to_owned();
+    if recomputed != spki {
+        return Err(format!(
+            "the leaf's SPKI hashes to {recomputed:?}, the record pins {spki:?}"
+        ));
+    }
+    let names = openssl(
+        &["x509", "-noout", "-ext", "subjectAltName", "-in"],
+        Some(&file),
+        None,
+    )?;
+    let names: Vec<String> = String::from_utf8_lossy(&names)
+        .split([',', '\n'])
+        .map(str::trim)
+        .filter(|name| name.starts_with("DNS:") || name.starts_with("IP"))
+        .map(str::to_owned)
+        .collect();
+    if names != [format!("DNS:{host}")] {
+        return Err(format!("the leaf names {names:?}, not exactly {host}"));
+    }
+    if let Some(found) = private_key_in(tree) {
+        return Err(format!("{} holds a private key", found.display()));
+    }
+    let traffic = &tls["traffic"];
+    if traffic["connections"].as_u64().unwrap_or(0) < 1 || traffic["refused"] != json!(0) {
+        return Err(format!("the front's traffic is {traffic}"));
+    }
+    Ok(())
+}
+
+/// The first file under `dir` that holds a PEM private key.
+fn private_key_in(dir: &Path) -> Option<PathBuf> {
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if let Some(found) = private_key_in(&path) {
+                return Some(found);
+            }
+        } else if fs::read(&path)
+            .is_ok_and(|bytes| bytes.windows(11).any(|window| window == b"PRIVATE KEY"))
+        {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// `/usr/bin/openssl ARGS [FILE]`, fed `input` on stdin when given:
+/// its stdout, or the failure named.
+fn openssl(args: &[&str], file: Option<&Path>, input: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("/usr/bin/openssl");
+    command.args(args);
+    if let Some(file) = file {
+        command.arg(file);
+    }
+    command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("openssl {}: {e}", args.join(" ")))?;
+    if let Some(input) = input {
+        let mut stdin = child.stdin.take().ok_or("openssl's stdin is not piped")?;
+        stdin
+            .write_all(input)
+            .map_err(|e| format!("openssl {}: {e}", args.join(" ")))?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("openssl {}: {e}", args.join(" ")))?;
+    if !output.status.success() {
+        return Err(format!(
+            "openssl {} exited {:?}: {}",
+            args.join(" "),
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
 }
 
 /// The matrix cells the summary recorded: every cell of the fan-out,
@@ -2946,6 +3306,12 @@ fn run_file(root: &Path, name: &str) -> Result<Value, String> {
 
 /// The one file named `name` under the runs root, as text.
 fn run_text(root: &Path, name: &str) -> Result<String, String> {
+    let one = run_text_path(root, name)?;
+    fs::read_to_string(one).map_err(|e| e.to_string())
+}
+
+/// The path of the one file named `name` under the runs root.
+fn run_text_path(root: &Path, name: &str) -> Result<PathBuf, String> {
     let mut found = Vec::new();
     fn walk(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -2968,7 +3334,7 @@ fn run_text(root: &Path, name: &str) -> Result<String, String> {
             found.len()
         ));
     };
-    fs::read_to_string(one).map_err(|e| e.to_string())
+    Ok(one.clone())
 }
 
 /// The row's `stdout=` token must appear and its `stdout-lacks=` token

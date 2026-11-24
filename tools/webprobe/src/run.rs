@@ -71,6 +71,13 @@ pub(crate) struct RunArgs {
         value_parser = webprobe_driver::HostRule::parse
     )]
     host_map: Vec<webprobe_driver::HostRule>,
+    /// Reach HOST over https through a TLS front webprobe runs for this
+    /// run alone: HOST's `--map-host` rule names the plain-HTTP
+    /// upstream on loopback and its port, and the browser trusts the
+    /// front's per-run certificate by its key, never a trust store;
+    /// repeatable, each hostname once
+    #[arg(long = "tls-host", value_name = "HOST")]
+    tls_hosts: Vec<String>,
 }
 
 /// One `--class` spelling: the two classes there are.
@@ -129,20 +136,27 @@ fn set_of(word: &str) -> Result<(String, String), String> {
 
 /// How the caller shaped the run beyond the document: its `--set`
 /// bindings, whether `--bail` stops a matrix at its first non-passing
-/// cell, and the `--map-host` rules the browser resolves under.
+/// cell, the `--map-host` rules the browser resolves under, and the
+/// `--tls-host` names the run's TLS front serves.
 pub(crate) struct RunPolicy {
     pub(crate) sets: Vec<(String, String)>,
     pub(crate) bail: bool,
     pub(crate) host_map: Vec<webprobe_driver::HostRule>,
+    pub(crate) tls_hosts: Vec<String>,
 }
 
 /// The `--map-host` rules as a set: each hostname once, and only
-/// under chromium, the one engine that takes resolver rules.
+/// under chromium, the one engine that takes resolver rules; and the
+/// `--tls-host` names against them: each once, each mapped with a
+/// port.
 fn host_map_usage(
     rules: &[webprobe_driver::HostRule],
+    tls_hosts: &[String],
     engine: crate::browsers::Engine,
 ) -> Result<(), String> {
     webprobe_driver::hostmap::distinct(rules).map_err(|why| format!("--map-host: {why}"))?;
+    webprobe_driver::tlsfront::check(rules, tls_hosts)
+        .map_err(|why| format!("--tls-host: {why}"))?;
     if !rules.is_empty() && engine != crate::browsers::Engine::Chromium {
         return Err(format!(
             "--map-host maps hostnames inside chromium, so it cannot combine with --engine {}, \
@@ -207,7 +221,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     // The hostname rules are judged as a set before stdin is read:
     // a hostname mapped twice, or rules an engine cannot take, are
     // command-line misuse whatever the document holds.
-    if let Err(message) = host_map_usage(&args.host_map, engine) {
+    if let Err(message) = host_map_usage(&args.host_map, &args.tls_hosts, engine) {
         crate::decide_usage(shared, &message);
         eprintln!("webprobe: {message}");
         return Exit::Usage;
@@ -240,6 +254,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                     sets: args.sets.clone(),
                     bail: args.bail,
                     host_map: args.host_map.clone(),
+                    tls_hosts: args.tls_hosts.clone(),
                 };
                 launched(
                     &accepted,

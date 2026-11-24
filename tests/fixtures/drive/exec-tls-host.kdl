@@ -1,0 +1,31 @@
+// A stack that answers plain HTTP on loopback, reached as the
+// port-less https origin its cookies and origin checks are written
+// for: `--map-host` points login.app.example.test at the case's page
+// and `--tls-host` fronts it with the run's own TLS, trusted by the
+// launch's pin alone. The page's `__Secure-` cookie for the parent
+// domain is kept, rides the form's POST, and the POST's `Origin` is
+// the port-less https origin; webprobe's own `http` step reaches the
+// same front. Without `--tls-host` the same goto fails.
+probe "exec-tls-host" {
+    class full
+    base "https://login.app.example.test"
+    page {
+        goto "/"
+        url as=where
+        expect "${where}" eq "https://login.app.example.test/" label="the page keeps the port-less https origin"
+        cookies "__Secure-x" as=kept
+        expect "${kept.value}" eq "1" label="the __Secure- cookie was kept"
+        expect "${kept.domain}" eq ".app.example.test" label="for the parent domain"
+        expect "${kept.secure}" eq "true" label="as a Secure cookie"
+        click "role=button[name=\"Check\"]"
+        wait "testid=verdict" visible
+        text "testid=origin" as=origin
+        expect "${origin}" eq "https://login.app.example.test" label="the POST carried the port-less https origin"
+        text "testid=cookie" as=sent
+        expect "${sent}" eq "__Secure-x=1" label="the cookie rode the next request"
+        text "testid=verdict" as=verdict
+        expect "${verdict}" eq "accepted" label="the stack accepted the origin and the cookie"
+        http GET "https://login.app.example.test/" as=direct
+        expect "${direct.status}" eq 200 label="the http step reached the stack through the front"
+    }
+}

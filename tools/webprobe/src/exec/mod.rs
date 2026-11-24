@@ -7,8 +7,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use webprobe_driver::HostRule;
+use ureq::unversioned::transport::{
+    ChainedConnector, ConnectionDetails, Connector, RustlsConnector, TcpConnector, Transport,
+};
 use webprobe_driver::{BrowserDriver, PageError, Shot};
+use webprobe_driver::{HostRule, TlsFront};
 use webprobe_kdl::Value as KdlValue;
 use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
 use webprobe_plan::policy::EVAL_TIMEOUT_MAX_MS;
@@ -50,25 +53,51 @@ fn send_http(
     body: Option<&[u8]>,
     timeout: Duration,
     any_status: bool,
-    host_map: &[HostRule],
+    routes: Routes<'_>,
 ) -> Result<HttpAnswer, HttpFailure> {
-    let config = ureq::Agent::config_builder()
-        .max_redirects(5)
-        // The `capture` posture turns the 4xx/5xx error off, so the
-        // answer is a captured record whatever its status.
-        .http_status_as_error(!any_status)
-        .timeout_connect(Some(timeout))
-        .timeout_recv_body(Some(timeout))
-        .build();
+    let Routes { host_map, front } = routes;
+    let config = |direct: bool, roots: Option<ureq::tls::RootCerts>| {
+        let builder = ureq::Agent::config_builder()
+            .max_redirects(5)
+            // The `capture` posture turns the 4xx/5xx error off, so the
+            // answer is a captured record whatever its status.
+            .http_status_as_error(!any_status)
+            .timeout_connect(Some(timeout))
+            .timeout_recv_body(Some(timeout));
+        // A mapped hostname's connection never takes the
+        // environment's proxy, which would resolve the name itself.
+        let builder = if direct { builder.proxy(None) } else { builder };
+        match roots {
+            Some(roots) => builder
+                .tls_config(ureq::tls::TlsConfig::builder().root_certs(roots).build())
+                .build(),
+            None => builder.build(),
+        }
+    };
     // A run that maps hostnames resolves them here as its browser
     // does, every redirect hop included, so a mapped name never
-    // reaches the host the system resolver would name.
+    // reaches the host the system resolver or a proxy would name; a
+    // TLS host is reached through the run's front and trusted on the
+    // run's CA alone.
     let agent = if host_map.is_empty() {
-        ureq::Agent::new_with_config(config)
+        ureq::Agent::new_with_config(config(false, None))
     } else {
+        let fronted = front.map(|front| {
+            let ca = ureq::tls::Certificate::from_der(front.ca_der()).to_owned();
+            (
+                front.hosts().to_vec(),
+                config(true, Some(ureq::tls::RootCerts::new_with_certs(&[ca]))),
+            )
+        });
         ureq::Agent::with_parts(
-            config,
-            ureq::unversioned::transport::DefaultConnector::default(),
+            config(false, None),
+            MappedConnector {
+                rules: host_map.to_vec(),
+                direct: config(true, None),
+                fronted,
+                mapped: ().chain(TcpConnector::default()).chain(RustlsConnector::default()),
+                system: ureq::unversioned::transport::DefaultConnector::default(),
+            },
             MappedResolver {
                 rules: host_map.to_vec(),
                 system: ureq::unversioned::resolver::DefaultResolver::default(),
@@ -166,6 +195,75 @@ impl ureq::unversioned::resolver::Resolver for MappedResolver {
         let mut addrs = self.empty();
         addrs.push(rule.socket(port));
         Ok(addrs)
+    }
+}
+
+/// Where an `http` step's hostnames go: the `--map-host` rules as the
+/// browser resolves them, and the run's TLS front, when it has one.
+#[derive(Clone, Copy)]
+struct Routes<'a> {
+    host_map: &'a [HostRule],
+    front: Option<&'a TlsFront>,
+}
+
+/// The `http` step's connections under `--map-host`: a mapped
+/// hostname's connection is made here, to its rule's loopback target,
+/// never through the environment's proxy; a TLS front's hostname is
+/// verified against the run's CA alone, with the ordinary path and
+/// name checks. Every other hostname connects as it always does.
+#[derive(Debug)]
+struct MappedConnector {
+    rules: Vec<HostRule>,
+    direct: ureq::config::Config,
+    fronted: Option<(Vec<String>, ureq::config::Config)>,
+    mapped: ChainedConnector<(), ChainedConnector<(), (), TcpConnector>, RustlsConnector>,
+    system: ureq::unversioned::transport::DefaultConnector,
+}
+
+impl Connector<()> for MappedConnector {
+    type Out = Box<dyn Transport>;
+
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> Result<Option<Self::Out>, ureq::Error> {
+        let mapped = details
+            .uri
+            .host()
+            .and_then(|host| webprobe_driver::hostmap::lookup(&self.rules, host));
+        let Some(rule) = mapped else {
+            return self.system.connect(details, chained);
+        };
+        let port = match details.uri.port_u16() {
+            Some(port) => port,
+            None => match details.uri.scheme_str() {
+                Some("https") => 443,
+                Some("http") => 80,
+                _ => return Err(ureq::Error::HostNotFound),
+            },
+        };
+        let config = match &self.fronted {
+            Some((hosts, config)) if hosts.iter().any(|host| host == rule.host()) => config,
+            _ => &self.direct,
+        };
+        let mut addrs = details.resolver.empty();
+        addrs.push(rule.socket(port));
+        let direct = ConnectionDetails {
+            uri: details.uri,
+            addrs,
+            config,
+            // Each connection builds its TLS configuration from the
+            // config it names, never a cached one of another.
+            request_level: true,
+            resolver: details.resolver,
+            now: details.now,
+            timeout: details.timeout,
+            current_time: details.current_time.clone(),
+            run_connector: details.run_connector.clone(),
+            register_shutdown: details.register_shutdown.clone(),
+        };
+        Ok(self.mapped.connect(&direct, chained)?.map(Transport::boxed))
     }
 }
 
@@ -366,9 +464,13 @@ pub(crate) struct Execution<'a> {
     /// The browser binary the run resolved and launched: the full-class
     /// install an external tool reuses as its own engine.
     pub(crate) browser: Option<PathBuf>,
-    /// The `--map-host` rules the browser resolves under; an `http`
-    /// step resolves the same hostnames the same way.
+    /// The `--map-host` rules the browser resolves under, a TLS
+    /// front's hostnames already onto its listeners; an `http` step
+    /// resolves the same hostnames the same way.
     pub(crate) host_map: &'a [HostRule],
+    /// The run's TLS front, whose CA an `http` step trusts for the
+    /// front's hostnames alone.
+    pub(crate) front: Option<&'a TlsFront>,
 }
 
 /// The session-scope bindings a segment sees and leaves: every `set`
@@ -441,6 +543,7 @@ pub(crate) fn execute(
         har,
         net,
         host_map,
+        front,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -481,6 +584,7 @@ pub(crate) fn execute(
         external: *external,
         browser: browser.clone(),
         host_map,
+        front: *front,
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
@@ -565,6 +669,7 @@ pub(crate) fn execute_segment(
         har,
         net,
         host_map,
+        front,
         ..
     } = execution;
     let seeded: BTreeMap<String, Val> = scope
@@ -633,6 +738,7 @@ pub(crate) fn execute_segment(
         external: *external,
         browser: browser.clone(),
         host_map,
+        front: *front,
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
@@ -744,6 +850,8 @@ struct Interp<'a, 'p> {
     browser: Option<PathBuf>,
     /// The `--map-host` rules, which an `http` step resolves under.
     host_map: &'a [HostRule],
+    /// The run's TLS front, for an `http` step to a front hostname.
+    front: Option<&'a TlsFront>,
     /// The axe-core bundle the toolchain resolved this run, fetched
     /// once however many `axe` steps the document holds.
     axe_bundle: Option<String>,
@@ -2329,7 +2437,10 @@ impl Interp<'_, '_> {
             payload.as_deref(),
             timeout,
             *any_status,
-            self.host_map,
+            Routes {
+                host_map: self.host_map,
+                front: self.front,
+            },
         ) {
             Ok(answer) => answer,
             Err(HttpFailure::Status(why)) if info.optional => {

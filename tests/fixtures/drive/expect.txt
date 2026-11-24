@@ -46,6 +46,21 @@ exec-serve-crash-mid-run         mode=exec doc=serve-crash-mid-run exit=4 codes=
 # bytes across both runs: nothing on the host is touched.
 exec-map-host-full               mode=exec doc=map-host class=full exit=0 map-host=app.example.test hosts-unchanged=1
 exec-map-host-unmapped-full      mode=exec doc=map-host class=full exit=3 codes=navigation-failed map-host=none hosts-unchanged=1
+# TLS in front of a loopback stack: `--tls-host` fronts the mapped
+# hostname with a TLS endpoint the run starts for itself, so the page
+# loads as the port-less https origin. The secure-cookie page sets a
+# `__Secure-` cookie for `.app.example.test`, and its POST sees that
+# cookie and `Origin: https://login.app.example.test`. run.json records
+# the front, the launch pins exactly its leaf's SPKI hash (recomputed
+# with openssl from the public certificates the run tree keeps), the
+# tree holds no private key, and /etc/hosts holds the same bytes. The
+# same document with the mapping alone fails its goto; a second
+# hostname mapped onto a certificate the run never minted fails on the
+# certificate; and an environment proxy never carries a mapped name.
+exec-tls-host-full               mode=exec doc=tls-host class=full exit=0 secure-page=1 tls-host=login.app.example.test hosts-unchanged=1
+exec-tls-host-unfronted-full     mode=exec doc=tls-host class=full exit=3 codes=navigation-failed secure-page=1 map-host=login.app.example.test hosts-unchanged=1
+exec-tls-host-foreign-full       mode=exec doc=tls-host-foreign class=full exit=3 codes=navigation-failed,net::ERR_CERT_AUTHORITY_INVALID secure-page=1 tls=1 tls-host=login.app.example.test foreign-host=other.app.example.test hosts-unchanged=1
+exec-tls-host-proxied-full       mode=exec doc=tls-host-proxied class=full exit=3 codes=http-failed secure-page=1 tls-host=login.app.example.test env=ALL_PROXY:http://127.0.0.1:9 records=expect:9|ok,http:10|error
 exec-fail-expect                 mode=exec doc=fail-expect exit=1 witness=1
 exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero witness=3
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous

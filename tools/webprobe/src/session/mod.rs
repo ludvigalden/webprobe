@@ -792,6 +792,7 @@ fn launch(
         version: resolved.version(),
         mounts: &[],
         host_map: &[],
+        tls: None,
     };
     let outcome = launch_within(resolved, &cfg, shared);
     // The staged tree goes on every way out.

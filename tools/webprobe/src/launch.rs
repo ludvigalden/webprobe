@@ -58,6 +58,9 @@ pub(crate) fn drive(
         _ => None,
     };
     let mounts = realized.map(|run| run.binds.clone()).unwrap_or_default();
+    // The run's TLS front, when the run names TLS hostnames: minted and
+    // listening before the browser starts, stopped after it is gone.
+    let front = start_front(accepted, policy, shared)?;
     let cfg = LaunchConfig {
         binary: &resolved.path,
         class: resolved.class,
@@ -67,8 +70,19 @@ pub(crate) fn drive(
         version: resolved.version(),
         mounts: &mounts,
         host_map: &policy.host_map,
+        tls: front.as_ref(),
     };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
+    // What the front saw, once the browser that used it is gone; the
+    // listeners stop with it.
+    let traffic = front.as_ref().map(webprobe_driver::TlsFront::traffic);
+    drop(front);
+    if let Some(traffic) = traffic {
+        let recorded = crate::run::record(shared, |provenance| provenance.set_tls_traffic(traffic));
+        if driven.is_ok() {
+            recorded?;
+        }
+    }
     // The staged tree goes on every way out, whatever the profile it
     // holds: a reused profile is outside it and survives.
     let removed = remove_tree(&root);
@@ -77,6 +91,33 @@ pub(crate) fn drive(
     let outcome = driven?;
     removed.map_err(|error| Failure::infra(format!("launch: {}: {error}", root.display())))?;
     Ok(outcome)
+}
+
+/// Mint and start the run's TLS front for its `--tls-host` names, and
+/// record it: `run.json` gains `tls` (the hosts, the pinned SPKI hash,
+/// the certificates' digests and validity, each listener and its
+/// upstream), and the run tree keeps the public certificates under
+/// `tls/certificates.pem`. No private key is written anywhere.
+fn start_front(
+    accepted: &Accepted,
+    policy: &crate::run::RunPolicy,
+    shared: &Shared,
+) -> Result<Option<webprobe_driver::TlsFront>, Failure> {
+    if policy.tls_hosts.is_empty() {
+        return Ok(None);
+    }
+    let front = webprobe_driver::TlsFront::start(&policy.host_map, &policy.tls_hosts)
+        .map_err(|why| Failure::infra(format!("launch: {why}")))?;
+    let dir = accepted.tree.path().join("tls");
+    fs::create_dir_all(&dir)
+        .map_err(|error| Failure::infra(format!("launch: {}: {error}", dir.display())))?;
+    let file = dir.join("certificates.pem");
+    fs::write(&file, front.certificates_pem())
+        .map_err(|error| Failure::infra(format!("launch: {}: {error}", file.display())))?;
+    let mut record = front.record();
+    record["certificates"] = json!("tls/certificates.pem");
+    crate::run::record(shared, |provenance| provenance.set_tls(record))?;
+    Ok(Some(front))
 }
 
 /// The per-run browser tree under the state home:
@@ -373,6 +414,12 @@ fn browser(
         None => None,
     };
     let external = GrantLauncher { shared };
+    // The `http` step resolves as the browser does: a front's hostnames
+    // onto its listeners.
+    let rules = match cfg.tls {
+        Some(front) => front.browser_rules(cfg.host_map),
+        None => cfg.host_map.to_vec(),
+    };
     let mut execution = exec::Execution {
         program: &accepted.program,
         shared,
@@ -395,7 +442,8 @@ fn browser(
         providers: hosted,
         external: Some(&external),
         browser: Some(resolved.path.clone()),
-        host_map: &policy.host_map,
+        host_map: &rules,
+        front: cfg.tls,
     };
     let mut page = CdpPage::new(driver);
     let executed = exec::execute(&mut execution, &mut page);
@@ -531,6 +579,7 @@ fn engine_browser(
         external: Some(&external),
         browser: Some(resolved.path.clone()),
         host_map: &policy.host_map,
+        front: None,
     };
     let mut page = EnginePage::new(spawned);
     let executed = exec::execute(&mut execution, &mut page);

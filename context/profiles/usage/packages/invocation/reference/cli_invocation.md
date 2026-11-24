@@ -58,6 +58,7 @@ else `/tmp/webprobe`.
 | `--variant full\|headless-shell`     | which chromium build `class full` runs; the shell only by explicit selection, never automatically (`WEBPROBE_VARIANT`)                                                               |
 | `--engine chromium\|firefox\|webkit` | which engine `class full` runs, beside the class; `chromium` is the default, an engine never combines with `--variant` or `--browser-path` (`WEBPROBE_ENGINE`)                       |
 | `--map-host HOST=ADDRESS[:PORT]`     | resolves one exact hostname to an IPv4 loopback address in the browser and `http` steps, connecting to `PORT` when given; repeatable, each hostname once (see below)                 |
+| `--tls-host HOST`                    | reaches a mapped hostname over https through TLS the run terminates itself, in front of the plain-HTTP port its `--map-host` rule names; repeatable, each hostname once (see below) |
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot
@@ -99,6 +100,70 @@ the browser does, every redirect included, so no request for it leaves
 the loopback. `run.json` records the rules under `host_map` (each
 `host`, `address`, and `port`, `null` where the url's port is kept),
 and the launch's `argv` carries them after the `*.localhost` rule.
+
+## Reaching a mapped hostname over https
+
+A local stack usually answers plain HTTP, but a site written for its
+production origin needs the browser at `https://account.example.test/`:
+`__Secure-` and `Secure` cookies are only kept from an https origin,
+and an origin check compares against the port-less
+`https://account.example.test`. `--tls-host` gives the run exactly that
+without changing the stack or the host:
+
+```
+webprobe run --map-host account.example.test=127.0.0.1:8080 \
+             --tls-host account.example.test < journey.kdl
+```
+
+The run starts a TLS endpoint of its own on a free loopback port,
+resolves `account.example.test` onto it inside the browser, and relays
+the decrypted bytes unchanged to `127.0.0.1:8080`, the upstream the
+`--map-host` rule names: the stack sees the browser's own `Host`,
+`Origin` and `Cookie` headers, and the browser sees
+`https://account.example.test` with no port. `http` steps to the
+hostname take the same endpoint.
+
+Trust is scoped to the run and to its one certificate:
+
+- The certificates are made fresh for each run: a CA limited to
+  exactly the `--tls-host` names signs one certificate naming exactly
+  those names. Neither private key is ever written to disk; both live
+  only in the webprobe process for the run, and the CA's is discarded
+  once the certificate is signed.
+- The browser trusts that certificate by its public key's hash alone
+  (`--ignore-certificate-errors-spki-list`), never through a blanket
+  certificate-error switch and never through a trust store: nothing is
+  installed into the system, the user's NSS database or the profile.
+  Any other certificate still fails, so a second hostname mapped onto
+  another TLS server fails its navigation on the certificate.
+- The endpoint answers only a client asking for its own hostname, so
+  the pinned certificate never serves another name, and it speaks
+  TLS 1.3 and HTTP/1.1 only. A plain `http://` url for the hostname
+  reaches the endpoint and is refused.
+- `http` steps trust the run's CA for the `--tls-host` names alone,
+  with the ordinary certificate and hostname checks; every other
+  hostname keeps the public roots.
+
+Each `--tls-host` name needs a `--map-host` rule that names a port
+(the upstream's), and is given once; anything else is a usage error
+(exit 6) before stdin is read. Everything `--map-host` refuses is
+refused here too: a light document, an engine other than chromium,
+and a `lighthouse` step.
+
+`run.json` records the endpoint under `tls`: the `hosts`, the pinned
+`spki_sha256`, the certificates' `leaf_sha256` and `ca_sha256`, their
+`not_before` and `not_after` dates, `private_keys` (`memory`), each
+front's `listen` and `upstream` address, and, once the browser is
+gone, the endpoint's `traffic` (connections, refusals and the first
+refusal reasons). The public certificates are kept in the run
+directory as `tls/certificates.pem`, the certificate first, then the
+CA. The launch's `argv` resolves the hostname onto the endpoint and
+carries the one pin; `host_map` records the rules as given.
+
+A mapped hostname's `http` step never goes through a proxy named in
+the environment (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`), with or
+without `--tls-host`: the rule decides where it connects. Other
+hostnames use the environment's proxy as before.
 
 ## The document root
 

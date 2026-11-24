@@ -115,6 +115,16 @@ impl HostRule {
         })
     }
 
+    /// The same hostname onto `port` on `127.0.0.1`: where a TLS front
+    /// listens for it.
+    pub(crate) fn onto(&self, port: u16) -> HostRule {
+        HostRule {
+            host: self.host.clone(),
+            address: Ipv4Addr::LOCALHOST,
+            port: Some(port),
+        }
+    }
+
     /// The chromium resolver rule: the hostname, matched exactly, onto
     /// the target.
     pub(crate) fn chromium(&self) -> String {
