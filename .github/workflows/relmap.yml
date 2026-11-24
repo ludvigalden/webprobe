@@ -1,0 +1,51 @@
+# relmap: the checks, tests and releases this repository's map/
+# declares, run by relmap's reusable workflow on every push and pull
+# request. On a push to main whose checks and tests pass, `relmap
+# decide` says what to release; the workflow builds each release's
+# archives (map/delivery.kdl names them and the release-build below
+# writes them), mints its annotated tag, publishes its GitHub release
+# and verifies it, one release after another in decide's order. No tag
+# or archive is made by hand. What it runs and every input are
+# described in
+# https://github.com/ludvigalden/relmap/blob/main/.github/workflows/README.md
+name: relmap
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# One run per ref: a pull request's newer push cancels its older run;
+# a push to main waits, so a release is never cut off.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  relmap:
+    # relmap 0.4.0, by its commit: the workflow, its actions and the
+    # relmap it installs (that release's archive) are all of it.
+    uses: ludvigalden/relmap/.github/workflows/relmap.yml@93043fb5aaa399c7cdbb3d4bc1b7af0eaf8a3b0c # v0.4.0
+    # The most any of its jobs asks for: a called workflow gets no more
+    # than this, and each job asks only for its own part. Only the
+    # publish job writes contents; no job of this repository's runs
+    # pushes packages or logs in to a cloud, but GitHub refuses the
+    # whole run when a job of the called workflow asks for more than
+    # this grants.
+    permissions:
+      contents: write # tags and GitHub releases
+      actions: read # whether a release commit passed this workflow
+      packages: write # images on ghcr.io
+      id-token: write # npm provenance and the clouds' OIDC logins
+    secrets: inherit
+    with:
+      # The archives of each webprobe release: .github/release/dist.sh,
+      # on one runner per platform map/delivery.kdl declares, the
+      # oldest Ubuntu image so the binary asks for no newer glibc.
+      release-build: webprobe.dist
+      release-build-runs-on: '["ubuntu-22.04", "ubuntu-22.04-arm"]'
+      # A release whose files cannot be built fails the run instead of
+      # being skipped.
+      releases: "true"

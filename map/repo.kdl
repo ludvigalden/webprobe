@@ -5,6 +5,7 @@
 // the harnesses read.
 repo webprobe {
     import "$relmap/profiles/core/tools.kdl"
+    import "$relmap/profiles/github/tools.kdl"
     import "$relmap/profiles/kdl/profile.kdl"
     import "$relmap/profiles/node/tools.kdl"
     import "$relmap/profiles/ruby/profile.kdl"
