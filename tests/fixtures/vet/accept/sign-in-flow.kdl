@@ -7,20 +7,20 @@ probe "portal-sign-in" {
     import "submit-code.kdl" as=f
     page {
         goto "/sign-in"
-        style "role=button[name=\"Send code\"]" as=btn {
+        style #"role=button[name="Send code"]"# as=btn {
             props background-color color height
         }
         expect "${btn.background-color}" eq "rgb(31, 95, 153)" label="primary button"
         expect "${btn.height}" ge 44 label="button at least 44px"
         fill "label=Email" "${email}"
         response "**/api/sign-in/code" as=req {
-            click "role=button[name=\"Send code\"]"
+            click #"role=button[name="Send code"]"#
         }
         expect "${req.status}" eq 202
         wait "label=One-time code" visible
         text "role=status" as=notice
         expect "${notice}" starts-with "If the address" label="no account oracle"
-        provider inbox otp secret=#true as=code {
+        provider inbox otp as=code secret=#true {
             input to "${email}"
         }
         include f.submit-code as=sub {
@@ -34,7 +34,7 @@ probe "portal-sign-in" {
             is http-only eq #true
             is same-site eq "Lax"
         }
-        eval "document.cookie" reason="cookie visibility to page script" as=visible
+        eval "document.cookie" as=visible reason="cookie visibility to page script"
         expect "${visible}" not-contains "session" label="invisible to page script"
         http GET "/" as=ssr
         expect "${ssr.body}" contains "Signed in"

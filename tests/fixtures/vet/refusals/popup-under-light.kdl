@@ -1,1 +1,10 @@
-probe "popup-under-light" { class light; page { goto "https://a.test/"; popup "p" { click "css=a" }; expect "1" eq 1 } }
+probe "popup-under-light" {
+    class light
+    page {
+        goto "https://a.test/"
+        popup "p" {
+            click "css=a"
+        }
+        expect "1" eq 1
+    }
+}

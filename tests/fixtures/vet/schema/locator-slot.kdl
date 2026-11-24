@@ -1,1 +1,5 @@
-probe "n" { page { click "slot=nav-pill" } }
+probe "n" {
+    page {
+        click "slot=nav-pill"
+    }
+}

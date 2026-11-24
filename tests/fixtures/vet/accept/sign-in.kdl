@@ -3,17 +3,17 @@ fragment sign-in {
     wait-network-idle quiet-ms=500
     fill "label=Email" "${email}"
     response "**/api/internal/sign-in/code" as=requested {
-        click "role=button[name=\"Send code\"]"
+        click #"role=button[name="Send code"]"#
     }
     expect "${requested.status}" eq 202 label="code requested"
     wait "label=One-time code" visible
-    provider inbox otp secret=#true as=code {
+    provider inbox otp as=code secret=#true {
         input to "${email}"
     }
     fill "label=One-time code" "${code}"
     response "**/api/internal/sign-in/verify" as=verified {
-        click "role=button[name=\"Sign in\"]"
+        click #"role=button[name="Sign in"]"#
     }
     expect "${verified.status}" eq 204 label="code verified"
-    wait "role=heading[name=\"Signed in\"]" visible
+    wait #"role=heading[name="Signed in"]"# visible
 }

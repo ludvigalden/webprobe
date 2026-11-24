@@ -4,5 +4,9 @@ change protocol-headers-reworded {
     impact none
     touches "pkg/rs/driver"
     commit "438a1c5e90dcbd735e0bfce621625f89bfe57d60"
-    detail "The generated protocol module's per-file headers named the repository's cdp task and said not to edit; the task is gone and the module is maintained as source, so each header now says so. No code changes."
+    detail """
+        The generated protocol module's per-file headers named the repository's cdp \
+        task and said not to edit; the task is gone and the module is maintained as \
+        source, so each header now says so. No code changes.
+        """
 }

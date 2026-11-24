@@ -12,7 +12,8 @@ probe "hover-gates" {
         hover "css=#hover-trigger"
         wait "css=#hover-menu" visible
         text "css=#hover-menu" as=menu
-        expect "${menu}" eq "opened by pointer" label="a mouse-gated hover handler opens"
+        expect "${menu}" eq "opened by pointer" \
+                label="a mouse-gated hover handler opens"
         focus "css=#focus-trigger"
         wait "css=#focus-tip" visible
         text "css=#focus-tip" as=tip

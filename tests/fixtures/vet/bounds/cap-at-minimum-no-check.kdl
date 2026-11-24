@@ -1,4 +1,6 @@
 probe "b" {
     wait-cap 1001 reason="r"
-    page { wait-at-least 0 reason="r" }
+    page {
+        wait-at-least 0 reason="r"
+    }
 }

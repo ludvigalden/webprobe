@@ -5,7 +5,7 @@ probe "exec-text-ordinal-range" {
     base "{{BASE}}"
     page {
         goto "/"
-        text "text~=\"beta\"~5" as=spread
+        text #"text~="beta"~5"# as=spread
         expect "${spread}" eq "unreachable"
     }
 }

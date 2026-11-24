@@ -18,13 +18,16 @@ fragment header-policy {
 
 fragment absent-path {
     http GET "${origin}${path}" as=answer capture=#true
-    expect "${answer.status}" eq "${status}" label="the path answers the bound status, captured"
+    expect "${answer.status}" eq "${status}" \
+            label="the path answers the bound status, captured"
 }
 
 fragment response-headers {
     http GET "${origin}/" as=home
-    expect "${home.headers.content-security-policy}" eq "${csp}" label="the origin answers the bound CSP"
-    expect "${home.headers.strict-transport-security}" contains "max-age=" label="the origin pins HSTS"
+    expect "${home.headers.content-security-policy}" eq "${csp}" \
+            label="the origin answers the bound CSP"
+    expect "${home.headers.strict-transport-security}" contains "max-age=" \
+            label="the origin pins HSTS"
 }
 
 fragment serve-header-echo {
@@ -32,5 +35,6 @@ fragment serve-header-echo {
         header "X-Webprobe-Recipe" "header-policy"
     }
     expect "${echo.status}" eq 200 label="the echo path answers"
-    expect "${echo.body}" contains "header-policy" label="the request header reached the origin"
+    expect "${echo.body}" contains "header-policy" \
+            label="the request header reached the origin"
 }

@@ -1,1 +1,15 @@
-probe "b" { context a { persistent-profile "p"; extension "frags"; page { goto "https://a.test/"; expect "1" eq 1 } }; context b { page { goto "https://a.test/" } } }
+probe "b" {
+    context a {
+        persistent-profile "p"
+        extension "frags"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+    context b {
+        page {
+            goto "https://a.test/"
+        }
+    }
+}

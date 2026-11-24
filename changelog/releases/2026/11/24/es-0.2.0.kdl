@@ -1,10 +1,16 @@
 release es version="0.2.0" channel=stable {
     summary "Hostname mapping and TLS fronts in run"
-    paragraph "run in webprobe-core takes mapHost, resolving exact hostnames to loopback inside the run, and tlsHost, fronting those hostnames with run-scoped TLS; they pass --map-host and --tls-host, which webprobe 0.2.0 adds."
+    paragraph """
+        run in webprobe-core takes mapHost, resolving exact hostnames to loopback \
+        inside the run, and tlsHost, fronting those hostnames with run-scoped TLS; \
+        they pass --map-host and --tls-host, which webprobe 0.2.0 adds.
+        """
     includes map-host-loopback tls-host-front
     section added {
-        item "Map exact hostnames to loopback with the mapHost option" covers=map-host-loopback
-        item "Front a mapped hostname with run-scoped TLS using tlsHost" covers=tls-host-front
+        item "Map exact hostnames to loopback with the mapHost option" \
+                covers=map-host-loopback
+        item "Front a mapped hostname with run-scoped TLS using tlsHost" \
+                covers=tls-host-front
     }
     sealed at="37b0825126f7ac9aa22ee76d1f5aa1634d83fbfa"
 }

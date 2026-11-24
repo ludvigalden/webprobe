@@ -1,1 +1,5 @@
-probe "n" { page { wait-at-least 200 } }
+probe "n" {
+    page {
+        wait-at-least 200
+    }
+}

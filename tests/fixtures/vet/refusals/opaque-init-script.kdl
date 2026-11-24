@@ -1,1 +1,10 @@
-probe "b" { class light; context { init-script "window.x=1" reason="r"; page { goto "https://a.test/"; expect "1" eq 1 } } }
+probe "b" {
+    class light
+    context {
+        init-script "window.x=1" reason="r"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

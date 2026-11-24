@@ -1,1 +1,11 @@
-probe "b" { matrix { axis width 320 1280; axis scheme "light" "dark"; page { viewport "${width}" 900; goto "https://a.test/"; expect "1" eq 1 } } }
+probe "b" {
+    matrix {
+        axis width 320 1280
+        axis scheme "light" "dark"
+        page {
+            viewport "${width}" 900
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

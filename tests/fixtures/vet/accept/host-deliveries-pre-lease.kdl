@@ -6,10 +6,11 @@ probe "host-deliveries-pre-lease" {
     param dir "assets/deliver"
     context main {
         init-script file="assets/clock.js" reason="frozen calendar"
-        route "**/app.js" fulfill content-type="text/javascript" body-file="${dir}/app.js"
+        route "**/app.js" fulfill body-file="${dir}/app.js" \
+                content-type="text/javascript"
         page {
             goto "https://site.example.test/"
-            http POST "https://site.example.test/api" body-file="${dir}/body.json" as=answer
+            http POST "https://site.example.test/api" as=answer body-file="${dir}/body.json"
             expect "${answer.status}" eq 200
             matrix {
                 axis name "avatar"

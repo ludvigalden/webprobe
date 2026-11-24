@@ -1,0 +1,70 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "aa032e07cffbd6aa80b34f0088e78297c06f3948"
+      ],
+      "id": "cgroup-v1-enforcement",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "195412b13df8c3d2f6ad69b32e54d77fab0a7561"
+      ],
+      "id": "map-host-loopback",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "47b9f6a99046a5673b4e754db1a31fe65044f129"
+      ],
+      "id": "present-relmap-version",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "06716439de218c64e7b7ddf909648ba7b940bd6e"
+      ],
+      "id": "serve-ipv4-only-host",
+      "via": [
+        "pkg/rs/ext",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "5ce5247f8ca97252479ddce584182f405982e07b"
+      ],
+      "id": "tls-host-front",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "heads": [
+    "5ce5247f8ca97252479ddce584182f405982e07b"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:2935bb625fff4aab923de67788830ea15132cefb6ecd07ce6a25f800710754be",
+  "line": "webprobe",
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "5ce5247f8ca97252479ddce584182f405982e07b",
+  "release": "changelog/releases/2026/11/24/webprobe-0.2.0.kdl",
+  "schema": 1,
+  "version": "0.2.0"
+}

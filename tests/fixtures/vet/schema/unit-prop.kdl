@@ -1,1 +1,5 @@
-probe "n" { page { expect "${b.height}" ge 44 unit=px } }
+probe "n" {
+    page {
+        expect "${b.height}" ge 44 unit=px
+    }
+}

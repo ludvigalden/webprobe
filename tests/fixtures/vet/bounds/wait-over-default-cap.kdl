@@ -1,3 +1,5 @@
 probe "b" {
-    page { wait-at-least 1200 reason="over the default cap, under the ceiling" }
+    page {
+        wait-at-least 1200 reason="over the default cap, under the ceiling"
+    }
 }

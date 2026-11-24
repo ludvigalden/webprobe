@@ -1,1 +1,10 @@
-probe "b" { class light; page { goto "https://a.test/"; viewport 800 600; emulate touch=#true; text "text=Example" as=t; expect "${t}" contains "Example" } }
+probe "b" {
+    class light
+    page {
+        goto "https://a.test/"
+        viewport 800 600
+        emulate touch=#true
+        text "text=Example" as=t
+        expect "${t}" contains "Example"
+    }
+}

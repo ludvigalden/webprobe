@@ -12,20 +12,24 @@ probe "exec-tls-host" {
     page {
         goto "/"
         url as=where
-        expect "${where}" eq "https://login.app.example.test/" label="the page keeps the port-less https origin"
+        expect "${where}" eq "https://login.app.example.test/" \
+                label="the page keeps the port-less https origin"
         cookies "__Secure-x" as=kept
         expect "${kept.value}" eq "1" label="the __Secure- cookie was kept"
         expect "${kept.domain}" eq ".app.example.test" label="for the parent domain"
         expect "${kept.secure}" eq "true" label="as a Secure cookie"
-        click "role=button[name=\"Check\"]"
+        click #"role=button[name="Check"]"#
         wait "testid=verdict" visible
         text "testid=origin" as=origin
-        expect "${origin}" eq "https://login.app.example.test" label="the POST carried the port-less https origin"
+        expect "${origin}" eq "https://login.app.example.test" \
+                label="the POST carried the port-less https origin"
         text "testid=cookie" as=sent
         expect "${sent}" eq "__Secure-x=1" label="the cookie rode the next request"
         text "testid=verdict" as=verdict
-        expect "${verdict}" eq "accepted" label="the stack accepted the origin and the cookie"
+        expect "${verdict}" eq "accepted" \
+                label="the stack accepted the origin and the cookie"
         http GET "https://login.app.example.test/" as=direct
-        expect "${direct.status}" eq 200 label="the http step reached the stack through the front"
+        expect "${direct.status}" eq 200 \
+                label="the http step reached the stack through the front"
     }
 }

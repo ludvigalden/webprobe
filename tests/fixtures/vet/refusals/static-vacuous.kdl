@@ -1,1 +1,6 @@
-probe "b" { page { goto "https://a.test/"; text "css=h1" as=t } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        text "css=h1" as=t
+    }
+}

@@ -14,10 +14,6 @@ schema webprobe version="0" {
 
     node provider-spec role=declaration type=ProviderDecl profile=providers {
         field name arg=0
-        identity {
-            domain providers
-            compose qualified-name name
-        }
         field command {
             from {
                 child command {
@@ -46,6 +42,10 @@ schema webprobe version="0" {
                     args
                 }
             }
+        }
+        identity {
+            domain providers
+            compose qualified-name name
         }
         children command min-occurs=1 max-occurs=1
         children env-pass max-occurs=1

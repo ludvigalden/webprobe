@@ -1,5 +1,10 @@
 probe "b" {
     root "sub"
     import "frags/f.kdl" as=f
-    page { include f.go { input url "https://a.test/" }; expect "1" eq 1 }
+    page {
+        include f.go {
+            input url "https://a.test/"
+        }
+        expect "1" eq 1
+    }
 }

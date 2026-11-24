@@ -6,11 +6,16 @@
 repo webprobe {
     adopt core.gitignore core.gitattributes
 
-    track "Cargo.toml" "Cargo.lock" ".cargo/config.toml" "pkg/rs/*/Cargo.toml" "pkg/rs/*/src/" "pkg/es/package.json"
-    track "pkg/es/pnpm-workspace.yaml" "pkg/es/pnpm-lock.yaml" "pkg/es/tsconfig.base.json" "pkg/es/*/package.json"
-    track "pkg/es/*/tsconfig.json" "pkg/es/*/src/" "tools/*/Cargo.toml" "tools/*/src/" "tests/tools/*/Cargo.toml"
-    track "tests/tools/*/src/" "tests/tools/*/tests/" "tests/tools/*/build.rs" "tests/tools/*/testtool.flexbin.yaml"
-    track "tests/fixtures/" "schema/" "map/" "changelog/" "context/" "context.internal/" "CHANGELOG.md" "README.md"
+    track "Cargo.toml" "Cargo.lock" ".cargo/config.toml" "pkg/rs/*/Cargo.toml" \
+            "pkg/rs/*/src/" "pkg/es/package.json"
+    track "pkg/es/pnpm-workspace.yaml" "pkg/es/pnpm-lock.yaml" \
+            "pkg/es/tsconfig.base.json" "pkg/es/*/package.json"
+    track "pkg/es/*/tsconfig.json" "pkg/es/*/src/" "tools/*/Cargo.toml" \
+            "tools/*/src/" "tests/tools/*/Cargo.toml"
+    track "tests/tools/*/src/" "tests/tools/*/tests/" "tests/tools/*/build.rs" \
+            "tests/tools/*/testtool.flexbin.yaml"
+    track "tests/fixtures/" "schema/" "map/" "changelog/" "context/" \
+            "context.internal/" "CHANGELOG.md" "README.md"
     track "LICENSE" ".prettierignore" ".github/"
 
     // The old skip_dirs: only what is never committed (vendor/ is

@@ -7,6 +7,6 @@
 // fragment's or the guard's is still vacuous, so a journey keeps at
 // least one claim of its own.
 fragment console-clean {
-    console level=error as=errors
+    console as=errors level=error
     expect "${errors.count}" eq 0 label="no console errors"
 }

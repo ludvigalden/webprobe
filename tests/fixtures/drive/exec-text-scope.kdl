@@ -7,7 +7,7 @@ probe "exec-text-scope" {
     page {
         goto "/"
         list "css=ul" as=rows {
-            field "leaf" text of="text~=\"beta\""
+            field "leaf" text of=#"text~="beta""#
         }
         expect "1" eq 1
     }

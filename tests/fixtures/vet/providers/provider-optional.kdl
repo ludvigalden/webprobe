@@ -1,7 +1,7 @@
 probe "provider-optional" {
     class light
     page {
-        provider inbox otp as=code optional=#true
+        provider inbox otp optional=#true as=code
         expect "${code}" eq "1"
     }
 }

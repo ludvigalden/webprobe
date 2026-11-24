@@ -1,1 +1,5 @@
-probe "n" { page { fill "placeholder=Email" "a" } }
+probe "n" {
+    page {
+        fill "placeholder=Email" "a"
+    }
+}

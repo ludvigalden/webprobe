@@ -1,1 +1,8 @@
-probe "b" { class light; page { goto "https://a.test/"; emulate locale="sv-SE" timezone="Europe/Stockholm" javascript=#false; expect "1" eq 1 } }
+probe "b" {
+    class light
+    page {
+        goto "https://a.test/"
+        emulate javascript=#false locale="sv-SE" timezone="Europe/Stockholm"
+        expect "1" eq 1
+    }
+}

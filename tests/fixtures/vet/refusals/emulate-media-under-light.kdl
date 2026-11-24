@@ -1,1 +1,7 @@
-probe "b" { class light; page { emulate color-scheme=dark; expect "1" eq 1 } }
+probe "b" {
+    class light
+    page {
+        emulate color-scheme=dark
+        expect "1" eq 1
+    }
+}

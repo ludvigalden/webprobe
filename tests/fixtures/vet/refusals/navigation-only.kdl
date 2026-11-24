@@ -1,1 +1,5 @@
-probe "x" { page { goto "https://a.test/" } }
+probe "x" {
+    page {
+        goto "https://a.test/"
+    }
+}

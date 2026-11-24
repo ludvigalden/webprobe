@@ -11,7 +11,8 @@ schema webprobe version="0" {
 
         enum Overflow {
             member fail description="More items than limit= fails the step"
-            member elide description="Items past limit= are skipped and declared as an elision"
+            member elide \
+                    description="Items past limit= are skipped and declared as an elision"
         }
 
         object Each {

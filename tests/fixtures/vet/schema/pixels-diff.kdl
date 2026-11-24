@@ -1,1 +1,5 @@
-probe "n" { page { pixels "${shot}" diff } }
+probe "n" {
+    page {
+        pixels "${shot}" diff
+    }
+}

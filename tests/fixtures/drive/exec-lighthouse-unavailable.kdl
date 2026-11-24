@@ -6,7 +6,7 @@ probe "lighthouse-unavailable" {
     reserve memory-mib=2048 cores=2.5
     base "{{BASE}}"
     page {
-        lighthouse "http://127.0.0.1:1/" categories="performance" as=scores
+        lighthouse "http://127.0.0.1:1/" as=scores categories="performance"
         expect "1" eq 1
     }
 }

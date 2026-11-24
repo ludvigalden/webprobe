@@ -8,6 +8,7 @@ probe "http-capture" {
         http GET "/absent" as=absent capture=#true
         expect "${absent.status}" eq 404 label="the absent path answers 404, captured"
         http GET "/" as=home
-        expect "${home.headers.content-type}" contains "text/html" label="the response headers ride the capture"
+        expect "${home.headers.content-type}" contains "text/html" \
+                label="the response headers ride the capture"
     }
 }

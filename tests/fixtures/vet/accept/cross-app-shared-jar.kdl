@@ -53,39 +53,49 @@ probe "cross-app-shared-jar" {
         expect "${own.status}" eq 200 label="portal API acts as its own person"
         expect "${across.status}" eq 401 label="other organisation refused"
         clear-cookies
-        set-cookie "portal-session" "${dc.value}" domain="localhost" path="/" secure=#true http-only=#true same-site="Lax"
+        set-cookie "portal-session" "${dc.value}" domain="localhost" path="/" \
+                secure=#true http-only=#true same-site=Lax
         page portal {
             reload wait-until=load
             text "css=h1" as=swapped
-            expect "${swapped}" eq "Sign in" label="desk session under the portal name signs nobody in"
+            expect "${swapped}" eq "Sign in" \
+                    label="desk session under the portal name signs nobody in"
         }
         clear-cookies
-        set-cookie "portal-session" "${pc.value}" domain="localhost" path="/" secure=#true http-only=#true same-site="Lax"
-        set-cookie "desk-session" "${dc.value}" domain="localhost" path="/" secure=#true http-only=#true same-site="Lax"
+        set-cookie "portal-session" "${pc.value}" domain="localhost" path="/" \
+                secure=#true http-only=#true same-site=Lax
+        set-cookie "desk-session" "${dc.value}" domain="localhost" path="/" secure=#true \
+                http-only=#true same-site=Lax
         page foreign {
             goto "${foreign}/attack"
-            cookies url="${foreign}/" as=foreign-jar
-            expect "${foreign-jar.count}" eq 0 label="the foreign site has no cookies of its own"
-            eval "fetch('http://localhost:8889/api/internal/sign-in/code',{method:'POST',mode:'no-cors',credentials:'include'}).catch(()=>{})" reason="cross-site credentialed write from a foreign page" as=fired
+            cookies as=foreign-jar url="${foreign}/"
+            expect "${foreign-jar.count}" eq 0 \
+                    label="the foreign site has no cookies of its own"
+            eval "fetch('http://localhost:8889/api/internal/sign-in/code',{method:'POST',mode:'no-cors',credentials:'include'}).catch(()=>{})" \
+                    as=fired reason="cross-site credentialed write from a foreign page"
             provider recorder posts as=from-foreign {
                 input origin "${foreign}"
             }
-            expect "${from-foreign.count}" eq 1 label="the cross-site write reached the portal"
-            expect "${from-foreign.carried-session}" eq #false label="SameSite=Lax kept the session cookie off it"
+            expect "${from-foreign.count}" eq 1 \
+                    label="the cross-site write reached the portal"
+            expect "${from-foreign.carried-session}" eq #false \
+                    label="SameSite=Lax kept the session cookie off it"
         }
         close-page foreign
     }
     context deployed {
         viewport 1280 900
         cookies as=fresh
-        expect "${fresh.count}" eq 0 label="a second context starts with its own empty jar"
+        expect "${fresh.count}" eq 0 \
+                label="a second context starts with its own empty jar"
         page hosted-portal {
             include consumer.sign-in as=hosted-in {
                 input origin "http://portal.localhost"
                 input email "${member}"
             }
         }
-        cookies url="http://desk.localhost/" as=desk-view
-        expect "${desk-view.count}" eq 0 label="host-only portal cookie is absent for the desk hostname"
+        cookies as=desk-view url="http://desk.localhost/"
+        expect "${desk-view.count}" eq 0 \
+                label="host-only portal cookie is absent for the desk hostname"
     }
 }

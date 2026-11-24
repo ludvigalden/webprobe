@@ -1,3 +1,5 @@
 probe "b" {
-    page { wait-at-least 0x1771 reason="r" }
+    page {
+        wait-at-least 0x1771 reason="r"
+    }
 }

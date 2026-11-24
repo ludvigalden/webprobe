@@ -1,1 +1,8 @@
-probe "b" { page { goto "https://a.test/"; count "css=a" as=n; eval "fetch('/x/' + ${missing})" reason="r"; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        count "css=a" as=n
+        eval "fetch('/x/' + ${missing})" reason="r"
+        expect "1" eq 1
+    }
+}

@@ -1,5 +1,5 @@
 probe "serve-form-both" {
-    serve "site" as=site command="server.py"
+    serve "site" command="server.py" as=site
     page {
         expect "1" eq 1
     }

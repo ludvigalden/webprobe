@@ -1,1 +1,7 @@
-probe "b" { import "frags/imports.kdl" as=i; page { include i.x; expect "1" eq 1 } }
+probe "b" {
+    import "frags/imports.kdl" as=i
+    page {
+        include i.x
+        expect "1" eq 1
+    }
+}

@@ -1,1 +1,9 @@
-probe "b" { context { page { goto "https://a.test/"; expect "1" eq 1 }; viewport 800 600 } }
+probe "b" {
+    context {
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+        viewport 800 600
+    }
+}

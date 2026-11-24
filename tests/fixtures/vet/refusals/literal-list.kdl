@@ -1,1 +1,9 @@
-probe "b" { page { goto "https://a.test/"; each "a,b" as=x limit=2 { print "${x}" }; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        each "a,b" as=x limit=2 {
+            print "${x}"
+        }
+        expect "1" eq 1
+    }
+}

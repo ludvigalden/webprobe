@@ -8,10 +8,14 @@ probe "shell-run" {
         viewport 400 300
         goto "shot.html"
         wait "css=#stack" visible timeout-ms=5000
-        style "css=#swatch-left" as=left-style { props "background-color" }
-        expect "${left-style.background-color}" eq "rgb(255, 255, 255)" label="computed style names the white swatch"
-        screenshot scope=viewport as=vp
-        pixels "${vp}" sample at="50,150" as=white
-        expect "${white}" eq "rgb(255, 255, 255)" label="the shot samples the same swatch"
+        style "css=#swatch-left" as=left-style {
+            props "background-color"
+        }
+        expect "${left-style.background-color}" eq "rgb(255, 255, 255)" \
+                label="computed style names the white swatch"
+        screenshot as=vp scope=viewport
+        pixels "${vp}" sample as=white at="50,150"
+        expect "${white}" eq "rgb(255, 255, 255)" \
+                label="the shot samples the same swatch"
     }
 }

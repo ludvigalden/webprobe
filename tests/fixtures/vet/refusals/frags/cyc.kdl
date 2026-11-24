@@ -1,2 +1,6 @@
-fragment a { include b }
-fragment b { include a }
+fragment a {
+    include b
+}
+fragment b {
+    include a
+}

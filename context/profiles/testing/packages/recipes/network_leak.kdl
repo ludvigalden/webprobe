@@ -14,5 +14,6 @@ fragment network-leak {
     goto "${path}"
     wait-network-idle quiet-ms=250
     count "${control-marker}" as=proof
-    expect "${proof}" eq 1 label="the control request landed inside the allowed origin"
+    expect "${proof}" eq 1 \
+            label="the control request landed inside the allowed origin"
 }

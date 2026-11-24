@@ -7,8 +7,8 @@ probe "exec-console" {
     page {
         goto "/"
         console as=lines
-        console level=error as=errors
-        console level=error pattern="error line" as=matched
+        console as=errors level=error
+        console as=matched level=error pattern="error line"
         expect "${lines.count}" eq 4
         expect "${lines[3]}" contains "error line"
         expect "${errors.count}" eq 1

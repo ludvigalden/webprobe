@@ -7,10 +7,11 @@ probe "axe" {
     class full
     page {
         goto "http://127.0.0.1:61000/"
-        axe tags="wcag2aa" as=violations
+        axe as=violations tags="wcag2aa"
         expect "${violations.count}" eq 0
-        axe "css=#main" tags="wcag2a,best-practices" as=scoped show=value
-        lighthouse "http://127.0.0.1:61000/" categories="performance,accessibility" threshold=90 as=scores show=value
+        axe "css=#main" as=scoped show=value tags="wcag2a,best-practices"
+        lighthouse "http://127.0.0.1:61000/" as=scores show=value \
+                categories="performance,accessibility" threshold=90
         expect "${scores.count}" ge 1
     }
 }

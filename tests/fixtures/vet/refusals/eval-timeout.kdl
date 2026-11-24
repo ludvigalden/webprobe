@@ -1,1 +1,7 @@
-probe "b" { page { goto "https://a.test/"; eval "1" reason="r" timeout-ms=6000 as=x; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        eval "1" timeout-ms=6000 as=x reason="r"
+        expect "1" eq 1
+    }
+}

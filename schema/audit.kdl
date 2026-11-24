@@ -9,7 +9,7 @@ schema webprobe version="0" {
         // One or more comma-separated kebab-case names: axe rule tags
         // (`wcag2aa`) or Lighthouse category ids (`best-practices`).
         string AuditNames {
-            pattern #"^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$"#
+            pattern "^[a-z0-9]+(-[a-z0-9]+)*(,[a-z0-9]+(-[a-z0-9]+)*)*$"
         }
 
         object Axe {

@@ -1,1 +1,10 @@
-probe "b" { page { goto "https://a.test/"; list "css=a" as=links; each "${links}" as=l limit=5 { click "${l}" }; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=a" as=links
+        each "${links}" as=l limit=5 {
+            click "${l}"
+        }
+        expect "1" eq 1
+    }
+}

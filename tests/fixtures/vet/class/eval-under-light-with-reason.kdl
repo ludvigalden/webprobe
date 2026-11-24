@@ -2,7 +2,7 @@ probe "hero-fits" {
     class light reason="the eval reads no layout"
     page {
         goto "https://site.example.test/"
-        eval "document.title" reason="title read" as=t
+        eval "document.title" as=t reason="title read"
         expect "${t}" ne ""
     }
 }

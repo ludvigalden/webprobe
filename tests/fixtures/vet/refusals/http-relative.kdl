@@ -1,1 +1,6 @@
-probe "b" { context { http GET "/api" as=r; expect "${r.status}" eq 200 } }
+probe "b" {
+    context {
+        http GET "/api" as=r
+        expect "${r.status}" eq 200
+    }
+}

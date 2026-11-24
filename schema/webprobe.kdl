@@ -18,13 +18,13 @@ schema webprobe version="0" {
 
     types {
         string Ident {
-            pattern #"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"#
+            pattern "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
         }
 
         // Captures, params, loop variables and matrix axes share one
         // namespace and one spelling.
         string VarName {
-            pattern #"^[a-z][a-z0-9]*(-[a-z0-9]+)*$"#
+            pattern "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
         }
 
         string Label {
@@ -53,15 +53,15 @@ schema webprobe version="0" {
         // A health-check path on a serve origin: absolute, one path, no
         // query or fragment.
         string HealthPath {
-            pattern #"^/[A-Za-z0-9._~!$&'()*+,;=:@/-]*$"#
+            pattern "^/[A-Za-z0-9._~!$&'()*+,;=:@/-]*$"
         }
 
         // Init-script bodies are opaque: a `${` anywhere in one is
         // refused at bind. An `eval` script is a Template instead —
         // ${name.path} interpolates before delivery.
         string Script {
-            min-length 1
             pattern #"^([^$]|\$[^{])*\$?$"#
+            min-length 1
         }
 
         string KeyChord {
@@ -88,11 +88,18 @@ schema webprobe version="0" {
             member not-contains
             member starts-with
             member ends-with
-            member matches description="Regular expression, whole-string unless anchored otherwise"
+            member matches \
+                    description="Regular expression, whole-string unless anchored otherwise"
             member not-matches
-            member in description="Refused at vet; a list-typed actual compares under count-eq and contains-any"
-            member count-eq description="List length equals the expected operand, one nonnegative integer"
-            member contains-any description="List holds at least one expected item; the candidate is a scalar or a list, equality per eq"
+            member in description="""
+                Refused at vet; a list-typed actual compares under count-eq and contains-any
+                """
+            member count-eq \
+                    description="List length equals the expected operand, one nonnegative integer"
+            member contains-any description="""
+                List holds at least one expected item; the candidate is a scalar or a list, \
+                equality per eq
+                """
         }
 
         // The one comparison form: expect, if, until, retry-until and
@@ -124,13 +131,14 @@ schema webprobe version="0" {
     // The provider manifest is selected by its file name, or explicitly
     // with `--profile providers`.
     profile providers {
-        match {
-            file-name "webprobe-providers.kdl"
-        }
         roots {
             allow ProviderDecl
         }
+        match {
+            file-name "webprobe-providers.kdl"
+        }
     }
 
-    reference FragmentRef target=FragmentDef codec=Name lookup=fragments qualification=imported-or-context
+    reference FragmentRef target=FragmentDef codec=Name lookup=fragments \
+            qualification=imported-or-context
 }

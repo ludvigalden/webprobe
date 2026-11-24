@@ -1,1 +1,7 @@
-probe "b" { glob "host/*.png" as=shots; page { goto "https://a.test/"; expect "${shots}" count-eq 1 } }
+probe "b" {
+    glob "host/*.png" as=shots
+    page {
+        goto "https://a.test/"
+        expect "${shots}" count-eq 1
+    }
+}

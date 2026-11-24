@@ -6,8 +6,10 @@ probe "exec-tls-host-proxied" {
     class full
     page {
         http GET "https://login.app.example.test/" as=fronted
-        expect "${fronted.status}" eq 200 label="the fronted hostname bypassed the proxy"
+        expect "${fronted.status}" eq 200 \
+                label="the fronted hostname bypassed the proxy"
         http GET "{{BASE}}/" as=unmapped
-        expect "${unmapped.status}" eq 200 label="unreachable: an unmapped hostname takes the proxy"
+        expect "${unmapped.status}" eq 200 \
+                label="unreachable: an unmapped hostname takes the proxy"
     }
 }

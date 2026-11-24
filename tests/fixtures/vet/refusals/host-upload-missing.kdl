@@ -1,1 +1,7 @@
-probe "b" { page { goto "https://a.test/"; upload "css=#file" "host/missing.bin"; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        upload "css=#file" "host/missing.bin"
+        expect "1" eq 1
+    }
+}

@@ -17,7 +17,8 @@ probe "popup" {
             }
         }
         expect "${heading}" eq "Child" label="the popup's steps ran on the popup"
-        expect "${child-url}" contains "/child.html" label="the popup loaded its own document"
+        expect "${child-url}" contains "/child.html" \
+                label="the popup loaded its own document"
         text "css=#status" as=status
         expect "${status}" eq "told" label="the opener is current after the block"
         popup "linked" timeout-ms=10000 {
@@ -26,8 +27,10 @@ probe "popup" {
                 url as=linked-url
             }
         }
-        expect "${linked-url}" contains "via=link" label="a target=_blank link binds as a popup"
+        expect "${linked-url}" contains "via=link" \
+                label="a target=_blank link binds as a popup"
         title as=after
-        expect "${after}" eq "opener" label="the opener is current after the second block"
+        expect "${after}" eq "opener" \
+                label="the opener is current after the second block"
     }
 }

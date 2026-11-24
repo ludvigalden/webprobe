@@ -1,1 +1,7 @@
-probe "n" { page { each "${l}" as=x { print "${x}" } } }
+probe "n" {
+    page {
+        each "${l}" as=x {
+            print "${x}"
+        }
+    }
+}

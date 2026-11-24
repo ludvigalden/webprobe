@@ -9,7 +9,8 @@ probe "nav-pill" {
             emulate color-scheme="${scheme}"
             goto "/"
             overflow-x as=ov
-            expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+            expect "${ov.scroll-width}" le "${ov.client-width}" \
+                    label="no horizontal overflow"
             style "testid=nav-pill" as=pill {
                 props font-weight color
             }

@@ -8,7 +8,8 @@
 fragment optional-obstruction {
     remove "${banner}" optional=#true
     text "${target}" as=content
-    expect "${content}" contains "${needle}" label="content readable past the obstruction"
+    expect "${content}" contains "${needle}" \
+            label="content readable past the obstruction"
 }
 
 fragment measured-delay {

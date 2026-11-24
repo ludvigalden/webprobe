@@ -10,14 +10,17 @@ fragment viewport-reflow {
     goto "${path}"
     wait-fonts
     overflow-x as=reflow
-    expect "${reflow.scroll-width}" le "${reflow.client-width}" label="no horizontal overflow"
+    expect "${reflow.scroll-width}" le "${reflow.client-width}" \
+            label="no horizontal overflow"
 }
 
 fragment player-geometry {
     box "${player}" as=player-box
     expect "${player-box.width}" gt 0 label="the player has width"
-    expect "${player-box.height}" le "${max-height}" label="the player stays inside the height budget"
+    expect "${player-box.height}" le "${max-height}" \
+            label="the player stays inside the height budget"
     box "${lead}" as=lead-box
     box "${aside}" as=aside-box
-    expect "${lead-box.y}" approx "${aside-box.y}" tol=2 label="the pair stays side by side"
+    expect "${lead-box.y}" approx "${aside-box.y}" tol=2 \
+            label="the pair stays side by side"
 }

@@ -19,5 +19,6 @@ fragment reflow-cell {
     goto "${path}"
     wait-fonts
     overflow-x as=reflow
-    expect "${reflow.scroll-width}" le "${reflow.client-width}" label="no horizontal overflow"
+    expect "${reflow.scroll-width}" le "${reflow.client-width}" \
+            label="no horizontal overflow"
 }

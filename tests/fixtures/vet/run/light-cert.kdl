@@ -2,7 +2,8 @@ probe "run-light-cert" {
     class light
     base "https://site.example.test"
     context {
-        client-cert "https://site.example.test" cert-file="cert/client.pem" key-file="cert/client.key"
+        client-cert "https://site.example.test" cert-file="cert/client.pem" \
+                key-file="cert/client.key"
         page {
             goto "/"
             text "css=h1" as=title

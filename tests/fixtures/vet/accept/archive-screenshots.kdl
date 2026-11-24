@@ -9,8 +9,8 @@ probe "archive-shots" {
             goto "${url}" timeout-ms=90000
             wait-network-idle quiet-ms=2000
             remove "css=#wm-ipp-base" optional=#true
-            screenshot scope=viewport as=view show=path
-            screenshot scope=full as=whole show=path
+            screenshot as=view show=path scope=viewport
+            screenshot as=whole show=path scope=full
             count "css=body" as=bodies
             expect "${bodies}" eq 1 label="page rendered"
         }

@@ -1,1 +1,5 @@
-probe "n" { page { emulate color-scheme="sepia" } }
+probe "n" {
+    page {
+        emulate color-scheme="sepia"
+    }
+}

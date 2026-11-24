@@ -81,7 +81,8 @@ schema webprobe version="0" {
     }
 
     node let role=record type=Let {
-        parents probe context page group if else each repeat retry-until fragment in-frame matrix
+        parents probe context page group if else each repeat retry-until fragment \
+                in-frame matrix
         field name arg=0
         field value arg=1
         field secret property=secret

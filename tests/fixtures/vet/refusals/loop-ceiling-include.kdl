@@ -1,1 +1,15 @@
-probe "b" { import "frags/loop.kdl" as=f; matrix { axis width 320 640 1280 1920; axis tone "a" "b" "c" "d" "e"; page { viewport "${width}" 900; goto "https://a.test/"; print "${tone}"; repeat 5 { include f.poll } } } }
+probe "b" {
+    import "frags/loop.kdl" as=f
+    matrix {
+        axis width 320 640 1280 1920
+        axis tone "a" "b" "c" "d" "e"
+        page {
+            viewport "${width}" 900
+            goto "https://a.test/"
+            print "${tone}"
+            repeat 5 {
+                include f.poll
+            }
+        }
+    }
+}

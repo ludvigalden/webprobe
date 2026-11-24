@@ -7,7 +7,7 @@ probe "screenshot-animations" {
     class full
     page {
         goto "http://127.0.0.1:61000/"
-        screenshot scope=viewport animations=disabled as=shot
+        screenshot as=shot scope=viewport animations=disabled
         expect "1" eq 1
     }
 }

@@ -6,7 +6,7 @@ probe "axe-toolchain" {
     page {
         viewport 800 600
         goto "a11y-clean.html"
-        axe tags="wcag2a" as=violations
+        axe as=violations tags="wcag2a"
         expect "1" eq 1
     }
 }

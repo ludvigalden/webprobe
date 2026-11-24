@@ -10,27 +10,29 @@ probe "exec-shot" {
         viewport 400 300
         goto "shot.html"
         wait "css=#stack" visible timeout-ms=5000
-        screenshot scope=viewport as=vp
-        screenshot scope=full as=whole
-        screenshot target="css=#swatch-left" as=elem
+        screenshot as=vp scope=viewport
+        screenshot as=whole scope=full
+        screenshot as=elem target="css=#swatch-left"
         box "css=#swatch-left" as=left
         screenshot as=region show=path {
             rect "${left.x}" "${left.y}" "${left.width}" "${left.height}"
         }
-        pixels "${vp}" sample at="50,150" as=white
+        pixels "${vp}" sample as=white at="50,150"
         expect "${white}" eq "rgb(255, 255, 255)" label="the left swatch samples white"
-        pixels "${vp}" sample at="350,150" as=black
+        pixels "${vp}" sample as=black at="350,150"
         expect "${black}" eq "rgb(0, 0, 0)" label="the right swatch samples black"
         pixels "${vp}" dominant as=dom
         expect "${dom}" eq "rgb(255, 255, 255)" label="white dominates the viewport"
-        pixels "${vp}" contrast fg="#000000" bg="#ffffff" as=ratio
+        pixels "${vp}" contrast as=ratio fg="#000000" bg="#ffffff"
         expect "${ratio}" eq "21.00" label="black on white is the maximum contrast"
-        pixels "${region}" sample at="5,5" as=corner
-        expect "${corner}" eq "rgb(255, 255, 255)" label="the region shot crops to the swatch"
-        screenshot target="css=#swatch-right" as=masked {
+        pixels "${region}" sample as=corner at="5,5"
+        expect "${corner}" eq "rgb(255, 255, 255)" \
+                label="the region shot crops to the swatch"
+        screenshot as=masked target="css=#swatch-right" {
             mask "css=#swatch-right"
         }
-        pixels "${masked}" sample at="40,150" as=masked-sample
-        expect "${masked-sample}" eq "rgb(0, 0, 0)" label="the mask painted the swatch black"
+        pixels "${masked}" sample as=masked-sample at="40,150"
+        expect "${masked-sample}" eq "rgb(0, 0, 0)" \
+                label="the mask painted the swatch black"
     }
 }

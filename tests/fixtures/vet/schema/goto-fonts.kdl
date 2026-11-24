@@ -1,1 +1,5 @@
-probe "n" { page { goto "/" fonts=#true } }
+probe "n" {
+    page {
+        goto "/" fonts=#true
+    }
+}

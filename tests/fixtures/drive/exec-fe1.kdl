@@ -7,7 +7,8 @@ probe "exec-fe1" {
     base "{{BASE}}"
     page {
         goto "reads.html"
-        eval "document.querySelector('#pill').getBoundingClientRect().width" reason="hero width read" as=w
+        eval "document.querySelector('#pill').getBoundingClientRect().width" as=w \
+                reason="hero width read"
         expect "${w}" eq "200" label="the pill is 200 css pixels wide"
     }
 }

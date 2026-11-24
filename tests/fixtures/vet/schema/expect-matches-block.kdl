@@ -1,1 +1,7 @@
-probe "n" { page { expect "${s}" matches { path "/" } } }
+probe "n" {
+    page {
+        expect "${s}" matches {
+            path "/"
+        }
+    }
+}

@@ -1,1 +1,5 @@
-probe "n" { page { clear-cookies name="session" } }
+probe "n" {
+    page {
+        clear-cookies name="session"
+    }
+}

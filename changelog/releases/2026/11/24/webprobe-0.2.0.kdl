@@ -1,17 +1,27 @@
 release webprobe version="0.2.0" channel=stable {
     summary "Hostname mapping, TLS fronts, cgroup v1 hosts"
-    paragraph "run maps exact hostnames to loopback with --map-host and fronts them with run-scoped TLS with --tls-host, webprobe runs on hosts that mount cgroup v1, the static server serves on IPv4-only hosts, and --version presents relmap's version."
-    includes cgroup-v1-enforcement map-host-loopback present-relmap-version protocol-headers-reworded serve-ipv4-only-host tls-host-front
+    paragraph """
+        run maps exact hostnames to loopback with --map-host and fronts them with \
+        run-scoped TLS with --tls-host, webprobe runs on hosts that mount cgroup v1, \
+        the static server serves on IPv4-only hosts, and --version presents relmap's \
+        version.
+        """
+    includes cgroup-v1-enforcement map-host-loopback present-relmap-version \
+            protocol-headers-reworded serve-ipv4-only-host tls-host-front
     section added {
         item "Map exact hostnames to loopback with --map-host" covers=map-host-loopback
-        item "Front a mapped hostname with run-scoped TLS using --tls-host" covers=tls-host-front
-        item "Run on hosts that mount cgroup v1, with kernel limits kept" covers=cgroup-v1-enforcement
+        item "Front a mapped hostname with run-scoped TLS using --tls-host" \
+                covers=tls-host-front
+        item "Run on hosts that mount cgroup v1, with kernel limits kept" \
+                covers=cgroup-v1-enforcement
     }
     section changed {
-        item "Present relmap's version of webprobe in --version" covers=present-relmap-version
+        item "Present relmap's version of webprobe in --version" \
+                covers=present-relmap-version
     }
     section fixed {
-        item "Serve on IPv4 alone where a host has no IPv6 loopback" covers=serve-ipv4-only-host
+        item "Serve on IPv4 alone where a host has no IPv6 loopback" \
+                covers=serve-ipv4-only-host
     }
     sealed at="37b0825126f7ac9aa22ee76d1f5aa1634d83fbfa"
 }

@@ -7,9 +7,10 @@ probe "nav-fragment-kept" {
     base "${site}"
     page {
         goto "exec.html"
-        eval "(window.__kept = 'kept', 'set')" reason="mark the document before the hop" as=marked
+        eval "(window.__kept = 'kept', 'set')" as=marked \
+                reason="mark the document before the hop"
         goto "exec.html#two" timeout-ms=5000
-        eval "String(window.__kept)" reason="the same document survived the hop" as=kept
+        eval "String(window.__kept)" as=kept reason="the same document survived the hop"
         expect "${kept}" eq "kept" label="the fragment goto kept the document"
     }
 }

@@ -4,7 +4,7 @@
 // that would have passed fails as infrastructure by name.
 probe "serve-crash-mid-run" {
     class light
-    serve command="tests/fixtures/serve/crash.py" as=app health="/healthz"
+    serve command="tests/fixtures/serve/crash.py" health="/healthz" as=app
     page {
         goto "${app}/"
         text "testid=serve-marker" as=marker

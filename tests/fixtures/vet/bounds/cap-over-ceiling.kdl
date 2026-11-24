@@ -1,4 +1,6 @@
 probe "b" {
     wait-cap 5001 reason="r"
-    page { goto "https://a.test/" }
+    page {
+        goto "https://a.test/"
+    }
 }
