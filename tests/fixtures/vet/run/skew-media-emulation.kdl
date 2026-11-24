@@ -1,0 +1,12 @@
+// The media-emulation boundary: the plan accepts a full-default
+// document that emulates a color scheme, and the driver's
+// identity-derived declaration (a light binary under a chromium launch
+// shape) refuses the emulation at the boundary, before any
+// element-reaching dispatch.
+probe "skew-media-emulation" {
+    page {
+        emulate color-scheme="dark"
+        url as=where
+        expect "${where}" eq "about:blank"
+    }
+}
