@@ -63,6 +63,13 @@ pub fn start(
                 .to_owned(),
         ));
     }
+    if !cfg.host_map.is_empty() {
+        return Err(Error::Protocol(
+            "the engines take no resolver rules, so a launch mapping hostnames cannot be an \
+             engine one"
+                .to_owned(),
+        ));
+    }
     let port = lightpanda::pick_port(&grant.id().to_string())?;
     // Both engines refuse a profile directory that does not stand
     // (firefox exits 1 naming "Could not find profile folder"), and

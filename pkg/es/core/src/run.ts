@@ -30,6 +30,13 @@ export interface RunOptions extends ResolveOptions {
 	class?: "light" | "full";
 	/** The directory imports and host paths resolve under (`--root`). */
 	root?: string;
+	/**
+	 * Hostnames the browser resolves to an IPv4 loopback address, each
+	 * `"ADDRESS"` or `"ADDRESS:PORT"` (`--map-host HOST=…`), for example
+	 * `{ "app.example.test": "127.0.0.1:8080" }`. Exact hostnames only,
+	 * chromium only; the binary refuses anything else as usage.
+	 */
+	mapHost?: Record<string, string>;
 	/** The report level (`--level`; default `steps`). */
 	level?: Level;
 	/** The call's timeout. On expiry the child is interrupted, then killed. */
@@ -74,6 +81,9 @@ export async function run(
 	}
 	if (options.class !== undefined) {
 		argv.push("--class", options.class);
+	}
+	for (const [host, target] of Object.entries(options.mapHost ?? {})) {
+		argv.push("--map-host", `${host}=${target}`);
 	}
 	for (const [name, value] of Object.entries(options.set ?? {})) {
 		if (isSecret(value)) {

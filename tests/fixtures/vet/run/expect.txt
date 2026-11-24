@@ -110,3 +110,28 @@ cert-runs-symlink      4     -      doc=full-cert.kdl certs=1 verb=run install=c
 cert-non-root          4     -      doc=full-cert.kdl certs=1 verb=run install=chromium user=nobody granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused: a non-root caller cannot" stderr-also="kernel.apparmor_restrict_unprivileged_userns="
 cert-override          4     -      doc=full-cert.kdl verb=run full=stub granted=no outcome=none source=override launched=no inuse=none stderr="policy-write-refused: a client certificate needs a managed install"
 cert-light-refused     2     full-only-under-light  doc=light-cert.kdl verb=run granted=no outcome=none
+
+# Hostname mapping. `--map-host HOST=ADDRESS[:PORT]` points one exact
+# hostname at an IPv4 loopback address inside chromium's resolver and
+# the `http` step's. Each spelling is judged as the flag parses, and
+# the set before stdin is read: a non-loopback, IPv6 or malformed
+# target, a pattern, a host under localhost, a port outside 1..=65535,
+# a hostname mapped twice and an engine that takes no resolver rules
+# are usage, with no run tree. A light document, and a document whose
+# `lighthouse` step runs a browser of its own, are usage after vet,
+# before any lease. A launched run passes the rules to chromium after
+# the `*.localhost` rule and records them in run.json.
+map-host-not-loopback  6     -      doc=light.kdl args="run --map-host app.example.test=10.0.0.1" runs=0 stderr="not a loopback address"
+map-host-ipv6          6     -      doc=light.kdl args="run --map-host app.example.test=[::1]:8080" runs=0 stderr="IPv6 target is not supported"
+map-host-no-target     6     -      doc=light.kdl args="run --map-host app.example.test" runs=0 stderr="expected HOST=ADDRESS[:PORT]"
+map-host-pattern       6     -      doc=light.kdl args="run --map-host *.example.test=127.0.0.1" runs=0 stderr="never a pattern"
+map-host-localhost     6     -      doc=light.kdl args="run --map-host app.localhost=127.0.0.1" runs=0 stderr="under localhost"
+map-host-numeric       6     -      doc=light.kdl args="run --map-host 10.0.0.1=127.0.0.1" runs=0 stderr="numeric label"
+map-host-single-label  6     -      doc=light.kdl args="run --map-host app=127.0.0.1" runs=0 stderr="single label"
+map-host-uppercase     6     -      doc=light.kdl args="run --map-host App.example.test=127.0.0.1" runs=0 stderr="lowercase"
+map-host-port-zero     6     -      doc=light.kdl args="run --map-host app.example.test=127.0.0.1:0" runs=0 stderr="not a port in 1..=65535"
+map-host-twice         6     -      doc=light.kdl args="run --map-host app.example.test=127.0.0.1 --map-host app.example.test=127.0.0.2:8080" runs=0 stderr="mapped more than once"
+map-host-engine        6     -      doc=full.kdl args="run --engine firefox --map-host app.example.test=127.0.0.1" runs=0 stderr="cannot combine with --engine firefox"
+map-host-light         6     -      doc=light.kdl verb=run args="run --map-host app.example.test=127.0.0.1" granted=no outcome=none stderr="runs on class light"
+map-host-lighthouse    6     -      doc=full-lighthouse.kdl verb=run args="run --map-host app.example.test=127.0.0.1" granted=no outcome=none stderr="the `lighthouse` step at <stdin>:7:9"
+map-host-recorded      4     -      doc=full.kdl verb=run full=cdpstub args="run --map-host app.example.test=127.0.0.1:8080 --map-host api.example.test=127.0.0.2" granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" run-json="MAP *.localhost 127.0.0.1,MAP app.example.test 127.0.0.1:8080,MAP api.example.test 127.0.0.2" run-json-also="host_map"

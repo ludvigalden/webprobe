@@ -757,10 +757,12 @@ fn run_record(
             "run.json lists unpersisted {listed:?} (expected {unpersisted:?})"
         ));
     }
-    if let Some(needle) = case.option("run-json")
-        && !String::from_utf8_lossy(bytes).contains(needle)
-    {
-        problems.push(format!("run.json lacks {needle:?}"));
+    for key in ["run-json", "run-json-also"] {
+        if let Some(needle) = case.option(key)
+            && !String::from_utf8_lossy(bytes).contains(needle)
+        {
+            problems.push(format!("run.json lacks {needle:?}"));
+        }
     }
 }
 

@@ -203,6 +203,13 @@ impl Provenance {
         self.value["serves"] = serde_json::Value::Array(serves);
     }
 
+    /// The `--map-host` rules the browser resolved under: each
+    /// hostname, its loopback address, and its port (`null` where the
+    /// url's own port is kept).
+    pub(crate) fn set_host_map(&mut self, rules: Vec<serde_json::Value>) {
+        self.value["host_map"] = serde_json::Value::Array(rules);
+    }
+
     pub(crate) fn set_memory_peak(&mut self, bytes: Option<u64>) {
         self.value["peaks"]["memory_bytes"] = json!(bytes);
     }

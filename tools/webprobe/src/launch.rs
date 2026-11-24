@@ -66,6 +66,7 @@ pub(crate) fn drive(
         extension: extension.as_deref(),
         version: resolved.version(),
         mounts: &mounts,
+        host_map: &policy.host_map,
     };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
     // The staged tree goes on every way out, whatever the profile it
@@ -394,6 +395,7 @@ fn browser(
         providers: hosted,
         external: Some(&external),
         browser: Some(resolved.path.clone()),
+        host_map: &policy.host_map,
     };
     let mut page = CdpPage::new(driver);
     let executed = exec::execute(&mut execution, &mut page);
@@ -528,6 +530,7 @@ fn engine_browser(
         providers: hosted,
         external: Some(&external),
         browser: Some(resolved.path.clone()),
+        host_map: &policy.host_map,
     };
     let mut page = EnginePage::new(spawned);
     let executed = exec::execute(&mut execution, &mut page);

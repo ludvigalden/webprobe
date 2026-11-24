@@ -369,6 +369,12 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("prompt_ms="))
                 .and_then(|ms| ms.parse::<u64>().ok()),
+            map_host: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("map-host="))
+                .map(str::to_owned),
+            hosts_unchanged: row.options.iter().any(|o| o == "hosts-unchanged=1"),
             serve_healthy: row.options.iter().any(|o| o == "serve-healthy=1"),
             har: row
                 .options
@@ -596,6 +602,13 @@ struct Case {
     /// The bound, in ms, the interrupted result's duration must not
     /// exceed: promptness against the cancelled wait's own timeout.
     prompt_ms: Option<u64>,
+    /// The hostname an exec case maps onto its page with `--map-host`,
+    /// `HOST=127.0.0.1:<page port>`, and that run.json must record
+    /// exactly; `none` passes no rule and demands no record.
+    map_host: Option<String>,
+    /// `/etc/hosts` must hold the same bytes, or stay absent, across
+    /// the run.
+    hosts_unchanged: bool,
 }
 
 fn drive(
@@ -796,6 +809,7 @@ fn identity(grant: &webprobe_lease::Grant<'_>, browser: &Browser) -> Result<Iden
             extension: None,
             version: None,
             mounts: &[],
+            host_map: &[],
         };
         let line = webprobe_driver::launch::version_probe(grant, &cfg)
             .and_then(|probe| probe.line())
@@ -821,6 +835,7 @@ fn connect(
         extension: None,
         version: browser.version.as_deref(),
         mounts: &[],
+        host_map: &[],
     };
     let who = identity(grant, browser).map_err(DriverError::Protocol)?;
     webprobe_driver::launch::start(grant, &cfg).and_then(|spawned| spawned.connect(who))
@@ -1460,6 +1475,7 @@ fn launch_cfg<'a>(browser: &'a Browser, home: &'a Path, profile: &'a Path) -> La
         extension: None,
         version: browser.version.as_deref(),
         mounts: &[],
+        host_map: &[],
     }
 }
 
@@ -2098,6 +2114,19 @@ fn exec_case(
         extra_args.push("--browser-path".to_owned());
         extra_args.push(stub.to_string_lossy().into_owned());
     }
+    // A mapping case points its hostname at the page's own loopback
+    // port: the document reaches the page by that name alone.
+    let page_port = page
+        .url
+        .trim_end_matches('/')
+        .rsplit(':')
+        .next()
+        .and_then(|port| port.parse::<u16>().ok())
+        .ok_or_else(|| format!("the page url {:?} names no port", page.url))?;
+    if let Some(host) = case.map_host.as_deref().filter(|host| *host != "none") {
+        extra_args.push("--map-host".to_owned());
+        extra_args.push(format!("{host}=127.0.0.1:{page_port}"));
+    }
     if case.broken_stub {
         // Resolves, then dies at launch: the run's own launch failure.
         let stub = dir.join("chrome-broken");
@@ -2207,7 +2236,13 @@ fn exec_case(
     let standing: Vec<PathBuf> = fs::read_dir(&runs_root)
         .map(|entries| entries.flatten().map(|e| e.path()).collect())
         .unwrap_or_default();
+    let hosts_before = case.hosts_unchanged.then(hosts_file).transpose()?;
     let (output, stderr) = invoke(&doc)?;
+    if let Some(before) = hosts_before
+        && hosts_file()? != before
+    {
+        return Err("/etc/hosts changed across the run".to_owned());
+    }
     if let Some(holder) = holder {
         let (held, held_err) = holder
             .join()
@@ -2372,6 +2407,9 @@ fn exec_case(
     if let Some(count) = case.serves {
         check_serves(&record, count)?;
     }
+    if let Some(host) = &case.map_host {
+        check_host_map(&record, host, page_port)?;
+    }
     if case.serve_healthy {
         check_serve_health(&record)?;
     }
@@ -2404,6 +2442,56 @@ fn exec_case(
         executed,
         output.stdout.len()
     );
+    Ok(())
+}
+
+/// `/etc/hosts` as bytes, `None` where the host has none: the mapping
+/// cases demand it stand byte for byte across a run.
+fn hosts_file() -> Result<Option<Vec<u8>>, String> {
+    match fs::read("/etc/hosts") {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("/etc/hosts: {error}")),
+    }
+}
+
+/// The run record of a mapping case: exactly the one rule the case
+/// passed, onto the page's port, and the launch argv carrying it after
+/// the `*.localhost` rule; `none` demands no rule recorded or passed.
+fn check_host_map(record: &Value, host: &str, port: u16) -> Result<(), String> {
+    let argv: Vec<&str> = record["browser"]["launch"]["argv"]
+        .as_array()
+        .map(|argv| argv.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let rules: Vec<&str> = argv
+        .iter()
+        .filter_map(|arg| arg.strip_prefix("--host-resolver-rules="))
+        .collect();
+    if host == "none" {
+        if !record["host_map"].is_null() {
+            return Err(format!(
+                "an unmapped run recorded host_map {}",
+                record["host_map"]
+            ));
+        }
+        if rules != ["MAP *.localhost 127.0.0.1"] {
+            return Err(format!("an unmapped run launched with rules {rules:?}"));
+        }
+        return Ok(());
+    }
+    let want = json!([{ "host": host, "address": "127.0.0.1", "port": port }]);
+    if record["host_map"] != want {
+        return Err(format!(
+            "run.json host_map is {}, not {want}",
+            record["host_map"]
+        ));
+    }
+    let rule = format!("MAP *.localhost 127.0.0.1,MAP {host} 127.0.0.1:{port}");
+    if rules != [rule.as_str()] {
+        return Err(format!(
+            "the launch carried rules {rules:?}, not [{rule:?}]"
+        ));
+    }
     Ok(())
 }
 

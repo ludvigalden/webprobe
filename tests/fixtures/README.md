@@ -54,7 +54,8 @@ The options are:
   privileges, which the root suite run has.
 - `unpersisted=<file,…>` names run-tree record files that must be
   absent, and that `run.json` must list under `unpersisted`.
-- `run-json=` gives text `run.json` must contain.
+- `run-json=` gives text `run.json` must contain; `run-json-also=` is
+  a second such text.
 - `witness=<pair>` or `witness=<code>` marks the vet case that
   constructs a precedence pair or reaches an exit row; the ledger must
   list it as `binary` with this case.

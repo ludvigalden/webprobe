@@ -459,6 +459,7 @@ impl Runner<'_> {
             providers: Some(&mut callback),
             external: Some(&external),
             browser: Some(self.browser.clone()),
+            host_map: &[],
         };
         interrupt::lock(self.shared).session_running = Some(id.to_owned());
         // A stale trip from an earlier command must not cut this one's

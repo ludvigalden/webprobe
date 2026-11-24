@@ -7,30 +7,36 @@ use std::process::ExitStatus;
 use std::time::{Duration, Instant};
 
 use crate::Error;
+use crate::hostmap::HostRule;
 
 /// How long the port file may take to appear.
 const READY_CAP: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(200);
 
 /// The chromium arguments: headless, an ephemeral debug port named in
-/// the port file, the caller's profile directory, and the unpacked
-/// extension the document named, loaded through `--load-extension`
-/// (branded Chrome dropped the switch; Chrome for Testing and Chromium
-/// keep it). `--no-sandbox` is passed only when the caller runs as
-/// root, where chromium's sandbox cannot work; the run record declares
-/// the posture either way.
+/// the port file, the caller's profile directory, the resolver rules,
+/// and the unpacked extension the document named, loaded through
+/// `--load-extension` (branded Chrome dropped the switch; Chrome for
+/// Testing and Chromium keep it). `--no-sandbox` is passed only when
+/// the caller runs as root, where chromium's sandbox cannot work; the
+/// run record declares the posture either way.
 pub(crate) fn argv(
     user_data_dir: &Path,
     extension: Option<&Path>,
+    host_map: &[HostRule],
 ) -> (Vec<String>, Option<&'static str>) {
+    // `*.localhost` is loopback by construction, never by resolver
+    // luck: the first rule pins every such host to loopback, ports
+    // untouched. The caller's rules follow, each one exact hostname
+    // onto a loopback target; a hostname never overlaps the first
+    // rule, because a mapping under `localhost` is refused.
+    let mut rules = vec!["MAP *.localhost 127.0.0.1".to_owned()];
+    rules.extend(host_map.iter().map(HostRule::chromium));
     let mut argv = vec![
         "--headless=new".to_owned(),
         "--remote-debugging-port=0".to_owned(),
         format!("--user-data-dir={}", user_data_dir.display()),
-        // `*.localhost` is loopback by construction, never by resolver
-        // luck: the mapping pins every such host to loopback, ports
-        // untouched.
-        "--host-resolver-rules=MAP *.localhost 127.0.0.1".to_owned(),
+        format!("--host-resolver-rules={}", rules.join(",")),
     ];
     if let Some(dir) = extension {
         // The three switches, as the extension-testing stack passes

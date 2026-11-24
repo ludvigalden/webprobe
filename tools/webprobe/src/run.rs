@@ -60,6 +60,17 @@ pub(crate) struct RunArgs {
     /// every cell; the cells left unrun are declared elisions
     #[arg(long)]
     bail: bool,
+    /// Resolve one exact hostname to an IPv4 loopback address inside
+    /// the browser, and send its connections to PORT when one is given,
+    /// for example `--map-host app.example.test=127.0.0.1:8080`;
+    /// repeatable, each hostname once. Never a pattern and never a
+    /// non-loopback address; chromium only. Nothing on the host changes
+    #[arg(
+        long = "map-host",
+        value_name = "HOST=ADDRESS[:PORT]",
+        value_parser = webprobe_driver::HostRule::parse
+    )]
+    host_map: Vec<webprobe_driver::HostRule>,
 }
 
 /// One `--class` spelling: the two classes there are.
@@ -117,11 +128,29 @@ fn set_of(word: &str) -> Result<(String, String), String> {
 }
 
 /// How the caller shaped the run beyond the document: its `--set`
-/// bindings and whether `--bail` stops a matrix at its first
-/// non-passing cell.
+/// bindings, whether `--bail` stops a matrix at its first non-passing
+/// cell, and the `--map-host` rules the browser resolves under.
 pub(crate) struct RunPolicy {
     pub(crate) sets: Vec<(String, String)>,
     pub(crate) bail: bool,
+    pub(crate) host_map: Vec<webprobe_driver::HostRule>,
+}
+
+/// The `--map-host` rules as a set: each hostname once, and only
+/// under chromium, the one engine that takes resolver rules.
+fn host_map_usage(
+    rules: &[webprobe_driver::HostRule],
+    engine: crate::browsers::Engine,
+) -> Result<(), String> {
+    webprobe_driver::hostmap::distinct(rules).map_err(|why| format!("--map-host: {why}"))?;
+    if !rules.is_empty() && engine != crate::browsers::Engine::Chromium {
+        return Err(format!(
+            "--map-host maps hostnames inside chromium, so it cannot combine with --engine {}, \
+             whose browser takes no resolver rules",
+            engine.spelling()
+        ));
+    }
+    Ok(())
 }
 
 /// A `--lease-timeout` spelling in milliseconds.
@@ -175,6 +204,14 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
             return Exit::Usage;
         }
     };
+    // The hostname rules are judged as a set before stdin is read:
+    // a hostname mapped twice, or rules an engine cannot take, are
+    // command-line misuse whatever the document holds.
+    if let Err(message) = host_map_usage(&args.host_map, engine) {
+        crate::decide_usage(shared, &message);
+        eprintln!("webprobe: {message}");
+        return Exit::Usage;
+    }
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
@@ -202,6 +239,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                 let policy = RunPolicy {
                     sets: args.sets.clone(),
                     bail: args.bail,
+                    host_map: args.host_map.clone(),
                 };
                 launched(
                     &accepted,
@@ -297,6 +335,42 @@ fn launched(
                 overrides.engine.spelling()
             )));
         }
+    }
+    // Hostname rules reach chromium's resolver and the `http` step's
+    // alone: the light backend takes none, and a `lighthouse` step's
+    // own browser is outside the launch they configure, so a run that
+    // would reach a mapped name around them never starts.
+    if !policy.host_map.is_empty() {
+        if accepted.class == Class::Light {
+            return Err(Failure::usage(
+                "--map-host maps hostnames inside chromium, but the document runs on class \
+                 light, whose browser takes no resolver rules; nothing is launched"
+                    .to_owned(),
+            ));
+        }
+        if let Some(site) = crate::exec::lighthouse_sites(&accepted.program.body).first() {
+            return Err(Failure::usage(format!(
+                "--map-host cannot reach the browser the `lighthouse` step at {}:{}:{} runs \
+                 itself, so a mapped hostname would resolve outside the mapping there; nothing \
+                 is launched",
+                if site
+                    .path
+                    .ends_with(&format!(".webprobe-input-{}.kdl", accepted.tree.id()))
+                {
+                    "<stdin>"
+                } else {
+                    site.path.as_str()
+                },
+                site.line,
+                site.column
+            )));
+        }
+        let records = policy
+            .host_map
+            .iter()
+            .map(webprobe_driver::HostRule::record)
+            .collect();
+        record(shared, |provenance| provenance.set_host_map(records))?;
     }
     let resolved = match resolve::resolve(accepted.class, overrides) {
         Ok((resolved, lock)) => {
