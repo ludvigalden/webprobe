@@ -550,10 +550,12 @@ fn kill_reclaim_lightpanda(dir: &Path, scopes: &mut Vec<PathBuf>) -> Result<(), 
         let cgroup = fs::read_to_string(format!("/proc/{}/cgroup", dead.standin))
             .map_err(|e| format!("the server's cgroup: {e}"))?;
         let scope_name = format!("/{}.scope", dead.id);
-        if !cgroup
-            .lines()
-            .any(|l| l.starts_with("0::") && l.ends_with(&scope_name))
-        {
+        // `0::PATH` on cgroup v2, `ID:CONTROLLERS:PATH` on a v1 host.
+        if !cgroup.lines().any(|l| {
+            l.splitn(3, ':')
+                .nth(2)
+                .is_some_and(|path| path.ends_with(&scope_name))
+        }) {
             return Err(format!("the server runs in {cgroup:?}, not {scope_name}"));
         }
         victim.child.kill().map_err(|e| e.to_string())?;

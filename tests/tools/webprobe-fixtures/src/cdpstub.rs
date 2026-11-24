@@ -83,10 +83,13 @@ pub fn main(mode: &str, args: &[String]) -> ExitCode {
 fn scoped() -> Result<(), String> {
     let cgroup =
         std::fs::read_to_string("/proc/self/cgroup").map_err(|e| format!("cgroup: {e}"))?;
-    match cgroup
-        .lines()
-        .any(|l| l.starts_with("0::") && l.contains("/webprobe.slice/") && l.ends_with(".scope"))
-    {
+    // `0::PATH` on cgroup v2; `ID:CONTROLLERS:PATH` per hierarchy on a
+    // v1 host, where the scope lives in the controllers' trees.
+    match cgroup.lines().any(|l| {
+        l.splitn(3, ':')
+            .nth(2)
+            .is_some_and(|path| path.contains("/webprobe.slice/") && path.ends_with(".scope"))
+    }) {
         true => Ok(()),
         false => Err("unscoped".to_owned()),
     }
