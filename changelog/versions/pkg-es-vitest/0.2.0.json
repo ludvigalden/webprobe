@@ -1,0 +1,45 @@
+{
+  "artifacts": [
+    "es-vitest-source"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "195412b13df8c3d2f6ad69b32e54d77fab0a7561"
+      ],
+      "id": "map-host-loopback",
+      "via": [
+        "pkg/es/core",
+        "build",
+        "pkg/es/vitest"
+      ]
+    },
+    {
+      "commits": [
+        "5ce5247f8ca97252479ddce584182f405982e07b"
+      ],
+      "id": "tls-host-front",
+      "via": [
+        "pkg/es/core",
+        "build",
+        "pkg/es/vitest"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "pkg-es-vitest",
+  "heads": [
+    "5ce5247f8ca97252479ddce584182f405982e07b"
+  ],
+  "id": "@ludvigalden/webprobe-vitest",
+  "identity": "blake3:9f90a24dd8e73a0202df8ae5893d7df80b38c7e949eb182cdef471b12bad5d91",
+  "line": "es",
+  "path": "pkg/es/vitest",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "5ce5247f8ca97252479ddce584182f405982e07b",
+  "release": "changelog/releases/2026/11/24/es-0.2.0.kdl",
+  "schema": 1,
+  "version": "0.2.0"
+}

@@ -1,0 +1,41 @@
+{
+  "artifacts": [
+    "es-core-source"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "195412b13df8c3d2f6ad69b32e54d77fab0a7561"
+      ],
+      "id": "map-host-loopback",
+      "via": [
+        "pkg/es/core"
+      ]
+    },
+    {
+      "commits": [
+        "5ce5247f8ca97252479ddce584182f405982e07b"
+      ],
+      "id": "tls-host-front",
+      "via": [
+        "pkg/es/core"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "pkg-es-core",
+  "heads": [
+    "5ce5247f8ca97252479ddce584182f405982e07b"
+  ],
+  "id": "@ludvigalden/webprobe-core",
+  "identity": "blake3:328beee850ba7989585f6ac2b2372ce70e6ed27cacd7ab66c95db8c2c666866b",
+  "line": "es",
+  "path": "pkg/es/core",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "5ce5247f8ca97252479ddce584182f405982e07b",
+  "release": "changelog/releases/2026/11/24/es-0.2.0.kdl",
+  "schema": 1,
+  "version": "0.2.0"
+}
