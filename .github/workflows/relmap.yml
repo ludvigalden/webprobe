@@ -13,7 +13,6 @@ name: relmap
 on:
   push:
     branches: [main]
-  pull_request:
 
 # One run per ref: a pull request's newer push cancels its older run;
 # a push to main waits, so a release is never cut off.
