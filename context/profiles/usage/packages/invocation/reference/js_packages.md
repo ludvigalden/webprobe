@@ -56,7 +56,8 @@ webprobe releases its lease, then killed. The outcome is a typed value:
 
 A usage error (6) is thrown as a programmer error instead, because no
 document was judged. `mapHost` passes `--map-host` rules, hostname to
-`ADDRESS[:PORT]` (see `cli_invocation.md`). Any other code is a contract error. A `kdl`
+`ADDRESS[:PORT]`, and `tlsHost` passes `--tls-host` names (see
+`cli_invocation.md`). Any other code is a contract error. A `kdl`
 template tag quotes interpolated values safely; secrets go through
 `set`, never into the document text.
 

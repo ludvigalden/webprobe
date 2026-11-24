@@ -210,6 +210,19 @@ impl Provenance {
         self.value["host_map"] = serde_json::Value::Array(rules);
     }
 
+    /// The run's TLS front: its hosts, the pinned SPKI hash, the
+    /// certificates' digests, validity and file, and each listener with
+    /// its upstream.
+    pub(crate) fn set_tls(&mut self, front: serde_json::Value) {
+        self.value["tls"] = front;
+    }
+
+    /// What the TLS front's listeners saw over the run: connections,
+    /// refusals, and the first refusal reasons.
+    pub(crate) fn set_tls_traffic(&mut self, traffic: serde_json::Value) {
+        self.value["tls"]["traffic"] = traffic;
+    }
+
     pub(crate) fn set_memory_peak(&mut self, bytes: Option<u64>) {
         self.value["peaks"]["memory_bytes"] = json!(bytes);
     }

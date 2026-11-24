@@ -63,10 +63,10 @@ pub fn start(
                 .to_owned(),
         ));
     }
-    if !cfg.host_map.is_empty() {
+    if !cfg.host_map.is_empty() || cfg.tls.is_some() {
         return Err(Error::Protocol(
-            "the engines take no resolver rules, so a launch mapping hostnames cannot be an \
-             engine one"
+            "the engines take no resolver rules and no pinned certificate, so a launch mapping \
+             hostnames cannot be an engine one"
                 .to_owned(),
         ));
     }

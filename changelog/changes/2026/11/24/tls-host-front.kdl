@@ -1,0 +1,10 @@
+change tls-host-front {
+    summary "Front a mapped hostname with run-scoped TLS using --tls-host"
+    category added
+    impact public
+    touches "tools/webprobe" "pkg/rs/driver" "pkg/es/core"
+    commit "5ce5247f8ca97252479ddce584182f405982e07b"
+    detail "A local stack answering plain HTTP could be mapped to its production hostname, but the browser still saw an http origin, so Secure and __Secure- cookies were dropped and origin checks against the port-less https origin failed. run --tls-host HOST now fronts a --map-host hostname with TLS the run terminates itself on a loopback listener, relaying the bytes unchanged to the port the rule names, so the page loads as https://HOST/. The certificates are minted per run, a CA limited to the named hostnames signing one leaf; no private key is written, and chromium trusts the leaf by its SPKI hash alone, with no blanket certificate switch and nothing installed in a trust store. The listener answers only its own hostname. http steps reach the same listener and trust the run's CA for those names alone. A name without a --map-host rule, a rule without a port and a name given twice are refused as usage. run.json records the front under tls and the run tree keeps the public certificates. A mapped hostname's http step no longer goes through a proxy named in the environment."
+    note "pkg/es/core" "run takes a tlsHost option, a list of hostnames passed as --tls-host."
+    note "pkg/rs/driver" "TlsFront mints the run's certificates and serves the listeners; LaunchConfig takes it, routes its hostnames to it and pins its leaf, and a light or engine launch naming one is refused."
+}

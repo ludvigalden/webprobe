@@ -1,0 +1,16 @@
+// The pin trusts the run's own leaf and nothing else: after the
+// fronted hostname loads, a second hostname, mapped without
+// `--tls-host` onto a self-signed TLS origin the run never minted,
+// fails its navigation on the certificate.
+probe "exec-tls-host-foreign" {
+    class full
+    base "https://login.app.example.test"
+    page {
+        goto "/"
+        cookies "__Secure-x" as=kept
+        expect "${kept.value}" eq "1" label="the fronted hostname loaded under the pin"
+        goto "https://other.app.example.test/index.html"
+        text "testid=tls" as=mark
+        expect "${mark}" eq "tls-ok" label="unreachable: the foreign certificate is never trusted"
+    }
+}

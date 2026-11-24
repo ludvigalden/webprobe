@@ -135,3 +135,14 @@ map-host-engine        6     -      doc=full.kdl args="run --engine firefox --ma
 map-host-light         6     -      doc=light.kdl verb=run args="run --map-host app.example.test=127.0.0.1" granted=no outcome=none stderr="runs on class light"
 map-host-lighthouse    6     -      doc=full-lighthouse.kdl verb=run args="run --map-host app.example.test=127.0.0.1" granted=no outcome=none stderr="the `lighthouse` step at <stdin>:7:9"
 map-host-recorded      4     -      doc=full.kdl verb=run full=cdpstub args="run --map-host app.example.test=127.0.0.1:8080 --map-host api.example.test=127.0.0.2" granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" run-json="MAP *.localhost 127.0.0.1,MAP app.example.test 127.0.0.1:8080,MAP api.example.test 127.0.0.2" run-json-also="host_map"
+
+# TLS in front of a mapped hostname. `--tls-host HOST` names a hostname
+# whose `--map-host` rule gives the plain-HTTP upstream and its port;
+# the run fronts it with TLS of its own. A name without a rule, a rule
+# without a port, and a name given twice are usage before stdin is
+# read, with no run tree; a light document is refused as under
+# `--map-host` alone.
+tls-host-unmapped      6     -      doc=light.kdl args="run --tls-host app.example.test" runs=0 stderr="has no --map-host rule"
+tls-host-no-port       6     -      doc=light.kdl args="run --map-host app.example.test=127.0.0.1 --tls-host app.example.test" runs=0 stderr="names no port"
+tls-host-twice         6     -      doc=light.kdl args="run --map-host app.example.test=127.0.0.1:8080 --tls-host app.example.test --tls-host app.example.test" runs=0 stderr="named more than once"
+tls-host-light         6     -      doc=light.kdl verb=run args="run --map-host app.example.test=127.0.0.1:8080 --tls-host app.example.test" granted=no outcome=none stderr="runs on class light"

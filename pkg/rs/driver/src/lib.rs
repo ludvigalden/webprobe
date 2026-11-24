@@ -23,6 +23,7 @@ mod popup;
 // dead-code every type no caller uses yet.
 pub mod protocol;
 pub mod session;
+pub mod tlsfront;
 pub mod transport;
 mod tripwire;
 mod waits;
@@ -42,5 +43,6 @@ pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
 pub use page::{
     AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, ListField, PageError, Scroll,
 };
+pub use tlsfront::TlsFront;
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};
 pub use waits::GuardEvent;

@@ -20,6 +20,7 @@ use crate::hostmap::HostRule;
 use crate::protocol::Command;
 use crate::protocol::target::CloseTargetParams;
 use crate::session::{CALL_TIMEOUT, Session};
+use crate::tlsfront::TlsFront;
 use crate::transport::{CLOSE_BOUND, CloseReport, Transport};
 
 /// How long the endpoint may take to become connectable.
@@ -38,9 +39,11 @@ const STOP_GRACE: Duration = Duration::from_secs(5);
 /// caller path, both the caller's to place), the unpacked extension
 /// directory to load when the document named one, the version the
 /// resolution named, when it named one, the bind mounts of a
-/// realized per-run policy, empty for a run that realized none, and
-/// the hostnames the browser resolves to loopback, empty for a run
-/// that maps none.
+/// realized per-run policy, empty for a run that realized none, the
+/// hostnames the browser resolves to loopback, empty for a run that
+/// maps none, and the run's TLS front, when some of those hostnames are
+/// reached over TLS it terminates: the launch routes them to the
+/// front's listeners and pins the front's leaf, and nothing else.
 pub struct LaunchConfig<'a> {
     pub binary: &'a Path,
     pub class: Class,
@@ -50,6 +53,7 @@ pub struct LaunchConfig<'a> {
     pub version: Option<&'a str>,
     pub mounts: &'a [(std::path::PathBuf, std::path::PathBuf)],
     pub host_map: &'a [HostRule],
+    pub tls: Option<&'a TlsFront>,
 }
 
 impl LaunchConfig<'_> {
@@ -77,10 +81,10 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                         .to_owned(),
                 ));
             }
-            if !cfg.host_map.is_empty() {
+            if !cfg.host_map.is_empty() || cfg.tls.is_some() {
                 return Err(Error::Protocol(
-                    "the light class takes no resolver rules, so a launch mapping hostnames \
-                     cannot be a light one"
+                    "the light class takes no resolver rules and no pinned certificate, so a \
+                     launch mapping hostnames cannot be a light one"
                         .to_owned(),
                 ));
             }
@@ -89,7 +93,22 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
         }
         _ => {
             crate::hostmap::distinct(cfg.host_map).map_err(Error::Protocol)?;
-            let (args, sandbox) = chromium::argv(cfg.user_data_dir, cfg.extension, cfg.host_map);
+            // A front's hosts resolve onto its listeners, and its leaf
+            // is the one certificate pinned; a front whose hosts no
+            // rule maps pins nothing it could route to, and is refused.
+            let rules = match cfg.tls {
+                Some(front) => {
+                    front.covers(cfg.host_map).map_err(Error::Protocol)?;
+                    front.browser_rules(cfg.host_map)
+                }
+                None => cfg.host_map.to_vec(),
+            };
+            let (args, sandbox) = chromium::argv(
+                cfg.user_data_dir,
+                cfg.extension,
+                &rules,
+                cfg.tls.map(TlsFront::spki),
+            );
             (
                 args,
                 sandbox,

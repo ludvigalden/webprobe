@@ -129,8 +129,9 @@ and `--engine` never combines with `--browser-path` or `--variant`.
 The document's own `class` header stays class-only — an engine is
 selected on the command line (`--engine` or `WEBPROBE_ENGINE`), never
 declared in the document.
-Hostname mapping (`--map-host`, see `cli_invocation.md`) is chromium's
-alone: it is refused beside `--engine firefox` or `--engine webkit`,
+Hostname mapping (`--map-host`, see `cli_invocation.md`) and the TLS
+endpoint in front of a mapped hostname (`--tls-host`) are chromium's
+alone: both are refused beside `--engine firefox` or `--engine webkit`,
 and under `class light`.
 
 `browsers install --engine firefox` and `browsers install --engine

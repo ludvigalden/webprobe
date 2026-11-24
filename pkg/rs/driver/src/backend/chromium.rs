@@ -15,6 +15,7 @@ const POLL: Duration = Duration::from_millis(200);
 
 /// The chromium arguments: headless, an ephemeral debug port named in
 /// the port file, the caller's profile directory, the resolver rules,
+/// the one leaf a run's TLS front presents, pinned by its SPKI hash,
 /// and the unpacked extension the document named, loaded through
 /// `--load-extension` (branded Chrome dropped the switch; Chrome for
 /// Testing and Chromium keep it). `--no-sandbox` is passed only when
@@ -24,6 +25,7 @@ pub(crate) fn argv(
     user_data_dir: &Path,
     extension: Option<&Path>,
     host_map: &[HostRule],
+    pinned: Option<&str>,
 ) -> (Vec<String>, Option<&'static str>) {
     // `*.localhost` is loopback by construction, never by resolver
     // luck: the first rule pins every such host to loopback, ports
@@ -38,6 +40,12 @@ pub(crate) fn argv(
         format!("--user-data-dir={}", user_data_dir.display()),
         format!("--host-resolver-rules={}", rules.join(",")),
     ];
+    // The front's leaf is trusted by its key alone, for this launch
+    // alone: no blanket certificate-error switch, no trust store. The
+    // switch needs `--user-data-dir`, which every launch passes.
+    if let Some(spki) = pinned {
+        argv.push(format!("--ignore-certificate-errors-spki-list={spki}"));
+    }
     if let Some(dir) = extension {
         // The three switches, as the extension-testing stack passes
         // them: since Chrome 126 a bare `--load-extension` mounts an

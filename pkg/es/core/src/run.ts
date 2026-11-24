@@ -37,6 +37,13 @@ export interface RunOptions extends ResolveOptions {
 	 * chromium only; the binary refuses anything else as usage.
 	 */
 	mapHost?: Record<string, string>;
+	/**
+	 * Mapped hostnames the browser reaches over https through TLS the
+	 * run terminates in front of the plain-HTTP port their `mapHost`
+	 * entry names (`--tls-host HOST`), for example
+	 * `["app.example.test"]` beside `{ "app.example.test": "127.0.0.1:8080" }`.
+	 */
+	tlsHost?: string[];
 	/** The report level (`--level`; default `steps`). */
 	level?: Level;
 	/** The call's timeout. On expiry the child is interrupted, then killed. */
@@ -84,6 +91,9 @@ export async function run(
 	}
 	for (const [host, target] of Object.entries(options.mapHost ?? {})) {
 		argv.push("--map-host", `${host}=${target}`);
+	}
+	for (const host of options.tlsHost ?? []) {
+		argv.push("--tls-host", host);
 	}
 	for (const [name, value] of Object.entries(options.set ?? {})) {
 		if (isSecret(value)) {
