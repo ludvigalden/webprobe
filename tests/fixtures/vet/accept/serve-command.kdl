@@ -1,5 +1,5 @@
 probe "serve-command" {
-    serve command="serve-server.py" as=app health="/healthz"
+    serve command="serve-server.py" health="/healthz" as=app
     page {
         goto "${app}/"
         text "css=h1" as=heading

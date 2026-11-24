@@ -1,1 +1,5 @@
-probe "n" { page { pixels "${shot}" contrast baseline="golden/a.png" } }
+probe "n" {
+    page {
+        pixels "${shot}" contrast baseline="golden/a.png"
+    }
+}

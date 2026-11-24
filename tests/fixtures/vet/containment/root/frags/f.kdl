@@ -1,1 +1,3 @@
-fragment go { goto "${url}" }
+fragment go {
+    goto "${url}"
+}

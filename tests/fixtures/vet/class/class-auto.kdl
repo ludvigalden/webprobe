@@ -1,1 +1,3 @@
-probe "n" { class auto }
+probe "n" {
+    class auto
+}

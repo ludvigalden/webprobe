@@ -1,1 +1,14 @@
-probe "popup-name-taken" { context { page "help" { goto "https://a.test/"; popup "help" { click "css=a"; page "help" { title as=t } }; expect "${t}" ne "" } } }
+probe "popup-name-taken" {
+    context {
+        page "help" {
+            goto "https://a.test/"
+            popup "help" {
+                click "css=a"
+                page "help" {
+                    title as=t
+                }
+            }
+            expect "${t}" ne ""
+        }
+    }
+}

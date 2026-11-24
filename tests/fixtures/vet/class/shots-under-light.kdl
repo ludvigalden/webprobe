@@ -2,7 +2,7 @@ probe "shots-under-light" {
     class light
     page {
         goto "https://site.example.test/"
-        screenshot scope=viewport as=shot
+        screenshot as=shot scope=viewport
         expect "1" eq 1
     }
 }

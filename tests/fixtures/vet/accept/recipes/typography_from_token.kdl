@@ -15,17 +15,21 @@ fragment typography-from-token {
     style "${root}" as=root-family {
         props font-family
     }
-    expect "${root-family.font-family}" eq "${design.${token}}" label="the root carries the token family"
+    expect "${root-family.font-family}" eq "${design.${token}}" \
+            label="the root carries the token family"
     style "${body}" as=body-family {
         props font-family
     }
-    expect "${body-family.font-family}" eq "${design.${token}}" label="the body inherits the token family"
+    expect "${body-family.font-family}" eq "${design.${token}}" \
+            label="the body inherits the token family"
     style "${heading}" as=heading-family {
         props font-family
     }
-    expect "${heading-family.font-family}" eq "${design.${token}}" label="the heading carries the token family"
+    expect "${heading-family.font-family}" eq "${design.${token}}" \
+            label="the heading carries the token family"
     style "${control}" as=control-family {
         props font-family
     }
-    expect "${control-family.font-family}" eq "${design.${token}}" label="the control carries the token family"
+    expect "${control-family.font-family}" eq "${design.${token}}" \
+            label="the control carries the token family"
 }

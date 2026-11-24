@@ -7,7 +7,8 @@ probe "lighthouse" {
     reserve memory-mib=2048 cores=2.5
     base "{{BASE}}"
     page {
-        lighthouse "{{BASE}}/" categories="performance,accessibility" threshold=1 as=scores show=value
+        lighthouse "{{BASE}}/" as=scores show=value \
+                categories="performance,accessibility" threshold=1
         expect "${scores.count}" eq 2 label="both categories scored"
     }
 }

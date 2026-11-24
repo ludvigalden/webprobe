@@ -1,1 +1,3 @@
-fragment m61 { goto "https://a.test/" }
+fragment m61 {
+    goto "https://a.test/"
+}

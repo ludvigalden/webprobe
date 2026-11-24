@@ -1,1 +1,10 @@
-probe "b" { forbid eval duration-waits optional; page { goto "https://a.test/"; eval "1" reason="r" as=x; wait-at-least 10 reason="r"; text "css=a" as=t optional=#true; expect "1" eq 1 } }
+probe "b" {
+    forbid eval duration-waits optional
+    page {
+        goto "https://a.test/"
+        eval "1" as=x reason="r"
+        wait-at-least 10 reason="r"
+        text "css=a" optional=#true as=t
+        expect "1" eq 1
+    }
+}

@@ -13,9 +13,9 @@ fragment region-capture {
 }
 
 fragment frozen-pair {
-    screenshot scope=viewport animations=disabled as=first
-    screenshot scope=viewport animations=disabled as=second
-    pixels "${first}" sample at="${at}" as=a
-    pixels "${second}" sample at="${at}" as=b
+    screenshot as=first scope=viewport animations=disabled
+    screenshot as=second scope=viewport animations=disabled
+    pixels "${first}" sample as=a at="${at}"
+    pixels "${second}" sample as=b at="${at}"
     expect "${a}" eq "${b}" label="frozen captures agree"
 }

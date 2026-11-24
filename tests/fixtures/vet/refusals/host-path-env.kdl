@@ -1,1 +1,8 @@
-probe "b" { env "FIXTURE_DIR" as=dir; read-file "${dir}/meta.json" as=t; page { goto "https://a.test/"; expect "${t}" ne "" } }
+probe "b" {
+    env "FIXTURE_DIR" as=dir
+    read-file "${dir}/meta.json" as=t
+    page {
+        goto "https://a.test/"
+        expect "${t}" ne ""
+    }
+}

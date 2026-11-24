@@ -1,1 +1,3 @@
-probe "n" { read-file "./dist/a.txt" as=a }
+probe "n" {
+    read-file "./dist/a.txt" as=a
+}

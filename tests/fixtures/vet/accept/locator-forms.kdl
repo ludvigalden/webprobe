@@ -4,14 +4,14 @@ probe "locator-forms" {
         goto "https://site.example.test/"
         click "css=nav a.home"
         click "testid=save-button"
-        click "role=button[name=\"Save\"]"
-        click "role=button[name~=\"save\"]"
+        click #"role=button[name="Save"]"#
+        click #"role=button[name~="save"]"#
         click "role=button[name=/Sa+ve/]"
-        fill "label=\"Email\"" "a@b.test"
-        fill "label~=\"mail\"" "a@b.test"
+        fill #"label="Email""# "a@b.test"
+        fill #"label~="mail""# "a@b.test"
         fill "label=/E-?mail/" "a@b.test"
-        click "text=\"Continue\""
-        click "text~=\"contin\""
+        click #"text="Continue""#
+        click #"text~="contin""#
         click "css=li.item~2"
         press "Tab"
         text "focused" as=active

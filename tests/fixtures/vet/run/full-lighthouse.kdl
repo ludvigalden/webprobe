@@ -4,7 +4,8 @@ probe "run-full-lighthouse" {
     class full
     base "http://app.example.test"
     page {
-        lighthouse "http://app.example.test/" categories="accessibility" threshold=90 as=scores
+        lighthouse "http://app.example.test/" as=scores categories="accessibility" \
+                threshold=90
         expect "${scores.count}" eq 1 label="the category scored"
     }
 }

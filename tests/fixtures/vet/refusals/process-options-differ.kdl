@@ -5,7 +5,8 @@ probe "client-cert-contexts" {
     forbid duration-waits
     timeout step-ms=10000 run-ms=120000
     context device {
-        client-cert "https://device.example.test" cert-file="certs/client.pem" key-file="certs/client.key" ca-file="certs/ca.pem"
+        client-cert "https://device.example.test" cert-file="certs/client.pem" \
+                key-file="certs/client.key" ca-file="certs/ca.pem"
         persistent-profile "profiles/device"
         extension "extensions/device"
         service-workers allow

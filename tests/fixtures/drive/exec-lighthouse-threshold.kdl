@@ -5,7 +5,7 @@ probe "lighthouse-threshold" {
     reserve memory-mib=2048 cores=2.5
     base "{{BASE}}"
     page {
-        lighthouse "{{BASE}}/" categories="performance" threshold=101 as=scores
+        lighthouse "{{BASE}}/" as=scores categories="performance" threshold=101
         expect "1" eq 1
     }
 }

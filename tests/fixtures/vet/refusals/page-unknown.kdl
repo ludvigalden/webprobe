@@ -1,1 +1,9 @@
-probe "b" { context { page p { goto "https://a.test/"; expect "1" eq 1 }; close-page q } }
+probe "b" {
+    context {
+        page p {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+        close-page q
+    }
+}

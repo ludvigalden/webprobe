@@ -1,4 +1,6 @@
 probe "n" {
     import "../outside/escaped.kdl" as=x
-    page { goto "https://a.test/" }
+    page {
+        goto "https://a.test/"
+    }
 }

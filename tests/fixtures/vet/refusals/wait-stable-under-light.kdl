@@ -1,1 +1,8 @@
-probe "b" { class light; page { goto "https://a.test/"; wait "css=a" stable; expect "1" eq 1 } }
+probe "b" {
+    class light
+    page {
+        goto "https://a.test/"
+        wait "css=a" stable
+        expect "1" eq 1
+    }
+}

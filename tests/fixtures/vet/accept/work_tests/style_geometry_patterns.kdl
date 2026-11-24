@@ -14,5 +14,6 @@ fragment token-colour {
 fragment size-budget {
     box "${target}" as=box
     expect "${box.height}" ge "${min-height}" label="tall enough to tap"
-    expect "${box.height}" approx "${expected-height}" tol=0.5 label="nominal height"
+    expect "${box.height}" approx "${expected-height}" tol=0.5 \
+            label="nominal height"
 }

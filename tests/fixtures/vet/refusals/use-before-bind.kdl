@@ -1,1 +1,7 @@
-probe "b" { page { goto "https://a.test/"; expect "${t}" ne ""; text "css=a" as=t } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        expect "${t}" ne ""
+        text "css=a" as=t
+    }
+}

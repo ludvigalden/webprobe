@@ -15,7 +15,8 @@ probe "nav-pill" {
             goto "/"
             wait-fonts
             overflow-x as=ov
-            expect "${ov.scroll-width}" le "${ov.client-width}" label="no horizontal overflow"
+            expect "${ov.scroll-width}" le "${ov.client-width}" \
+                    label="no horizontal overflow"
             style "testid=nav-pill" as=pill {
                 props font-weight color
             }

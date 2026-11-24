@@ -1,4 +1,13 @@
 // After the cross-class verification passed, role and label locators
 // vet clean under declared light: the same document shape that used to
 // refuse `capability-unverified-under-light` is now accepted.
-probe "b" { class light; page { goto "https://a.test/"; click "role=button[name=\"Save\"]"; fill "label=Email" "x"; fill "label~=\"mail\"" "x"; expect "1" eq 1 } }
+probe "b" {
+    class light
+    page {
+        goto "https://a.test/"
+        click #"role=button[name="Save"]"#
+        fill "label=Email" "x"
+        fill #"label~="mail""# "x"
+        expect "1" eq 1
+    }
+}

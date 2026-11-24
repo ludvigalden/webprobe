@@ -30,19 +30,20 @@ probe "audit-battery" {
 
         // a11y leg: the axe audit over the whole document, both
         // conformance levels
-        axe tags="wcag2a,wcag2aa" as=violations
+        axe as=violations tags="wcag2a,wcag2aa"
 
         // console-clean leg: the route's own error log
-        console level=error as=errors
+        console as=errors level=error
 
         // capture leg: two frozen captures of the page agree at the
         // bound point, where an unfrozen capture would ride the
         // animation clock
-        screenshot scope=viewport animations=disabled as=frozen1
-        wait-at-least 600 reason="let the animation clock advance between the frozen captures"
-        screenshot scope=viewport animations=disabled as=frozen2
-        pixels "${frozen1}" sample at="${sample-at}" as=shot-first
-        pixels "${frozen2}" sample at="${sample-at}" as=shot-second
+        screenshot as=frozen1 scope=viewport animations=disabled
+        wait-at-least 600 \
+                reason="let the animation clock advance between the frozen captures"
+        screenshot as=frozen2 scope=viewport animations=disabled
+        pixels "${frozen1}" sample as=shot-first at="${sample-at}"
+        pixels "${frozen2}" sample as=shot-second at="${sample-at}"
 
         // header-policy leg: availability and CSP equality on the
         // audited route
@@ -56,7 +57,8 @@ probe "audit-battery" {
             goto "${site}/${path}"
             wait-fonts
             overflow-x as=reflow
-            expect "${reflow.scroll-width}" le "${reflow.client-width}" label="no horizontal overflow at the cell width"
+            expect "${reflow.scroll-width}" le "${reflow.client-width}" \
+                    label="no horizontal overflow at the cell width"
         }
 
         // verdict assembly: one record, one row per leg

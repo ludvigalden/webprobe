@@ -6,11 +6,12 @@ probe "exec-eval-light" {
     base "{{BASE}}"
     page {
         goto "exec.html"
-        eval "1 + 1" reason="arithmetic" as=sum
+        eval "1 + 1" as=sum reason="arithmetic"
         expect "${sum}" eq "2"
-        eval "({title: document.title})" reason="a record answer" as=meta
+        eval "({title: document.title})" as=meta reason="a record answer"
         expect "${meta.title}" eq "exec fixture"
-        eval "({children: document.querySelectorAll('.item').length})" reason="a dom count" as=dom
+        eval "({children: document.querySelectorAll('.item').length})" as=dom \
+                reason="a dom count"
         expect "${dom.children}" eq "3"
     }
 }

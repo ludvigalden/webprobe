@@ -6,7 +6,7 @@ probe "exec-eval-large" {
     base "{{BASE}}"
     page {
         goto "exec.html"
-        eval "'x'.repeat(70000)" reason="an oversized answer" as=big
+        eval "'x'.repeat(70000)" as=big reason="an oversized answer"
         expect "${big}" contains "x"
     }
 }

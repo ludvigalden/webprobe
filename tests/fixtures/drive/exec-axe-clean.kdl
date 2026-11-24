@@ -6,7 +6,7 @@ probe "axe-clean" {
     page {
         viewport 800 600
         goto "a11y-clean.html"
-        axe tags="wcag2a" as=violations show=value
+        axe as=violations show=value tags="wcag2a"
         expect "${violations.count}" eq 0 label="no wcag2a violations on a clean page"
     }
 }

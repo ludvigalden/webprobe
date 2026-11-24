@@ -1,1 +1,5 @@
-probe "n" { page { otp source="stack-host" to="a@b.test" as=code } }
+probe "n" {
+    page {
+        otp source="stack-host" to="a@b.test" as=code
+    }
+}

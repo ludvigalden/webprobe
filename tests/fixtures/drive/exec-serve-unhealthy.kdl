@@ -3,7 +3,7 @@
 // expires and the run fails as infrastructure by name.
 probe "serve-unhealthy" {
     class light
-    serve command="tests/fixtures/serve/never-healthy.py" as=app health="/healthz"
+    serve command="tests/fixtures/serve/never-healthy.py" health="/healthz" as=app
     page {
         goto "${app}/"
         expect "1" eq 1

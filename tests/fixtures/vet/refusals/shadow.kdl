@@ -1,1 +1,10 @@
-probe "b" { page { goto "https://a.test/"; let y 1; repeat 2 { let y 2 }; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        let y 1
+        repeat 2 {
+            let y 2
+        }
+        expect "1" eq 1
+    }
+}

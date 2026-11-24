@@ -1,5 +1,8 @@
 probe "b" {
     root "sub"
     root "sub"
-    page { goto "https://a.test/"; expect "1" eq 1 }
+    page {
+        goto "https://a.test/"
+        expect "1" eq 1
+    }
 }

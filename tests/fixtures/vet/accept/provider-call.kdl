@@ -3,7 +3,7 @@ probe "provider-call" {
     param email "member@example.test"
     page {
         goto "https://portal.example.test/sign-in"
-        provider inbox otp secret=#true as=code {
+        provider inbox otp as=code secret=#true {
             input to "${email}"
         }
         fill "label=One-time code" "${code}"

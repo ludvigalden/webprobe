@@ -1,11 +1,12 @@
 // The configuration files relmap writes and checks, each adopted as it
 // was: Taplo's, yamllint's, Clippy's and rustfmt's.
 repo webprobe {
-    enable core.taplo-config core.yamllint-config rust.clippy-config rust.rustfmt-config
+    enable core.taplo-config core.yamllint-config rust.clippy-config \
+            rust.rustfmt-config
 
     adopt core.taplo-config
     configure core.taplo-config {
-        merge #"""
+        merge """
             exclude = ["**/node_modules/**", "**/dist/**", "**/build/**", "**/.next/**", "**/.output/**", "**/target/**"]
             include = ["**/*.toml"]
 
@@ -34,12 +35,12 @@ repo webprobe {
             [rule.formatting]
             reorder_keys = false
 
-            """#
+            """
     }
 
     adopt core.yamllint-config
     configure core.yamllint-config {
-        merge #"""
+        merge """
             ---
             rules:
               document-start: disable
@@ -50,7 +51,7 @@ repo webprobe {
               truthy:
                 check-keys: false
 
-            """#
+            """
     }
 
     adopt rust.clippy-config

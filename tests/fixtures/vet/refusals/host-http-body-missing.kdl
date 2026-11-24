@@ -1,1 +1,7 @@
-probe "b" { page { goto "https://a.test/"; http POST "https://a.test/api" body-file="host/missing.json" as=r; expect "${r.status}" eq 200 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        http POST "https://a.test/api" as=r body-file="host/missing.json"
+        expect "${r.status}" eq 200
+    }
+}

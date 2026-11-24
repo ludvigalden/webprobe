@@ -22,34 +22,39 @@ probe "portal-journey" {
         expect "${so-panels}" eq "1"
         text "css=label[for=sign-in-email]" as=so-label
         expect "${so-label}" eq "E-postadress" label="the label element reads"
-        count "label=\"E-postadress\"" as=so-labelled
+        count #"label="E-postadress""# as=so-labelled
         expect "${so-labelled}" eq "1" label="the labelled control resolves"
-        attr "label=\"E-postadress\"" "name" as=so-name
+        attr #"label="E-postadress""# "name" as=so-name
         expect "${so-name}" eq "email" label="the labelled control is the email field"
-        count "role=button[name=\"Skicka kod\"]" as=so-role
+        count #"role=button[name="Skicka kod"]"# as=so-role
         expect "${so-role}" eq "1"
-        text "role=button[name=\"Skicka kod\"]" as=so-role-button
+        text #"role=button[name="Skicka kod"]"# as=so-role-button
         expect "${so-role-button}" eq "Skicka kod"
         goto "code-sent.html"
-        count "label=\"Engångskod\"" as=cs-labelled
+        count #"label="Engångskod""# as=cs-labelled
         expect "${cs-labelled}" eq "1"
         count "role=status" as=cs-status
         expect "${cs-status}" eq "1"
         text "role=status" as=cs-status-text
-        expect "${cs-status-text}" eq "Om adressen hör till ett konto har vi skickat en kod dit. Koden gäller i 10 minuter." label="the neutral notice"
-        count "role=status[name~=\"Om adressen\"]" as=cs-substring
-        expect "${cs-substring}" eq "0" label="the live region's name is empty, on both classes"
+        expect "${cs-status-text}" eq """
+            Om adressen hör till ett konto har vi skickat en kod dit. Koden gäller i 10 \
+            minuter.
+            """ label="the neutral notice"
+        count #"role=status[name~="Om adressen"]"# as=cs-substring
+        expect "${cs-substring}" eq "0" \
+                label="the live region's name is empty, on both classes"
         goto "wrong-code.html"
         count "role=alert" as=wc-alert
         expect "${wc-alert}" eq "1"
         text "role=alert" as=wc-alert-text
-        expect "${wc-alert-text}" eq "Koden godtogs inte. Kontrollera koden eller begär en ny."
+        expect "${wc-alert-text}" eq \
+                "Koden godtogs inte. Kontrollera koden eller begär en ny."
         count "css=[role=alert]" as=wc-dom-alert
         expect "${wc-dom-alert}" eq "1" label="the DOM read agrees with the ax read"
         goto "signed-in.html"
-        count "role=heading[name=\"Du är inloggad\"]" as=si-heading
+        count #"role=heading[name="Du är inloggad"]"# as=si-heading
         expect "${si-heading}" eq "1"
-        text "role=heading[name=\"Du är inloggad\"]" as=si-heading-text
+        text #"role=heading[name="Du är inloggad"]"# as=si-heading-text
         expect "${si-heading-text}" eq "Du är inloggad"
         text "testid=viewer-organisation" as=si-org
         expect "${si-org}" eq "Södra båtklubb"
@@ -59,9 +64,9 @@ probe "portal-journey" {
         expect "${si-facts}" eq "2"
         text "css=.facts dt~1" as=si-first-fact
         expect "${si-first-fact}" eq "Organisation"
-        count "label~=\"E-post\"" as=si-migrated-label
+        count #"label~="E-post""# as=si-migrated-label
         expect "${si-migrated-label}" eq "0" label="the sign-in form is gone"
-        count "role=button[name~=\"Logga\"]" as=si-migrated-button
+        count #"role=button[name~="Logga"]"# as=si-migrated-button
         expect "${si-migrated-button}" eq "0" label="no sign-in button remains"
     }
 }

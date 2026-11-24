@@ -3,7 +3,8 @@ probe "force-twice" {
     context {
         persistent-profile "reuse"
         extension "ext/hello"
-        force-extension "abcdefghijklmnopabcdefghijklmnop" update-url="http://127.0.0.1:1/updates.xml"
+        force-extension "abcdefghijklmnopabcdefghijklmnop" \
+                update-url="http://127.0.0.1:1/updates.xml"
         page {
             goto "https://site.example.test/"
             expect "1" eq 1

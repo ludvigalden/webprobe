@@ -1,1 +1,10 @@
-probe "b" { page { goto "https://a.test/"; list "css=a" as=links optional=#true { field name text; }; console as=log optional=#true; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=a" optional=#true as=links {
+            field name text
+        }
+        console optional=#true as=log
+        expect "1" eq 1
+    }
+}

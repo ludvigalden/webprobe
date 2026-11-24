@@ -1,7 +1,9 @@
 probe "engine-lacks-capability" {
     page {
         goto "https://site.example.test/"
-        style "css=h1" as=color { props "color" }
+        style "css=h1" as=color {
+            props "color"
+        }
         expect "${color.color}" ne ""
     }
 }

@@ -6,7 +6,8 @@
 probe "cert-mtls" {
     class full
     context {
-        client-cert "{{TLS}}" cert-file="certs/client.pem" key-file="certs/client.key" ca-file="certs/ca.pem"
+        client-cert "{{TLS}}" cert-file="certs/client.pem" key-file="certs/client.key" \
+                ca-file="certs/ca.pem"
         ignore-https-errors
         page {
             goto "{{TLS}}/index.html"

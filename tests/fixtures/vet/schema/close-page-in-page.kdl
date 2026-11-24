@@ -1,1 +1,7 @@
-probe "n" { context c { page a { close-page a } } }
+probe "n" {
+    context c {
+        page a {
+            close-page a
+        }
+    }
+}

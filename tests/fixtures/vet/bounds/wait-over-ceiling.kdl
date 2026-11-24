@@ -1,3 +1,5 @@
 probe "b" {
-    page { wait-at-least 6000 reason="r" }
+    page {
+        wait-at-least 6000 reason="r"
+    }
 }

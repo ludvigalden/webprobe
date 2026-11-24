@@ -8,11 +8,11 @@ probe "exec-eval" {
         init-script "window.__probeArmed = 'armed';" reason="page marker"
         page {
             goto "exec.html"
-            eval "1 + 1" reason="arithmetic" as=sum
+            eval "1 + 1" as=sum reason="arithmetic"
             expect "${sum}" eq "2"
-            eval "window.__probeArmed" reason="the init script ran" as=armed
+            eval "window.__probeArmed" as=armed reason="the init script ran"
             expect "${armed}" eq "armed" label="the init script armed the page"
-            eval "({title: document.title})" reason="a record answer" as=meta
+            eval "({title: document.title})" as=meta reason="a record answer"
             expect "${meta.title}" eq "exec fixture"
         }
     }

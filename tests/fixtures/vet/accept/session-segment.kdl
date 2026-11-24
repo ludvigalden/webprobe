@@ -1,6 +1,6 @@
 probe "session-segment" {
     page {
-        click "role=button[name=\"Save\"]"
+        click #"role=button[name="Save"]"#
         text "role=status" as=saved
         expect "${saved}" eq "Saved"
     }

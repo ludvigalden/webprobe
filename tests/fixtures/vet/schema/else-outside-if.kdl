@@ -1,1 +1,7 @@
-probe "n" { page { else { print "x" } } }
+probe "n" {
+    page {
+        else {
+            print "x"
+        }
+    }
+}

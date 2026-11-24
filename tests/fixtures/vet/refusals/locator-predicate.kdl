@@ -1,1 +1,7 @@
-probe "b" { page { goto "https://a.test/"; click "role=button[label=\"x\"]"; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        click #"role=button[label="x"]"#
+        expect "1" eq 1
+    }
+}

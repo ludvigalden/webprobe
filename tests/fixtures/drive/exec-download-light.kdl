@@ -10,9 +10,10 @@ probe "download-light" {
     base "${site}"
     page {
         goto "save-renamed.html"
-        download as=saved show=path timeout-ms=10000 {
+        download timeout-ms=10000 as=saved show=path {
             click "css=#save"
         }
-        expect "${saved}" contains "renamed" label="the polled download landed under its attribute name"
+        expect "${saved}" contains "renamed" \
+                label="the polled download landed under its attribute name"
     }
 }

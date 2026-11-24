@@ -7,7 +7,7 @@ probe "axe-timeout" {
     page {
         viewport 800 600
         goto "a11y-clean.html"
-        axe tags="wcag2a" as=violations timeout-ms=1
+        axe timeout-ms=1 as=violations tags="wcag2a"
         expect "1" eq 1
     }
 }

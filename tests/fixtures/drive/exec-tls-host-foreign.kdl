@@ -11,6 +11,7 @@ probe "exec-tls-host-foreign" {
         expect "${kept.value}" eq "1" label="the fronted hostname loaded under the pin"
         goto "https://other.app.example.test/index.html"
         text "testid=tls" as=mark
-        expect "${mark}" eq "tls-ok" label="unreachable: the foreign certificate is never trusted"
+        expect "${mark}" eq "tls-ok" \
+                label="unreachable: the foreign certificate is never trusted"
     }
 }

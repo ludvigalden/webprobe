@@ -9,9 +9,11 @@ fragment keyboard-focus-journey {
     press "Tab"
     expect-focused "${skip-link}" label="the first Tab reaches the skip link"
     press "Tab"
-    expect-focused "${first-control}" label="the second Tab reaches the first control"
+    expect-focused "${first-control}" \
+            label="the second Tab reaches the first control"
     style "focused" as=focus-ring {
         props outline-style
     }
-    expect "${focus-ring.outline-style}" ne "none" label="the focused control shows an outline"
+    expect "${focus-ring.outline-style}" ne "none" \
+            label="the focused control shows an outline"
 }

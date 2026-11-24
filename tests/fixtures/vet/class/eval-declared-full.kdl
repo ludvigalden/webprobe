@@ -2,7 +2,8 @@ probe "hero-fits" {
     class full reason="layout read in eval"
     page {
         goto "https://site.example.test/"
-        eval "document.querySelector('.hero').getBoundingClientRect().width" reason="hero width read" as=w
+        eval "document.querySelector('.hero').getBoundingClientRect().width" as=w \
+                reason="hero width read"
         expect "${w}" le 1280
     }
 }

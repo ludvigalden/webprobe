@@ -466,7 +466,8 @@ schema webprobe version="0" {
     }
 
     node cookies role=record type=CookiesRead {
-        parents context page group if else each repeat retry-until fragment in-frame matrix
+        parents context page group if else each repeat retry-until fragment in-frame \
+                matrix
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms

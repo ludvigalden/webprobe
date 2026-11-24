@@ -4,5 +4,10 @@ change serve-ipv4-only-host {
     impact public
     touches "pkg/rs/ext"
     commit "06716439de218c64e7b7ddf909648ba7b940bd6e"
-    detail "The built-in static server bound both loopbacks and failed the run when the IPv6 one could not be bound. A host with no IPv6 loopback at all, as some containers are, could not serve a directory. The server now serves on 127.0.0.1 alone there; any other bind failure still fails the run."
+    detail """
+        The built-in static server bound both loopbacks and failed the run when the \
+        IPv6 one could not be bound. A host with no IPv6 loopback at all, as some \
+        containers are, could not serve a directory. The server now serves on \
+        127.0.0.1 alone there; any other bind failure still fails the run.
+        """
 }

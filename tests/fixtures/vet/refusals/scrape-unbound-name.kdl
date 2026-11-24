@@ -14,7 +14,7 @@ probe "archive-scrape" {
         expect "${n}" gt 0 label="articles present"
         each "${links}" as=link limit=10 {
             goto "${link.href}"
-            text "css=main h1" as=heading show=value optional=#true
+            text "css=main h1" optional=#true as=heading show=value
         }
         if "${n}" gt 5 {
             print "many articles: ${n}"

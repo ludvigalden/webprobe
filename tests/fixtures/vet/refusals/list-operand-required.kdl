@@ -1,3 +1,9 @@
 // A literal actual can never be a list, so the list modes refuse at
 // vet rather than at run time.
-probe "b" { page { goto "https://a.test/"; expect "a,b" count-eq 2; expect "1" eq 1 } }
+probe "b" {
+    page {
+        goto "https://a.test/"
+        expect "a,b" count-eq 2
+        expect "1" eq 1
+    }
+}

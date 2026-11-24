@@ -16,6 +16,6 @@ fragment a11y-state-sweep {
     expect "${headings}" eq 1 label="exactly one primary heading"
     text "${heading}" as=heading-text
     expect "${heading-text}" eq "${expected}" label="the heading reads as designed"
-    console level=error as=errors
+    console as=errors level=error
     expect "${errors.count}" eq 0 label="no console errors on the route"
 }

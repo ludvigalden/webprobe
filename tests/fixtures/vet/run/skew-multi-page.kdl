@@ -5,8 +5,7 @@
 // element-reaching dispatch.
 probe "skew-multi-page" {
     context {
-        page one {
-        }
+        page one {}
         page two {
             url as=where
             expect "${where}" eq "about:blank"

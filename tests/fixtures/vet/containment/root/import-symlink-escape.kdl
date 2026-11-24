@@ -1,1 +1,9 @@
-probe "b" { import "frags/link/escaped.kdl" as=e; page { include e.go { input url "u" }; expect "1" eq 1 } }
+probe "b" {
+    import "frags/link/escaped.kdl" as=e
+    page {
+        include e.go {
+            input url "u"
+        }
+        expect "1" eq 1
+    }
+}

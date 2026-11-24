@@ -4,7 +4,7 @@ probe "b" {
     page {
         goto "https://a.test/"
         count "css=a" as=n
-        eval "fetch('/x/' + ${n})" reason="r" as=answer
+        eval "fetch('/x/' + ${n})" as=answer reason="r"
         expect "${answer}" ne ""
     }
 }

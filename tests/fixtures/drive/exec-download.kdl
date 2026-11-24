@@ -6,7 +6,7 @@ probe "download" {
     base "${site}"
     page {
         goto "save.html"
-        download as=saved show=path timeout-ms=10000 {
+        download timeout-ms=10000 as=saved show=path {
             click "css=#save"
         }
         expect "${saved}" contains "payload" label="the download landed in the run tree"

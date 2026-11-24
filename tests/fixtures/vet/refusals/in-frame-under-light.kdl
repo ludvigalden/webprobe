@@ -1,1 +1,10 @@
-probe "b" { class light; page { goto "https://a.test/"; in-frame "css=iframe#ad" { text "css=h2" as=t }; expect "1" eq 1 } }
+probe "b" {
+    class light
+    page {
+        goto "https://a.test/"
+        in-frame "css=iframe#ad" {
+            text "css=h2" as=t
+        }
+        expect "1" eq 1
+    }
+}

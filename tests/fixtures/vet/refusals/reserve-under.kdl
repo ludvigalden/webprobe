@@ -1,1 +1,8 @@
-probe "b" { class light; reserve memory-mib=63; page { goto "https://a.test/"; expect "1" eq 1 } }
+probe "b" {
+    class light
+    reserve memory-mib=63
+    page {
+        goto "https://a.test/"
+        expect "1" eq 1
+    }
+}

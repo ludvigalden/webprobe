@@ -14,12 +14,12 @@ probe "sw-response" {
                 text "css=span[data-testid=sw-served]" as=answer
                 until "${answer}" eq "from-sw-cache"
             }
-            response "**/probed.txt" as=cached timeout-ms=8000 {
+            response "**/probed.txt" timeout-ms=8000 as=cached {
                 click "testid=sw-refetch"
             }
             expect "${cached.status}" eq 200 label="the worker's cached reply was read back"
             expect "${cached.body}" eq "from-sw-cache" label="its body is the cache's"
-            response "**/late.json" as=relayed timeout-ms=8000 {
+            response "**/late.json" timeout-ms=8000 as=relayed {
                 click "testid=sw-relay"
             }
             expect "${relayed.status}" eq 200 label="the worker-relayed reply was read back"

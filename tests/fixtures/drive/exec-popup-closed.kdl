@@ -13,7 +13,8 @@ probe "popup-closed" {
             click "css=#open"
             page "first" {
                 text "css=#heading" as=first-heading
-                expect "${first-heading}" eq "not the heading" label="a failing check inside the popup"
+                expect "${first-heading}" eq "not the heading" \
+                        label="a failing check inside the popup"
             }
         }
         popup "second" timeout-ms=5000 {
@@ -22,6 +23,7 @@ probe "popup-closed" {
                 text "css=#heading" as=second-heading
             }
         }
-        expect "${second-heading}" eq "Child" label="the same window name opened a new popup"
+        expect "${second-heading}" eq "Child" \
+                label="the same window name opened a new popup"
     }
 }
