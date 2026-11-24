@@ -360,9 +360,12 @@ fn masked(pid: libc::pid_t, program: &Path) -> Result<bool, String> {
 }
 
 /// The child's main thread sleeps in the named kernel function inside
-/// a system call on descriptor `fd`.
+/// a system call on descriptor `fd`. Linux 6.14 renamed the pipe
+/// functions to `anon_pipe_read` and `anon_pipe_write`, so the name is
+/// matched with or without that prefix.
 fn blocked_on(pid: libc::pid_t, function: &str, fd: u64) -> Result<bool, String> {
-    let waiting = fs::read_to_string(format!("/proc/{pid}/wchan")).is_ok_and(|w| w == function);
+    let waiting = fs::read_to_string(format!("/proc/{pid}/wchan"))
+        .is_ok_and(|w| w == function || w.strip_prefix("anon_") == Some(function));
     // `/proc/<pid>/syscall` is the call number, then its arguments in
     // hex; the first argument of read and write is the descriptor.
     let on_fd = fs::read_to_string(format!("/proc/{pid}/syscall")).is_ok_and(|call| {
