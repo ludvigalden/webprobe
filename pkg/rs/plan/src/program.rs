@@ -496,6 +496,16 @@ pub enum Step {
         show: Show,
         name: Option<String>,
         url: Option<String>,
+        /// `save=`: the host file under the document root the cookies
+        /// read are written to as a jar, unredacted.
+        save: Option<String>,
+    },
+    /// `load-cookies`: every cookie of a jar file under the document
+    /// root into the context's jar.
+    LoadCookies {
+        site: Site,
+        label: Option<String>,
+        path: String,
     },
     /// `set-cookie`: one cookie into the context's jar.
     SetCookie {
@@ -996,6 +1006,7 @@ const EXECUTORS: &[&str] = &[
     "remove-attr",
     "clear-cookies",
     "set-cookie",
+    "load-cookies",
     "extra-headers",
     "route",
     // Waits.
@@ -1985,6 +1996,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             show: read.show,
             name: read.name.clone(),
             url: read.url.as_ref().map(|url| url.as_str().to_owned()),
+            save: read.save.as_ref().map(|path| path.as_str().to_owned()),
         },
         ("console", Some(Item::ConsoleRead(read))) => Step::ConsoleRead {
             site,
@@ -2008,6 +2020,11 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             secure: set.secure,
             http_only: set.http_only,
             same_site: set.same_site.map(|same| same.member().to_owned()),
+        },
+        ("load-cookies", Some(Item::LoadCookies(load))) => Step::LoadCookies {
+            site,
+            label: label(load.label.as_ref()),
+            path: load.path.as_str().to_owned(),
         },
         ("clear-cookies", Some(Item::ClearCookies(clear))) => Step::ClearCookies {
             site,

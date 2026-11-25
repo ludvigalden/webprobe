@@ -152,6 +152,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("remove-attr", Need::Flags(DOM)),
     ("clear-cookies", Need::Flags(COOKIE_JAR)),
     ("set-cookie", Need::Flags(COOKIE_JAR)),
+    ("load-cookies", Need::Flags(COOKIE_JAR)),
     ("extra-headers", Need::Flags(NETWORK_EVENTS)),
     ("route", Need::Flags(FETCH_ROUTING)),
     ("client-cert", Need::Flags(CLIENT_CERT)),

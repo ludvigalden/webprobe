@@ -82,6 +82,7 @@ schema webprobe version="0" {
         children extra-headers
         children route
         children set-cookie
+        children load-cookies
         children clear-cookies
         children cookies
         children close-page
@@ -123,6 +124,7 @@ schema webprobe version="0" {
         children remove-attr
         children clear-cookies
         children set-cookie
+        children load-cookies
         children extra-headers
         children route
         children wait
@@ -246,6 +248,7 @@ schema webprobe version="0" {
         children remove-attr
         children clear-cookies
         children set-cookie
+        children load-cookies
         children extra-headers
         children route
         children wait

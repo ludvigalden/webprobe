@@ -1,0 +1,14 @@
+// A jar file taken in before the first navigation and the jar saved
+// back to a file under the root: load-cookies reads its file before the
+// lease, and `cookies save=` names a file that need not exist yet.
+probe "cookie-jar-file" {
+    context {
+        load-cookies "assets/jar.json"
+        page {
+            goto "https://a.test/"
+            cookies save="out/jar.json" secret=#true as=jar
+            url as=at
+            expect "${at}" contains "a.test"
+        }
+    }
+}

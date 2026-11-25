@@ -108,4 +108,6 @@ host-http-body-missing.kdl           2    host-file-missing                    s
 host-init-script-missing.kdl         2    host-file-missing                    stderr="`init-script`: "
 host-init-script-empty.kdl           2    host-file-missing                    stderr="names neither script text nor a `file=`"
 host-init-script-not-utf8.kdl        2    host-read-unmatched                  stderr="not utf-8 script text"
+load-cookies-not-a-jar.kdl           2    host-read-unmatched                  stderr="it is not a cookie jar"
+load-cookies-missing.kdl             2    host-file-missing                    stderr="`load-cookies`: "
 host-upload-path-env.kdl             2    host-path-unresolved                 stderr="interpolates `${dir}`"

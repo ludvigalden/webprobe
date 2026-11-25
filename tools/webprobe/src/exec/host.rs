@@ -1,6 +1,7 @@
 //! The host reads — `const-from`, `read-file`, `glob`, and the files of
-//! `upload`, `body-file` and `init-script file=` — resolved and read
-//! before the lease; the interpreter uses only what was read here.
+//! `upload`, `body-file`, `init-script file=` and `load-cookies` —
+//! resolved and read before the lease; the interpreter uses only what was
+//! read here.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
@@ -219,7 +220,8 @@ impl Pass {
                 Step::Upload { .. }
                 | Step::Route { .. }
                 | Step::Http { .. }
-                | Step::InitScript { .. } => self.files(step, known),
+                | Step::InitScript { .. }
+                | Step::LoadCookies { .. } => self.files(step, known),
                 other => {
                     if let Some(children) = children_of(other) {
                         self.walk(children, known);
@@ -249,6 +251,13 @@ impl Pass {
                 body_file: Some(path),
                 ..
             } => self.deliver(site, "http", path, known, |bytes| Ok(Taken::Bytes(bytes))),
+            Step::LoadCookies { site, path, .. } => {
+                self.deliver(site, "load-cookies", path, known, |bytes| {
+                    super::jar::decode(&bytes)
+                        .map(|_| Taken::Bytes(bytes))
+                        .map_err(|why| format!("it is not a cookie jar: {why}"))
+                });
+            }
             Step::InitScript {
                 site,
                 script: None,

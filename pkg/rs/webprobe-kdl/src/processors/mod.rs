@@ -26,11 +26,12 @@ use crate::types::{
     ClsRead, Comparison, ConsoleRead, ConstFrom, CookiesRead, Count, ElementRead, Emulate, EnvRead,
     Eval, ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet, ExtraHeaders, Fill, Flag,
     Forbid, ForcedExtension, FragmentDef, Glob, Goto, Guard, Har, HistoryNav, HitTest, Http,
-    Include, InitScript, Let, Lighthouse, ListRead, MousePath, OverflowRead, PageRead, Param,
-    PathOpt, Pixels, Press, Print, ProviderCall, ProviderDecl, ReadFile, RemoveAttr, Reserve, Root,
-    Route, Screenshot, Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm, StabilityRead,
-    StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts, Upload, Viewport, WaitAnimations,
-    WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl, Wheel,
+    Include, InitScript, Let, Lighthouse, ListRead, LoadCookies, MousePath, OverflowRead, PageRead,
+    Param, PathOpt, Pixels, Press, Print, ProviderCall, ProviderDecl, ReadFile, RemoveAttr,
+    Reserve, Root, Route, Screenshot, Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm,
+    StabilityRead, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts, Upload, Viewport,
+    WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl,
+    Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -78,6 +79,7 @@ item_type! {
         RemoveAttr => RemoveAttr,
         ClearCookies => ClearCookies,
         SetCookie => SetCookie,
+        LoadCookies => LoadCookies,
         ExtraHeaders => ExtraHeaders,
         Route => Route,
         ClientCert => ClientCert,

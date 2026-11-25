@@ -1,0 +1,17 @@
+// The jar's file form, read back: a fresh context loads the file the
+// seed run saved before any navigation, and the page sees both cookies
+// with the values they were saved with. Nothing here plants a cookie.
+probe "jar-load" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        load-cookies "jar/saved.json"
+        page {
+            goto "save.html"
+            cookies "probe-session" as=session
+            expect "${session.value}" eq "token-42" label="the session cookie is restored"
+            cookies "wpjar" as=kept
+            expect "${kept.value}" eq "kept-42" label="the cookie with a lifetime is restored"
+        }
+    }
+}
