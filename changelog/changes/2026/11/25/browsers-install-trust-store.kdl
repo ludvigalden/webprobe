@@ -1,0 +1,21 @@
+change browsers-install-trust-store {
+    summary "Install browsers through a proxy whose CA SSL_CERT_FILE names"
+    category fixed
+    impact public
+    touches "context" "tests/tools/webprobe-install-fixtures" "tools/webprobe"
+    commit "a2fa80df6cc489086af0c3b55cda4fdb97364b48"
+    detail """
+        browsers install verified the download's server against webprobe's built-in \
+        roots alone, so on a host whose egress proxy re-signs TLS every download \
+        failed with UnknownIssuer, and the only way in was fetching the artifact by \
+        hand for --artifact. When SSL_CERT_FILE or SSL_CERT_DIR is set, the download \
+        now trusts the certificates they name, and those alone, as OpenSSL and curl \
+        read them; with neither set nothing changes. Verification is never switched \
+        off and the pinned sha256 and size are checked as before. A store either \
+        variable names that cannot be read, or holds no certificate, refuses the \
+        install before the install root is written, rather than falling back to the \
+        built-in roots.
+        """
+    note "tests/tools/webprobe-install-fixtures" \
+            "Cases take trust= to name a trust store through the OpenSSL variables."
+}
