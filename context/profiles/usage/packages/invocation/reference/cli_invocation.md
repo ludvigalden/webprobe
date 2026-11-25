@@ -269,7 +269,15 @@ pin, its size and sha256, before anything is written.
 manifest — checksum and size, verified before extraction — and installs
 it under the install root: `$WEBPROBE_BROWSERS_HOME` when set, else
 `$XDG_DATA_HOME/webprobe/browsers/` (falling back to
-`~/.local/share/webprobe/browsers/`). Each version gets a directory
+`~/.local/share/webprobe/browsers/`). The download verifies its server
+against webprobe's built-in roots or, when `SSL_CERT_FILE` or
+`SSL_CERT_DIR` is set, against the certificates they name and those
+alone, as OpenSSL and curl read them; a host whose egress proxy
+re-signs TLS names its CA bundle there. Verification is never switched
+off, and a store either variable names that cannot be read or holds no
+certificate refuses the install before anything is written, rather
+than falling back to the built-in roots. The pin is checked whatever
+the roots. Each version gets a directory
 with an `INSTALL_INFO` record; a `current` symlink names the active
 version, and installs never overwrite a version that verifies. A
 re-install of the pinned version re-verifies it instead of downloading.

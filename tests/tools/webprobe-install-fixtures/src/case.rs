@@ -240,7 +240,7 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         }
         _ => {}
     }
-    let env = environment(case, scratch)?;
+    let env = environment(case, scratch, suite)?;
     for step in case.all("pre") {
         pre(step, case, binary, scratch, &env, &pins)?;
     }
@@ -832,7 +832,11 @@ fn manifest(pins: &[Pinned]) -> Result<String, String> {
 }
 
 /// The child's environment: empty apart from what the case names.
-fn environment(case: &Case, scratch: &Scratch) -> Result<Vec<(String, String)>, String> {
+fn environment(
+    case: &Case,
+    scratch: &Scratch,
+    suite: &Path,
+) -> Result<Vec<(String, String)>, String> {
     let s = |p: &Path| p.to_string_lossy().into_owned();
     let path = match case.one("path-lightpanda") {
         // A lightpanda on PATH that leaves a mark if anything runs it.
@@ -913,7 +917,48 @@ fn environment(case: &Case, scratch: &Scratch) -> Result<Vec<(String, String)>, 
             s(&scratch.dir.join("pw")),
         ));
     }
+    if let Some(value) = case.one("trust") {
+        env.extend(trust(value, scratch, suite)?);
+    }
     Ok(env)
+}
+
+/// The trust store a case names through the OpenSSL variables, written
+/// into the scratch directory. A store that holds a certificate comes
+/// with an https proxy on a loopback port nothing listens on, so the
+/// download that follows fails to connect and nothing is fetched.
+fn trust(value: &str, scratch: &Scratch, suite: &Path) -> Result<Vec<(String, String)>, String> {
+    let dir = scratch.dir.join("trust");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let s = |p: &Path| p.to_string_lossy().into_owned();
+    let root = suite.join("trust").join("root.crt");
+    let not_pem = |path: &Path| fs::write(path, b"not a certificate\n").map_err(|e| e.to_string());
+    let unreachable = ("HTTPS_PROXY".to_owned(), "http://127.0.0.1:9".to_owned());
+    Ok(match value {
+        "file-missing" => vec![("SSL_CERT_FILE".to_owned(), s(&dir.join("missing.pem")))],
+        "file-no-cert" => {
+            let file = dir.join("empty.pem");
+            not_pem(&file)?;
+            vec![("SSL_CERT_FILE".to_owned(), s(&file))]
+        }
+        "dir-missing" => vec![("SSL_CERT_DIR".to_owned(), s(&dir.join("missing")))],
+        "dir-no-cert" => {
+            not_pem(&dir.join("readme.txt"))?;
+            vec![("SSL_CERT_DIR".to_owned(), s(&dir))]
+        }
+        "file-pem" => {
+            let file = dir.join("root.crt");
+            fs::copy(&root, &file).map_err(|e| format!("{}: {e}", root.display()))?;
+            vec![("SSL_CERT_FILE".to_owned(), s(&file)), unreachable]
+        }
+        "dir-pem" => {
+            fs::copy(&root, dir.join("root.crt"))
+                .map_err(|e| format!("{}: {e}", root.display()))?;
+            not_pem(&dir.join("readme.txt"))?;
+            vec![("SSL_CERT_DIR".to_owned(), s(&dir)), unreachable]
+        }
+        other => return Err(format!("trust={other}")),
+    })
 }
 
 fn command(binary: &Path, args: &[String], env: &[(String, String)]) -> Command {
