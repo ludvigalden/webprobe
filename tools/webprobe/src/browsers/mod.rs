@@ -9,6 +9,7 @@ mod prune;
 pub(crate) mod realize;
 pub(crate) mod resolve;
 pub(crate) mod root;
+mod trust;
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -185,7 +186,11 @@ struct Handed {
 
 /// Where the bytes an install extracts come from.
 enum Source<'a> {
-    Fetch,
+    /// Download the pinned url over https, verifying its server against
+    /// these roots.
+    Fetch(ureq::tls::RootCerts),
+    /// Read the pinned `file://` path of a local manifest.
+    Local,
     Adopt(&'a Handed),
 }
 
@@ -359,7 +364,13 @@ fn install(
         Some(path) => Some(open_artifact(path, entry)?),
         None => None,
     };
-    let source = handed.as_ref().map_or(Source::Fetch, Source::Adopt);
+    // The trust roots are read before the root exists too, so a trust
+    // setting that cannot be honoured writes nothing either.
+    let source = match (&handed, manifest::local_path(entry.url())) {
+        (Some(handed), _) => Source::Adopt(handed),
+        (None, Some(_)) => Source::Local,
+        (None, None) => Source::Fetch(trust::roots()?),
+    };
     let root = root::install_root()?;
     root::refuse_shared(&root)?;
     root::make_dirs(&root)?;
@@ -627,8 +638,8 @@ fn download(entry: &Entry, source: &Source<'_>, to: &Path) -> Result<(), Failure
         .open(to)
         .map_err(|error| io_failure(to, &error))?;
     let limit = entry.size();
-    let (label, size, digest) = match (source, manifest::local_path(entry.url())) {
-        (Source::Adopt(handed), _) => {
+    let (label, size, digest) = match source {
+        Source::Adopt(handed) => {
             let mut file = &handed.file;
             file.seek(SeekFrom::Start(0))
                 .map_err(|error| io_failure(&handed.path, &error))?;
@@ -636,7 +647,10 @@ fn download(entry: &Entry, source: &Source<'_>, to: &Path) -> Result<(), Failure
             let (size, digest) = stream(file, &mut out, limit, &label)?;
             (label, size, digest)
         }
-        (Source::Fetch, Some(path)) => {
+        Source::Local => {
+            let path = manifest::local_path(entry.url()).ok_or_else(|| {
+                Failure::infra(format!("{} is not a local artifact", entry.url()))
+            })?;
             let source = File::open(path).map_err(|error| {
                 Failure::coded(
                     Code::BrowserInstallMissing,
@@ -646,7 +660,7 @@ fn download(entry: &Entry, source: &Source<'_>, to: &Path) -> Result<(), Failure
             let (size, digest) = stream(source, &mut out, limit, entry.url())?;
             (entry.url().to_owned(), size, digest)
         }
-        (Source::Fetch, None) => {
+        Source::Fetch(roots) => {
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .https_only(true)
                 .max_redirects(5)
@@ -654,6 +668,13 @@ fn download(entry: &Entry, source: &Source<'_>, to: &Path) -> Result<(), Failure
                 .timeout_recv_body(Some(Duration::from_secs(600)))
                 // The pin is over the bytes as stored.
                 .accept_encoding(ureq::config::AutoHeaderValue::None)
+                // Verification stays on: only which roots it trusts is
+                // the host's to say.
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .root_certs(roots.clone())
+                        .build(),
+                )
                 .build()
                 .into();
             let response = agent.get(entry.url()).call().map_err(|error| {

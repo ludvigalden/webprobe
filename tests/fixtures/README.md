@@ -748,6 +748,13 @@ root) and point every manifest url at a path that does not exist, so a
 passing adoption proves nothing was fetched; a refused artifact must
 leave no install root at all, and `recorded-url=` checks that
 `INSTALL_INFO` records the manifest pin's url.
+Cases with `trust=` name an https download's trust store through
+`SSL_CERT_FILE` or `SSL_CERT_DIR` under the built-in manifest: a missing
+file or directory, or one holding no certificate, refuses the install
+before the install root exists; a store holding `install/trust/root.crt`
+(a public test certificate, no key) is taken and the download goes on
+to its GET, which an https proxy on a closed loopback port fails before
+anything is fetched; and a local manifest's install reads no store.
 The version probe runs under a real grant from the case's ledger, so
 the host needs a delegated cgroup v2 hierarchy; one case's stand-in
 browser refuses to report a version unless it runs inside a

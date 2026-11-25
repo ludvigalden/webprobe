@@ -47,6 +47,12 @@
 # cache=playwright  PLAYWRIGHT_BROWSERS_PATH names a cache in the scratch
 #                   directory; the install root stays where it was
 # pre=exe:<path>    an executable stand-in at the path
+# trust=...         the trust store the OpenSSL variables name for an
+#                   https download: file-missing, file-no-cert (a file
+#                   holding no certificate), dir-missing, dir-no-cert;
+#                   file-pem and dir-pem name trust/root.crt, with
+#                   HTTPS_PROXY on a loopback port nothing listens on,
+#                   so the download fails to connect and fetches nothing
 # @SCRATCH@ in args is the case's scratch directory
 # gone=kind/version    a `browsers prune` case: this version is deleted
 # partial=kind/version a failed delete may have removed part of it
@@ -125,6 +131,20 @@ root-aliased-cache     4  entry=chromium/2.0.0.1/chrome-good root=alias-of-home-
 # local artifacts.
 local-needs-root       6  entry=chromium/2.0.0.1/chrome-good root=unset stderr="--manifest-file needs WEBPROBE_BROWSERS_HOME"
 local-refuses-https    6  manifest=production stderr="is not a file:// URL"
+
+# The trust store of an https download: the built-in roots, or the
+# certificates SSL_CERT_FILE and SSL_CERT_DIR name, as OpenSSL takes
+# them. One that cannot be honoured refuses the install before anything
+# is written; it never falls back to the built-in roots. A store that
+# holds a certificate is taken, and the download goes on to its GET. A
+# local manifest downloads nothing over https and reads no store.
+trust-file-missing     4  manifest=none trust=file-missing code=browser-install-missing stderr="SSL_CERT_FILE names" stderr="cannot serve as the download's trust store" nofile=@ROOT@
+trust-file-no-cert     4  manifest=none trust=file-no-cert code=browser-install-missing stderr="it holds no PEM certificate" nofile=@ROOT@
+trust-dir-missing      4  manifest=none trust=dir-missing code=browser-install-missing stderr="SSL_CERT_DIR names" nofile=@ROOT@
+trust-dir-no-cert      4  manifest=none trust=dir-no-cert code=browser-install-missing stderr="SSL_CERT_DIR names no PEM certificate" nofile=@ROOT@
+trust-file-taken       4  manifest=none args="browsers install --lightpanda" trust=file-pem code=browser-install-missing stderr="GET https://github.com/lightpanda-io/browser/releases/download/" absent=lightpanda/1.0.4
+trust-dir-taken        4  manifest=none args="browsers install --lightpanda" trust=dir-pem code=browser-install-missing stderr="GET https://github.com/lightpanda-io/browser/releases/download/" absent=lightpanda/1.0.4
+trust-local-unread     0  entry=lightpanda/1.0.2/lightpanda-good args="browsers install --lightpanda" trust=file-missing installed=lightpanda/1.0.2 current=lightpanda/1.0.2
 
 # Listing.
 list-empty             0  args="browsers list" stdout="0 installed versions"
