@@ -5,7 +5,7 @@
 # workflow builds its archives (map/delivery.kdl names them and the
 # release-build below writes them), mints its annotated tag, publishes
 # its GitHub release and verifies it, one release after another in
-# decide's order. A push that changes nothing releasable plans nothing.
+# decide's order.
 # A session that knows a release's build is clean starts it at once with
 # `gh workflow run relmap --ref main`; that run vouches for its own
 # commit. No tag or archive is made by hand. What it runs and every
@@ -13,9 +13,14 @@
 # https://github.com/ludvigalden/relmap/blob/main/.github/workflows/README.md
 name: relmap
 
+# A push to main can make a release due only when it changes a sealed
+# release; anything else starts no run.
 on:
   push:
     branches: [main]
+    paths:
+      - "changelog/releases/**"
+      - "changelog/versions/**"
   workflow_dispatch:
 
 # One run per ref, and a run on main waits for the one before it, so a
