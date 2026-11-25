@@ -199,6 +199,10 @@ enum Command {
     /// Compare two captured runs' step results, aligned by step path;
     /// read-only over the run trees
     Diff(diff::DiffArgs),
+    /// Print the carried library webprobe passes relmap when it asks
+    /// for a browser build: one tool per kind, one recipe per pin of
+    /// the built-in manifest
+    RelmapLibrary,
 }
 
 /// `vet`'s flags: the shared output flags and the manifest source.
@@ -305,6 +309,7 @@ pub fn run() -> Exit {
                 Command::Probe(args) => probe::probe(args, shared),
                 Command::Session(args) => session::session(args, shared),
                 Command::Diff(args) => diff::diff(args, shared),
+                Command::RelmapLibrary => browsers::relmap_library(),
             },
             Err(error) => usage(&error, shared),
         }

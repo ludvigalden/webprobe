@@ -69,9 +69,11 @@ pub(crate) fn prepare(
     let (Some(version_dir), Some(policy_path)) = (&resolved.version_dir, &resolved.policy_path)
     else {
         return Err(refused(match resolved.version_dir {
-            None => "a client certificate needs a managed install to hold its per-run policy; \
-                     a browser override has none, so nothing is launched"
-                .to_owned(),
+            None => format!(
+                "a client certificate needs a managed install to hold its per-run policy; {}, \
+                 so nothing is launched",
+                not_managed(resolved)
+            ),
             Some(_) => "the install records no policy path, so a per-run policy has nowhere \
                         to be read from; nothing is launched"
                 .to_owned(),
@@ -112,6 +114,19 @@ pub(crate) fn prepare(
             let _ = remove(version_dir, &run_dir, shared);
             Err(failure)
         }
+    }
+}
+
+/// Why a resolved build that is not a managed install holds no per-run
+/// policy: an override is the caller's file, and a served build is
+/// relmap's store entry, which webprobe never writes into.
+pub(crate) fn not_managed(resolved: &Resolved) -> &'static str {
+    match resolved.source {
+        super::resolve::Source::Served => {
+            "a build relmap serves has none: its store entry is checked on every serve and \
+             never written by webprobe"
+        }
+        _ => "a browser override has none",
     }
 }
 

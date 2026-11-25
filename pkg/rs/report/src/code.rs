@@ -152,6 +152,8 @@ codes! {
         "a browser path override names no file";
     BrowserInstallBusy => "browser-install-busy", Infra,
         "another process holds the browser install lock";
+    BrowserServedRefused => "browser-served-refused", Infra,
+        "relmap was found but could not serve the pinned browser build";
     BinaryLacksExtensions => "binary-lacks-extensions", Infra,
         "a headless-shell build was selected where extensions are needed";
     BinaryLacksClientCert => "binary-lacks-client-cert", Infra,

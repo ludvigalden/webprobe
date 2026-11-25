@@ -326,19 +326,19 @@ fn launched(
         }
         if resolve::given(Class::Full, overrides).is_some() {
             return Err(Failure::usage(
-                "--variant headless-shell selects the managed install, so it cannot combine \
+                "--variant headless-shell selects a pinned build, so it cannot combine \
                  with --browser-path; name one binary, not both"
                     .to_owned(),
             ));
         }
     }
     // An engine beside the class is the same shape of choice: it
-    // selects the engine kind's managed install, never an override,
+    // selects the engine kind's pinned build, never an override,
     // and never a chromium variant spelling.
     if overrides.engine != crate::browsers::Engine::Chromium {
         if resolve::given(Class::Full, overrides).is_some() {
             return Err(Failure::usage(format!(
-                "--engine {} selects the managed install, so it cannot combine with \
+                "--engine {} selects a pinned build, so it cannot combine with \
                  --browser-path; name one binary, not both",
                 overrides.engine.spelling()
             )));
@@ -431,9 +431,11 @@ fn launched(
             if resolved.version_dir.is_none() {
                 return Err(Failure::coded(
                     Code::PolicyWriteRefused,
-                    "a forced extension needs a managed install to hold its per-run policy; a \
-                     browser override has none, so nothing is launched"
-                        .to_owned(),
+                    format!(
+                        "a forced extension needs a managed install to hold its per-run policy; \
+                         {}, so nothing is launched",
+                        crate::browsers::realize::not_managed(&resolved)
+                    ),
                 ));
             }
         }

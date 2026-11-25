@@ -17,12 +17,13 @@ written, is an infrastructure failure (exit 4), never a run.
 | `webprobe schema`                                   | print the document schema — not built yet                                                                                        | no              |
 | `webprobe status`                                   | report, read-only, the ledger, grants, queue, budget and learn files a run would use; the answer prints before any non-zero exit | no              |
 | `webprobe probe`                                    | probe each grant's liveness three ways (alive, stale, gone); an unprobable entry is omitted and named, never read as free        | no              |
-| `webprobe doctor`                                   | read-only report on the managed installs, overrides, policy state, the ledger and the runs root; any failing check exits 4       | no              |
+| `webprobe doctor`                                   | read-only report on the managed installs, overrides, relmap's served builds, policy state, the ledger and the runs root; any failing check exits 4 | no              |
 | `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium or lightpanda build, downloading it or adopting a pre-downloaded `--artifact`    | no              |
 | `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                            | no              |
 | `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                                  | no              |
 | `webprobe runs pin ID`                              | copy a finished run into a `pinned/` tree that `prune` never touches                                                             | no              |
 | `webprobe diff RUN-A RUN-B`                         | compare two captured runs' step results, aligned by step path; read-only over the run trees                                      | no              |
+| `webprobe relmap-library`                           | print the carried library webprobe hands relmap when it asks for a browser build                                                 | no              |
 
 Run `webprobe vet` before handing a document to `run`. An invalid
 document is refused before any browser is requested, and `vet` exits
@@ -256,8 +257,9 @@ records naming different exits), and 6 on command-line misuse.
 
 ## Browsers
 
-The full class launches only webprobe's own browser build, installed by
-`webprobe browsers install`, or an explicitly configured path. A
+The full class launches only webprobe's own pinned browser build —
+served by relmap from its store, or installed by `webprobe browsers
+install` — or an explicitly configured path. A
 configured path that resolves into a browser cache shared with other
 tools is refused. The release binary never bundles a browser. An
 `--artifact` handed to `browsers install` is verified against the same
@@ -287,6 +289,40 @@ the embedded one; it is refused unless `WEBPROBE_BROWSERS_HOME` points
 at a non-default root, so a local manifest can never replace the
 production pins.
 
+### Served builds
+
+When relmap is found — `RELMAP_BIN` (an absolute path to the
+executable), else `relmap` on `PATH` — a run with no override asks it
+for the class's build before looking at the managed install:
+
+```sh
+"${RELMAP_BIN:-relmap}" tools path --json --library - webprobe-browsers.chrome
+```
+
+with the carried library on stdin. webprobe's build generates that
+library from the same manifest the managed install reads, one recipe
+per pin (`webprobe relmap-library` prints it), so the builds relmap can
+serve are exactly the ones webprobe pins, and a host with relmap keeps
+one copy of each build in relmap's store, shared by every program that
+asks for the same download. The answer is used only when it names one
+executable that still hashes as relmap recorded and one download that
+is the manifest's pin for this platform, by url, sha256 and size; the
+entry's hold file is held shared for the run, so `relmap store gc`
+leaves it alone. `run.json` records `browser.source` as `served`, with
+relmap's answer under `browser.served`.
+
+When relmap is found but cannot serve the build (its exit 3), the run
+stops with `browser-served-refused`, naming relmap's cause; the
+managed install is never used in its place. A relmap that refuses the
+request as malformed (exit 2, as a relmap without serving does) is an
+infrastructure failure. A `RELMAP_BIN` that is empty, relative or names
+no executable is refused, never ignored. Only when no relmap is found
+does a run use the managed install. A served build holds no per-run
+policy: a `client-cert` or `force-extension` on one is refused with
+`policy-write-refused`, as on an override. The macOS chromium builds
+are not in the carried library (relmap cannot name the app bundle's
+executable), so on macOS class full uses the managed install.
+
 ### Pruning
 
 `webprobe prune` and `webprobe browsers prune` are dry runs by default;
@@ -308,7 +344,11 @@ touches; pinning the same run twice is refused.
 ### Doctor
 
 `webprobe doctor` is read-only and fails closed: any failing check
-exits 4. It verifies each managed install against the manifest pin
+exits 4. It reports whether a run would ask relmap (`relmap`) and, when
+it would, what relmap answers for each class (`served:full`,
+`served:light`), asked with `--no-install` so nothing is downloaded: a
+served build, re-hashed; `installable`, which a run installs first; or
+relmap's refusal, a failing check. It verifies each managed install against the manifest pin
 (record, binary hash, branding and policy path), follows each
 `current` link, proves the install root and every override stay outside
 the shared browser cache, reports the override state for both classes,

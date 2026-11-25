@@ -1,6 +1,7 @@
 //! Which binary a run launches: exactly one per class, trusted by
-//! name, or a named refusal. An explicit override wins over the
-//! managed install; PATH is never consulted for either class.
+//! name, or a named refusal. An explicit override wins; else the build
+//! relmap serves, when relmap is found; else the managed install. PATH
+//! is never consulted for a browser, only for relmap.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
@@ -14,6 +15,7 @@ use webprobe_lease::Class;
 use webprobe_report::Code;
 
 use super::info::{self, Info};
+use super::served::{self, Unserved};
 use super::{CURRENT, Variant, root};
 use crate::Failure;
 use crate::manifest::{self, Kind};
@@ -44,6 +46,7 @@ const INUSE_POLL_MS: u64 = 100;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
     Override,
+    Served,
     Managed,
 }
 
@@ -51,6 +54,7 @@ impl Source {
     pub(crate) fn spelling(self) -> &'static str {
         match self {
             Source::Override => "override",
+            Source::Served => "served",
             Source::Managed => "managed",
         }
     }
@@ -65,25 +69,29 @@ pub(crate) struct Resolved {
     /// The override as given, before symlinks resolved.
     given: Option<PathBuf>,
     pub(crate) sha256: String,
-    /// The managed install's kind and version.
+    /// The managed or served build's kind and version.
     installed: Option<(Kind, String)>,
-    /// The managed chromium variant, `full` or `headless-shell`; an
-    /// override resolves no variant.
+    /// The managed or served chromium variant, `full` or
+    /// `headless-shell`; an override resolves no variant.
     variant: Option<&'static str>,
+    /// The lock held shared for the run: a managed version's in-use
+    /// lock, or a served entry's hold file.
     inuse_path: Option<PathBuf>,
     /// The managed version's directory and the policy path its record
-    /// names; an override has neither.
+    /// names; an override and a served build have neither.
     pub(crate) version_dir: Option<PathBuf>,
     pub(crate) policy_path: Option<String>,
+    /// What relmap answered, for a served build.
+    served: Option<Value>,
 }
 
 impl Resolved {
-    /// The managed install's version; an override's is unknown.
+    /// The managed or served build's version; an override's is unknown.
     pub(crate) fn version(&self) -> Option<&str> {
         self.installed.as_ref().map(|(_, version)| version.as_str())
     }
 
-    /// The engine a managed install resolves to beside the class:
+    /// The engine a managed or served build resolves to beside the class:
     /// `None` for chromium and its variants, which the class backends
     /// carry alone.
     pub(crate) fn engine(&self) -> Option<super::Engine> {
@@ -118,6 +126,7 @@ impl Resolved {
             "version": self.installed.as_ref().map(|(_, version)| version.as_str()),
             "variant": self.variant,
             "inuse_lock": self.inuse_path,
+            "served": self.served,
             "launch": null,
         })
     }
@@ -137,12 +146,15 @@ pub(crate) struct Overrides {
     pub(crate) engine: super::Engine,
 }
 
-/// Resolve `class` to one binary. A managed binary's in-use lock is
-/// taken before it is verified, so a prune cannot remove it between the
-/// check and the launch. A headless-shell variant resolves the shell
-/// kind's own install, and an engine beside the class resolves the
-/// engine kind's; an override is the caller's explicit choice and an
-/// invalid one is refused by name, never replaced by the managed
+/// Resolve `class` to one binary: an override, else the build relmap
+/// serves when relmap is found, else the managed install. A managed
+/// binary's in-use lock, or a served entry's hold file, is taken before
+/// the binary is verified, so neither a prune nor relmap's `store gc`
+/// can remove it between the check and the launch. A headless-shell
+/// variant resolves the shell kind's own build, and an engine beside
+/// the class resolves the engine kind's; an override is the caller's
+/// explicit choice and an invalid one is refused by name, and a relmap
+/// that refuses is a refusal, neither ever replaced by the managed
 /// install.
 pub(crate) fn resolve(
     class: Class,
@@ -169,7 +181,48 @@ pub(crate) fn resolve(
     if let Some((given, _)) = given(class, overrides) {
         return overridden(class, &given).map(|resolved| (resolved, None));
     }
+    if let Some(relmap) = served::locate()?
+        && served::serves(kind)?
+    {
+        return from_relmap(class, kind, &relmap).map(|(resolved, hold)| (resolved, Some(hold)));
+    }
     managed(class, kind).map(|(resolved, inuse)| (resolved, Some(inuse)))
+}
+
+/// The build relmap serves for `kind`, its hold file taken shared for
+/// the run before the binary is re-hashed against relmap's record.
+pub(crate) fn from_relmap(
+    class: Class,
+    kind: Kind,
+    relmap: &served::Relmap,
+) -> Result<(Resolved, InUse), Failure> {
+    let served = served::ask(relmap, kind, false).map_err(|unserved| match unserved {
+        Unserved::Refused(failure) => failure,
+        // Only a `--no-install` question can be answered so.
+        Unserved::Installable(cause) => Failure::infra(format!("browsers: relmap: {cause}")),
+    })?;
+    let hold = take_inuse(&served.hold)?;
+    let (path, sha256) = served::checked(&served, missing_code(class))?;
+    Ok((
+        Resolved {
+            class,
+            source: Source::Served,
+            path,
+            given: None,
+            sha256,
+            installed: Some((kind, served.version.clone())),
+            variant: match kind {
+                Kind::Chromium => Some("full"),
+                Kind::HeadlessShell => Some("headless-shell"),
+                Kind::Lightpanda | Kind::Firefox | Kind::Webkit => None,
+            },
+            inuse_path: Some(served.hold.clone()),
+            version_dir: None,
+            policy_path: None,
+            served: Some(served.record),
+        },
+        hold,
+    ))
 }
 
 /// The override `class` is given, flag before environment, and the
@@ -228,6 +281,7 @@ pub(crate) fn overridden(class: Class, given: &Path) -> Result<Resolved, Failure
         inuse_path: None,
         version_dir: None,
         policy_path: None,
+        served: None,
     })
 }
 
@@ -298,6 +352,7 @@ pub(crate) fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Fai
             inuse_path: Some(inuse_path),
             version_dir: Some(version_dir),
             policy_path: checked.info.policy_path,
+            served: None,
         },
         inuse,
     ))
@@ -427,8 +482,8 @@ fn take_inuse(path: &Path) -> Result<InUse, Failure> {
             return Err(Failure::coded(
                 Code::BrowserInstallBusy,
                 format!(
-                    "{} is still held exclusively after {INUSE_WAIT_MS} ms; a prune is removing \
-                     the version",
+                    "{} is still held exclusively after {INUSE_WAIT_MS} ms; a prune (or, for a \
+                     served build, relmap's store gc) is removing the version",
                     path.display()
                 ),
             ));

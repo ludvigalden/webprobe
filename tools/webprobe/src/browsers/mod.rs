@@ -4,11 +4,13 @@
 
 mod extract;
 pub(crate) mod info;
+pub(crate) mod layout;
 pub(crate) mod probe;
 mod prune;
 pub(crate) mod realize;
 pub(crate) mod resolve;
 pub(crate) mod root;
+pub(crate) mod served;
 mod trust;
 
 use std::fs::{self, File, OpenOptions};
@@ -241,6 +243,21 @@ fn present(
     crate::deliver(emitter, events, said, shared)
 }
 
+/// `webprobe relmap-library`: the carried library, as relmap reads it.
+pub(crate) fn relmap_library() -> Exit {
+    let mut stdout = io::stdout().lock();
+    match stdout
+        .write_all(served::LIBRARY.as_bytes())
+        .and_then(|()| stdout.flush())
+    {
+        Ok(()) => Exit::Pass,
+        Err(error) => {
+            eprintln!("webprobe: relmap-library: {error}");
+            Exit::Infra
+        }
+    }
+}
+
 /// The host's manifest platform, or `browser-install-missing` naming a
 /// platform no build is pinned for.
 pub(crate) fn host_platform() -> Result<(Os, Arch), Failure> {
@@ -435,59 +452,32 @@ fn stage_and_publish(
     download(entry, source, &artifact)?;
     let tree = staging.join("tree");
     root::make_dirs(&tree)?;
-    let (binary, branding) = match entry.kind() {
+    // Where the binary sits in the tree is the layout the carried
+    // library relmap serves from declares too.
+    let binary = layout::binary(
+        entry.kind().spelling(),
+        entry.os().spelling(),
+        entry.arch().spelling(),
+    )
+    .ok_or_else(|| {
+        Failure::coded(
+            Code::BrowserInstallUnverifiable,
+            format!("no binary layout is known for {}", entry.label()),
+        )
+    })?;
+    let branding = match entry.kind() {
         Kind::Chromium | Kind::HeadlessShell => {
             extract::unzip(&artifact, &tree)?;
-            let (top, inner) = match entry.kind() {
-                Kind::HeadlessShell => {
-                    let top = format!(
-                        "chrome-headless-shell-{}",
-                        manifest::cft_platform(entry.os(), entry.arch())
-                    );
-                    // Both platforms ship one binary at the top of the
-                    // tree, with no app bundle around it.
-                    let binary = format!("{top}/chrome-headless-shell");
-                    (top, binary)
-                }
-                _ => {
-                    let top = format!(
-                        "chrome-{}",
-                        manifest::cft_platform(entry.os(), entry.arch())
-                    );
-                    let binary = match entry.os() {
-                        Os::Linux => format!("{top}/chrome"),
-                        Os::Macos => format!(
-                            "{top}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome \
-                             for Testing"
-                        ),
-                    };
-                    (top, binary)
-                }
-            };
-            let branding = read_branding(&tree, &top, entry)?;
-            (inner, Some(branding))
+            let top = binary.split('/').next().unwrap_or_default().to_owned();
+            Some(read_branding(&tree, &top, entry)?)
         }
         Kind::Lightpanda => {
-            let binary = "lightpanda".to_owned();
             copy_executable(&artifact, &tree.join(&binary))?;
-            (binary, None)
+            None
         }
-        Kind::Firefox => {
+        Kind::Firefox | Kind::Webkit => {
             extract::unzip(&artifact, &tree)?;
-            // The zip's top directory is `firefox/` on every platform;
-            // the mac build wraps the binary in Nightly.app.
-            let binary = match entry.os() {
-                Os::Linux => "firefox/firefox",
-                Os::Macos => "firefox/Nightly.app/Contents/MacOS/firefox",
-            }
-            .to_owned();
-            (binary, None)
-        }
-        Kind::Webkit => {
-            extract::unzip(&artifact, &tree)?;
-            // The zip has no top directory: the launcher script sits at
-            // its root and dispatches to the bundled MiniBrowser.
-            ("pw_run.sh".to_owned(), None)
+            None
         }
     };
     fs::remove_file(&artifact).map_err(|error| io_failure(&artifact, &error))?;

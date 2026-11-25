@@ -83,17 +83,27 @@ both classes.
 ## Resolution
 
 Each class resolves exactly one binary before the lease is requested;
-the `PATH` is never consulted.
+the `PATH` is never consulted for a browser (only for relmap). The
+order, for each class: an override; else, when relmap is found, the
+pinned build relmap serves (`cli_invocation.md`, "Served builds"); else
+the managed install.
 
 - **full**: the `--browser-path` flag (or `WEBPROBE_BROWSER_PATH`) when
-  given, else the managed install's `current` chromium build, re-hashed
+  given, else the pinned Chrome for Testing build relmap serves, else
+  the managed install's `current` chromium build, re-hashed
   against the recorded hash at resolution. An override that resolves —
   after following symlinks — into a browser cache shared with other
   tools is refused (`browser-path-shared-cache`); a relative, missing
   or non-executable override is refused (`browser-path-missing`).
 - **light**: the `--light-binary` flag (or `WEBPROBE_LIGHT_BINARY`)
-  when given, else the managed `current` lightpanda build, else the
-  run fails with `lightpanda-missing`.
+  when given, else the pinned lightpanda build relmap serves, else the
+  managed `current` lightpanda build, else the run fails with
+  `lightpanda-missing`.
+
+A relmap that is found and cannot serve the build stops the run with
+`browser-served-refused`; it is never replaced by the managed install.
+The headless-shell variant and the engines below resolve the same way,
+each its own kind's pinned build.
 
 ### The headless-shell variant
 
@@ -113,8 +123,8 @@ by name
 `binary-lacks-persistent-profile`) before any lease — a refusal, never
 a downgrade to another build.
 
-An invalid override is never silently replaced by the managed install:
-it is a refusal. The install root can be moved with
+An invalid override, and a relmap's refusal, are never silently
+replaced by the managed install: each is a refusal. The install root can be moved with
 `WEBPROBE_BROWSERS_HOME` (see `cli_invocation.md`).
 
 ### The engine axis

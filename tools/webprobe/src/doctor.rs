@@ -1,7 +1,8 @@
 //! `webprobe doctor`: read-only checks of what a run depends on. Every
 //! check is printed with an outcome; any `fail` exits 4. Nothing is
 //! created, written, deleted or locked, except under `--launch`, which
-//! leases like any launching verb.
+//! leases like any launching verb. relmap, when found, is asked with
+//! `--no-install`, so it downloads nothing.
 
 use std::fs;
 use std::io;
@@ -16,6 +17,7 @@ use webprobe_report::{Code, Exit, Format, Value, VerdictRecord};
 use crate::Failure;
 use crate::browsers::info::Info;
 use crate::browsers::resolve::{self, Overrides};
+use crate::browsers::served::{self, Unserved};
 use crate::browsers::{self, CFT_LINUX_POLICY, CURRENT, GOOGLE_LINUX_POLICY, probe, realize, root};
 use crate::interrupt::{self, Shared};
 use crate::manifest::{Kind, Manifest, Os};
@@ -176,10 +178,27 @@ fn checked(
         engine: crate::browsers::Engine::Chromium,
     };
     let mut checks = vec![path_check()];
-    let mut usable_override = [false; 2];
+    // What stands in for each class's managed install: a usable
+    // override, else a build relmap serves or would install.
+    let mut instead: [Option<&'static str>; 2] = [None; 2];
+    let mut given = [false; 2];
     for (slot, class) in [Class::Full, Class::Light].into_iter().enumerate() {
         if let Some(check) = override_check(class, &overrides) {
-            usable_override[slot] = check.outcome == Outcome::Ok;
+            given[slot] = true;
+            if check.outcome == Outcome::Ok {
+                instead[slot] = Some("the given override");
+            }
+            checks.push(check);
+        }
+    }
+    let (check, relmap) = relmap_check();
+    checks.push(check);
+    if let Some(relmap) = &relmap {
+        for (slot, class) in [Class::Full, Class::Light].into_iter().enumerate() {
+            let check = served_check(class, relmap, given[slot]);
+            if check.outcome == Outcome::Ok && !given[slot] {
+                instead[slot] = Some("the build relmap serves");
+            }
             checks.push(check);
         }
     }
@@ -196,12 +215,12 @@ fn checked(
             checks.push(check);
             for kind in Kind::ALL {
                 let overridden = match kind {
-                    Kind::Chromium => usable_override[0],
-                    Kind::Lightpanda => usable_override[1],
+                    Kind::Chromium => instead[0],
+                    Kind::Lightpanda => instead[1],
                     // An override never substitutes for the variant or
                     // an engine: a run that selects the shell or an
                     // engine resolves that kind and nothing else.
-                    _ => false,
+                    _ => None,
                 };
                 let found = kind_checks(root_real.as_deref(), kind, &manifest, overridden);
                 checks.extend(found.checks);
@@ -292,6 +311,94 @@ fn override_check(class: Class, overrides: &Overrides) -> Option<Check> {
     })
 }
 
+/// Whether a run would ask relmap, and which: `RELMAP_BIN`, else
+/// `relmap` on `PATH`. A `RELMAP_BIN` naming nothing usable fails, as
+/// a run refuses it.
+fn relmap_check() -> (Check, Option<served::Relmap>) {
+    const NAME: &str = "relmap";
+    match served::locate() {
+        Ok(Some(relmap)) => (
+            Check::ok(
+                NAME,
+                format!(
+                    "{} names {}; a run with no override asks it for the build before the \
+                     managed install",
+                    relmap.from,
+                    relmap.path.display()
+                ),
+            ),
+            Some(relmap),
+        ),
+        Ok(None) => (
+            Check::ok(
+                NAME,
+                format!(
+                    "not found ({} unset, no relmap on PATH); a run with no override uses the \
+                     managed install",
+                    served::RELMAP_BIN_ENV
+                ),
+            ),
+            None,
+        ),
+        Err(failure) => (Check::failed(NAME, &failure), None),
+    }
+}
+
+/// What relmap answers for a class's build, asked as a run asks but
+/// with `--no-install`, so doctor downloads nothing: served and still
+/// hashing as relmap recorded, or installable (a run installs it), or
+/// relmap's refusal, which a run would stop on.
+fn served_check(class: Class, relmap: &served::Relmap, overridden: bool) -> Check {
+    let (name, kind) = match class {
+        Class::Light => ("served:light", Kind::Lightpanda),
+        _ => ("served:full", Kind::Chromium),
+    };
+    let request = served::request(kind);
+    if overridden {
+        return Check::ok(
+            name,
+            format!("{request} not asked: an override is given, and a run uses it"),
+        );
+    }
+    match served::serves(kind) {
+        Ok(true) => {}
+        Ok(false) => {
+            return Check::ok(
+                name,
+                format!(
+                    "the carried library serves no {} executable on this platform; a run uses \
+                     the managed install",
+                    kind.spelling()
+                ),
+            );
+        }
+        Err(failure) => return Check::failed(name, &failure),
+    }
+    let missing = match class {
+        Class::Light => Code::LightpandaMissing,
+        _ => Code::BrowserInstallMissing,
+    };
+    match served::ask(relmap, kind, true) {
+        Ok(found) => match served::checked(&found, missing) {
+            Ok((path, sha256)) => Check::ok(
+                name,
+                format!(
+                    "{request} {} is served at {} with sha256 {sha256}, the download pinned for \
+                     this platform; a run uses it",
+                    found.version,
+                    path.display()
+                ),
+            ),
+            Err(failure) => Check::failed(name, &failure),
+        },
+        Err(Unserved::Installable(cause)) => Check::ok(
+            name,
+            format!("{request} is installable ({cause}); a run has relmap install it first"),
+        ),
+        Err(Unserved::Refused(failure)) => Check::failed(name, &failure),
+    }
+}
+
 /// The install root and its realpath, `None` when nothing is there yet.
 fn install_root() -> Result<(Check, Option<PathBuf>), Check> {
     const NAME: &str = "install-root";
@@ -338,7 +445,7 @@ fn kind_checks(
     root_real: Option<&Path>,
     kind: Kind,
     manifest: &Manifest,
-    overridden: bool,
+    overridden: Option<&'static str>,
 ) -> KindChecks {
     let current_name = format!("current:{}", kind.spelling());
     let absent = || KindChecks {
@@ -491,11 +598,13 @@ fn kind_checks(
 /// install by default, so an absent one stops that class's runs when
 /// no override is given; the shell variant is flag-selected only, so
 /// its absence is expected.
-fn absent_check(kind: Kind, overridden: bool) -> Check {
+fn absent_check(kind: Kind, overridden: Option<&'static str>) -> Check {
     let name = format!("current:{}", kind.spelling());
     let why = format!("absent: no {} is installed", kind.spelling());
+    if let Some(instead) = overridden {
+        return Check::ok(name, format!("{why}; {instead} is used instead"));
+    }
     match kind {
-        _ if overridden => Check::ok(name, format!("{why}; the given override is used instead")),
         Kind::HeadlessShell => Check::ok(
             name,
             format!(
@@ -640,7 +749,7 @@ fn current_check(
     names: &[std::ffi::OsString],
     verified: &[(String, Info)],
     failed: &[(String, Option<&'static str>)],
-    overridden: bool,
+    overridden: Option<&'static str>,
 ) -> (Check, Option<Current>) {
     let name = format!("current:{}", kind.spelling());
     let missing = Some(missing_code(kind).spelling());

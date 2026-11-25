@@ -81,6 +81,32 @@ light-relative         4     -      doc=light.kdl verb=run light=relative grante
 light-missing          4     -      doc=light.kdl verb=run light=missing granted=no outcome=none source=none stderr="lightpanda-missing"
 light-noexec           4     -      doc=light.kdl verb=run light=noexec granted=no outcome=none source=none stderr="lightpanda-missing"
 
+# The served source, between the override and the managed install. With
+# no override, the run asks relmap (RELMAP_BIN, else relmap on PATH) for
+# the class's build with the carried library on stdin; the record must
+# name one executable, hashing as recorded, and one download that is the
+# committed manifest's pin for the host, and the entry's hold file is
+# held shared for the run. relmap's refusal (exit 3) is
+# browser-served-refused and its exit 2 an internal error, neither ever
+# replaced by the managed install; a RELMAP_BIN naming nothing usable is
+# refused, never ignored. Only with no relmap found does the managed
+# install resolve (managed-full above). A served build holds no per-run
+# policy, so a client certificate is refused on it, as on an override.
+served-full            4     -      doc=full.kdl verb=run relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
+served-light           4     -      doc=light.kdl verb=run relmap=served served-class=light granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
+served-on-path         4     -      doc=full.kdl verb=run relmap=served-path granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable"
+served-beats-managed   4     -      doc=full.kdl verb=run install=chromium relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable"
+override-beats-served  4     -      doc=full.kdl verb=run full=cdpstub relmap=served granted=yes outcome=granted source=override launched=yes inuse=none relmap-called=no stderr="provider-unreachable"
+served-refused         4     -      doc=full.kdl verb=run install=chromium relmap=refused granted=no outcome=none source=none relmap-called=yes stderr="browser-served-refused" stderr-also="no other build is used in its place"
+served-light-refused   4     -      doc=light.kdl verb=run install=lightpanda relmap=refused granted=no outcome=none source=none relmap-called=yes stderr="browser-served-refused" stderr-also="another sha256 than the one pinned"
+served-held-by-gc      4     -      doc=full.kdl verb=run relmap=served hold-served=yes granted=no outcome=none source=none relmap-called=yes min-ms=10000 stderr="browser-install-busy" stderr-also="store gc"
+served-malformed       4     -      doc=full.kdl verb=run install=chromium relmap=malformed granted=no outcome=none source=none relmap-called=yes stderr="as malformed (exit 2)" stderr-also="RELMAP-RUN046"
+served-foreign         4     -      doc=full.kdl verb=run install=chromium relmap=foreign granted=no outcome=none source=none relmap-called=yes stderr="browser-checksum-mismatch" stderr-also="not the chromium build this webprobe pins"
+served-tampered        4     -      doc=full.kdl verb=run install=chromium relmap=tampered granted=no outcome=none source=none relmap-called=yes stderr="browser-checksum-mismatch" stderr-also="relmap's record says"
+relmap-bin-empty       4     -      doc=full.kdl verb=run install=chromium relmap=bin-empty granted=no outcome=none source=none relmap-called=no stderr="browser-served-refused" stderr-also="is empty"
+relmap-bin-missing     4     -      doc=full.kdl verb=run install=chromium relmap=bin-missing granted=no outcome=none source=none relmap-called=no stderr="browser-served-refused" stderr-also="names no executable file"
+served-cert            4     -      doc=full-cert.kdl certs=1 verb=run relmap=served granted=no outcome=none source=served launched=no inuse=free relmap-called=yes stderr="policy-write-refused: a client certificate needs a managed install" stderr-also="a build relmap serves has none"
+
 # Shared-cache refusal: the override's realpath at or under the
 # realpath of PLAYWRIGHT_BROWSERS_PATH, XDG_CACHE_HOME/ms-playwright or
 # HOME/.cache/ms-playwright.

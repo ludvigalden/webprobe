@@ -262,12 +262,7 @@ fn playwright_platform(kind: Kind, os: Os, arch: Arch) -> &'static str {
 
 /// Chrome for Testing's name for a platform.
 pub fn cft_platform(os: Os, arch: Arch) -> &'static str {
-    match (os, arch) {
-        (Os::Linux, Arch::Arm64) => "linux-arm64",
-        (Os::Linux, Arch::X64) => "linux64",
-        (Os::Macos, Arch::Arm64) => "mac-arm64",
-        (Os::Macos, Arch::X64) => "mac-x64",
-    }
+    crate::browsers::layout::cft_platform(os.spelling(), arch.spelling()).unwrap_or("unpinned")
 }
 
 /// One installable build.
