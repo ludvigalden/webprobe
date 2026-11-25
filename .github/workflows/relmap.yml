@@ -1,21 +1,30 @@
-# relmap: the checks, tests and releases this repository's map/
-# declares, run by relmap's reusable workflow on every push and pull
-# request. On a push to main whose checks and tests pass, `relmap
-# decide` says what to release; the workflow builds each release's
-# archives (map/delivery.kdl names them and the release-build below
-# writes them), mints its annotated tag, publishes its GitHub release
-# and verifies it, one release after another in decide's order. No tag
-# or archive is made by hand. What it runs and every input are
-# described in
+# relmap: the releases this repository's map/ declares, run by relmap's
+# reusable workflow. CI runs no checks: `relmap check` and `relmap test`
+# run in the session, before a change is pushed. On a push to main,
+# `relmap decide` says whether a release is due; when one is, the
+# workflow builds its archives (map/delivery.kdl names them and the
+# release-build below writes them), mints its annotated tag, publishes
+# its GitHub release and verifies it, one release after another in
+# decide's order.
+# A session that knows a release's build is clean starts it at once with
+# `gh workflow run relmap --ref main`; that run vouches for its own
+# commit. No tag or archive is made by hand. What it runs and every
+# input are described in
 # https://github.com/ludvigalden/relmap/blob/main/.github/workflows/README.md
 name: relmap
 
+# A push to main can make a release due only when it changes a sealed
+# release; anything else starts no run.
 on:
   push:
     branches: [main]
+    paths:
+      - "changelog/releases/**"
+      - "changelog/versions/**"
+  workflow_dispatch:
 
-# One run per ref: a pull request's newer push cancels its older run;
-# a push to main waits, so a release is never cut off.
+# One run per ref, and a run on main waits for the one before it, so a
+# release is never cut off.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -40,6 +49,10 @@ jobs:
       id-token: write # npm provenance and the clouds' OIDC logins
     secrets: inherit
     with:
+      # No checks, tests or installs: they run in the session.
+      checks: false
+      tests: false
+      install: false
       # The archives of each webprobe release: .github/release/dist.sh,
       # on one runner per platform map/delivery.kdl declares, the
       # oldest Ubuntu image so the binary asks for no newer glibc.
