@@ -1,0 +1,39 @@
+change browsers-served-by-relmap {
+    summary "Run on the pinned build relmap serves when relmap is found"
+    category added
+    impact public
+    touches "context" "pkg/rs/report" "tests/tools/webprobe-fixtures" \
+            "tests/tools/webprobe-install-fixtures" "tests/tools/webprobe-lease-fixtures" \
+            "tools/webprobe"
+    commit "bcb0227382b5996ac7c5728e7bad0939477556bf"
+    detail """
+        Every program that downloads browsers kept its own copy of each build. With no \
+        override, a run now asks relmap (RELMAP_BIN, else relmap on PATH) for the \
+        class's build with relmap tools path --json --library -, handing it a carried \
+        library webprobe's build generates from browsers.manifest.json, one recipe per \
+        pin, so relmap serves exactly webprobe's pins from one shared copy in its \
+        store. The answer is used only when its download is the manifest's pin for the \
+        platform by url, sha256 and size and its executable still hashes as relmap \
+        recorded; the entry's hold file is held shared for the run, and run.json \
+        records browser.source served with relmap's answer under browser.served. A \
+        relmap that cannot serve the build stops the run with browser-served-refused, \
+        and a RELMAP_BIN that is empty, relative or names no executable is refused; \
+        neither ever falls to the managed install, which is used only when no relmap \
+        is found. A served build gets no per-run policy, so a client certificate or a \
+        forced extension on one is refused with policy-write-refused. doctor reports \
+        the relmap a run would ask and what it answers for each class, asked with \
+        --no-install. webprobe relmap-library prints the carried library.
+        """
+    note "pkg/rs/report" \
+            "The code table gains browser-served-refused, an infrastructure exit."
+    note "tests/tools/webprobe-fixtures" \
+            "Run cases take relmap= for a stand-in relmap, relmap-called= and hold-served=."
+    note "tests/tools/webprobe-install-fixtures" """
+        Cases take relmap= for doctor's stand-in relmap and library=committed, which \
+        fails when the carried library and the committed manifest disagree on a pin.
+        """
+    note "tests/tools/webprobe-lease-fixtures" """
+        The structural check admits the relmap request beside the NSS helpers as a \
+        process started before the lease.
+        """
+}
