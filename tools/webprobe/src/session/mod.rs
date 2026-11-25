@@ -390,13 +390,11 @@ fn run_session(
         variant,
         engine: crate::browsers::Engine::Chromium,
     };
-    let resolved = match resolve::resolve(lease_class, &overrides) {
-        Ok((resolved, lock)) => {
-            // The managed install's in-use lock outlives the grant: it
-            // drops only after the deciding release below.
-            let _inuse = lock;
-            resolved
-        }
+    // The managed install's in-use lock, or a served build's hold,
+    // outlives the grant: it drops only after the deciding release
+    // below, when this function returns.
+    let (resolved, _inuse) = match resolve::resolve(lease_class, &overrides) {
+        Ok(resolved) => resolved,
         Err(failure) => return infra(shared, &failure),
     };
     if let Err(failure) = crate::run::record(shared, |provenance| {

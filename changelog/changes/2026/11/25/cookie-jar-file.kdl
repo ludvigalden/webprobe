@@ -2,18 +2,19 @@ change cookie-jar-file {
     summary "Carry a cookie jar between runs with cookies save= and load-cookies"
     category added
     impact public
-    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/webprobe-kdl" "tools/webprobe"
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/webprobe-kdl" \
+            "tools/webprobe"
     commit "2b9ce2762f2ccd1018797fa2f3c932e1f91bde74"
     detail """
-        A signed-in session could outlive a run only through a persistent profile, \
-        a whole browser directory. A cookies read now takes save="FILE": every cookie \
-        it returns, with its domain, path, flags and expiry, is written to that file \
+        A signed-in session could outlive a run only through a persistent profile, a \
+        whole browser directory. A cookies read now takes save="FILE": every cookie it \
+        returns, with its domain, path, flags and expiry, is written to that file \
         under the document root (mode 0600) in the webprobe-cookie-jar/1 format. The \
         new load-cookies "FILE" step, in a context or a page, writes each cookie of \
-        such a file into the context's jar, a host-only cookie by its URL and a \
-        domain cookie by its domain. load-cookies reads its file before the lease, so \
-        a missing file or one that is no jar is refused at vet, and both paths must \
-        stay under the root.
+        such a file into the context's jar, a host-only cookie by its URL and a domain \
+        cookie by its domain. load-cookies reads its file before the lease, so a \
+        missing file or one that is no jar is refused at vet, and both paths must stay \
+        under the root.
         """
     note "pkg/rs/driver" """
         CookieRecord and CookieWrite carry the cookie's expiry, None for a session \

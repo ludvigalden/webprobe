@@ -48,12 +48,13 @@ struct Cli {
 }
 
 /// Every install code the suite must witness through the binary.
-const WITNESSED: [&str; 5] = [
+const WITNESSED: [&str; 6] = [
     "browser-checksum-mismatch",
     "browser-install-unverifiable",
     "browser-install-busy",
     "browser-path-shared-cache",
     "browser-install-missing",
+    "browser-served-refused",
 ];
 
 pub fn run() -> ExitCode {

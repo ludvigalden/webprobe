@@ -320,6 +320,11 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
             elapsed.as_millis()
         ));
     }
+    match case.one("library") {
+        Some("committed") => relmap::library(&output.1, suite, &mut problems)?,
+        Some(other) => return Err(format!("library={other}")),
+        None => {}
+    }
     after(case, scratch, &mut problems)?;
     for value in case.all("recorded-url") {
         recorded_url(value, scratch, &pins, &mut problems)?;
@@ -920,6 +925,9 @@ fn environment(
     if let Some(value) = case.one("trust") {
         env.extend(trust(value, scratch, suite)?);
     }
+    if let Some(shape) = case.one("relmap") {
+        env.extend(relmap::stand_in(shape, &scratch.dir, suite, host()?.arch)?);
+    }
     Ok(env)
 }
 
@@ -1438,4 +1446,256 @@ fn check_info(
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The carried library and the served source as `doctor` sees them: a
+/// stand-in relmap that answers `tools path --json --library -
+/// --no-install` as the serving relmap does and writes nothing, and the
+/// check that `webprobe relmap-library` pins exactly what the committed
+/// manifest pins.
+mod relmap {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+
+    use sha2::{Digest, Sha256};
+
+    /// The committed manifest, relative to the suite directory.
+    const MANIFEST: &str = "../../../tools/webprobe/browsers.manifest.json";
+
+    fn committed(suite: &Path) -> Result<serde_json::Value, String> {
+        let path = suite.join(MANIFEST);
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// The carried library's tool for a manifest kind, stated here apart
+    /// from webprobe's own table so the two are compared, not shared.
+    fn tool(kind: &str) -> Option<&'static str> {
+        match kind {
+            "chromium" => Some("chrome"),
+            "headless-shell" => Some("headless-shell"),
+            "lightpanda" => Some("lightpanda"),
+            "firefox" => Some("firefox"),
+            "webkit" => Some("webkit"),
+            _ => None,
+        }
+    }
+
+    /// One pin as the library states it or the manifest does: tool,
+    /// version, os, arch, url, sha256 and size.
+    type Pin = (String, String, String, String, String, String, u64);
+
+    /// `library=committed`: every recipe of the printed library is a pin of
+    /// the committed manifest, by url, sha256 and size, and every manifest
+    /// pin is a recipe, but the macOS chromium builds, whose executable
+    /// relmap cannot name, which the library must name as not served.
+    pub(crate) fn library(
+        stdout: &str,
+        suite: &Path,
+        problems: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let manifest = committed(suite)?;
+        let mut want: BTreeSet<Pin> = BTreeSet::new();
+        let mut want_unserved: BTreeSet<String> = BTreeSet::new();
+        for entry in manifest["entries"].as_array().into_iter().flatten() {
+            let field = |key: &str| entry[key].as_str().unwrap_or_default().to_owned();
+            let kind = field("kind");
+            let Some(tool) = tool(&kind) else {
+                problems.push(format!("the manifest pins the unknown kind {kind}"));
+                continue;
+            };
+            if kind == "chromium" && field("os") == "macos" {
+                want_unserved.insert(format!(
+                    "{kind} {} for {}-{}",
+                    field("version"),
+                    field("os"),
+                    field("arch")
+                ));
+                continue;
+            }
+            want.insert((
+                tool.to_owned(),
+                field("version"),
+                field("os"),
+                field("arch"),
+                field("url"),
+                field("sha256"),
+                entry["size"].as_u64().unwrap_or_default(),
+            ));
+        }
+        let (got, unserved) = parse(stdout)?;
+        if !stdout.contains("profile webprobe-browsers layer=ecosystem {") {
+            problems.push("the library is not the webprobe-browsers profile".to_owned());
+        }
+        for missing in want.difference(&got) {
+            problems.push(format!("the library lacks the manifest's pin {missing:?}"));
+        }
+        for extra in got.difference(&want) {
+            problems.push(format!(
+                "the library pins {extra:?}, which the manifest does not"
+            ));
+        }
+        if unserved != want_unserved {
+            problems.push(format!(
+                "the library names {unserved:?} as not served, expected {want_unserved:?}"
+            ));
+        }
+        if want.is_empty() {
+            problems.push("the manifest pins nothing: the comparison is vacuous".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The recipes and the not-served notes of a printed library.
+    fn parse(text: &str) -> Result<(BTreeSet<Pin>, BTreeSet<String>), String> {
+        let mut pins = BTreeSet::new();
+        let mut unserved = BTreeSet::new();
+        let mut tool = String::new();
+        let mut when: Option<(String, String, String)> = None;
+        let mut fetch: Option<String> = None;
+        let mut sha256: Option<String> = None;
+        for line in text.lines().map(str::trim) {
+            let quoted = |line: &str| line.split('"').nth(1).unwrap_or_default().to_owned();
+            if let Some(rest) = line.strip_prefix("tool ") {
+                tool = rest.trim_end_matches(" {").to_owned();
+            } else if let Some(rest) = line.strip_prefix("// Not served: ") {
+                let named = rest.split(", whose").next().unwrap_or_default();
+                unserved.insert(named.to_owned());
+            } else if line.starts_with("provide recipe when=") {
+                let condition = quoted(line);
+                let words: Vec<&str> = condition.split_whitespace().collect();
+                let [
+                    "version",
+                    "=",
+                    version,
+                    "and",
+                    "os",
+                    os,
+                    "and",
+                    "arch",
+                    arch,
+                ] = words.as_slice()
+                else {
+                    return Err(format!("a recipe's condition {condition:?}"));
+                };
+                when = Some(((*version).to_owned(), (*os).to_owned(), (*arch).to_owned()));
+            } else if line.starts_with("fetch ") {
+                fetch = Some(quoted(line));
+            } else if line.starts_with("sha256 ") {
+                sha256 = Some(quoted(line));
+            } else if let Some(bytes) = line.strip_prefix("bytes ") {
+                let (Some((version, os, arch)), Some(url), Some(sha256)) =
+                    (when.take(), fetch.take(), sha256.take())
+                else {
+                    return Err(format!("`bytes` outside a whole recipe in tool {tool}"));
+                };
+                let size = bytes.parse().map_err(|_| format!("bytes {bytes}"))?;
+                pins.insert((tool.clone(), version, os, arch, url, sha256, size));
+            }
+        }
+        Ok((pins, unserved))
+    }
+
+    /// `relmap=`: a stand-in relmap for `doctor`, named by `RELMAP_BIN`.
+    /// `served` answers both classes' requests with a stand-in binary as
+    /// the committed manifest's pin for the host; `installable` answers as
+    /// relmap does for a build not yet in its store; `refused` exits 3 with
+    /// a digest mismatch; `bin-missing` names no file. It refuses, exit 2,
+    /// any request without `--no-install`, and writes nothing.
+    pub(crate) fn stand_in(
+        shape: &str,
+        dir: &Path,
+        suite: &Path,
+        arch: &str,
+    ) -> Result<Vec<(String, String)>, String> {
+        let relmap = dir.join("relmap");
+        fs::create_dir_all(&relmap).map_err(|e| e.to_string())?;
+        let bin = relmap.join("relmap");
+        let env = vec![("RELMAP_BIN".to_owned(), bin.to_string_lossy().into_owned())];
+        if shape == "bin-missing" {
+            return Ok(vec![(
+                "RELMAP_BIN".to_owned(),
+                relmap.join("nowhere").to_string_lossy().into_owned(),
+            )]);
+        }
+        let manifest = committed(suite)?;
+        let mut script = String::from(
+            "#!/bin/sh\ncase \" $* \" in *\" --no-install \"*) ;; *) echo 'error: doctor installs' >&2; \
+             exit 2;; esac\n",
+        );
+        for (kind, tool, name) in [
+            ("chromium", "chrome", "chrome"),
+            ("lightpanda", "lightpanda", "lightpanda"),
+        ] {
+            let entry = manifest["entries"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["kind"] == kind && e["os"] == "linux" && e["arch"] == arch)
+                .ok_or_else(|| format!("the manifest pins no {kind} for linux-{arch}"))?;
+            let request = format!("webprobe-browsers.{tool}");
+            let served = relmap.join(name);
+            let body = format!("#!/bin/sh\necho served {name}\n");
+            fs::write(&served, &body).map_err(|e| e.to_string())?;
+            fs::set_permissions(&served, fs::Permissions::from_mode(0o755))
+                .map_err(|e| e.to_string())?;
+            let digest: String = Sha256::digest(body.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            let hold = relmap.join(format!("{name}.hold"));
+            fs::write(&hold, b"").map_err(|e| e.to_string())?;
+            let (exit, record) = match shape {
+                "served" => (
+                    0,
+                    serde_json::json!({
+                        "type": "tool", "name": request, "request": request, "state": "ok",
+                        "version": entry["version"], "chosen": "installed", "key": "fixture",
+                        "library": {"name": "webprobe-browsers", "digest": "sha256:fixture"},
+                        "prefix": relmap,
+                        "bins": [{"name": name, "path": served, "sha256": digest}],
+                        "fetches": [{
+                            "url": entry["url"], "sha256": entry["sha256"],
+                            "bytes": entry["size"], "origin": "pinned",
+                        }],
+                        "hold": hold,
+                    }),
+                ),
+                "installable" => (
+                    3,
+                    serde_json::json!({
+                        "type": "tool", "name": request, "request": request,
+                        "state": "installable", "version": null, "bins": [], "fetches": [],
+                        "hold": null, "cause": "not in the store (no-install)",
+                    }),
+                ),
+                "refused" => (
+                    3,
+                    serde_json::json!({
+                        "type": "tool", "name": request, "request": request,
+                        "state": "tool-checksum-mismatch", "version": entry["version"],
+                        "bins": [], "fetches": [], "hold": null,
+                        "cause": "the download hashes to another sha256 than the one pinned",
+                    }),
+                ),
+                other => return Err(format!("relmap={other}")),
+            };
+            let answer: PathBuf = relmap.join(format!("{tool}.json"));
+            fs::write(
+                &answer,
+                format!("{{\"type\":\"header\",\"schema\":\"relmap-tools/1\"}}\n{record}\n"),
+            )
+            .map_err(|e| e.to_string())?;
+            script.push_str(&format!(
+                "case \" $* \" in *\" {request} \"*) cat {}; exit {exit};; esac\n",
+                answer.display()
+            ));
+        }
+        script.push_str("echo 'error: no such request' >&2\nexit 2\n");
+        fs::write(&bin, script).map_err(|e| e.to_string())?;
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        Ok(env)
+    }
 }

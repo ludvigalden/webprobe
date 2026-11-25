@@ -93,3 +93,44 @@ navigation to iana.org, suspected WPE TLS behavior — are recorded in
 the manifest provenance and the declaration notes. A missing or
 mismatched install is an infrastructure exit, never a fallback to
 another browser on the host.
+
+## Served builds
+
+A host with relmap keeps one copy of each pinned build, in relmap's
+store, instead of one per program that downloads it. webprobe's build
+generates a carried library from the manifest (`build.rs`, one tool
+per kind and one recipe per pin, the pin's `url`, `sha256` and `size`
+as `fetch`, `sha256` and `bytes`; the binary's place in the tree from
+`browsers/layout.rs`, which the install reads too) and embeds it; the
+`served` source (`browsers/served.rs`) hands it to `relmap tools path
+--json --library -`. The manifest stays the one place the pins live:
+the install suite's `relmap-library` case fails when the library and
+the committed manifest disagree on any pin. The library declares no
+version probe: serving never runs one, and a served build's identity,
+and with it the capability declaration recorded for its version, rests
+on its download's digest, checked against the manifest's pin for the
+platform, not on what the binary prints.
+
+The order is override, served, managed. Taken with relmap's design
+(`relmap` `context.internal/reference/serving/`, open question 9) and
+open for the owner to rule:
+
+- served comes before managed whenever relmap is found;
+- no variable chooses the source: `RELMAP_BIN` only says which relmap,
+  and one that is empty, relative or names no executable is refused,
+  never read as "no relmap"; relmap's exit 3 is
+  `browser-served-refused`, never the managed install in its place;
+- a served build gets no per-run policy (client certificates, forced
+  extensions): the policy is realized inside the managed install's
+  version directory, and relmap's store entry is checked on every serve
+  and never written by webprobe, so both are refused with
+  `policy-write-refused`, as on an override.
+
+relmap's executable names cannot hold the spaces of the macOS chromium
+app bundle's binary, so those two pins are left out of the library
+(named in it as not served) and class full on macOS resolves the
+managed install whether or not relmap is found. The request to relmap
+is the second product site, after the NSS provisioning helpers, that
+starts a process outside the lease's launch; both run before the lease,
+while no grant exists (the lease suite's structural check pins both by
+path).

@@ -1,6 +1,7 @@
 //! The binary a `run` case resolves: overrides, shared caches they may
-//! hide in, a lightpanda only on PATH, and fake managed installs, all
-//! built in the case's scratch from the stand-ins in `run/bin/`.
+//! hide in, a lightpanda only on PATH, fake managed installs, and a
+//! stand-in relmap serving a build, all built in the case's scratch
+//! from the stand-ins in `run/bin/`.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -26,6 +27,19 @@ pub(crate) struct Arranged {
     /// The version's in-use lock, held exclusively for the run as a
     /// prune removing the version would hold it.
     _held: Option<fs::File>,
+    /// The stand-in relmap: where it records being asked, and the hold
+    /// file its record names.
+    relmap: Option<Relmap>,
+}
+
+/// A stand-in relmap's traces in the case's scratch.
+pub(crate) struct Relmap {
+    /// Its arguments, one per line, written when it is asked.
+    args: PathBuf,
+    /// The library it was handed on stdin.
+    stdin: PathBuf,
+    /// The served entry's hold file.
+    hold: PathBuf,
 }
 
 /// Arrange the case's binaries and add the environment and flags that
@@ -46,6 +60,7 @@ pub(crate) fn arrange(
         expected: None,
         trace: None,
         _held: None,
+        relmap: None,
     };
     if let Some(shape) = case.option("trace") {
         if shape != "no-input" {
@@ -153,8 +168,155 @@ pub(crate) fn arrange(
         }
         arranged.install = Some(root);
     }
+    if let Some(shape) = case.option("relmap") {
+        let dir = scratch.join("relmap");
+        make_dir(&dir)?;
+        let class = case.option("served-class").unwrap_or("full");
+        let (stand_in, served) = relmap(shape, class, &dir, scratch, arranged.trace.as_deref())?;
+        // A served build replaces the managed install's expectation,
+        // never an override's: an override wins over relmap.
+        let overridden = case.option("full").is_some() || case.option("light").is_some();
+        if let Some(served) = served
+            && !overridden
+        {
+            arranged.expected = Some(served);
+        }
+        match shape {
+            // Found on PATH alone, with no RELMAP_BIN.
+            "served-path" => path = format!("{}:{path}", dir.display()),
+            "bin-empty" => {
+                command.env("RELMAP_BIN", "");
+            }
+            "bin-missing" => {
+                command.env("RELMAP_BIN", dir.join("nowhere"));
+            }
+            _ => {
+                command.env("RELMAP_BIN", &stand_in);
+            }
+        }
+        if case.option("hold-served") == Some("yes") {
+            // relmap's `store gc` holds an entry it removes exclusively.
+            arranged._held = Some(hold_exclusive(&dir.join("served.hold"))?);
+        }
+        arranged.relmap = Some(Relmap {
+            args: dir.join("args"),
+            stdin: dir.join("stdin"),
+            hold: dir.join("served.hold"),
+        });
+    }
     command.env("PATH", path);
     Ok(arranged)
+}
+
+/// A stand-in relmap answering `tools path --json --library -` as the
+/// serving relmap does, for both classes' requests, and the binary it
+/// serves when it serves one. The shapes: `served` and `served-path`
+/// serve the CDP stand-in as the committed manifest's pin for the host;
+/// `refused` exits 3 naming a digest mismatch; `malformed` exits 2;
+/// `foreign` serves a download no pin names; `tampered` serves a binary
+/// whose bytes are not the ones its record names; `bin-empty` and
+/// `bin-missing` leave no relmap a run may ask. Returns the stand-in and
+/// the binary a run of `class` (`full`, `light`) is served.
+fn relmap(
+    shape: &str,
+    class: &str,
+    dir: &Path,
+    scratch: &Path,
+    trace: Option<&Path>,
+) -> Result<(PathBuf, Option<PathBuf>), String> {
+    let stand_in = dir.join("relmap");
+    let hold = dir.join("served.hold");
+    fs::write(&hold, b"").map_err(|e| format!("{}: {e}", hold.display()))?;
+    let mut served = None;
+    let mut answers = Vec::new();
+    for (kind, tool, stub) in [
+        ("chromium", "chrome", "chrome"),
+        ("lightpanda", "lightpanda", "lightpanda"),
+    ] {
+        let request = format!("webprobe-browsers.{tool}");
+        let pin = pinned_artifact(kind)?;
+        let binary = cdp_stub(scratch, stub, None, trace)?;
+        let bytes = fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
+        let mut sha256 = crate::run::sha256(&bytes);
+        let mut fetch_sha256 = pin.sha256.clone();
+        if shape == "foreign" {
+            fetch_sha256 = "0".repeat(64);
+        }
+        if shape == "tampered" {
+            sha256 = "f".repeat(64);
+        }
+        let header = serde_json::json!({
+            "type": "header", "schema": "relmap-tools/1", "query": "tools path",
+            "root": null, "platform": "linux-fixture", "store": dir, "map_local": [],
+        });
+        let (exit, record) = match shape {
+            "refused" => (
+                3,
+                serde_json::json!({
+                    "type": "tool", "name": request, "request": request,
+                    "state": "tool-checksum-mismatch", "version": pin.version,
+                    "bins": [], "fetches": [], "hold": null, "prefix": null,
+                    "cause": "the download hashes to another sha256 than the one pinned",
+                }),
+            ),
+            _ => (
+                0,
+                serde_json::json!({
+                    "type": "tool", "name": request, "request": request,
+                    "range": "*", "chosen": "listed",
+                    "library": {"name": "webprobe-browsers", "digest": "sha256:fixture"},
+                    "state": "ok", "version": pin.version, "key": "fixture",
+                    "prefix": dir,
+                    "bins": [{"name": stub, "path": binary, "sha256": sha256}],
+                    "fetches": [{
+                        "url": pin.url, "sha256": fetch_sha256, "bytes": pin.size,
+                        "origin": "pinned",
+                    }],
+                    "hold": hold,
+                }),
+            ),
+        };
+        let answer = dir.join(format!("{tool}.json"));
+        fs::write(&answer, format!("{header}\n{record}\n"))
+            .map_err(|e| format!("{}: {e}", answer.display()))?;
+        answers.push((request, answer, exit));
+        let wanted = if class == "light" {
+            "lightpanda"
+        } else {
+            "chromium"
+        };
+        if exit == 0 && kind == wanted {
+            served = Some(binary);
+        }
+    }
+    let mut script = String::from("#!/bin/sh\n");
+    script.push_str(&format!(
+        "for a in \"$@\"; do printf '%s\\n' \"$a\"; done > {}\n",
+        dir.join("args").display()
+    ));
+    script.push_str(&format!("cat > {}\n", dir.join("stdin").display()));
+    if shape == "malformed" {
+        script.push_str(
+            "echo 'error[RELMAP-RUN046]: the carried library declares a run step' >&2\nexit 2\n",
+        );
+    } else {
+        for (request, answer, exit) in &answers {
+            script.push_str(&format!(
+                "case \" $* \" in *\" {request} \"*) cat {}; {}exit {exit};; esac\n",
+                answer.display(),
+                if *exit == 3 {
+                    format!("echo 'error[RELMAP-TOOL006]: {request}: checksum mismatch' >&2; ")
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        script.push_str("echo 'error: no such request' >&2\nexit 2\n");
+    }
+    fs::write(&stand_in, script).map_err(|e| format!("{}: {e}", stand_in.display()))?;
+    fs::set_permissions(&stand_in, fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("{}: {e}", stand_in.display()))?;
+    Ok((stand_in, served))
 }
 
 /// The override as given and the realpath the run should launch. The
@@ -345,6 +507,7 @@ fn install(
 /// One entry of the committed browser manifest.
 struct Pin {
     version: String,
+    url: String,
     sha256: String,
     size: u64,
 }
@@ -373,6 +536,7 @@ fn pinned_artifact(kind: &str) -> Result<Pin, String> {
         .ok_or_else(|| format!("the manifest pins no {kind} for linux-{arch}"))?;
     Ok(Pin {
         version: entry["version"].as_str().unwrap_or_default().to_owned(),
+        url: entry["url"].as_str().unwrap_or_default().to_owned(),
         sha256: entry["sha256"].as_str().unwrap_or_default().to_owned(),
         size: entry["size"].as_u64().unwrap_or_default(),
     })
@@ -387,6 +551,7 @@ pub(crate) fn check(case: &Case, arranged: &Arranged, state: &Path, problems: &m
     if let Some(path) = &arranged.trace {
         cdp_trace(path, problems);
     }
+    relmap_asked(case, arranged, problems);
     if source.is_none() && launched.is_none() && inuse.is_none() {
         return;
     }
@@ -420,6 +585,47 @@ pub(crate) fn check(case: &Case, arranged: &Arranged, state: &Path, problems: &m
     }
     if let Some(want) = inuse {
         inuse_lock(want, arranged, browser, problems);
+    }
+}
+
+/// `relmap-called=yes`: the stand-in relmap was asked as a run asks,
+/// `tools path --json --library -` and one `webprobe-browsers.` request,
+/// with the carried library on stdin; `relmap-called=no`: never asked.
+fn relmap_asked(case: &Case, arranged: &Arranged, problems: &mut Vec<String>) {
+    let Some(want) = case.option("relmap-called") else {
+        return;
+    };
+    let Some(relmap) = &arranged.relmap else {
+        problems.push("relmap-called= needs relmap=".to_owned());
+        return;
+    };
+    let args = fs::read_to_string(&relmap.args).ok();
+    match (want, args) {
+        ("no", None) => {}
+        ("no", Some(args)) => problems.push(format!("relmap was asked: {args:?}")),
+        ("yes", None) => problems.push("relmap was never asked".to_owned()),
+        ("yes", Some(args)) => {
+            let words: Vec<&str> = args.lines().collect();
+            let [verb, query, json, library, dash, request] = words.as_slice() else {
+                problems.push(format!("relmap was asked {words:?}"));
+                return;
+            };
+            if [*verb, *query, *json, *library, *dash]
+                != ["tools", "path", "--json", "--library", "-"]
+                || !request.starts_with("webprobe-browsers.")
+            {
+                problems.push(format!("relmap was asked {words:?}"));
+            }
+            match fs::read_to_string(&relmap.stdin) {
+                Ok(library) if library.starts_with("// Generated by webprobe's build") => {}
+                Ok(library) => problems.push(format!(
+                    "relmap's stdin is not the carried library: {:?}",
+                    library.lines().next()
+                )),
+                Err(error) => problems.push(format!("{}: {error}", relmap.stdin.display())),
+            }
+        }
+        (other, _) => problems.push(format!("relmap-called={other} is not yes or no")),
     }
 }
 
@@ -520,6 +726,14 @@ fn inuse_lock(
         .filter_map(|dir| fs::read_dir(dir).ok())
         .flat_map(|entries| entries.filter_map(Result::ok).map(|entry| entry.path()))
         .filter(|path| path.to_string_lossy().ends_with(INUSE_SUFFIX))
+        // A served build's lock is its entry's hold file.
+        .chain(
+            arranged
+                .relmap
+                .iter()
+                .map(|relmap| relmap.hold.clone())
+                .filter(|hold| browser["inuse_lock"].as_str() == hold.to_str()),
+        )
         .collect();
     match want {
         "none" => {

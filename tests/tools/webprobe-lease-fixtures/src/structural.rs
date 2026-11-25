@@ -48,11 +48,15 @@ const GRANT: &str = "Grant";
 const GRANT_CTOR: &str = "new";
 const REQUEST: &str = "request";
 const LAUNCH: &str = "launch";
-/// The one product file whose import of `std::process::Command` is
-/// admitted outside the launch: the NSS provisioning helpers run
-/// before the lease a refused client-cert run never takes, so no
+/// The product files whose import of `std::process::Command` is
+/// admitted outside the launch: the NSS provisioning helpers, and the
+/// served source's request to relmap for a browser build. Both run
+/// before the lease, while the browser is still being resolved, so no
 /// grant exists to hold.
-const TOOL_SITE: &str = "tools/webprobe/src/browsers/realize.rs";
+const TOOL_SITES: [&str; 2] = [
+    "tools/webprobe/src/browsers/realize.rs",
+    "tools/webprobe/src/browsers/served.rs",
+];
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image.
@@ -950,9 +954,11 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
             }
             if in_launch(src, at) {
                 sited += 1;
-            } else if src.name.ends_with(TOOL_SITE) && word == "process::Command" {
-                // The one admitted import: the NSS tool helpers a
-                // refused client-cert run runs before any grant exists
+            } else if TOOL_SITES.iter().any(|site| src.name.ends_with(site))
+                && word == "process::Command"
+            {
+                // The admitted imports: the NSS tool helpers and the
+                // request to relmap, both run before any grant exists
                 // to hold. Pinned by path, counted, and planted against
                 // everywhere else.
                 tools += 1;
@@ -972,7 +978,7 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
         Ok(format!(
             "one {GRANT} (private, no {}), one crate-private {ctor} called beside the one {REQUEST}, \
              one {LAUNCH}(&{GRANT}) holding all {sited} launch primitive(s) in {} product file(s); \
-             {tools} tool primitive(s) in the nss provisioning site; \
+             {tools} tool primitive(s) in the nss provisioning and relmap request sites; \
              {threads} thread spawn(s) elsewhere",
             FORBIDDEN_TRAITS.join("/"),
             product.len()

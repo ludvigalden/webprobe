@@ -24,3 +24,6 @@ webprobe-plan = { path = "../../pkg/rs/plan" }
 webprobe-provider = { path = "../../pkg/rs/provider" }
 webprobe-report = { path = "../../pkg/rs/report" }
 zip = { workspace = true }
+
+[build-dependencies]
+serde_json = { workspace = true }

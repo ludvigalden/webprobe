@@ -125,13 +125,28 @@ A `verb=run` case names the binary its run resolves. The stand-ins in
   webprobe would; `tamper=yes` alters the binary afterwards;
   `hold-inuse=yes` holds the version's in-use lock exclusively for the
   run, as a prune would.
-- `source=override|managed|none` is what `run.json`'s `browser` names
+- `relmap=<shape>` puts a stand-in relmap in the case's scratch,
+  named by `RELMAP_BIN`, that records its arguments and the library on
+  its stdin and answers the chromium and lightpanda requests as the
+  serving relmap does: `served` serves the CDP stand-in as the
+  committed manifest's pin for the host, with a hold file in the
+  scratch (`served-class=light` makes the light class's the expected
+  binary); `served-path` is the same, found on `PATH` with no
+  `RELMAP_BIN`; `refused` exits 3 with a digest mismatch; `malformed`
+  exits 2; `foreign` serves a download no pin names; `tampered` records
+  another sha256 than the binary's; `bin-empty` and `bin-missing` set
+  `RELMAP_BIN` empty or to no file. `relmap-called=yes` requires that it
+  was asked `tools path --json --library - webprobe-browsers.<tool>`
+  with the carried library on stdin, `relmap-called=no` that it never
+  was; `hold-served=yes` holds the served entry's hold file
+  exclusively for the run, as relmap's `store gc` would.
+- `source=override|served|managed|none` is what `run.json`'s `browser` names
   (`none`: null); for a resolved binary its `path` must be the
   binary's realpath and its `sha256` the binary's.
   `launched=yes|no` requires a witnessed launch whose cgroup is the
   run's grant scope, or none. `inuse=free` requires the version's
-  `<version>.inuse.lock` beside its directory, named in `run.json`
-  and free once the run is over; `inuse=none` requires that none was
+  `<version>.inuse.lock` beside its directory (for a served build, the
+  entry's hold file), named in `run.json` and free once the run is over; `inuse=none` requires that none was
   taken. `min-ms=` is a lower bound on the run's duration.
   `stderr-also=` is a second substring stderr must hold.
 - Client-certificate options need `install=chromium`:
@@ -152,9 +167,18 @@ websocket connect proven by `Browser.getVersion`) and stops with exit 4
 `provider-unreachable`, the document's
 first step being a provider call no transport answers, for
 each class and each source; one that resolves but fails its launch
-exits 4 `backend-launch-failed` with the grant released; an override wins over the environment and
-over a managed install, and an invalid override is refused rather than
-replaced by the managed one; a managed binary that no longer hashes as
+exits 4 `backend-launch-failed` with the grant released; an override wins over the environment, over
+a served build and over a managed install, and an invalid override is
+refused rather than replaced by the managed one; with no override a
+build relmap serves wins over the managed install, holds its hold file
+for the run (a hold held exclusively exits 4 `browser-install-busy`
+after the bounded wait), and relmap's refusal exits 4
+`browser-served-refused`, its exit 2 an uncoded exit 4, a served
+download no pin names or a binary that no longer hashes as relmap
+recorded `browser-checksum-mismatch`, and an empty or missing
+`RELMAP_BIN` `browser-served-refused`, none of them replaced by the
+managed install; a served build presenting a client certificate is
+refused `policy-write-refused`; a managed binary that no longer hashes as
 recorded, or a local install outside an explicit install root, exits 4
 `browser-checksum-mismatch`, while a record of a pinned artifact
 resolves wherever it was fetched from; an in-use lock held exclusively exits 4
@@ -700,7 +724,8 @@ webprobe-drive --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
 ```
 
 `install/` is the fixture suite for `webprobe browsers install`,
-`webprobe browsers list` and `webprobe browsers prune`, run by
+`webprobe browsers list` and `webprobe browsers prune`, and for the
+`doctor` verb and `webprobe relmap-library`, run by
 `webprobe-install-fixtures`. Each row
 of `expect.txt` names a case, its exit and its options; the file's
 header lists them. A case runs the binary once in a scratch directory
@@ -755,6 +780,16 @@ before the install root exists; a store holding `install/trust/root.crt`
 (a public test certificate, no key) is taken and the download goes on
 to its GET, which an https proxy on a closed loopback port fails before
 anything is fetched; and a local manifest's install reads no store.
+`relmap-library` compares the printed carried library with the
+committed manifest: every recipe must be a manifest pin by url, sha256
+and size, every pin a recipe, but the macOS chromium builds, which the
+library must name as not served, so a manifest change that the
+library does not follow fails it. Cases with `relmap=` give `doctor` a
+stand-in relmap that writes nothing and refuses a request without
+`--no-install`: a served build covers an absent managed install, an
+installable one too, relmap's refusal fails `served:full` with
+`browser-served-refused`, an override means relmap is not asked, and
+a `RELMAP_BIN` naming no file fails the `relmap` check.
 The version probe runs under a real grant from the case's ledger, so
 the host needs a delegated cgroup v2 hierarchy; one case's stand-in
 browser refuses to report a version unless it runs inside a
@@ -792,8 +827,8 @@ grant id issued by the case's ledger whose lock file stayed. The run
 fails on zero selected cases, on an archive spec no case uses, and on
 an install code (`browser-checksum-mismatch`,
 `browser-install-unverifiable`, `browser-install-busy`,
-`browser-path-shared-cache`, `browser-install-missing`) no passing case
-witnesses. Run it from the repository root:
+`browser-path-shared-cache`, `browser-install-missing`,
+`browser-served-refused`) no passing case witnesses. Run it from the repository root:
 
 ```sh
 webprobe-install-fixtures --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
