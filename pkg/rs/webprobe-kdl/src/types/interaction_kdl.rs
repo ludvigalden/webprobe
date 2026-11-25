@@ -285,6 +285,14 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct LoadCookies {
+        "label" => label: ::core::option::Option<Label>,
+        "path" => path: HostPath,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct Header {
         "value" => value: Template,
     }
@@ -396,6 +404,7 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <ClearCookies as ::kdlith_engine::Shaped>::SHAPE,
     <SameSite as ::kdlith_engine::Shaped>::SHAPE,
     <SetCookie as ::kdlith_engine::Shaped>::SHAPE,
+    <LoadCookies as ::kdlith_engine::Shaped>::SHAPE,
     <Header as ::kdlith_engine::Shaped>::SHAPE,
     <ExtraHeaders as ::kdlith_engine::Shaped>::SHAPE,
     <RouteAction as ::kdlith_engine::Shaped>::SHAPE,

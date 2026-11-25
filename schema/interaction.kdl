@@ -228,6 +228,13 @@ schema webprobe version="0" {
             field same-site "optional<SameSite>"
         }
 
+        // A cookie jar file, as a `cookies` read with `save=#true`
+        // writes it into the run tree.
+        object LoadCookies {
+            field label "optional<Label>"
+            field path HostPath
+        }
+
         object Header {
             field value Template
         }
@@ -536,6 +543,15 @@ schema webprobe version="0" {
         field secure property=secure
         field http-only property=http-only
         field same-site property=same-site
+    }
+
+    // Every cookie of a jar file under the document root, written into
+    // the context's jar with its scope, flags and expiry.
+    node load-cookies role=record type=LoadCookies {
+        parents context page group if else each repeat fragment in-frame matrix response \
+                download
+        field label property=label
+        field path arg=0
     }
 
     node extra-headers role=record type=ExtraHeaders {

@@ -590,6 +590,12 @@ exec-profile-seed-full           mode=exec doc=profile-seed class=full root=scra
 exec-profile-reuse-full          mode=exec doc=profile-reuse class=full seed=profile-seed root=scratch exit=0
 exec-profile-fresh-full          mode=exec doc=profile-fresh class=full seed=profile-plant exit=0
 exec-profile-newer-full          mode=exec doc=profile-reuse class=full seed=profile-seed root=scratch newer-marker=reuse exit=4 codes=profile-version-newer
+# The cookie jar's file form on both classes: a seed run saves the jar
+# (a session cookie and one with a lifetime) to a file under the root
+# with `cookies save=`, and the judged run, in a fresh browser, takes it
+# back with `load-cookies` before its first navigation.
+exec-jar-load-full               mode=exec doc=jar-load class=full seed=jar-save root=scratch exit=0
+exec-jar-load-light              mode=exec doc=jar-load class=light seed=jar-save root=scratch exit=0
 exec-ext-pair-full               mode=exec doc=ext-pair class=full seed=ext-pair root=scratch exit=0
 exec-ext-force-full              mode=exec doc=ext-force class=full ext-force=1 root=scratch exit=0
 exec-ext-shell-full              mode=exec doc=ext-shell class=full shell-stub=1 exit=4 codes=binary-lacks-extensions

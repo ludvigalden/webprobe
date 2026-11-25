@@ -216,6 +216,11 @@ schema webprobe version="0" {
             }
             field name "optional<String>"
             field url "optional<Template>"
+            // `save="jar.json"`: the cookies read are also written, whole
+            // and unredacted, to this file under the document root (mode
+            // 0600), as the jar `load-cookies` takes back. The run tree
+            // records the file's path and digest, never a value.
+            field save "optional<HostPath>"
         }
 
         enum ConsoleLevel {
@@ -476,6 +481,7 @@ schema webprobe version="0" {
         field show property=show
         field name arg=0
         field url property=url
+        field save property=save
     }
 
     node console role=record type=ConsoleRead {

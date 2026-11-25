@@ -1,0 +1,7 @@
+probe "b" {
+    page {
+        goto "https://a.test/"
+        cookies save="frags/link/saved.json" secret=#true as=jar
+        expect "1" eq 1
+    }
+}

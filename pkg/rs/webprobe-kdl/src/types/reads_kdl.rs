@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type};
 
-use super::{Label, Locator, Show, Template, VarName};
+use super::{HostPath, Label, Locator, Show, Template, VarName};
 
 object_type! {
     exhaustive;
@@ -191,6 +191,7 @@ object_type! {
         "show" => show: Show,
         "name" => name: ::core::option::Option<String>,
         "url" => url: ::core::option::Option<Template>,
+        "save" => save: ::core::option::Option<HostPath>,
     }
 }
 

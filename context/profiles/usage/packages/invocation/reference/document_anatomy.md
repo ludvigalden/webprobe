@@ -80,6 +80,29 @@ client-certificate and browser-profile forms: `client-cert`,
 `service-workers` and
 `ignore-https-errors`. Teardown runs whatever the outcome.
 
+A jar can be carried between runs as a file under the document root.
+`cookies save="jar.json"` writes every cookie the read returns, with
+its domain, path, flags and expiry, to that file (mode 0600; its
+directory is created), and `load-cookies "jar.json"` writes each cookie
+of such a file into the context's jar, a host-only cookie by its URL
+and a domain cookie by its domain. The file is one JSON object:
+
+```json
+{"format": "webprobe-cookie-jar/1",
+ "cookies": [{"name": "sid", "value": "…", "domain": "app.example.test", "path": "/",
+              "expires": 1795622527.1, "secure": true, "http_only": true, "same_site": "Lax"}]}
+```
+
+`expires` is seconds since the epoch, `null` for a session cookie.
+`load-cookies` reads its file before the lease like the other host
+reads, so a file that is missing or is no jar is refused at vet
+(`host-file-missing`, `host-read-unmatched`), and a run cannot load a
+jar it saves itself: saving and loading are two runs. The file holds
+the values unredacted, because the document asked for them; mark the
+read `secret=#true` so they stay out of every record, and interpolate
+nothing from it (a derived value, such as its count, becomes a secret
+form too). Both paths stay under the root (`path-escapes-root`).
+
 Every context of a run shares one browser process, so the
 process-wide options — `persistent-profile`, `extension`,
 `force-extension`, `client-cert` and `ignore-https-errors` — must be
@@ -154,7 +177,7 @@ A popup no block wraps is closed as soon as it is seen and recorded as a
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Navigation    | `goto`, `reload`, `back`, `forward`                                                                                                                                                         |
 | Interaction   | `click`, `fill`, `press`, `hover`, `focus`, `blur`, `check`, `uncheck`, `select`, `upload`, `scroll`, `tap`, `wheel`, `mouse-path`                                                          |
-| Page setup    | `viewport`, `emulate`, `remove`, `hide`, `set-attr`, `remove-attr`, `set-cookie`, `clear-cookies`, `extra-headers`, `route`                                                                 |
+| Page setup    | `viewport`, `emulate`, `remove`, `hide`, `set-attr`, `remove-attr`, `set-cookie`, `load-cookies`, `clear-cookies`, `extra-headers`, `route`                                                 |
 | Waits         | `wait <locator> <state>`, `wait-load`, `wait-network-idle quiet-ms=`, `wait-animations-settled`, `wait-fonts`, `wait-url`, `retry-until`, `wait-at-least <ms> reason="…"`                   |
 | Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`, `stability-arm`, `stability` |
 | Audits        | `axe [<scope>] tags=`, `lighthouse <url> categories= threshold=`                                                                                                                            |

@@ -120,6 +120,8 @@ fn written(item: &Item) -> Vec<String> {
     match item {
         Item::ConstFrom(read) => vec![text(&read.path)],
         Item::ReadFile(read) => vec![text(&read.path)],
+        Item::LoadCookies(load) => vec![text(&load.path)],
+        Item::CookiesRead(read) => read.save.iter().map(text).collect(),
         Item::Glob(read) => vec![text(&read.pattern)],
         Item::Upload(upload) => upload.files.iter().map(text).collect(),
         Item::Route(route) => route.body_file.iter().map(text).collect(),

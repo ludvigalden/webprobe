@@ -27,6 +27,7 @@ use crate::{Failure, Vetted};
 
 pub(crate) mod external;
 pub(crate) mod host;
+mod jar;
 
 /// One webprobe-side request. No browser semantics ride it: only the
 /// headers the document wrote, the jar's `Cookie`, and the body.
@@ -1248,6 +1249,37 @@ impl Interp<'_, '_> {
         ))
     }
 
+    /// Write the cookies a `cookies save=` read returned to its jar file
+    /// under the document root, mode 0600: the one place a run writes a
+    /// cookie's value outside the browser, because the document asked
+    /// for it. The plan checked the path stays under the root; the
+    /// directory it names is checked again once it exists.
+    fn save_jar(
+        &mut self,
+        path: &str,
+        cookies: &[webprobe_driver::CookieRecord],
+    ) -> Result<(), Failure> {
+        let target = self.root.join(path);
+        let failed =
+            |why: String| Failure::coded(Code::PersistenceFailed, format!("{path}: {why}"));
+        let parent = target
+            .parent()
+            .ok_or_else(|| failed("names no file".to_owned()))?;
+        std::fs::create_dir_all(parent).map_err(|error| failed(error.to_string()))?;
+        let real = parent
+            .canonicalize()
+            .map_err(|error| failed(error.to_string()))?;
+        let root = self
+            .root
+            .canonicalize()
+            .map_err(|error| failed(error.to_string()))?;
+        if !real.starts_with(&root) {
+            return Err(failed("resolves outside the document root".to_owned()));
+        }
+        write_private(&target, jar::encode(cookies).as_bytes())
+            .map_err(|error| failed(error.to_string()))
+    }
+
     /// One step. Infrastructure failures end the run; step errors are
     /// recorded and abort their sequence; refusals end the run by name.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
@@ -1433,7 +1465,9 @@ impl Interp<'_, '_> {
                 self.read(step)
             }
             Step::Provider { .. } => self.provider(step),
-            Step::SetCookie { .. } | Step::ClearCookies { .. } => self.jar(step),
+            Step::SetCookie { .. } | Step::ClearCookies { .. } | Step::LoadCookies { .. } => {
+                self.jar(step)
+            }
             Step::ExtraHeaders { .. }
             | Step::Route { .. }
             | Step::Viewport { .. }
@@ -1849,7 +1883,9 @@ impl Interp<'_, '_> {
                         .collect(),
                 )
             }),
-            Step::CookiesRead { name, url, .. } => {
+            Step::CookiesRead {
+                name, url, save, ..
+            } => {
                 let resolved = match url {
                     Some(url) => match self.interp(url) {
                         Ok(url) => Some(url),
@@ -1859,24 +1895,28 @@ impl Interp<'_, '_> {
                     },
                     None => None,
                 };
-                self.driver
-                    .read_cookies(name.as_deref(), resolved.as_deref())
-                    .map(|cookies| {
-                        if name.is_some() {
-                            // One named cookie: its record, whole.
+                let read = self
+                    .driver
+                    .read_cookies(name.as_deref(), resolved.as_deref());
+                if let (Ok(cookies), Some(save)) = (&read, save) {
+                    self.save_jar(save, cookies)?;
+                }
+                read.map(|cookies| {
+                    if name.is_some() {
+                        // One named cookie: its record, whole.
+                        cookies
+                            .first()
+                            .map(|cookie| Val::Row(Row::Record(cookie_row(cookie))))
+                            .unwrap_or(Val::Scalar(Scalar::Null))
+                    } else {
+                        Val::List(
                             cookies
-                                .first()
-                                .map(|cookie| Val::Row(Row::Record(cookie_row(cookie))))
-                                .unwrap_or(Val::Scalar(Scalar::Null))
-                        } else {
-                            Val::List(
-                                cookies
-                                    .iter()
-                                    .map(|cookie| Row::Record(cookie_row(cookie)))
-                                    .collect(),
-                            )
-                        }
-                    })
+                                .iter()
+                                .map(|cookie| Row::Record(cookie_row(cookie)))
+                                .collect(),
+                        )
+                    }
+                })
             }
             Step::ElementRead { target, kind, .. } => match self.interp(target) {
                 Ok(target) => self.driver.read_element(&target, *kind).map(|value| {
@@ -3562,6 +3602,7 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
+        let mut loaded = 0;
         let attempted = match step {
             Step::SetCookie {
                 name,
@@ -3596,9 +3637,25 @@ impl Interp<'_, '_> {
                     secure: *secure,
                     http_only: *http_only,
                     same_site: same_site.clone(),
+                    expires: None,
                 })
             }
             Step::ClearCookies { name, .. } => self.driver.clear_cookies(name.as_deref()),
+            Step::LoadCookies { site, path, .. } => {
+                let bytes = self.delivered(site, &info, path)?;
+                let writes = jar::decode(&bytes).map_err(|why| {
+                    Failure::infra(format!("the jar {path:?} read before the lease: {why}"))
+                })?;
+                let mut written = Ok(());
+                for cookie in &writes {
+                    written = self.driver.write_cookie(cookie);
+                    if written.is_err() {
+                        break;
+                    }
+                }
+                loaded = writes.len();
+                written
+            }
             _ => return Ok(Flow::Next),
         };
         match attempted {
@@ -3606,6 +3663,9 @@ impl Interp<'_, '_> {
                 let mut detail = detail;
                 detail.observed = Some(match step {
                     Step::SetCookie { name, .. } => format!("set {name} in the jar"),
+                    Step::LoadCookies { path, .. } => {
+                        format!("loaded {loaded} cookie(s) from {path} into the jar")
+                    }
                     Step::ClearCookies {
                         name: Some(name), ..
                     } => format!("cleared {name} from the jar"),
@@ -5197,6 +5257,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::ConsoleRead { site, .. }
         | Step::Provider { site, .. }
         | Step::SetCookie { site, .. }
+        | Step::LoadCookies { site, .. }
         | Step::ClearCookies { site, .. }
         | Step::ExtraHeaders { site, .. }
         | Step::Route { site, .. }
@@ -5279,6 +5340,7 @@ fn name_of(step: &Step) -> &str {
         Step::ConsoleRead { .. } => "console",
         Step::Provider { .. } => "provider",
         Step::SetCookie { .. } => "set-cookie",
+        Step::LoadCookies { .. } => "load-cookies",
         Step::ClearCookies { .. } => "clear-cookies",
         Step::ExtraHeaders { .. } => "extra-headers",
         Step::Route { .. } => "route",
@@ -5419,6 +5481,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::StorageRead { label, .. }
         | Step::CookiesRead { label, .. }
         | Step::SetCookie { label, .. }
+        | Step::LoadCookies { label, .. }
         | Step::ClearCookies { label, .. }
         | Step::ExtraHeaders { label, .. }
         | Step::Route { label, .. }
@@ -6289,4 +6352,19 @@ fn origin_of(url: &str) -> Option<String> {
     let scheme = uri.scheme_str()?;
     let authority = uri.authority()?;
     Some(format!("{scheme}://{authority}"))
+}
+
+/// Write a file only its owner can read, replacing what was there.
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(bytes)
 }

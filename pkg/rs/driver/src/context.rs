@@ -35,6 +35,21 @@ pub struct CookieRecord {
     pub secure: bool,
     pub http_only: bool,
     pub same_site: String,
+    /// When the cookie expires, in seconds since the epoch; `None` for a
+    /// session cookie (CDP reports one as -1).
+    pub expires: Option<f64>,
+}
+
+/// A CDP cookie's expiry: seconds since the epoch, or `None` for a
+/// session cookie, which CDP reports as -1 (or with `session` set).
+fn expiry(cookie: &Json) -> Option<f64> {
+    if cookie.get("session").and_then(Json::as_bool) == Some(true) {
+        return None;
+    }
+    cookie
+        .get("expires")
+        .and_then(Json::as_f64)
+        .filter(|expires| *expires > 0.0)
 }
 
 /// One cookie a `set-cookie` (or a response's `Set-Cookie`) writes.
@@ -48,6 +63,9 @@ pub struct CookieWrite {
     pub secure: Option<bool>,
     pub http_only: Option<bool>,
     pub same_site: Option<String>,
+    /// When the cookie expires, in seconds since the epoch; `None` writes
+    /// a session cookie.
+    pub expires: Option<f64>,
 }
 
 /// One response a `response` container read back.
@@ -513,6 +531,7 @@ impl CdpPage {
                     .and_then(Json::as_bool)
                     .unwrap_or(false),
                 same_site: text("sameSite"),
+                expires: expiry(cookie),
             });
         }
         match name {
@@ -551,6 +570,9 @@ impl CdpPage {
         }
         if let Some(same_site) = &cookie.same_site {
             params["sameSite"] = json!(same_site);
+        }
+        if let Some(expires) = cookie.expires {
+            params["expires"] = json!(expires);
         }
         let written =
             self.with_jar(|session| session.call("Network.setCookie", params).map_err(backend))?;
@@ -647,6 +669,7 @@ impl CdpPage {
                     .and_then(Json::as_bool)
                     .unwrap_or(false),
                 same_site: text("sameSite"),
+                expires: expiry(cookie),
             });
         }
         Ok(cookies)
