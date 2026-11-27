@@ -74,14 +74,22 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
         ),
         Err(why) => report.elide("kill-reclaim-lightpanda", &why),
     }
-    report.check(
-        "kill-reclaim-chromium",
-        kill_reclaim_chromium(&dir.join("reclaim-chromium"), &mut scopes),
-    );
-    report.check(
-        "release-chromium-normal-exit",
-        release_chromium(&dir.join("release-chromium"), &mut scopes),
-    );
+    match chromium_installed() {
+        Ok(()) => {
+            report.check(
+                "kill-reclaim-chromium",
+                kill_reclaim_chromium(&dir.join("reclaim-chromium"), &mut scopes),
+            );
+            report.check(
+                "release-chromium-normal-exit",
+                release_chromium(&dir.join("release-chromium"), &mut scopes),
+            );
+        }
+        Err(Absent(why)) => {
+            report.elide("kill-reclaim-chromium", &why);
+            report.elide("release-chromium-normal-exit", &why);
+        }
+    }
     report.check("release-cleanup", cleanup(&scopes));
 }
 
@@ -624,10 +632,32 @@ fn browsers_root() -> Result<PathBuf, String> {
     }
 }
 
+/// Why the managed chromium install is not there to exercise.
+struct Absent(String);
+
+/// Whether the managed chromium install is there at all: its `current`
+/// entry under the browsers root, as `webprobe browsers install` leaves
+/// it. Only an absent entry is an elision, as an absent lightpanda is;
+/// a `current` that dangles or names a broken install stands, and the
+/// cases fail on it loudly through [`chromium`]. A browsers root that
+/// cannot be named is no absence either: it is the cases' failure.
+fn chromium_installed() -> Result<(), Absent> {
+    let current = match browsers_root() {
+        Ok(root) => root.join("chromium").join("current"),
+        Err(_) => return Ok(()),
+    };
+    match fs::symlink_metadata(&current) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(Absent(format!("{}: {e}", current.display())))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The managed chromium install: its binary and the version its
-/// install record names, through the `current` symlink. A missing or
-/// broken install is a loud failure, never an elision — the managed
-/// install is part of this suite's host.
+/// install record names, through the `current` symlink. A broken
+/// install is a loud failure, never an elision; only an absent one is
+/// elided, before this is asked ([`chromium_installed`]).
 fn chromium() -> Result<(PathBuf, String), String> {
     let current = browsers_root()?.join("chromium").join("current");
     let info = fs::read_to_string(current.join("INSTALL_INFO"))
