@@ -1,0 +1,23 @@
+change launch-ended-before-placed {
+    summary "Report a browser that exits at once as a failed launch"
+    category fixed
+    impact public
+    touches "pkg/rs/driver" "pkg/rs/ext" "pkg/rs/lease"
+    commit "daf27b71e73c6a480a99072df31115e3097e1f75"
+    commit "779ed1e0b49b6c4620e161612c0011c0cc1a3635"
+    detail """
+        A launch reads the child's cgroup to witness that it runs in the grant's \
+        scope. A browser, engine or serve command that exited at once had often left \
+        its cgroups by then, and on a cgroup v1 host it read as the hierarchy's root, \
+        so the run ended with a protocol error saying the child ran outside its scope \
+        instead of backend-launch-failed, or for a serve instead of serve-exited. A \
+        child that has ended, or is ending, when its placement is read is now a failed \
+        launch (backend-launch-failed) or a serve that exited before it was ready \
+        (serve-exited), naming its exit; a live child outside its scope is refused as \
+        before. The exit code, 4, is unchanged.
+        """
+    note "pkg/rs/lease" """
+        Scope::ended says how a child ended when it has ended or is in its exit, for a \
+        witness to ask before it reads a foreign cgroup as a breach.
+        """
+}
