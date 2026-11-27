@@ -149,8 +149,9 @@ fn bind(address: (Ipv4Addr, u16)) -> Result<TcpListener, String> {
 
 /// Answer one accepted stream until the client closes: the version,
 /// target and session commands with fixed payloads, everything else
-/// with an empty result. Each method received is appended to the
-/// trace file, when one was given.
+/// with an empty result, and `Browser.close` by exiting once answered.
+/// Each method received is appended to the trace file, when one was
+/// given.
 fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
     let (stream, _) = listener.accept().map_err(|e| format!("accept: {e}"))?;
     stream
@@ -200,6 +201,14 @@ fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
                 socket
                     .send(Message::text(reply.to_string()))
                     .map_err(|e| format!("the reply: {e}"))?;
+                // A browser told to close exits once it has answered, as
+                // chromium does; the driver waits for that exit before it
+                // signals, so a stand-in that stayed up held every
+                // launched case for the driver's whole stop grace.
+                if method == "Browser.close" {
+                    let _ = socket.flush();
+                    std::process::exit(0);
+                }
             }
             Ok(Message::Close(_)) => {
                 let _ = socket.close(None);
