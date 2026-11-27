@@ -232,7 +232,10 @@ exited. A final `run.json` carries `finished_at_ms`, a wall-clock
 time at or after the start its run id encodes. A case that leaves a run
 directory also runs at `--format ndjson --level trace` and
 `--format json --level trace`; the stream must equal `events.ndjson`
-and `result.json` byte for byte.
+and `result.json` byte for byte. A case that pins its run directories,
+its argv, its file-size limit, its fault injection, its signal or its
+duration (`min-ms=`) runs once: that is its subject, and a rerun would
+only repeat it.
 
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
@@ -457,6 +460,16 @@ cargo run -p webprobe-fixtures -- \
   --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe" \
   --replay "${CARGO_TARGET_DIR:-target}/debug/webprobe-report-replay"
 ```
+
+Cases named after the options run alone, each as its verdict line spells
+it (`run/managed-full`, `report/cells/empty-cell.outcome`), or `prune`
+for the whole prune and pin suite, whose witnessed tiers are judged
+only over all of its cases; a name no suite holds refuses the run with
+exit 2. The checks that read only the manifests (the census, the
+refusal-code coverage, the reachability ledger) run whatever is named.
+`--list` prints every case as relmap-cases records (protocol 1) and runs
+none: `relmap test` reads it to hand the cases out in batches that run
+side by side (`map/run.kdl`, suite `webprobe.fixtures`).
 
 The run fails in any of these cases:
 

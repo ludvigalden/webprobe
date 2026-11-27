@@ -41,15 +41,24 @@ use crate::manifest::{Case, Coverage};
         exits 1 on any mismatch, on zero selected cases, on an empty report \
         set, on a refusal code without a fixture, or on a missing or \
         unclassified reachability row, on a prune refusal or tier no \
-        passing case shows, and 2 when a suite cannot be read."
+        passing case shows, and 2 when a suite cannot be read or a named \
+        case is in none of them.\n\n\
+        Named cases run alone: each CASE is a case name as the verdict \
+        lines spell it (`run/managed-full`, `report/cells/empty-cell.outcome`) \
+        or `prune`, the whole prune and pin suite, whose witnessed tiers \
+        are judged only over all of its cases. The suite-wide checks that \
+        read only the manifests (the census, the refusal-code coverage, \
+        the reachability ledger) run whatever is selected. `--list` prints \
+        every case as relmap-cases records (protocol 1), grouped as the \
+        names are handed, and runs none."
 )]
 struct Cli {
     /// The webprobe binary to exercise
-    #[arg(long, value_name = "PATH")]
-    binary: PathBuf,
+    #[arg(long, value_name = "PATH", required_unless_present = "list")]
+    binary: Option<PathBuf>,
     /// The report replay tool to exercise
-    #[arg(long, value_name = "PATH")]
-    replay: PathBuf,
+    #[arg(long, value_name = "PATH", required_unless_present = "list")]
+    replay: Option<PathBuf>,
     /// The vet fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/vet")]
     suite: PathBuf,
@@ -67,17 +76,67 @@ struct Cli {
     )]
     refusals: PathBuf,
     /// Run only cases whose name starts with this prefix
-    #[arg(long, value_name = "PREFIX")]
+    #[arg(long, value_name = "PREFIX", conflicts_with = "cases")]
     only: Option<String>,
     /// Keep each case's scratch directory and print its path
     #[arg(long)]
     keep: bool,
+    /// Print every case as relmap-cases records and run none
+    #[arg(long, conflicts_with_all = ["only", "keep", "cases"])]
+    list: bool,
+    /// Run only these cases, or `prune` for the whole prune suite
+    #[arg(value_name = "CASE")]
+    cases: Vec<String>,
+}
+
+/// The group the prune and pin suite's cases are handed as: its
+/// witnessed tiers are a verdict over all of them together.
+pub(crate) const PRUNE_GROUP: &str = "prune";
+
+/// The unit a case is handed in: its own name, or the prune group.
+pub(crate) fn group_of(name: &str) -> &str {
+    match name.strip_prefix(PRUNE_GROUP) {
+        Some(rest) if rest.starts_with('/') => PRUNE_GROUP,
+        _ => name,
+    }
+}
+
+/// What a run is handed: every case, the cases under a prefix, or
+/// cases and groups by name.
+pub(crate) enum Selection {
+    All,
+    Prefix(String),
+    Named(BTreeSet<String>),
+}
+
+impl Selection {
+    fn of(cli: &Cli) -> Self {
+        match (&cli.only, cli.cases.is_empty()) {
+            (Some(prefix), _) => Self::Prefix(prefix.clone()),
+            (None, true) => Self::All,
+            (None, false) => Self::Named(cli.cases.iter().cloned().collect()),
+        }
+    }
+
+    /// Whether the case named `name` runs.
+    pub(crate) fn takes(&self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Prefix(prefix) => name.starts_with(prefix.as_str()),
+            Self::Named(names) => names.contains(name) || names.contains(group_of(name)),
+        }
+    }
 }
 
 /// Parse the arguments and run the suite.
 pub fn run() -> ExitCode {
     let cli = Cli::parse();
-    match suite(&cli) {
+    let outcome = if cli.list {
+        list(&cli).map(|()| true)
+    } else {
+        suite(&cli)
+    };
+    match outcome {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(why) => {
@@ -87,21 +146,63 @@ pub fn run() -> ExitCode {
     }
 }
 
+/// Every case of the three suites as relmap-cases records, protocol 1:
+/// a vet or report case is a group of its own, the prune cases one
+/// group. Each case is defined in the manifest that lists it, at the
+/// path the suite was given as.
+fn list(cli: &Cli) -> Result<(), String> {
+    let mut records = Vec::new();
+    for case in manifest::cases(&cli.suite)? {
+        let at = cli.suite.join(&case.category).join("expect.txt");
+        records.push((case.name, at));
+    }
+    for case in manifest::cases(&cli.report_suite)? {
+        let at = cli.report_suite.join(&case.category).join("expect.txt");
+        records.push((format!("report/{}", case.name), at));
+    }
+    for name in prune::names(&cli.prune_suite)? {
+        records.push((name, cli.prune_suite.join("expect.txt")));
+    }
+    let hello = serde_json::json!({
+        "type": "hello",
+        "protocol": 1,
+        "engine": "webprobe-fixtures",
+        "engine_version": env!("CARGO_PKG_VERSION"),
+        "select": "group",
+        "deps": "none",
+    });
+    println!("{hello}");
+    for (id, at) in &records {
+        let record = serde_json::json!({
+            "type": "case",
+            "id": id,
+            "at": { "path": at.to_string_lossy() },
+            "group": group_of(id),
+        });
+        println!("{record}");
+    }
+    let end = serde_json::json!({ "type": "end", "cases": records.len(), "problems": 0 });
+    println!("{end}");
+    Ok(())
+}
+
 fn suite(cli: &Cli) -> Result<bool, String> {
     let start = Instant::now();
-    let binary = cli
-        .binary
+    let selection = Selection::of(cli);
+    let (Some(binary), Some(replay)) = (&cli.binary, &cli.replay) else {
+        return Err("a run needs --binary and --replay".to_owned());
+    };
+    let binary = binary
         .canonicalize()
-        .map_err(|error| format!("{}: {error}", cli.binary.display()))?;
+        .map_err(|error| format!("{}: {error}", binary.display()))?;
     let bytes = fs::read(&binary).map_err(|error| format!("{}: {error}", binary.display()))?;
     let suite = cli
         .suite
         .canonicalize()
         .map_err(|error| format!("{}: {error}", cli.suite.display()))?;
-    let replay = cli
-        .replay
+    let replay = replay
         .canonicalize()
-        .map_err(|error| format!("{}: {error}", cli.replay.display()))?;
+        .map_err(|error| format!("{}: {error}", replay.display()))?;
     let replay_bytes =
         fs::read(&replay).map_err(|error| format!("{}: {error}", replay.display()))?;
     let report_suite = cli
@@ -128,9 +229,25 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     let mut failures = census(&suite, &cases, &defects)?;
     failures.extend(covered(&codes, &coverage, &cases));
 
+    let prune_suite = cli
+        .prune_suite
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.prune_suite.display()))?;
+    // A name the suites do not hold refuses the whole run: a batch is
+    // never judged short of a case it was handed.
+    if let Selection::Named(names) = &selection {
+        let mut known: BTreeSet<String> = cases.iter().map(|case| case.name.clone()).collect();
+        known.extend(report::names(&report_suite)?);
+        known.extend(prune::names(&prune_suite)?);
+        known.insert(PRUNE_GROUP.to_owned());
+        if let Some(unknown) = names.iter().find(|name| !known.contains(*name)) {
+            return Err(format!("no suite holds a case {unknown}"));
+        }
+    }
+
     let selected: Vec<&Case> = cases
         .iter()
-        .filter(|case| cli.only.as_deref().is_none_or(|p| case.name.starts_with(p)))
+        .filter(|case| selection.takes(&case.name))
         .collect();
     let scratch = scratch_root()?;
     let fault_so = compile_fault_preload(&suite, &selected, &scratch)?;
@@ -169,22 +286,12 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         &binary,
         &report_suite,
         &cases,
-        cli.only.as_deref(),
+        &selection,
         &scratch,
         cli.keep,
     )?;
     failures.extend(report.failures);
-    let prune_suite = cli
-        .prune_suite
-        .canonicalize()
-        .map_err(|error| format!("{}: {error}", cli.prune_suite.display()))?;
-    let pruned = prune::suite(
-        &binary,
-        &prune_suite,
-        cli.only.as_deref(),
-        &scratch,
-        cli.keep,
-    )?;
+    let pruned = prune::suite(&binary, &prune_suite, &selection, &scratch, cli.keep)?;
     failures.extend(pruned.failures);
     let total = selected.len() + report.selected + pruned.selected;
     let passed = passed + report.passed + pruned.passed;
@@ -340,9 +447,12 @@ fn records_at_trace(
     dir: &Path,
 ) -> Result<(), String> {
     // A case that pins its run directories, its argv, its file-size
-    // limit, its fault injection or its signal runs no comparison:
-    // those are its subject.
+    // limit, its fault injection, its signal or how long it waits runs
+    // no comparison: those are its subject. A waiting case ends with no
+    // grant, as the cases that refuse a tampered install do, whose
+    // streams are compared; rerunning it would repeat only the wait.
     if case.option("runs").is_some()
+        || case.option("min-ms").is_some()
         || case.option("args").is_some()
         || case.option("fsize").is_some()
         || case.option("fault").is_some()
