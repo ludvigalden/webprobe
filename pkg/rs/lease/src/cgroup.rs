@@ -10,6 +10,7 @@ pub use legacy::Siblings;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Child, ExitStatus};
 use std::time::{Duration, Instant};
 
 use crate::Error;
@@ -459,6 +460,42 @@ impl Scope {
     /// Where a child's pid is written to place it in the scope.
     pub fn procs_file(&self) -> PathBuf {
         self.dir.join("cgroup.procs")
+    }
+
+    /// How `child` ended, when it has ended or is ending: a witness asks
+    /// this before it reads a cgroup other than the scope as a breach.
+    /// A process leaves its cgroups on its way out, before its parent
+    /// can reap it (it then reads as the hierarchy's root on cgroup v1),
+    /// so a cgroup read past that point says nothing about where it
+    /// ran. The kernel marks the process exiting before it leaves them,
+    /// so a read that saw it gone is always followed by this seeing the
+    /// mark or the exit.
+    pub fn ended(child: &mut Child) -> Option<ExitStatus> {
+        /// The kernel's per-process flag for a process in its exit.
+        const PF_EXITING: u64 = 0x4;
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
+        }
+        let stat = fs::read_to_string(
+            ProcRoots::host()
+                .proc
+                .join(child.id().to_string())
+                .join("stat"),
+        )
+        .ok()?;
+        // The flags are the ninth field, the seventh after the command
+        // name's closing parenthesis.
+        let flags: u64 = stat
+            .rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(6)?
+            .parse()
+            .ok()?;
+        if flags & PF_EXITING == 0 {
+            return None;
+        }
+        child.wait().ok()
     }
 
     /// The cgroup process `pid` runs in, in the form [`Scope::rel`]

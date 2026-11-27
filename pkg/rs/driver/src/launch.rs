@@ -131,6 +131,14 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
         .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     if cgroup != scope.rel() {
         let mut child = child;
+        // A child that ended, or is ending, has left its scope: the
+        // cgroup read witnesses nothing about where it ran. That is a
+        // launch that failed, never a child outside its scope.
+        if let Some(status) = webprobe_lease::Scope::ended(&mut child) {
+            return Err(Error::BackendLaunchFailed(format!(
+                "the child {pid} exited with {status} before its placement was witnessed"
+            )));
+        }
         let _ = child.kill();
         let _ = child.wait();
         return Err(Error::Protocol(format!(
