@@ -207,11 +207,13 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
     if cgroup != scope.rel() {
         // A child that ended, or is ending, has left its scope: the
         // cgroup read witnesses nothing about where it ran. That is a
-        // launch that failed, never a child outside its scope.
+        // serve that exited before it was ready, as the gate names one,
+        // never a child outside its scope.
         if let Some(status) = webprobe_lease::Scope::ended(&mut child) {
-            return Err(Error::Launch(format!(
-                "the serve child {pid} exited with {status} before its placement was witnessed"
-            )));
+            return Err(Error::Exited {
+                status: status.to_string(),
+                why: stderr_of(&mut child),
+            });
         }
         let _ = child.kill();
         let _ = child.wait();
