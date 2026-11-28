@@ -14,6 +14,8 @@ use webprobe_lease::{
     Ulid, locate_with,
 };
 
+use crate::Selection;
+
 const HOUR_MS: u64 = 60 * 60 * 1000;
 
 /// Every refusal a plan names and every code the verbs raise must be
@@ -54,6 +56,11 @@ impl Case {
     }
 }
 
+/// The names of the suite's cases.
+pub(crate) fn names(suite: &Path) -> Result<Vec<String>, String> {
+    Ok(cases(suite)?.into_iter().map(|case| case.name).collect())
+}
+
 fn cases(suite: &Path) -> Result<Vec<Case>, String> {
     let path = suite.join("expect.txt");
     let mut out = Vec::new();
@@ -84,7 +91,7 @@ fn cases(suite: &Path) -> Result<Vec<Case>, String> {
 pub(crate) fn suite(
     binary: &Path,
     suite: &Path,
-    only: Option<&str>,
+    selection: &Selection,
     scratch: &Path,
     keep: bool,
 ) -> Result<Tally, String> {
@@ -98,7 +105,7 @@ pub(crate) fn suite(
     }
     let selected: Vec<&Case> = all
         .iter()
-        .filter(|case| only.is_none_or(|p| case.name.starts_with(p)))
+        .filter(|case| selection.takes(&case.name))
         .collect();
     let mut passed = 0;
     let mut witnessed = BTreeSet::new();
@@ -124,8 +131,9 @@ pub(crate) fn suite(
             let _ = fs::remove_dir_all(&dir);
         }
     }
-    // A filtered run proves only what it selected.
-    if only.is_none() {
+    // The tiers are witnessed over the whole suite: a run handed only
+    // some of its cases proves only what it selected.
+    if selected.len() == all.len() {
         for spelling in WITNESSED {
             if !witnessed.contains(spelling) {
                 failures.push(format!("prune: no passing case witnesses {spelling}"));

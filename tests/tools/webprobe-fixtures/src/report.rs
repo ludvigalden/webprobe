@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use crate::manifest::{self, Case};
-use crate::run;
+use crate::{Selection, run};
 
 /// The ratified total precedence order, highest first. Signals share a
 /// rank and form one class in the pair list.
@@ -69,6 +69,22 @@ pub(crate) struct Outcome {
     pub(crate) ledger: BTreeMap<String, usize>,
 }
 
+/// The suite's cases, each named as its verdict line spells it.
+fn cases(dir: &Path) -> Result<Vec<Case>, String> {
+    Ok(manifest::cases(dir)?
+        .into_iter()
+        .map(|mut case| {
+            case.name = format!("report/{}", case.name);
+            case
+        })
+        .collect())
+}
+
+/// The names of the suite's cases.
+pub(crate) fn names(dir: &Path) -> Result<Vec<String>, String> {
+    Ok(cases(dir)?.into_iter().map(|case| case.name).collect())
+}
+
 /// Census the suite and ledger, then replay the selected cases, each in
 /// its own scratch directory under `scratch`.
 #[allow(clippy::too_many_arguments)]
@@ -77,17 +93,11 @@ pub(crate) fn suite(
     binary: &Path,
     dir: &Path,
     vet: &[Case],
-    only: Option<&str>,
+    selection: &Selection,
     scratch: &Path,
     keep: bool,
 ) -> Result<Outcome, String> {
-    let cases: Vec<Case> = manifest::cases(dir)?
-        .into_iter()
-        .map(|mut case| {
-            case.name = format!("report/{}", case.name);
-            case
-        })
-        .collect();
+    let cases = cases(dir)?;
     let mut failures = census(dir, &cases)?;
     let ledger = manifest::ledger(&dir.join("reachability.txt"))?;
     let drive = drive_manifest(&dir.join("..").join("drive").join("expect.txt"))?;
@@ -99,7 +109,7 @@ pub(crate) fn suite(
 
     let selected: Vec<&Case> = cases
         .iter()
-        .filter(|case| only.is_none_or(|prefix| case.name.starts_with(prefix)))
+        .filter(|case| selection.takes(&case.name))
         .collect();
     let mut passed = 0;
     let mut per_set: BTreeMap<String, (usize, usize)> = BTreeMap::new();

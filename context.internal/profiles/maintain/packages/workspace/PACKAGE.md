@@ -86,7 +86,10 @@ CHANGELOG.md                      relmap's markdown rendering of changelog/
 - `relmap test` builds the binary and the harnesses and runs the
   fixture suites (`fixtures`, `install-fixtures`, `lease-fixtures`).
   The real-browser suite (`drive`) is labelled `browser` and needs the
-  managed installs (`webprobe browsers install`) on the host.
+  managed installs (`webprobe browsers install`) on the host. The
+  `fixtures` harness lists its own cases, and relmap hands them out in
+  batches that run side by side; `relmap test --case
+  webprobe.fixtures::run/managed-full` runs one.
 - A change to the document schema regenerates the reader crate in the
   same commit (`reference/20_kdlith_integration.md`).
 - A behavior a consumer can see lands with its fixture and with the

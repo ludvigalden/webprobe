@@ -51,9 +51,9 @@ repo webprobe {
         }
     }
     // vet, run, report and replay: the binary and the replay tool just
-    // built, no browser and no network.
+    // built, no browser and no network. It runs the cases it is handed.
     action fixtures kind=test {
-        about "Runs the fixture suite against the webprobe just built"
+        about "Runs the fixture cases it is handed against the webprobe just built"
         on repo
         // A case runs the binary as an unprivileged user from the
         // temporary directory, which a task's own scratch does not let
@@ -67,12 +67,31 @@ repo webprobe {
         inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
                 "tests/fixtures/prune/**"
         run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" \
-                "--replay" "{capture.build.webprobe-report-replay}" {
+                "--replay" "{capture.build.webprobe-report-replay}" "{cases}" {
             ok 0
             findings 1
             parse webprobe.cases
         }
         needs rust.build
+    }
+    // The harness lists its own cases, from the same manifests it runs
+    // them from, so a new category or a new row is a case with no map
+    // edit and none is left out of the run unseen. A vet or report case
+    // is a group of its own; the prune cases are one group, since their
+    // witnessed tiers are judged over all of them together. The harness
+    // runs its cases one after another, so the groups are handed out in
+    // batches that run side by side, each in a scratch of its own.
+    suite fixtures action=webprobe.fixtures {
+        about "One case per row of the vet, report and prune manifests"
+        root "tests/fixtures/vet" "tests/fixtures/report" "tests/fixtures/prune"
+        discover engine {
+            run "{capture.build.webprobe-fixtures}" "--list"
+            inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
+                    "tests/fixtures/prune/**" "tests/tools/webprobe-fixtures/src/**"
+        }
+        select group max=25
+        engine "Cargo.toml" "Cargo.lock"
+        whole allow
     }
     action install-fixtures kind=test {
         about "Runs the browser install, list and prune suite"
