@@ -194,4 +194,4 @@ not mocked unit tests.
 
 Publish under `@ludvigalden/webprobe-*`, with per-platform binary
 packages such as `@ludvigalden/webprobe-linux-arm64`. The plain
-@ludvigalden/webprobe name is reserved for later use.
+`@ludvigalden/webprobe` name is reserved for later use.
