@@ -35,7 +35,7 @@ jobs:
   relmap:
     # relmap 0.4.0, by its commit: the workflow, its actions and the
     # relmap it installs (that release's archive) are all of it.
-    uses: ludvigalden/relmap/.github/workflows/relmap.yml@93043fb5aaa399c7cdbb3d4bc1b7af0eaf8a3b0c # v0.4.0
+    uses: ludvigalden/relmap/.github/workflows/relmap.yml@v0
     # The most any of its jobs asks for: a called workflow gets no more
     # than this, and each job asks only for its own part. Only the
     # publish job writes contents; no job of this repository's runs
