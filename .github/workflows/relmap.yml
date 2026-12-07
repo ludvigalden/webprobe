@@ -6,21 +6,22 @@
 # release-build below writes them), mints its annotated tag, publishes
 # its GitHub release and verifies it, one release after another in
 # decide's order.
-# A session that knows a release's build is clean starts it at once with
-# `gh workflow run relmap --ref main`; that run vouches for its own
-# commit. No tag or archive is made by hand. What it runs and every
-# input are described in
+# relmap's workflow plans releases on a push to main alone: a run by
+# hand (`gh workflow run relmap --ref main`) plans nothing. No tag or
+# archive is made by hand. What it runs and every input are described in
 # https://github.com/ludvigalden/relmap/blob/main/.github/workflows/README.md
 name: relmap
 
 # A push to main can make a release due only when it changes a sealed
-# release; anything else starts no run.
+# release, or when it changes this file, which a run then tries; anything
+# else starts no run. A run by hand checks a branch and plans nothing.
 on:
   push:
     branches: [main]
     paths:
       - "changelog/releases/**"
       - "changelog/versions/**"
+      - ".github/workflows/relmap.yml"
   workflow_dispatch:
 
 # One run per ref, and a run on main waits for the one before it, so a
@@ -33,8 +34,8 @@ permissions: {}
 
 jobs:
   relmap:
-    # relmap 0.4.0, by its commit: the workflow, its actions and the
-    # relmap it installs (that release's archive) are all of it.
+    # relmap's newest release, by its v0 tag: the workflow, its actions
+    # and the relmap it installs (that release's archive) are all of it.
     uses: ludvigalden/relmap/.github/workflows/relmap.yml@v0
     # The most any of its jobs asks for: a called workflow gets no more
     # than this, and each job asks only for its own part. Only the
