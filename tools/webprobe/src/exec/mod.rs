@@ -725,8 +725,7 @@ pub(crate) fn execute(
         // The run ends without a verdict, but the files it wrote are
         // still read back: a secret never stays on disk behind a failure,
         // and a read-back that fails is the failure.
-        let withheld = interp.scan_capture_files()?;
-        interp.report.leak_hits(withheld.len() as u32);
+        interp.scan_capture_files()?;
     }
     walked?;
     interp.finish(None)

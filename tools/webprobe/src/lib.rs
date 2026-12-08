@@ -754,7 +754,7 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
                 // and `run.json` still says why, with no record list.
                 let reason = format!("redaction-failed: {error}");
                 let record = provenance.final_record(
-                    Exit::Infra,
+                    worse(verdict.exit(), Exit::Infra),
                     false,
                     &reason,
                     limits,
@@ -803,6 +803,18 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
     let Err(detail) = write_all(verdict, false) else {
         return Vec::new();
     };
+    if detail.starts_with("redaction-failed") {
+        // The records cannot render: `run.json` already says so, and the
+        // verdict is amended to the same infrastructure condition, so
+        // the process never exits below it.
+        *verdict = amended(
+            verdict,
+            "redaction-failed",
+            Some(Code::RedactionFailed),
+            &detail,
+        );
+        return vec![detail];
+    }
     for name in RUN_RECORDS {
         // A file that cannot be removed is reported by the absent list
         // of the retry or by the exit, never silently kept.
@@ -869,7 +881,7 @@ pub(crate) fn rebuilt(
 }
 
 /// The code that outranks, by precedence position.
-fn worse(left: Exit, right: Exit) -> Exit {
+pub(crate) fn worse(left: Exit, right: Exit) -> Exit {
     if left.rank() <= right.rank() {
         left
     } else {
