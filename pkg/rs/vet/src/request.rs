@@ -404,17 +404,23 @@ fn facts(plan: &Plan, place: &Placer<'_>) -> Facts {
     }
 }
 
-/// A `reserve` above the policy's cap, refused once as `policy-denied`
-/// naming the header item.
+/// A run whose reservation is above the policy's cap, refused once as
+/// `policy-denied`. The reservation judged is the one the lease would
+/// take: per field the larger of what `reserve` declares and the run's
+/// class default, so a class whose default alone exceeds the cap is
+/// refused without any `reserve`. The refusal names `reserve` when the
+/// document declares one, else `class`.
 fn capped(
     plan: &Plan,
     cap: Option<ReserveCap>,
     place: &Placer<'_>,
 ) -> Result<Option<Refusal>, Fault> {
-    let (Some(cap), Some(reserve)) = (cap, plan.reservation()) else {
+    let Some(cap) = cap else {
         return Ok(None);
     };
-    let cores = match reserve.cores.as_deref() {
+    let class = plan.class();
+    let reserve = plan.reservation();
+    let declared_cores = match reserve.and_then(|reserve| reserve.cores.as_deref()) {
         Some(spelling) => crate::cores::millicores(spelling).ok_or_else(|| {
             Fault::Infra(format!(
                 "vet: `cores {spelling}` does not parse as a decimal"
@@ -422,19 +428,42 @@ fn capped(
         })?,
         None => 0,
     };
-    let over = reserve.memory_mib.is_some_and(|v| v > cap.memory_mib)
-        || cores > i128::from(cap.millicores);
-    Ok(over.then(|| {
-        place.refusal(
+    let memory_mib = reserve
+        .and_then(|reserve| reserve.memory_mib)
+        .unwrap_or(0)
+        .max(class.default_mem_mib());
+    let millicores = declared_cores.max(i128::from(class.default_millicores()));
+    if memory_mib <= cap.memory_mib && millicores <= i128::from(cap.millicores) {
+        return Ok(None);
+    }
+    let effective = format!(
+        "the run would reserve {memory_mib} MiB and {millicores} millicores, and it allows at \
+         most {} MiB and {} millicores",
+        cap.memory_mib, cap.millicores
+    );
+    let refusal = match reserve {
+        Some(reserve) => place.refusal(
             &reserve.site,
             Code::PolicyDenied,
-            &format!(
-                "`reserve` is denied by the vetting host's policy: it allows at most {} MiB and \
-                 {} millicores",
-                cap.memory_mib, cap.millicores
-            ),
-        )
-    }))
+            &format!("`reserve` is denied by the vetting host's policy: {effective}"),
+        ),
+        None => {
+            let site = plan
+                .class_site()
+                .cloned()
+                .unwrap_or_else(|| Site::new(place.entry, 0, 0));
+            place.refusal(
+                &site,
+                Code::PolicyDenied,
+                &format!(
+                    "`class` is denied by the vetting host's policy: the {} class's default \
+                     reservation exceeds its cap; {effective}",
+                    class.name()
+                ),
+            )
+        }
+    };
+    Ok(Some(refusal))
 }
 
 /// A `reserve` header's violations, one refusal per field below its

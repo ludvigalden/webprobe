@@ -1,0 +1,9 @@
+// The class default and the declared memory both fit the cap.
+probe "reserve-within" {
+    class full
+    reserve memory-mib=700
+    page {
+        goto "https://example.test/"
+        expect "1" eq 1
+    }
+}

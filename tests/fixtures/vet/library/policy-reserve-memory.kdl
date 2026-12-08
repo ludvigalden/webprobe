@@ -1,0 +1,9 @@
+// Memory is declared; the cores the lease takes are the class default.
+probe "reserve-memory" {
+    class full
+    reserve memory-mib=700
+    page {
+        goto "https://example.test/"
+        expect "1" eq 1
+    }
+}

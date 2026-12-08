@@ -55,6 +55,7 @@ impl Purpose {
 pub struct Plan {
     class: Class,
     class_source: ClassSource,
+    class_site: Option<Site>,
     wait_cap_ms: u64,
     check_sites: usize,
     capture_sites: usize,
@@ -127,6 +128,11 @@ impl Plan {
     /// The paths of the imported documents, as the reader named them.
     pub fn imported(&self) -> &[String] {
         &self.imported
+    }
+
+    /// The site of the document's `class` declaration, when it made one.
+    pub fn class_site(&self) -> Option<&Site> {
+        self.class_site.as_ref()
     }
 
     /// The declared `reserve` header, or none.
@@ -393,6 +399,7 @@ fn lower_document(
     Ok(Plan {
         class: header.class,
         class_source: header.class_source,
+        class_site: header.class_site,
         wait_cap_ms: header.wait_cap_ms,
         check_sites,
         capture_sites,
