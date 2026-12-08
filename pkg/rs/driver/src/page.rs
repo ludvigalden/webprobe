@@ -161,8 +161,37 @@ pub enum PageError {
     ResponseUnmatched(String),
     #[error("the download failed: {0}")]
     DownloadFailed(String),
+    #[error("the main document's response body is unavailable: {0}")]
+    SourceUnavailable(String),
     #[error(transparent)]
     Backend(#[from] Error),
+}
+
+/// What an `html` read asks of the page.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HtmlOptions {
+    /// The element's `innerHTML` in place of its `outerHTML`.
+    pub inner: bool,
+    /// Every match in document order, the empty list over none.
+    pub all: bool,
+    /// Serialise the open shadow roots, never a closed one.
+    pub shadow: bool,
+}
+
+/// The main document's response body and the `Content-Type` it came
+/// with, when it had one.
+#[derive(Clone, Debug)]
+pub struct SourceBody {
+    pub bytes: Vec<u8>,
+    pub content_type: Option<String>,
+}
+
+/// What the browser said about the download that completed: each field
+/// is `None` where the engine announces no download event.
+#[derive(Clone, Debug, Default)]
+pub struct DownloadInfo {
+    pub url: Option<String>,
+    pub suggested_name: Option<String>,
 }
 
 /// One `field` of a list read, as the driver extracts it.
@@ -287,6 +316,22 @@ pub trait BrowserDriver {
     fn page_title(&mut self) -> Result<String, PageError>;
     fn count(&mut self, locator: &str) -> Result<u64, PageError>;
     fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError>;
+    /// `html`: the rendered document when `locator` is `None`, else the
+    /// markup of the element it matches, or of every match with
+    /// `options.all` (the empty list over none).
+    fn read_html(
+        &mut self,
+        locator: Option<&str>,
+        options: HtmlOptions,
+    ) -> Result<Vec<String>, PageError>;
+    /// Arm the watch a `source=#true` read needs, before the navigations
+    /// it may follow. Refused where the class declares no `source-body`.
+    fn arm_source(&mut self) -> Result<(), PageError>;
+    /// The main document's response body as received.
+    fn read_source(&mut self) -> Result<SourceBody, PageError>;
+    /// What the browser named for the download `take_download` last
+    /// returned.
+    fn take_download_info(&mut self) -> DownloadInfo;
     fn read_attr(&mut self, locator: &str, name: &str) -> Result<String, PageError>;
     /// One row of field values per matched element, fields in the order
     /// given; `None` in a cell is an absent field the caller names.
@@ -577,6 +622,10 @@ pub struct CdpPage {
     pub(crate) requests: Option<std::sync::mpsc::Receiver<crate::transport::Event>>,
     /// The run-wide HAR recorder, armed by the `har` header's opt-in.
     pub(crate) har: Option<crate::har::HarWatch>,
+    /// The document responses a `source=#true` read looks up.
+    pub(crate) source: Option<crate::source::SourceWatch>,
+    /// The url and name of the download the last take returned.
+    pub(crate) last_download: Option<DownloadInfo>,
     /// A persistent-profile run shares the browser's own default
     /// context: its jar is the reused profile's, so no context is
     /// created or disposed.
@@ -645,6 +694,8 @@ impl CdpPage {
             net_error: None,
             requests: None,
             har: None,
+            source: None,
+            last_download: None,
             shared_profile: false,
             inspector_sheet: None,
             css_on: false,
@@ -1461,7 +1512,6 @@ impl BrowserDriver for CdpPage {
     fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError> {
         let read = match kind {
             ElementKind::Text => TEXT_NORM,
-            ElementKind::Html => "(function(e){return e.innerHTML;})",
             ElementKind::Value => "(function(e){return e.value===undefined?null:String(e.value);})",
             ElementKind::Natural => {
                 "(function(e){const w=e.naturalWidth,h=e.naturalHeight;\
@@ -1480,6 +1530,26 @@ impl BrowserDriver for CdpPage {
             Some(Json::Null) | None => Err(PageError::ValueAbsent(locator.to_owned())),
             Some(other) => Ok(other.to_string()),
         }
+    }
+
+    fn read_html(
+        &mut self,
+        locator: Option<&str>,
+        options: HtmlOptions,
+    ) -> Result<Vec<String>, PageError> {
+        self.read_html_impl(locator, options)
+    }
+
+    fn arm_source(&mut self) -> Result<(), PageError> {
+        self.arm_source_impl()
+    }
+
+    fn read_source(&mut self) -> Result<SourceBody, PageError> {
+        self.read_source_impl()
+    }
+
+    fn take_download_info(&mut self) -> DownloadInfo {
+        self.last_download.take().unwrap_or_default()
     }
 
     fn read_attr(&mut self, locator: &str, name: &str) -> Result<String, PageError> {

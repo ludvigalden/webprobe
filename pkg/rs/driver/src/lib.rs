@@ -18,6 +18,7 @@ mod interact;
 pub mod launch;
 pub mod page;
 mod popup;
+mod source;
 // Public as at the vendoring: the generated types are the protocol
 // surface tools construct commands from, and a private module would
 // dead-code every type no caller uses yet.
@@ -41,7 +42,8 @@ pub use geometry::Shot;
 pub use hostmap::HostRule;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
 pub use page::{
-    AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, ListField, PageError, Scroll,
+    AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo, HtmlOptions,
+    ListField, PageError, Scroll, SourceBody,
 };
 pub use tlsfront::TlsFront;
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};

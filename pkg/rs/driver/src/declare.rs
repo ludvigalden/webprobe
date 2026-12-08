@@ -22,6 +22,14 @@ pub const FULL: Declaration = declare(&[
     (SwBlock, Yes),
     (SwRegister, Yes),
     (Downloads, Yes),
+    // The main document's response body through
+    // Network.getResponseBody on the navigation request, and the
+    // shadow-root-inclusive serialisation through
+    // Element.getHTML({serializableShadowRoots}): both are the
+    // protocol's own methods on the verified build; the drive fixtures
+    // exec-html-source and exec-html-shadow pin them.
+    (SourceBody, Yes),
+    (ShadowSerialize, Yes),
     (AxTree, Yes),
     (CspEvents, Yes),
     (Layout, Yes),
@@ -91,6 +99,11 @@ pub const LIGHT: Declaration = declare(&[
     // the link's `download` attribute (which full honours; without the
     // header the attribute names the file on both classes).
     (Downloads, Yes),
+    // Not verified on 1.0.4: whether Network.getResponseBody answers the
+    // main frame's navigation request, and whether getHTML takes
+    // serializableShadowRoots, are unrecorded, so neither is declared.
+    (SourceBody, No),
+    (ShadowSerialize, No),
     // queryAXTree answers by node id and marks display:none subtrees
     // ignored, and the cross-class locator comparison passed with zero
     // differences on 2026-11-06 and again on 1.0.4: role and label
@@ -161,6 +174,8 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     // polling (no completion events), so the worst case across verified
     // revisions is Yes.
     (Downloads, Yes),
+    (SourceBody, No),
+    (ShadowSerialize, No),
     // 1.0.4, the only verified light revision, declares AxTree Yes, so
     // the worst case across verified revisions is Yes: an unverified
     // override runs role and label locators too.
@@ -205,6 +220,8 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     (SwBlock, Yes),
     (SwRegister, Yes),
     (Downloads, Yes),
+    (SourceBody, Yes),
+    (ShadowSerialize, Yes),
     (AxTree, Yes),
     (CspEvents, Yes),
     (Layout, Yes),
@@ -257,6 +274,8 @@ pub const FIREFOX: Declaration = declare(&[
     (SwBlock, No),
     (SwRegister, No),
     (Downloads, No),
+    (SourceBody, No),
+    (ShadowSerialize, No),
     (AxTree, No),
     (CspEvents, No),
     (Layout, No),
@@ -302,6 +321,8 @@ pub const WEBKIT: Declaration = declare(&[
     (SwBlock, No),
     (SwRegister, No),
     (Downloads, No),
+    (SourceBody, No),
+    (ShadowSerialize, No),
     (AxTree, No),
     (CspEvents, No),
     (Layout, No),
