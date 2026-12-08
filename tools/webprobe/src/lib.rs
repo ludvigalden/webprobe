@@ -47,7 +47,12 @@ const LEVEL_ENV: &str = "WEBPROBE_LEVEL";
 
 /// The files every run tree declares: each is present or the run is not
 /// green.
-const RUN_RECORDS: [&str; 3] = ["events.ndjson", "result.json", "run.json"];
+const RUN_RECORDS: [&str; 4] = [
+    "events.ndjson",
+    "result.json",
+    "captures.ndjson",
+    "run.json",
+];
 
 /// How a session command ended outside its own records.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -722,6 +727,7 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
         for (name, bytes) in [
             ("events.ndjson", &rendered.events),
             ("result.json", &rendered.result),
+            ("captures.ndjson", &rendered.captures),
         ] {
             if let Err(error) = tree.write(name, bytes) {
                 first.get_or_insert(error.to_string());
@@ -730,7 +736,7 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
                 }
             }
         }
-        let absent = tree.absent(&RUN_RECORDS[..2]);
+        let absent = tree.absent(&RUN_RECORDS[..3]);
         let record = provenance.final_record(
             verdict.exit(),
             verdict.reason(),

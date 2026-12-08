@@ -445,6 +445,7 @@ fn browser(
         browser: Some(resolved.path.clone()),
         host_map: &rules,
         front: cfg.tls,
+        capture_storage: accepted.program.capture_storage,
     };
     let mut page = CdpPage::new(driver);
     let executed = exec::execute(&mut execution, &mut page);
@@ -582,6 +583,7 @@ fn engine_browser(
         browser: Some(resolved.path.clone()),
         host_map: &policy.host_map,
         front: None,
+        capture_storage: accepted.program.capture_storage,
     };
     let mut page = EnginePage::new(spawned);
     let executed = exec::execute(&mut execution, &mut page);

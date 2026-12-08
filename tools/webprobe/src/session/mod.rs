@@ -98,6 +98,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             "webprobe": env!("CARGO_PKG_VERSION"),
             "schema": schema_digest(),
             "capabilities": ["kdl", "ops", "providers.callback"],
+            "max_inline_capture_bytes": webprobe_report::INLINE_CAPTURE_MAX_BYTES,
         }),
         &vault,
     );
@@ -130,6 +131,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 ignore_https_errors,
                 guards,
                 serve,
+                capture_storage,
             } => Init {
                 id,
                 version,
@@ -144,6 +146,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 ignore_https_errors,
                 guards,
                 serve,
+                capture_storage,
             },
             other => {
                 let reason = format!(
@@ -209,6 +212,8 @@ struct Init {
     label: Option<String>,
     /// What the session is for: `check` unless `init` says `extract`.
     purpose: webprobe_report::Purpose,
+    /// Where a saveable capture lands, for every command.
+    capture_storage: webprobe_plan::CaptureStorage,
     providers: Vec<String>,
     level: Option<String>,
     timeout_ms: Option<u64>,
@@ -530,6 +535,8 @@ fn run_session(
         events: Vec::new(),
         checks_executed: 0,
         purpose: init.purpose,
+        capture_storage: init.capture_storage,
+        capture_manifest: Vec::new(),
         captures_executed: 0,
         claims: init.providers,
         manifest: None,
@@ -970,10 +977,15 @@ fn decide(
     if let Some(tree) = interrupt::lock(shared).tree.as_ref() {
         verdict = verdict.with_field("runid", Value::str(tree.id()));
     }
+    let mut manifest = None;
     if let Some(runner) = runner {
         verdict = verdict.with_field("commands", Value::int(runner.records.len() as i64));
+        manifest = Some(runner.capture_manifest.clone());
     }
     let mut run = interrupt::lock(shared);
+    if let (Some(entries), Some(recorder)) = (manifest, run.recorder.as_mut()) {
+        recorder.set_manifest(entries);
+    }
     let mut said = crate::lease::release_lease(&mut run);
     said.extend(crate::persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);

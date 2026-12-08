@@ -108,6 +108,11 @@ pub(super) struct Runner<'a> {
     pub(super) checks_executed: usize,
     /// What the session declared it is for at `init`.
     pub(super) purpose: webprobe_report::Purpose,
+    /// Every command's capture manifest elements, in wire order, their
+    /// step paths prefixed with the command that ran them.
+    pub(super) capture_manifest: Vec<webprobe_report::CaptureEntry>,
+    /// Where a saveable capture lands: the session's `init` choice.
+    pub(super) capture_storage: webprobe_plan::CaptureStorage,
     /// Required captures that executed across the whole session.
     pub(super) captures_executed: usize,
     /// The provider names the client claimed at init; a claim wins over
@@ -466,6 +471,7 @@ impl Runner<'_> {
             browser: Some(self.browser.clone()),
             host_map: &[],
             front: None,
+            capture_storage: self.capture_storage,
         };
         interrupt::lock(self.shared).session_running = Some(id.to_owned());
         // A stale trip from an earlier command must not cut this one's
@@ -483,7 +489,7 @@ impl Runner<'_> {
         match walked {
             Ok(vetted) => {
                 let status = self.stream(id, &vetted);
-                let body = self.result_body(&vetted);
+                let body = self.result_body(id, &vetted);
                 self.result(id, status, status.spelling().to_owned(), body, elapsed);
                 if let Some(summary) = vetted.verdict.summary() {
                     self.checks_executed += summary.counts.checks.executed();
@@ -517,6 +523,8 @@ impl Runner<'_> {
     /// but no checks is a pass, not a vacuity.
     fn stream(&mut self, id: &str, vetted: &Vetted) -> Status {
         let vault = self.vault();
+        let made = Self::command_captures(id, vetted);
+        self.capture_manifest.extend(made);
         for event in &vetted.events {
             match event {
                 Event::Step(step) => {
@@ -567,12 +575,31 @@ impl Runner<'_> {
         }
     }
 
+    /// The capture manifest elements one command made, its id on each
+    /// step path as the wire's step events carry it.
+    fn command_captures(id: &str, vetted: &Vetted) -> Vec<webprobe_report::CaptureEntry> {
+        vetted.verdict.summary().map_or_else(Vec::new, |summary| {
+            summary
+                .captures
+                .iter()
+                .cloned()
+                .map(|mut entry| {
+                    entry.step = format!("cmd:{id}/{}", entry.step);
+                    entry
+                })
+                .collect()
+        })
+    }
+
     /// The `result` payload of a walked segment: its own counts,
     /// elisions and bindings, per the wire.
-    fn result_body(&mut self, vetted: &Vetted) -> Value {
+    fn result_body(&mut self, id: &str, vetted: &Vetted) -> Value {
         let Some(summary) = vetted.verdict.summary() else {
             return json!({ "bindings": self.scope.names() });
         };
+        let captures = Self::command_captures(id, vetted);
+        let captures: Value = serde_json::from_str(&webprobe_report::captures_array(&captures))
+            .unwrap_or_else(|_| json!([]));
         let checks = summary.counts.checks;
         let elisions = summary.elisions;
         json!({
@@ -594,6 +621,7 @@ impl Runner<'_> {
             },
             "bindings": self.scope.names(),
             "precedence_reason": vetted.verdict.reason(),
+            "captures": captures,
         })
     }
 
@@ -671,10 +699,13 @@ impl Runner<'_> {
         let mut meta = meta;
         meta.leak_scan = Some(leak);
         meta.secrets_bound = Some(bound);
-        let (_, summary) = self
+        let (_, mut summary) = self
             .report
             .summary(meta)
             .map_err(|why| format!("the outcome model refused the session: {why}"))?;
+        // The session's manifest is every command's own elements, in
+        // wire order, not the accumulated report's re-numbered ones.
+        summary.captures.clone_from(&self.capture_manifest);
         let mut body: Value = serde_json::from_str(&webprobe_report::summary_object(&summary))
             .map_err(|error| error.to_string())?;
         body["exit_code"] = json!(exit.code());
