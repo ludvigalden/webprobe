@@ -19,7 +19,9 @@ const ORDER: [&str; 8] = ["6", "2", "130/143", "4", "3", "1", "5", "0"];
 const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 
 /// The fixture sets the suite must hold, each non-empty.
-const SETS: [&str; 11] = [
+const SETS: [&str; 14] = [
+    "retryable",
+    "cache-key",
     "precedence",
     "absent-target",
     "example-c",
@@ -31,6 +33,7 @@ const SETS: [&str; 11] = [
     "persistence",
     "queue",
     "diff",
+    "captures",
 ];
 
 /// The replay tool's own failure, which is also how it refuses a run
@@ -211,6 +214,24 @@ fn one(
     let expected = case.codes.first().map_or("-", String::as_str);
     if cause != expected {
         problems.push(format!("cause {cause:?} (expected {expected:?})"));
+    }
+    if let Some(want) = case.option("retryable") {
+        let got = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("retryable "))
+            .unwrap_or("");
+        if got != want {
+            problems.push(format!("retryable {got:?} (expected {want:?})"));
+        }
+    }
+    if let Some(want) = case.option("cache_key") {
+        let got = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("cache_key "))
+            .unwrap_or("");
+        if got != want {
+            problems.push(format!("cache_key {got:?} (expected {want:?})"));
+        }
     }
     if let Some(needle) = case.option("stdout")
         && !stdout.contains(needle)

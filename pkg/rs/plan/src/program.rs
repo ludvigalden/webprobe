@@ -152,6 +152,9 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
         capture: Option<String>,
+        /// `save=`: `Some(true)` always a file, `Some(false)` never, `None` the
+        /// document's `capture-storage`.
+        save: Option<bool>,
         secret: bool,
         show: Show,
         title: bool,
@@ -162,10 +165,35 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
         capture: Option<String>,
+        /// `save=`: `Some(true)` always a file, `Some(false)` never, `None` the
+        /// document's `capture-storage`.
+        save: Option<bool>,
         secret: bool,
         show: Show,
         target: String,
         kind: ElementKind,
+    },
+    /// `html`: the rendered document, one element or every match, as
+    /// its inner (the default) or outer HTML, or the main document as received.
+    HtmlRead {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        save: Option<bool>,
+        secret: bool,
+        show: Show,
+        /// The locator, or `None` for the whole document (`document`
+        /// is the same spelling).
+        target: Option<String>,
+        inner: bool,
+        all: bool,
+        source: bool,
+        shadow: bool,
+        /// `min=N` with `all=#true`: fewer matches is the step error
+        /// `capture-below-min`.
+        min: Option<u64>,
     },
     AttrRead {
         site: Site,
@@ -173,6 +201,9 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
         capture: Option<String>,
+        /// `save=`: `Some(true)` always a file, `Some(false)` never, `None` the
+        /// document's `capture-storage`.
+        save: Option<bool>,
         secret: bool,
         show: Show,
         target: String,
@@ -184,6 +215,9 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
         capture: Option<String>,
+        /// `save=`: `Some(true)` always a file, `Some(false)` never, `None` the
+        /// document's `capture-storage`.
+        save: Option<bool>,
         secret: bool,
         show: Show,
         target: String,
@@ -632,6 +666,9 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
         capture: Option<String>,
+        /// `save=`: `Some(true)` always a file, `Some(false)` never, `None` the
+        /// document's `capture-storage`.
+        save: Option<bool>,
         secret: bool,
         show: Show,
         script: String,
@@ -804,6 +841,28 @@ pub enum Step {
     },
 }
 
+/// The target spelling of `html` that names the whole document, the same
+/// as writing no target.
+pub const DOCUMENT_TARGET: &str = "document";
+
+/// The header's `capture-storage`: whether a saveable capture of at
+/// least `min_bytes` is a file in the run tree without saying `save=`.
+/// The default is `inline`: only `save=#true` writes a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaptureStorage {
+    pub artifacts: bool,
+    pub min_bytes: u64,
+}
+
+impl Default for CaptureStorage {
+    fn default() -> Self {
+        Self {
+            artifacts: false,
+            min_bytes: crate::policy::CAPTURE_MIN_BYTES_DEFAULT,
+        }
+    }
+}
+
 /// The content reads that capture when written with `as=`: what the
 /// page held. The environmental reads (`console`, `stability`,
 /// `cookies`, `storage`) always succeed and say nothing about content,
@@ -836,6 +895,9 @@ impl Step {
             | Step::ElementRead {
                 optional, capture, ..
             }
+            | Step::HtmlRead {
+                optional, capture, ..
+            }
             | Step::AttrRead {
                 optional, capture, ..
             }
@@ -862,7 +924,6 @@ pub enum History {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElementKind {
     Text,
-    Html,
     Value,
     /// `natural <locator>`: an image's decoded size.
     Natural,
@@ -997,6 +1058,8 @@ pub struct Program {
     /// step that names no `timeout-ms` of its own. Audit and provider
     /// steps keep their own defaults.
     pub step_timeout_ms: Option<u64>,
+    /// The header's `capture-storage`.
+    pub capture_storage: CaptureStorage,
     pub process: ProcessOptions,
     pub body: Vec<Step>,
 }
@@ -1136,6 +1199,7 @@ const STRUCTURAL: &[&str] = &[
     // Header.
     "class",
     "purpose",
+    "capture-storage",
     "wait-cap",
     "base",
     "root",
@@ -1253,6 +1317,7 @@ pub(crate) fn build(
     guards: Guards,
     har: bool,
     step_timeout_ms: Option<u64>,
+    capture_storage: CaptureStorage,
 ) -> Program {
     let starts: Vec<At> = match lowering.probe() {
         Some(probe) => vec![probe],
@@ -1299,6 +1364,7 @@ pub(crate) fn build(
         guards,
         har,
         step_timeout_ms,
+        capture_storage,
         process,
         body,
     }
@@ -1528,28 +1594,51 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             optional: read.optional,
             timeout_ms: read.timeout_ms,
             capture: capture(read.r#as.as_ref()),
+            save: read.save,
             secret: read.secret,
             show: read.show,
             title: name == "title",
         },
         (
-            "text" | "html" | "value" | "natural",
-            Some(Item::Text(read) | Item::Html(read) | Item::Value(read) | Item::Natural(read)),
+            "text" | "value" | "natural",
+            Some(Item::Text(read) | Item::Value(read) | Item::Natural(read)),
         ) => Step::ElementRead {
             site,
             label: label(read.label.as_ref()),
             optional: read.optional,
             timeout_ms: read.timeout_ms,
             capture: capture(read.r#as.as_ref()),
+            save: read.save,
             secret: read.secret,
             show: read.show,
             target: read.target.as_str().to_owned(),
             kind: match name {
-                "html" => ElementKind::Html,
                 "value" => ElementKind::Value,
                 "natural" => ElementKind::Natural,
                 _ => ElementKind::Text,
             },
+        },
+        ("html", Some(Item::HtmlRead(read))) => Step::HtmlRead {
+            site,
+            label: label(read.label.as_ref()),
+            optional: read.optional,
+            timeout_ms: read.timeout_ms,
+            capture: capture(read.r#as.as_ref()),
+            save: read.save,
+            secret: read.secret,
+            show: read.show,
+            target: read
+                .target
+                .as_ref()
+                .map(|target| target.as_str().to_owned())
+                .filter(|target| target != DOCUMENT_TARGET),
+            // Innerhtml is the default of an element read; `outer=#true`
+            // asks for the element's own tag.
+            inner: !read.outer,
+            all: read.all,
+            source: read.source,
+            shadow: read.shadow,
+            min: read.min,
         },
         ("attr", Some(Item::AttrRead(read))) => Step::AttrRead {
             site,
@@ -1557,6 +1646,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             optional: read.optional,
             timeout_ms: read.timeout_ms,
             capture: capture(read.r#as.as_ref()),
+            save: read.save,
             secret: read.secret,
             show: read.show,
             target: read.target.as_str().to_owned(),
@@ -1568,6 +1658,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             optional: read.optional,
             timeout_ms: read.timeout_ms,
             capture: capture(read.r#as.as_ref()),
+            save: read.save,
             secret: read.secret,
             show: read.show,
             target: read.target.as_str().to_owned(),
@@ -2281,6 +2372,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             optional: eval.optional,
             timeout_ms: eval.timeout_ms,
             capture: capture(eval.r#as.as_ref()),
+            save: eval.save,
             secret: eval.secret,
             show: eval.show,
             script: eval.script.as_str().to_owned(),

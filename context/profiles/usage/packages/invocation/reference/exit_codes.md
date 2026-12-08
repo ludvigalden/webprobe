@@ -3,9 +3,9 @@
 | Code     | Name        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | -------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0        | pass        | at least one check executed (under `purpose extract`: at least one required capture executed, whatever checks ran), every executed check passed (warnings allowed), nothing below applies                                                                                                                                                                                                                                                                                                                                                                                                    |
-| 1        | fail        | at least one check FAILed, or a secret was found in an artifact                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 2        | invalid     | the document was refused before any lease: schema errors, plan refusals, a class or capability conflict, a name used but never bound, nested loops above 10,000 worst-case iterations (`loop-ceiling-exceeded`), a host read or delivered file (`upload`, `body-file`, `init-script file=`) that cannot be read before the lease (`host-file-missing`, `host-read-unmatched`, `host-path-unresolved`), no check anywhere in the document (`static-vacuous`), or under `purpose extract` no required capture site (`extract-no-capture`)                                                      |
-| 3        | error       | a step could not be performed or evaluated: navigation failed, a locator matched nothing or too much, a timeout, a bounded loop's `until` never held inside its bound (`bound-exhausted`), a layout read inside a light-class `eval` (the tripwire), use of a variable left unset, a provider returned an error, a secret bound at run time held fewer than 4 bytes (`secret-too-short`), a `list` or `count` that produced fewer than its `min=` (`capture-below-min`); under `webprobe session`, the init-declared wall-clock budget ran out (`session-timeout`)                           |
+| 1        | fail        | at least one check FAILed, or a secret was found in an artifact or in earlier output of a session (`leaked_earlier`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 2        | invalid     | the document was refused before any lease: schema errors, plan refusals, a class or capability conflict, a name used but never bound, nested loops above 10,000 worst-case iterations (`loop-ceiling-exceeded`), a host read or delivered file (`upload`, `body-file`, `init-script file=`) that cannot be read before the lease (`host-file-missing`, `host-read-unmatched`, `host-path-unresolved`), no check anywhere in the document (`static-vacuous`), a saved capture that cannot be saved (`capture-save-without-as`, `capture-save-secret`), a `capture-storage` `min-bytes` outside 0..1048576 (`capture-storage-min-bytes`), an `html` read whose options exclude one another (`html-form`), or under `purpose extract` no required capture site (`extract-no-capture`)                                                      |
+| 3        | error       | a step could not be performed or evaluated: navigation failed, a locator matched nothing or too much, a timeout, a bounded loop's `until` never held inside its bound (`bound-exhausted`), a layout read inside a light-class `eval` (the tripwire), use of a variable left unset, a provider returned an error, a secret bound at run time held fewer than 4 bytes (`secret-too-short`), a `list`, `count` or `html all=#true` that produced fewer than its `min=` (`capture-below-min`), an inline capture over 1 MiB or inline captures over 8 MiB together (`capture-too-large-inline`, never absorbed by `optional`), an `html source=#true` whose document body the browser no longer holds (`source-unavailable`); under `webprobe session`, the init-declared wall-clock budget ran out (`session-timeout`)                           |
 | 4        | infra       | an infrastructure failure: no lease, the document's whole-run deadline (`timeout run-ms`, armed at the lease grant so the queue wait never consumes it) expired (`run-timeout`), the requested class is unavailable, a browser install is missing or unverifiable, the browser crashed or was stopped for exceeding its reservation, a serve's port was taken, its health never turned healthy, or its process died, the node toolchain an `axe` or `lighthouse` step needs is missing or its pinned package failed, artifacts could not be written, a provider was unreachable or timed out |
 | 5        | vacuous     | the document has checks, but none of them executed (under `purpose extract`: no required capture executed, whatever checks ran)                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 6        | usage       | the command line was wrong, including a `--set` secret of fewer than 4 bytes; no document was judged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -18,6 +18,39 @@ An interrupt removes what the run staged, including the copy of the
 input placed in the document root, and the run directory records the
 interrupted exit beside any condition observed before the signal. A
 refusal or usage error decided before the signal keeps its code.
+
+## Retryable
+
+Every verdict carries `"retryable": bool`, right after `reason` (in
+ndjson, `result.json`, the `agent` summary, `run.json` and each session
+`result`). It says whether running the same document again, unchanged,
+on the same host may give a different exit: the cause is the host, the
+transport or the queue, not the document or the page. It is computed
+from the winning cause only: the code's own flag when the cause names
+one, else the exit's default.
+
+| Exit | Default |
+| ---- | ------- |
+| 0, 1, 2, 3, 5, 6 | false |
+| 4 infra, 130, 143 | true |
+
+Overrides: `navigation-failed` and `http-failed` (exit 3) are true for a
+transport failure and for the HTTP statuses 408, 429 and 5xx, and false for
+any other status (404, 403, ...); `source-unavailable` is true when the
+browser's transport failed and false when no response was observed.
+These infra codes are false, since the cause persists until someone
+changes the host or the document: `node-toolchain-unavailable`,
+`lightpanda-missing`, `browser-install-missing`,
+`browser-install-unverifiable`, `browser-checksum-mismatch`,
+`browser-path-shared-cache`, `browser-path-missing`,
+`binary-lacks-extensions`, `binary-lacks-client-cert`,
+`binary-lacks-persistent-profile`, `profile-version-newer`,
+`nss-tools-missing`, `policy-write-refused`, `request-will-not-fit`,
+`cgroup-delegation-missing`, `ledger-unusable`, `launch-without-grant`,
+`driver-unavailable`, `serve-exited`, `pin-exists`, `input-too-large`
+and `redaction-failed`. Every other infra code (`lease-timeout`,
+`run-timeout`, `backend-crashed`, `over-reservation-kill`, the serve
+port and readiness codes, `provider-unreachable`, ...) is true.
 
 ## Precedence
 

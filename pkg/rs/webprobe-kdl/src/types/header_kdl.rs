@@ -46,6 +46,22 @@ object_type! {
     }
 }
 
+enum_type! {
+    exhaustive;
+    pub enum CaptureStorageMode {
+        "inline" => Inline,
+        "artifacts" => Artifacts,
+    }
+}
+
+object_type! {
+    exhaustive;
+    pub struct CaptureStorage {
+        "mode" => mode: CaptureStorageMode,
+        "min-bytes" => min_bytes: ::core::option::Option<u64>,
+    }
+}
+
 object_type! {
     exhaustive;
     pub struct Base {
@@ -162,6 +178,8 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <PurposeKind as ::kdlith_engine::Shaped>::SHAPE,
     <Purpose as ::kdlith_engine::Shaped>::SHAPE,
     <WaitCap as ::kdlith_engine::Shaped>::SHAPE,
+    <CaptureStorageMode as ::kdlith_engine::Shaped>::SHAPE,
+    <CaptureStorage as ::kdlith_engine::Shaped>::SHAPE,
     <Base as ::kdlith_engine::Shaped>::SHAPE,
     <Root as ::kdlith_engine::Shaped>::SHAPE,
     <GuardMode as ::kdlith_engine::Shaped>::SHAPE,

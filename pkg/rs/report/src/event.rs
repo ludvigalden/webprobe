@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use crate::code::Code;
 use crate::exit::Exit;
 use crate::outcome::{Status, Step, Verdict};
 use crate::progress::Progress;
@@ -434,6 +435,9 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    /// A JSON number that is not an `i64`, kept as its literal (a
+    /// float or a `u64`), so an encoder writes it as a number.
+    Number(String),
     Str(String),
     List(Vec<Value>),
     Map(Vec<(String, Value)>),
@@ -461,6 +465,7 @@ impl Value {
 pub struct VerdictRecord {
     exit: Exit,
     reason: String,
+    retryable: bool,
     fields: Vec<(String, Value)>,
     lines: Vec<String>,
     summary: Option<Box<Summary>>,
@@ -471,6 +476,7 @@ impl VerdictRecord {
         Self {
             exit,
             reason: String::new(),
+            retryable: exit.retryable_default(),
             fields: Vec::new(),
             lines: Vec::new(),
             summary: None,
@@ -479,6 +485,20 @@ impl VerdictRecord {
 
     pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
         self.reason = reason.into();
+        self
+    }
+
+    /// Names the code behind the verdict: writes the `code` field and
+    /// takes the code's retry flag over the exit's default.
+    pub fn with_code(mut self, code: Code) -> Self {
+        self.retryable = code.retryable();
+        self.with_field("code", Value::str(code.spelling()))
+    }
+
+    /// Carries another record's flag over, for a verdict rebuilt
+    /// around it.
+    pub fn with_retryable(mut self, retryable: bool) -> Self {
+        self.retryable = retryable;
         self
     }
 
@@ -501,6 +521,7 @@ impl VerdictRecord {
         // The exit and reason are common to every verdict; the summary
         // carries the rest, so no field is written twice.
         let mut record = Self::new(verdict.exit()).with_reason(verdict.precedence_reason());
+        record.retryable = verdict.retryable();
         let checks = summary.counts.checks;
         let not_run = summary.not_run;
         let elisions = summary.elisions;
@@ -552,6 +573,13 @@ impl VerdictRecord {
         &self.reason
     }
 
+    /// Whether re-running the same document unchanged may end
+    /// differently: the cause lies in the host, the transport or the
+    /// queue.
+    pub fn retryable(&self) -> bool {
+        self.retryable
+    }
+
     /// The reason, mutably, for the redaction funnel.
     pub(crate) fn reason_mut(&mut self) -> &mut String {
         &mut self.reason
@@ -580,6 +608,22 @@ impl VerdictRecord {
     /// The run summary, when the verdict judged a run.
     pub fn summary(&self) -> Option<&Summary> {
         self.summary.as_deref()
+    }
+
+    /// Sets the summary's `meters`, once the grant is released; a
+    /// verdict without a summary has none.
+    pub fn set_meters(&mut self, meters: Option<crate::meters::Meters>) {
+        if let Some(summary) = self.summary.as_deref_mut() {
+            summary.meters = meters;
+        }
+    }
+
+    /// Sets the summary's `cache_key`, once the run is decided; a
+    /// verdict without a summary has none.
+    pub fn set_cache_key(&mut self, key: Option<String>) {
+        if let Some(summary) = self.summary.as_deref_mut() {
+            summary.cache_key = key;
+        }
     }
 
     /// The run summary, mutably, for the redaction funnel.

@@ -77,6 +77,8 @@ pub(crate) struct Run {
     pub(crate) cancel: webprobe_driver::Cancel,
     /// The run returned its exit; a later signal changes nothing.
     pub(crate) finished: bool,
+    /// What the lease and the teardown measured, for the meters.
+    pub(crate) meters: crate::meters::State,
 }
 
 /// The run state the verb and the watcher share.
@@ -134,6 +136,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         run_deadline: false,
         cancel: webprobe_driver::Cancel::new(),
         finished: false,
+        meters: crate::meters::State::default(),
     }));
     let mask = handled()?;
     // SAFETY: the set is initialised and the old-mask pointer is null,
@@ -366,7 +369,7 @@ fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
             if let Some(tree) = &run.tree {
                 record = record.with_field("runid", Value::str(tree.id()));
             }
-            record.with_field("code", Value::str(signal.code().spelling()))
+            record.with_code(signal.code())
         }
     }
 }

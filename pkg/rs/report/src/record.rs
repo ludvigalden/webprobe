@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use crate::code::{Code, is_kebab};
+use crate::event::Value;
 
 /// Why a skipped matrix cell did not run. A class conflict is never a
 /// reason: it refuses the whole document at vet, and a driver refusal
@@ -119,6 +120,10 @@ pub enum Limitation {
     /// quota hold, but nothing throttles below the limit and a kernel
     /// OOM kill takes one process, the rest ended by the holder.
     CgroupV1Enforcement,
+    /// `html shadow=#true` serialised the open shadow roots only: a
+    /// closed shadow root is never reachable, so its content is absent
+    /// from the capture.
+    ClosedShadowRootsUnreached,
 }
 
 impl Limitation {
@@ -138,11 +143,12 @@ impl Limitation {
             Limitation::UnverifiedBrowserIdentity => "unverified-browser-identity",
             Limitation::ExternalRequestsUnrecorded => "external-requests-unrecorded",
             Limitation::CgroupV1Enforcement => "cgroup-v1-enforcement",
+            Limitation::ClosedShadowRootsUnreached => "closed-shadow-roots-unreached",
         }
     }
 
     /// Every limitation kind; `EachTruncated` with no items.
-    pub const ALL: [Limitation; 13] = [
+    pub const ALL: [Limitation; 14] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::PopupsUnobservableOnLight,
@@ -156,6 +162,7 @@ impl Limitation {
         Limitation::UnverifiedBrowserIdentity,
         Limitation::ExternalRequestsUnrecorded,
         Limitation::CgroupV1Enforcement,
+        Limitation::ClosedShadowRootsUnreached,
     ];
 }
 
@@ -207,13 +214,37 @@ pub struct Expected {
 }
 
 /// An `as=` step's capture.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Capture {
     pub name: String,
     pub kind: String,
     pub secret: bool,
+    /// The length of the canonical encoding of the captured value, or
+    /// of the file for a screenshot or download; the length of the
+    /// `«secret:<name>»` marker for a secret.
+    pub bytes: u64,
+    /// The canonical encoding's media type.
+    pub media_type: Option<String>,
+    /// The redacted value when it is not a file: `None` for a saved
+    /// capture, and for one withheld by the leak scan.
+    pub inline: Option<Value>,
+    /// Whether the executor described the value above. A capture
+    /// recorded without that stays at zero bytes until it is.
+    pub described: bool,
+    /// The leak scan withheld the file this capture was saved to.
+    pub withheld: bool,
 }
+
+/// Measured per-run constants of the capture contract.
+///
+/// The preview a saved capture leaves in `observed`, in bytes.
+pub const CAPTURE_PREVIEW_BYTES: usize = 512;
+/// The most one inline capture may hold, in bytes.
+pub const INLINE_CAPTURE_MAX_BYTES: u64 = 1 << 20;
+/// The most the inline captures of one run (or one session command) may
+/// hold together, in bytes.
+pub const INLINE_TOTAL_MAX_BYTES: u64 = 8 << 20;
 
 /// How the text encoding presents a capture line. Presentation of one
 /// field in one encoding only: it never decides whether the event is
@@ -243,7 +274,7 @@ impl Show {
 pub enum ArtifactKind {
     Screenshot,
     Download,
-    Html,
+    Capture,
     Har,
     Axe,
     HttpBody,
@@ -254,7 +285,7 @@ impl ArtifactKind {
     pub const ALL: [ArtifactKind; 6] = [
         ArtifactKind::Screenshot,
         ArtifactKind::Download,
-        ArtifactKind::Html,
+        ArtifactKind::Capture,
         ArtifactKind::Har,
         ArtifactKind::Axe,
         ArtifactKind::HttpBody,
@@ -262,7 +293,14 @@ impl ArtifactKind {
 
     /// The kind as printed.
     pub fn spelling(self) -> &'static str {
-        ["screenshot", "download", "html", "har", "axe", "http-body"][self as usize]
+        [
+            "screenshot",
+            "download",
+            "capture",
+            "har",
+            "axe",
+            "http-body",
+        ][self as usize]
     }
 }
 
@@ -276,6 +314,31 @@ pub struct Artifact {
     /// Path relative to the artifact store.
     pub rel: String,
     pub sha256: String,
+    /// The file's length in bytes.
+    pub bytes: u64,
+    /// The file's media type, `None` where it is not known.
+    pub media_type: Option<String>,
+    /// What the browser said about a download, written for downloads
+    /// alone.
+    pub download: Option<DownloadMeta>,
+}
+
+/// What `Page.downloadWillBegin` named for a download. Each is `None`
+/// where the engine announces no download event.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DownloadMeta {
+    pub url: Option<String>,
+    pub suggested_name: Option<String>,
+}
+
+impl DownloadMeta {
+    pub fn new(url: Option<String>, suggested_name: Option<String>) -> Self {
+        Self {
+            url,
+            suggested_name,
+        }
+    }
 }
 
 const fn all_kebab(spellings: &[&str]) -> bool {
@@ -305,6 +368,7 @@ const _: () = assert!(
         "persistent-context-start-state",
         "mtls-not-over-quic",
         "each-truncated",
+        "closed-shadow-roots-unreached",
         "secret-literal-refused",
         "branch",
         "aborted-page",
@@ -316,7 +380,7 @@ const _: () = assert!(
         "none",
         "screenshot",
         "download",
-        "html",
+        "capture",
         "har",
         "axe",
         "http-body",
@@ -340,7 +404,29 @@ impl Capture {
             name: name.into(),
             kind: kind.into(),
             secret,
+            bytes: 0,
+            media_type: None,
+            inline: None,
+            described: false,
+            withheld: false,
         }
+    }
+
+    /// State what the capture holds for the manifest: the canonical
+    /// encoding's length and type, and the redacted value when it is
+    /// not a file.
+    #[must_use]
+    pub fn described(
+        mut self,
+        bytes: u64,
+        media_type: Option<String>,
+        inline: Option<Value>,
+    ) -> Self {
+        self.bytes = bytes;
+        self.media_type = media_type;
+        self.inline = inline;
+        self.described = true;
+        self
     }
 }
 
@@ -350,19 +436,35 @@ impl Artifact {
         path: PathBuf,
         rel: impl Into<String>,
         sha256: impl Into<String>,
+        bytes: u64,
     ) -> Self {
         Self {
             kind,
             path,
             rel: rel.into(),
             sha256: sha256.into(),
+            bytes,
+            media_type: None,
+            download: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_media_type(mut self, media_type: Option<String>) -> Self {
+        self.media_type = media_type;
+        self
+    }
+
+    #[must_use]
+    pub fn with_download(mut self, download: DownloadMeta) -> Self {
+        self.download = Some(download);
+        self
     }
 }
 
 /// A step record's presentation fields: where the step is, what it
 /// observed and how long it took. None of them affects the exit code.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Detail {
     /// Stable step address, such as `page:portal/3.2`.
@@ -372,8 +474,12 @@ pub struct Detail {
     /// The document node name.
     pub node: String,
     pub label: Option<String>,
-    /// A check's actual operand, or a read's captured value.
+    /// A check's actual operand, or a read's captured value; the
+    /// preview of a saved capture.
     pub observed: Option<String>,
+    /// Whether `observed` is shorter than the capture it previews.
+    /// Written on the wire for capturing steps only.
+    pub observed_truncated: bool,
     pub expected: Option<Expected>,
     pub capture: Option<Capture>,
     pub show: Option<Show>,

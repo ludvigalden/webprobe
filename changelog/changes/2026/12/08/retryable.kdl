@@ -1,0 +1,19 @@
+change retryable {
+    summary "Say in verdict.retryable whether a failed run is worth retrying"
+    category added
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" "pkg/rs/plan" \
+            "pkg/rs/report" "tests/tools/webprobe-drive" "tests/tools/webprobe-fixtures" \
+            "tests/tools/webprobe-report-replay" "tools/webprobe"
+    commit "d210391e50ea7c526cb75f7ad5fe15f9f9f438bf"
+    commit "5e1f286859a802072f2e5464cceb3b9166039c0d"
+    commit "bfe3f4abb177eb120215318e40768766fafb32a7"
+    commit "e3a6eca3c34dbb6d8814425e6f16faaf37b56fc3"
+    detail """
+        Each error code carries a retry default and a cause may override it: a \
+        navigation or http failure is retryable only for a transport failure or HTTP \
+        408, 429 or 5xx, and a missing source body only when the body request to the \
+        browser failed. Infrastructure failures and lease timeouts are retryable, \
+        failed checks are not.
+        """
+}

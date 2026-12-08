@@ -1,0 +1,13 @@
+change html-forms {
+    summary "Capture the rendered document, element parts or the source as html"
+    category added
+    impact public
+    touches "pkg/rs/driver"
+    commit "f7afd677349af889aa53526aa4987679e4c188bf"
+    detail """
+        html without a target captures the rendered document. inner=#true and \
+        all=#true capture parts, outer=#true an element's outer markup, shadow=#true \
+        its open shadow roots, and source=#true the main document as the network \
+        delivered it, or source-unavailable when no body was observed.
+        """
+}

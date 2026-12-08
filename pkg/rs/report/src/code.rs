@@ -5,10 +5,16 @@ use std::fmt;
 
 use crate::exit::Exit;
 
-/// Declares every code once: its variant, spelling, exit class and
-/// meaning.
+/// Declares every code once: its variant, spelling, exit class, whether a
+/// retry may end differently (`retry` or `final`) and meaning.
 macro_rules! codes {
-    ($($variant:ident => $spelling:literal, $class:ident, $summary:literal;)+) => {
+    (@retry retry) => {
+        true
+    };
+    (@retry final) => {
+        false
+    };
+    ($($variant:ident => $spelling:literal, $class:ident, $retry:ident, $summary:literal;)+) => {
         /// A named runtime or infrastructure outcome. Spellings are
         /// stable.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -25,6 +31,8 @@ macro_rules! codes {
 
             const CLASSES: &'static [Exit] = &[$(Exit::$class,)+];
 
+            const RETRYABLE: &'static [bool] = &[$(codes!(@retry $retry),)+];
+
             const SUMMARIES: &'static [&'static str] = &[$($summary,)+];
 
             /// The code as printed: stable across releases.
@@ -37,6 +45,13 @@ macro_rules! codes {
                 Self::CLASSES[self as usize]
             }
 
+            /// Whether re-running the same document on the same host may
+            /// end differently because the cause lies in the host, the
+            /// transport or the queue, not in the document or the page.
+            pub fn retryable(self) -> bool {
+                Self::RETRYABLE[self as usize]
+            }
+
             /// What the code means, in one line.
             pub fn summary(self) -> &'static str {
                 Self::SUMMARIES[self as usize]
@@ -46,182 +61,186 @@ macro_rules! codes {
 }
 
 codes! {
-    LocatorZero => "locator-zero", Error,
+    LocatorZero => "locator-zero", Error, final,
         "a single-element locator matched no element";
-    LocatorAmbiguous => "locator-ambiguous", Error,
+    LocatorAmbiguous => "locator-ambiguous", Error, final,
         "a single-element locator matched more than one element";
-    LocatorOrdinalRange => "locator-ordinal-range", Error,
+    LocatorOrdinalRange => "locator-ordinal-range", Error, final,
         "a locator ordinal beyond the count its locator matched, naming the count";
-    LocatorAxScope => "locator-ax-scope", Error,
+    LocatorAxScope => "locator-ax-scope", Error, final,
         "a role or label locator used where the accessibility tree cannot scope it";
-    LocatorDomScope => "locator-scope", Error,
+    LocatorDomScope => "locator-scope", Error, final,
         "a text or focused locator used where its webprobe-side match list cannot scope";
-    LocatorUnparseable => "locator-unparseable", Error,
+    LocatorUnparseable => "locator-unparseable", Error, final,
         "a locator's interpolated text does not follow the locator grammar";
-    AttrAbsent => "attr-absent", Error,
+    AttrAbsent => "attr-absent", Error, final,
         "the element exists but lacks the attribute read";
-    ValueAbsent => "value-absent", Error,
+    ValueAbsent => "value-absent", Error, final,
         "the element exists but has no value property to read";
-    NavigationFailed => "navigation-failed", Error,
+    NavigationFailed => "navigation-failed", Error, retry,
         "the browser refused the navigation or could not reach the url";
-    StepTimeout => "step-timeout", Error,
+    StepTimeout => "step-timeout", Error, final,
         "a step's own deadline passed before its condition held";
-    SessionTimeout => "session-timeout", Error,
+    SessionTimeout => "session-timeout", Error, final,
         "the session's wall-clock budget ran out under a running command";
-    BoundExhausted => "bound-exhausted", Error,
+    BoundExhausted => "bound-exhausted", Error, final,
         "a bounded loop's `until` never held within its bound";
-    StylePropUnknown => "style-prop-unknown", Error,
+    StylePropUnknown => "style-prop-unknown", Error, final,
         "the engine does not report a requested style property";
-    HitTestEmpty => "hit-test-empty", Error,
+    HitTestEmpty => "hit-test-empty", Error, final,
         "the point a hit-test read names hits no element";
-    ScreenshotFailed => "screenshot-failed", Error,
+    ScreenshotFailed => "screenshot-failed", Error, final,
         "the browser refused or could not produce a screenshot";
-    PixelsUnreadable => "pixels-unreadable", Error,
+    PixelsUnreadable => "pixels-unreadable", Error, final,
         "the image a pixels step reads is missing or not a decodable png";
-    PixelsOutOfRange => "pixels-out-of-range", Error,
+    PixelsOutOfRange => "pixels-out-of-range", Error, final,
         "the `at` point a pixels sample names lies outside the image";
-    PixelsColorInvalid => "pixels-color-invalid", Error,
+    PixelsColorInvalid => "pixels-color-invalid", Error, final,
         "a `fg=` or `bg=` colour a pixels contrast read cannot parse";
-    EvalFailed => "eval-failed", Error,
+    EvalFailed => "eval-failed", Error, final,
         "an `eval` script threw, or answered a value json cannot carry";
-    EvalResultTooLarge => "eval-result-too-large", Error,
+    EvalResultTooLarge => "eval-result-too-large", Error, final,
         "an `eval` answered more than the eval size bound";
-    FieldAbsent => "field-absent", Error,
+    FieldAbsent => "field-absent", Error, final,
         "a list field's sub-locator matched nothing in one item";
-    UnsetVariable => "unset-variable", Error,
+    UnsetVariable => "unset-variable", Error, final,
         "a variable left unset by an optional miss was used";
-    SecretTooShort => "secret-too-short", Error,
+    SecretTooShort => "secret-too-short", Error, final,
         "a secret bound at run time is shorter than the secret floor";
-    ListCompareMode => "list-compare-mode", Error,
+    ListCompareMode => "list-compare-mode", Error, final,
         "a comparison over a list-typed operand outside `count-eq` and `contains-any`";
-    ListOperandRequired => "list-operand-required", Error,
+    ListOperandRequired => "list-operand-required", Error, final,
         "a list comparison whose actual operand is not a list at run time";
-    CountExpectedInvalid => "count-expected-invalid", Error,
+    CountExpectedInvalid => "count-expected-invalid", Error, final,
         "a `count-eq` whose expected operand is not a nonnegative integer at run time";
-    DriverCapabilityRefused => "driver-capability-refused", Error,
+    DriverCapabilityRefused => "driver-capability-refused", Error, final,
         "the driver refused a step its browser class cannot perform";
-    KeyUnsupported => "key-unsupported", Error,
+    KeyUnsupported => "key-unsupported", Error, final,
         "a key chord whose key the input layer cannot dispatch";
-    CookieUnmatched => "cookie-unmatched", Error,
+    CookieUnmatched => "cookie-unmatched", Error, final,
         "a cookie read by name matched zero or several cookies, not one";
-    CookieWriteFailed => "cookie-write-failed", Error,
+    CookieWriteFailed => "cookie-write-failed", Error, final,
         "the browser refused to store a cookie in the context's jar";
-    ProcessOptionsFrozen => "process-options-frozen", Error,
+    ProcessOptionsFrozen => "process-options-frozen", Error, final,
         "a session context asks for browser-process options other than the ones its first context froze";
-    ContextOptionsDiffer => "context-options-differ", Error,
+    ContextOptionsDiffer => "context-options-differ", Error, final,
         "a session re-enters a named context with options it did not open with";
-    ResponseUnmatched => "response-unmatched", Error,
+    ResponseUnmatched => "response-unmatched", Error, final,
         "no response matched the pattern a response container waited for";
-    DownloadFailed => "download-failed", Error,
+    DownloadFailed => "download-failed", Error, final,
         "the download a container waited for failed or was canceled";
-    HttpFailed => "http-failed", Error,
+    HttpFailed => "http-failed", Error, retry,
         "the request an `http` step made failed at the transport layer";
-    TripwireLayoutRead => "tripwire-layout-read", Error,
+    TripwireLayoutRead => "tripwire-layout-read", Error, final,
         "an `eval` under `class light` read layout";
-    StabilityTruncated => "stability-truncated", Error,
+    StabilityTruncated => "stability-truncated", Error, final,
         "the per-element jump buffer filled before the stability read drained it";
-    AxeTruncated => "axe-truncated", Error,
+    AxeTruncated => "axe-truncated", Error, final,
         "the axe audit found more violating nodes than one read answers";
-    NodeToolchainUnavailable => "node-toolchain-unavailable", Infra,
+    NodeToolchainUnavailable => "node-toolchain-unavailable", Infra, final,
         "no pnpm or npx on PATH for an external-tool audit step";
-    NodePackageFailed => "node-package-failed", Infra,
+    NodePackageFailed => "node-package-failed", Infra, retry,
         "the pinned package an external-tool audit step runs did not install, run, or answer";
-    ExternalToolTimeout => "external-tool-timeout", Infra,
+    ExternalToolTimeout => "external-tool-timeout", Infra, retry,
         "an external-tool audit step passed its deadline and was killed";
-    ProviderOpFailed => "provider-op-failed", Error,
+    ProviderOpFailed => "provider-op-failed", Error, final,
         "a provider returned a well-formed error for its operation";
-    ProviderOpUnknown => "provider-op-unknown", Error,
+    ProviderOpUnknown => "provider-op-unknown", Error, final,
         "an operation the provider did not declare among its ops";
-    DynamicVacuous => "dynamic-vacuous", Vacuous,
+    DynamicVacuous => "dynamic-vacuous", Vacuous, final,
         "no check executed, or under `purpose extract` no required capture executed";
-    Sigint => "sigint", Sigint,
+    Sigint => "sigint", Sigint, retry,
         "the run was interrupted by SIGINT";
-    Sigterm => "sigterm", Sigterm,
+    Sigterm => "sigterm", Sigterm, retry,
         "the run was interrupted by SIGTERM";
-    LightpandaMissing => "lightpanda-missing", Infra,
+    LightpandaMissing => "lightpanda-missing", Infra, final,
         "no working lightpanda binary for `class light`";
-    BrowserInstallMissing => "browser-install-missing", Infra,
+    BrowserInstallMissing => "browser-install-missing", Infra, final,
         "the managed browser for `class full` is not installed";
-    BrowserInstallUnverifiable => "browser-install-unverifiable", Infra,
+    BrowserInstallUnverifiable => "browser-install-unverifiable", Infra, final,
         "a browser binary exists but its version probe failed";
-    BrowserChecksumMismatch => "browser-checksum-mismatch", Infra,
+    BrowserChecksumMismatch => "browser-checksum-mismatch", Infra, final,
         "a downloaded browser does not match its pinned checksum";
-    BrowserPathSharedCache => "browser-path-shared-cache", Infra,
+    BrowserPathSharedCache => "browser-path-shared-cache", Infra, final,
         "a browser path override points into a shared cache";
-    BrowserPathMissing => "browser-path-missing", Infra,
+    BrowserPathMissing => "browser-path-missing", Infra, final,
         "a browser path override names no file";
-    BrowserInstallBusy => "browser-install-busy", Infra,
+    BrowserInstallBusy => "browser-install-busy", Infra, retry,
         "another process holds the browser install lock";
-    BrowserServedRefused => "browser-served-refused", Infra,
+    BrowserServedRefused => "browser-served-refused", Infra, retry,
         "relmap was found but could not serve the pinned browser build";
-    BinaryLacksExtensions => "binary-lacks-extensions", Infra,
+    BinaryLacksExtensions => "binary-lacks-extensions", Infra, final,
         "a headless-shell build was selected where extensions are needed";
-    BinaryLacksClientCert => "binary-lacks-client-cert", Infra,
+    BinaryLacksClientCert => "binary-lacks-client-cert", Infra, final,
         "a headless-shell build was selected where a client certificate is needed";
-    BinaryLacksPersistentProfile => "binary-lacks-persistent-profile", Infra,
+    BinaryLacksPersistentProfile => "binary-lacks-persistent-profile", Infra, final,
         "a headless-shell build was selected where a persistent profile is needed";
-    ProfileVersionNewer => "profile-version-newer", Infra,
+    ProfileVersionNewer => "profile-version-newer", Infra, final,
         "a persistent profile was written by a newer browser";
-    NssToolsMissing => "nss-tools-missing", Infra,
+    NssToolsMissing => "nss-tools-missing", Infra, final,
         "the NSS tools needed to install a client certificate are missing";
-    PolicyWriteRefused => "policy-write-refused", Infra,
+    PolicyWriteRefused => "policy-write-refused", Infra, final,
         "the browser policy directory could not be written";
-    MtlsInstallBusy => "mtls-install-busy", Infra,
+    MtlsInstallBusy => "mtls-install-busy", Infra, retry,
         "another process holds the client-certificate install lock";
-    RequestWillNotFit => "request-will-not-fit", Infra,
+    RequestWillNotFit => "request-will-not-fit", Infra, final,
         "the reservation can never fit within the resource budget";
-    LeaseTimeout => "lease-timeout", Infra,
+    LeaseTimeout => "lease-timeout", Infra, retry,
         "no lease was granted within the queue timeout";
-    RunTimeout => "run-timeout", Infra,
+    RunTimeout => "run-timeout", Infra, retry,
         "the document's whole-run deadline (`timeout run-ms`) expired";
-    CgroupDelegationMissing => "cgroup-delegation-missing", Infra,
+    CgroupDelegationMissing => "cgroup-delegation-missing", Infra, final,
         "the cgroup subtree needed for enforcement is not delegated";
-    ScopeCreateFailed => "scope-create-failed", Infra,
+    ScopeCreateFailed => "scope-create-failed", Infra, retry,
         "the per-grant cgroup scope could not be created";
-    OverReservationKill => "over-reservation-kill", Infra,
+    OverReservationKill => "over-reservation-kill", Infra, retry,
         "the browser exceeded 1.5 times its reservation and was killed";
-    ProbeUnreadable => "probe-unreadable", Infra,
+    ProbeUnreadable => "probe-unreadable", Infra, retry,
         "a host or cgroup resource probe could not be read";
-    LedgerUnusable => "ledger-unusable", Infra,
+    LedgerUnusable => "ledger-unusable", Infra, final,
         "the lease ledger is unwritable or on a network filesystem";
-    IdReuse => "id-reuse", Infra,
+    IdReuse => "id-reuse", Infra, retry,
         "a grant id was already present in the ledger";
-    LaunchWithoutGrant => "launch-without-grant", Infra,
+    LaunchWithoutGrant => "launch-without-grant", Infra, final,
         "a browser launch was attempted without a grant";
-    BackendLaunchFailed => "backend-launch-failed", Infra,
+    BackendLaunchFailed => "backend-launch-failed", Infra, retry,
         "the browser failed to launch or its protocol connection failed";
-    DriverUnavailable => "driver-unavailable", Infra,
+    DriverUnavailable => "driver-unavailable", Infra, final,
         "a browser was resolved and launched under its grant, but no driver exists to run steps";
-    BackendCrashed => "backend-crashed", Infra,
+    BackendCrashed => "backend-crashed", Infra, retry,
         "the browser exited during the run";
-    ServePortOccupied => "serve-port-occupied", Infra,
+    ServePortOccupied => "serve-port-occupied", Infra, retry,
         "the derived serve port was already held, so no serve started";
-    ServeReadinessExpired => "serve-readiness-expired", Infra,
+    ServeReadinessExpired => "serve-readiness-expired", Infra, retry,
         "a serve accepted no connection within its readiness bound";
-    ServeExited => "serve-exited", Infra,
+    ServeExited => "serve-exited", Infra, final,
         "a serve process exited before it was ready";
-    ServePortLingering => "serve-port-lingering", Infra,
+    ServePortLingering => "serve-port-lingering", Infra, retry,
         "the serve port was still held after the serve stopped";
-    ServeUnhealthy => "serve-unhealthy", Infra,
+    ServeUnhealthy => "serve-unhealthy", Infra, retry,
         "a serve's health path answered no healthy response within its bound";
-    ServeCrashed => "serve-crashed", Infra,
+    ServeCrashed => "serve-crashed", Infra, retry,
         "a serve process exited during the run";
-    RunLive => "run-live", Infra,
+    RunLive => "run-live", Infra, retry,
         "a run's grant is live or its liveness cannot be proved, so its directory is not touched";
-    PinExists => "pin-exists", Infra,
+    PinExists => "pin-exists", Infra, final,
         "a pinned copy of the run already exists and is never overwritten";
-    PersistenceFailed => "persistence-failed", Infra,
+    PersistenceFailed => "persistence-failed", Infra, retry,
         "the run directory, input or a declared artifact was not persisted";
-    InputTooLarge => "input-too-large", Infra,
+    InputTooLarge => "input-too-large", Infra, final,
         "stdin exceeded the input size limit";
-    ProviderUnreachable => "provider-unreachable", Infra,
+    ProviderUnreachable => "provider-unreachable", Infra, retry,
         "a provider timed out, was unreachable, or broke the protocol";
-    ProviderTimeout => "provider-timeout", Infra,
+    ProviderTimeout => "provider-timeout", Infra, retry,
         "a provider call exceeded its per-call timeout";
-    RedactionFailed => "redaction-failed", Infra,
+    RedactionFailed => "redaction-failed", Infra, final,
         "redaction or the secret leak scan failed internally";
-    CaptureBelowMin => "capture-below-min", Error,
+    CaptureBelowMin => "capture-below-min", Error, final,
         "a `list` or `count` read produced fewer items than its `min=` requires";
+    CaptureTooLargeInline => "capture-too-large-inline", Error, final,
+        "an inline capture, or the inline captures together, exceeded the ceiling; save the capture instead";
+    SourceUnavailable => "source-unavailable", Error, final,
+        "the main document's response body could not be read from the browser";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

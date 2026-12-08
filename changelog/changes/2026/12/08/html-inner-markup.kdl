@@ -1,0 +1,14 @@
+change html-inner-markup {
+    summary "Read an element's html as its inner markup on the light class too"
+    category fixed
+    impact public
+    touches "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/webprobe-kdl"
+    commit "712267a389e7e73831997723a3dac389703f5acb"
+    commit "d2890d4b1ec163b1116bc9b0c6266a6f5876550a"
+    detail """
+        The light class returned an element's outer markup for html and for a list \
+        field read as html, unlike the documented contract and the full class. Both \
+        now return the inner markup; outer=#true asks for the outer markup on either \
+        class.
+        """
+}

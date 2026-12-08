@@ -1,0 +1,8 @@
+// Shadow serialisation under an engine that has none.
+probe "html-shadow-engine-webkit" {
+    page {
+        goto "https://site.example.test/"
+        html shadow=#true as=page
+        expect "1" eq 1
+    }
+}

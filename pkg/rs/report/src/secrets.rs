@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::event::{Event, Value, VerdictRecord};
 use crate::outcome::Step;
 use crate::record::Elision;
-use crate::summary::Summary;
+use crate::summary::{CaptureEntry, Summary};
 
 /// Where a secret entered the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -66,6 +66,9 @@ pub struct Secrets {
     /// longer form behind a shorter one.
     forms: Vec<Form>,
     bound: usize,
+    /// Bumped whenever a form is added (a bind or a taint), so a caller
+    /// can tell the vault learned something without counting secrets.
+    generation: u64,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -126,8 +129,30 @@ impl SecretVault {
         self.lock().len()
     }
 
+    /// A counter that grows whenever the vault gains a form, a derived
+    /// one included.
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
+    }
+
+    /// Whether `text` is, exactly, one of the bound secrets' forms.
+    pub fn is_form(&self, text: &str) -> bool {
+        self.lock().forms.iter().any(|form| form.text == text)
+    }
+
+    /// Whether any form occurs in `text`.
+    pub fn found_in_text(&self, text: &str) -> bool {
+        self.lock().found_in(text.as_bytes())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.lock().is_empty()
+    }
+
+    /// Whether `text` overlaps any bound secret's form: see
+    /// [`Secrets::overlaps`].
+    pub fn overlaps(&self, text: &str) -> bool {
+        self.lock().overlaps(text)
     }
 
     /// Redact one event's every free-text surface against the registry
@@ -140,6 +165,24 @@ impl SecretVault {
     /// same funnel an event's fields pass.
     pub fn redact(&self, text: &mut String) -> Result<(), RedactionFailed> {
         self.lock().redact_text(text)
+    }
+
+    /// Redact a capture manifest's free text in place, as the summary's
+    /// own is.
+    pub fn scrub_captures(&self, entries: &mut [CaptureEntry]) -> Result<(), RedactionFailed> {
+        let secrets = self.lock();
+        if secrets.is_empty() {
+            return Ok(());
+        }
+        entries
+            .iter_mut()
+            .try_for_each(|entry| redact_capture_entry(entry, &secrets))
+    }
+
+    /// Whether any bound secret's bytes occur in `bytes`: the read-back
+    /// over a file before it is trusted.
+    pub fn found_in(&self, bytes: &[u8]) -> bool {
+        self.lock().found_in(bytes)
     }
 
     /// The leak scan over rendered events: each is scrubbed, rendered,
@@ -159,6 +202,26 @@ impl SecretVault {
             }
         }
         Ok(hits)
+    }
+
+    /// Scrub already-recorded events against the vault as it stands now,
+    /// in place, and count the events that changed: each held a form of a
+    /// secret bound after it was written, which has therefore leaked
+    /// wherever the event had already been sent.
+    pub fn scrub_recorded(&self, events: &mut [Event]) -> Result<u32, RedactionFailed> {
+        if self.is_empty() {
+            return Ok(0);
+        }
+        let secrets = self.lock();
+        let mut changed = 0;
+        for event in events {
+            let before = crate::json::ndjson_line(event);
+            redact_event(event, &secrets)?;
+            if crate::json::ndjson_line(event) != before {
+                changed += 1;
+            }
+        }
+        Ok(changed)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Secrets> {
@@ -209,6 +272,7 @@ impl Secrets {
                     name: name.to_owned(),
                     text,
                 });
+                self.generation += 1;
             }
         }
         self.forms
@@ -221,6 +285,17 @@ impl Secrets {
         self.forms
             .iter()
             .any(|form| contains(bytes, form.text.as_bytes()))
+    }
+
+    /// Whether `text` contains a bound secret's form, or is contained
+    /// in one: a text that cannot be written beside the secret without
+    /// giving it away, as an origin of a secret host is.
+    pub fn overlaps(&self, text: &str) -> bool {
+        !text.is_empty()
+            && self
+                .forms
+                .iter()
+                .any(|form| text.contains(&form.text) || form.text.contains(text))
     }
 
     /// Redact one free-text surface in place. A field whose whole value
@@ -345,9 +420,18 @@ fn redact_step(step: &mut Step, secrets: &Secrets) -> Result<(), RedactionFailed
     if let Some(capture) = &mut detail.capture {
         secrets.redact_text(&mut capture.name)?;
         secrets.redact_text(&mut capture.kind)?;
+        secrets.redact_opt(&mut capture.media_type)?;
+        if let Some(inline) = &mut capture.inline {
+            redact_value(inline, secrets)?;
+        }
     }
     for artifact in &mut detail.artifacts {
         secrets.redact_text(&mut artifact.rel)?;
+        secrets.redact_opt(&mut artifact.media_type)?;
+        if let Some(download) = &mut artifact.download {
+            secrets.redact_opt(&mut download.url)?;
+            secrets.redact_opt(&mut download.suggested_name)?;
+        }
     }
     for elision in step.elisions_mut() {
         redact_elision(elision, secrets)?;
@@ -389,6 +473,24 @@ fn redact_value(value: &mut Value, secrets: &Secrets) -> Result<(), RedactionFai
             secrets.redact_text(name)?;
             redact_value(value, secrets)
         }),
+        // A number whose literal holds a secret's form is not a number
+        // any more: it becomes the redacted text.
+        Value::Int(number) => {
+            let mut text = number.to_string();
+            secrets.redact_text(&mut text)?;
+            if text != number.to_string() {
+                *value = Value::Str(text);
+            }
+            Ok(())
+        }
+        Value::Number(literal) => {
+            let mut text = literal.clone();
+            secrets.redact_text(&mut text)?;
+            if text != *literal {
+                *value = Value::Str(text);
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }
@@ -412,6 +514,24 @@ fn redact_summary(summary: &mut Summary, secrets: &Secrets) -> Result<(), Redact
     if let Some(grant) = &mut summary.grant {
         secrets.redact_text(&mut grant.id)?;
         secrets.redact_text(&mut grant.reservation)?;
+    }
+    for entry in &mut summary.captures {
+        redact_capture_entry(entry, secrets)?;
+    }
+    Ok(())
+}
+
+fn redact_capture_entry(
+    entry: &mut CaptureEntry,
+    secrets: &Secrets,
+) -> Result<(), RedactionFailed> {
+    secrets.redact_text(&mut entry.name)?;
+    secrets.redact_text(&mut entry.kind)?;
+    secrets.redact_text(&mut entry.step)?;
+    secrets.redact_opt(&mut entry.rel)?;
+    secrets.redact_opt(&mut entry.media_type)?;
+    if let Some(inline) = &mut entry.inline {
+        redact_value(inline, secrets)?;
     }
     Ok(())
 }

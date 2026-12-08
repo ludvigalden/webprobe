@@ -102,6 +102,47 @@ accepts the document) and `captures_executed` at its top level.
 `captures_executed` counts executions: a capture inside a loop counts
 once per iteration.
 
+## Captures
+
+Every capture of a run is listed in the summary's `captures` array, in
+step order, and again in the run tree's `captures.ndjson` (one element
+per line, empty when the run captured nothing). An element is
+`{name, kind, step, seq, rel, sha256, bytes, inline, media_type,
+secret}`: `rel` and `sha256` name the saved file (`captures/NNNN-name.ext`
+under the run tree) and are `null` for an inline capture, whose redacted
+value is `inline`; `bytes` is the length of the canonical encoding
+(`media_type` says which). A secret capture lists the length of its
+`«secret:<name>»` marker and is never a file. A file the end-of-run
+read-back found a secret in is deleted and listed with `rel`, `sha256`
+and `inline` all `null`. Under `webprobe session` each command's
+`result` carries its own `captures`, the steps prefixed `cmd:<id>/` and
+`seq` is the wire's own number for the step's event (unique across the session), or `null` for a step the level keeps off the wire, which is then identified by `step`, `name` and `rel`; `init.capture_storage`
+(`{"mode":"inline"|"artifacts","min_bytes":N}`) sets the storage and
+`hello.max_inline_capture_bytes` states the 1 MiB inline ceiling.
+
+A secret bound by a later command can match a file an earlier command
+saved. The read-back after that command deletes the file, nulls its
+`rel`, `sha256` and `inline` in the session's manifest, `captures.ndjson`
+and the recorded events, and lists it in that command's `result` as
+`withheld: ["captures/NNNN-name.ext", …]` (every `run` result carries the
+field, empty when nothing was withheld). The earlier `result` and `step`
+lines were already sent and cannot be recalled: they keep naming the
+file. A read-back that cannot read the directory or a file, or cannot
+delete a hit, fails by name (`persistence-failed`) instead of passing.
+Every `result` carries `captures`, an empty array when the command made
+none.
+
+A saved capture's step record carries a short preview in `observed`
+(at most 512 bytes, cut at a character boundary) with
+`observed_truncated: true` when it was cut; text output prints it as
+`… [captures/0001-page.html 5242880 bytes]`. The value itself is the
+file, so a record stays small however large the page. An artifact entry
+carries `kind`, `path`, `rel`, `sha256`, `bytes` and, where known,
+`media_type`; a `download` artifact adds `url` and `suggested_name`
+(null on the light class, which gets no download events). `webprobe
+diff` compares saved captures by sha256 and prints
+`capture sha256 A -> B` for a changed one.
+
 ## `show=`
 
 `show=` on a capturing step controls only how that capture's value
@@ -109,6 +150,68 @@ prints in `text` output: `value` (one line), `json`, `table` (a list of
 records), `path` (a screenshot or download path) or `none` (the label
 without the value). It never decides whether an event is written, and
 `ndjson` and `json` always carry the value.
+
+## `cache_key`
+
+A result may carry `cache_key`, `"sha256:<hex>"`, a digest of
+everything that decides its outcome: the webprobe version, the document
+bytes and the bytes of every imported fragment, the wire schema, the
+browser's class, engine, version and variant, the `set` pairs, the host
+files read and, in a session, a digest of the `init` fields that shape
+results (capture storage, guards, certificate stance, level, purpose,
+class and timeout). Two results with the
+same key came from the same inputs. It is `null`, never absent, when
+any of these holds:
+
+- a `set` value is secret, or the document reads `env` or calls a
+  `provider`;
+- the browser is an override (`--browser-path`, `--light-binary`) or its
+  version is unknown;
+- `--map-host` or `--tls-host` is in force, or a persistent profile is
+  reused;
+- the document or the session serves a directory (`serve`);
+- in a session: the command is an `op`, `vars` or anything but a `run`;
+  the `run` is not the first command after `ready`; or the session
+  serves directories.
+
+It is `run.json` `cache_key`, `result.json` `verdict.summary.cache_key`,
+and the `cache_key` of a session `run` result; the session summary has
+none. A key is never derived from a secret.
+
+## Meters
+
+`run.json` `meters` and `verdict.summary.meters` hold what the run cost
+the host. A value that was not measured is `null`, never `0`.
+
+- `queued_ms`, `queue_bypassed`: the queue wait, and how many later
+  requests were granted ahead.
+- `browser_wall_ms`: the grant's wall time, from grant to release.
+  `mem_mib_ms` is `reservation.mem_mib * browser_wall_ms`, exactly.
+- `reservation`: `{mem_mib, millicores, origin, cpu_origin}`, each
+  origin one of `default`, `learned`, `declared`.
+- `cpu_usec`: the grant's cgroup CPU time; `peak`: `{mem_bytes,
+  cpu_millicores_smoothed}`, high-water marks since the grant.
+- `net`: `{requests, failed, bytes_in, bytes_out, by_origin}` counted
+  from the browser's CDP network events (no bodies, no HAR; approximate, since cache and service-worker answers are included). `by_origin`
+  lists the 16 largest origins by bytes in, then an `other` row;
+  an origin that overlaps a secret reads `«redacted»`. `net` is `null`
+  and `net_counted` is `"unavailable"` where the engine declares no
+  network counter (the light class today); otherwise `net_counted` is
+  `"cdp-network-events"`.
+- `http_step`: `{requests, bytes_in, bytes_out}` of the `http` steps,
+  counted in webprobe's own client; zeros when there are none.
+
+A lease timeout or refusal reports an object with `queued_ms` set and
+the browser fields `null`. `vet` has `meters: null`. Meters never
+change the verdict or the exit.
+
+In a session, `ready.meters` covers grant to ready and each command's
+`result.meters` covers the time since the previous scope ended (idle
+time is charged to the command), with `command_wall_ms` the time from
+accepted to result, and `queued_ms` and `queue_bypassed` 0. The session
+summary's `meters` is the whole; `ready.browser_wall_ms` plus every
+result's plus the tail after the last result equals it, and `cpu_usec`,
+`net` and `http_step` partition the same way. `peak` stays grant-wide.
 
 ## Secrets
 
@@ -127,3 +230,16 @@ for the secret's literal and encoded forms. A hit fails the run with
 exit 1, and the artifact is withheld. Screenshots and downloads cannot
 be scanned that way, and the summary says so whenever a secret was
 bound.
+
+A value written before it was bound as a secret has leaked, since a
+`webprobe session` cannot recall a line it already sent. The session
+redacts every line it writes against the secrets bound at that moment
+(object keys, strings and numbers equal to a secret; `provider_call`
+alone goes to the host provider in clear), and keeps those bytes as a
+transcript in the run tree at `session/wire.ndjson` (additive; read back against the
+final vault at the end). When a command binds a secret that equals text
+an earlier wire line carried, the transcript is rewritten without it,
+the command fails (exit 1 for the session) and its `result` carries
+`leaked_earlier: <n>`, the number of wire lines that carried a form of
+it. Steps the init level keeps off the wire never count. A file
+withheld for the same reason loses its preview and inline value too.

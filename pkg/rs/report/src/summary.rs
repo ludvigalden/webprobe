@@ -4,9 +4,10 @@
 use std::path::PathBuf;
 
 use crate::code::Code;
-use crate::outcome::{Condition, Counts, Purpose, Run, Status, Unclassifiable, Verdict};
+use crate::event::Value;
+use crate::outcome::{Condition, Counts, Purpose, Run, Status, Step, Unclassifiable, Verdict};
 use crate::progress::QueueOutcome;
-use crate::record::{Elision, EvalSource, Limitation, NotRunCause};
+use crate::record::{ArtifactKind, Capture, Elision, EvalSource, Limitation, NotRunCause};
 
 /// The lease grant the run executed under.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,8 +114,31 @@ pub struct CellReport {
     pub vacuous: bool,
 }
 
+/// One element of the capture manifest: a capture that executed and
+/// bound a value.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct CaptureEntry {
+    pub name: String,
+    pub kind: String,
+    pub step: String,
+    /// The step record's sequence number; `None` in a session for a
+    /// step the level filter kept off the wire, whose identity is then
+    /// its `step` path, name and `rel`.
+    pub seq: Option<u64>,
+    /// The file relative to the run tree; `None` when inline or
+    /// withheld.
+    pub rel: Option<String>,
+    pub sha256: Option<String>,
+    pub bytes: u64,
+    /// The redacted value when not saved; `None` when saved or withheld.
+    pub inline: Option<Value>,
+    pub media_type: Option<String>,
+    pub secret: bool,
+}
+
 /// The run summary.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Summary {
     pub runid: String,
@@ -147,6 +171,14 @@ pub struct Summary {
     pub secrets_bound: Option<u32>,
     /// The reused profile's jar fingerprint, names and domains only.
     pub jar_fingerprint: Option<Vec<String>>,
+    /// The capture manifest, ascending by event number.
+    pub captures: Vec<CaptureEntry>,
+    /// The run's resource meters; filled where the run is decided,
+    /// once the grant is released (`VerdictRecord::set_meters`).
+    pub meters: Option<crate::meters::Meters>,
+    /// The memoisation key, `null` where no sound key exists; filled
+    /// where the run is decided (`VerdictRecord::set_cache_key`).
+    pub cache_key: Option<String>,
 }
 
 impl RunMeta {
@@ -207,10 +239,12 @@ impl Run {
         };
         let mut declared = Vec::new();
         let mut captures = 0;
+        let mut manifest = Vec::new();
         let mut suspect = Vec::new();
         for step in self.steps() {
-            if step.detail().capture.is_some() {
+            if let Some(capture) = &step.detail().capture {
                 captures += 1;
+                manifest.push(entry(step, capture));
             }
             if step.suspect_zero_duration() {
                 suspect.push(step.seq());
@@ -302,6 +336,9 @@ impl Run {
             leak_scan: meta.leak_scan,
             secrets_bound: meta.secrets_bound,
             jar_fingerprint: meta.jar_fingerprint,
+            captures: manifest,
+            meters: None,
+            cache_key: None,
         };
         Ok((verdict, summary))
     }
@@ -326,6 +363,65 @@ impl Run {
                         .any(|condition| matches!(condition, Condition::Infra(_)))
             }
         }
+    }
+}
+
+impl CaptureEntry {
+    /// The manifest element of one step record, when it captured.
+    pub fn of(step: &Step) -> Option<Self> {
+        step.detail()
+            .capture
+            .as_ref()
+            .map(|capture| entry(step, capture))
+    }
+}
+
+/// The manifest element of one capturing step. A file-valued capture
+/// points at the step's own artifact; a withheld one nulls `rel`,
+/// `sha256` and `inline` together.
+fn entry(step: &Step, capture: &Capture) -> CaptureEntry {
+    let detail = step.detail();
+    let file = detail.artifacts.iter().find(|artifact| {
+        matches!(
+            artifact.kind,
+            ArtifactKind::Capture | ArtifactKind::Screenshot | ArtifactKind::Download
+        )
+    });
+    let (rel, sha256, bytes, media_type, inline) = match file {
+        Some(artifact) => (
+            Some(artifact.rel.clone()),
+            Some(artifact.sha256.clone()),
+            if capture.described {
+                capture.bytes
+            } else {
+                artifact.bytes
+            },
+            capture
+                .media_type
+                .clone()
+                .or_else(|| artifact.media_type.clone()),
+            None,
+        ),
+        None if capture.withheld => (None, None, capture.bytes, capture.media_type.clone(), None),
+        None => (
+            None,
+            None,
+            capture.bytes,
+            capture.media_type.clone(),
+            capture.inline.clone(),
+        ),
+    };
+    CaptureEntry {
+        name: capture.name.clone(),
+        kind: capture.kind.clone(),
+        step: detail.path.clone(),
+        seq: Some(step.seq()),
+        rel,
+        sha256,
+        bytes,
+        inline,
+        media_type,
+        secret: capture.secret,
     }
 }
 

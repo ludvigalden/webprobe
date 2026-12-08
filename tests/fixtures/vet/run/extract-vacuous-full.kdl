@@ -1,0 +1,12 @@
+// `class full`, `purpose extract`, the only capture in a branch the run
+// does not take: no provider, no env read, so the run has a cache key
+// whenever its browser is a managed install, and is vacuous (5).
+probe "extract-vacuous-full" {
+    class full
+    purpose extract reason="fixture: the only capture is in an untaken branch"
+    page {
+        if "no" eq "yes" {
+            text "css=h1" as=heading
+        }
+    }
+}

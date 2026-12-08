@@ -186,6 +186,14 @@ codes! {
         "a provider manifest that cannot be read, parsed or contained";
     ExtractNoCapture => "extract-no-capture",
         "a `purpose extract` probe with no required capture site, so no run of it can claim anything";
+    CaptureSaveSecret => "capture-save-secret",
+        "a capture marked `secret=#true` that also says `save=#true`: a secret capture is never a file";
+    CaptureSaveWithoutAs => "capture-save-without-as",
+        "a read that says `save=#true` but binds no `as=` name, so there is nothing to save";
+    CaptureStorageMinBytes => "capture-storage-min-bytes",
+        "a `capture-storage` whose `min-bytes` is outside 0..=1048576";
+    HtmlForm => "html-form",
+        "an `html` read whose options exclude one another: `source=` with a target, `inner=`, `outer=`, `all=`, `shadow=` or `min=`, `inner=`, `outer=` or `all=` with no target, `inner=` with `outer=`, or `min=` without `all=`";
     ExtractWithoutReason => "extract-without-reason",
         "a `purpose extract` header with no `reason=`, so the declared mode names no why";
 }

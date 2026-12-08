@@ -25,6 +25,7 @@ use webprobe_report::{Cell, SECRET_FLOOR, SecretSource, SecretVault, SkipReason}
 use crate::interrupt::Shared;
 use crate::{Failure, Vetted};
 
+mod capture;
 pub(crate) mod external;
 pub(crate) mod host;
 mod jar;
@@ -43,8 +44,48 @@ struct HttpAnswer {
 /// the verb's own miss an `optional` may absorb; every other cause is
 /// a transport or request defect and always errors.
 enum HttpFailure {
-    Status(String),
-    Other(String),
+    /// The answer's status and the failure's text.
+    Status(String, u16),
+    /// A transport failure (`true`) or a request that could not be
+    /// built (`false`).
+    Other(String, bool),
+}
+
+/// Whether an HTTP status is a failure a later request may not repeat:
+/// timeouts, throttling and server errors are transient; the rest of
+/// the 4xx answers are the request's own.
+fn status_retryable(status: u64) -> bool {
+    matches!(status, 408 | 429) || status >= 500
+}
+
+/// What a step error's own cause says about a re-run, over its code's
+/// flag: `navigation-failed` is retryable for a transport failure and a
+/// transient HTTP status, final for the rest; `source-unavailable` is
+/// retryable when the browser's transport failed, final when no
+/// response was observed or the body could not be read.
+fn cause_retry(code: Code, message: &str) -> Option<bool> {
+    match code {
+        Code::NavigationFailed => {
+            if let Some(at) = message.find("HTTP ") {
+                let digits: String = message[at + 5..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                return digits.parse::<u64>().ok().map(status_retryable);
+            }
+            Some(
+                !(message.contains("no observable status")
+                    || message.contains("history has no entry")),
+            )
+        }
+        // Only a failed body request is transient; every other cause
+        // keeps the code's final default, so a new message cannot turn
+        // retryable by omission.
+        Code::SourceUnavailable => message
+            .contains(webprobe_driver::SOURCE_CALL_FAILED)
+            .then_some(true),
+        _ => None,
+    }
 }
 
 fn send_http(
@@ -107,19 +148,30 @@ fn send_http(
     };
     let uri: ureq::http::Uri = url
         .parse()
-        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the uri: {error}")))?;
+        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the uri: {error}"), false))?;
     let mut request = ureq::http::Request::builder().method(method).uri(uri);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
     let request = request
         .body(body.map(<[u8]>::to_vec).unwrap_or_default())
-        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the request: {error}")))?;
+        .map_err(|error| {
+            HttpFailure::Other(format!("{method} {url}: the request: {error}"), false)
+        })?;
+    crate::meters::http_sent(
+        (method.len()
+            + url.len()
+            + headers
+                .iter()
+                .map(|(name, value)| name.len() + value.len() + 4)
+                .sum::<usize>()
+            + body.map_or(0, <[u8]>::len)) as u64,
+    );
     let response = agent.run(request).map_err(|error| {
         let why = format!("{method} {url}: {error}");
         match error {
-            ureq::Error::StatusCode(_) => HttpFailure::Status(why),
-            _ => HttpFailure::Other(why),
+            ureq::Error::StatusCode(status) => HttpFailure::Status(why, status),
+            _ => HttpFailure::Other(why, true),
         }
     })?;
     let set_cookies: Vec<String> = response
@@ -142,6 +194,11 @@ fn send_http(
         headers.push((name.as_str().to_owned(), folded));
     }
     let status = u64::from(response.status().as_u16());
+    let head_bytes = response.status().as_str().len()
+        + headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len() + 4)
+            .sum::<usize>();
     let url = {
         use ureq::ResponseExt as _;
         response.get_uri().to_string()
@@ -150,10 +207,11 @@ fn send_http(
     {
         use std::io::Read as _;
         let mut reader = response.into_body().into_with_config().reader();
-        reader
-            .read_to_string(&mut body)
-            .map_err(|error| HttpFailure::Other(format!("{method} {url}: the body: {error}")))?;
+        reader.read_to_string(&mut body).map_err(|error| {
+            HttpFailure::Other(format!("{method} {url}: the body: {error}"), true)
+        })?;
     }
+    crate::meters::http_received((head_bytes + body.len()) as u64);
     Ok(HttpAnswer {
         status,
         url,
@@ -475,6 +533,9 @@ pub(crate) struct Execution<'a> {
     /// The run's TLS front, whose CA an `http` step trusts for the
     /// front's hostnames alone.
     pub(crate) front: Option<&'a TlsFront>,
+    /// Where a saveable capture lands: the document's `capture-storage`,
+    /// or a session's `init` one.
+    pub(crate) capture_storage: webprobe_plan::CaptureStorage,
 }
 
 /// The session-scope bindings a segment sees and leaves: every `set`
@@ -488,6 +549,11 @@ pub(crate) struct SessionScope {
     /// page persists past its segments, so the targets an earlier
     /// segment navigated to stay internal to the later ones.
     allowed: BTreeSet<String>,
+    /// The last capture file number the session handed out, so a number
+    /// whose file was deleted is never reused across commands.
+    capture_seq: u64,
+    /// The capture files the latest segment's read-back withheld.
+    pub(crate) withheld: Vec<String>,
 }
 
 impl SessionScope {
@@ -549,6 +615,7 @@ pub(crate) fn execute(
         net,
         host_map,
         front,
+        capture_storage,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -593,6 +660,10 @@ pub(crate) fn execute(
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
+        capture_storage: *capture_storage,
+        inline_total: 0,
+        forced_abort: false,
+        capture_next: 0,
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -641,8 +712,23 @@ pub(crate) fn execute(
             None => backend_failure(error),
         });
     }
-    interp.body(&program.body)?;
-    interp.finish()
+    if has_source_read(&program.body)
+        && let Err(error) = interp.driver.arm_source()
+    {
+        return Err(match step_error(&error) {
+            Some((code, message)) => Failure::coded(code, message),
+            None => backend_failure(error),
+        });
+    }
+    let walked = interp.body(&program.body);
+    if walked.is_err() {
+        // The run ends without a verdict, but the files it wrote are
+        // still read back: a secret never stays on disk behind a failure,
+        // and a read-back that fails is the failure.
+        interp.scan_capture_files()?;
+    }
+    walked?;
+    interp.finish(None)
 }
 
 /// Execute one session segment over the session's live driver, seeded
@@ -677,6 +763,7 @@ pub(crate) fn execute_segment(
         net,
         host_map,
         front,
+        capture_storage,
         ..
     } = execution;
     let seeded: BTreeMap<String, Val> = scope
@@ -749,6 +836,10 @@ pub(crate) fn execute_segment(
         axe_bundle: None,
         external_allow: BTreeSet::new(),
         poll: None,
+        capture_storage: *capture_storage,
+        inline_total: 0,
+        forced_abort: false,
+        capture_next: scope.capture_seq,
     };
     interp.report.set_purpose(*purpose);
     for limit in limits {
@@ -775,10 +866,31 @@ pub(crate) fn execute_segment(
     {
         interp.allow_origin(&resolved);
     }
+    // A session arms the document watch wherever the class declares it,
+    // so a later segment's `source=#true` finds the navigation it follows.
+    // A class that declares no `source-body` refuses the watch, which
+    // is no failure; any other refusal ends the command by name.
+    if let Err(error) = interp.driver.arm_source()
+        && !matches!(error, PageError::CapabilityRefused(_))
+    {
+        return Err(match step_error(&error) {
+            Some((code, message)) => Failure::coded(code, message),
+            None => backend_failure(error),
+        });
+    }
     let walked = interp.body(&program.body);
     interp.harvest(scope);
+    scope.capture_seq = interp.capture_next;
+    if walked.is_err() {
+        // The withheld files are the session's to apply, whichever way
+        // the command ended; a read-back that fails is the failure.
+        scope.withheld = interp.scan_capture_files()?;
+    }
     walked?;
-    interp.finish()
+    let mut withheld = Vec::new();
+    let vetted = interp.finish(Some(&mut withheld));
+    scope.withheld = withheld;
+    vetted
 }
 
 /// What a session segment runs under: the interpreter keeps the
@@ -870,6 +982,15 @@ struct Interp<'a, 'p> {
     /// Inside a `retry-until` poll: the absent-target miss of the
     /// current poll, if one ended it.
     poll: Option<Option<String>>,
+    /// The document's (or session's) `capture-storage`.
+    capture_storage: webprobe_plan::CaptureStorage,
+    /// The bytes of the inline captures this walk has held so far.
+    inline_total: u64,
+    /// A capture breached its inline ceiling: the step recorded its
+    /// error, and the sequence aborts after it.
+    forced_abort: bool,
+    /// The last capture file number handed out; it only grows.
+    capture_next: u64,
 }
 
 impl Interp<'_, '_> {
@@ -1218,13 +1339,15 @@ impl Interp<'_, '_> {
             path,
             format!("audits/{name}"),
             sha256,
-        ))
+            text.len() as u64,
+        )
+        .with_media_type(Some("application/json".to_owned())))
     }
 
     /// Write one `http` answer's body to `net/http-NNNN.body` through the
     /// secret funnel. A body that cannot be redacted or written fails the
     /// run by name: an opt-in save never ends as silence.
-    fn write_body(&mut self, body: &str) -> Result<Artifact, Failure> {
+    fn write_body(&mut self, body: &str, media_type: Option<String>) -> Result<Artifact, Failure> {
         let mut text = body.to_owned();
         self.vault.redact(&mut text).map_err(|_| {
             Failure::coded(
@@ -1253,7 +1376,9 @@ impl Interp<'_, '_> {
             path,
             format!("net/{name}"),
             sha256,
-        ))
+            text.len() as u64,
+        )
+        .with_media_type(media_type))
     }
 
     /// Write the cookies a `cookies save=` read returned to its jar file
@@ -1292,6 +1417,14 @@ impl Interp<'_, '_> {
     /// something, and a run that only declared `purpose extract` is
     /// judged by that count.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let flow = self.one_counted(step)?;
+        if std::mem::take(&mut self.forced_abort) && matches!(flow, Flow::Next) {
+            return Ok(Flow::Abort(Abort::Error));
+        }
+        Ok(flow)
+    }
+
+    fn one_counted(&mut self, step: &Step) -> Result<Flow, Failure> {
         if !step.is_required_capture() {
             return self.step(step);
         }
@@ -1345,6 +1478,7 @@ impl Interp<'_, '_> {
             Step::RetryUntil { .. } => self.retry(step),
             Step::PageRead { .. }
             | Step::ElementRead { .. }
+            | Step::HtmlRead { .. }
             | Step::AttrRead { .. }
             | Step::Count { .. }
             | Step::ListRead { .. }
@@ -1867,6 +2001,7 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let mut detail = self.detail(&info);
+        let mut source_body: Option<webprobe_driver::SourceBody> = None;
         let attempted = match step {
             Step::PageRead { title, .. } => {
                 let read = if *title {
@@ -1967,6 +2102,62 @@ impl Interp<'_, '_> {
                     return self.error_flow(detail, &info, Code::UnsetVariable, why);
                 }
             },
+            Step::HtmlRead {
+                target,
+                inner,
+                all,
+                source,
+                shadow,
+                ..
+            } => {
+                if *shadow {
+                    self.declare_limit(Limitation::ClosedShadowRootsUnreached);
+                }
+                if *source {
+                    match self.driver.read_source() {
+                        Ok(body) => {
+                            let text = String::from_utf8_lossy(&body.bytes).into_owned();
+                            if std::str::from_utf8(&body.bytes).is_err() && !self.vault.is_empty() {
+                                self.declare_limit(Limitation::BinaryArtifactsUnscanned);
+                            }
+                            source_body = Some(body);
+                            Ok(Val::Scalar(Scalar::Str(text)))
+                        }
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    let resolved = match target {
+                        Some(target) => match self.interp(target) {
+                            Ok(target) => Some(target),
+                            Err(why) => {
+                                return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                            }
+                        },
+                        None => None,
+                    };
+                    let options = webprobe_driver::HtmlOptions {
+                        inner: *inner,
+                        all: *all,
+                        shadow: *shadow,
+                    };
+                    self.driver
+                        .read_html(resolved.as_deref(), options)
+                        .map(|parts| {
+                            if *all {
+                                Val::List(
+                                    parts
+                                        .into_iter()
+                                        .map(|html| Row::Item(Scalar::Str(html)))
+                                        .collect(),
+                                )
+                            } else {
+                                Val::Scalar(Scalar::Str(
+                                    parts.into_iter().next().unwrap_or_default(),
+                                ))
+                            }
+                        })
+                }
+            }
             Step::AttrRead { target, name, .. } => {
                 let resolved = match (self.interp(target), self.interp(name)) {
                     (Ok(target), Ok(name)) => Ok((target, name)),
@@ -2166,13 +2357,51 @@ impl Interp<'_, '_> {
                     };
                     return self.error_flow(detail, &info, Code::CaptureBelowMin, message);
                 }
-                detail.observed = Some(value.render());
+                let rendered = value.render();
+                // An `html` read bound to nothing still prints its value:
+                // the inline ceiling bounds that line too.
+                if matches!(step, Step::HtmlRead { .. })
+                    && info.capture.is_none()
+                    && rendered.len() as u64 > webprobe_report::INLINE_CAPTURE_MAX_BYTES
+                {
+                    let message = format!(
+                        "the `html` read holds {} bytes, past the {}-byte ceiling; bind it with \
+                         `as=` and `save=#true`",
+                        rendered.len(),
+                        webprobe_report::INLINE_CAPTURE_MAX_BYTES
+                    );
+                    return self.error_flow(detail, &info, Code::CaptureTooLargeInline, message);
+                }
+                detail.observed = Some(rendered);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
                     if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
                         detail.capture = None;
                         return self.short_secret(detail, &info, started, why);
+                    }
+                    let form = match (step, &source_body) {
+                        (Step::HtmlRead { .. }, Some(body)) => Some(capture::Form::Source(body)),
+                        (Step::HtmlRead { all: true, .. }, None) => Some(capture::Form::HtmlAll),
+                        (Step::HtmlRead { .. }, None) => Some(capture::Form::Html),
+                        (Step::ListRead { .. }, _) => Some(capture::Form::List),
+                        (Step::PageRead { .. } | Step::AttrRead { .. }, _) => {
+                            Some(capture::Form::Text)
+                        }
+                        (Step::ElementRead { kind, .. }, _) if *kind != ElementKind::Natural => {
+                            Some(capture::Form::Text)
+                        }
+                        _ => None,
+                    };
+                    if let Some(form) = form {
+                        self.settle_capture(
+                            &info,
+                            &mut detail,
+                            into,
+                            &form,
+                            &value,
+                            save_of(step),
+                        )?;
                     }
                     self.bind(into, value, source);
                 }
@@ -2529,11 +2758,15 @@ impl Interp<'_, '_> {
             },
         ) {
             Ok(answer) => answer,
-            Err(HttpFailure::Status(why)) if info.optional => {
+            Err(HttpFailure::Status(why, _)) if info.optional => {
                 return Ok(self.optional_miss(detail, Code::HttpFailed, why, started));
             }
-            Err(HttpFailure::Status(why) | HttpFailure::Other(why)) => {
-                return self.error_flow(detail, &info, Code::HttpFailed, why);
+            Err(HttpFailure::Status(why, status)) => {
+                let retry = status_retryable(u64::from(status));
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
+            }
+            Err(HttpFailure::Other(why, retry)) => {
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
             }
         };
         for raw in &answer.set_cookies {
@@ -2547,7 +2780,13 @@ impl Interp<'_, '_> {
             observed.push_str(&format!(" (+{} cookie(s))", answer.set_cookies.len()));
         }
         if *save_body {
-            let artifact = self.write_body(&answer.body)?;
+            let media_type = answer
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                .map(|(_, value)| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            let artifact = self.write_body(&answer.body, media_type)?;
             detail.artifacts.push(artifact);
         }
         // A body that parses as JSON is also field-addressable as
@@ -2723,6 +2962,37 @@ impl Interp<'_, '_> {
                 let mut detail = detail;
                 let shown = path.display().to_string();
                 detail.observed = Some(shown.clone());
+                let meta = self.driver.take_download_info();
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let rel = self
+                            .downloads
+                            .parent()
+                            .and_then(|tree| path.strip_prefix(tree).ok())
+                            .map_or_else(
+                                || shown.clone(),
+                                |rel| rel.to_string_lossy().into_owned(),
+                            );
+                        detail.artifacts.push(
+                            Artifact::new(
+                                ArtifactKind::Download,
+                                path.clone(),
+                                rel,
+                                crate::input::sha256(&bytes),
+                                bytes.len() as u64,
+                            )
+                            .with_download(
+                                webprobe_report::DownloadMeta::new(meta.url, meta.suggested_name),
+                            ),
+                        );
+                    }
+                    Err(error) => {
+                        return Err(Failure::coded(
+                            Code::PersistenceFailed,
+                            format!("{}: {error}", path.display()),
+                        ));
+                    }
+                }
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -2976,9 +3246,16 @@ impl Interp<'_, '_> {
             }
             self.bind(into, value, source);
         }
-        detail
-            .artifacts
-            .push(Artifact::new(ArtifactKind::Screenshot, path, rel, sha256));
+        detail.artifacts.push(
+            Artifact::new(
+                ArtifactKind::Screenshot,
+                path,
+                rel,
+                sha256,
+                bytes.len() as u64,
+            )
+            .with_media_type(Some("image/png".to_owned())),
+        );
         detail.duration_ms = Some(elapsed_ms(started));
         let reporting = info.show != SchemaShow::None;
         if reporting {
@@ -3275,8 +3552,8 @@ impl Interp<'_, '_> {
                         ),
                     );
                 }
-                let value = match serde_json::from_str::<serde_json::Value>(&answer) {
-                    Ok(parsed) => json_value(&parsed),
+                let parsed = match serde_json::from_str::<serde_json::Value>(&answer) {
+                    Ok(parsed) => parsed,
                     Err(why) => {
                         return error_with_elision(
                             self,
@@ -3287,6 +3564,7 @@ impl Interp<'_, '_> {
                         );
                     }
                 };
+                let value = json_value(&parsed);
                 detail.observed = Some(value.render());
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
@@ -3295,6 +3573,14 @@ impl Interp<'_, '_> {
                         detail.capture = None;
                         return self.short_secret(detail, &info, started, why);
                     }
+                    self.settle_capture(
+                        &info,
+                        &mut detail,
+                        into,
+                        &capture::Form::Eval(&parsed),
+                        &value,
+                        save_of(step),
+                    )?;
                     self.bind(into, value, source);
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -4739,14 +5025,30 @@ impl Interp<'_, '_> {
         code: Code,
         message: String,
     ) -> Result<Flow, Failure> {
+        let retry = cause_retry(code, &message);
+        self.error_flow_retry(detail, info, code, message, retry)
+    }
+
+    /// An errored step whose cause, not only its code, says whether a
+    /// re-run may end differently.
+    fn error_flow_retry(
+        &mut self,
+        detail: Detail,
+        info: &Info,
+        code: Code,
+        message: String,
+        retry: Option<bool>,
+    ) -> Result<Flow, Failure> {
         let _ = info;
         let mut detail = detail;
         detail.observed = Some(message);
-        self.record(
-            Record::new(Status::Error, None)
-                .with_detail(detail)
-                .with_code(code),
-        );
+        let mut record = Record::new(Status::Error, None)
+            .with_detail(detail)
+            .with_code(code);
+        if let Some(retry) = retry {
+            record = record.with_retryable(retry);
+        }
+        self.record(record);
         Ok(Flow::Abort(Abort::Error))
     }
 
@@ -4814,7 +5116,8 @@ impl Interp<'_, '_> {
 
     /// Push one record, then its event, and teach the lease that steps
     /// ran under this grant. A record inside a matrix cell sits in it.
-    fn record(&mut self, mut record: Record) {
+    fn record(&mut self, record: Record) {
+        let mut record = self.account_capture(record);
         if let Some(cell) = self.cell {
             record = record.in_cell(cell);
         }
@@ -5134,19 +5437,24 @@ impl Interp<'_, '_> {
 
     /// The run's verdict from its records, the leak scan over its
     /// events deciding beside them.
-    fn finish(mut self) -> Result<Vetted, Failure> {
+    fn finish(mut self, withheld_out: Option<&mut Vec<String>>) -> Result<Vetted, Failure> {
         // The last guard observations before the verdict is decided.
         self.fire_guards()?;
         // The `har` header's declared artifact lands before the verdict,
         // so a green run never lacks its file.
         self.write_har()?;
         let bound = self.vault.len() as u32;
-        let hits = self.vault.scan(&self.events).map_err(|_| {
+        let mut hits = self.vault.scan(&self.events).map_err(|_| {
             Failure::coded(
                 Code::RedactionFailed,
                 "secret bytes survived redaction".to_owned(),
             )
         })?;
+        let withheld = self.scan_capture_files()?;
+        hits += withheld.len() as u32;
+        if let Some(out) = withheld_out {
+            out.clone_from(&withheld);
+        }
         self.report.leak_hits(hits);
         let mut meta = RunMeta::default();
         meta.runid = self.runid.clone();
@@ -5216,13 +5524,42 @@ fn info(step: &Step) -> Info {
     }
 }
 
+/// The `save=` a saveable read declared.
+fn save_of(step: &Step) -> Option<bool> {
+    match step {
+        Step::PageRead { save, .. }
+        | Step::ElementRead { save, .. }
+        | Step::HtmlRead { save, .. }
+        | Step::AttrRead { save, .. }
+        | Step::ListRead { save, .. }
+        | Step::Eval { save, .. } => *save,
+        _ => None,
+    }
+}
+
+/// Whether any step of the body reads the main document as received.
+fn has_source_read(steps: &[Step]) -> bool {
+    steps.iter().any(|step| {
+        matches!(step, Step::HtmlRead { source: true, .. })
+            || children_of(step).is_some_and(has_source_read)
+            || matches!(step, Step::If { then, otherwise, .. }
+                if has_source_read(then) || has_source_read(otherwise))
+    })
+}
+
 /// The floor a `list` or `count` read declared with `min=` and what it
 /// produced, when it produced less.
 fn below_min(step: &Step, value: &Val) -> Option<(u64, u64)> {
     let (min, got) = match (step, value) {
-        (Step::ListRead { min: Some(min), .. }, Val::List(rows)) => {
-            (*min, u64::try_from(rows.len()).unwrap_or(u64::MAX))
-        }
+        (Step::ListRead { min: Some(min), .. }, Val::List(rows))
+        | (
+            Step::HtmlRead {
+                all: true,
+                min: Some(min),
+                ..
+            },
+            Val::List(rows),
+        ) => (*min, u64::try_from(rows.len()).unwrap_or(u64::MAX)),
         (Step::Count { min: Some(min), .. }, Val::Scalar(Scalar::Str(count))) => {
             (*min, count.parse::<u64>().ok()?)
         }
@@ -5286,7 +5623,7 @@ pub(crate) fn lighthouse_sites(steps: &[Step]) -> Vec<Site> {
     found
 }
 
-fn children_of(step: &Step) -> Option<&[Step]> {
+pub(crate) fn children_of(step: &Step) -> Option<&[Step]> {
     match step {
         Step::Context { children, .. }
         | Step::Page { children, .. }
@@ -5336,6 +5673,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::RetryUntil { site, .. }
         | Step::PageRead { site, .. }
         | Step::ElementRead { site, .. }
+        | Step::HtmlRead { site, .. }
         | Step::AttrRead { site, .. }
         | Step::ListRead { site, .. }
         | Step::Count { site, .. }
@@ -5439,10 +5777,10 @@ fn name_of(step: &Step) -> &str {
         }
         Step::ElementRead { kind, .. } => match kind {
             ElementKind::Text => "text",
-            ElementKind::Html => "html",
             ElementKind::Value => "value",
             ElementKind::Natural => "natural",
         },
+        Step::HtmlRead { .. } => "html",
         Step::AttrRead { .. } => "attr",
         Step::ListRead { .. } => "list",
         Step::Count { .. } => "count",
@@ -5514,6 +5852,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::RetryUntil { label, .. }
         | Step::PageRead { label, .. }
         | Step::ElementRead { label, .. }
+        | Step::HtmlRead { label, .. }
         | Step::AttrRead { label, .. }
         | Step::ListRead { label, .. }
         | Step::Count { label, .. }
@@ -5585,6 +5924,7 @@ fn optional_of(step: &Step) -> bool {
         | Step::WaitUrl { optional, .. }
         | Step::PageRead { optional, .. }
         | Step::ElementRead { optional, .. }
+        | Step::HtmlRead { optional, .. }
         | Step::AttrRead { optional, .. }
         | Step::ListRead { optional, .. }
         | Step::Count { optional, .. }
@@ -5638,6 +5978,7 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::WaitUrl { timeout_ms, .. }
         | Step::PageRead { timeout_ms, .. }
         | Step::ElementRead { timeout_ms, .. }
+        | Step::HtmlRead { timeout_ms, .. }
         | Step::AttrRead { timeout_ms, .. }
         | Step::ListRead { timeout_ms, .. }
         | Step::Count { timeout_ms, .. }
@@ -5683,6 +6024,7 @@ fn capture_of(step: &Step) -> Option<&str> {
         Step::Goto { capture, .. }
         | Step::PageRead { capture, .. }
         | Step::ElementRead { capture, .. }
+        | Step::HtmlRead { capture, .. }
         | Step::AttrRead { capture, .. }
         | Step::ListRead { capture, .. }
         | Step::Count { capture, .. }
@@ -5722,6 +6064,7 @@ fn secret_of(step: &Step) -> bool {
         Step::Goto { secret, .. }
         | Step::PageRead { secret, .. }
         | Step::ElementRead { secret, .. }
+        | Step::HtmlRead { secret, .. }
         | Step::AttrRead { secret, .. }
         | Step::ListRead { secret, .. }
         | Step::Count { secret, .. }
@@ -5752,6 +6095,7 @@ fn show_of(step: &Step) -> SchemaShow {
     match step {
         Step::PageRead { show, .. }
         | Step::ElementRead { show, .. }
+        | Step::HtmlRead { show, .. }
         | Step::AttrRead { show, .. }
         | Step::ListRead { show, .. }
         | Step::Count { show, .. }
@@ -5901,6 +6245,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::ContextOptionsDiffer(_) => Code::ContextOptionsDiffer,
         PageError::ResponseUnmatched(_) => Code::ResponseUnmatched,
         PageError::DownloadFailed(_) => Code::DownloadFailed,
+        PageError::SourceUnavailable(_) => Code::SourceUnavailable,
         PageError::LocatorUnparseable(locator) => {
             return Some((
                 Code::LocatorUnparseable,
@@ -6429,12 +6774,30 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     use std::os::unix::fs::PermissionsExt as _;
+    // A symlink at the path is refused, never followed.
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(path)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    file.write_all(bytes)
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// A new private file: created exclusively, so nothing at the path is
+/// followed or overwritten, synced before it is renamed into place.
+fn write_new_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }

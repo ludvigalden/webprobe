@@ -159,7 +159,9 @@ impl Provenance {
                 "class_source": null,
                 "purpose": null,
                 "captures_executed": 0,
+                "cache_key": null,
                 "grant": null,
+                "meters": null,
                 "queued_ms": 0,
                 "queue_outcome": null,
                 "peaks": { "memory_bytes": null, "cpu_millicores": null },
@@ -225,6 +227,13 @@ impl Provenance {
         self.value["tls"]["traffic"] = traffic;
     }
 
+    /// The run's meters, as the wire writes them.
+    pub(crate) fn set_meters(&mut self, meters: &webprobe_report::Meters) {
+        if let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(meters)) {
+            self.value["meters"] = value;
+        }
+    }
+
     pub(crate) fn set_memory_peak(&mut self, bytes: Option<u64>) {
         self.value["peaks"]["memory_bytes"] = json!(bytes);
     }
@@ -254,6 +263,16 @@ impl Provenance {
     /// What the document declared it is for: `check` or `extract`.
     pub(crate) fn set_purpose(&mut self, purpose: &str) {
         self.value["purpose"] = json!(purpose);
+    }
+
+    /// The run's memoisation key, `null` where none exists.
+    pub(crate) fn set_cache_key(&mut self, key: Option<&str>) {
+        self.value["cache_key"] = json!(key);
+    }
+
+    /// The key as recorded.
+    pub(crate) fn cache_key(&self) -> Option<&str> {
+        self.value["cache_key"].as_str()
     }
 
     /// How many required captures the run executed.
@@ -294,6 +313,7 @@ impl Provenance {
     pub(crate) fn final_record(
         &self,
         exit: Exit,
+        retryable: bool,
         reason: &str,
         limits: &[webprobe_report::Limitation],
         unpersisted: &[String],
@@ -320,6 +340,7 @@ impl Provenance {
         record["unpersisted"] = json!(unpersisted);
         record["exit_code"] = json!(exit.code());
         record["exit_name"] = json!(exit.name());
+        record["retryable"] = json!(retryable);
         record["verdict"] = json!(reason);
         record
     }

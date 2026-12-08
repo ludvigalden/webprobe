@@ -1,0 +1,17 @@
+change session-wire-transcript {
+    summary "Keep a session's wire transcript and count late-bound secrets in it"
+    category added
+    impact public
+    touches "pkg/rs/report" "tools/webprobe"
+    commit "9498ab7773536c9752872309a419aa049defcb08"
+    commit "54475db5ebc86796e067bf84039f8782cbb3df2d"
+    commit "f3d0f19e3f23607229442d2b5d69ba8faa0401db"
+    commit "9fe7d8069e94e104bd575030895c1d75e5813f5c"
+    commit "928ec508ebf92b5a94e692dd067a23e9e0cb2c2d"
+    detail """
+        The run tree keeps session/wire.ndjson, the redacted lines the session wrote. \
+        When a command binds a secret that earlier lines carried in clear, those lines \
+        count as its leaked_earlier, the command fails and the session exits 1. A run \
+        whose records fail redaction never exits below infrastructure failure.
+        """
+}

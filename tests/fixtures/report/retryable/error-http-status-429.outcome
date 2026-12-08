@@ -1,0 +1,3 @@
+# an http step answered 429: retryable
+step ok expect
+step error - http-failed retry=yes

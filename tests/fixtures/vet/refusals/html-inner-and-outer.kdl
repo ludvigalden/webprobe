@@ -1,0 +1,8 @@
+// `inner=#true` and `outer=#true` ask for opposite things.
+probe "html-inner-and-outer" {
+    page {
+        goto "https://a.test/"
+        html "css=main" inner=#true outer=#true as=both
+        expect "1" eq 1
+    }
+}

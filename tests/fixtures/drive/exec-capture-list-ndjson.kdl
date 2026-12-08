@@ -1,0 +1,14 @@
+// A saved `list` is NDJSON, one object per row, matching the golden file.
+probe "capture-list-ndjson" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "capture.html"
+        list "css=li.item" as=rows save=#true {
+            field "name" text
+            field "n" attr "data-n"
+        }
+        expect "${rows}" ne "" label="rows read"
+    }
+}

@@ -1,0 +1,3 @@
+# the last --set of a name wins and the order given does not matter: same key as golden-full
+step ok expect
+cache-key version=0.2.0 document=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa schema=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb browser=full/chromium/131.0.6778.85/full set=base=https://old.test set=alpha="two words" set=base=https://x.test host-file=pages/a.kdl:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

@@ -1,0 +1,9 @@
+// `min-bytes` takes 0 through 1048576.
+probe "capture-storage-min-bytes" {
+    capture-storage artifacts min-bytes=1048577
+    page {
+        goto "https://a.test/"
+        html as=page
+        expect "1" eq 1
+    }
+}

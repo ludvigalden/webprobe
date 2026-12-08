@@ -1,0 +1,9 @@
+// `all=#true` always yields a list, so `optional=#true` has no absence
+// to absorb.
+probe "html-all-optional" {
+    page {
+        goto "https://a.test/"
+        html "css=.item" all=#true optional=#true as=items
+        expect "1" eq 1
+    }
+}

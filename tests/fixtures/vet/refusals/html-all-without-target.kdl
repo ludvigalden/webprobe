@@ -1,0 +1,9 @@
+// `all=#true` captures every match of a locator: there is nothing to
+// match without one.
+probe "html-all-without-target" {
+    page {
+        goto "https://a.test/"
+        html all=#true as=page
+        expect "1" eq 1
+    }
+}

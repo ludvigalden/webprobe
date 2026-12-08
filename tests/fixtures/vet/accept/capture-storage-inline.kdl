@@ -1,0 +1,10 @@
+// The default, spelled out.
+probe "capture-storage-inline" {
+    class light
+    capture-storage inline
+    page {
+        goto "https://a.test/"
+        html "css=main" as=main save=#true
+        expect "1" eq 1
+    }
+}

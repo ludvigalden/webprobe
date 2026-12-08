@@ -91,7 +91,13 @@ pub(crate) fn arrange(
         }
         let source = match spec {
             // The CDP-speaking stand-in this tool re-executes.
-            "cdpstub" => Some(cdp_stub(scratch, stub, None, arranged.trace.as_deref())?),
+            "cdpstub" => Some(cdp_stub(
+                scratch,
+                stub,
+                None,
+                arranged.trace.as_deref(),
+                case.option("net"),
+            )?),
             // The same stand-in answering the verified light build's
             // version line, so a full-declared run resolves a lightpanda
             // declaration.
@@ -100,6 +106,7 @@ pub(crate) fn arrange(
                 stub,
                 Some("chromium-light"),
                 arranged.trace.as_deref(),
+                case.option("net"),
             )?),
             _ => None,
         };
@@ -149,7 +156,7 @@ pub(crate) fn arrange(
         // A launched install needs the CDP stand-in; an install the run
         // never launches keeps the shell stand-in.
         let source = if cdp {
-            cdp_stub(scratch, stub, None, None)?
+            cdp_stub(scratch, stub, None, None, case.option("net"))?
         } else {
             stubs.join(stub)
         };
@@ -235,7 +242,7 @@ fn relmap(
     ] {
         let request = format!("webprobe-browsers.{tool}");
         let pin = pinned_artifact(kind)?;
-        let binary = cdp_stub(scratch, stub, None, trace)?;
+        let binary = cdp_stub(scratch, stub, None, trace, None)?;
         let bytes = fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
         let mut sha256 = crate::run::sha256(&bytes);
         let mut fetch_sha256 = pin.sha256.clone();
@@ -415,6 +422,7 @@ fn cdp_stub(
     stub: &str,
     mode: Option<&str>,
     trace: Option<&Path>,
+    net: Option<&str>,
 ) -> Result<PathBuf, String> {
     let dir = scratch.join("cdp");
     make_dir(&dir)?;
@@ -435,13 +443,17 @@ fn cdp_stub(
     let trace = trace.map_or_else(String::new, |path| {
         format!(" --webprobe-fixture-trace={}", path.display())
     });
+    let traffic = net.map_or_else(String::new, |mode| {
+        format!(" --webprobe-fixture-net={mode}")
+    });
     fs::write(
         &path,
         format!(
-            "#!/bin/sh\nexec {} __cdpstub {}{} \"$@\"\n",
+            "#!/bin/sh\nexec {} __cdpstub {}{}{} \"$@\"\n",
             exe.display(),
             mode,
-            trace
+            trace,
+            traffic
         ),
     )
     .map_err(|e| format!("{}: {e}", path.display()))?;

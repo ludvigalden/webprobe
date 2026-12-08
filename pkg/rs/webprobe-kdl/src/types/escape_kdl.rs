@@ -13,6 +13,7 @@ object_type! {
         "optional" => optional: bool,
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "as" => r#as: ::core::option::Option<VarName>,
+        "save" => save: ::core::option::Option<bool>,
         "secret" => secret: bool,
         "show" => show: Show,
         "script" => script: Template,

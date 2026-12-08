@@ -1,0 +1,3 @@
+# host-file lines sort by path
+step ok expect
+cache-key version=0.2.0 document=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa schema=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb browser=full/chromium/131.0.6778.85/full host-file=z.kdl:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd host-file=pages/a.kdl:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

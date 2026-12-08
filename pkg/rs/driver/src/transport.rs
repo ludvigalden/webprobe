@@ -26,6 +26,16 @@ const READ_SLICE: Duration = Duration::from_millis(20);
 /// socket; also the bound [`Transport::close`] waits for the reader.
 pub const CLOSE_BOUND: Duration = Duration::from_secs(5);
 
+/// One subscription: the method it follows, and optionally one string
+/// parameter an event must carry to be queued.
+struct Subscriber {
+    method: String,
+    /// A string parameter the event must carry, when the subscription
+    /// asked for one.
+    param: Option<(String, String)>,
+    events: Sender<Event>,
+}
+
 /// One protocol event, demuxed already: its method, the session it
 /// belongs to, and its parameters.
 #[derive(Clone, Debug)]
@@ -79,11 +89,13 @@ enum Ended {
 /// State the reader and every handle share.
 struct Shared {
     slots: Mutex<HashMap<u64, Sender<Reply>>>,
-    subscribers: Mutex<Vec<(String, Sender<Event>)>>,
+    subscribers: Mutex<Vec<Subscriber>>,
     next_id: AtomicU64,
     /// Why the transport ended, once it has.
     dead: Mutex<Option<String>>,
     write_tx: Sender<Write>,
+    /// The network counter every event passes before it fans out.
+    net: crate::netcount::NetCounter,
 }
 
 /// A handle to the one websocket client. Cheap to clone; every clone
@@ -147,6 +159,7 @@ impl Transport {
             next_id: AtomicU64::new(0),
             dead: Mutex::new(None),
             write_tx,
+            net: crate::netcount::NetCounter::default(),
         });
         let watched = Arc::clone(&shared);
         // Joined on every normal close before the grant can be
@@ -243,12 +256,24 @@ impl Transport {
     /// Every event whose method is `method`, from this call on. The
     /// receiver ends when the transport does.
     pub fn subscribe(&self, method: &str) -> Receiver<Event> {
+        self.subscribe_with(method, None)
+    }
+
+    /// Every event whose method is `method` and whose string parameter
+    /// `key` is `value`, from this call on: the filter runs before the
+    /// event is queued, so an inbox that is rarely read holds only what
+    /// it asked for.
+    pub fn subscribe_matching(&self, method: &str, key: &str, value: &str) -> Receiver<Event> {
+        self.subscribe_with(method, Some((key.to_owned(), value.to_owned())))
+    }
+
+    fn subscribe_with(&self, method: &str, param: Option<(String, String)>) -> Receiver<Event> {
         let (events, inbox) = channel();
-        self.shared
-            .subscribers
-            .lock()
-            .unwrap()
-            .push((method.to_owned(), events));
+        self.shared.subscribers.lock().unwrap().push(Subscriber {
+            method: method.to_owned(),
+            param,
+            events,
+        });
         inbox
     }
 
@@ -269,6 +294,12 @@ impl Transport {
             let _ = reader.join();
         }
         report
+    }
+
+    /// The network counter's cumulative reading: every request any
+    /// session of this connection reported since it opened.
+    pub fn net_counts(&self) -> crate::netcount::NetCounts {
+        self.shared.net.snapshot()
     }
 
     /// Why the transport ended, once it has.
@@ -473,9 +504,16 @@ fn dispatch(shared: &Shared, text: &str) {
             .map(str::to_owned),
         params: value.get("params").cloned().unwrap_or(Value::Null),
     };
-    for (filter, events) in shared.subscribers.lock().unwrap().iter() {
-        if filter.as_str() == event.method {
-            let _ = events.send(event.clone());
+    shared
+        .net
+        .observe(&event.method, event.session_id.as_deref(), &event.params);
+    for subscriber in shared.subscribers.lock().unwrap().iter() {
+        let wanted = subscriber.method == event.method
+            && subscriber.param.as_ref().is_none_or(|(key, value)| {
+                event.params.get(key).and_then(Value::as_str) == Some(value.as_str())
+            });
+        if wanted {
+            let _ = subscriber.events.send(event.clone());
         }
     }
 }

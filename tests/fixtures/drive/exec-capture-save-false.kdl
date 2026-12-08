@@ -1,0 +1,14 @@
+// `save=#false` keeps a value inline under `capture-storage artifacts`;
+// the unmarked read above the threshold lands as a file.
+probe "capture-save-false" {
+    class {{CLASS}}
+    capture-storage artifacts min-bytes=0
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "capture.html"
+        html "css=#list" as=kept save=#false
+        html "css=#list" as=filed
+        expect "${kept}" contains "alpha"
+    }
+}

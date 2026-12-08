@@ -33,6 +33,7 @@ schema webprobe version="0" {
         field name arg=0
         children class
         children purpose
+        children capture-storage
         children wait-cap
         children base
         children root

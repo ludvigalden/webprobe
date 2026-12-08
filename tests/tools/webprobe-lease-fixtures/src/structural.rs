@@ -1091,7 +1091,8 @@ fn lease_code_census() -> Result<String, String> {
         let Some((spelling, class)) = rest.split_once("\",") else {
             continue;
         };
-        if class.trim().trim_end_matches(',') == "Infra" {
+        // The row reads `Variant => "spelling", Class, retry|final,`.
+        if class.split(',').next().map(str::trim) == Some("Infra") {
             infra.insert(spelling.to_string());
         } else {
             other.insert(spelling.to_string());

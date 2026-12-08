@@ -1,9 +1,10 @@
 //! The outcome script: one step, cell, condition or declaration per line.
 
 use webprobe_report::{
-    Ahead, Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event, Expected,
-    LeaseProgress, Limitation, NotRunCause, NoteKind, Progress, Purpose, QueueOutcome,
-    QueueProgress, Run, SecretSource, Secrets, Show, SkipReason, Status, Step,
+    Ahead, Artifact, ArtifactKind, Capture, Cell, Check, Code, Condition, Detail, Elision,
+    EvalSource, Event, Expected, LeaseProgress, Limitation, NotRunCause, NoteKind, Progress,
+    Purpose, QueueOutcome, QueueProgress, Run, SecretSource, Secrets, Show, SkipReason, Status,
+    Step, Value,
 };
 
 /// The check kinds as scripts spell them.
@@ -37,6 +38,9 @@ pub(crate) struct Script {
     pub(crate) artifacts: Vec<(String, String)>,
     /// The `queued` line: milliseconds queued and how the queue ended.
     pub(crate) queued: Option<(u64, QueueOutcome)>,
+    /// The `cache-key` line's result: `Some(None)` where the inputs
+    /// withhold the key.
+    pub(crate) cache_key: Option<Option<String>>,
 }
 
 impl Script {
@@ -117,6 +121,7 @@ struct State {
     secrets: Secrets,
     artifacts: Vec<(String, String)>,
     queued: Option<(u64, QueueOutcome)>,
+    cache_key: Option<Option<String>>,
 }
 
 impl State {
@@ -128,6 +133,7 @@ impl State {
             secrets: self.secrets,
             artifacts: self.artifacts,
             queued: self.queued,
+            cache_key: self.cache_key,
         }
     }
 
@@ -214,6 +220,12 @@ impl State {
             ["purpose", word] => self.run.set_purpose(
                 Purpose::from_spelling(word).ok_or_else(|| format!("unknown purpose {word:?}"))?,
             ),
+            ["cache-key", options @ ..] => {
+                if self.cache_key.is_some() {
+                    return Err("a script has at most one cache-key line".to_owned());
+                }
+                self.cache_key = Some(cache_key_of(options)?);
+            }
             ["captured", count] => self.run.captures_executed_add(number(count)? as usize),
             ["usage"] => self.run.raise(Condition::Usage),
             ["refused"] => self.run.raise(Condition::Refused),
@@ -230,13 +242,32 @@ impl State {
 }
 
 /// `step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME]
-/// [path=P] [node=N] [value=V] [show=S] [report=yes]`.
+/// [path=P] [node=N] [value=V] [show=S] [report=yes]`, and for a capture
+/// the manifest facts: `type=T bytes=N media=M inline=TEXT
+/// saved=REL:SHA256 truncated=yes withheld=yes secret=yes`, and
+/// `retry=yes|no` for the step's own answer over its code's flag.
 fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
     let mut step = Step::new(status_of(status)?, check_of(check)?);
     let mut detail = Detail::default();
     let mut coded = false;
+    let mut facts = CaptureFacts::default();
     for field in rest {
         match field.split_once('=') {
+            Some(("type", kind)) => facts.kind = Some(kind.to_owned()),
+            Some(("bytes", count)) => facts.bytes = Some(number(count)?),
+            Some(("media", media)) => facts.media = Some(media.to_owned()),
+            Some(("inline", text)) => facts.inline = Some(text.to_owned()),
+            Some(("saved", file)) => {
+                let (rel, sha) = file
+                    .split_once(':')
+                    .ok_or_else(|| format!("saved={file:?} is not REL:SHA256"))?;
+                facts.saved = Some((rel.to_owned(), sha.to_owned()));
+            }
+            Some(("truncated", "yes")) => detail.observed_truncated = true,
+            Some(("withheld", "yes")) => facts.withheld = true,
+            Some(("secret", "yes")) => facts.secret = true,
+            Some(("retry", "yes")) => step = step.with_retryable(true),
+            Some(("retry", "no")) => step = step.with_retryable(false),
             None if !coded => {
                 step = step.with_code(code_of(field)?);
                 coded = true;
@@ -276,7 +307,57 @@ fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
             Some((key, _)) => return Err(format!("unknown step option {key:?}")),
         }
     }
+    facts.apply(&mut detail)?;
     Ok(step.with_detail(detail))
+}
+
+/// What a script says about the capture a step bound.
+#[derive(Default)]
+struct CaptureFacts {
+    kind: Option<String>,
+    bytes: Option<u64>,
+    media: Option<String>,
+    inline: Option<String>,
+    saved: Option<(String, String)>,
+    withheld: bool,
+    secret: bool,
+}
+
+impl CaptureFacts {
+    fn apply(self, detail: &mut Detail) -> Result<(), String> {
+        let described = self.bytes.is_some()
+            || self.media.is_some()
+            || self.inline.is_some()
+            || self.saved.is_some();
+        let Some(capture) = detail.capture.take() else {
+            if described || self.kind.is_some() || self.withheld || self.secret {
+                return Err("a capture fact needs `as=` first".to_owned());
+            }
+            return Ok(());
+        };
+        let name = capture.name.clone();
+        let mut capture =
+            Capture::new(&name, self.kind.as_deref().unwrap_or("string"), self.secret);
+        if described {
+            let bytes = self.bytes.unwrap_or(0);
+            capture = capture.described(bytes, self.media.clone(), self.inline.map(Value::Str));
+            if let Some((rel, sha)) = &self.saved {
+                detail.artifacts.push(
+                    Artifact::new(
+                        ArtifactKind::Capture,
+                        std::path::PathBuf::from(rel),
+                        rel.clone(),
+                        sha.clone(),
+                        bytes,
+                    )
+                    .with_media_type(self.media),
+                );
+            }
+        }
+        capture.withheld = self.withheld;
+        detail.capture = Some(capture);
+        Ok(())
+    }
 }
 
 /// A `progress` line's payload; the grammar is in the tool's help.
@@ -415,4 +496,102 @@ fn code_of(word: &str) -> Result<Code, String> {
         .copied()
         .find(|code| code.spelling() == word)
         .ok_or_else(|| format!("unknown code {word:?}"))
+}
+
+/// The `cache-key` line: `version=`, `document=`, `schema=`,
+/// `browser=<class>/<engine>/<version>/<variant or ->` (or `none`),
+/// `set=NAME=VALUE`, `host-file=PATH:SHA256`, `import=PATH:SHA256`,
+/// `init=SHA256` and `withhold=<fact>`,
+/// each given as often as it applies.
+fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
+    let mut version = None;
+    let mut document = None;
+    let mut schema = None;
+    let mut browser: Option<Option<Vec<&str>>> = None;
+    let mut sets: Vec<(String, String)> = Vec::new();
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut imports: Vec<(String, String)> = Vec::new();
+    let mut input = webprobe_report::CacheKeyInput {
+        webprobe_version: "",
+        document_sha256: "",
+        schema: "",
+        browser: None,
+        sets: &[],
+        host_files: &[],
+        secret_set: false,
+        env_or_provider: false,
+        browser_overridden: false,
+        host_mapped: false,
+        profile_reused: false,
+        not_clean: false,
+        imports: &[],
+        served: false,
+        init_sha256: None,
+    };
+    for option in options {
+        let (key, value) = option
+            .split_once('=')
+            .ok_or_else(|| format!("cache-key option {option:?} is not key=value"))?;
+        match key {
+            "version" => version = Some(value),
+            "document" => document = Some(value),
+            "schema" => schema = Some(value),
+            "browser" if value == "none" => browser = Some(None),
+            "browser" => {
+                let parts: Vec<&str> = value.split('/').collect();
+                if parts.len() != 4 {
+                    return Err(format!(
+                        "browser {value:?} is not class/engine/version/variant"
+                    ));
+                }
+                browser = Some(Some(parts));
+            }
+            "set" => {
+                let (name, text) = value
+                    .split_once('=')
+                    .ok_or_else(|| format!("set {value:?} is not NAME=VALUE"))?;
+                sets.push((name.to_owned(), text.to_owned()));
+            }
+            "host-file" => {
+                let (path, digest) = value
+                    .rsplit_once(':')
+                    .ok_or_else(|| format!("host-file {value:?} is not PATH:SHA256"))?;
+                files.push((path.to_owned(), digest.to_owned()));
+            }
+            "import" => {
+                let (path, digest) = value
+                    .rsplit_once(':')
+                    .ok_or_else(|| format!("import {value:?} is not PATH:SHA256"))?;
+                imports.push((path.to_owned(), digest.to_owned()));
+            }
+            "init" => input.init_sha256 = Some(value),
+            "withhold" => match value {
+                "served" => input.served = true,
+                "secret-set" => input.secret_set = true,
+                "env-or-provider" => input.env_or_provider = true,
+                "browser-override" => input.browser_overridden = true,
+                "host-map" => input.host_mapped = true,
+                "profile-reuse" => input.profile_reused = true,
+                "not-clean" => input.not_clean = true,
+                other => return Err(format!("unknown withheld fact {other:?}")),
+            },
+            other => return Err(format!("unknown cache-key option {other:?}")),
+        }
+    }
+    input.webprobe_version = version.ok_or("cache-key needs version=")?;
+    input.document_sha256 = document.ok_or("cache-key needs document=")?;
+    input.schema = schema.ok_or("cache-key needs schema=")?;
+    input.browser =
+        browser
+            .ok_or("cache-key needs browser=")?
+            .map(|parts| webprobe_report::BrowserPin {
+                class: parts[0],
+                engine: parts[1],
+                version: parts[2],
+                variant: (parts[3] != "-").then_some(parts[3]),
+            });
+    input.sets = &sets;
+    input.host_files = &files;
+    input.imports = &imports;
+    Ok(webprobe_report::cache_key(&input))
 }

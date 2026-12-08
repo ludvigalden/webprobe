@@ -1141,6 +1141,7 @@ impl CdpPage {
         &mut self,
         timeout: Duration,
     ) -> Result<std::path::PathBuf, PageError> {
+        self.last_download = None;
         let Some(watch) = self.download.take() else {
             return Err(PageError::DownloadFailed("no download was armed".into()));
         };
@@ -1168,6 +1169,7 @@ impl CdpPage {
         let started = Instant::now();
         let mut name = None;
         let mut guid = String::new();
+        let mut url = None;
         loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
@@ -1182,6 +1184,11 @@ impl CdpPage {
                     event.params.get("suggestedFilename").and_then(Json::as_str)
                 {
                     name = Some(suggested.to_owned());
+                    url = event
+                        .params
+                        .get("url")
+                        .and_then(Json::as_str)
+                        .map(str::to_owned);
                     guid = event
                         .params
                         .get("guid")
@@ -1204,6 +1211,10 @@ impl CdpPage {
                     Some("completed") => {
                         let path = watch_dir.join(name);
                         if path.is_file() {
+                            self.last_download = Some(crate::page::DownloadInfo {
+                                url: url.clone(),
+                                suggested_name: Some(name.clone()),
+                            });
                             return Ok(path);
                         }
                     }

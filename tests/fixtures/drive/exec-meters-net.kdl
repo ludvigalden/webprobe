@@ -1,0 +1,14 @@
+// The run's meters over a known payload: the page and one script of
+// exactly 100000 bytes, so the browser's own request count is two and
+// its bytes in sit within 5% of the payload. The charge is the
+// reservation's memory times the browser wall time.
+probe "exec-meters-net" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "meters.html"
+        title as=heading
+        expect "${heading}" eq "meters fixture"
+    }
+}

@@ -91,6 +91,18 @@ impl Resolved {
         self.installed.as_ref().map(|(_, version)| version.as_str())
     }
 
+    /// The tokens a result's `cache_key` pins: class, engine, version
+    /// and variant. `None` where the version is unknown, as for an
+    /// override.
+    pub(crate) fn pin(&self) -> Option<(&'static str, &str, Option<&'static str>)> {
+        let (kind, version) = self.installed.as_ref()?;
+        let engine = match kind {
+            Kind::Chromium | Kind::HeadlessShell => "chromium",
+            other => other.spelling(),
+        };
+        Some((engine, version.as_str(), self.variant))
+    }
+
     /// The engine a managed or served build resolves to beside the class:
     /// `None` for chromium and its variants, which the class backends
     /// carry alone.

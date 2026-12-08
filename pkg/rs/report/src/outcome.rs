@@ -93,12 +93,15 @@ impl Check {
 /// One step's record: its outcome, what it declared, and the
 /// presentation fields. Only the status, check kind and code feed the
 /// verdict.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Step {
     status: Status,
     check: Option<Check>,
     code: Option<Code>,
+    /// The step's cause-level answer to "may a re-run differ", over the
+    /// code's flag.
+    retry: Option<bool>,
     elisions: Vec<Elision>,
     not_run: Option<NotRunCause>,
     cell: Option<usize>,
@@ -115,6 +118,7 @@ impl Step {
             status,
             check,
             code: None,
+            retry: None,
             elisions: Vec::new(),
             not_run: None,
             cell: None,
@@ -149,6 +153,14 @@ impl Step {
     #[must_use]
     pub fn with_code(mut self, code: Code) -> Self {
         self.code = Some(code);
+        self
+    }
+
+    /// What this step's own cause says about a re-run, over its code's
+    /// flag.
+    #[must_use]
+    pub fn with_retryable(mut self, retry: bool) -> Self {
+        self.retry = Some(retry);
         self
     }
 
@@ -210,6 +222,27 @@ impl Step {
     /// The presentation fields, mutably, for the redaction funnel.
     pub(crate) fn detail_mut(&mut self) -> &mut Detail {
         &mut self.detail
+    }
+
+    /// Withhold the capture file `rel`: its artifact leaves the record
+    /// and the capture is marked, so the manifest nulls `rel`, `sha256`
+    /// and `inline`. Returns whether this step held it.
+    pub fn withhold(&mut self, rel: &str) -> bool {
+        let before = self.detail.artifacts.len();
+        self.detail.artifacts.retain(|artifact| {
+            !(artifact.kind == crate::record::ArtifactKind::Capture && artifact.rel == rel)
+        });
+        let held = self.detail.artifacts.len() != before;
+        if held {
+            // The preview is the file's own first bytes: it goes with it.
+            self.detail.observed = None;
+            self.detail.observed_truncated = false;
+            if let Some(capture) = &mut self.detail.capture {
+                capture.withheld = true;
+                capture.inline = None;
+            }
+        }
+        held
     }
 
     /// The declared elisions, mutably, for the redaction funnel.
@@ -285,6 +318,10 @@ pub enum Cause {
     Error {
         step: usize,
         code: Option<Code>,
+        /// What the step's own cause says about a re-run, over the
+        /// code's flag: `navigation-failed` is retryable for a transport
+        /// failure and not for a refusing HTTP status.
+        retry: Option<bool>,
     },
     /// The first failed step, by its 1-based event number.
     Fail {
@@ -313,6 +350,19 @@ impl Cause {
             Cause::Vacuous => Exit::Vacuous,
             Cause::Pass => Exit::Pass,
         }
+    }
+
+    /// Whether re-running the same document unchanged may end
+    /// differently: the cause's code decides, else its exit's default.
+    pub fn retryable(self) -> bool {
+        if let Cause::Error {
+            retry: Some(retry), ..
+        } = self
+        {
+            return retry;
+        }
+        self.code()
+            .map_or_else(|| self.exit().retryable_default(), Code::retryable)
     }
 
     /// The named code behind the cause, when it has one.
@@ -515,6 +565,13 @@ impl Run {
         self.leak_hits = self.leak_hits.saturating_add(hits);
     }
 
+    /// Withhold the capture file `rel` from every step that names it.
+    pub fn withhold(&mut self, rel: &str) {
+        for step in &mut self.steps {
+            step.withhold(rel);
+        }
+    }
+
     pub fn steps(&self) -> &[Step] {
         &self.steps
     }
@@ -561,6 +618,7 @@ impl Run {
                 Status::Error => raised.push(Cause::Error {
                     step: step.seq as usize,
                     code: step.code,
+                    retry: step.retry,
                 }),
                 Status::Fail => raised.push(Cause::Fail {
                     step: step.seq as usize,
@@ -715,6 +773,11 @@ impl Verdict {
 
     pub fn cause(&self) -> Cause {
         self.winner
+    }
+
+    /// Whether the winning cause may end differently on a re-run.
+    pub fn retryable(&self) -> bool {
+        self.winner.retryable()
     }
 
     /// The failing classes the winner outranked, in precedence order.

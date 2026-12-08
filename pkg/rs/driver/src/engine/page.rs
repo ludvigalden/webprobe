@@ -508,7 +508,6 @@ impl BrowserDriver for EnginePage {
         self.gate(Capability::Dom)?;
         let body = match kind {
             ElementKind::Text => format!("return JSON.stringify({{v:{TEXT_NORM}(e)}});"),
-            ElementKind::Html => "return JSON.stringify({v:e.outerHTML});".to_owned(),
             ElementKind::Value => {
                 "return JSON.stringify({v:(e.value===undefined?null:e.value)});".to_owned()
             }
@@ -524,6 +523,83 @@ impl BrowserDriver for EnginePage {
             Some(Json::Null) | None => Ok(String::new()),
             Some(other) => Ok(other.to_string()),
         }
+    }
+
+    fn read_html(
+        &mut self,
+        locator: Option<&str>,
+        options: crate::page::HtmlOptions,
+    ) -> Result<Vec<String>, PageError> {
+        self.gate(Capability::Dom)?;
+        if options.shadow {
+            return Err(PageError::CapabilityRefused(
+                Capability::ShadowSerialize.spelling(),
+            ));
+        }
+        let inner = options.inner;
+        let part = if inner { "e.innerHTML" } else { "e.outerHTML" };
+        let Some(locator) = locator else {
+            let script = format!(
+                "(function(){{const D={doc};\
+                 const dt=D.doctype?new XMLSerializer().serializeToString(D.doctype):'';\
+                 return JSON.stringify({{v:dt+D.documentElement.outerHTML}});}})()",
+                doc = self.doc_expr(),
+            );
+            let read = self.evaluate_json(&script)?;
+            return Ok(vec![
+                read.get("v")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ]);
+        };
+        if !options.all {
+            let body = format!("return JSON.stringify({{v:{part}}});");
+            let read = self.act_eval(locator, &body)?;
+            self.resolved(locator, &read)?;
+            return Ok(vec![
+                read.get("v")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ]);
+        }
+        let (_, selector, ordinal) = locator_parts(locator)?;
+        let pick = match ordinal {
+            Some(at) => format!("const m=l[{}];const list=m?[m]:[];", at - 1),
+            None => "const list=Array.from(l);".to_owned(),
+        };
+        let script = format!(
+            "(function(){{const D={doc};const l=D.querySelectorAll({selector});{pick}\
+             return JSON.stringify({{v:list.map((e)=>{part})}});}})()",
+            doc = self.doc_expr(),
+        );
+        let read = self.evaluate_json(&script)?;
+        Ok(read
+            .get("v")
+            .and_then(Json::as_array)
+            .map(|list| {
+                list.iter()
+                    .map(|item| item.as_str().unwrap_or_default().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    fn arm_source(&mut self) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::SourceBody.spelling(),
+        ))
+    }
+
+    fn read_source(&mut self) -> Result<crate::page::SourceBody, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::SourceBody.spelling(),
+        ))
+    }
+
+    fn take_download_info(&mut self) -> crate::page::DownloadInfo {
+        crate::page::DownloadInfo::default()
     }
 
     fn read_attr(&mut self, locator: &str, name: &str) -> Result<String, PageError> {
@@ -558,7 +634,7 @@ impl BrowserDriver for EnginePage {
         for field in fields {
             let extractor = match field.kind {
                 FieldKind::Text => format!("{TEXT_NORM}(e)"),
-                FieldKind::Html => "e.outerHTML".to_owned(),
+                FieldKind::Html => "e.innerHTML".to_owned(),
                 FieldKind::Value => "(e.value===undefined?null:e.value)".to_owned(),
                 FieldKind::Attr => {
                     let Some(name) = &field.attr_name else {

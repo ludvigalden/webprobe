@@ -98,6 +98,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             "webprobe": env!("CARGO_PKG_VERSION"),
             "schema": schema_digest(),
             "capabilities": ["kdl", "ops", "providers.callback"],
+            "max_inline_capture_bytes": webprobe_report::INLINE_CAPTURE_MAX_BYTES,
         }),
         &vault,
     );
@@ -130,6 +131,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 ignore_https_errors,
                 guards,
                 serve,
+                capture_storage,
             } => Init {
                 id,
                 version,
@@ -144,6 +146,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 ignore_https_errors,
                 guards,
                 serve,
+                capture_storage,
             },
             other => {
                 let reason = format!(
@@ -209,6 +212,8 @@ struct Init {
     label: Option<String>,
     /// What the session is for: `check` unless `init` says `extract`.
     purpose: webprobe_report::Purpose,
+    /// Where a saveable capture lands, for every command.
+    capture_storage: webprobe_plan::CaptureStorage,
     providers: Vec<String>,
     level: Option<String>,
     timeout_ms: Option<u64>,
@@ -364,6 +369,16 @@ fn run_session(
         Ok(tree) => tree,
         Err(failure) => return infra(shared, &failure),
     };
+    // The wire's transcript starts with the lines already written.
+    if let Err(error) = wire.attach(tree.path().join("session").join("wire.ndjson")) {
+        return infra(
+            shared,
+            &Failure::coded(
+                Code::PersistenceFailed,
+                format!("session/wire.ndjson: {error}"),
+            ),
+        );
+    }
     {
         let mut run = interrupt::lock(shared);
         run.tree = Some(tree.clone());
@@ -479,15 +494,32 @@ fn run_session(
             _ => json!(null),
         }
     };
-    let _ = wire.event(
-        "ready",
-        Some(&init.id),
-        json!({
-            "grant": grant,
-            "artifacts": tree.path().to_string_lossy(),
-        }),
-        &vault,
-    );
+    // The launch scope, `G..ready`; the next scope starts here.
+    let (launch_reading, launch_meters) = {
+        let run = interrupt::lock(shared);
+        let reading = crate::meters::live_reading(&run, page.net_counts());
+        let meters = reading.as_ref().map(|now| {
+            crate::meters::between(
+                &run,
+                &crate::meters::Reading::start(),
+                now,
+                crate::meters::live_peak(&run),
+                (run.queued_ms, run.meters.queue_bypassed),
+                None,
+            )
+        });
+        (reading, meters)
+    };
+    let mut ready = json!({
+        "grant": grant,
+        "artifacts": tree.path().to_string_lossy(),
+    });
+    if let Some(meters) = &launch_meters
+        && let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(meters))
+    {
+        ready["meters"] = value;
+    }
+    let _ = wire.event("ready", Some(&init.id), ready, &vault);
     // The deadline watchdog: it only flags; the interpreter and the
     // loop read the flag.
     {
@@ -507,6 +539,7 @@ fn run_session(
         Class::Full => ("full", webprobe_plan::Class::Full),
     };
     let queued_ms = interrupt::lock(shared).queued_ms;
+    let digest_of_init = init_digest(&init, lease_class);
     let mut runner = Runner {
         shared,
         wire,
@@ -530,15 +563,40 @@ fn run_session(
         events: Vec::new(),
         checks_executed: 0,
         purpose: init.purpose,
+        capture_storage: init.capture_storage,
+        capture_manifest: Vec::new(),
+        command_captures: Vec::new(),
         captures_executed: 0,
         claims: init.providers,
         manifest: None,
         manifest_tried: false,
         subprocess: None,
         provider_seq: 0,
+        vault_mark: 0,
+        scrub_failed: false,
+        meter_cursor: None,
+        command_started: None,
+        command_wall_ms: 0,
+        cache_browser: resolved.pin().map(|(engine, version, variant)| {
+            (
+                lease_class.spelling().to_owned(),
+                engine.to_owned(),
+                version.to_owned(),
+                variant.map(str::to_owned),
+            )
+        }),
+        browser_overridden: resolved.source == crate::browsers::resolve::Source::Override,
+        served: !serves.is_empty(),
+        init_digest: digest_of_init,
+        clean: true,
+        command_secret: false,
+        command_sets: Vec::new(),
+        command_key: None,
+        is_run: false,
     };
     // Each serve's origin is a persisted session name: a segment
     // reaches it as `${name}`, and `vars` reads it back.
+    runner.meter_cursor = launch_reading;
     for handle in &serves {
         runner.scope.bind(&handle.name, &handle.origin, false);
     }
@@ -550,7 +608,11 @@ fn run_session(
             interrupt::yield_to_watcher();
         }
         if runner.wire.broken().is_some() {
-            abort = Abort::SignalLike;
+            abort = if runner.wire.redaction_failed() {
+                Abort::Redaction
+            } else {
+                Abort::SignalLike
+            };
             break;
         }
         if interrupt::lock(shared).session_deadline {
@@ -581,7 +643,9 @@ fn run_session(
                     }
                 }
                 In::Vars { id, names } => {
-                    runner.vars(&id, &names);
+                    if runner.vars(&id, &names) == Status::Infra {
+                        break;
+                    }
                 }
                 In::Cancel { id, target } => {
                     // The reader applied the cancel against the running
@@ -660,8 +724,22 @@ fn finish(
     });
     // The browser tears down whole, while the grant is still held.
     // The teardown's report rides the run tree, like a run's does.
+    let net_final = runner.page.as_ref().and_then(CdpPage::net_counts);
     let teardown = runner.page.take().map(|page| page.into_driver().close());
     let _ = teardown;
+    // The session's closing reading: the browser is reaped, the grant
+    // not yet released. Its summary and its `run.json` both read it.
+    {
+        let mut run = interrupt::lock(shared);
+        if let Some(reading) = crate::meters::live_reading(&run, net_final) {
+            let peak = crate::meters::live_peak(&run);
+            run.meters.session_end = Some(crate::meters::SessionEnd {
+                reading,
+                peak,
+                command_wall_ms: runner.command_wall_ms,
+            });
+        }
+    }
     // The serves stop after the browser tears down and before the
     // release; a stop failure when the session otherwise passed is the
     // failure that names it, as a run's is.
@@ -684,12 +762,42 @@ fn finish(
         Some(webprobe_report::QueueOutcome::Granted),
         Some(runner.tree.path().to_path_buf()),
     );
-    match runner.summary_body(exit, &reason, meta) {
+    let whole = crate::meters::of_run(&interrupt::lock(shared));
+    // The transcript stays in the run tree as the session's wire record:
+    // read back against the final vault before it is trusted. A
+    // transcript or summary that cannot be trusted ends the session as
+    // infrastructure, never as stderr alone, and the summary still says
+    // so.
+    let amend = |(exit, reason, code): (Exit, String, Option<Code>), why: String| {
+        eprintln!("webprobe: {why}");
+        let named = if why.starts_with("persistence-failed") {
+            Code::PersistenceFailed
+        } else {
+            Code::RedactionFailed
+        };
+        let worse = crate::worse(exit, Exit::Infra);
+        if worse == exit {
+            (exit, format!("{reason}; also {why}"), code)
+        } else {
+            (worse, why, Some(named))
+        }
+    };
+    let mut ended = (exit, reason, code);
+    let sealed = runner
+        .wire
+        .seal(&vault)
+        .err()
+        .or_else(|| runner.wire.take_failure());
+    if let Some(why) = sealed {
+        ended = amend(ended, why);
+    }
+    match runner.summary_body(ended.0, &ended.1, meta, whole) {
         Ok(body) => {
             let _ = runner.wire.event("summary", None, body, &vault);
         }
-        Err(why) => eprintln!("webprobe: {why}"),
+        Err(why) => ended = amend(ended, why),
     }
+    let (exit, reason, code) = ended;
     let exit = match stopped {
         Ok(()) => exit,
         Err(failure) => {
@@ -938,7 +1046,12 @@ fn refused(shared: &Shared, wire: &mut Wire, id: &str, reason: &str) -> Exit {
     let _ = wire.event(
         "result",
         Some(id),
-        json!({ "status": "invalid", "code": 2, "reason": reason }),
+        json!({
+            "status": "invalid",
+            "code": 2,
+            "reason": reason,
+            "leaked_earlier": 0,
+        }),
         &vault,
     );
     decide(shared, Exit::Invalid, reason, None, None)
@@ -965,17 +1078,30 @@ fn decide(
         .with_reason(reason.to_owned())
         .with_field("verb", Value::str("session"));
     if let Some(code) = code {
-        verdict = verdict.with_field("code", Value::str(code.spelling()));
+        verdict = verdict.with_code(code);
     }
     if let Some(tree) = interrupt::lock(shared).tree.as_ref() {
         verdict = verdict.with_field("runid", Value::str(tree.id()));
     }
+    let mut manifest = None;
     if let Some(runner) = runner {
         verdict = verdict.with_field("commands", Value::int(runner.records.len() as i64));
+        manifest = Some(runner.capture_manifest.clone());
     }
     let mut run = interrupt::lock(shared);
+    if let (Some(entries), Some(recorder)) = (manifest, run.recorder.as_mut()) {
+        recorder.set_manifest(entries);
+    }
     let mut said = crate::lease::release_lease(&mut run);
+    let meters = crate::run_meters(&run);
+    if let (Some(meters), Some(provenance)) = (&meters, run.provenance.as_mut()) {
+        provenance.set_meters(meters);
+    }
+    verdict.set_meters(meters);
     said.extend(crate::persist(&mut run, &mut verdict));
+    // The exit is the verdict's after persistence: a session whose
+    // records failed redaction or landing never exits below infra.
+    let exit = verdict.exit();
     run.verdict = Some(verdict);
     for message in said {
         eprintln!("webprobe: {message}");
@@ -999,4 +1125,35 @@ fn kind_of(message: &Msg) -> &'static str {
         Msg::Violation { .. } => "a violation",
         Msg::Overflow { .. } => "an oversized line",
     }
+}
+
+/// The digest of the `init` fields that decide what a command's result
+/// says, as canonical JSON (keys sorted, no whitespace): the session's
+/// purpose, class, level and wall-clock budget, its default context's
+/// certificate stance, its guards, where saveable captures land and
+/// its served roots. The label, root, reservation and provider claims
+/// are not in it: none changes what a segment observes.
+fn init_digest(init: &Init, class: Class) -> String {
+    let mode = |mode: &dyn std::fmt::Debug| format!("{mode:?}").to_lowercase();
+    let mut serve: Vec<(&String, &String)> = init.serve.iter().map(|(n, d)| (n, d)).collect();
+    serve.sort();
+    let value = json!({
+        "capture_storage": {
+            "artifacts": init.capture_storage.artifacts,
+            "min_bytes": init.capture_storage.min_bytes,
+        },
+        "class": class.spelling(),
+        "guards": {
+            "console": mode(&init.guards.console),
+            "csp_violation": mode(&init.guards.csp_violation),
+            "external": mode(&init.guards.external),
+            "page_error": mode(&init.guards.page_error),
+        },
+        "ignore_https_errors": init.ignore_https_errors,
+        "level": init.level.clone().unwrap_or_else(|| "steps".to_owned()),
+        "purpose": init.purpose.spelling(),
+        "serve": serve,
+        "timeout_ms": init.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS),
+    });
+    crate::input::sha256(value.to_string().as_bytes())
 }

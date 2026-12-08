@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"capture-artifacts","capture_storage":{"mode":"artifacts","min_bytes":0}}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\""}
+{"v":1,"id":"c3","type":"run","kdl":"html \"css=h1\" as=heading\nhtml \"css=#marker\" inner=#true as=inside save=#false\nexpect \"${heading}\" contains \"Exec fixture\""}
+{"v":1,"id":"c4","type":"close"}

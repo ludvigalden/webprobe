@@ -1,0 +1,6 @@
+# A saved capture: the manifest entry names the file and its digest,
+# carries no inline value, and its length is the file's. The step
+# holds only the preview.
+step ok - path=page:main/1 node=html as=page type=html value="<!DOCTYPE html><html>" truncated=yes bytes=5242880 media="text/html; charset=utf-8" saved=captures/0001-page.html:9f2ce1
+step ok expect path=page:main/2 node=expect
+captured 1

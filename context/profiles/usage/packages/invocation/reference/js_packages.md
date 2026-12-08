@@ -177,6 +177,20 @@ the options answer provider calls over the session callback (see
 and defaults as the wire's `ignore_https_errors` and `guard`, sent only
 when set.
 
+### Meters, retryable and cache keys on the wire
+
+- `ready` carries `meters` for the launch scope (grant to ready).
+- Every `result` carries `retryable`, `meters` and `cache_key`.
+  `result.meters` covers the time since the previous scope ended, idle
+  time included; its `queued_ms` and `queue_bypassed` are 0 and its
+  `command_wall_ms` is the time from `accepted` to `result`. The
+  scopes sum to the summary's `meters`, which holds the whole session
+  (see `output_and_verbosity.md`).
+- `cache_key` is a string only on a `run` command that is the first
+  command after `ready`, with no secret `set`, no `env` or `provider`
+  step, no override browser and no served directory; it is `null` on
+  every other result and absent from the summary.
+
 ## vitest
 
 - `probeTest(name, kdl, options)` registers one test for one document.

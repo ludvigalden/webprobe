@@ -33,7 +33,7 @@ pub(crate) const NODES: &[NodeShape] = &[
     NodeShape::new("html")
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_RETRY_UNTIL_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()
-        .ty("ElementRead"),
+        .ty("HtmlRead"),
     NodeShape::new("value")
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_RETRY_UNTIL_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()

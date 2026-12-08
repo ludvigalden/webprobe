@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type};
 
-use super::{HostPath, Label, Locator, Show, Template, VarName};
+use super::{HostPath, HtmlTarget, Label, Locator, Show, Template, VarName};
 
 object_type! {
     exhaustive;
@@ -13,6 +13,7 @@ object_type! {
         "optional" => optional: bool,
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "as" => r#as: ::core::option::Option<VarName>,
+        "save" => save: ::core::option::Option<bool>,
         "secret" => secret: bool,
         "show" => show: Show,
     }
@@ -25,9 +26,30 @@ object_type! {
         "optional" => optional: bool,
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "as" => r#as: ::core::option::Option<VarName>,
+        "save" => save: ::core::option::Option<bool>,
         "secret" => secret: bool,
         "show" => show: Show,
         "target" => target: Locator,
+    }
+}
+
+object_type! {
+    exhaustive;
+    pub struct HtmlRead {
+        "label" => label: ::core::option::Option<Label>,
+        "optional" => optional: bool,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+        "as" => r#as: ::core::option::Option<VarName>,
+        "save" => save: ::core::option::Option<bool>,
+        "secret" => secret: bool,
+        "show" => show: Show,
+        "target" => target: ::core::option::Option<HtmlTarget>,
+        "inner" => inner: bool,
+        "outer" => outer: bool,
+        "all" => all: bool,
+        "source" => source: bool,
+        "shadow" => shadow: bool,
+        "min" => min: ::core::option::Option<u64>,
     }
 }
 
@@ -38,6 +60,7 @@ object_type! {
         "optional" => optional: bool,
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "as" => r#as: ::core::option::Option<VarName>,
+        "save" => save: ::core::option::Option<bool>,
         "secret" => secret: bool,
         "show" => show: Show,
         "target" => target: Locator,
@@ -73,6 +96,7 @@ object_type! {
         "optional" => optional: bool,
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "as" => r#as: ::core::option::Option<VarName>,
+        "save" => save: ::core::option::Option<bool>,
         "secret" => secret: bool,
         "show" => show: Show,
         "target" => target: Locator,
@@ -258,6 +282,7 @@ object_type! {
 pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <PageRead as ::kdlith_engine::Shaped>::SHAPE,
     <ElementRead as ::kdlith_engine::Shaped>::SHAPE,
+    <HtmlRead as ::kdlith_engine::Shaped>::SHAPE,
     <AttrRead as ::kdlith_engine::Shaped>::SHAPE,
     <FieldKind as ::kdlith_engine::Shaped>::SHAPE,
     <ListField as ::kdlith_engine::Shaped>::SHAPE,

@@ -394,8 +394,10 @@ fn launched(
         }
         Err(failure) => return Err(failure),
     };
+    let key = crate::cache_key::for_run(accepted, policy, &resolved);
     record(shared, |provenance| {
         provenance.set_browser(resolved.record());
+        provenance.set_cache_key(key.as_deref());
     })?;
     // Before the queue, like resolution: a run that cannot get its
     // policy holds no grant. Root callers get the rung-1 realization
@@ -658,6 +660,13 @@ pub(crate) fn leased(
     let reservation = ledger
         .reservation(&source, &key, start.declared)
         .map_err(lease::lease_failure)?;
+    let metered = webprobe_report::MeterReservation::new(
+        reservation.mem_mib,
+        reservation.millicores,
+        crate::meters::origin_of(reservation.mem_origin),
+        crate::meters::origin_of(reservation.cpu_origin),
+    );
+    interrupt::lock(shared).meters.reservation = Some(metered);
     let request = Request::new(reservation.mem_mib, reservation.millicores)
         .ok_or_else(|| Failure::infra("run: the reservation is not representable".to_owned()))?;
     let id: Ulid = start
@@ -768,6 +777,7 @@ pub(crate) fn settle(
                 provenance.set_grant(grant.record());
             }
             run.queued_ms = grant.queued_ms();
+            run.meters.granted_at = Some(std::time::Instant::now());
             run.lease = Slot::Granted(Box::new(Holding::new(grant, key.clone())));
             None
         }

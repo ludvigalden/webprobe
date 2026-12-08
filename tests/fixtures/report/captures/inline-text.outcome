@@ -1,0 +1,5 @@
+# An inline text capture: its value rides the manifest, its length is the
+# canonical encoding's, its type the text type, and no file exists.
+step ok - path=page:main/1 node=title as=title type=title value="Shop listing" bytes=12 media="text/plain; charset=utf-8" inline="Shop listing"
+step ok expect path=page:main/2 node=expect
+captured 1

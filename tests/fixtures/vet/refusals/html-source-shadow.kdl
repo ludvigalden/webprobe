@@ -1,0 +1,8 @@
+// `source=#true` is the response body: no DOM, so no shadow roots.
+probe "html-source-shadow" {
+    page {
+        goto "https://a.test/"
+        html source=#true shadow=#true as=raw
+        expect "1" eq 1
+    }
+}

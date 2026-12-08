@@ -246,6 +246,11 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("serves="))
                 .and_then(|count| count.parse::<usize>().ok()),
+            meters: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("meters="))
+                .map(str::to_owned),
             captures: row
                 .options
                 .iter()
@@ -283,6 +288,17 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("secret="))
                 .map(|values| values.split(',').map(str::to_owned).collect())
+                .unwrap_or_default(),
+            tree_secret: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("tree-secret="))
+                .map(|values| {
+                    values
+                        .split(',')
+                        .map(|value| value.replace("%20", " "))
+                        .collect()
+                })
                 .unwrap_or_default(),
             tmpfs: row
                 .options
@@ -419,6 +435,38 @@ pub fn run() -> ExitCode {
                         .map(|size| size.parse::<usize>().unwrap_or(usize::MAX))
                         .collect()
                 }),
+            gen_page: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("gen-page="))
+                .and_then(|spec| spec.split_once(':'))
+                .and_then(|(name, size)| Some((name.to_owned(), size.parse::<usize>().ok()?))),
+            capture_files: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("capture-files="))
+                .map(|rels| {
+                    rels.split(',')
+                        .filter(|rel| !rel.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                }),
+            capture_min: split_pairs(&row.options, "capture-min=", ':'),
+            capture_has: split_pairs(&row.options, "capture-has=", '~'),
+            capture_lacks: split_pairs(&row.options, "capture-lacks=", '~'),
+            capture_starts: split_pairs(&row.options, "capture-starts=", '~'),
+            capture_golden: split_pairs(&row.options, "capture-golden=", '~'),
+            capture_manifest: split_pairs(&row.options, "capture-manifest=", ':'),
+            download_meta: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("download-meta="))
+                .map(str::to_owned),
+            result_max: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("result-max="))
+                .and_then(|n| n.parse::<usize>().ok()),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -517,6 +565,11 @@ struct Case {
     limits: Vec<String>,
     /// How many `serve` records an exec case expects in run.json.
     serves: Option<usize>,
+    /// The meters the run must report: `net:REQUESTS:BYTES_IN` (the
+    /// browser's count exact, its bytes in within 5%), `http:REQUESTS:
+    /// BYTES_MIN` (the `http` step's own client) or `light` (no
+    /// counter declared).
+    meters: Option<String>,
     /// The document declares `purpose extract`: the summary's
     /// `captures_executed` must be exactly this many, run.json must say
     /// so and name the purpose, and a passing run needs one of them in
@@ -538,6 +591,35 @@ struct Case {
     /// an `http-body` artifact with the digest it holds; empty
     /// (`bodies=`) demands that no body file landed.
     bodies: Option<Vec<usize>>,
+    /// A page the harness generates into the scratch site (`root=scratch`
+    /// cases): `NAME:BYTES`, a valid HTML document padded to that size,
+    /// so no multi-megabyte fixture is committed.
+    gen_page: Option<(String, usize)>,
+    /// The saved capture files (`captures/NNNN-name.ext`) the run tree
+    /// must hold, exactly; each must be declared in `captures.ndjson`
+    /// with the sha256 and byte length of the file. Empty
+    /// (`capture-files=`) demands that none landed.
+    capture_files: Option<Vec<String>>,
+    /// `REL:N`: the saved file is at least N bytes.
+    capture_min: Vec<(String, String)>,
+    /// `REL~TEXT`: the saved file holds TEXT.
+    capture_has: Vec<(String, String)>,
+    /// `REL~TEXT`: the saved file does not hold TEXT.
+    capture_lacks: Vec<(String, String)>,
+    /// `REL~TEXT`: the saved file starts with TEXT.
+    capture_starts: Vec<(String, String)>,
+    /// `REL~NAME`: the saved file equals `drive/golden/NAME` byte for byte.
+    capture_golden: Vec<(String, String)>,
+    /// `NAME:saved` or `NAME:inline`: how `captures.ndjson` lists the
+    /// capture of that name.
+    capture_manifest: Vec<(String, String)>,
+    /// `full` or `light`: every `download` artifact carries its sha256,
+    /// byte length and url; the suggested name is the page's on full
+    /// and null on light, which has no download events.
+    download_meta: Option<String>,
+    /// `result.json` stays under this many bytes, and no step's
+    /// `observed` preview reaches 1 KiB.
+    result_max: Option<usize>,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
@@ -548,6 +630,10 @@ struct Case {
     cells_skipped: Option<i64>,
     /// Values no byte of any output or run-tree file may hold.
     secret: Vec<String>,
+    /// Values no byte of the run tree may hold, though the wire already
+    /// sent them: a secret a later command binds against an earlier
+    /// command's recorded events (a session case).
+    tree_secret: Vec<String>,
     /// A tmpfs size, in MiB, the run tree sits on: a write that does
     /// not fit fails on real i/o, the truncated file staying behind.
     tmpfs: Option<u64>,
@@ -2196,6 +2282,10 @@ fn exec_case(
     let mut root = if case.scratch_root {
         copy_tree(&canonical.join("ext"), &dir.join("ext"))?;
         copy_tree(&canonical.join("site"), &dir.join("site"))?;
+        if let Some((name, size)) = &case.gen_page {
+            let to = dir.join("site").join(name);
+            fs::write(&to, generated_page(*size)).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
         if case.certs {
             make_certs(&dir.join("certs"))?;
         }
@@ -2591,6 +2681,9 @@ fn exec_case(
     if let Some(count) = case.serves {
         check_serves(&record, count)?;
     }
+    if let Some(spec) = &case.meters {
+        check_meters(&record, &result, spec)?;
+    }
     if let Some(host) = &case.map_host {
         check_host_map(&record, host, page_port)?;
     }
@@ -2608,6 +2701,10 @@ fn exec_case(
     }
     if let Some(sizes) = &case.bodies {
         check_bodies(&runs, &result, sizes)?;
+    }
+    check_capture_files(&runs, case, fixtures)?;
+    if let Some(class) = &case.download_meta {
+        check_download_meta(&result, class)?;
     }
     if case.cells.is_some() || case.cells_skipped.is_some() {
         check_cells(&result, case.cells, case.cells_skipped)?;
@@ -3107,6 +3204,230 @@ fn check_bodies(runs: &Path, result: &Value, sizes: &[usize]) -> Result<(), Stri
     Ok(())
 }
 
+/// The `download` artifacts: digest, length and source url on both
+/// classes, the suggested name on full only.
+fn check_download_meta(result: &Value, class: &str) -> Result<(), String> {
+    fn visit<'a>(value: &'a Value, out: &mut Vec<&'a serde_json::Map<String, Value>>) {
+        match value {
+            Value::Object(map) => {
+                if map.get("kind").and_then(Value::as_str) == Some("download") {
+                    out.push(map);
+                }
+                map.values().for_each(|inner| visit(inner, out));
+            }
+            Value::Array(items) => items.iter().for_each(|item| visit(item, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    visit(result, &mut found);
+    if found.is_empty() {
+        return Err("the records declare no download artifact".to_owned());
+    }
+    for map in found {
+        let sha = map
+            .get("sha256")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("a download artifact lacks its sha256: {map:?}"));
+        }
+        if map
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .is_none_or(|n| n == 0)
+        {
+            return Err(format!("a download artifact lacks its bytes: {map:?}"));
+        }
+        let url = map.get("url").and_then(Value::as_str).unwrap_or_default();
+        if !url.contains("/data/payload") {
+            return Err(format!("a download artifact names url {url:?}"));
+        }
+        let name = map.get("suggested_name").and_then(Value::as_str);
+        match (class, name) {
+            ("full", Some(name)) if name.starts_with("payload") => {}
+            ("light", None) => {}
+            _ => return Err(format!("a {class} download suggests {name:?}")),
+        }
+    }
+    Ok(())
+}
+
+/// `key=A:B,C:D` option pairs, split at the first `sep` of each.
+fn split_pairs(options: &[String], key: &str, sep: char) -> Vec<(String, String)> {
+    options
+        .iter()
+        .find_map(|o| o.strip_prefix(key))
+        .map(|list| {
+            list.split(',')
+                .filter_map(|pair| pair.split_once(sep))
+                .map(|(a, b)| (a.to_owned(), b.replace("%20", " ")))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A valid HTML page of exactly `size` bytes: a marker paragraph, then a
+/// comment of filler lines.
+fn generated_page(size: usize) -> Vec<u8> {
+    let head = "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>generated</title></head>\n<body><p id=\"x\">big-marker</p>\n<!--";
+    let tail = "-->\n</body></html>\n";
+    let mut out = String::from(head);
+    let filler = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n";
+    while out.len() + tail.len() + filler.len() <= size {
+        out.push_str(filler);
+    }
+    while out.len() + tail.len() < size {
+        out.push('.');
+    }
+    out.push_str(tail);
+    out.into_bytes()
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The saved capture files of the run tree against `captures.ndjson`:
+/// the files present are exactly the ones the case names, each declared
+/// there with its own digest and byte length, and the file contents
+/// meet the case's needles and golden files.
+fn check_capture_files(runs: &Path, case: &Case, fixtures: &Path) -> Result<(), String> {
+    let wants_files = case.capture_files.is_some()
+        || !case.capture_manifest.is_empty()
+        || case.result_max.is_some();
+    if !wants_files {
+        return Ok(());
+    }
+    let manifest = run_text(runs, "captures.ndjson")?;
+    let mut entries = Vec::new();
+    for line in manifest.lines().filter(|line| !line.trim().is_empty()) {
+        let entry: Value =
+            serde_json::from_str(line).map_err(|e| format!("captures.ndjson: {e}"))?;
+        entries.push(entry);
+    }
+    let result_path = run_text_path(runs, "result.json")?;
+    let run_dir = result_path
+        .parent()
+        .ok_or("result.json has no directory")?
+        .to_path_buf();
+    if let Some(max) = case.result_max {
+        let size = fs::metadata(&result_path).map_err(|e| e.to_string())?.len() as usize;
+        if size >= max {
+            return Err(format!("result.json is {size} bytes, want under {max}"));
+        }
+        let result = run_file(runs, "result.json")?;
+        fn previews(value: &Value, out: &mut Vec<usize>) {
+            match value {
+                Value::Object(map) => {
+                    for (key, inner) in map {
+                        if key == "observed"
+                            && let Some(text) = inner.as_str()
+                        {
+                            out.push(text.len());
+                        }
+                        previews(inner, out);
+                    }
+                }
+                Value::Array(items) => items.iter().for_each(|item| previews(item, out)),
+                _ => {}
+            }
+        }
+        let mut lengths = Vec::new();
+        previews(&result, &mut lengths);
+        if let Some(long) = lengths.iter().find(|len| **len >= 1024) {
+            return Err(format!("a step preview is {long} bytes, want under 1024"));
+        }
+    }
+    let captures_dir = run_dir.join("captures");
+    let mut present: Vec<String> = fs::read_dir(&captures_dir)
+        .map(|dir| {
+            dir.flatten()
+                .map(|entry| format!("captures/{}", entry.file_name().to_string_lossy()))
+                .collect()
+        })
+        .unwrap_or_default();
+    present.sort();
+    if let Some(wanted) = &case.capture_files {
+        let mut wanted = wanted.clone();
+        wanted.sort();
+        if present != wanted {
+            return Err(format!("captures/ holds {present:?}, want {wanted:?}"));
+        }
+    }
+    for rel in &present {
+        let bytes = fs::read(run_dir.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        let declared = entries
+            .iter()
+            .find(|entry| entry["rel"].as_str() == Some(rel))
+            .ok_or_else(|| format!("captures.ndjson declares no {rel}"))?;
+        let digest = hex_sha256(&bytes);
+        if declared["sha256"].as_str() != Some(&digest) {
+            return Err(format!(
+                "{rel} digests {digest}, captures.ndjson says {}",
+                declared["sha256"]
+            ));
+        }
+        if declared["bytes"].as_u64() != Some(bytes.len() as u64) {
+            return Err(format!(
+                "{rel} is {} bytes, captures.ndjson says {}",
+                bytes.len(),
+                declared["bytes"]
+            ));
+        }
+    }
+    for (name, how) in &case.capture_manifest {
+        let entry = entries
+            .iter()
+            .find(|entry| entry["name"].as_str() == Some(name))
+            .ok_or_else(|| format!("captures.ndjson lists no capture {name:?}"))?;
+        let saved = !entry["rel"].is_null();
+        if saved != (how == "saved") {
+            return Err(format!("capture {name:?} is {entry}, want {how}"));
+        }
+    }
+    let file = |rel: &str| -> Result<Vec<u8>, String> {
+        fs::read(run_dir.join(rel)).map_err(|e| format!("{rel}: {e}"))
+    };
+    for (rel, min) in &case.capture_min {
+        let min: usize = min.parse().map_err(|_| format!("capture-min {min:?}"))?;
+        let len = file(rel)?.len();
+        if len < min {
+            return Err(format!("{rel} is {len} bytes, want at least {min}"));
+        }
+    }
+    for (rel, text) in &case.capture_has {
+        if !String::from_utf8_lossy(&file(rel)?).contains(text.as_str()) {
+            return Err(format!("{rel} lacks {text:?}"));
+        }
+    }
+    for (rel, text) in &case.capture_lacks {
+        if String::from_utf8_lossy(&file(rel)?).contains(text.as_str()) {
+            return Err(format!("{rel} holds {text:?}"));
+        }
+    }
+    for (rel, text) in &case.capture_starts {
+        if !String::from_utf8_lossy(&file(rel)?).starts_with(text.as_str()) {
+            return Err(format!("{rel} does not start with {text:?}"));
+        }
+    }
+    for (rel, golden) in &case.capture_golden {
+        let want = fs::read(fixtures.join("golden").join(golden))
+            .map_err(|e| format!("golden/{golden}: {e}"))?;
+        let got = file(rel)?;
+        if got != want {
+            return Err(format!(
+                "{rel} differs from golden/{golden}: got {:?}",
+                String::from_utf8_lossy(&got)
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every artifact of one kind the records declare, as (rel, sha256),
 /// sorted and deduplicated by rel.
 fn declared_artifacts(result: &Value, kind: &str) -> Vec<(String, String)> {
@@ -3261,6 +3582,180 @@ fn check_serve_health(record: &Value) -> Result<(), String> {
 /// What run.json's serve records must hold, and what must be gone once
 /// the run ended: origins on `*.localhost` ports below the ephemeral
 /// window, children in the grant's scope, and no listener left.
+/// A session's wall time is partitioned: `ready` plus every `result`
+/// plus the tail after the last result is the summary's whole, and the
+/// same holds for the CPU time. A command's queue wait is zero, its
+/// command wall time inside its scope, and its charge exact.
+fn check_partition(
+    ready: Option<&Value>,
+    results: &[Value],
+    summary: Option<&Value>,
+    commands: usize,
+) -> Result<(), String> {
+    let ready = ready.ok_or("ready carries no meters")?;
+    let summary = summary.ok_or("summary carries no meters")?;
+    if results.len() != commands {
+        return Err(format!(
+            "{} of {commands} results carry meters",
+            results.len()
+        ));
+    }
+    let field = |meters: &Value, key: &str| -> Result<u64, String> {
+        meters
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("meters.{key} is not a number in {meters}"))
+    };
+    let mut wall = field(ready, "browser_wall_ms")?;
+    for meters in results {
+        let scope = field(meters, "browser_wall_ms")?;
+        wall += scope;
+        if field(meters, "queued_ms")? != 0 || field(meters, "queue_bypassed")? != 0 {
+            return Err(format!("a command scope has a queue wait: {meters}"));
+        }
+        if field(meters, "command_wall_ms")? > scope {
+            return Err(format!("a command outlasts its scope: {meters}"));
+        }
+        let mem = meters["reservation"]["mem_mib"].as_u64().unwrap_or(0);
+        if field(meters, "mem_mib_ms")? != mem * scope {
+            return Err(format!("a command's charge is not exact: {meters}"));
+        }
+    }
+    let whole = field(summary, "browser_wall_ms")?;
+    if wall > whole {
+        return Err(format!(
+            "the scopes sum to {wall} ms, past the whole {whole}"
+        ));
+    }
+    if let (Some(first), Some(whole)) = (ready["cpu_usec"].as_u64(), summary["cpu_usec"].as_u64()) {
+        let spent: u64 = results.iter().filter_map(|m| m["cpu_usec"].as_u64()).sum();
+        if first + spent > whole {
+            return Err(format!(
+                "the scopes' CPU {} exceeds the whole {whole}",
+                first + spent
+            ));
+        }
+    }
+    // Network and `http` step counters partition the same way: each
+    // scope's share is a difference of cumulative readings.
+    for (path, key) in [
+        ("net", "requests"),
+        ("net", "bytes_in"),
+        ("http_step", "requests"),
+        ("http_step", "bytes_in"),
+    ] {
+        let part = |meters: &Value| meters[path][key].as_u64();
+        if let (Some(first), Some(total)) = (part(ready), part(summary)) {
+            let spent: u64 = results.iter().filter_map(part).sum();
+            if first + spent > total {
+                return Err(format!(
+                    "{path}.{key}: the scopes sum to {}, past the whole {total}",
+                    first + spent
+                ));
+            }
+        }
+    }
+    let commands_wall: u64 = results
+        .iter()
+        .filter_map(|meters| meters["command_wall_ms"].as_u64())
+        .sum();
+    if field(summary, "command_wall_ms")? != commands_wall {
+        return Err("the summary's command wall time is not the commands' sum".to_owned());
+    }
+    Ok(())
+}
+
+/// The run's meters (`run.json` and the summary alike), judged against
+/// what the case's page is known to cost.
+fn check_meters(record: &Value, result: &Value, spec: &str) -> Result<(), String> {
+    let meters = record
+        .get("meters")
+        .filter(|meters| meters.is_object())
+        .ok_or("run.json carries no meters object")?;
+    let summary = result
+        .get("verdict")
+        .and_then(|verdict| verdict.get("summary"))
+        .and_then(|summary| summary.get("meters"));
+    if summary != Some(meters) {
+        return Err("the summary's meters differ from run.json's".to_owned());
+    }
+    let number = |value: &Value, path: &[&str]| -> Result<u64, String> {
+        path.iter()
+            .try_fold(value, |at, key| at.get(*key))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("meters.{} is not a number", path.join(".")))
+    };
+    // The charge, in every class: exact product of two integers.
+    let wall = number(meters, &["browser_wall_ms"])?;
+    let mem = number(meters, &["reservation", "mem_mib"])?;
+    let charge = number(meters, &["mem_mib_ms"])?;
+    if charge != mem * wall {
+        return Err(format!("mem_mib_ms {charge} is not {mem} * {wall}"));
+    }
+    let mut parts = spec.split(':');
+    match parts.next() {
+        Some("light") => {
+            if !meters["net"].is_null() || meters["net_counted"] != "unavailable" {
+                return Err(format!(
+                    "a light run's net is {} counted {}",
+                    meters["net"], meters["net_counted"]
+                ));
+            }
+        }
+        Some("net") => {
+            let want = |part: Option<&str>| {
+                part.and_then(|text| text.parse::<u64>().ok())
+                    .ok_or_else(|| format!("meters={spec} is not net:REQUESTS:BYTES_IN"))
+            };
+            let requests = want(parts.next())?;
+            let bytes = want(parts.next())?;
+            if meters["net_counted"] != "cdp-network-events" {
+                return Err(format!("net_counted is {}", meters["net_counted"]));
+            }
+            let seen = number(meters, &["net", "requests"])?;
+            if seen != requests {
+                return Err(format!("net.requests is {seen}, want exactly {requests}"));
+            }
+            let received = number(meters, &["net", "bytes_in"])?;
+            if received.abs_diff(bytes) * 20 > bytes {
+                return Err(format!(
+                    "net.bytes_in is {received}, want {bytes} within 5%"
+                ));
+            }
+            let origins = meters["net"]["by_origin"]
+                .as_array()
+                .ok_or("net.by_origin is not a list")?;
+            let summed: u64 = origins
+                .iter()
+                .filter_map(|origin| origin["bytes_in"].as_u64())
+                .sum();
+            if summed != received {
+                return Err(format!("by_origin sums {summed} bytes, net has {received}"));
+            }
+        }
+        Some("http") => {
+            let want = |part: Option<&str>| {
+                part.and_then(|text| text.parse::<u64>().ok())
+                    .ok_or_else(|| format!("meters={spec} is not http:REQUESTS:BYTES_MIN"))
+            };
+            let requests = want(parts.next())?;
+            let minimum = want(parts.next())?;
+            let seen = number(meters, &["http_step", "requests"])?;
+            if seen != requests {
+                return Err(format!("http_step.requests is {seen}, want {requests}"));
+            }
+            let received = number(meters, &["http_step", "bytes_in"])?;
+            if received < minimum || received > minimum + minimum / 20 {
+                return Err(format!(
+                    "http_step.bytes_in is {received}, want {minimum} to +5%"
+                ));
+            }
+        }
+        _ => return Err(format!("meters={spec} is not net, http or light")),
+    }
+    Ok(())
+}
+
 fn check_serves(record: &Value, count: usize) -> Result<(), String> {
     let serves = record
         .get("serves")
@@ -3813,9 +4308,22 @@ fn session_case(
     let mut durations: Vec<Option<i64>> = Vec::new();
     let mut summary_exit: Option<i64> = None;
     let mut step_nodes: Vec<String> = Vec::new();
+    let mut ready_meters: Option<Value> = None;
+    let mut result_meters: Vec<Value> = Vec::new();
+    let mut summary_meters: Option<Value> = None;
+    let mut result_keys: Vec<Value> = Vec::new();
     for line in stdout.lines() {
         let value: Value = serde_json::from_str(line)
             .map_err(|e| format!("the wire line {line:?} is not JSON: {e}"))?;
+        match value.get("type").and_then(Value::as_str) {
+            Some("ready") => ready_meters = value.get("meters").cloned(),
+            Some("result") => {
+                result_meters.extend(value.get("meters").cloned());
+                result_keys.push(value.get("cache_key").cloned().unwrap_or(Value::Null));
+            }
+            Some("summary") => summary_meters = value.get("meters").cloned(),
+            _ => {}
+        }
         let kind = value
             .get("type")
             .and_then(Value::as_str)
@@ -3869,6 +4377,39 @@ fn session_case(
         return Err(format!("step events {step_nodes:?}, want {want:?}"));
     }
     stdout_tokens(case, &stdout)?;
+    if case.meters.as_deref() == Some("partition") {
+        // The session's own `run.json` carries the whole, not null.
+        let runs = state.join("webprobe").join("runs");
+        let mut whole: Option<Value> = None;
+        for entry in fs::read_dir(&runs).map_err(|e| format!("{}: {e}", runs.display()))? {
+            let path = entry.map_err(|e| e.to_string())?.path().join("run.json");
+            if let Ok(bytes) = fs::read(&path) {
+                let record: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                if record.get("verb").and_then(Value::as_str) == Some("session") {
+                    whole = record.get("meters").cloned();
+                }
+            }
+        }
+        if whole.as_ref() != summary_meters.as_ref() || summary_meters.is_none() {
+            return Err(format!(
+                "session run.json meters {whole:?} differ from the summary's {summary_meters:?}"
+            ));
+        }
+        check_partition(
+            ready_meters.as_ref(),
+            &result_meters,
+            summary_meters.as_ref(),
+            statuses.len(),
+        )?;
+        // The first command starts from clean state: a managed browser
+        // gives its `run` a key; the later `run` and the `vars` none.
+        let keyed: Vec<bool> = result_keys.iter().map(Value::is_string).collect();
+        if keyed != [true, false, false] {
+            return Err(format!(
+                "result cache_keys {result_keys:?}, want a key on the first alone"
+            ));
+        }
+    }
     // The interrupted result answered within the bound the row names:
     // promptness against the cancelled wait's own, much longer timeout.
     if let Some(bound) = case.prompt_ms {
@@ -3929,6 +4470,9 @@ fn session_case(
         }
         if !case.run_json.is_empty() && !record.to_string().contains(&case.run_json) {
             return Err(format!("run.json lacks {:?}: {record}", case.run_json));
+        }
+        for value in &case.tree_secret {
+            check_secret(value, &[], "", &runs)?;
         }
         // A session's step records live in its events stream, always
         // at trace level, whatever the wire's init level admitted.

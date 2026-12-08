@@ -101,13 +101,21 @@ pub(super) struct Runner<'a> {
     pub(super) records: Vec<CommandRecord>,
     /// Every step record the session ran, for its own summary.
     pub(super) report: webprobe_report::Run,
-    /// Every event the session recorded, for the end-of-session leak
-    /// scan.
+    /// Every event the session recorded, scrubbed when it was kept, for
+    /// the end-of-session leak scan.
     pub(super) events: Vec<Event>,
     /// Checks that reached evaluation across the whole session.
     pub(super) checks_executed: usize,
     /// What the session declared it is for at `init`.
     pub(super) purpose: webprobe_report::Purpose,
+    /// Every command's capture manifest elements, in wire order, their
+    /// step paths prefixed with the command that ran them.
+    pub(super) capture_manifest: Vec<webprobe_report::CaptureEntry>,
+    /// The latest command's own manifest elements, as its `result`
+    /// carries them: `seq` is the wire's own for the step event.
+    pub(super) command_captures: Vec<webprobe_report::CaptureEntry>,
+    /// Where a saveable capture lands: the session's `init` choice.
+    pub(super) capture_storage: webprobe_plan::CaptureStorage,
     /// Required captures that executed across the whole session.
     pub(super) captures_executed: usize,
     /// The provider names the client claimed at init; a claim wins over
@@ -124,6 +132,35 @@ pub(super) struct Runner<'a> {
     pub(super) subprocess: Option<webprobe_provider::subprocess::Subprocess<'a>>,
     /// The provider call ids minted so far, `p1`, `p2`, ….
     pub(super) provider_seq: u64,
+    /// The vault's generation when the command in hand began:
+    /// the wire transcript is scanned at its end only if more are held.
+    pub(super) vault_mark: u64,
+    /// A recorded event the vault could not clean: the command ends as
+    /// infrastructure, by name, instead of storing it.
+    pub(super) scrub_failed: bool,
+    /// The reading at the end of the previous meter scope (`ready`, or
+    /// the previous `result`); `None` once no grant is held.
+    pub(super) meter_cursor: Option<crate::meters::Reading>,
+    /// When the command in hand was accepted.
+    pub(super) command_started: Option<Instant>,
+    /// What the commands spent between `accepted` and `result`, summed.
+    pub(super) command_wall_ms: u64,
+    /// The browser the session launched, for a command's `cache_key`:
+    /// class, engine, version, variant; `None` where unknown.
+    pub(super) cache_browser: Option<(String, String, String, Option<String>)>,
+    pub(super) browser_overridden: bool,
+    /// The session serves directories.
+    pub(super) served: bool,
+    /// The digest of the session's result-affecting `init` fields.
+    pub(super) init_digest: String,
+    /// No command has ended yet: the browser is in clean state.
+    pub(super) clean: bool,
+    /// The command in hand: its secret `set`, its plain `set`
+    /// pairs, and the key its segment derived.
+    pub(super) command_secret: bool,
+    pub(super) command_sets: Vec<(String, String)>,
+    pub(super) command_key: Option<String>,
+    pub(super) is_run: bool,
 }
 
 impl Runner<'_> {
@@ -141,13 +178,35 @@ impl Runner<'_> {
                 let _ = recorder.emit(event.clone());
             }
         }
-        self.events.push(event.clone());
+        self.keep(event);
         self.wire.note(event, &self.vault());
+    }
+
+    /// Keep one event for the session's own scans, scrubbed against the
+    /// vault as it stands: a later change to a kept event can then only
+    /// come from a secret bound later.
+    fn keep(&mut self, event: &Event) {
+        let mut event = event.clone();
+        if self.vault().scrub(&mut event).is_err() {
+            self.scrub_failed = true;
+            return;
+        }
+        self.events.push(event);
     }
 
     /// One `run` command: bind its `set` values, then the segment
     /// pipeline.
     pub(super) fn run(&mut self, id: &str, kdl: &str, set: &[(String, String, bool)]) -> Status {
+        self.command_started = Some(Instant::now());
+        self.vault_mark = self.vault().generation();
+        self.is_run = true;
+        self.command_key = None;
+        self.command_secret = set.iter().any(|(_, _, secret)| *secret);
+        self.command_sets = set
+            .iter()
+            .filter(|(_, _, secret)| !secret)
+            .map(|(name, value, _)| (name.clone(), value.clone()))
+            .collect();
         // A wire `set` binds like a document `set`: it persists, and it
         // may replace a name an earlier command persisted. The scope as
         // it stood comes back if the segment never ran.
@@ -191,6 +250,10 @@ impl Runner<'_> {
         args: &[(String, Value)],
         children: &[Value],
     ) -> Status {
+        self.command_started = Some(Instant::now());
+        self.vault_mark = self.vault().generation();
+        self.is_run = false;
+        self.command_key = None;
         match lower::op(&self.table, op, args, children) {
             Ok(text) => self.segment(id, &text),
             Err(error) => self.invalid(id, &[format!("op {op:?}: {error}")]),
@@ -199,6 +262,10 @@ impl Runner<'_> {
 
     /// One `vars` command: read bindings back, their secrets redacted.
     pub(super) fn vars(&mut self, id: &str, names: &[String]) -> Status {
+        self.command_started = Some(Instant::now());
+        self.vault_mark = self.vault().generation();
+        self.is_run = false;
+        self.command_key = None;
         let vault = self.vault();
         let mut values = serde_json::Map::new();
         for name in names {
@@ -219,8 +286,7 @@ impl Runner<'_> {
             "read".to_owned(),
             json!({ "vars": Value::Object(values) }),
             0,
-        );
-        Status::Pass
+        )
     }
 
     /// The segment pipeline both `run` and `op` walk: persist, accept,
@@ -310,8 +376,8 @@ impl Runner<'_> {
             &webprobe_driver::LIGHT,
             Some(self.plan_class),
         );
-        let mut program = match lowered {
-            Ok(plan) => plan.program().clone(),
+        let (mut program, imported) = match lowered {
+            Ok(plan) => (plan.program().clone(), plan.imported().to_vec()),
             Err(webprobe_plan::LowerError::Refused(refusals)) => {
                 let said: Vec<String> = refusals
                     .iter()
@@ -361,6 +427,22 @@ impl Runner<'_> {
                 return self.invalid(id, &said);
             }
         };
+        if self.is_run {
+            let imports = crate::cache_key::import_digests(&imported, &self.root);
+            self.command_key = crate::cache_key::for_command(&crate::cache_key::CommandFacts {
+                program: &program,
+                digest: &crate::input::sha256(text.as_bytes()),
+                hosts: &hosts,
+                sets: &self.command_sets,
+                secret_set: self.command_secret,
+                browser: self.cache_browser.as_ref(),
+                browser_overridden: self.browser_overridden,
+                served: self.served,
+                imports: imports.as_deref(),
+                init_sha256: &self.init_digest,
+                not_clean: !self.clean,
+            });
+        }
         let shown = copy.to_string_lossy().into_owned();
         let files = crate::host_files(&hosts, &|path: &str| {
             if path == shown {
@@ -466,6 +548,7 @@ impl Runner<'_> {
             browser: Some(self.browser.clone()),
             host_map: &[],
             front: None,
+            capture_storage: self.capture_storage,
         };
         interrupt::lock(self.shared).session_running = Some(id.to_owned());
         // A stale trip from an earlier command must not cut this one's
@@ -482,9 +565,20 @@ impl Runner<'_> {
         let elapsed = elapsed_ms(started);
         match walked {
             Ok(vetted) => {
-                let status = self.stream(id, &vetted);
-                let body = self.result_body(&vetted);
-                self.result(id, status, status.spelling().to_owned(), body, elapsed);
+                let status = match self.stream(id, &vetted) {
+                    Ok(status) => status,
+                    // Entries a scrub could not clean are never emitted:
+                    // the command ends as infrastructure, by name.
+                    Err(failure) => return self.infra(id, failure, started),
+                };
+                let withheld = self.withhold_files();
+                let mut body = self.result_body(&vetted);
+                // The files this command's read-back withheld, whichever
+                // command saved them; earlier `result` lines were already
+                // sent and cannot be recalled, so this names what they
+                // list that is no longer on disk.
+                body["withheld"] = json!(withheld);
+                let status = self.result(id, status, status.spelling().to_owned(), body, elapsed);
                 if let Some(summary) = vetted.verdict.summary() {
                     self.checks_executed += summary.counts.checks.executed();
                     self.captures_executed += summary.captures_executed;
@@ -493,6 +587,9 @@ impl Runner<'_> {
                 status
             }
             Err(failure) => {
+                // A read-back that withheld files before the failure still
+                // applies to the session's own records.
+                let _ = self.withhold_files();
                 let status = match Failure::session_abort(&failure) {
                     crate::SessionAbort::Cancelled | crate::SessionAbort::Deadline => {
                         Status::Interrupted
@@ -504,24 +601,70 @@ impl Runner<'_> {
                     id,
                     status,
                     message.clone(),
-                    json!({ "precedence_reason": message }),
+                    json!({
+                        "precedence_reason": message,
+                        "retryable": failure.retryable(failure.exit.retryable_default()),
+                    }),
                     elapsed,
-                );
-                status
+                )
             }
         }
+    }
+
+    /// Apply the files the latest read-back withheld to the session's
+    /// own records: the manifest, the accumulated report, the recorded
+    /// events and the run tree's recorder. Returns the withheld `rel`s.
+    fn withhold_files(&mut self) -> Vec<String> {
+        let withheld = std::mem::take(&mut self.scope.withheld);
+        for rel in &withheld {
+            for entry in self
+                .capture_manifest
+                .iter_mut()
+                .chain(self.command_captures.iter_mut())
+            {
+                if entry.rel.as_deref() == Some(rel.as_str()) {
+                    entry.rel = None;
+                    entry.sha256 = None;
+                    entry.inline = None;
+                }
+            }
+            self.report.withhold(rel);
+            for event in &mut self.events {
+                if let Event::Step(step) = event {
+                    step.withhold(rel);
+                }
+            }
+            if let Some(recorder) = interrupt::lock(self.shared).recorder.as_mut() {
+                recorder.withhold(rel);
+            }
+        }
+        withheld
     }
 
     /// Stream a walked segment's events, then decide its status from
     /// the exit function over its records: a segment that ran steps
     /// but no checks is a pass, not a vacuity.
-    fn stream(&mut self, id: &str, vetted: &Vetted) -> Status {
+    fn stream(&mut self, id: &str, vetted: &Vetted) -> Result<Status, Failure> {
         let vault = self.vault();
+        let mut made = Self::command_captures(id, vetted, &vault)?;
+        // A step the level keeps off the wire has no wire number: its
+        // element carries no `seq`, never a segment-local one.
+        for entry in &mut made {
+            entry.seq = None;
+        }
         for event in &vetted.events {
             match event {
                 Event::Step(step) => {
                     if self.level.admits(event.grade()) {
-                        self.wire.step(id, step, &vault);
+                        // The manifest element of a step on the wire
+                        // carries the number the event was written under,
+                        // and none when nothing was written.
+                        if let Some(wire_seq) = self.wire.step(id, step, &vault) {
+                            let path = format!("cmd:{id}/{}", step.detail().path);
+                            if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
+                                entry.seq = Some(wire_seq);
+                            }
+                        }
                     }
                     {
                         let mut run = interrupt::lock(self.shared);
@@ -529,7 +672,7 @@ impl Runner<'_> {
                             let _ = recorder.emit(event.clone());
                         }
                     }
-                    self.events.push(event.clone());
+                    self.keep(event);
                     self.report.push((**step).clone());
                 }
                 other @ (Event::Note(_) | Event::Progress(_))
@@ -542,12 +685,16 @@ impl Runner<'_> {
                     if let Some(recorder) = run.recorder.as_mut() {
                         let _ = recorder.emit(other.clone());
                     }
-                    self.events.push(other.clone());
+                    self.keep(other);
                 }
             }
         }
+        // The step events carried their wire numbers; the command's
+        // elements join the session's manifest.
+        self.command_captures.clone_from(&made);
+        self.capture_manifest.extend(made);
         let verdict = &vetted.verdict;
-        match verdict.exit() {
+        Ok(match verdict.exit() {
             Exit::Pass => Status::Pass,
             Exit::Fail => Status::Fail,
             Exit::Error => Status::Error,
@@ -564,7 +711,37 @@ impl Runner<'_> {
                 }
             }
             _ => Status::Infra,
-        }
+        })
+    }
+
+    /// The capture manifest elements one command made, its id on each
+    /// step path as the wire's step events carry it.
+    /// Every entry passes the vault before it reaches the wire, the
+    /// run tree or the manifest: no inline value leaves unredacted.
+    fn command_captures(
+        id: &str,
+        vetted: &Vetted,
+        vault: &SecretVault,
+    ) -> Result<Vec<webprobe_report::CaptureEntry>, Failure> {
+        let mut entries: Vec<webprobe_report::CaptureEntry> =
+            vetted.verdict.summary().map_or_else(Vec::new, |summary| {
+                summary
+                    .captures
+                    .iter()
+                    .cloned()
+                    .map(|mut entry| {
+                        entry.step = format!("cmd:{id}/{}", entry.step);
+                        entry
+                    })
+                    .collect()
+            });
+        vault.scrub_captures(&mut entries).map_err(|_| {
+            Failure::coded(
+                webprobe_report::Code::RedactionFailed,
+                "secret bytes survived redaction in the capture manifest".to_owned(),
+            )
+        })?;
+        Ok(entries)
     }
 
     /// The `result` payload of a walked segment: its own counts,
@@ -573,6 +750,9 @@ impl Runner<'_> {
         let Some(summary) = vetted.verdict.summary() else {
             return json!({ "bindings": self.scope.names() });
         };
+        let captures: Value =
+            serde_json::from_str(&webprobe_report::captures_array(&self.command_captures))
+                .unwrap_or_else(|_| json!([]));
         let checks = summary.counts.checks;
         let elisions = summary.elisions;
         json!({
@@ -594,21 +774,86 @@ impl Runner<'_> {
             },
             "bindings": self.scope.names(),
             "precedence_reason": vetted.verdict.reason(),
+            "captures": captures,
+            "retryable": vetted.verdict.retryable(),
         })
+    }
+
+    /// Close the meter scope that ends at this moment and return its
+    /// meters: from the end of the previous scope to now, the idle time
+    /// before the command charged to it, the cumulative counters
+    /// differenced so the scopes sum to the whole. `result` calls it
+    /// for every command; the `reset` command (W6) takes its scope the
+    /// same way, by emitting its result after its teardown.
+    pub(super) fn close_command_scope(&mut self) -> Option<webprobe_report::Meters> {
+        let wall = self.command_started.take().map_or(0, elapsed_ms);
+        let previous = self.meter_cursor.clone()?;
+        let net = self.page.as_ref().and_then(CdpPage::net_counts);
+        let closed = {
+            let run = interrupt::lock(self.shared);
+            crate::meters::close_command_scope(&run, &previous, net, wall)
+        };
+        let (now, meters) = closed?;
+        self.meter_cursor = Some(now);
+        self.command_wall_ms += wall;
+        Some(meters)
     }
 
     /// Emit one command's result, the last event for its id, and
     /// record it for the session's own exit.
-    fn result(&mut self, id: &str, status: Status, reason: String, extra: Value, duration_ms: u64) {
+    fn result(
+        &mut self,
+        id: &str,
+        status: Status,
+        reason: String,
+        extra: Value,
+        duration_ms: u64,
+    ) -> Status {
+        let meters = self.close_command_scope();
+        // A transcript or record failure ends the command as
+        // infrastructure, by name. Otherwise a secret this command bound
+        // may already stand in earlier wire lines, which cannot be
+        // recalled: each such line has leaked, so the command fails, and
+        // the transcript is rewritten so no line is counted twice. Every
+        // command arm ends here, so no leak goes unattributed.
+        let (leaked, status, reason, failure) = self.wire_leaks(status, reason);
+        let mut extra = extra;
+        if let Some(why) = failure {
+            extra = json!({ "reason": why, "retryable": true });
+        }
+        self.report.leak_hits(leaked);
+        // The command's `cache_key`: a `run` command's, when its
+        // segment reached the key, else `null`. Any command ends clean
+        // state.
+        let cache_key = if self.is_run {
+            self.command_key.take()
+        } else {
+            None
+        };
+        self.clean = false;
+        self.is_run = false;
         let mut body = json!({
+            "cache_key": cache_key,
+            "leaked_earlier": leaked,
             "status": status.spelling(),
             "code": status.code(),
             "duration_ms": duration_ms,
+            "retryable": matches!(status, Status::Infra | Status::Interrupted),
         });
         if let (Some(target), Some(source)) = (body.as_object_mut(), extra.as_object()) {
             for (name, value) in source {
                 target.insert(name.clone(), value.clone());
             }
+        }
+        if let Some(meters) = meters
+            && let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(&meters))
+        {
+            body["meters"] = value;
+        }
+        // Every result type lists its captures, an empty array when it
+        // made none.
+        if body.get("captures").is_none() {
+            body["captures"] = json!([]);
         }
         let _ = self.wire.event("result", Some(id), body, &self.vault());
         self.records.push(CommandRecord {
@@ -616,6 +861,42 @@ impl Runner<'_> {
             status,
             reason,
         });
+        status
+    }
+
+    /// What the wire transcript says about this command: how many of its
+    /// lines held a form of a secret bound during the command (`0`
+    /// without a scan: no secret was bound), the status that follows,
+    /// and the failure that made it infrastructure, if any.
+    fn wire_leaks(
+        &mut self,
+        status: Status,
+        reason: String,
+    ) -> (u32, Status, String, Option<String>) {
+        let failed = self.wire.take_failure().or_else(|| {
+            std::mem::take(&mut self.scrub_failed).then(|| {
+                "redaction-failed: secret bytes survived redaction in a recorded event".to_owned()
+            })
+        });
+        if let Some(why) = failed {
+            return (0, Status::Infra, why.clone(), Some(why));
+        }
+        let vault = self.vault();
+        if vault.generation() == self.vault_mark {
+            return (0, status, reason, None);
+        }
+        self.vault_mark = vault.generation();
+        match self.wire.rescrub(&vault, false) {
+            Ok(0) => (0, status, reason, None),
+            Ok(leaked) if matches!(status, Status::Pass | Status::Vacuous) => (
+                leaked,
+                Status::Fail,
+                format!("{leaked} earlier wire line(s) held a secret this command bound"),
+                None,
+            ),
+            Ok(leaked) => (leaked, status, reason, None),
+            Err(why) => (0, Status::Infra, why.clone(), Some(why)),
+        }
     }
 
     /// A command the session refused before the browser: its result is
@@ -627,8 +908,7 @@ impl Runner<'_> {
             format!("{} refusals", refusals.len()),
             json!({ "refusals": refusals }),
             0,
-        );
-        Status::Invalid
+        )
     }
 
     /// A command the infrastructure failed: session-fatal, so the
@@ -640,10 +920,9 @@ impl Runner<'_> {
             id,
             Status::Infra,
             message.clone(),
-            json!({ "reason": message }),
+            json!({ "reason": message, "retryable": failure.retryable(true) }),
             duration,
-        );
-        Status::Infra
+        )
     }
 
     /// The end-of-session summary event's body: the whole session's
@@ -654,13 +933,17 @@ impl Runner<'_> {
         exit: Exit,
         reason: &str,
         meta: RunMeta,
+        meters: webprobe_report::Meters,
     ) -> Result<Value, String> {
         let vault = self.vault();
         let bound = vault.len() as u32;
-        let hits = vault
+        let scanned = vault
             .scan(&self.events)
             .map_err(|_| "secret bytes survived redaction".to_owned())?;
-        self.report.leak_hits(hits);
+        self.report.leak_hits(scanned);
+        // The earlier leaks the commands counted stand beside the end
+        // scan's: the summary's leak scan names them all.
+        let hits = self.report.leak_hit_count();
         let leak = if bound == 0 {
             webprobe_report::LeakScan::NotApplicable
         } else if hits > 0 {
@@ -671,15 +954,24 @@ impl Runner<'_> {
         let mut meta = meta;
         meta.leak_scan = Some(leak);
         meta.secrets_bound = Some(bound);
-        let (_, summary) = self
+        let (_, mut summary) = self
             .report
             .summary(meta)
             .map_err(|why| format!("the outcome model refused the session: {why}"))?;
+        // The session's manifest is every command's own elements, in
+        // wire order, not the accumulated report's re-numbered ones.
+        summary.captures.clone_from(&self.capture_manifest);
+        vault
+            .scrub_captures(&mut summary.captures)
+            .map_err(|_| "secret bytes survived redaction in the capture manifest".to_owned())?;
         let mut body: Value = serde_json::from_str(&webprobe_report::summary_object(&summary))
             .map_err(|error| error.to_string())?;
         body["exit_code"] = json!(exit.code());
         body["exit_name"] = json!(exit.name());
         body["precedence_reason"] = json!(reason);
+        if let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(&meters)) {
+            body["meters"] = value;
+        }
         let mut by_status = serde_json::Map::new();
         for record in &self.records {
             let spelling = record.status.spelling();
@@ -702,6 +994,8 @@ pub(super) enum Abort {
     InputTooLarge,
     SignalLike,
     Deadline,
+    /// A wire line could not be redacted and was withheld.
+    Redaction,
 }
 
 /// The session's provider transport: a claimed name goes to the client
@@ -744,10 +1038,12 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
         // The inputs reach the client in clear — the client is the
         // provider here, the one party that needs them; the event never
         // enters the run tree's records.
-        let vault = SecretVault::new();
+        let held = interrupt::lock(self.shared).secrets.clone();
+        // The wire line is in clear; the transcript keeps it redacted,
+        // and a redaction that fails there ends the command as infra.
         if self
             .wire
-            .event("provider_call", command.as_deref(), payload, &vault)
+            .event("provider_call", command.as_deref(), payload, &held)
             .is_err()
         {
             interrupt::lock(self.shared).provider_answer = None;
@@ -824,6 +1120,10 @@ pub(super) fn session_exit(
         Abort::Deadline => raised.push((
             Exit::Error,
             webprobe_report::Code::SessionTimeout.spelling().to_owned(),
+        )),
+        Abort::Redaction => raised.push((
+            Exit::Infra,
+            "redaction-failed: a wire line kept secret bytes and was withheld".to_owned(),
         )),
     }
     for record in records {

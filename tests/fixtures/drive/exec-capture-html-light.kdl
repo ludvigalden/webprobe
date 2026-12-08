@@ -1,0 +1,15 @@
+// The light class's `html` read of an element is its innerHTML: it
+// starts at the children, as on the full class, and `outer=#true` holds the
+// element's own tag.
+probe "capture-html-light" {
+    class light
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "capture.html"
+        html "css=#list" as=inner save=#true
+        html "css=#list" outer=#true as=outer save=#true
+        expect "${inner}" starts-with "<li" label="innerHTML starts at the children"
+        expect "${outer}" starts-with "<ul id=\"list\">" label="outerHTML names the element"
+    }
+}

@@ -57,6 +57,9 @@ Script lines (`#` starts a comment):
   queued <ms> granted|refused|timeout           (the summary's queue time and outcome)
   purpose check|extract                         (what the document declared it is for)
   captured <n>                                  (required captures that executed)
+  cache-key version=V document=H schema=S browser=CLASS/ENGINE/VERSION/VARIANT|none
+      [set=NAME=VALUE] [host-file=PATH:SHA256] [withhold=FACT]   (prints `cache_key <key|null>`;
+      FACT: secret-set env-or-provider browser-override host-map profile-reuse not-clean)
   usage | refused | infra <code> | interrupted <code> | leak <hits>
   secret <name> <source> <value>                (capture param let provider env)
   taint <name> <derived>                        (a value interpolated from <name>)
@@ -64,6 +67,8 @@ Script lines (`#` starts a comment):
   artifact-bytes <name> <count>                 (a text artifact of <count> filler bytes)
   step options for presentation: node=N value=V show=S report=yes
       label=L expected=OP:VALUE[:TOL]
+  step options for a capture (after as=): type=T bytes=N media=M inline=TEXT
+      saved=REL:SHA256 truncated=yes withheld=yes secret=yes
 ";
 
 /// Parse the arguments, replay the script and exit with its code.
@@ -164,7 +169,10 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
         .run
         .summary(meta)
         .map_err(|error| error.to_string())?;
-    let record = render(&verdict, &summary, scan_result.count());
+    let mut record = render(&verdict, &summary, scan_result.count());
+    if let Some(key) = &script.cache_key {
+        record.push_str(&format!("cache_key {}\n", key.as_deref().unwrap_or("null")));
+    }
     record_files(&tree, &script, &secrets, &verdict, &summary)?;
     // The funnel's own record is scanned before anything is printed: a
     // secret in it means the funnel failed, which is infra, never a
@@ -249,6 +257,7 @@ fn record_files(
         .map_err(|error| format!("the recording: {error}"))?;
     tree.write("events.ndjson", &recorded.events)
         .and_then(|()| tree.write("result.json", &recorded.result))
+        .and_then(|()| tree.write("captures.ndjson", &recorded.captures))
         .map_err(|error| error.to_string())?;
     let run = serde_json::json!({
         "schemaVersion": 1,
@@ -256,6 +265,7 @@ fn record_files(
         "verb": "replay",
         "exit_code": verdict.exit().code(),
         "exit_name": verdict.exit().name(),
+        "retryable": verdict.retryable(),
         "verdict": verdict.precedence_reason(),
     });
     let mut bytes = serde_json::to_vec_pretty(&run).map_err(|error| error.to_string())?;
@@ -269,11 +279,12 @@ fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
     let cause = verdict.cause();
     let checks = &summary.counts.checks;
     let mut out = format!(
-        "exit {} {}\ncause {} {}\nreason {}\ncounts executed={} ok={} fail={} warn={} error={} not-run={}\n",
+        "exit {} {}\ncause {} {}\nretryable {}\nreason {}\ncounts executed={} ok={} fail={} warn={} error={} not-run={}\n",
         exit.code(),
         exit.name(),
         exit.name(),
         cause.code().map_or("-", |code| code.spelling()),
+        verdict.retryable(),
         verdict.precedence_reason(),
         checks.executed(),
         checks.ok(),
@@ -305,6 +316,35 @@ fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
         elisions.cells_skipped,
         elisions.cells,
     ));
+    // The capture manifest, one line per element, only where a script
+    // bound a capture: its saved file, length, type and inline value.
+    for entry in &summary.captures {
+        out.push_str(&format!(
+            "capture {} kind={} step={} seq={} rel={} sha256={} bytes={} media={} inline={} secret={}\n",
+            entry.name,
+            entry.kind,
+            entry.step,
+            entry.seq.map_or_else(|| "null".to_owned(), |seq| seq.to_string()),
+            entry.rel.as_deref().unwrap_or("null"),
+            entry.sha256.as_deref().unwrap_or("null"),
+            entry.bytes,
+            entry.media_type.as_deref().unwrap_or("null"),
+            match &entry.inline {
+                None => "null".to_owned(),
+                Some(webprobe_report::Value::Str(text)) => text.clone(),
+                Some(webprobe_report::Value::List(items)) => items
+                    .iter()
+                    .map(|item| match item {
+                        webprobe_report::Value::Str(text) => text.clone(),
+                        other => format!("{other:?}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+                Some(other) => format!("{other:?}"),
+            },
+            entry.secret,
+        ));
+    }
     let limits: Vec<String> = summary.limits.iter().map(ToString::to_string).collect();
     if limits.is_empty() {
         out.push_str("limits none\n");

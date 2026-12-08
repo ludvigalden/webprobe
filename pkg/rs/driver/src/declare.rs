@@ -12,6 +12,12 @@ pub const FULL: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
+    // Chromium's Network domain reports every request of a session it is
+    // enabled on: `requestWillBeSent` with the method, URL, headers and
+    // post data, `loadingFinished.encodedDataLength` and `loadingFailed`
+    // (the vendored protocol). The driver enables it on every page it
+    // attaches, so the transport's counter sees each one.
+    (NetworkCounters, Yes),
     (FetchRouting, Yes),
     (CookieJar, Yes),
     (InputElement, Yes),
@@ -22,6 +28,14 @@ pub const FULL: Declaration = declare(&[
     (SwBlock, Yes),
     (SwRegister, Yes),
     (Downloads, Yes),
+    // The main document's response body through
+    // Network.getResponseBody on the navigation request, and the
+    // shadow-root-inclusive serialisation through
+    // Element.getHTML({serializableShadowRoots}): both are the
+    // protocol's own methods on the verified build; the drive fixtures
+    // exec-html-source and exec-html-shadow pin them.
+    (SourceBody, Yes),
+    (ShadowSerialize, Yes),
     (AxTree, Yes),
     (CspEvents, Yes),
     (Layout, Yes),
@@ -62,6 +76,12 @@ pub const LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
+    // Lightpanda emits the network events the idle accounting reads, but
+    // no recording shows a `loadingFinished.encodedDataLength` it can
+    // be billed by (the 1.0.4 probes predate the counter): declared No
+    // until a probe records them, so a light run's `net` meter is
+    // `null`, never a zero.
+    (NetworkCounters, No),
     // The driver's router shape (Fetch.enable patterns, requestPaused
     // answered by fail/fulfill/continue) holds at 1.0.4 with exact
     // full-class fidelity, 5/5 per mode (recorded probe, 2026-11-15),
@@ -91,6 +111,11 @@ pub const LIGHT: Declaration = declare(&[
     // the link's `download` attribute (which full honours; without the
     // header the attribute names the file on both classes).
     (Downloads, Yes),
+    // Not verified on 1.0.4: whether Network.getResponseBody answers the
+    // main frame's navigation request, and whether getHTML takes
+    // serializableShadowRoots, are unrecorded, so neither is declared.
+    (SourceBody, No),
+    (ShadowSerialize, No),
     // queryAXTree answers by node id and marks display:none subtrees
     // ignored, and the cross-class locator comparison passed with zero
     // differences on 2026-11-06 and again on 1.0.4: role and label
@@ -145,6 +170,8 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
+    // The verified light revision declares No.
+    (NetworkCounters, No),
     // 1.0.4, the only verified light revision, routes fetches in the
     // driver's router shape, so the worst case across verified
     // revisions is Yes.
@@ -161,6 +188,8 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     // polling (no completion events), so the worst case across verified
     // revisions is Yes.
     (Downloads, Yes),
+    (SourceBody, No),
+    (ShadowSerialize, No),
     // 1.0.4, the only verified light revision, declares AxTree Yes, so
     // the worst case across verified revisions is Yes: an unverified
     // override runs role and label locators too.
@@ -195,6 +224,8 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
+    // Every verified full revision declares it.
+    (NetworkCounters, Yes),
     (FetchRouting, Yes),
     (CookieJar, Yes),
     (InputElement, Yes),
@@ -205,6 +236,8 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     (SwBlock, Yes),
     (SwRegister, Yes),
     (Downloads, Yes),
+    (SourceBody, Yes),
+    (ShadowSerialize, Yes),
     (AxTree, Yes),
     (CspEvents, Yes),
     (Layout, Yes),
@@ -247,6 +280,7 @@ pub const FIREFOX: Declaration = declare(&[
     (Js, No),
     (ConsoleEvents, No),
     (NetworkEvents, No),
+    (NetworkCounters, No),
     (FetchRouting, No),
     (CookieJar, No),
     (InputElement, Yes),
@@ -257,6 +291,8 @@ pub const FIREFOX: Declaration = declare(&[
     (SwBlock, No),
     (SwRegister, No),
     (Downloads, No),
+    (SourceBody, No),
+    (ShadowSerialize, No),
     (AxTree, No),
     (CspEvents, No),
     (Layout, No),
@@ -292,6 +328,7 @@ pub const WEBKIT: Declaration = declare(&[
     (Js, No),
     (ConsoleEvents, No),
     (NetworkEvents, No),
+    (NetworkCounters, No),
     (FetchRouting, No),
     (CookieJar, No),
     (InputElement, Yes),
@@ -302,6 +339,8 @@ pub const WEBKIT: Declaration = declare(&[
     (SwBlock, No),
     (SwRegister, No),
     (Downloads, No),
+    (SourceBody, No),
+    (ShadowSerialize, No),
     (AxTree, No),
     (CspEvents, No),
     (Layout, No),

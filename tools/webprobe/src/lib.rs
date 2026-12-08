@@ -1,6 +1,7 @@
 //! The webprobe command line: argument parsing and verb dispatch.
 
 mod browsers;
+mod cache_key;
 mod capabilities;
 mod cores;
 mod diff;
@@ -12,6 +13,7 @@ mod interrupt;
 mod launch;
 mod lease;
 pub mod manifest;
+mod meters;
 mod probe;
 mod progress;
 mod prune;
@@ -47,7 +49,12 @@ const LEVEL_ENV: &str = "WEBPROBE_LEVEL";
 
 /// The files every run tree declares: each is present or the run is not
 /// green.
-const RUN_RECORDS: [&str; 3] = ["events.ndjson", "result.json", "run.json"];
+const RUN_RECORDS: [&str; 4] = [
+    "events.ndjson",
+    "result.json",
+    "captures.ndjson",
+    "run.json",
+];
 
 /// How a session command ended outside its own records.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,13 +150,19 @@ impl Failure {
         }
     }
 
+    /// Whether a re-run may end differently: the failure's code decides,
+    /// else `default`, the status's.
+    pub(crate) fn retryable(&self, default: bool) -> bool {
+        self.code.map_or(default, Code::retryable)
+    }
+
     /// The verdict record for this failure under `verb`.
     pub(crate) fn verdict_record(&self, verb: &str) -> VerdictRecord {
         let mut record = VerdictRecord::new(self.exit)
             .with_reason(self.message.clone())
             .with_field("verb", Value::str(verb));
         if let Some(code) = self.code {
-            record = record.with_field("code", Value::str(code.spelling()));
+            record = record.with_code(code);
         }
         record
     }
@@ -157,7 +170,7 @@ impl Failure {
 
 /// The version this build presents: relmap's for the webprobe binary
 /// when the build could ask relmap, else the Cargo version.
-const PRESENTED_VERSION: &str = match option_env!("WEBPROBE_PRESENTED_VERSION") {
+pub(crate) const PRESENTED_VERSION: &str = match option_env!("WEBPROBE_PRESENTED_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
@@ -527,6 +540,9 @@ pub(crate) struct Accepted {
     pub(crate) run_timeout_ms: Option<u64>,
     /// The executable program.
     pub(crate) program: webprobe_plan::Program,
+    /// Each imported fragment's path under the root and the digest of
+    /// its bytes; `None` where one could not be read again.
+    pub(crate) imports: Option<Vec<(String, String)>>,
     /// The validated provider manifest the run's provider steps serve,
     /// when one was discovered.
     pub(crate) manifest: Option<webprobe_provider::manifest::Manifest>,
@@ -684,9 +700,25 @@ pub(crate) fn decide(
             let _ = recorder.emit(event.clone());
         }
     }
+    let key = run
+        .provenance
+        .as_ref()
+        .and_then(|provenance| provenance.cache_key().map(str::to_owned));
+    verdict.set_cache_key(key);
+    let meters = run_meters(&run);
+    if let (Some(meters), Some(provenance)) = (&meters, run.provenance.as_mut()) {
+        provenance.set_meters(meters);
+    }
+    verdict.set_meters(meters);
     said.extend(persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
     (events, said)
+}
+
+/// The run's meters, once its lease is released. A verb that never
+/// queued has none.
+pub(crate) fn run_meters(run: &Run) -> Option<webprobe_report::Meters> {
+    matches!(run.verb, "run" | "session").then(|| meters::of_run(run))
 }
 
 /// The decided verdict's exit; a run that decided none is infra.
@@ -714,14 +746,40 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
     else {
         return Vec::new();
     };
+    // Set when the records could not be rendered clean: the one failure
+    // kind that is a redaction failure, decided here and not from text.
+    let redaction = std::cell::Cell::new(false);
     let mut write_all = |verdict: &VerdictRecord, keep_going: bool| -> Result<(), String> {
-        let rendered = recorder
-            .records(Event::verdict(verdict.clone()))
-            .map_err(|error| error.to_string())?;
+        let rendered = match recorder.records(Event::verdict(verdict.clone())) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                // The records could not be rendered cleanly: none lands,
+                // and `run.json` still says why, with no record list.
+                redaction.set(true);
+                let reason = format!("redaction-failed: {error}");
+                let record = provenance.final_record(
+                    worse(verdict.exit(), Exit::Infra),
+                    false,
+                    &reason,
+                    limits,
+                    &RUN_RECORDS[..3]
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect::<Vec<_>>(),
+                    None,
+                );
+                if let Ok(mut bytes) = serde_json::to_vec_pretty(&record) {
+                    bytes.push(b'\n');
+                    let _ = tree.write("run.json", &bytes);
+                }
+                return Err(reason);
+            }
+        };
         let mut first = None;
         for (name, bytes) in [
             ("events.ndjson", &rendered.events),
             ("result.json", &rendered.result),
+            ("captures.ndjson", &rendered.captures),
         ] {
             if let Err(error) = tree.write(name, bytes) {
                 first.get_or_insert(error.to_string());
@@ -730,9 +788,10 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
                 }
             }
         }
-        let absent = tree.absent(&RUN_RECORDS[..2]);
+        let absent = tree.absent(&RUN_RECORDS[..3]);
         let record = provenance.final_record(
             verdict.exit(),
+            verdict.retryable(),
             verdict.reason(),
             limits,
             &absent,
@@ -748,6 +807,18 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
     let Err(detail) = write_all(verdict, false) else {
         return Vec::new();
     };
+    if redaction.get() {
+        // The records cannot render: `run.json` already says so, and the
+        // verdict is amended to the same infrastructure condition, so
+        // the process never exits below it.
+        *verdict = amended(
+            verdict,
+            "redaction-failed",
+            Some(Code::RedactionFailed),
+            &detail,
+        );
+        return vec![detail];
+    }
     for name in RUN_RECORDS {
         // A file that cannot be removed is reported by the absent list
         // of the retry or by the exit, never silently kept.
@@ -796,13 +867,16 @@ pub(crate) fn rebuilt(
 ) -> VerdictRecord {
     let recoded = exit != from.exit();
     let mut record = VerdictRecord::new(exit).with_reason(reason);
+    if !recoded {
+        record = record.with_retryable(from.retryable());
+    }
     for (name, value) in from.fields() {
         if !(recoded && name == "code") {
             record = record.with_field(name.clone(), value.clone());
         }
     }
     if recoded && let Some(code) = code {
-        record = record.with_field("code", Value::str(code.spelling()));
+        record = record.with_code(code);
     }
     for line in from.lines() {
         record = record.with_line(line.clone());
@@ -811,7 +885,7 @@ pub(crate) fn rebuilt(
 }
 
 /// The code that outranks, by precedence position.
-fn worse(left: Exit, right: Exit) -> Exit {
+pub(crate) fn worse(left: Exit, right: Exit) -> Exit {
     if left.rank() <= right.rank() {
         left
     } else {
@@ -1025,6 +1099,7 @@ pub(crate) fn vet_document(
                 root: root.clone(),
                 hosts,
                 program: plan.program().clone(),
+                imports: cache_key::import_digests(plan.imported(), &root),
                 manifest,
             };
             Ok((Vetted { events, verdict }, Some(accepted)))

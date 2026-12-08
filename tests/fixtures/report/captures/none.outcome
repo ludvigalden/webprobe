@@ -1,0 +1,2 @@
+# A run that captured nothing leaves an empty manifest.
+step ok expect path=page:main/1 node=expect

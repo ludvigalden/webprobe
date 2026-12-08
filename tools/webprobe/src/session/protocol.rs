@@ -15,6 +15,49 @@ use crate::interrupt::{self, Shared};
 /// source cap, so a fragment never exceeds what the reader would read.
 pub(super) const LINE_CAP: usize = 16 * 1024 * 1024;
 
+/// `init.capture_storage`: `{"mode": "inline"|"artifacts", "min_bytes": N}`,
+/// the default `inline` with 4096 when absent. A mode, a bound or a key
+/// outside that is a violation, never a silent default.
+fn capture_storage_of(value: Option<&Value>) -> Result<webprobe_plan::CaptureStorage, String> {
+    let mut storage = webprobe_plan::CaptureStorage::default();
+    let Some(value) = value else {
+        return Ok(storage);
+    };
+    let object = value
+        .as_object()
+        .ok_or_else(|| "init capture_storage is no object".to_owned())?;
+    for key in object.keys() {
+        if key != "mode" && key != "min_bytes" {
+            return Err(format!(
+                "init capture_storage names the unknown key {key:?}"
+            ));
+        }
+    }
+    match object.get("mode").and_then(Value::as_str) {
+        Some("inline") => storage.artifacts = false,
+        Some("artifacts") => storage.artifacts = true,
+        Some(other) => {
+            return Err(format!(
+                "init capture_storage mode {other:?} is neither \"inline\" nor \"artifacts\""
+            ));
+        }
+        None => return Err("init capture_storage names no mode".to_owned()),
+    }
+    if let Some(bound) = object.get("min_bytes") {
+        let bytes = bound
+            .as_u64()
+            .filter(|bytes| *bytes <= webprobe_plan::policy::CAPTURE_MIN_BYTES_MAX)
+            .ok_or_else(|| {
+                format!(
+                    "init capture_storage min_bytes is not an integer from 0 to {}",
+                    webprobe_plan::policy::CAPTURE_MIN_BYTES_MAX
+                )
+            })?;
+        storage.min_bytes = bytes;
+    }
+    Ok(storage)
+}
+
 /// The longest a command id may be.
 const ID_MAX: usize = 128;
 
@@ -35,6 +78,7 @@ pub(super) enum In {
         ignore_https_errors: bool,
         guards: Guards,
         serve: Vec<(String, String)>,
+        capture_storage: webprobe_plan::CaptureStorage,
     },
     Run {
         id: String,
@@ -306,6 +350,7 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 Some(_) => return Err("init ignore_https_errors is no boolean".to_owned()),
             },
             guards: guards_of(object.get("guard"))?,
+            capture_storage: capture_storage_of(object.get("capture_storage"))?,
             serve: match object.get("serve") {
                 None => Vec::new(),
                 Some(entry) => {

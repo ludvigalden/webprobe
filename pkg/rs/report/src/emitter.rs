@@ -23,6 +23,10 @@ pub struct Emitter<O: Write, E: Write> {
     verdict: Option<Event>,
     /// The same stream, encoded at trace level for the run tree.
     record: Option<Record>,
+    /// The capture manifest a caller holds itself, for a record whose
+    /// verdict carries no summary: a session's, whose commands each
+    /// ran their own run.
+    manifest: Option<Vec<crate::summary::CaptureEntry>>,
 }
 
 /// The recorded stream's buffers: the trace-level ndjson lines and the
@@ -30,7 +34,9 @@ pub struct Emitter<O: Write, E: Write> {
 /// copy by [`Emitter::records`], never stored here, so a caller that
 /// amends its verdict can re-render.
 struct Record {
-    events: Vec<u8>,
+    /// Every event at trace level, encoded when the record is rendered,
+    /// so a late withholding reaches the lines too.
+    events: Vec<Event>,
     retained: Vec<Event>,
 }
 
@@ -40,6 +46,8 @@ struct Record {
 pub struct Recorded {
     pub events: Vec<u8>,
     pub result: Vec<u8>,
+    /// `captures.ndjson`: the capture manifest, one element per line.
+    pub captures: Vec<u8>,
 }
 
 impl<O: Write, E: Write> Emitter<O, E> {
@@ -59,6 +67,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
             retained: Vec::new(),
             verdict: None,
             record: None,
+            manifest: None,
         }
     }
 
@@ -71,6 +80,25 @@ impl<O: Write, E: Write> Emitter<O, E> {
             retained: Vec::new(),
         });
         self
+    }
+
+    /// The capture manifest `captures.ndjson` holds, in place of the
+    /// verdict summary's.
+    pub fn set_manifest(&mut self, entries: Vec<crate::summary::CaptureEntry>) {
+        self.manifest = Some(entries);
+    }
+
+    /// Withhold the capture file `rel` from every recorded step that
+    /// names it: a read-back that found a secret in a file an earlier
+    /// command saved. Lines already streamed elsewhere cannot be recalled.
+    pub fn withhold(&mut self, rel: &str) {
+        if let Some(record) = &mut self.record {
+            for event in record.events.iter_mut().chain(record.retained.iter_mut()) {
+                if let Event::Step(step) = event {
+                    step.withhold(rel);
+                }
+            }
+        }
     }
 
     /// Run one event through the pipeline. The verdict is held back;
@@ -98,9 +126,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
         if let Some(record) = &mut self.record
             && Level::Trace.admits(event.grade())
         {
-            record
-                .events
-                .extend_from_slice(&crate::json::ndjson_line(&event));
+            record.events.push(event.clone());
             if !drops_live_only(&event) {
                 record.retained.push(event.clone());
             }
@@ -143,10 +169,42 @@ impl<O: Write, E: Write> Emitter<O, E> {
         };
         let mut verdict = verdict;
         self.secrets.scrub(&mut verdict).map_err(io::Error::other)?;
-        let mut events = record.events.clone();
+        // A secret bound after an event was recorded must not survive in
+        // it: every stored event is scrubbed against the vault as it
+        // stands now, before it is encoded, and a failure ends the render.
+        let mut stored = record.events.clone();
+        let mut retained = record.retained.clone();
+        for event in stored.iter_mut().chain(retained.iter_mut()) {
+            self.secrets.scrub(event).map_err(io::Error::other)?;
+        }
+        let mut events: Vec<u8> = stored.iter().flat_map(crate::json::ndjson_line).collect();
         events.extend_from_slice(&crate::json::ndjson_line(&verdict));
-        let result = crate::json::document_bytes(&verdict, &record.retained);
-        Ok(Recorded { events, result })
+        let result = crate::json::document_bytes(&verdict, &retained);
+        // What is about to be written is what is read back: no secret's
+        // bytes may remain in either file.
+        if self.secrets.found_in(&events) || self.secrets.found_in(&result) {
+            return Err(io::Error::other(crate::RedactionFailed));
+        }
+        let captures = match (&self.manifest, &verdict) {
+            (Some(entries), _) => {
+                let mut entries = entries.clone();
+                self.secrets
+                    .scrub_captures(&mut entries)
+                    .map_err(io::Error::other)?;
+                crate::json::captures_ndjson(&entries)
+            }
+            (None, Event::Verdict(record)) => crate::json::captures_ndjson(
+                record
+                    .summary()
+                    .map_or(&[][..], |summary| summary.captures.as_slice()),
+            ),
+            _ => Vec::new(),
+        };
+        Ok(Recorded {
+            events,
+            result,
+            captures,
+        })
     }
 
     /// Close the stream with the held verdict. The json encoding

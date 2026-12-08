@@ -27,6 +27,10 @@ string_type! {
 }
 
 string_type! {
+    pub struct HtmlTarget;
+}
+
+string_type! {
     pub struct HostPath;
 }
 
@@ -104,6 +108,7 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Label as ::kdlith_engine::Shaped>::SHAPE,
     <Template as ::kdlith_engine::Shaped>::SHAPE,
     <Locator as ::kdlith_engine::Shaped>::SHAPE,
+    <HtmlTarget as ::kdlith_engine::Shaped>::SHAPE,
     <HostPath as ::kdlith_engine::Shaped>::SHAPE,
     <HealthPath as ::kdlith_engine::Shaped>::SHAPE,
     <Script as ::kdlith_engine::Shaped>::SHAPE,

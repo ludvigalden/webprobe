@@ -28,3 +28,10 @@ pub const INCLUDE_MAX_DEPTH: usize = 16;
 /// `retry-until max=` and matrix cell count from the document's top to
 /// the innermost loop, across includes. Fixed; no header raises it.
 pub const LOOP_ITERATIONS_MAX: u64 = 10_000;
+
+/// The `capture-storage` threshold when `min-bytes` is not written: a
+/// saveable capture of at least this many bytes is a file.
+pub const CAPTURE_MIN_BYTES_DEFAULT: u64 = 4096;
+
+/// The highest `min-bytes` a `capture-storage` header may name.
+pub const CAPTURE_MIN_BYTES_MAX: u64 = 1_048_576;

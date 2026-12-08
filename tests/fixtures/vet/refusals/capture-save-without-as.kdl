@@ -1,0 +1,9 @@
+// `save=#true` on a read that binds nothing: there is no capture to
+// save.
+probe "capture-save-without-as" {
+    page {
+        goto "https://a.test/"
+        html "css=main" save=#true
+        expect "1" eq 1
+    }
+}

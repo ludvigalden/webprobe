@@ -1,0 +1,17 @@
+change resource-meters {
+    summary "Report time, CPU and network meters per run and per command"
+    category added
+    impact public
+    touches "pkg/rs/driver" "pkg/rs/lease" "pkg/rs/plan" "pkg/rs/report" \
+            "tests/tools/webprobe-lease-fixtures" "tools/webprobe"
+    commit "61b282379b58bc78f3e0ddeaf5970799b393d47f"
+    commit "f21cb4af2d89a3d85ea1b2a3909d277685b43d46"
+    commit "e8a77e5329d88cd7dcbf017bb264ec6bb9600441"
+    commit "1bcc7d526b283bc728fe0a929f0dd434770f7441"
+    detail """
+        run.json, result.json and each session result carry meters: wall and lease \
+        time, the CPU time the browser's scope used, network requests and bytes per \
+        origin as CDP reports them (approximate, labelled net_counted), and the \
+        traffic of http steps.
+        """
+}

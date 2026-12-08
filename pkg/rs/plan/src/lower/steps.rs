@@ -66,8 +66,113 @@ pub(super) fn check(lowering: &mut Lowering<'_, '_>, header: &Header) {
     }
 }
 
+/// The `save=` of a saveable read, with whether it binds a name and
+/// whether it is secret: the facts the capture rules judge.
+fn saveable(item: &Item) -> Option<(Option<bool>, bool, bool, &'static str)> {
+    let facts = |save: Option<bool>, named: bool, secret: bool, name: &'static str| {
+        Some((save, named, secret, name))
+    };
+    match item {
+        Item::Url(read) => facts(read.save, read.r#as.is_some(), read.secret, "url"),
+        Item::Title(read) => facts(read.save, read.r#as.is_some(), read.secret, "title"),
+        Item::Text(read) => facts(read.save, read.r#as.is_some(), read.secret, "text"),
+        Item::Value(read) => facts(read.save, read.r#as.is_some(), read.secret, "value"),
+        Item::HtmlRead(read) => facts(read.save, read.r#as.is_some(), read.secret, "html"),
+        Item::AttrRead(read) => facts(read.save, read.r#as.is_some(), read.secret, "attr"),
+        Item::ListRead(read) => facts(read.save, read.r#as.is_some(), read.secret, "list"),
+        Item::Eval(read) => facts(read.save, read.r#as.is_some(), read.secret, "eval"),
+        _ => None,
+    }
+}
+
+/// `save=#true` is a file with a digest: a secret is never one, and a
+/// read that binds nothing has nothing to save.
+fn capture_save(lowering: &mut Lowering<'_, '_>, at: At, item: &Item) {
+    let Some((Some(true), named, secret, name)) = saveable(item) else {
+        return;
+    };
+    if secret {
+        lowering.refuse(
+            Code::CaptureSaveSecret,
+            at,
+            format!("`{name} save=#true` with `secret=#true`: a secret capture is never written to a file"),
+        );
+    }
+    if !named {
+        lowering.refuse(
+            Code::CaptureSaveWithoutAs,
+            at,
+            format!("`{name} save=#true` names no `as=`, so the step binds nothing to save"),
+        );
+    }
+}
+
+/// The forms of `html`: which options go together.
+fn html_form(lowering: &mut Lowering<'_, '_>, at: At, read: &webprobe_kdl::types::HtmlRead) {
+    let targeted = read
+        .target
+        .as_ref()
+        .is_some_and(|target| target.as_str() != crate::program::DOCUMENT_TARGET);
+    let mut why = Vec::new();
+    if read.source {
+        if read.target.is_some() {
+            why.push("`source=#true` takes no target");
+        }
+        if read.inner || read.outer {
+            why.push("`source=#true` excludes `inner=#true` and `outer=#true`");
+        }
+        if read.all {
+            why.push("`source=#true` excludes `all=#true`");
+        }
+        if read.shadow {
+            why.push("`source=#true` excludes `shadow=#true`");
+        }
+        if read.min.is_some() {
+            why.push("`source=#true` excludes `min=`");
+        }
+    } else {
+        if read.inner && read.outer {
+            why.push("`inner=#true` and `outer=#true` exclude each other");
+        }
+        if (read.inner || read.outer) && !targeted {
+            why.push("`inner=#true` and `outer=#true` need a target");
+        }
+        if read.all && !targeted {
+            why.push("`all=#true` needs a target");
+        }
+        if read.min.is_some() && !read.all {
+            why.push("`min=` needs `all=#true`");
+        }
+    }
+    if !why.is_empty() {
+        lowering.refuse(
+            Code::HtmlForm,
+            at,
+            format!(
+                "an `html` read whose options exclude one another: {}",
+                why.join("; ")
+            ),
+        );
+    }
+    if read.optional && (read.all || read.source) {
+        not_applicable(
+            lowering,
+            at,
+            if read.source {
+                "html source=#true"
+            } else {
+                "html all=#true"
+            },
+        );
+    }
+}
+
 /// Rules over a record's typed value.
 fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) {
+    capture_save(lowering, at, item);
+    if let Item::HtmlRead(read) = item {
+        html_form(lowering, at, read);
+    }
     match item {
         Item::WaitAtLeast(wait) if wait.ms > header.wait_cap_ms => lowering.refuse(
             Code::WaitCapExceeded,
@@ -290,7 +395,10 @@ fn locators(name: &str, node: &crate::tree::Node<'_>) -> Vec<String> {
             | "expect-focused"
             | "overflow-x"
     );
-    if target_arg && let Some(locator) = text(node.arg(0)) {
+    if target_arg
+        && let Some(locator) = text(node.arg(0))
+        && !(name == "html" && locator == crate::program::DOCUMENT_TARGET)
+    {
         found.push(locator);
     }
     if matches!(name, "remove" | "hide" | "mask" | "elide") {

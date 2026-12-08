@@ -1,0 +1,8 @@
+// `inner=#true` is an element's innerHTML: the document has none.
+probe "html-inner-without-target" {
+    page {
+        goto "https://a.test/"
+        html inner=#true as=page
+        expect "1" eq 1
+    }
+}

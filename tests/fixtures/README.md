@@ -56,6 +56,17 @@ The options are:
   absent, and that `run.json` must list under `unpersisted`.
 - `run-json=` gives text `run.json` must contain; `run-json-also=` is
   a second such text.
+- `run-field=PATH=VALUE` pins one `run.json` field, PATH dotted
+  (`meters.net.requests`), by its JSON spelling (`null`, `true`, `7`),
+  `~PREFIX` for a string that starts with PREFIX (`cache_key=~sha256:`),
+  or `%PCT:N` for a number within PCT percent of N; `run-field-also=`,
+  `run-field-more=` and `run-field-last=` are further ones.
+- `run-product=A=B*C` pins the `run.json` number at dotted path A to the
+  exact product of the numbers at B and C.
+- `net=mixed|origins` makes the CDP stand-in raise synthetic network
+  events right after its first `Network.enable` answer: `mixed` is five
+  counted requests (one failed, 3300 bytes in) beside an ignored data
+  URL; `origins` is twenty origins of 10 to 200 bytes in.
 - `witness=<pair>` or `witness=<code>` marks the vet case that
   constructs a precedence pair or reaches an exit row; the ledger must
   list it as `binary` with this case.
@@ -325,7 +336,17 @@ secret <name> <source> <value>          # capture param let provider env
 taint <name> <derived>                  # a value interpolated from <name>
 artifact <name> <text...>               # a text artifact in the run directory
 artifact-bytes <name> <count>           # a text artifact of <count> filler bytes
+cache-key version=V document=H schema=S browser=CLASS/ENGINE/VERSION/VARIANT|none
+    [set=NAME=VALUE] [host-file=PATH:SHA256] [withhold=FACT]
 ```
+
+`cache-key` derives the memoisation key through the report crate and
+the replay prints `cache_key <key|null>`; a case's `cache_key=` option
+pins it (`null` where a `withhold=` fact, or an unknown browser,
+withholds it). A case's `retryable=true|false` option pins the
+`retryable` line every replay prints, the verdict's flag.
+`FACT` is `secret-set`, `env-or-provider`, `browser-override`,
+`host-map`, `profile-reuse` or `not-clean`.
 
 Step options `node=`, `label=`, `value=`, `expected=OP:VALUE[:TOL]`,
 `show=` and `report=yes` set the record's presentation fields; they
@@ -364,7 +385,7 @@ never a pass-through.
 The sets are `precedence/` (every exit row and every ordered pair of
 the eight condition classes), `absent-target/`, `example-c/`,
 `vacuity/`, `elisions/`, `cells/`, `levels/`, `redaction/`,
-`persistence/`, `queue/` and `diff/`. Their `expect.txt` rows read
+`persistence/`, `queue/`, `captures/` and `diff/`. Their `expect.txt` rows read
 `case exit cause [options]`, where `cause` is the code behind the
 winning condition or `-`. Options `sites=`, `not-run=`, `waits=`,
 `optional=`, `eval=`, `skipped=` and `limits=` must equal the text
@@ -420,6 +441,18 @@ judges its exit and stdout needles. The cases cover the same pair (exit
 steps (exit 1), an elision-count delta (exit 1), a corrupted
 `result.json` and a removed `run.json` (exit 2), an operand naming no
 run (exit 2) and a single operand (usage, exit 6).
+
+A `step` line also takes the capture options `type=` (the capture's
+kind), `bytes=`, `media=`, `inline=` (the redacted inline value),
+`saved=REL:SHA` (a saved file and its digest), `truncated=yes` (the
+preview was cut), `withheld=yes` (the leak scan deleted the file) and
+`secret=yes`. The replay writes the run's `captures.ndjson` and prints
+one `capture <name> kind=… step=… seq=… rel=… sha256=… bytes=…
+media=… inline=… secret=…` line per manifest element, which the
+`captures/` rows judge with `stdout=` needles. In `diff/`, the
+`capture-digest-a` and `capture-digest-b` operands differ only in a
+saved capture's sha256: the diff prints `capture sha256 A -> B` and
+exits 1.
 
 Each `redaction/` script is replayed once for its verdict record and
 then at all sixteen `--format` × `--level` combinations. The oracle is
@@ -730,7 +763,20 @@ gone and the browser dead. `over-reservation-kill` stays witnessed by
 the lease suite's cgroup case: a page hogging memory is absorbed by
 the scope's 1.25× `memory.high` throttle before the 1.5× bound is
 ever reached. The `ax-cost` case records the chromium AX-tree
-enablement cost. Run it from the repository root:
+enablement cost. The capture rows judge the run tree's `captures/`
+through these options: `gen-page=NAME:BYTES` (with `root=scratch`) has
+the harness write a valid HTML page of that size into the scratch site,
+so no large page is committed; `capture-files=REL,…` is the exact set of
+saved files (empty for none), each of which must be declared in
+`captures.ndjson` with its own sha256 and byte length;
+`capture-min=REL:N`, `capture-has=REL~TEXT`, `capture-lacks=REL~TEXT`
+and `capture-starts=REL~TEXT` judge a file's size and content (`%20`
+stands for a space in `TEXT`); `capture-golden=REL~NAME` compares a file
+byte for byte with `drive/golden/NAME`; `capture-manifest=NAME:saved|inline`
+judges how the manifest lists a capture; `result-max=N` bounds
+`result.json` and every step preview below 1 KiB; `download-meta=full|light`
+judges the `download` artifacts' sha256, bytes, url and suggested name.
+Run it from the repository root:
 
 ```sh
 webprobe-drive --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"
