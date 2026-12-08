@@ -335,6 +335,7 @@ pub(crate) fn encode_value(value: &Value) -> String {
         Value::Null => "null".to_owned(),
         Value::Bool(value) => value.to_string(),
         Value::Int(value) => value.to_string(),
+        Value::Number(literal) => literal.clone(),
         Value::Str(value) => quoted(value),
         Value::List(values) => {
             let items: Vec<String> = values.iter().map(encode_value).collect();

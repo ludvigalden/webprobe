@@ -34,7 +34,9 @@ pub struct Emitter<O: Write, E: Write> {
 /// copy by [`Emitter::records`], never stored here, so a caller that
 /// amends its verdict can re-render.
 struct Record {
-    events: Vec<u8>,
+    /// Every event at trace level, encoded when the record is rendered,
+    /// so a late withholding reaches the lines too.
+    events: Vec<Event>,
     retained: Vec<Event>,
 }
 
@@ -86,6 +88,19 @@ impl<O: Write, E: Write> Emitter<O, E> {
         self.manifest = Some(entries);
     }
 
+    /// Withhold the capture file `rel` from every recorded step that
+    /// names it: a read-back that found a secret in a file an earlier
+    /// command saved. Lines already streamed elsewhere cannot be recalled.
+    pub fn withhold(&mut self, rel: &str) {
+        if let Some(record) = &mut self.record {
+            for event in record.events.iter_mut().chain(record.retained.iter_mut()) {
+                if let Event::Step(step) = event {
+                    step.withhold(rel);
+                }
+            }
+        }
+    }
+
     /// Run one event through the pipeline. The verdict is held back;
     /// `finish` writes it, and nothing may follow it. An event that
     /// redaction cannot clean is never written: the error carries
@@ -111,9 +126,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
         if let Some(record) = &mut self.record
             && Level::Trace.admits(event.grade())
         {
-            record
-                .events
-                .extend_from_slice(&crate::json::ndjson_line(&event));
+            record.events.push(event.clone());
             if !drops_live_only(&event) {
                 record.retained.push(event.clone());
             }
@@ -156,7 +169,11 @@ impl<O: Write, E: Write> Emitter<O, E> {
         };
         let mut verdict = verdict;
         self.secrets.scrub(&mut verdict).map_err(io::Error::other)?;
-        let mut events = record.events.clone();
+        let mut events: Vec<u8> = record
+            .events
+            .iter()
+            .flat_map(crate::json::ndjson_line)
+            .collect();
         events.extend_from_slice(&crate::json::ndjson_line(&verdict));
         let result = crate::json::document_bytes(&verdict, &record.retained);
         let captures = match (&self.manifest, &verdict) {

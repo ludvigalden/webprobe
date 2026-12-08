@@ -435,6 +435,9 @@ pub enum Value {
     Null,
     Bool(bool),
     Int(i64),
+    /// A JSON number that is not an `i64`, kept as its literal (a
+    /// float or a `u64`), so an encoder writes it as a number.
+    Number(String),
     Str(String),
     List(Vec<Value>),
     Map(Vec<(String, Value)>),
