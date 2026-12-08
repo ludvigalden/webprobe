@@ -1,8 +1,8 @@
 //! The dependency-boundary check over `Cargo.lock`: kdlith from one git
 //! revision, no path dependency outside the workspace, no forbidden
-//! dependency. The assertions are listed in this crate's README.
+//! dependency, and no native-only crate under the portable vet library. The assertions are listed in this crate's README.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,23 @@ const KDLITH_REPOSITORY: &str = "https://github.com/ludvigalden/kdlith";
 const FORBIDDEN: [&str; 2] = ["vista", "playwright"];
 /// The package that ships; nothing under `tests/` may reach it.
 const SHIPPED: &str = "webprobe";
+/// The packages an embedding host builds for any target, WASI
+/// included: what they reach must hold no native-only crate.
+const PORTABLE: [&str; 2] = ["webprobe-vet", "webprobe-plan"];
+/// The native-only crates: browsers, leases, subprocesses, sockets and
+/// the C library.
+const NATIVE: [&str; 6] = [
+    "webprobe-driver",
+    "webprobe-lease",
+    "webprobe-provider",
+    "webprobe-ext",
+    "libc",
+    "ureq",
+];
+/// Dependency edges the lock lists without their target condition, and
+/// that a portable build never takes: `cpufeatures` reads CPU features
+/// through `libc` on aarch64 Linux and Apple targets only.
+const TARGET_GATED: [(&str, &str); 1] = [("cpufeatures", "libc")];
 
 /// Run every assertion and report every violation found.
 pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
@@ -57,6 +74,7 @@ pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
     }
 
     shipped_closure(&lock, &test_tools, &mut findings);
+    portable_closure(&lock, &mut findings);
 
     let lowered = lock.to_lowercase();
     for word in FORBIDDEN {
@@ -95,6 +113,52 @@ fn shipped_closure(lock: &str, test_tools: &BTreeSet<String>, findings: &mut Vec
         findings.push(format!(
             "lockcheck: `{SHIPPED}` depends on the test tool `{tool}`"
         ));
+    }
+}
+
+/// The portable packages' dependency closures hold no native-only
+/// crate, past the edges a portable target never takes. A finding names
+/// the path that reaches the crate.
+fn portable_closure(lock: &str, findings: &mut Vec<String>) {
+    let packages = packages(lock);
+    for root in PORTABLE {
+        if !packages.iter().any(|package| package.name == root) {
+            findings.push(format!("lockcheck: Cargo.lock has no `{root}` package"));
+            continue;
+        }
+        // Breadth first, so the path a finding names is a shortest one.
+        let mut via: BTreeMap<String, Option<String>> = BTreeMap::new();
+        via.insert(root.to_owned(), None);
+        let mut queue = VecDeque::from([root.to_owned()]);
+        while let Some(name) = queue.pop_front() {
+            for package in packages.iter().filter(|package| package.name == name) {
+                for dependency in &package.dependencies {
+                    let gated = TARGET_GATED
+                        .iter()
+                        .any(|(from, to)| *from == name && to == dependency);
+                    if gated || via.contains_key(dependency) {
+                        continue;
+                    }
+                    via.insert(dependency.clone(), Some(name.clone()));
+                    queue.push_back(dependency.clone());
+                }
+            }
+        }
+        for native in NATIVE {
+            if !via.contains_key(native) {
+                continue;
+            }
+            let mut path = vec![native.to_owned()];
+            while let Some(Some(parent)) = path.last().and_then(|name| via.get(name)) {
+                path.push(parent.clone());
+            }
+            path.reverse();
+            findings.push(format!(
+                "lockcheck: `{root}` must build without native crates, but reaches `{native}` \
+                 ({})",
+                path.join(" -> ")
+            ));
+        }
     }
 }
 
