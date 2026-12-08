@@ -72,14 +72,18 @@ something), and the provider manifest (`ProviderCheck`); its policy
 is `VetPolicy::ALLOW_ALL`. An embedding host supplies its own, and the
 library fails closed where it supplies none: `VetRequest::new` starts
 from `VetPolicy::deny_all()`, no `ProviderCheck` refuses every
-`provider` step as `provider-undeclared`, and no budget judges none.
-`NoFs` refuses every host read as `host-file-missing`; a filesystem
-that does not resolve links (`HostFs::resolves_links`) cannot judge a
-symlinked import, so every `import` is refused as `policy-denied`. A
-`VetPolicy` refuses what it does not allow as `policy-denied` naming
-the item, before lowering, so a denied path is never probed; its
-`max_reserve` caps the reservation the lease would take, per field the
-larger of the declared `reserve` and the class default. A
+`provider` step as `provider-undeclared`, and no budget judges none
+(the one unbounded default: `deny_all` sets no reserve cap). A
+filesystem that does not resolve links (`HostFs::resolves_links`, false
+for `NoFs`) cannot judge where a path leads, so every `import`, `serve`
+and host path is refused as `policy-denied`; a filesystem that answers
+true must canonicalise through links. A `VetPolicy` refuses what it
+does not allow as `policy-denied` naming the item, before lowering, so
+a denied path is never probed (the `Reader` may already have read an
+import's documents). Its `max_reserve` requires a document to declare
+both `reserve` fields within the cap, since the lease takes declared
+fields as written and may raise an undeclared one to a learned
+estimate up to the budget. A
 `SiteOrigin` places every site of an embedded subtree in the file it
 is written in. `accepted` is the report's only acceptance signal, and
 its `Debug` never prints a host value. The map's `webprobe.vet-wasi`

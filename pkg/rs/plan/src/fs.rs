@@ -46,9 +46,10 @@ pub trait HostFs {
 }
 
 /// A host that reads nothing: every path resolves lexically and exists
-/// as neither a file nor a directory, so a document without host reads
-/// vets as it would anywhere and every host read refuses as
-/// `host-file-missing`, never a panic.
+/// as neither a file nor a directory. It resolves no links, so vet
+/// refuses a document that imports, serves or names a host path as
+/// `policy-denied`, and one that does none of these vets as it would
+/// anywhere. Lowering over it never panics.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoFs;
 

@@ -156,7 +156,9 @@ pub trait ProviderCheck {
 /// What a vetting host lets an embedded document do. Each item the
 /// policy does not allow is refused as `policy-denied`, naming it. A
 /// denied document is refused before it is lowered: vet probes no path
-/// it names and reads no host file.
+/// it names and reads no host file through the request's [`HostFs`].
+/// The [`Reader`] runs first, so the documents an `import` names may
+/// already have been read when that import is denied.
 ///
 /// A host starts from [`VetPolicy::ALLOW_ALL`], as the `webprobe` binary
 /// does, or from [`VetPolicy::deny_all`], which [`VetRequest::new`]
@@ -267,8 +269,11 @@ impl<'a> VetRequest<'a> {
     /// A request for `source`, read by `reader` under `root` through
     /// `fs`. It starts fail-closed: the whole file shown as `<input>`,
     /// no params, no command-line class, the default engine,
-    /// [`VetPolicy::deny_all`], no budget and no provider check (so
-    /// every `provider` step is undeclared).
+    /// [`VetPolicy::deny_all`] and no provider check (so every
+    /// `provider` step is undeclared). The one unbounded default is the
+    /// reservation: `deny_all` sets no `max_reserve`, and no budget is
+    /// probed unless [`VetRequest::with_budget`] gives one, so a
+    /// `reserve` is judged only against its class defaults.
     pub fn new(
         source: &'a str,
         reader: &'a dyn Reader,
