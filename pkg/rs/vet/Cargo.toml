@@ -9,5 +9,9 @@ autotests = false
 workspace = true
 
 [dependencies]
+regex = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 webprobe-kdl = { path = "../webprobe-kdl" }
 webprobe-plan = { path = "../plan" }
+webprobe-report = { path = "../report" }

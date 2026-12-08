@@ -15,7 +15,10 @@ use webprobe_driver::{HostRule, TlsFront};
 use webprobe_kdl::Value as KdlValue;
 use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
 use webprobe_plan::policy::EVAL_TIMEOUT_MAX_MS;
-use webprobe_plan::{Axis, Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb};
+use webprobe_plan::{
+    Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb, cells,
+    next_interpolation as next_reference,
+};
 use webprobe_report::{
     Artifact, ArtifactKind, Capture, Check, Code, Detail, Elision, Event, Exit, Expected, LeakScan,
     Limitation, NotRunCause, RunMeta, Show, Status, Step as Record, VerdictRecord,
@@ -27,7 +30,6 @@ use crate::{Failure, Vetted};
 
 mod capture;
 pub(crate) mod external;
-pub(crate) mod host;
 pub(crate) mod jar;
 
 /// One webprobe-side request. No browser semantics ride it: only the
@@ -468,17 +470,6 @@ enum ResolvedShot {
     Done(Flow),
 }
 
-/// One `${name.path}` reference as a template holds it.
-struct Reference<'a> {
-    name: &'a str,
-    path: &'a str,
-    /// The `|<filter>` the reference ends in, if any.
-    filter: Option<&'a str>,
-    /// Where the rendered text starts and ends, when splicing.
-    open: usize,
-    close: usize,
-}
-
 /// What an execution needs from its caller.
 pub(crate) struct Execution<'a> {
     pub(crate) program: &'a Program,
@@ -501,7 +492,7 @@ pub(crate) struct Execution<'a> {
     /// The document root host paths resolve under.
     pub(crate) root: PathBuf,
     /// The host reads vet resolved and read before the lease.
-    pub(crate) hosts: &'a host::HostReads,
+    pub(crate) hosts: &'a webprobe_vet::host::HostReads,
     /// The run tree's downloads directory, where download steps land.
     pub(crate) downloads: PathBuf,
     /// The run tree's shots directory, where screenshot steps land.
@@ -938,7 +929,7 @@ struct Interp<'a, 'p> {
     bail: bool,
     root: PathBuf,
     /// The host reads vet resolved and read before the lease.
-    hosts: &'a host::HostReads,
+    hosts: &'a webprobe_vet::host::HostReads,
     downloads: PathBuf,
     /// The run tree's shots directory, and the sequence number of the
     /// last shot written.
@@ -4308,7 +4299,7 @@ impl Interp<'_, '_> {
                     .ok()
                     .and_then(|path| self.hosts.value(site, &path));
                 match read {
-                    Some(value) => Ok((into.clone(), value.clone(), None)),
+                    Some(value) => Ok((into.clone(), host_value(value), None)),
                     None => {
                         return Err(Failure::infra(format!(
                             "`{}` at line {} was not read before the lease",
@@ -5642,21 +5633,7 @@ pub(crate) fn lighthouse_sites(steps: &[Step]) -> Vec<Site> {
 }
 
 pub(crate) fn children_of(step: &Step) -> Option<&[Step]> {
-    match step {
-        Step::Context { children, .. }
-        | Step::Page { children, .. }
-        | Step::Group { children, .. }
-        | Step::Each { children, .. }
-        | Step::Repeat { children, .. }
-        | Step::Matrix { children, .. }
-        | Step::Include { children, .. }
-        | Step::RetryUntil { children, .. }
-        | Step::InFrame { children, .. }
-        | Step::Response { children, .. }
-        | Step::Download { children, .. }
-        | Step::Popup { children, .. } => Some(children),
-        _ => None,
-    }
+    step.children()
 }
 
 fn site_of(step: &Step) -> &Site {
@@ -6317,43 +6294,6 @@ fn reference_path(text: &str) -> &str {
     })
 }
 
-/// The next `${…}` reference from `at`, with its span.
-fn next_reference(text: &str, at: usize) -> Option<Reference<'_>> {
-    let open = at + text[at..].find("${")? + 2;
-    let mut depth = 0u8;
-    let mut close = open;
-    for (offset, character) in text[open..].char_indices() {
-        match character {
-            '{' => depth = depth.saturating_add(1),
-            '}' if depth == 0 => {
-                close = open + offset;
-                break;
-            }
-            '}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    if close == open {
-        return None;
-    }
-    let (body, filter) = webprobe_plan::split_filter(&text[open..close]);
-    let end = body.find(['.', '[']).unwrap_or(body.len());
-    let name = &body[..end];
-    let valid = |word: &str| {
-        !word.is_empty()
-            && word
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    };
-    valid(name).then(|| Reference {
-        name,
-        path: &body[end..],
-        filter,
-        open: open - 2,
-        close: close + 1,
-    })
-}
-
 /// Resolve one navigation URL against the header's `base`. The
 /// references inside both have already resolved.
 fn resolve_url(base: Option<&str>, template: &str) -> Result<String, String> {
@@ -6550,57 +6490,23 @@ fn regex_matches(text: &str, pattern: &str) -> Result<bool, String> {
     )
 }
 
-/// One regex capture group of a host file's text.
-fn regex_group(text: &str, pattern: &str, group: Option<u64>) -> Result<String, String> {
-    let regex = regex::Regex::new(pattern)
-        .map_err(|error| format!("the pattern does not compile: {error}"))?;
-    let group = group.unwrap_or(1) as usize;
-    regex
-        .captures(text)
-        .and_then(|captures| captures.get(group).map(|found| found.as_str().to_owned()))
-        .ok_or_else(|| format!("`{pattern}` matched nothing to take group {group} from"))
-}
-
-/// The value a json-path selects: `$`, `.field` steps and `[index]`
-/// steps over one parsed document.
-fn json_select(text: &str, path: &str) -> Result<Val, String> {
-    let document: serde_json::Value = serde_json::from_str(text)
-        .map_err(|error| format!("the file is not one json document: {error}"))?;
-    let trimmed = path.strip_prefix('$').ok_or("a json-path starts at `$`")?;
-    let mut value = document;
-    let mut rest = trimmed;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix('.') {
-            let end = after.find(['.', '[']).unwrap_or(after.len());
-            let field = &after[..end];
-            value = value
-                .get(field)
-                .cloned()
-                .ok_or_else(|| format!("`{path}` selects no `{field}`"))?;
-            rest = &after[end..];
-        } else if let Some(after) = rest.strip_prefix('[') {
-            let end = after
-                .find(']')
-                .ok_or_else(|| format!("`{path}` opens an index it never closes"))?;
-            let selector = &after[..end];
-            value = if let Ok(at) = selector.parse::<usize>() {
-                value
-                    .get(at)
-                    .cloned()
-                    .ok_or_else(|| format!("`{path}` selects index {at} past the array"))?
-            } else {
-                let key = selector.trim_matches('"');
-                value
-                    .get(key)
-                    .cloned()
-                    .ok_or_else(|| format!("`{path}` selects no `{key}`"))?
-            };
-            rest = &after[end + 1..];
-        } else {
-            return Err(format!("`{rest}` is not a json-path step"));
-        }
+/// The value a host read bound, as the interpreter holds it.
+fn host_value(value: &webprobe_vet::host::HostValue) -> Val {
+    use webprobe_vet::host::HostValue;
+    let items = |items: &[String]| {
+        Val::List(
+            items
+                .iter()
+                .map(|item| Row::Item(Scalar::Str(item.clone())))
+                .collect(),
+        )
+    };
+    match value {
+        HostValue::Text(text) => Val::Scalar(Scalar::Str(text.clone())),
+        HostValue::Lines(lines) => items(lines),
+        HostValue::Json(json) => json_value(json),
+        HostValue::Paths(paths) => items(paths),
     }
-    Ok(json_value(&value))
 }
 
 /// One json value as a bound value.
@@ -6629,29 +6535,6 @@ fn json_value(value: &serde_json::Value) -> Val {
     }
 }
 
-/// One read file's value by its format.
-fn file_value(bytes: &[u8], format: webprobe_kdl::types::FileFormat) -> Result<Val, String> {
-    use webprobe_kdl::types::FileFormat;
-    match format {
-        FileFormat::Text => Ok(Val::Scalar(Scalar::Str(
-            String::from_utf8_lossy(bytes).into_owned(),
-        ))),
-        FileFormat::Lines => Ok(Val::List(
-            String::from_utf8_lossy(bytes)
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| Row::Item(Scalar::Str(line.to_owned())))
-                .collect(),
-        )),
-        FileFormat::Json => {
-            let text = String::from_utf8_lossy(bytes).into_owned();
-            let document: serde_json::Value = serde_json::from_str(&text)
-                .map_err(|error| format!("the file is not one json document: {error}"))?;
-            Ok(json_value(&document))
-        }
-    }
-}
-
 /// One default a `param` declares, as the run binds it.
 fn literal(value: &KdlValue) -> String {
     match value {
@@ -6661,52 +6544,6 @@ fn literal(value: &KdlValue) -> String {
         KdlValue::Null => "null".to_owned(),
         _ => String::new(),
     }
-}
-
-/// The serve origins the program's header bound.
-/// Whether a path segment matches a wildcard pattern.
-fn wildcard_match(pattern: &str, name: &str) -> bool {
-    let pattern = pattern.as_bytes();
-    let name = name.as_bytes();
-    let (mut p, mut n) = (0usize, 0usize);
-    let (mut star, mut star_n) = (usize::MAX, 0usize);
-    while n < name.len() {
-        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == name[n]) {
-            p += 1;
-            n += 1;
-        } else if p < pattern.len() && pattern[p] == b'*' {
-            star = p;
-            star_n = n;
-            p += 1;
-        } else if star != usize::MAX {
-            p = star + 1;
-            star_n += 1;
-            n = star_n;
-        } else {
-            return false;
-        }
-    }
-    while p < pattern.len() && pattern[p] == b'*' {
-        p += 1;
-    }
-    p == pattern.len()
-}
-
-/// The cells of a matrix's axes, first axis outermost.
-fn cells(axes: &[Axis]) -> Vec<Vec<(String, String)>> {
-    let mut cells: Vec<Vec<(String, String)>> = vec![Vec::new()];
-    for axis in axes {
-        let mut next = Vec::new();
-        for cell in &cells {
-            for value in &axis.values {
-                let mut cell = cell.clone();
-                cell.push((axis.name.clone(), value.clone()));
-                next.push(cell);
-            }
-        }
-        cells = next;
-    }
-    cells
 }
 
 /// Whether the items hold their order, numeric when every item is one.

@@ -719,12 +719,12 @@ impl Runner<'_> {
             .filter_map(|name| self.scope.rendered(&name).map(|value| (name, value)))
             .collect();
         let read = match inline_jar {
-            Some(bytes) => Ok(exec::host::HostReads::inline_jar(
+            Some(bytes) => Ok(webprobe_vet::host::HostReads::inline_jar(
                 &program.body,
                 INLINE_JAR,
                 bytes,
             )),
-            None => exec::host::read(&program, &self.root, &carried),
+            None => webprobe_vet::host::read(&program, &self.root, &carried, &webprobe_vet::StdFs),
         };
         let hosts = match read {
             Ok(hosts) => hosts,

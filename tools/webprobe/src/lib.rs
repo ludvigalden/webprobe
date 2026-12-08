@@ -547,7 +547,7 @@ pub(crate) struct Accepted {
     /// The document root host paths resolve under.
     pub(crate) root: PathBuf,
     /// The host reads vet resolved and read before the lease.
-    pub(crate) hosts: exec::host::HostReads,
+    pub(crate) hosts: webprobe_vet::host::HostReads,
     /// The `timeout run-ms` whole-run deadline, when the document
     /// declared one.
     pub(crate) run_timeout_ms: Option<u64>,
@@ -1040,23 +1040,24 @@ pub(crate) fn vet_document(
             refusals.extend(provider_events);
             // Every host read is resolved and read here, before the
             // lease: what it cannot read refuses the document.
-            let hosts = match exec::host::read(plan.program(), &root, sets) {
-                Ok(hosts) => hosts,
-                Err(host_refusals) => {
-                    for refusal in host_refusals {
-                        refusals.push(Event::refusal(Refusal::new(
-                            display(&refusal.site.path),
-                            refusal.site.line,
-                            refusal.site.column,
-                            refusal.code.spelling(),
-                            refusal
-                                .message
-                                .replace(&*shown.to_string_lossy(), "<stdin>"),
-                        )));
+            let hosts =
+                match webprobe_vet::host::read(plan.program(), &root, sets, &webprobe_vet::StdFs) {
+                    Ok(hosts) => hosts,
+                    Err(host_refusals) => {
+                        for refusal in host_refusals {
+                            refusals.push(Event::refusal(Refusal::new(
+                                display(&refusal.site.path),
+                                refusal.site.line,
+                                refusal.site.column,
+                                refusal.code.spelling(),
+                                refusal
+                                    .message
+                                    .replace(&*shown.to_string_lossy(), "<stdin>"),
+                            )));
+                        }
+                        webprobe_vet::host::HostReads::default()
                     }
-                    exec::host::HostReads::default()
-                }
-            };
+                };
             if !refusals.is_empty() {
                 let count = refusals.len();
                 let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
@@ -1154,7 +1155,7 @@ pub(crate) fn vet_document(
 /// The run record's entries for the files the host reads took in: the
 /// read's verb and site, each file's path under the root and digest.
 pub(crate) fn host_files(
-    hosts: &exec::host::HostReads,
+    hosts: &webprobe_vet::host::HostReads,
     display: &dyn Fn(&str) -> String,
 ) -> Vec<serde_json::Value> {
     let mut files = Vec::new();

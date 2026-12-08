@@ -177,3 +177,55 @@ fn is_name(text: &str) -> bool {
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         })
 }
+
+/// One `${name.path}` reference as a run renders it: its head name, the
+/// path after it, the filter it ends in, and the byte span of the whole
+/// `${…}` for splicing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Interpolation<'a> {
+    pub name: &'a str,
+    pub path: &'a str,
+    /// The `|<filter>` the reference ends in, if any.
+    pub filter: Option<&'a str>,
+    /// Where the rendered text starts and ends, when splicing.
+    pub open: usize,
+    pub close: usize,
+}
+
+/// The first well-formed reference in `text` at or after byte `at`, as
+/// the interpreter and vet's host reads render it.
+pub fn next_interpolation(text: &str, at: usize) -> Option<Interpolation<'_>> {
+    let open = at + text[at..].find("${")? + 2;
+    let mut depth = 0u8;
+    let mut close = open;
+    for (offset, character) in text[open..].char_indices() {
+        match character {
+            '{' => depth = depth.saturating_add(1),
+            '}' if depth == 0 => {
+                close = open + offset;
+                break;
+            }
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    if close == open {
+        return None;
+    }
+    let (body, filter) = split_filter(&text[open..close]);
+    let end = body.find(['.', '[']).unwrap_or(body.len());
+    let name = &body[..end];
+    let valid = |word: &str| {
+        !word.is_empty()
+            && word
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    valid(name).then(|| Interpolation {
+        name,
+        path: &body[end..],
+        filter,
+        open: open - 2,
+        close: close + 1,
+    })
+}
