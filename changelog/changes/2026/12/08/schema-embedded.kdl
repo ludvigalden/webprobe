@@ -1,0 +1,13 @@
+change schema-embedded {
+    summary "Load the schema from the binary, with no temporary directory"
+    category changed
+    impact none
+    touches "context.internal" "pkg/rs/vet" "tests/tools/webprobe-fixtures" \
+            "tools/webprobe"
+    commit "6642508a00ff8ef7a594d84a9fffa4748c5df6cf"
+    detail """
+        The schema compiles once per process from an embedded named source, and an \
+        in-memory document is anchored in its directory, so vet and run no longer \
+        write the schema to a temporary directory and read it back.
+        """
+}

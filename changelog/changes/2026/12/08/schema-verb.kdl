@@ -1,0 +1,15 @@
+change schema-verb {
+    summary "Print, write and digest the schema with webprobe schema"
+    category added
+    impact public
+    touches "context" "tests/tools/webprobe-install-fixtures" "tools/webprobe"
+    commit "be2f69b38e052e7f8dff9e7e3ab6cd9acad08084"
+    detail """
+        webprobe schema --list, --out DIR and --digest (with --json) publish the \
+        schema's files, version and digest; --out refuses a non-empty directory. The \
+        digest is kdlith's canonical tree digest, sha256:<hex>, the one kdlith sources \
+        computes over the written files: hello's schema and capabilities' \
+        schema_digest now carry this form instead of bare hex, and hello, capabilities \
+        and the new webprobe --version --json carry schema_version.
+        """
+}
