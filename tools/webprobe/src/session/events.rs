@@ -23,6 +23,11 @@ impl Wire {
         }
     }
 
+    /// The sequence number of the event written last.
+    pub(super) fn last_seq(&self) -> u64 {
+        self.seq
+    }
+
     /// Why the wire stopped, once it has.
     pub(super) fn broken(&self) -> Option<&str> {
         self.broken.as_deref()

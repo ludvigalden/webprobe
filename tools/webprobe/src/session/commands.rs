@@ -111,6 +111,9 @@ pub(super) struct Runner<'a> {
     /// Every command's capture manifest elements, in wire order, their
     /// step paths prefixed with the command that ran them.
     pub(super) capture_manifest: Vec<webprobe_report::CaptureEntry>,
+    /// The latest command's own manifest elements, as its `result`
+    /// carries them: `seq` is the wire's own for the step event.
+    pub(super) command_captures: Vec<webprobe_report::CaptureEntry>,
     /// Where a saveable capture lands: the session's `init` choice.
     pub(super) capture_storage: webprobe_plan::CaptureStorage,
     /// Required captures that executed across the whole session.
@@ -538,7 +541,13 @@ impl Runner<'_> {
         match walked {
             Ok(vetted) => {
                 let status = self.stream(id, &vetted);
-                let body = self.result_body(id, &vetted);
+                let withheld = self.withhold_files();
+                let mut body = self.result_body(&vetted);
+                // The files this command's read-back withheld, whichever
+                // command saved them; earlier `result` lines were already
+                // sent and cannot be recalled, so this names what they
+                // list that is no longer on disk.
+                body["withheld"] = json!(withheld);
                 self.result(id, status, status.spelling().to_owned(), body, elapsed);
                 if let Some(summary) = vetted.verdict.summary() {
                     self.checks_executed += summary.counts.checks.executed();
@@ -570,18 +579,54 @@ impl Runner<'_> {
         }
     }
 
+    /// Apply the files the latest read-back withheld to the session's
+    /// own records: the manifest, the accumulated report, the recorded
+    /// events and the run tree's recorder. Returns the withheld `rel`s.
+    fn withhold_files(&mut self) -> Vec<String> {
+        let withheld = std::mem::take(&mut self.scope.withheld);
+        for rel in &withheld {
+            for entry in self
+                .capture_manifest
+                .iter_mut()
+                .chain(self.command_captures.iter_mut())
+            {
+                if entry.rel.as_deref() == Some(rel.as_str()) {
+                    entry.rel = None;
+                    entry.sha256 = None;
+                    entry.inline = None;
+                }
+            }
+            self.report.withhold(rel);
+            for event in &mut self.events {
+                if let Event::Step(step) = event {
+                    step.withhold(rel);
+                }
+            }
+            if let Some(recorder) = interrupt::lock(self.shared).recorder.as_mut() {
+                recorder.withhold(rel);
+            }
+        }
+        withheld
+    }
+
     /// Stream a walked segment's events, then decide its status from
     /// the exit function over its records: a segment that ran steps
     /// but no checks is a pass, not a vacuity.
     fn stream(&mut self, id: &str, vetted: &Vetted) -> Status {
         let vault = self.vault();
-        let made = Self::command_captures(id, vetted);
-        self.capture_manifest.extend(made);
+        let mut made = Self::command_captures(id, vetted, &vault);
         for event in &vetted.events {
             match event {
                 Event::Step(step) => {
                     if self.level.admits(event.grade()) {
                         self.wire.step(id, step, &vault);
+                        // The manifest element of a step on the wire
+                        // carries the wire's own number for that event.
+                        let path = format!("cmd:{id}/{}", step.detail().path);
+                        let wire_seq = self.wire.last_seq();
+                        if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
+                            entry.seq = wire_seq;
+                        }
                     }
                     {
                         let mut run = interrupt::lock(self.shared);
@@ -606,6 +651,10 @@ impl Runner<'_> {
                 }
             }
         }
+        // The step events carried their wire numbers; the command's
+        // elements join the session's manifest.
+        self.command_captures.clone_from(&made);
+        self.capture_manifest.extend(made);
         let verdict = &vetted.verdict;
         match verdict.exit() {
             Exit::Pass => Status::Pass,
@@ -629,29 +678,45 @@ impl Runner<'_> {
 
     /// The capture manifest elements one command made, its id on each
     /// step path as the wire's step events carry it.
-    fn command_captures(id: &str, vetted: &Vetted) -> Vec<webprobe_report::CaptureEntry> {
-        vetted.verdict.summary().map_or_else(Vec::new, |summary| {
-            summary
-                .captures
-                .iter()
-                .cloned()
-                .map(|mut entry| {
-                    entry.step = format!("cmd:{id}/{}", entry.step);
-                    entry
-                })
-                .collect()
-        })
+    /// Every entry passes the vault before it reaches the wire, the
+    /// run tree or the manifest: no inline value leaves unredacted.
+    fn command_captures(
+        id: &str,
+        vetted: &Vetted,
+        vault: &SecretVault,
+    ) -> Vec<webprobe_report::CaptureEntry> {
+        let mut entries: Vec<webprobe_report::CaptureEntry> =
+            vetted.verdict.summary().map_or_else(Vec::new, |summary| {
+                summary
+                    .captures
+                    .iter()
+                    .cloned()
+                    .map(|mut entry| {
+                        entry.step = format!("cmd:{id}/{}", entry.step);
+                        entry
+                    })
+                    .collect()
+            });
+        if vault.scrub_captures(&mut entries).is_err() {
+            // Nothing a scrub could not clean may go out.
+            for entry in &mut entries {
+                entry.inline = None;
+                entry.rel = None;
+                entry.sha256 = None;
+            }
+        }
+        entries
     }
 
     /// The `result` payload of a walked segment: its own counts,
     /// elisions and bindings, per the wire.
-    fn result_body(&mut self, id: &str, vetted: &Vetted) -> Value {
+    fn result_body(&mut self, vetted: &Vetted) -> Value {
         let Some(summary) = vetted.verdict.summary() else {
             return json!({ "bindings": self.scope.names() });
         };
-        let captures = Self::command_captures(id, vetted);
-        let captures: Value = serde_json::from_str(&webprobe_report::captures_array(&captures))
-            .unwrap_or_else(|_| json!([]));
+        let captures: Value =
+            serde_json::from_str(&webprobe_report::captures_array(&self.command_captures))
+                .unwrap_or_else(|_| json!([]));
         let checks = summary.counts.checks;
         let elisions = summary.elisions;
         json!({
@@ -729,6 +794,11 @@ impl Runner<'_> {
         {
             body["meters"] = value;
         }
+        // Every result type lists its captures, an empty array when it
+        // made none.
+        if body.get("captures").is_none() {
+            body["captures"] = json!([]);
+        }
         let _ = self.wire.event("result", Some(id), body, &self.vault());
         self.records.push(CommandRecord {
             id: id.to_owned(),
@@ -798,6 +868,11 @@ impl Runner<'_> {
         // The session's manifest is every command's own elements, in
         // wire order, not the accumulated report's re-numbered ones.
         summary.captures.clone_from(&self.capture_manifest);
+        if vault.scrub_captures(&mut summary.captures).is_err() {
+            for entry in &mut summary.captures {
+                entry.inline = None;
+            }
+        }
         let mut body: Value = serde_json::from_str(&webprobe_report::summary_object(&summary))
             .map_err(|error| error.to_string())?;
         body["exit_code"] = json!(exit.code());

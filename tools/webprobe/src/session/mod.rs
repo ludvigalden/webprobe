@@ -554,6 +554,7 @@ fn run_session(
         purpose: init.purpose,
         capture_storage: init.capture_storage,
         capture_manifest: Vec::new(),
+        command_captures: Vec::new(),
         captures_executed: 0,
         claims: init.providers,
         manifest: None,
