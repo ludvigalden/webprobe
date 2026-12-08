@@ -916,3 +916,8 @@ session-capture-secret-wire-full mode=session doc=capture-secret-wire class=full
 # in `withheld`, and the session's manifest lists it with no path or digest.
 session-capture-late-secret-light mode=session doc=capture-late-secret page=capture-late.html exit=1 stdout="withheld":["captures/0001-page.html"]
 session-capture-late-secret-full  mode=session doc=capture-late-secret class=full page=capture-late.html exit=1 stdout="withheld":["captures/0001-page.html"]
+# A secret bound by a later command equals an earlier command's inline
+# capture. The wire line already sent cannot be recalled, but the run
+# tree's events.ndjson and result.json are rendered against the vault as
+# it stands at the end, so no file of the tree holds the value.
+session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=0 tree-secret=Exec%20fixture

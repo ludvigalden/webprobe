@@ -289,6 +289,17 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("secret="))
                 .map(|values| values.split(',').map(str::to_owned).collect())
                 .unwrap_or_default(),
+            tree_secret: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("tree-secret="))
+                .map(|values| {
+                    values
+                        .split(',')
+                        .map(|value| value.replace("%20", " "))
+                        .collect()
+                })
+                .unwrap_or_default(),
             tmpfs: row
                 .options
                 .iter()
@@ -619,6 +630,10 @@ struct Case {
     cells_skipped: Option<i64>,
     /// Values no byte of any output or run-tree file may hold.
     secret: Vec<String>,
+    /// Values no byte of the run tree may hold, though the wire already
+    /// sent them: a secret a later command binds against an earlier
+    /// command's recorded events (a session case).
+    tree_secret: Vec<String>,
     /// A tmpfs size, in MiB, the run tree sits on: a write that does
     /// not fit fails on real i/o, the truncated file staying behind.
     tmpfs: Option<u64>,
@@ -4455,6 +4470,9 @@ fn session_case(
         }
         if !case.run_json.is_empty() && !record.to_string().contains(&case.run_json) {
             return Err(format!("run.json lacks {:?}: {record}", case.run_json));
+        }
+        for value in &case.tree_secret {
+            check_secret(value, &[], "", &runs)?;
         }
         // A session's step records live in its events stream, always
         // at trace level, whatever the wire's init level admitted.
