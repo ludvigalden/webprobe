@@ -1,0 +1,9 @@
+rewrite rebase-0cc46161f9c1 mode=hook {
+    reason "rewritten by git rebase"
+    replace from="17fb9cf3164021cfb827d2d1b2094973fa1d9a25" \
+            to="0cc46161f9c1df79a023cb36e591cf3c182d91b8" committed="2026-12-08T14:38:08Z"
+    replace from="ec604aaf64083664783e89966abd0dd6bdc76d3f" \
+            to="33e3bd287eafbacf113df6dee11e0d222bd4ebfb" committed="2026-12-08T14:59:04Z"
+    replace from="ed9784fb8d5e171ba7d23f43fed8ebf767b7b611" \
+            to="e6a4e96e92c3c14b0ad9e83e44a7f789306a272a" committed="2026-12-08T14:58:56Z"
+}
