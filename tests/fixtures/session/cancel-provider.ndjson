@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"cancel-provider","providers":["echo"]}
+{"v":1,"id":"w1","type":"run","kdl":"goto \"{{BASE}}/\"\nprovider echo echo timeout-ms=20000 as=answer"}
+{"v":1,"id":"w2","type":"run","deadline_ms":1500,"kdl":"goto \"{{BASE}}/\"\nprovider echo echo timeout-ms=20000 as=answer"}
+{"v":1,"id":"w3","type":"run","kdl":"goto \"{{BASE}}/\"\ntext \"css=h1\" as=heading\nexpect \"${heading}\" eq \"Exec fixture\""}
+{"v":1,"id":"c5","type":"close"}

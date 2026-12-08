@@ -946,6 +946,13 @@ session-meters-per-command-full  mode=session doc=meters-per-command class=full 
 # so its own result is never owed.
 session-cancel-deadline-light mode=session doc=cancel-deadline cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,accepted,result,accepted,result,accepted,result,summary statuses=interrupted,error,pass stdout="cancelled":true
 session-cancel-deadline-full  mode=session doc=cancel-deadline class=full cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,accepted,result,accepted,result,accepted,result,summary statuses=interrupted,error,pass stdout="cancelled":true
+# A provider callback the client never answers, under a 20 s call
+# timeout: a cancel ends the wait within a slice (interrupted,
+# cancelled), and a command's own `deadline_ms` ends it as
+# `command-timeout`, never the provider's infrastructure timeout; the
+# session stays usable after both.
+session-cancel-provider-light mode=session doc=cancel-provider cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,provider_call,result,provider_call,result,result,summary statuses=interrupted,error,pass stdout="cancelled":true
+session-cancel-provider-full  mode=session doc=cancel-provider class=full cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,provider_call,result,provider_call,result,result,summary statuses=interrupted,error,pass stdout="cancelled":true
 # No command within `idle_timeout_ms`, stdin held open: the session ends
 # itself, names `idle-timeout` in its summary, is judged like `close`,
 # and `webprobe status` no longer lists its grant.
