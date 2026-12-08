@@ -27,6 +27,8 @@ The options are:
 - `runs=<n>` sets how many run directories must exist afterwards.
 - `args="…"` replaces the command line.
 - `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
+- `env=NAME=VALUE` sets one more environment variable for the run, for
+  a `--set-env` case; the value is a fixture's stand-in, never real.
 - `providers-env=<file>` sets `WEBPROBE_PROVIDERS` to that file,
   relative to the manifest's directory.
 - `stdout=` and `stderr=` give text the stream must contain;

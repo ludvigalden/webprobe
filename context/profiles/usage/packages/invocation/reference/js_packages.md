@@ -59,7 +59,12 @@ document was judged. `mapHost` passes `--map-host` rules, hostname to
 `ADDRESS[:PORT]`, and `tlsHost` passes `--tls-host` names (see
 `cli_invocation.md`). Any other code is a contract error. A `kdl`
 template tag quotes interpolated values safely; secrets go through
-`set`, never into the document text.
+`set`, never into the document text. A secret has no `set` spelling in
+a one-shot run, whose values would be on webprobe's command line, where
+other local users can read them; a command-line caller binds a secret
+`param` with `webprobe run --set-env NAME=VAR` (the value comes from the
+environment variable `VAR`), and a session binds it through the `set`
+envelope, which is on no command line.
 
 ## Sessions: `webprobe session`
 

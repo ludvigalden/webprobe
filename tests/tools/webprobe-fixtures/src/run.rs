@@ -142,6 +142,10 @@ pub(crate) fn run(
     if let Some(level) = case.option("level-env") {
         command.env("WEBPROBE_LEVEL", level);
     }
+    if let Some(pair) = case.option("env") {
+        let (name, value) = pair.split_once('=').ok_or("env= wants NAME=VALUE")?;
+        command.env(name, value);
+    }
     if let Some(manifest) = case.option("providers-env") {
         command.env("WEBPROBE_PROVIDERS", dir.join(manifest));
     }

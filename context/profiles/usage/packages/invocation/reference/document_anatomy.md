@@ -43,7 +43,7 @@ fragment accept-terms {
 | `class light\|full`                                   | the browser class; absent means full (see `browser_classes.md`)                                                                                                                                                                                                                                                                                                                                              |
 | `base "<url>"`                                        | the origin relative URLs resolve against                                                                                                                                                                                                                                                                                                                                                                     |
 | `root "<dir>"`                                        | the document root, when `--root` is not given                                                                                                                                                                                                                                                                                                                                                                |
-| `param <name> [<default>] [secret=#true]`             | a parameter the caller binds with `--set`                                                                                                                                                                                                                                                                                                                                                                    |
+| `param <name> [<default>] [secret=#true]`             | a parameter the caller binds with `--set` or `--set-env`                                                                                                                                                                                                                                                                                                                                                                  |
 | `import "<path>" as=<alias>`                          | a fragment file, relative to the document root                                                                                                                                                                                                                                                                                                                                                               |
 | `timeout step-ms= run-ms=`                            | per-step and whole-run time limits; `step-ms` replaces the 30 s default of every browser and `http` step that sets no `timeout-ms` of its own (audit and provider steps keep their own bounds, and `eval` stays capped at 5 s); `run-ms` is armed when the run's lease is granted — the queue wait never consumes it — and its expiry ends the run `run-timeout` (exit 4)                                    |
 | `wait-cap <ms> reason="…"`                            | raises the duration-wait cap from 1000 ms, to at most 5000 ms                                                                                                                                                                                                                                                                                                                                                |
@@ -203,8 +203,14 @@ launch, is refused `proxy-invalid` beside a proxy.
 A proxy credential is never written in the document. `credentials=`
 names, as exactly `${NAME}`, a header `param` marked `secret=#true`
 whose value is `user:password`; the caller binds it with
-`--set NAME=user:password`, and a missing or malformed value is a usage
-error (exit 6) before any lease. Userinfo in the url, a literal
+`--set-env NAME=VAR` (the value of the environment variable `VAR`,
+read once at startup, `user:password`), and a missing or malformed value
+is a usage error (exit 6) before any lease. Prefer `--set-env` to
+`--set NAME=user:password`: a `--set` value is on webprobe's command
+line, which other local users can read in the process list
+(`/proc/<pid>/cmdline`), while an environment variable is not, and
+webprobe launches the browser and every child with a cleared
+environment, so the variable reaches nothing else. Userinfo in the url, a literal
 `credentials=` or a reference to anything but a secret param is refused
 `proxy-credentials-literal`. The credential is not on the browser's
 command line (chromium ignores userinfo and an argv is readable by the
@@ -227,7 +233,8 @@ probe "through-proxy" {
 
 Tokens a site expects are sent with `extra-headers`, whose values may
 interpolate a secret: `extra-headers { header "Authorization" "Bearer
-${token}" }` beside `param token secret=#true` and `--set token=…`. The
+${token}" }` beside `param token secret=#true`, bound with `--set-env token=VAR`
+(not `--set`, whose value is visible in the process list). The
 value reaches the browser only; the step records the header count and
 every record and event redacts the token.
 
@@ -539,9 +546,11 @@ blocks to combine conditions. Reuse comes from fragments: `include <alias>.<frag
 with `input` children supplying the fragment's values.
 
 Secret values never appear as literals in a document. They enter
-through `--set`, `env`, providers, or captures marked `secret=#true`.
+through `--set-env` (preferred, since a `--set` value is visible to other
+local users in the process list), `--set`, `env`, providers, or captures
+marked `secret=#true`.
 
-A secret holds at least 4 bytes. A `--set` of a secret `param` below
+A secret holds at least 4 bytes. A `--set` or `--set-env` of a secret `param` below
 that is a usage error (exit 6), refused before any lease. A secret
 bound at run time below it fails the step that binds it with
 `secret-too-short` (exit 3) and binds nothing: a capture or provider
