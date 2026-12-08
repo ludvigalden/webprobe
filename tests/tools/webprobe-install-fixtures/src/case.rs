@@ -357,11 +357,14 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
 
 /// `golden=<name>`: the `capabilities` object of the `--format json`
 /// stdout equals `golden/<name>.json`, key for key and in order. A
-/// golden string `@ANY@` stands for any value, there being fields no
-/// fixture can fix (the host's platform and lease, the build's version
-/// and schema digest, and a download's size, which differs by
-/// architecture), and `@INT@` for any integer; each is still required
-/// to be present.
+/// golden string `@STR@` stands for a non-empty string, `@BOOL@` for a
+/// boolean, `@INT@` for an integer, `@SHA256@` for a hex digest, and
+/// `@OPT_STR@` and `@OPT_OBJ@` for a string or an object that may also
+/// be null; there being fields no fixture can fix (the host's lease and
+/// budget, the build's version and schema digest, a download's size,
+/// which differs by architecture). `@PLATFORM@` is the host's
+/// `linux-<arch>` token. A mask never takes a null its name does not
+/// allow, and each is still required to be present.
 fn golden(
     name: &str,
     stdout: &str,
@@ -370,6 +373,8 @@ fn golden(
 ) -> Result<(), String> {
     let path = suite.join("golden").join(format!("{name}.json"));
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // The platform token is the manifest's own spelling of the host.
+    let text = text.replace("@PLATFORM@", &format!("linux-{}", host()?.arch));
     let want: serde_json::Value =
         serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let got: serde_json::Value = match serde_json::from_str(stdout) {
@@ -396,9 +401,25 @@ fn matches_golden(
 ) {
     use serde_json::Value;
     match (want, got) {
-        (Value::String(word), Value::Null) if word == "@ANY@" => {}
-        (Value::String(word), _) if word == "@ANY@" => {}
-        (Value::String(word), Value::Number(n)) if word == "@INT@" && n.is_u64() => {}
+        // The masks: each states the type its field must have, and
+        // only `@OPT_*@` takes null.
+        (Value::String(word), got) if word.starts_with('@') && word.ends_with('@') => {
+            let fits = match (word.as_str(), got) {
+                ("@STR@", Value::String(text)) => !text.is_empty(),
+                ("@OPT_STR@", Value::String(text)) => !text.is_empty(),
+                ("@OPT_STR@" | "@OPT_OBJ@", Value::Null) => true,
+                ("@OPT_OBJ@", Value::Object(_)) => true,
+                ("@BOOL@", Value::Bool(_)) => true,
+                ("@INT@", Value::Number(n)) => n.is_u64(),
+                ("@SHA256@", Value::String(text)) => {
+                    text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit())
+                }
+                _ => false,
+            };
+            if !fits {
+                differences.push(format!("{at}: {got} does not fit {word}"));
+            }
+        }
         (Value::Object(want), Value::Object(got)) => {
             let wanted: Vec<&String> = want.keys().collect();
             let found: Vec<&String> = got.keys().collect();
@@ -1008,6 +1029,21 @@ fn environment(
     }
     if let Some(shape) = case.one("relmap") {
         env.extend(relmap::stand_in(shape, &scratch.dir, suite, host()?.arch)?);
+    }
+    // `env=NAME=VALUE`: one more variable, with @SCRATCH@ spelled out.
+    for pair in case.all("env") {
+        let (name, value) = pair.split_once('=').ok_or_else(|| format!("env={pair}"))?;
+        env.push((
+            name.to_owned(),
+            value.replace("@SCRATCH@", &scratch.dir.to_string_lossy()),
+        ));
+    }
+    // `home=unset`: no HOME and no XDG_DATA_HOME, so with `root=unset`
+    // the install root cannot be had at all.
+    match case.one("home") {
+        Some("unset") => env.retain(|(name, _)| name != "HOME" && name != "XDG_DATA_HOME"),
+        Some(other) => return Err(format!("home={other}")),
+        None => {}
     }
     Ok(env)
 }
@@ -1706,10 +1742,10 @@ mod relmap {
         let installs = shape.ends_with("-install");
         let shape = shape.strip_suffix("-install").unwrap_or(shape);
         let mut script = if installs {
-            String::from("#!/bin/sh\n")
+            String::from("#!/bin/sh\nhit=0\nrc=0\n")
         } else {
             String::from(
-                "#!/bin/sh\ncase \" $* \" in *\" --no-install \"*) ;; *) echo 'error: doctor \
+                "#!/bin/sh\nhit=0\nrc=0\ncase \" $* \" in *\" --no-install \"*) ;; *) echo 'error: doctor \
                  installs' >&2; exit 2;; esac\n",
             )
         };
@@ -1776,12 +1812,16 @@ mod relmap {
                 format!("{{\"type\":\"header\",\"schema\":\"relmap-tools/1\"}}\n{record}\n"),
             )
             .map_err(|e| e.to_string())?;
+            // Every request named is answered, as relmap does; the call
+            // ends in exit 3 when any of them is withheld.
             script.push_str(&format!(
-                "case \" $* \" in *\" {request} \"*) cat {}; exit {exit};; esac\n",
+                "case \" $* \" in *\" {request} \"*) cat {}; hit=1; [ {exit} -eq 0 ] || rc={exit};; esac\n",
                 answer.display()
             ));
         }
-        script.push_str("echo 'error: no such request' >&2\nexit 2\n");
+        script.push_str(
+            "[ \"$hit\" = 1 ] && exit \"$rc\"\necho 'error: no such request' >&2\nexit 2\n",
+        );
         fs::write(&bin, script).map_err(|e| e.to_string())?;
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         Ok(env)

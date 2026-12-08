@@ -1,9 +1,15 @@
 {
   "schema": 1,
-  "webprobe": "@ANY@",
-  "schema_digest": "@ANY@",
-  "platform": "@ANY@",
-  "lease": "@ANY@",
+  "webprobe": "@STR@",
+  "schema_digest": "@SHA256@",
+  "platform": "@PLATFORM@",
+  "lease": {
+    "supported": "@BOOL@",
+    "cgroup": "@OPT_STR@",
+    "budget": "@OPT_OBJ@",
+    "cause": "@OPT_STR@",
+    "remedy": "@OPT_STR@"
+  },
   "classes": {
     "light": {
       "available": true,
@@ -24,10 +30,13 @@
       "cause": null,
       "other_engines": [
         {
+          "available": true,
+          "source": "managed",
           "engine": "firefox",
           "version": "159.0",
-          "source": "managed",
-          "available": true
+          "variant": null,
+          "download_bytes": null,
+          "cause": null
         }
       ]
     }

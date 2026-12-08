@@ -63,11 +63,14 @@
 #                   under served-install and refused-install, the answers
 #                   for `warm` too, the one verb that has relmap install
 # golden=<name>     the `capabilities` object of the `--format json` stdout
-#                   equals golden/<name>.json, keys in order; `@ANY@` stands
-#                   for any value (the host's platform and lease, the build's
-#                   version and schema digest, a cause naming the scratch
-#                   path) and `@INT@` for any integer (a download's size,
-#                   which differs by architecture)
+#                   equals golden/<name>.json, keys in order. Masks for what
+#                   no fixture can fix: `@STR@` a non-empty string, `@BOOL@`,
+#                   `@INT@`, `@SHA256@`, `@OPT_STR@` and `@OPT_OBJ@` (these
+#                   two may be null, no other mask may), and `@PLATFORM@`,
+#                   the host's `linux-<arch>` token
+# env=NAME=VALUE    one more variable for the run (@SCRATCH@ is spelled out)
+# home=unset        no HOME and no XDG_DATA_HOME; with root=unset the install
+#                   root cannot be had
 # library=committed  stdout is the carried library, and its recipes are
 #                   exactly the committed manifest's pins, by url, sha256
 #                   and size, but the macOS chromium builds, which it must
@@ -284,7 +287,17 @@ capabilities-served       0  relmap=served args="capabilities --format json" gol
 capabilities-installable  0  relmap=installable args="capabilities --format json" golden=capabilities-installable
 capabilities-refused      0  relmap=refused args="capabilities --format json" golden=capabilities-refused stdout="no other build is used in its place"
 capabilities-relmap-gone  0  relmap=bin-missing args="capabilities --format json" golden=capabilities-refused stdout="names no executable file"
-capabilities-tampered     0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=tamper-info:chromium/2.0.0.1 args="capabilities --format json" stdout="the manifest pins"
+capabilities-tampered     0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=tamper-info:chromium/2.0.0.1 args="capabilities --format json" golden=capabilities-tampered stdout="the manifest pins"
+capabilities-readonly     0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:1.0.2 pre=remove:chromium/2.0.0.1.inuse.lock pre=immutable:chromium args="capabilities --format json" golden=capabilities-readonly stdout="takes this lock read-write"
+capabilities-override     0  pre=exe:@SCRATCH@/bin/lightpanda env=WEBPROBE_LIGHT_BINARY=@SCRATCH@/bin/lightpanda args="capabilities --format json" golden=capabilities-override
+capabilities-override-bad 0  env=WEBPROBE_LIGHT_BINARY=lightpanda args="capabilities --format json" golden=capabilities-bare stdout="not an absolute path"
+capabilities-shell        0  entry=headless-shell/2.0.0.1/headless-good pre=install:2.0.0.1 env=WEBPROBE_VARIANT=headless-shell args="capabilities --format json" golden=capabilities-shell
+capabilities-firefox      0  entry=firefox/159.0/firefox-good pre=install:159.0 env=WEBPROBE_ENGINE=firefox args="capabilities --format json" golden=capabilities-firefox
+capabilities-bad-variant  6  env=WEBPROBE_VARIANT=nightly args="capabilities" stderr="WEBPROBE_VARIANT"
+capabilities-bad-engine   6  env=WEBPROBE_ENGINE=nightly args="capabilities" stderr="WEBPROBE_ENGINE"
+capabilities-no-root      0  root=unset home=unset args="capabilities --format json" golden=capabilities-noroot stdout="neither XDG_DATA_HOME nor HOME"
+capabilities-no-root-override 0  root=unset home=unset pre=exe:@SCRATCH@/bin/lightpanda env=WEBPROBE_LIGHT_BINARY=@SCRATCH@/bin/lightpanda args="capabilities --format json" golden=capabilities-override
+doctor-no-root            4  root=unset home=unset args="doctor --format json" golden=capabilities-noroot stdout="install-root" stdout=checks
 capabilities-no-ledger    0  ledger=file args="capabilities --format json" golden=capabilities-bare
 capabilities-text         0  entry=lightpanda/1.0.2/lightpanda-good pre=install:1.0.2 args="capabilities" stdout="class light available source managed engine lightpanda version 1.0.2" stdout="class full unavailable source missing engine chromium" stdout="features none"
 capabilities-bad-root     6  root=relative args="capabilities" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
