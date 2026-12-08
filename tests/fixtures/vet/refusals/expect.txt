@@ -131,6 +131,8 @@ capture-storage-min-bytes.kdl        2    capture-storage-min-bytes
 html-source-with-target.kdl          2    html-form
 html-inner-without-target.kdl        2    html-form
 html-all-without-target.kdl          2    html-form
+html-inner-and-outer.kdl             2    html-form
+html-outer-without-target.kdl        2    html-form
 html-min-without-all.kdl             2    html-form
 html-source-shadow.kdl               2    html-form
 html-all-optional.kdl                2    optional-not-applicable

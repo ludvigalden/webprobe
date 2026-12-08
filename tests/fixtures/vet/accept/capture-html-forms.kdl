@@ -8,9 +8,10 @@ probe "capture-html-forms" {
         html "document" as=same save=#false
         html "css=main" as=main
         html "css=main" inner=#true as=inside
+        html "css=main" outer=#true as=wrapped
         html "css=.item" all=#true min=1 as=items
         html "css=main" shadow=#true as=composed save=#true
         html source=#true as=raw save=#true
-        expect "${main}" contains "<main"
+        expect "${wrapped}" contains "<main"
     }
 }

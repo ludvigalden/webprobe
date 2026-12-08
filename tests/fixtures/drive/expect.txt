@@ -494,9 +494,10 @@ exec-capture-html-save-full      mode=exec doc=capture-html-save class=full root
 # The rendered document holds the script-inserted element and starts
 # with the doctype, the source as received holds neither; `inner` and
 # `all` equal their golden files.
-exec-capture-html-forms-full     mode=exec doc=capture-html-forms class=full exit=0 serves=1 capture-files=captures/0001-rendered.html,captures/0002-raw.html,captures/0003-inner.html,captures/0004-items.ndjson capture-starts=captures/0001-rendered.html~<!DOCTYPE%20html> capture-has=captures/0001-rendered.html~id="inserted" capture-lacks=captures/0002-raw.html~id="inserted" capture-golden=captures/0003-inner.html~capture-inner.html,captures/0004-items.ndjson~capture-all.ndjson
-# The light class's element `html` is outerHTML, as the full class's.
-exec-capture-html-light          mode=exec doc=capture-html-light exit=0 serves=1 capture-files=captures/0001-outer.html,captures/0002-inner.html capture-starts=captures/0001-outer.html~<ul%20id="list"> capture-golden=captures/0002-inner.html~capture-inner.html
+exec-capture-html-forms-full     mode=exec doc=capture-html-forms class=full exit=0 serves=1 capture-files=captures/0001-rendered.html,captures/0002-raw.html,captures/0003-inner.html,captures/0004-explicit.html,captures/0005-outer.html,captures/0006-items.ndjson,captures/0007-wrapped.ndjson capture-starts=captures/0001-rendered.html~<!DOCTYPE%20html> capture-has=captures/0001-rendered.html~id="inserted" capture-lacks=captures/0002-raw.html~id="inserted" capture-golden=captures/0003-inner.html~capture-inner.html,captures/0004-explicit.html~capture-inner.html,captures/0005-outer.html~capture-outer.html,captures/0006-items.ndjson~capture-all-inner.ndjson,captures/0007-wrapped.ndjson~capture-all.ndjson
+# The light class's element `html` is innerHTML, as the full class's;
+# `outer=#true` is the element's own markup.
+exec-capture-html-light          mode=exec doc=capture-html-light exit=0 serves=1 capture-files=captures/0001-inner.html,captures/0002-outer.html capture-starts=captures/0002-outer.html~<ul%20id="list"> capture-golden=captures/0001-inner.html~capture-inner.html,captures/0002-outer.html~capture-outer.html
 exec-capture-html-all-min-zero-light mode=exec doc=capture-html-all-min-zero exit=3 serves=1 codes=capture-below-min
 exec-capture-html-all-min-zero-full  mode=exec doc=capture-html-all-min-zero class=full exit=3 serves=1 codes=capture-below-min
 exec-capture-save-false-light    mode=exec doc=capture-save-false exit=0 serves=1 capture-files=captures/0001-filed.html capture-manifest=kept:inline,filed:saved

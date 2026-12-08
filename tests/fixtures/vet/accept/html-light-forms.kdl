@@ -5,7 +5,8 @@ probe "html-light-forms" {
     page {
         goto "https://a.test/"
         html as=page save=#true
-        html "css=main" inner=#true as=inside
+        html "css=main" as=inside
+        html "css=main" outer=#true as=wrapped
         html "css=.item" all=#true as=items
         expect "1" eq 1
     }
