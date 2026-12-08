@@ -919,5 +919,7 @@ session-capture-late-secret-full  mode=session doc=capture-late-secret class=ful
 # A secret bound by a later command equals an earlier command's inline
 # capture. The wire line already sent cannot be recalled, but the run
 # tree's events.ndjson and result.json are rendered against the vault as
-# it stands at the end, so no file of the tree holds the value.
-session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=0 tree-secret=Exec%20fixture
+# it stands at the end, so no file of the tree holds the value. The value
+# had already been sent, so the binding command fails (exit 1) and names
+# the count in `leaked_earlier`.
+session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=1 statuses=pass,fail stdout="leaked_earlier":1 tree-secret=Exec%20fixture
