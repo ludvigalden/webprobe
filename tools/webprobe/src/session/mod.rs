@@ -584,6 +584,7 @@ fn run_session(
         "timeout_ms": timeout_ms,
         "idle_timeout_ms": init.idle_timeout_ms,
         "artifacts": tree.path().to_string_lossy(),
+        "run_dir": tree.path().to_string_lossy(),
     });
     if let Some(meters) = &launch_meters
         && let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(meters))

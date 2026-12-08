@@ -350,7 +350,7 @@ A run record names the build that produced it. `run.json` `browser` (`browsers/r
 
 - `summary.browser` is `null` when the verb resolved no browser (`vet`, or a run refused before resolution). It is never absent.
 - Inside it, `engine` and `version` are each `null` where unknown: a `--browser-path` or `--light-binary` override has no installed kind, so neither is known, and none is derived from the file name or a version probe. A value is copied from the resolved record, never fabricated.
-- A session's `summary` event carries the same object, filled from the session's resolved browser. A session's `result` events carry no `browser`: it is a property of the whole run, and `ready.browser` already reports it per session.
+- A session's `summary` event carries the same object, filled from the session's resolved browser. A session's `ready` line gains `run_dir`, the absolute path of its run directory (the same string as the older `artifacts`). A session's `result` events carry no `browser`: it is a property of the whole run, and `ready.browser` already reports it per session.
 - Both values are build identifiers, not text from a page, and carry no secret.
 
 ## 7. Artifact record extension (W4.4)

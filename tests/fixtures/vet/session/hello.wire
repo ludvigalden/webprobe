@@ -16,6 +16,8 @@ ready browser.version="1.0.4"
 ready browser.variant=null
 ready browser.source="override"
 ready browser.net_counters=false
+ready run_dir=~/
+ready artifacts=~/
 ready reservation.mem_mib=64
 ready reservation.millicores=300
 ready reservation.origin="default"
@@ -30,3 +32,5 @@ result meters.command_wall_ms=present
 summary end="close"
 summary exit_name="pass"
 partition
+summary browser.engine=null
+summary browser.version=null
