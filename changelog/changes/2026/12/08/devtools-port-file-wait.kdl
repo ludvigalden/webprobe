@@ -1,0 +1,12 @@
+change devtools-port-file-wait {
+    summary "Wait for chromium's whole DevToolsActivePort file before connecting"
+    category fixed
+    touches "pkg/rs/driver"
+    commit "2613c6cc8e6f8ff381dce5956a824a253e63f578"
+    detail """
+        Chromium writes its DevToolsActivePort file in place, so a launch under load \
+        could read it empty or half written and fail with a protocol error. The driver \
+        now keeps polling until the file holds a port and a websocket path, within the \
+        same launch deadline; a file that never completes still fails by name.
+        """
+}

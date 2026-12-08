@@ -73,9 +73,15 @@ pub(crate) fn endpoint(
     exited: &mut dyn FnMut() -> Option<ExitStatus>,
 ) -> Result<(String, std::net::SocketAddr), Error> {
     let started = Instant::now();
-    let text = loop {
+    let mut last = None;
+    let (port, path) = loop {
         if let Ok(text) = fs::read_to_string(file) {
-            break text;
+            match named(&text) {
+                Some(pair) => break pair,
+                // Chromium writes the file in place: a partial read is
+                // not yet an answer.
+                None => last = Some(text),
+            }
         }
         if let Some(status) = exited() {
             return Err(Error::BackendLaunchFailed(format!(
@@ -83,21 +89,20 @@ pub(crate) fn endpoint(
             )));
         }
         if started.elapsed() >= READY_CAP {
-            return Err(Error::BackendLaunchFailed(format!(
-                "{} named no debug port within {} ms",
-                file.display(),
-                READY_CAP.as_millis()
-            )));
+            return Err(match last {
+                Some(text) => Error::Protocol(format!(
+                    "{} holds {:?}, not a port and a path",
+                    file.display(),
+                    text.trim()
+                )),
+                None => Error::BackendLaunchFailed(format!(
+                    "{} named no debug port within {} ms",
+                    file.display(),
+                    READY_CAP.as_millis()
+                )),
+            });
         }
         std::thread::sleep(POLL);
-    };
-    let mut lines = text.lines();
-    let (Some(port), Some(path), None) = (lines.next(), lines.next(), lines.next()) else {
-        return Err(Error::Protocol(format!(
-            "{} holds {:?}, not a port and a path",
-            file.display(),
-            text.trim()
-        )));
     };
     let url = format!("ws://127.0.0.1:{port}{path}");
     let address = url
@@ -108,6 +113,21 @@ pub(crate) fn endpoint(
         .parse()
         .map_err(|_| Error::Protocol(format!("{url:?} names no address")))?;
     Ok((url, address))
+}
+
+/// The port and path of a whole port file: a port number on the first
+/// line and the browser's websocket path on the second. Chromium writes
+/// no newline after the path, so the path's leading slash is what tells
+/// a whole file from one still being written.
+fn named(text: &str) -> Option<(String, String)> {
+    let mut lines = text.lines();
+    let (Some(port), Some(path), None) = (lines.next(), lines.next(), lines.next()) else {
+        return None;
+    };
+    if port.parse::<u16>().is_err() || !path.starts_with('/') {
+        return None;
+    }
+    Some((port.to_owned(), path.to_owned()))
 }
 
 fn is_root() -> bool {

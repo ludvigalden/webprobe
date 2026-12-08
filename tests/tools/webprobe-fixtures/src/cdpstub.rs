@@ -111,11 +111,15 @@ fn chromium_serve(args: &[String], trace: Option<&Path>) -> Result<(), String> {
         .map_err(|e| format!("the port: {e}"))?
         .port();
     let file = dir.join("DevToolsActivePort");
+    // Written whole under a sibling name, then renamed into place, so a
+    // reader never sees a partial file.
+    let temp = dir.join("DevToolsActivePort.tmp");
     std::fs::write(
-        &file,
-        format!("{port}\n/devtools/browser/00000000-0000-0000-0000-000000000000\n"),
+        &temp,
+        format!("{port}\n/devtools/browser/00000000-0000-0000-0000-000000000000"),
     )
-    .map_err(|e| format!("{}: {e}", file.display()))?;
+    .map_err(|e| format!("{}: {e}", temp.display()))?;
+    std::fs::rename(&temp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
     answer(&listener, trace)
 }
 
