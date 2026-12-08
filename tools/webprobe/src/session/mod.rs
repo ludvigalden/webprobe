@@ -121,6 +121,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             "versions": [1],
             "webprobe": env!("CARGO_PKG_VERSION"),
             "schema": schema_digest(),
+            "schema_version": webprobe_vet::schema::VERSION,
             "capabilities": CAPABILITIES,
             "max_inline_capture_bytes": webprobe_report::INLINE_CAPTURE_MAX_BYTES,
             "max_line_bytes": LINE_CAP,
@@ -1111,8 +1112,9 @@ fn launch_within(
     Ok((CdpPage::new(driver), sampler))
 }
 
-/// The schema digest the hello event carries: one sha256 over every
-/// schema document, in load order.
+/// The schema digest the hello event, `capabilities` and `--version
+/// --json` carry: kdlith's canonical tree digest of the schema
+/// documents, the value `webprobe schema --digest` prints.
 pub(crate) fn schema_digest() -> String {
     webprobe_vet::schema::digest()
 }

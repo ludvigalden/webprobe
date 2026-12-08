@@ -8,11 +8,13 @@
 pub mod cores;
 pub mod host;
 pub mod jar;
+mod reader;
 mod request;
 pub mod schema;
 mod stdfs;
 mod values;
 
+pub use reader::BuiltinReader;
 pub use request::{
     Accepted, Budget, BudgetSource, Engine, Facts, Fault, ProviderCheck, Read, Reader, ReserveCap,
     SiteOrigin, VetPolicy, VetReport, VetRequest, class_source_spelling, vet,

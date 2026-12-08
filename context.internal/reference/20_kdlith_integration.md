@@ -7,7 +7,7 @@ only first-party dependency.
 ## The schema and the reader
 
 - `schema/webprobe.kdl` is the entry document (`schema webprobe
-  version="0"`). It imports one document per vocabulary area (header,
+  version="1"`). It imports one document per vocabulary area (header,
   structure, values, flow, navigation, interaction, waits, reads,
   checks, capture, network, escape, providers, audit) and holds the
   shared scalars, the comparison form, the profiles, and the fragment
@@ -21,7 +21,7 @@ only first-party dependency.
   kdlith built at the revision the root `Cargo.toml` pins:
 
   ```sh
-  kdlith gen schema --root . --out pkg/rs/webprobe-kdl \
+  kdlith gen schema --root schema --out pkg/rs/webprobe-kdl \
     --crate webprobe-kdl --kdlith-workspace schema/webprobe.kdl
   ```
 
@@ -32,6 +32,60 @@ only first-party dependency.
   plan rules exclude. Constraints kdlith cannot express yet — numeric
   `${var}` interpolation, property exclusivity such as a screenshot's
   one-of targets — are enforced plan-side.
+
+## Version and compatibility
+
+Every schema document opens `schema webprobe version="N"`, all with the
+same N; the build refuses to compile a tree whose documents disagree.
+N is the schema's published version: `webprobe schema --list`, the
+session's `hello`, `capabilities` and `webprobe --version --json` carry
+it as `schema_version`, beside `schema_digest`, the canonical tree
+digest of the documents (below). The policy a consumer may rely on:
+
+- **N changes only on a breaking change**, and a breaking change is one
+  that makes a document accepted under N refused or read differently
+  under N+1.
+- **Within N the schema grows additively and nothing else.** Allowed: a
+  new optional property, a new node, a new enum member added at the end
+  of its list, a new refusal code. Never: a node, property, enum member
+  or code removed, renamed, retyped or made required, a default
+  changed, or a member inserted before another.
+- **A deprecation stays accepted for one major.** A construct declared
+  deprecated in N is still accepted throughout N and may be removed
+  only by N+1.
+- **Refusal-code spellings and exit codes are part of the contract.**
+  The plan's `Code::ALL` spellings and the exit each maps to are fixed
+  within N; a fixture compares them with a committed list and fails when
+  a spelling changes. A new code is added at the end of the table.
+- **The compatibility corpus proves the first rule.** `schema-compat/`
+  holds the documents accepted under the current N; a fixture asserts
+  each one stays accepted. A change that needs a corpus document edited
+  is a breaking change and so needs N+1. It ships beside the schema,
+  not inside it: loam pins `path="schema"` at a tree digest, so
+  `schema/` holds exactly the published files and `schema --digest`
+  equals the digest of that directory (a fixture compares them).
+
+The digest is kdlith's canonical tree digest, `sha256:<hex>` over one
+line per file, `<hex sha256 of the bytes>  <name>\n`, in the byte order
+of the names (`kdlith sources list` prints it for a directory source).
+One function in `pkg/rs/vet/src/schema.rs` computes it, and `schema
+--digest`, `hello.schema`, `capabilities.schema_digest`, `--version
+--json` and the vet report all state its value. It moves with any byte
+of any document, so it identifies a build's schema exactly, where
+`schema_version` identifies what a consumer may rely on.
+
+## The schema tree
+
+The 15 documents are one tree and name each other from its root:
+`import "/header.kdl"`, never a sibling-relative path. The same tree
+resolves identically from the directory `webprobe schema --out DIR`
+writes (a consumer's `--source webprobe=DIR`), from a named kdlith
+source, and from `SourceTree::embedded`, which is how the binary and
+`webprobe-vet` load it: `Schema::builtin()` compiles the embedded tree
+once per process as the named source `webprobe`, anchoring its entry at
+the source's root, with no file written. A path load of
+`schema/webprobe.kdl` therefore needs the tree's root as the project
+root (`--root schema`); the regeneration command below says so.
 
 ## Stdin
 

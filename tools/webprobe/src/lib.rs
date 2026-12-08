@@ -17,6 +17,7 @@ mod probe;
 mod progress;
 mod prune;
 mod run;
+mod schema;
 mod serve;
 mod session;
 mod status;
@@ -223,6 +224,10 @@ enum Command {
     /// the browser classes this host can offer, for a host that
     /// advertises them; `--format json` carries one stable object
     Capabilities(capabilities::CapabilitiesArgs),
+    /// Print or write the document schema this build carries: its file
+    /// names, version and tree digest, or the files themselves; one
+    /// mode is required
+    Schema(schema::SchemaArgs),
     /// Have relmap install or serve the pinned build of a class and
     /// verify it, taking no lease and launching nothing; exit 4 when
     /// it cannot be had
@@ -320,6 +325,9 @@ pub fn run() -> Exit {
     }
     guarded(|boundary| {
         let shared = boundary.shared;
+        if version_json_requested() {
+            return version_json();
+        }
         // A usage error names the verb it was given under, even when the
         // arguments never parse.
         let mut words = std::env::args_os().skip(1);
@@ -338,6 +346,7 @@ pub fn run() -> Exit {
                 interrupt::lock(shared).verb = "capabilities";
             }
             Some(verb) if verb == "warm" => interrupt::lock(shared).verb = "warm",
+            Some(verb) if verb == "schema" => interrupt::lock(shared).verb = "schema",
             Some(verb) if verb == "probe" => interrupt::lock(shared).verb = "probe",
             Some(verb) if verb == "session" => interrupt::lock(shared).verb = "session",
             Some(verb) if verb == "diff" => interrupt::lock(shared).verb = "diff",
@@ -362,6 +371,7 @@ pub fn run() -> Exit {
                     Command::Doctor(args) => doctor::doctor(args, shared),
                     Command::Status(args) => status::status(args, shared),
                     Command::Capabilities(args) => capabilities::capabilities(args, shared),
+                    Command::Schema(args) => schema::schema(args),
                     Command::Warm(args) => warm::warm(args, shared),
                     Command::Probe(args) => probe::probe(args, shared),
                     Command::Session(args) => session::session(args, shared),
@@ -372,6 +382,39 @@ pub fn run() -> Exit {
             Err(error) => usage(&error, shared),
         }
     })
+}
+
+/// Whether the arguments are exactly `--version --json`, in either
+/// order (`-V` for `--version`): the one form that prints the version
+/// as an object. Any other mix of the two flags is left to the parser.
+fn version_json_requested() -> bool {
+    let words: Vec<_> = std::env::args_os().skip(1).collect();
+    let [one, two] = words.as_slice() else {
+        return false;
+    };
+    let version = |word: &std::ffi::OsString| word == "--version" || word == "-V";
+    (version(one) && two == "--json") || (one == "--json" && version(two))
+}
+
+/// `webprobe --version --json`: one object with the version this build
+/// presents and the schema it carries, the version a consumer may rely
+/// on and the digest of its documents. Fields are only ever added.
+fn version_json() -> Exit {
+    let object = serde_json::json!({
+        "webprobe": PRESENTED_VERSION,
+        "schema_version": webprobe_vet::schema::VERSION,
+        "schema_digest": webprobe_vet::schema::digest(),
+    });
+    let mut stdout = std::io::stdout().lock();
+    match std::io::Write::write_all(&mut stdout, format!("{object}\n").as_bytes())
+        .and_then(|()| std::io::Write::flush(&mut stdout))
+    {
+        Ok(()) => HELP_AND_VERSION,
+        Err(error) => {
+            eprintln!("webprobe: --version --json: {error}");
+            Exit::Infra
+        }
+    }
 }
 
 /// The process boundary a verb runs inside: SIGINT and SIGTERM are
@@ -999,7 +1042,6 @@ pub(crate) fn vet_document(
 
     let hooks = Hooks {
         copy: &copy,
-        runid: runid.as_str(),
         root: &root,
         providers: providers_flag.as_deref(),
         shared,
@@ -1103,7 +1145,6 @@ pub(crate) fn vet_document(
 /// keeps its failure here, since vet reports only that one did.
 struct Hooks<'a> {
     copy: &'a Path,
-    runid: &'a str,
     root: &'a Path,
     providers: Option<&'a Path>,
     shared: &'a Shared,
@@ -1123,7 +1164,7 @@ impl webprobe_vet::Reader for Hooks<'_> {
     /// the reading holds its documents' text, so the copy is not needed
     /// to lower it.
     fn read(&self, _source: &str) -> Option<webprobe_vet::Read> {
-        let read = document::read(self.copy, self.runid, self.shared);
+        let read = document::read(self.copy);
         {
             let mut run = interrupt::lock(self.shared);
             if let Some(path) = run.read_copy.take()
@@ -1166,8 +1207,7 @@ impl webprobe_vet::BudgetSource for Hooks<'_> {
 
 impl webprobe_vet::ProviderCheck for Hooks<'_> {
     fn check(&self, calls: &[(String, webprobe_plan::Site)]) -> Option<Vec<Refusal>> {
-        let (refusals, manifest) =
-            vet_providers(calls, self.root, self.providers, self.shared, self.runid);
+        let (refusals, manifest) = vet_providers(calls, self.root, self.providers);
         *self.manifest.borrow_mut() = manifest;
         Some(refusals)
     }
@@ -1230,8 +1270,6 @@ fn vet_providers(
     calls: &[(String, webprobe_plan::Site)],
     root: &Path,
     flag: Option<&Path>,
-    shared: &Shared,
-    runid: &str,
 ) -> (Vec<Refusal>, Option<webprobe_provider::manifest::Manifest>) {
     use webprobe_provider::manifest::Source;
     let source = webprobe_provider::manifest::discover(flag, root);
@@ -1244,7 +1282,7 @@ fn vet_providers(
             if calls.is_empty() && !explicit {
                 None
             } else {
-                match load_manifest(source, root, shared, runid) {
+                match load_manifest(source, root) {
                     Ok(manifest) => Some(manifest),
                     Err(why) => {
                         manifest_failed = true;
@@ -1302,12 +1340,10 @@ fn vet_providers(
 pub(crate) fn load_manifest(
     source: &webprobe_provider::manifest::Source,
     root: &Path,
-    shared: &Shared,
-    runid: &str,
 ) -> Result<webprobe_provider::manifest::Manifest, String> {
     let path = source.path();
     let where_ = path.to_string_lossy();
-    let (decls, problems) = crate::document::read_manifest(path, runid, shared)
+    let (decls, problems) = crate::document::read_manifest(path)
         .map_err(|failure| format!("{where_}: the manifest reader failed: {}", failure.message))?;
     if !problems.is_empty() {
         return Err(format!("{where_}: {}", problems.join("; ")));

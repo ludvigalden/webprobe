@@ -1,15 +1,27 @@
-//! The built-in schema: its documents, its digest, and compiling it.
-//! Compiling reads the documents from a directory the caller wrote
-//! them to, since the pinned kdlith loads definitions from disk only;
-//! reading a document goes through the compiled [`Schema`].
+//! The built-in schema: its documents, its version and digest, and its
+//! compiled form. The documents are one tree whose imports are written
+//! from the tree's root (`import "/header.kdl"`), so the same tree
+//! resolves from a directory `webprobe schema --out` wrote, from a
+//! named kdlith source, or from the embedded copy this module compiles
+//! without touching the disk. Reading a document goes through the
+//! compiled [`Schema`].
 
 use std::path::Path;
+use std::sync::OnceLock;
 
-use webprobe_kdl::{CheckScope, Definition, DiagnosticRecord, Extensions, Item, LAYERED, Reading};
+use kdlith_engine::{NormPath, SourceHome};
+use webprobe_kdl::{
+    CheckScope, Definition, DiagnosticRecord, Extensions, Item, LAYERED, ReadOptions, Reading,
+    Source, SourceTree, load_sources_with, reader,
+};
 use webprobe_plan::policy::{WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
 
-/// The schema definition documents, by file name. kdlith loads
-/// definitions from disk only, so they are written out before loading.
+/// The name the built-in tree is registered under, and the one a host
+/// gives `--source` to resolve the written-out tree beside its own.
+pub const SOURCE: &str = "webprobe";
+
+/// The schema definition documents, by file name; the first is the
+/// entry.
 pub const SCHEMA: [(&str, &str); 15] = [
     (
         "webprobe.kdl",
@@ -86,18 +98,49 @@ const _: () = assert!(
     "the schema's wait bounds must match the policy table"
 );
 
-/// The digest of the built-in schema: every document's name and text,
-/// each followed by a NUL, in table order. A document vetted under one
-/// digest vets the same under it again.
-pub fn digest() -> String {
-    let mut all = Vec::new();
-    for (name, text) in SCHEMA {
-        all.extend_from_slice(name.as_bytes());
-        all.push(0);
-        all.extend_from_slice(text.as_bytes());
-        all.push(0);
+/// The schema's own version: the N of `schema webprobe version="N"`,
+/// which changes only on a breaking schema change (see the
+/// compatibility policy in `context.internal/reference/20_kdlith_integration.md`).
+pub const VERSION: u64 = number_after(SCHEMA[0].1, "schema webprobe version=\"");
+
+/// Every document of the tree names the same version, and it is a real
+/// one.
+const fn same_version() -> bool {
+    let mut at = 0;
+    while at < SCHEMA.len() {
+        if number_after(SCHEMA[at].1, "schema webprobe version=\"") != VERSION {
+            return false;
+        }
+        at += 1;
     }
-    crate::sha256(&all)
+    VERSION > 0
+}
+
+const _: () = assert!(
+    same_version(),
+    "every schema document must carry the one schema version"
+);
+
+/// The digest of the built-in schema: kdlith's canonical tree digest,
+/// `sha256:<hex>`, over the documents as `webprobe schema --out` writes
+/// them. One line per file, `<hex sha256 of its bytes>  <name>\n`, in
+/// the byte order of the names, hashed again; it is the value `kdlith
+/// sources` computes over the written-out directory. Every place that
+/// states the schema's digest states this one.
+pub fn digest() -> String {
+    let mut lines: Vec<(&str, String)> = SCHEMA
+        .iter()
+        .map(|(name, text)| (*name, crate::sha256(text.as_bytes())))
+        .collect();
+    lines.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    let mut all = Vec::new();
+    for (name, hex) in lines {
+        all.extend_from_slice(hex.as_bytes());
+        all.extend_from_slice(b"  ");
+        all.extend_from_slice(name.as_bytes());
+        all.push(b'\n');
+    }
+    format!("sha256:{}", crate::sha256(&all))
 }
 
 /// The compiled built-in schema.
@@ -106,12 +149,29 @@ pub struct Schema {
 }
 
 impl Schema {
-    /// Compile the schema whose entry document `entry` names, its
-    /// siblings beside it. A schema that does not compile is a broken
-    /// build; the error says so in one line.
-    pub fn load(entry: &Path) -> Result<Self, String> {
+    /// The built-in schema, compiled once per process from the embedded
+    /// tree, with no file written or read. A schema that does not
+    /// compile is a broken build; the error says so in one line.
+    pub fn builtin() -> Result<&'static Self, String> {
+        static COMPILED: OnceLock<Result<Schema, String>> = OnceLock::new();
+        COMPILED
+            .get_or_init(Self::compile)
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Compile the embedded tree as the named source [`SOURCE`], its
+    /// entry anchored at the source's root so the documents' `/`
+    /// imports resolve inside it.
+    fn compile() -> Result<Self, String> {
         let extensions = Extensions::standard().with_resolver(LAYERED);
-        let definition = webprobe_kdl::load(&[entry], &extensions, CheckScope::Complete)
+        let tree = SourceTree::embedded(SCHEMA.iter().map(|(name, text)| (*name, *text)));
+        let entry = Source::new(SCHEMA[0].0, SCHEMA[0].1).at(SourceHome::Named {
+            source: SOURCE.to_owned(),
+            dir: NormPath::root(),
+        });
+        let options = ReadOptions::new().with_source(SOURCE, tree);
+        let definition = load_sources_with(&[entry], &extensions, CheckScope::Complete, options)
             .map_err(|records| failure(&records))?;
         Ok(Self { definition })
     }
@@ -127,6 +187,29 @@ impl Schema {
         typed
             .link(CheckScope::Complete)
             .collect(&[entry])
+            .map_err(|error| format!("reader: {error}"))
+    }
+
+    /// Read `text`, held in memory, as the file `shown` of the
+    /// directory `dir` under `root`: its relative `import`s resolve
+    /// from `dir` and may reach anything under `root` and nothing
+    /// outside it, as for a file there, and its sites name `shown`.
+    /// `dir` is relative to `root`, `""` for the root itself, and must
+    /// exist there.
+    pub fn read_text(
+        &self,
+        text: &str,
+        shown: &str,
+        root: &Path,
+        dir: &str,
+    ) -> Result<Reading<Item>, String> {
+        let dir = NormPath::parse(dir).map_err(|error| format!("{dir:?}: {error}"))?;
+        let typed = reader(&self.definition).map_err(|records| failure(&records))?;
+        let source = Source::new(shown, text).at(SourceHome::LocalAt { dir });
+        typed
+            .with_options(ReadOptions::new().with_root(root))
+            .link(CheckScope::Complete)
+            .collect_sources(&[source])
             .map_err(|error| format!("reader: {error}"))
     }
 }

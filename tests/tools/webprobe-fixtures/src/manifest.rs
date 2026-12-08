@@ -84,39 +84,58 @@ pub(crate) fn cases(suite: &Path) -> Result<Vec<Case>, String> {
             .map_err(|_| format!("{} is outside the suite", manifest.display()))?
             .to_string_lossy()
             .into_owned();
-        for (line, fields) in rows(&manifest)? {
-            let at = format!("{}:{line}", manifest.display());
-            let [id, exit, codes, rest @ ..] = fields.as_slice() else {
-                return Err(format!("{at}: expected `case exit codes [options]`"));
-            };
-            let exit = exit
-                .parse()
-                .map_err(|_| format!("{at}: exit {exit:?} is not a number"))?;
-            let codes = if codes == "-" {
-                Vec::new()
-            } else {
-                codes.split(',').map(str::to_owned).collect()
-            };
-            let mut options = BTreeMap::new();
-            for option in rest {
-                let (key, value) = option
-                    .split_once('=')
-                    .ok_or_else(|| format!("{at}: option {option:?} is not key=value"))?;
-                if options.insert(key.to_owned(), value.to_owned()).is_some() {
-                    return Err(format!("{at}: option {key} is given twice"));
-                }
-            }
-            cases.push(Case {
-                name: format!("{category}/{id}"),
-                category: category.clone(),
-                id: id.clone(),
-                exit,
-                codes,
-                options,
-            });
-        }
+        read_cases(&manifest, &category, &mut cases)?;
     }
     Ok(cases)
+}
+
+/// The cases of `suite` and those of the compatibility corpus, whose
+/// manifest lives in `compat` and whose category is [`COMPAT_CATEGORY`].
+pub(crate) fn cases_with_compat(suite: &Path, compat: &Path) -> Result<Vec<Case>, String> {
+    let mut all = cases(suite)?;
+    read_cases(&compat.join("expect.txt"), COMPAT_CATEGORY, &mut all)?;
+    Ok(all)
+}
+
+/// The category the compatibility corpus's cases are listed under, and
+/// the directory the harness's suite copy holds it in: the corpus is
+/// the single copy of the documents `schema-compat/` holds, beside the schema, read by
+/// the vet suite as its `accept` lane.
+pub(crate) const COMPAT_CATEGORY: &str = "accept";
+
+fn read_cases(manifest: &Path, category: &str, cases: &mut Vec<Case>) -> Result<(), String> {
+    for (line, fields) in rows(manifest)? {
+        let at = format!("{}:{line}", manifest.display());
+        let [id, exit, codes, rest @ ..] = fields.as_slice() else {
+            return Err(format!("{at}: expected `case exit codes [options]`"));
+        };
+        let exit = exit
+            .parse()
+            .map_err(|_| format!("{at}: exit {exit:?} is not a number"))?;
+        let codes = if codes == "-" {
+            Vec::new()
+        } else {
+            codes.split(',').map(str::to_owned).collect()
+        };
+        let mut options = BTreeMap::new();
+        for option in rest {
+            let (key, value) = option
+                .split_once('=')
+                .ok_or_else(|| format!("{at}: option {option:?} is not key=value"))?;
+            if options.insert(key.to_owned(), value.to_owned()).is_some() {
+                return Err(format!("{at}: option {key} is given twice"));
+            }
+        }
+        cases.push(Case {
+            name: format!("{category}/{id}"),
+            category: category.to_owned(),
+            id: id.clone(),
+            exit,
+            codes,
+            options,
+        });
+    }
+    Ok(())
 }
 
 pub(crate) fn coverage(suite: &Path) -> Result<Vec<Coverage>, String> {

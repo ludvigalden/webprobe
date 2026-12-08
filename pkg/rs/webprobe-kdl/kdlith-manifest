@@ -4,7 +4,7 @@
 #@ generator kdlith version="0.3.0"
 #@ form schema
 #@ crate webprobe-kdl
-#@ definition "webprobe" version="0"
+#@ definition "webprobe" version="1"
 #@ packaging sibling
 Cargo.toml
 kdlith-manifest

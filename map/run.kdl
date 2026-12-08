@@ -5,6 +5,16 @@ repo webprobe {
     // No unit tests by policy: the fixture suites below are the tests,
     // and cargo test over the workspace runs none.
     disable rust.test
+    // The fixture harness is the engine of the suites below, not a unit
+    // test: its modules read the corpora and run the built binary.
+    tests allow "tests/tools/webprobe-fixtures/src/contract.rs" \
+            reason="harness module: compares the committed code lists with the build"
+    tests allow "tests/tools/webprobe-fixtures/src/publication.rs" reason="""
+        harness module: runs the built schema verb and kdlith over the written-out \
+        schema
+        """
+    tests allow "tests/tools/webprobe-vet-cases/src/**" \
+            reason="runner of the vet library cases, native and on WASI: the suite's engine"
     // The release workflow is linted by actionlint and planned by act,
     // as relmap's own are, neither needing a container runtime.
     enable core.shell-lint core.taplo-format core.yaml-lint \
@@ -70,6 +80,50 @@ repo webprobe {
             parse rust.cargo stream=stderr rule="cargo" severity=error
         }
     }
+    // The vet library's own cases (tests/fixtures/vet/library), run in
+    // process through webprobe-vet. The runner prints one observation
+    // per case, and tests/fixtures/wasi/library.txt holds them: this
+    // action runs the native build against it, and vet-wasi-cases runs
+    // the wasm32-wasip1 build against the same file, so the two are
+    // identical to each other through it.
+    action vet-cases kind=test {
+        about "Runs the vet library cases natively against their committed observations"
+        on repo
+        attach "pkg/rs/vet" "tests/tools/webprobe-vet-cases"
+        inputs "tests/fixtures/vet/library/**" "tests/fixtures/wasi/**" "schema/**"
+        run "{capture.build.webprobe-vet-cases}" "--dir" "tests/fixtures/vet/library" \
+                "--expect" "tests/fixtures/wasi/library.txt" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+        needs rust.build
+    }
+    // The same cases on wasm32-wasip1 under Node's WASI: cargo builds
+    // the runner for the target (the cargo recipe adds the standard
+    // library, as for vet-wasi) and runs it through the launcher, which
+    // preopens the corpus and the observations and sets PWD to the
+    // corpus, where the program starts.
+    action vet-wasi-cases kind=test tool=rust.cargo {
+        about "Runs the vet library cases on wasm32-wasip1 under Node's WASI"
+        on repo
+        env CARGO_TARGET_WASM32_WASIP1_RUNNER \
+                "{tool.node} --no-warnings tests/tools/webprobe-vet-cases/wasi-run.mjs"
+        timeout "30m"
+        exclusive "cargo-build-dir"
+        attach "pkg/rs/vet" "tests/tools/webprobe-vet-cases"
+        inputs "Cargo.lock" "Cargo.toml" "**/Cargo.toml" "pkg/rs/**/*.rs" "schema/**" \
+                "tests/fixtures/vet/library/**" "tests/fixtures/wasi/**" \
+                "tests/tools/webprobe-vet-cases/**"
+        option target fixed="wasm32-wasip1"
+        run "cargo" "run" "--locked" "-p" "webprobe-vet-cases" "--target" \
+                "{option.target}" "--quiet" "--" "--expect" "/golden/library.txt" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+        needs-tool node.node
+    }
     // ---- fixture suites ----------------------------------------------------------
 
     // The suites print one verdict line per case: `pass  NAME`,
@@ -98,17 +152,22 @@ repo webprobe {
         timeout "1h"
         attach "tools/webprobe" "tests/tools/webprobe-fixtures" \
                 "tests/tools/webprobe-report-replay"
-        // The suite reads the vet, report and prune corpora; the other
-        // directories under tests/fixtures are the other suites'.
+        // The suite reads the vet, report and prune corpora and the
+        // compatibility corpus, the vet suite's `accept` category; the
+        // other directories under tests/fixtures are the other suites'.
         inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                "tests/fixtures/prune/**"
+                "tests/fixtures/prune/**" "schema/**" "schema-compat/**"
         run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" \
-                "--replay" "{capture.build.webprobe-report-replay}" "{cases}" {
+                "--replay" "{capture.build.webprobe-report-replay}" "--kdlith" "{tool.kdlith}" \
+                "{cases}" {
             ok 0
             findings 1
             parse webprobe.cases
         }
         needs rust.build
+        // The publication cases check the schema the binary writes out
+        // with kdlith, the tool the map provides, found on PATH.
+        needs-tool core.kdlith
     }
     // The harness lists its own cases, from the same manifests it runs
     // them from, so a new category or a new row is a case with no map
@@ -119,11 +178,13 @@ repo webprobe {
     // batches that run side by side, each in a scratch of its own.
     suite fixtures action=webprobe.fixtures {
         about "One case per row of the vet, report and prune manifests"
-        root "tests/fixtures/vet" "tests/fixtures/report" "tests/fixtures/prune"
+        root "tests/fixtures/vet" "tests/fixtures/report" "tests/fixtures/prune" \
+                "schema-compat"
         discover engine {
             run "{capture.build.webprobe-fixtures}" "--list"
             inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                    "tests/fixtures/prune/**" "tests/tools/webprobe-fixtures/src/**"
+                    "tests/fixtures/prune/**" "schema-compat/**" \
+                    "tests/tools/webprobe-fixtures/src/**"
         }
         select group max=25
         engine "Cargo.toml" "Cargo.lock"

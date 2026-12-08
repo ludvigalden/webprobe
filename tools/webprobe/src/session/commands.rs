@@ -646,9 +646,8 @@ impl Runner<'_> {
             self.ordinal
         ));
         // The copy's slot discipline: the slot holds the path from
-        // before the file exists until after it is removed, but the
-        // run lock is never held across the read itself — the reader
-        // takes it for its own staging.
+        // before the file exists until after it is removed, and the
+        // run lock is never held across the read itself.
         interrupt::lock(self.shared).read_copy = Some(copy.clone());
         let read = stage(&copy, wrapper.as_bytes())
             .map_err(|error| {
@@ -657,7 +656,7 @@ impl Runner<'_> {
                     format!("{}: {error}", copy.display()),
                 )
             })
-            .and_then(|()| crate::document::read(&copy, self.tree.id(), self.shared));
+            .and_then(|()| crate::document::read(&copy));
         let reading = {
             let removal = interrupt::lock(self.shared)
                 .read_copy
@@ -782,7 +781,7 @@ impl Runner<'_> {
             if !self.manifest_tried {
                 self.manifest_tried = true;
                 if let Some(source) = webprobe_provider::manifest::discover(None, &self.root) {
-                    match crate::load_manifest(&source, &self.root, self.shared, self.tree.id()) {
+                    match crate::load_manifest(&source, &self.root) {
                         Ok(manifest) => {
                             let vault = self.vault();
                             self.subprocess = Some(webprobe_provider::subprocess::Subprocess::new(

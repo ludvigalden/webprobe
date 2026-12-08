@@ -270,6 +270,48 @@ first. `retired=<date>` marks a code no document can produce today:
 its plan guard stays armed, and the row must return to a fixture the
 moment a capability is re-marked pending under light.
 
+`accept/` is the compatibility corpus, and its one copy is
+`schema-compat/`, not a directory here: the harness lays it into its
+copy of this suite as the `accept` category, so a case is still named
+`accept/NAME`, and the documents cannot drift from what the schema
+ships beside the schema. Every document in it is accepted under the schema's current
+version, and stays accepted for as long as that version stands; a
+document that needs editing, or a row that stops expecting exit 0, is a
+breaking schema change (`context.internal/reference/20_kdlith_integration.md`).
+`contract/` holds lists the build's own tables must still equal, entry
+for entry and in order: the plan's refusal-code spellings
+(`plan-codes.txt`), each runtime code with its exit and whether a retry
+may differ (`report-codes.txt`) and the exit table (`exit-codes.txt`).
+They are the schema's compatibility contract, so a line edited other
+than by appending one is a breaking change. The `mutate=` cases run the
+same comparison against a list changed on purpose and pass only when
+the comparison finds it, so the check is shown able to fail.
+
+`publication/` checks the schema as a consumer takes it, through the
+built binary and `kdlith` (the harness is given the tool the map
+provides as `--kdlith`): `digest-agreement.txt` (`schema --digest`,
+`hello.schema`, `capabilities.schema_digest`, `--version --json` and
+the `kdlith sources` digest of `schema --out` all name one digest),
+`repo-digest.txt` (the digest of the repository's `schema/`, the tree loam
+pins, is `schema --digest`, so nothing else may be in it; its `mutate=`
+case shows an extra file moves the digest), `out-files.txt`, `out-refusals.txt` (`--out` into a non-empty or
+non-directory path is refused), `roundtrip.txt` (`kdlith vet` over a
+document in an unrelated project, with `--source webprobe=DIR`) and
+`compat-documents.txt` (every document of `schema-compat/` is listed
+and stays accepted).
+
+`wasi/library.txt` holds what each `vet/library` case shows when it is
+run in process: the verdict, every refusal with its site and message,
+and the host reads, one line per case. The cases themselves run through
+the harness as the `library` category, and the same documents run twice
+more against that file, by `tests/tools/webprobe-vet-cases`: natively
+(`webprobe.vet-cases`) and on wasm32-wasip1 under Node's WASI
+(`webprobe.vet-wasi-cases`), so the library's verdicts are the same on
+both targets. The WASI run has no `canonicalize` (std does not offer it
+there), so the runner supplies a filesystem that resolves a path
+lexically; the corpus holds no symlink. A change to a case's verdict
+rewrites its line, which is reviewed like any fixture.
+
 `accept/recipes/` mirrors the six recipe fragments the context module
 ships (`context/profiles/testing/packages/recipes/`, mirrored so the
 vet suite proves every shipped recipe still accepts), and

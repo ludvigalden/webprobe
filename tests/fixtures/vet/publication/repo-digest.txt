@@ -1,0 +1,3 @@
+# The digest of the repository's schema/ directory, the tree loam pins,
+# is the one `webprobe schema --digest` states (see the harness's
+# publication module); nothing else may be in schema/.

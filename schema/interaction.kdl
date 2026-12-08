@@ -1,6 +1,6 @@
 // Interaction and page mutation. Pointer and keyboard dispatch per
 // browser class is decided by the plan; this document fixes spelling only.
-schema webprobe version="0" {
+schema webprobe version="1" {
     types {
         enum Button {
             member left

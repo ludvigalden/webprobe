@@ -1,0 +1,23 @@
+# The observation of each library case: its verdict, every refusal with
+# site and message, and the host reads. Native and WASI runs must both
+# reproduce it (see tests/tools/webprobe-vet-cases).
+plain-nofs.kdl exit=0 | needs []
+read-file-nofs.kdl exit=2 | policy-denied <stdin>:5:5 `read-file` is denied by the vetting host\'s policy: host paths need a host filesystem that resolves links | needs []
+glob-nofs.kdl exit=2 | policy-denied <stdin>:3:5 `glob` is denied by the vetting host\'s policy: host paths need a host filesystem that resolves links | needs []
+embedded-offset.kdl exit=2 | policy-denied decl.kdl:19:9 `read-file` is denied by the vetting host\'s policy: host paths need a host filesystem that resolves links | needs []
+embedded-diagnostic.kdl exit=2 | KDLITH-BND001 decl.kdl:18:5 unknown node no-such-step under probe | needs []
+embedded-first-line.kdl exit=2 | static-vacuous decl.kdl:17:9 the document has no check site after expansion, so no run of it can pass | needs []
+policy-host-reads.kdl exit=2 | policy-denied <stdin>:4:5 `read-file` is denied by the vetting host\'s policy | needs []
+policy-serve.kdl exit=2 | policy-denied <stdin>:2:5 `serve` is denied by the vetting host\'s policy | needs []
+policy-import.kdl exit=2 | policy-denied <stdin>:3:5 `import` is denied by the vetting host\'s policy | needs []
+policy-eval.kdl exit=2 | policy-denied <stdin>:4:9 `eval` is denied by the vetting host\'s policy | needs []
+policy-har.kdl exit=2 | policy-denied <stdin>:2:5 `har` is denied by the vetting host\'s policy | needs []
+policy-reserve.kdl exit=2 | policy-denied <stdin>:2:5 `reserve` is denied by the vetting host\'s policy: it declares 2048 MiB and 2000 millicores, and it allows at most 1024 MiB and 1500 millicores | needs []
+policy-allow-all.kdl exit=0 | needs []
+providers-unchecked.kdl exit=2 | provider-undeclared <stdin>:6:9 `provider inbox` names a provider the vetting host declares none of: it checks no provider | needs []
+policy-reserve-missing.kdl exit=2 | policy-denied <stdin>:5:5 `reserve` is denied by the vetting host\'s policy: the vetting host caps the reservation; declare reserve memory-mib and cores within it (it allows at most 1024 MiB and 1500 millicores) | needs []
+policy-reserve-memory.kdl exit=2 | policy-denied <stdin>:5:5 `reserve` is denied by the vetting host\'s policy: the vetting host caps the reservation; declare reserve memory-mib and cores within it (it allows at most 1024 MiB and 1500 millicores) | needs []
+policy-reserve-within.kdl exit=0 | needs []
+import-nofs.kdl exit=2 | policy-denied <stdin>:5:5 `import` is denied by the vetting host\'s policy: imports need a host filesystem that resolves links | needs []
+policy-serve-unprobed.kdl exit=2 | policy-denied <stdin>:4:5 `serve` is denied by the vetting host\'s policy | needs []
+serve-nofs.kdl exit=2 | policy-denied <stdin>:3:5 `serve` is denied by the vetting host\'s policy: a served directory needs a host filesystem that resolves links | needs []

@@ -3,11 +3,13 @@
 
 mod browser;
 pub mod cdpstub;
+mod contract;
 mod lease;
 mod levels;
 mod manifest;
 mod policy;
 mod prune;
+mod publication;
 mod redaction;
 mod report;
 mod run;
@@ -59,9 +61,20 @@ struct Cli {
     /// The report replay tool to exercise
     #[arg(long, value_name = "PATH", required_unless_present = "list")]
     replay: Option<PathBuf>,
+    /// The `kdlith` executable the publication cases run
+    #[arg(long, value_name = "PATH")]
+    kdlith: Option<PathBuf>,
     /// The vet fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/vet")]
     suite: PathBuf,
+    /// The compatibility corpus: the documents `schema-compat/` holds, beside the schema,
+    /// run as the vet suite's `accept` category
+    #[arg(long, value_name = "DIR", default_value = "schema-compat")]
+    compat: PathBuf,
+    /// The repository's schema directory, which the publication cases
+    /// compare `webprobe schema --out` with
+    #[arg(long, value_name = "DIR", default_value = "schema")]
+    schema: PathBuf,
     /// The report fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/report")]
     report_suite: PathBuf,
@@ -152,9 +165,13 @@ pub fn run() -> ExitCode {
 /// path the suite was given as.
 fn list(cli: &Cli) -> Result<(), String> {
     let mut records = Vec::new();
-    for case in manifest::cases(&cli.suite)? {
-        let at = cli.suite.join(&case.category).join("expect.txt");
-        records.push((case.name, at));
+    for case in manifest::cases_with_compat(&cli.suite, &cli.compat)? {
+        let home = if case.category == manifest::COMPAT_CATEGORY {
+            &cli.compat
+        } else {
+            &cli.suite.join(&case.category)
+        };
+        records.push((case.name, home.join("expect.txt")));
     }
     for case in manifest::cases(&cli.report_suite)? {
         let at = cli.report_suite.join(&case.category).join("expect.txt");
@@ -196,10 +213,24 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .canonicalize()
         .map_err(|error| format!("{}: {error}", binary.display()))?;
     let bytes = fs::read(&binary).map_err(|error| format!("{}: {error}", binary.display()))?;
-    let suite = cli
+    let vet_suite = cli
         .suite
         .canonicalize()
         .map_err(|error| format!("{}: {error}", cli.suite.display()))?;
+    let compat = cli
+        .compat
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.compat.display()))?;
+    let schema_dir = cli
+        .schema
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.schema.display()))?;
+    if let Some(kdlith) = &cli.kdlith {
+        let kdlith = kdlith
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", kdlith.display()))?;
+        publication::use_kdlith(kdlith);
+    }
     let replay = replay
         .canonicalize()
         .map_err(|error| format!("{}: {error}", replay.display()))?;
@@ -215,13 +246,20 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         replay.display(),
         run::sha256(&replay_bytes)
     );
-    println!("suite {}", suite.display());
+    println!("suite {}", vet_suite.display());
+    println!("compat {}", compat.display());
     println!("report suite {}", report_suite.display());
 
     let roots_before: Vec<bool> = REAL_LEDGER_ROOTS
         .iter()
         .map(|root| Path::new(root).exists())
         .collect();
+    // The vet suite's one tree: its own categories and, as `accept`,
+    // the compatibility corpus, so a case reads both from one root.
+    let scratch = scratch_root()?;
+    let suite = scratch.join("suite");
+    run::copy_tree(&vet_suite, &suite)?;
+    run::copy_tree(&compat, &suite.join(manifest::COMPAT_CATEGORY))?;
     let cases = manifest::cases(&suite)?;
     let defects = manifest::defects(&suite)?;
     let coverage = manifest::coverage(&suite)?;
@@ -249,14 +287,13 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .iter()
         .filter(|case| selection.takes(&case.name))
         .collect();
-    let scratch = scratch_root()?;
     let fault_so = compile_fault_preload(&suite, &selected, &scratch)?;
     let mut passed = 0;
     let mut defect_cases = Vec::new();
     let mut per_category: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (index, case) in selected.iter().enumerate() {
         let dir = scratch.join(format!("case-{index:03}"));
-        let outcome = one(&binary, &fault_so, &suite, case, &dir);
+        let outcome = one(&binary, &schema_dir, &fault_so, &suite, case, &dir);
         let tally = per_category.entry(&case.category).or_default();
         tally.0 += 1;
         match outcome {
@@ -395,6 +432,7 @@ const LEVELS: [&str; 4] = ["quiet", "steps", "trace", "debug"];
 /// scratch, and every run must meet the same expectation.
 fn one(
     binary: &Path,
+    schema: &Path,
     fault_so: &Option<PathBuf>,
     suite: &Path,
     case: &Case,
@@ -402,6 +440,13 @@ fn one(
 ) -> Result<String, String> {
     if case.category == library::CATEGORY {
         return library::one(suite, case, dir);
+    }
+    if case.category == contract::CATEGORY {
+        return contract::one(suite, case);
+    }
+    if case.category == publication::CATEGORY {
+        let inputs = publication::Inputs { binary, schema };
+        return publication::one(&inputs, suite, case, dir);
     }
     match case.option("levels") {
         None => {
@@ -730,13 +775,9 @@ mod library {
     //! `` `item` ``; and `needs=<verb>:<path>,…`, the host reads the report
     //! lists, in order.
 
-    use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
-    use webprobe_vet::schema::{SCHEMA, Schema};
-    use webprobe_vet::{
-        HostFs, NoFs, Read, Reader, ReserveCap, SiteOrigin, StdFs, VetPolicy, VetRequest,
-    };
+    use webprobe_vet_cases::{native_fs, observe};
 
     use crate::manifest::Case;
     use crate::run;
@@ -744,70 +785,27 @@ mod library {
     /// The category whose cases run in process.
     pub(crate) const CATEGORY: &str = "library";
 
-    /// Reads the request's text from a copy in the document root, under the
-    /// schema the case compiled, as the binary reads its read copy.
-    struct CopyReader {
-        schema: Schema,
-        copy: PathBuf,
-    }
-
-    impl Reader for CopyReader {
-        fn read(&self, source: &str) -> Option<Read> {
-            fs::write(&self.copy, source).ok()?;
-            let reading = self.schema.read_document(&self.copy);
-            fs::remove_file(&self.copy).ok()?;
-            Some(Read {
-                reading: reading.ok()?,
-                entry: self.copy.to_string_lossy().into_owned(),
-            })
-        }
-    }
-
-    /// Run one library case in `dir`.
+    /// Run one library case in `dir`. The run itself is
+    /// `webprobe_vet_cases::observe`, the function the WASI runner
+    /// calls too; the case's expectations are judged here.
     pub(crate) fn one(suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
         let root = dir.join("root");
         run::copy_tree(&suite.join(&case.category), &root)?;
         let root = root
             .canonicalize()
             .map_err(|error| format!("{}: {error}", root.display()))?;
-        let schema_dir = dir.join("schema");
-        fs::create_dir_all(&schema_dir).map_err(|error| error.to_string())?;
-        for (name, text) in SCHEMA {
-            fs::write(schema_dir.join(name), text).map_err(|error| error.to_string())?;
-        }
-        let schema = Schema::load(&schema_dir.join(SCHEMA[0].0))?;
-        let source = fs::read_to_string(root.join(&case.id))
-            .map_err(|error| format!("{}: {error}", case.id))?;
-        let reader = CopyReader {
-            schema,
-            copy: root.join(".webprobe-input.kdl"),
-        };
-        let fs: &dyn HostFs = match case.option("fs") {
-            None | Some("std") => &StdFs,
-            Some("none") => &NoFs,
-            Some(other) => return Err(format!("fs={other} is not `none` or `std`")),
-        };
-        let request = VetRequest::new(&source, &reader, &root, fs)
-            .with_origin(origin(case.option("origin"))?)
-            .with_policy(policy(case)?);
-        let (exit, report) = match webprobe_vet::vet(&request) {
-            Ok(report) if report.accepted.is_some() => (0, Some(report)),
-            Ok(report) => (2, Some(report)),
-            Err(_) => (4, None),
-        };
+        let observation = observe(
+            &root,
+            &case.id,
+            &|key| case.option(key).map(str::to_owned),
+            native_fs(),
+        )?;
+        let exit = observation.exit;
         let mut problems = Vec::new();
         if exit != case.exit {
             problems.push(format!("exit {exit} (expected {})", case.exit));
         }
-        let refusals = report
-            .as_ref()
-            .map_or(&[][..], |report| &report.refusals[..]);
-        let mut codes: Vec<String> = refusals
-            .iter()
-            .map(|refusal| refusal.code.clone())
-            .collect();
-        codes.sort();
-        codes.dedup();
+        let codes = observation.codes();
         let mut expected = case.codes.clone();
         expected.sort();
         if codes != expected {
@@ -818,10 +816,7 @@ mod library {
             ));
         }
         if let Some(want) = case.option("sites") {
-            let sites: Vec<String> = refusals
-                .iter()
-                .map(|refusal| format!("{}:{}:{}", refusal.source, refusal.line, refusal.column))
-                .collect();
+            let sites = observation.sites();
             if sites.join(",") != want {
                 problems.push(format!("sites [{}] (expected [{want}])", sites.join(",")));
             }
@@ -829,24 +824,21 @@ mod library {
         if let Some(names) = case.option("names") {
             for name in names.split(',') {
                 let quoted = format!("`{name}`");
-                if !refusals
+                if !observation
+                    .refusals
                     .iter()
-                    .any(|refusal| refusal.message.contains(&quoted))
+                    .any(|refusal| refusal.4.contains(&quoted))
                 {
                     problems.push(format!("no refusal names {quoted}"));
                 }
             }
         }
         if let Some(want) = case.option("needs") {
-            let needs: Vec<String> = report.as_ref().map_or_else(Vec::new, |report| {
-                report
-                    .host_reads
-                    .iter()
-                    .map(|need| format!("{}:{}", need.verb, need.path))
-                    .collect()
-            });
-            if needs.join(",") != want {
-                problems.push(format!("needs [{}] (expected [{want}])", needs.join(",")));
+            if observation.needs.join(",") != want {
+                problems.push(format!(
+                    "needs [{}] (expected [{want}])",
+                    observation.needs.join(",")
+                ));
             }
         }
         if problems.is_empty() {
@@ -854,50 +846,5 @@ mod library {
         } else {
             Err(problems.join("; "))
         }
-    }
-
-    /// The origin an `origin=` option names, else the document itself.
-    fn origin(option: Option<&str>) -> Result<SiteOrigin, String> {
-        let Some(option) = option else {
-            return Ok(SiteOrigin::file("<stdin>"));
-        };
-        let mut parts = option.rsplitn(3, ':');
-        let (Some(column), Some(line), Some(label)) = (parts.next(), parts.next(), parts.next())
-        else {
-            return Err(format!("origin={option} is not <label>:<line>:<column>"));
-        };
-        let number = |text: &str| {
-            text.parse::<u32>()
-                .map_err(|_| format!("origin={option}: {text:?} is not a number"))
-        };
-        Ok(SiteOrigin::embedded(label, number(line)?, number(column)?))
-    }
-
-    /// The policy the case's `deny=` and `max-reserve=` options make.
-    fn policy(case: &Case) -> Result<VetPolicy, String> {
-        let mut policy = VetPolicy::ALLOW_ALL;
-        if let Some(items) = case.option("deny") {
-            for item in items.split('+') {
-                match item {
-                    "host-reads" => policy.allow_host_reads = false,
-                    "serve" => policy.allow_serve = false,
-                    "import" => policy.allow_import = false,
-                    "eval" => policy.allow_eval = false,
-                    "har" => policy.allow_har = false,
-                    other => return Err(format!("deny={other} names no policy item")),
-                }
-            }
-        }
-        if let Some(cap) = case.option("max-reserve") {
-            let (memory, cores) = cap
-                .split_once(':')
-                .ok_or_else(|| format!("max-reserve={cap} is not <MiB>:<millicores>"))?;
-            let number = |text: &str| {
-                text.parse::<u64>()
-                    .map_err(|_| format!("max-reserve={cap}: {text:?} is not a number"))
-            };
-            policy = policy.with_max_reserve(ReserveCap::new(number(memory)?, number(cores)?));
-        }
-        Ok(policy)
     }
 }

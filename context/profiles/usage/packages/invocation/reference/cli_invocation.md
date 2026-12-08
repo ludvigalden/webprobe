@@ -16,7 +16,7 @@ line; `hello` reports both (`max_document_bytes`, `max_line_bytes`).
 | `webprobe run`                                      | validate, queue for a lease, execute, report, release                                                                            | yes             |
 | `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin, releasing on close, end of input or signal (see `js_packages.md`)     | yes             |
 | `webprobe explain`                                  | print the resolved plan: steps, class, variables — not built yet                                                                 | no              |
-| `webprobe schema`                                   | print the document schema — not built yet                                                                                        | no              |
+| `webprobe schema`                                   | print or write the document schema this build carries: `--list` (files, version, digest), `--out DIR` (the files), `--digest` (see below) | no              |
 | `webprobe status`                                   | report, read-only, the ledger, grants, queue, budget and learn files a run would use; the answer prints before any non-zero exit | no              |
 | `webprobe probe`                                    | probe each grant's liveness three ways (alive, stale, gone); an unprobable entry is omitted and named, never read as free        | no              |
 | `webprobe doctor`                                   | read-only report on the managed installs, overrides, relmap's served builds, policy state, the ledger and the runs root; any failing check exits 4 | no              |
@@ -46,6 +46,49 @@ randomness plus a timestamp and records nothing. `run` does need a
 usable ledger location and exits 4 (`ledger-unusable`) without one.
 The ledger root is `WEBPROBE_LEDGER` when set, else `/run/webprobe`,
 else `/tmp/webprobe`.
+
+## The schema and its compatibility
+
+`webprobe schema` takes exactly one mode, and none is a usage error
+(exit 6):
+
+- `--list` prints `schema webprobe version N digest sha256:<hex>` and
+  then the 15 file names.
+- `--out DIR` writes those files into `DIR`, which is created when it
+  does not exist and must otherwise be empty; a non-empty directory, or
+  a path that is no directory, is refused (exit 6) before a byte is
+  written, and a file is never overwritten.
+- `--digest` prints the tree digest alone.
+
+`--json` prints one object instead of lines: `schema_version`,
+`schema_digest` and, except for `--digest`, `files` (each `name`,
+`bytes` and `sha256`) and, for `--out`, `out`. `webprobe --version
+--json` prints `{"webprobe": VERSION, "schema_version": N,
+"schema_digest": "sha256:<hex>"}`. The same version and digest ride the
+session's `hello` (`schema_version`, `schema`) and `capabilities`
+(`schema_version`, `schema_digest`), so a host records which schema it
+vetted against.
+
+The digest is kdlith's canonical tree digest of the written-out files:
+`kdlith sources list` over a manifest whose `source webprobe dir="DIR"`
+names the `--out` directory prints the same value, and it is what a
+consumer pins the tree by. The written files import each other from
+the tree's root (`import "/header.kdl"`), so a consumer vets against
+them with `--source webprobe=DIR` and `--schema DIR/webprobe.kdl`, from
+any project.
+
+What a consumer may rely on, for a schema `version="N"`:
+
+- N changes only on a breaking change: one that makes a document
+  accepted under N refused or read differently.
+- Within N the schema grows additively and nothing else: new optional
+  properties, new nodes, new enum members at the end of a list, new
+  refusal codes. Nothing is removed, renamed or retyped, and no default
+  changes.
+- A deprecated construct stays accepted for one major.
+- Refusal-code spellings and exit codes are part of the contract.
+- Every document the compatibility corpus holds, `schema-compat/` in
+  the webprobe repository, is accepted under every release of N.
 
 ## Flags on `run`
 
@@ -371,7 +414,8 @@ it reports firefox.
 "capabilities": {
   "schema": 1,
   "webprobe": "0.2.0",
-  "schema_digest": "<the digest `session`'s hello event carries>",
+  "schema_version": 1,
+  "schema_digest": "sha256:<the digest `webprobe schema --digest` prints>",
   "platform": "linux-x64",
   "lease": {"supported": true, "cgroup": "v2", "budget": {"mem_mib": 2735, "millicores": 1600},
             "cause": null, "remedy": null},

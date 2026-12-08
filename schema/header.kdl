@@ -1,5 +1,5 @@
 // Document header: children of `probe` that configure the run.
-schema webprobe version="0" {
+schema webprobe version="1" {
     types {
         enum BrowserClass {
             member light description="lightpanda: DOM and JS, no layout or paint"

@@ -16,4 +16,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 tungstenite = { workspace = true }
 webprobe-lease = { path = "../../../pkg/rs/lease" }
+webprobe-plan = { path = "../../../pkg/rs/plan" }
+webprobe-report = { path = "../../../pkg/rs/report" }
 webprobe-vet = { path = "../../../pkg/rs/vet" }
+webprobe-vet-cases = { path = "../webprobe-vet-cases" }

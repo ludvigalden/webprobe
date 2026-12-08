@@ -1,6 +1,7 @@
 probe "branch-capture" {
     class light
-    purpose extract reason="the capture sits in one branch of an if: both branches count at vet"
+    purpose extract \
+            reason="the capture sits in one branch of an if: both branches count at vet"
     page {
         goto "https://shop.example/list"
         if "yes" eq "no" {

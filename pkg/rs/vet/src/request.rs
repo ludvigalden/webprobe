@@ -365,9 +365,13 @@ pub struct VetReport {
     /// The plan and the host reads it runs on, when nothing refused.
     pub accepted: Option<Accepted>,
     /// The digest of the built-in schema ([`crate::schema::digest`]),
-    /// the one a [`Reader`] is expected to read under. At this kdlith
-    /// pin the reader loads the schema itself, so this is not a digest
-    /// of what it actually loaded.
+    /// kdlith's canonical tree digest of the documents. The library
+    /// compiles the schema itself from that embedded tree
+    /// ([`crate::schema::Schema::builtin`]), and the readers the
+    /// library and the `webprobe` binary supply read under exactly it,
+    /// so it is the digest of the schema the document was read under.
+    /// A [`Reader`] a host writes over another schema states its own
+    /// digest; this one says only which schema this library carries.
     pub builtin_schema: String,
 }
 

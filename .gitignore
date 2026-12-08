@@ -20,6 +20,7 @@
 !/pkg/
 !/rustfmt.toml
 !/schema/
+!/schema-compat/
 !/tests/
 !/tools/
 

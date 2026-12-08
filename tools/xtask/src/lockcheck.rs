@@ -25,8 +25,10 @@ const NATIVE: [&str; 6] = [
 ];
 /// Dependency edges the lock lists without their target condition, and
 /// that a portable build never takes: `cpufeatures` reads CPU features
-/// through `libc` on aarch64 Linux and Apple targets only.
-const TARGET_GATED: [(&str, &str); 1] = [("cpufeatures", "libc")];
+/// through `libc` on aarch64 Linux and Apple targets only, and
+/// `kdlith-runtime` opens a confined path through `rustix` on Linux and
+/// Android only (WASI has a preopen-backed host of its own).
+const TARGET_GATED: [(&str, &str); 2] = [("cpufeatures", "libc"), ("kdlith-runtime", "rustix")];
 
 /// Run every assertion and report every violation found.
 pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {

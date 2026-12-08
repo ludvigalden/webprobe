@@ -1,5 +1,5 @@
 // Assertions. Each check is a reporting step: ok, FAIL, or warn.
-schema webprobe version="0" {
+schema webprobe version="1" {
     types {
         object FieldCheck {
             field op Op

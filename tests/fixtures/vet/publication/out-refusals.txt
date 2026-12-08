@@ -1,0 +1,2 @@
+# `schema` takes exactly one mode, and `--out` never writes into a
+# directory that holds anything, over a file, or over a file of its own.

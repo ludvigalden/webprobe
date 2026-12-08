@@ -45,7 +45,7 @@ include's own `as=` name, so a journey can check
 `"${sweep.heading-text}"` afterwards.
 
 Every recipe accepts at `webprobe vet`; the fragment files under
-`tests/fixtures/vet/accept/recipes/` in the webprobe repository mirror
+`schema-compat/recipes/` in the webprobe repository mirror
 them so the vet suite proves it on every run. Read on demand:
 
 - what each recipe checks, its inputs and its class needs — `reference/recipe_catalog.md`

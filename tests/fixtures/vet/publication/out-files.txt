@@ -1,0 +1,2 @@
+# `schema --out` writes the repository's schema/ files byte for byte,
+# and nothing else; `--list` names them.

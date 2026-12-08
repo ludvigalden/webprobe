@@ -1,0 +1,19 @@
+# Contract cases: a list committed beside this file that the build's own
+# table must still equal, entry for entry and in order (see the
+# harness's contract module). The spellings and exit codes are part of
+# the schema's compatibility contract; a change that edits a line here
+# other than by appending one is a breaking schema change.
+# `mutate=` runs the same comparison against the list so changed and
+# passes only when the comparison finds the change.
+# case                          exit  codes  options
+plan-codes.txt                   0    -      check=plan-codes
+report-codes.txt                 0    -      check=report-codes
+exit-codes.txt                   0    -      check=exit-codes
+plan-codes-rename                0    -      doc=plan-codes.txt check=plan-codes mutate=rename
+plan-codes-remove                0    -      doc=plan-codes.txt check=plan-codes mutate=remove
+plan-codes-reorder               0    -      doc=plan-codes.txt check=plan-codes mutate=reorder
+plan-codes-insert                0    -      doc=plan-codes.txt check=plan-codes mutate=insert
+plan-codes-truncate              0    -      doc=plan-codes.txt check=plan-codes mutate=truncate
+report-codes-rename              0    -      doc=report-codes.txt check=report-codes mutate=rename
+report-codes-truncate            0    -      doc=report-codes.txt check=report-codes mutate=truncate
+exit-codes-rename                0    -      doc=exit-codes.txt check=exit-codes mutate=rename

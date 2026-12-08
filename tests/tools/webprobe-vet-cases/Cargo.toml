@@ -1,0 +1,13 @@
+[package]
+name = "webprobe-vet-cases"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+webprobe-vet = { path = "../../../pkg/rs/vet" }

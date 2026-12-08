@@ -1,0 +1,3 @@
+# `schema --digest`, `schema --list`, `--version --json`, `capabilities`,
+# the session's `hello` and the digest `kdlith sources list` computes
+# over a `schema --out` directory state one digest and one version.

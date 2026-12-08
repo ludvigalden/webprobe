@@ -1,0 +1,15 @@
+change schema-version-1 {
+    summary "Publish the document schema as version 1, additive only within it"
+    category changed
+    impact public
+    touches "context.internal" "pkg/rs/webprobe-kdl"
+    commit "ecf1fa03aec97c53dc7b60f53b2197e387120274"
+    detail """
+        Every schema document says schema webprobe version="1" and imports from the \
+        tree's root (import "/header.kdl"), so the tree resolves the same from disk, a \
+        named kdlith source or the embedded copy. Within version 1 the schema only \
+        grows: new optional properties, nodes, enum members at the end and refusal \
+        codes; nothing is removed or retyped, and refusal-code spellings and exit \
+        codes are part of the contract.
+        """
+}

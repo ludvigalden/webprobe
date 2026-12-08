@@ -1,6 +1,6 @@
 // Reads. A read whose target is absent is an execution error unless
 // optional=#true, which makes it a declared elision.
-schema webprobe version="0" {
+schema webprobe version="1" {
     types {
         object PageRead {
             field label "optional<Label>"

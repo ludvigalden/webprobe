@@ -1,20 +1,20 @@
 // webprobe document schema, entry document: the shared scalars, the one
 // comparison form, the profiles, and the fragment reference type.
-schema webprobe version="0" {
-    import "header.kdl"
-    import "structure.kdl"
-    import "values.kdl"
-    import "flow.kdl"
-    import "navigation.kdl"
-    import "interaction.kdl"
-    import "waits.kdl"
-    import "reads.kdl"
-    import "checks.kdl"
-    import "capture.kdl"
-    import "network.kdl"
-    import "escape.kdl"
-    import "providers.kdl"
-    import "audit.kdl"
+schema webprobe version="1" {
+    import "/header.kdl"
+    import "/structure.kdl"
+    import "/values.kdl"
+    import "/flow.kdl"
+    import "/navigation.kdl"
+    import "/interaction.kdl"
+    import "/waits.kdl"
+    import "/reads.kdl"
+    import "/checks.kdl"
+    import "/capture.kdl"
+    import "/network.kdl"
+    import "/escape.kdl"
+    import "/providers.kdl"
+    import "/audit.kdl"
 
     types {
         string Ident {

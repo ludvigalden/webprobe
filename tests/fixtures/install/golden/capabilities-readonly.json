@@ -1,7 +1,8 @@
 {
   "schema": 1,
   "webprobe": "@STR@",
-  "schema_digest": "@SHA256@",
+  "schema_version": "@INT@",
+  "schema_digest": "@DIGEST@",
   "platform": "@PLATFORM@",
   "lease": {
     "supported": "@BOOL@",
