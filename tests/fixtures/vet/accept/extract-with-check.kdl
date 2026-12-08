@@ -1,0 +1,9 @@
+probe "extract-with-check" {
+    class light
+    purpose extract reason="a capture with the assertion that guards it"
+    page {
+        goto "https://shop.example/list"
+        count "css=.item" as=n min=1
+        expect "${n}" gt 0
+    }
+}

@@ -1,5 +1,9 @@
 # Documents the schema refuses before the plan sees them.
 # case                              exit  codes
+purpose-unknown.kdl                  2    KDLITH-BND008
+min-on-text.kdl                      2    KDLITH-BND005
+min-negative.kdl                     2    KDLITH-BND003
+min-not-a-number.kdl                 2    KDLITH-BND003
 clear-cookies-name-prop.kdl          2    KDLITH-BND005
 click-expect-response.kdl            2    KDLITH-BND005
 client-cert-ca-prop.kdl              2    KDLITH-BND005

@@ -1,0 +1,10 @@
+// An undeclared scrape stays refused: captures count only under
+// `purpose extract`, and `purpose check` is the default.
+probe "check-purpose-captures" {
+    class light
+    purpose check
+    page {
+        goto "https://a.test/"
+        title as=t
+    }
+}

@@ -1,0 +1,13 @@
+probe "listing" {
+    class light
+    purpose extract reason="loam fetch op: structured capture, no assertion"
+    page {
+        goto "https://shop.example/list"
+        wait "css=.item~1" attached
+        list "css=.item" as=items min=1 {
+            field name text
+            field href attr "href"
+        }
+        html "css=main" as=main
+    }
+}

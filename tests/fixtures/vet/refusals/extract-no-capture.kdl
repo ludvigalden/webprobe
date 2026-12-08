@@ -1,0 +1,10 @@
+probe "extract-no-capture" {
+    class light
+    purpose extract reason="actions and optional reads capture nothing"
+    page {
+        goto "https://shop.example/list"
+        click "css=button"
+        text "css=.promo" as=promo optional=#true
+        title
+    }
+}

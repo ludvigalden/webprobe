@@ -1,0 +1,9 @@
+probe "purpose-repeated" {
+    class light
+    purpose extract
+    purpose extract
+    page {
+        goto "https://a.test/"
+        title as=t
+    }
+}

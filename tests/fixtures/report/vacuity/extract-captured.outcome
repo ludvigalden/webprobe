@@ -1,0 +1,5 @@
+# purpose extract: an executed required capture judges, with no check site at all
+purpose extract
+step ok - as=items
+step ok - as=main
+captured 2

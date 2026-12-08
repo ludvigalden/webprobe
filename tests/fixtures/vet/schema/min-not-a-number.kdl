@@ -1,0 +1,8 @@
+probe "min-not-a-number" {
+    class light
+    page {
+        goto "https://a.test/"
+        count "css=.row" as=n min="many"
+        expect "${n}" gt 0
+    }
+}

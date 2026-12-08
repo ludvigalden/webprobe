@@ -2,8 +2,8 @@
 
 use webprobe_report::{
     Ahead, Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event, Expected,
-    LeaseProgress, Limitation, NotRunCause, NoteKind, Progress, QueueOutcome, QueueProgress, Run,
-    SecretSource, Secrets, Show, SkipReason, Status, Step,
+    LeaseProgress, Limitation, NotRunCause, NoteKind, Progress, Purpose, QueueOutcome,
+    QueueProgress, Run, SecretSource, Secrets, Show, SkipReason, Status, Step,
 };
 
 /// The check kinds as scripts spell them.
@@ -211,6 +211,10 @@ impl State {
                     .map_err(|_| format!("artifact size {count:?} is not a number"))?;
                 self.artifacts.push(((*name).to_owned(), "x".repeat(count)));
             }
+            ["purpose", word] => self.run.set_purpose(
+                Purpose::from_spelling(word).ok_or_else(|| format!("unknown purpose {word:?}"))?,
+            ),
+            ["captured", count] => self.run.captures_executed_add(number(count)? as usize),
             ["usage"] => self.run.raise(Condition::Usage),
             ["refused"] => self.run.raise(Condition::Refused),
             ["infra", code] => self.run.raise(Condition::Infra(code_of(code)?)),

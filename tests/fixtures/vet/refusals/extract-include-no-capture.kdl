@@ -1,0 +1,10 @@
+// An include whose fragment holds no capture adds no capture site.
+probe "include-no-capture" {
+    class light
+    purpose extract
+    import "frags/extract-plain.kdl" as=lib
+    page {
+        goto "https://a.test/"
+        include lib.plain
+    }
+}

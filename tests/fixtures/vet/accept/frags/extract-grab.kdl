@@ -1,0 +1,3 @@
+fragment grab {
+    text "css=h1" as=heading
+}

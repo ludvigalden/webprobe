@@ -1,0 +1,5 @@
+# purpose extract keeps the exit order: a failed check outranks the captures that ran
+purpose extract
+step ok - as=items
+captured 1
+step FAIL expect

@@ -1,0 +1,11 @@
+// The same floor on `count`: three items are on the page and four are
+// asked for.
+probe "exec-count-min" {
+    class {{CLASS}}
+    purpose extract reason="fixture: the count must reach four"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        count "css=li.item" as=n min=4
+    }
+}

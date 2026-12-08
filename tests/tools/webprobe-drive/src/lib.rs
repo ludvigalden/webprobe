@@ -246,6 +246,11 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("serves="))
                 .and_then(|count| count.parse::<usize>().ok()),
+            captures: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("captures="))
+                .and_then(|count| count.parse::<i64>().ok()),
             args: row
                 .options
                 .iter()
@@ -512,6 +517,11 @@ struct Case {
     limits: Vec<String>,
     /// How many `serve` records an exec case expects in run.json.
     serves: Option<usize>,
+    /// The document declares `purpose extract`: the summary's
+    /// `captures_executed` must be exactly this many, run.json must say
+    /// so and name the purpose, and a passing run needs one of them in
+    /// place of an executed check.
+    captures: Option<i64>,
     /// Every serve record must carry a command and the first-healthy
     /// duration its health wait recorded.
     serve_healthy: bool,
@@ -2509,8 +2519,11 @@ fn exec_case(
     // A decided execution carries its summary; a refusal that ended
     // the run early (infra) carries none to count.
     let executed = executed_checks(&result);
+    if let Some(want) = case.captures {
+        check_captures(&record, &result, want)?;
+    }
     if let (Some(want), Some(executed)) = (case.exit.filter(|e| *e == 0 || *e == 5), executed) {
-        if want == 0 && executed < 1 {
+        if want == 0 && executed < 1 && case.captures.is_none_or(|captured| captured < 1) {
             return Err(format!(
                 "a passing run executed {executed} checks; result {result:?}"
             ));
@@ -3352,6 +3365,44 @@ fn stdout_tokens(case: &Case, stdout: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The extraction tally of a run that declared `purpose extract`: the
+/// summary and run.json agree on `captures_executed`, which equals what
+/// the row names, and both name the purpose.
+fn check_captures(record: &Value, result: &Value, want: i64) -> Result<(), String> {
+    let summary = result
+        .get("verdict")
+        .and_then(|verdict| verdict.get("summary"))
+        .ok_or("the result names no summary")?;
+    let counted = summary
+        .get("counts")
+        .and_then(|counts| counts.get("captures_executed"))
+        .and_then(Value::as_i64);
+    if counted != Some(want) {
+        return Err(format!(
+            "the summary counts {counted:?} captures executed, want {want}"
+        ));
+    }
+    if summary.get("purpose") != Some(&json!("extract")) {
+        return Err(format!(
+            "the summary names purpose {:?}, not extract",
+            summary.get("purpose")
+        ));
+    }
+    if record.get("captures_executed") != Some(&json!(want)) {
+        return Err(format!(
+            "run.json names captures_executed {:?}, want {want}",
+            record.get("captures_executed")
+        ));
+    }
+    if record.get("purpose") != Some(&json!("extract")) {
+        return Err(format!(
+            "run.json names purpose {:?}, not extract",
+            record.get("purpose")
+        ));
+    }
+    Ok(())
+}
+
 /// The executed-check count of a result document.
 fn executed_checks(result: &Value) -> Option<i64> {
     result
@@ -3875,6 +3926,9 @@ fn session_case(
                 "run.json exit_code {:?} is not {want}",
                 record.get("exit_code")
             ));
+        }
+        if !case.run_json.is_empty() && !record.to_string().contains(&case.run_json) {
+            return Err(format!("run.json lacks {:?}: {record}", case.run_json));
         }
         // A session's step records live in its events stream, always
         // at trace level, whatever the wire's init level admitted.
