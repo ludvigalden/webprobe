@@ -668,7 +668,7 @@ exec-pair-crash-vacuous          mode=exec-crash doc=pair-crash-vacuous exit=4 c
 # a secret riding a request url never reaches any artifact or stream.
 exec-har-full               mode=exec doc=har class=full exit=0 har=1
 exec-har-light              mode=exec doc=har class=light exit=0 har=1
-exec-har-secret             mode=exec doc=har-secret class=full exit=0 har=1 args=--set,api-token=drive-har-secret-9d41c7 secret=drive-har-secret-9d41c7
+exec-har-secret             mode=exec doc=har-secret class=full exit=0 har=1 args=--set,api-token=drive-har-secret-value secret=drive-har-secret-value
 exec-har-engine             mode=exec doc=har class=full args=--engine,firefox exit=2 codes=engine-lacks-capability
 
 # The diff verb over two real captured runs: one passing document and

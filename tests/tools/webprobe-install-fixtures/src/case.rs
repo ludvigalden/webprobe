@@ -1241,10 +1241,8 @@ fn after(case: &Case, scratch: &Scratch, problems: &mut Vec<String>) -> Result<(
     if scratch.data.exists() {
         problems.push("the default install root under XDG_DATA_HOME was created".to_owned());
     }
-    for leftover in [".staging"] {
-        if scratch.root.join(leftover).exists() {
-            problems.push(format!("{leftover} was left in the install root"));
-        }
+    if scratch.root.join(".staging").exists() {
+        problems.push(".staging was left in the install root".to_owned());
     }
     for kind in [
         "chromium",
