@@ -1,0 +1,22 @@
+change purpose-extract {
+    summary "Accept a capture-only document that declares purpose extract"
+    category added
+    impact public
+    touches "pkg/rs/plan" "pkg/rs/report" "pkg/rs/webprobe-kdl" "tools/webprobe"
+    commit "17fb9cf3164021cfb827d2d1b2094973fa1d9a25"
+    commit "ed9784fb8d5e171ba7d23f43fed8ebf767b7b611"
+    commit "ec604aaf64083664783e89966abd0dd6bdc76d3f"
+    detail """
+        A document that declares purpose extract with a reason no longer needs a \
+        check. Vet refuses it unless it holds a required capture site: a content read \
+        with as= (url, title, text, html, value, natural, attr, list, count), a \
+        download, a screenshot with as= or an http step with save-body, none of them \
+        optional (extract-no-capture), and refuses an extract without a reason \
+        (extract-without-reason). A run or session of it exits 5 unless a required \
+        capture executed, whatever checks ran; an http capture counts only on a 2xx \
+        answer. list and count take min=N, below which the read is a step error \
+        (capture-below-min, exit 3). A document without the header is judged as \
+        before. The summary and run.json carry purpose and captures_executed, and a \
+        session's init takes purpose.
+        """
+}
