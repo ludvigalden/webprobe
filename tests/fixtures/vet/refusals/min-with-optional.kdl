@@ -1,0 +1,10 @@
+// `list` and `count` always yield a value, so `optional=#true` has no
+// absence to absorb: a `min=` floor can never meet an optional read.
+probe "min-with-optional" {
+    class light
+    page {
+        goto "https://a.test/"
+        count "css=.item" as=n min=1 optional=#true
+        expect "${n}" gt 0
+    }
+}

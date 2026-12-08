@@ -1,0 +1,13 @@
+// `min=0` is the same as no floor: an empty list is still a value, and
+// the run captured it.
+probe "exec-list-min-zero" {
+    class {{CLASS}}
+    purpose extract reason="fixture: min=0 asks nothing"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=#absent" as=none min=0 {
+            field "name" text
+        }
+    }
+}

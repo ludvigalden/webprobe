@@ -22,6 +22,22 @@ object_type! {
     }
 }
 
+enum_type! {
+    exhaustive;
+    pub enum PurposeKind {
+        "check" => Check,
+        "extract" => Extract,
+    }
+}
+
+object_type! {
+    exhaustive;
+    pub struct Purpose {
+        "purpose" => purpose: PurposeKind,
+        "reason" => reason: ::core::option::Option<String>,
+    }
+}
+
 object_type! {
     exhaustive;
     pub struct WaitCap {
@@ -143,6 +159,8 @@ object_type! {
 pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <BrowserClass as ::kdlith_engine::Shaped>::SHAPE,
     <ClassDecl as ::kdlith_engine::Shaped>::SHAPE,
+    <PurposeKind as ::kdlith_engine::Shaped>::SHAPE,
+    <Purpose as ::kdlith_engine::Shaped>::SHAPE,
     <WaitCap as ::kdlith_engine::Shaped>::SHAPE,
     <Base as ::kdlith_engine::Shaped>::SHAPE,
     <Root as ::kdlith_engine::Shaped>::SHAPE,

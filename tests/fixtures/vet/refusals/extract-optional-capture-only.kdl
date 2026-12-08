@@ -1,0 +1,9 @@
+probe "optional-capture-only" {
+    class light
+    purpose extract reason="fixture: a declared extract"
+    page {
+        goto "https://a.test/"
+        text "css=.promo" as=promo optional=#true
+        attr "css=a" "href" as=link optional=#true
+    }
+}

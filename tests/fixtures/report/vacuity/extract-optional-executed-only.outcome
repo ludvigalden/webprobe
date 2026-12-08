@@ -1,0 +1,4 @@
+# purpose extract: an optional read that executed is no required capture
+purpose extract
+step ok -
+step not-run -

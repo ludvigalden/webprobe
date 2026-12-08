@@ -55,6 +55,8 @@ Script lines (`#` starts a comment):
     | progress queue granted <id> <ms> | progress queue refused <code> <message...>
     | progress queue timeout <ms> | progress lease granted|released|revoked <id>
   queued <ms> granted|refused|timeout           (the summary's queue time and outcome)
+  purpose check|extract                         (what the document declared it is for)
+  captured <n>                                  (required captures that executed)
   usage | refused | infra <code> | interrupted <code> | leak <hits>
   secret <name> <source> <value>                (capture param let provider env)
   taint <name> <derived>                        (a value interpolated from <name>)
@@ -280,6 +282,10 @@ fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
         checks.error(),
         checks.not_run(),
     );
+    out.push_str(&format!(
+        "purpose {} captures-executed={}\n",
+        summary.purpose, summary.captures_executed
+    ));
     let not_run = summary.not_run;
     let elisions = summary.elisions;
     out.push_str(&format!(

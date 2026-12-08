@@ -1,0 +1,4 @@
+# purpose extract: every required capture sits in a branch that was not taken
+purpose extract
+step ok -
+step not-run -

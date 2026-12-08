@@ -1,0 +1,9 @@
+// `cookies`, `storage` and `stability` reads are environmental, not captures
+probe "extract-environmental-only" {
+    class light
+    purpose extract reason="fixture: `cookies`, `storage` and `stability` reads are environmental, not captures"
+    page {
+        goto "https://a.test/"
+        cookies as=jar
+    }
+}

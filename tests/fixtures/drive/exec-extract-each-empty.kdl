@@ -1,0 +1,14 @@
+// The only required capture sits in an `each` over an empty list: it
+// iterates zero times, nothing is captured, and the run is vacuous (5).
+probe "exec-extract-each-empty" {
+    class {{CLASS}}
+    purpose extract reason="fixture: the capture loop never iterates"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        read-file "tests/fixtures/drive/data/empty.txt" format=lines as=urls
+        each "${urls}" as=url limit=5 overflow=elide {
+            text "css=h1" as=heading
+        }
+    }
+}

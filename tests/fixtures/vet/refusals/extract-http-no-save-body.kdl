@@ -1,0 +1,8 @@
+// an http without `save-body=#true` is no capture site
+probe "extract-http-no-save-body" {
+    class light
+    purpose extract reason="fixture: an http without `save-body=#true` is no capture site"
+    page {
+        http GET "https://a.test/account.json" as=account
+    }
+}

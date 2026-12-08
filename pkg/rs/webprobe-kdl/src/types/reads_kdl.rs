@@ -78,6 +78,7 @@ object_type! {
         "target" => target: Locator,
         "fields" => fields: ::core::option::Option<::std::vec::Vec<ListField>>,
         "limit" => limit: ::core::option::Option<u64>,
+        "min" => min: ::core::option::Option<u64>,
     }
 }
 
@@ -91,6 +92,7 @@ object_type! {
         "secret" => secret: bool,
         "show" => show: Show,
         "target" => target: Locator,
+        "min" => min: ::core::option::Option<u64>,
     }
 }
 

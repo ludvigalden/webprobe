@@ -3,6 +3,20 @@
 axis-not-literal.kdl                2    axis-not-literal
 animations-under-light.kdl           2    full-only-under-light
 capture-only.kdl                     2    static-vacuous                       levels=all
+extract-no-capture.kdl              2    extract-no-capture
+extract-optional-capture-only.kdl    2    extract-no-capture
+extract-include-no-capture.kdl       2    extract-no-capture
+extract-purpose-repeated.kdl         2    header-repeated
+extract-check-purpose-no-capture.kdl 2    static-vacuous
+extract-screenshot-no-as.kdl    2    extract-no-capture
+extract-http-no-save-body.kdl   2    extract-no-capture
+extract-goto-as-only.kdl        2    extract-no-capture
+extract-eval-as-only.kdl        2    extract-no-capture
+extract-response-as-only.kdl    2    extract-no-capture
+extract-console-only.kdl        2    extract-no-capture
+extract-environmental-only.kdl  2    extract-no-capture
+extract-without-reason.kdl      2    extract-without-reason
+min-with-optional.kdl             2    optional-not-applicable
 client-cert-light.kdl                2    full-only-under-light
 context-dup.kdl                      2    context-duplicate
 context-order.kdl                    2    context-option-order

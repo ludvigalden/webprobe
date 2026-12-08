@@ -1,0 +1,9 @@
+// an `eval as=` is not a capture site
+probe "extract-eval-as-only" {
+    class light
+    purpose extract reason="fixture: an `eval as=` is not a capture site"
+    page {
+        goto "https://a.test/"
+        eval "String(1)" as=answer reason="read it"
+    }
+}

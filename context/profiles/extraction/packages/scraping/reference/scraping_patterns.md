@@ -37,6 +37,42 @@ is that a list or count is not empty. A scrape that returns empty lists
 from a broken page must not pass, so a dump with no claim attached
 never exits 0.
 
+A caller that wants the capture and no claim, such as a fetch that
+hands the structured result to another program, says so in the header
+instead of inventing a check that cannot fail:
+
+```kdl
+probe "listing" {
+    class light
+    purpose extract reason="structured capture, no assertion"
+    page {
+        goto "https://shop.example/list"
+        list "css=.item" as=items min=1 {
+            field name text
+            field href attr "href"
+        }
+    }
+}
+```
+
+`purpose extract` replaces the check with a required capture, and
+names its `reason=` (vet refuses one without as `extract-without-reason`).
+The document must hold a content read with `as=` (`text`, `html`,
+`value`, `natural`, `attr`, `list`, `count`, `title`, `url`), a
+`download`, a `screenshot as=` or an `http save-body=#true`, none of
+them `optional`, or vet refuses it as `extract-no-capture`. The
+environmental reads (`console`, `stability`, `cookies`, `storage`) are
+no captures. A run exits 0 only when a required capture executed, and
+exits 5 when every capture sat in an untaken branch or an empty loop,
+whatever checks ran. An `http save-body=#true` counts only on a 2xx
+answer.
+
+Put `min=<n>` on the `list` or `count` of every scrape: a result below
+`n` is the error `capture-below-min` (exit 3), so an empty list from a
+page that changed shape is never a quiet success. Without `min=`, zero
+is still a value. Checks may stand beside the captures and can fail
+them, but never count as one.
+
 ## Locators
 
 - `count` and `list` accept any number of matches, including zero.

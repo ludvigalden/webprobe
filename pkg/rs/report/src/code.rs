@@ -133,7 +133,7 @@ codes! {
     ProviderOpUnknown => "provider-op-unknown", Error,
         "an operation the provider did not declare among its ops";
     DynamicVacuous => "dynamic-vacuous", Vacuous,
-        "check sites exist but no check executed";
+        "no check executed, or under `purpose extract` no required capture executed";
     Sigint => "sigint", Sigint,
         "the run was interrupted by SIGINT";
     Sigterm => "sigterm", Sigterm,
@@ -220,6 +220,8 @@ codes! {
         "a provider call exceeded its per-call timeout";
     RedactionFailed => "redaction-failed", Infra,
         "redaction or the secret leak scan failed internally";
+    CaptureBelowMin => "capture-below-min", Error,
+        "a `list` or `count` read produced fewer items than its `min=` requires";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

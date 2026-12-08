@@ -53,6 +53,10 @@ a trailing `~<n>`, or use `list`.
 
 ## Empty results never pass
 
-A document with no check is refused at vet, exit 2. A run whose checks
-all went unexecuted, for example because every check sat inside a loop
-over an empty list, exits 5. Neither is ever a success with empty data.
+A document with no check is refused at vet, exit 2, unless it declares
+`purpose extract` and holds a required capture. A run whose checks all
+went unexecuted, for example because every check sat inside a loop
+over an empty list, exits 5; so does an extract run whose captures all
+sat in untaken branches. `min=<n>` on `count` and `list` turns a result
+below `n` into the error `capture-below-min` (exit 3). None of these is
+ever a success with empty data.

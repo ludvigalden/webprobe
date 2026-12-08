@@ -83,6 +83,7 @@ const NEEDS: &[(&str, Need)] = &[
     // Header and structure.
     ("probe", Need::None),
     ("class", Need::None),
+    ("purpose", Need::None),
     ("wait-cap", Need::None),
     ("base", Need::None),
     ("root", Need::None),

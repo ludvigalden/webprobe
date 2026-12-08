@@ -1,0 +1,17 @@
+// A document that only captures: `purpose extract` stands in for the
+// check no scrape holds, the run's captures are what it judged, and
+// three of them executed beside zero checks.
+probe "exec-extract" {
+    class {{CLASS}}
+    purpose extract reason="fixture: structured capture, no assertion"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=li.item" as=items min=1 {
+            field "name" text
+            field "order" attr "data-order"
+        }
+        text "css=h1" as=heading
+        count "css=li.item" as=n min=3
+    }
+}

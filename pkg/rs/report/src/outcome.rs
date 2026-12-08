@@ -295,7 +295,8 @@ pub enum Cause {
     LeakHit {
         hits: u32,
     },
-    /// Check sites existed but none executed.
+    /// No check executed or, under `purpose extract`, no required
+    /// capture executed (whatever checks did).
     Vacuous,
     Pass,
 }
@@ -387,6 +388,45 @@ impl Counts {
     }
 }
 
+/// What a document declared it is for. The purpose decides what a run
+/// must have done to claim anything: a `check` run judged something, an
+/// `extract` run captured something. Checks beside an extract run still
+/// run and can fail, but they do not stand in for a capture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Purpose {
+    /// The default: the run needs an executed check.
+    #[default]
+    Check,
+    /// The run needs an executed required capture; an executed check
+    /// does not stand in for one.
+    Extract,
+}
+
+impl Purpose {
+    /// The purpose as written in a document and recorded in a run.
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Purpose::Check => "check",
+            Purpose::Extract => "extract",
+        }
+    }
+
+    /// The purpose a spelling names, `None` for any other word.
+    pub fn from_spelling(word: &str) -> Option<Self> {
+        match word {
+            "check" => Some(Purpose::Check),
+            "extract" => Some(Purpose::Extract),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Purpose {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.spelling())
+    }
+}
+
 /// One run's outcomes.
 #[derive(Clone, Debug, Default)]
 pub struct Run {
@@ -396,6 +436,8 @@ pub struct Run {
     limitations: Vec<Limitation>,
     leak_hits: u32,
     seq: u64,
+    purpose: Purpose,
+    captures_executed: usize,
 }
 
 impl Run {
@@ -429,6 +471,27 @@ impl Run {
     /// Declare a coverage limitation beside the verdict.
     pub fn declare(&mut self, limitation: Limitation) {
         self.limitations.push(limitation);
+    }
+
+    /// Declare what the document is for; the default is `check`.
+    pub fn set_purpose(&mut self, purpose: Purpose) {
+        self.purpose = purpose;
+    }
+
+    pub fn purpose(&self) -> Purpose {
+        self.purpose
+    }
+
+    /// Record that `count` required captures executed: reads with
+    /// `as=`, `download`s, `screenshot as=`s or `http save-body=#true`s,
+    /// none of them `optional`, that completed.
+    pub fn captures_executed_add(&mut self, count: usize) {
+        self.captures_executed += count;
+    }
+
+    /// How many required captures executed.
+    pub fn captures_executed(&self) -> usize {
+        self.captures_executed
     }
 
     pub fn cells(&self) -> &[Cell] {
@@ -511,7 +574,11 @@ impl Run {
                 hits: self.leak_hits,
             });
         }
-        if self.counts().executed == 0 {
+        let judged = match self.purpose {
+            Purpose::Check => self.counts().executed > 0,
+            Purpose::Extract => self.captures_executed > 0,
+        };
+        if !judged {
             raised.push(Cause::Vacuous);
         }
         raised.push(Cause::Pass);

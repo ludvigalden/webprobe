@@ -9,6 +9,10 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(&["probe"])
         .record()
         .ty("ClassDecl"),
+    NodeShape::new("purpose")
+        .under(&["probe"])
+        .record()
+        .ty("Purpose"),
     NodeShape::new("wait-cap")
         .under(&["probe"])
         .record()

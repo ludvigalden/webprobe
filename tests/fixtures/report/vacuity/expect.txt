@@ -16,3 +16,13 @@ silent-guard-beside-check.outcome 0    -                stdout="executed=1"
 repeat-until-held.outcome         0    -                stdout="executed=1"
 repeat-until-exhausted.outcome    1    -                stdout="executed=1"
 no-check-sites-run.outcome        5    dynamic-vacuous  stdout="executed=0"
+# Under `purpose extract` the run is judged by what it captured: an
+# executed required capture is what a check is to the default purpose,
+# and zero of both is still exit 5. The default purpose never counts a
+# capture, and a failed check still outranks the captures.
+extract-captured.outcome          0    -                stdout="purpose extract captures-executed=2"
+extract-no-capture-executed.outcome 5  dynamic-vacuous  stdout="purpose extract captures-executed=0"
+check-ignores-captures.outcome    5    dynamic-vacuous  stdout="purpose check captures-executed=1"
+extract-captured-beside-failed-check.outcome 1 -        stdout="purpose extract captures-executed=1"
+extract-check-executed-no-capture.outcome 5 dynamic-vacuous stdout="purpose extract captures-executed=0"
+extract-optional-executed-only.outcome 5 dynamic-vacuous stdout="purpose extract captures-executed=0"

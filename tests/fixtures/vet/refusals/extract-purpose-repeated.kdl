@@ -1,0 +1,9 @@
+probe "purpose-repeated" {
+    class light
+    purpose extract reason="fixture: a declared extract"
+    purpose extract reason="fixture: a declared extract"
+    page {
+        goto "https://a.test/"
+        title as=t
+    }
+}

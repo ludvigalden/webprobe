@@ -1,0 +1,3 @@
+fragment plain {
+    wait "css=main" attached
+}

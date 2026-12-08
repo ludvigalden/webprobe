@@ -1,0 +1,8 @@
+probe "min-on-text" {
+    class light
+    page {
+        goto "https://a.test/"
+        text "css=h1" as=t min=1
+        expect "${t}" ne ""
+    }
+}

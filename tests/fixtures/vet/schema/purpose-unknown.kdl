@@ -1,0 +1,8 @@
+probe "purpose-unknown" {
+    class light
+    purpose scrape
+    page {
+        goto "https://a.test/"
+        title as=t
+    }
+}

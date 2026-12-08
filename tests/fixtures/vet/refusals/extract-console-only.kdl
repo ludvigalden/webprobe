@@ -1,0 +1,9 @@
+// a `console as=` read always succeeds and says nothing about content
+probe "extract-console-only" {
+    class light
+    purpose extract reason="fixture: a `console as=` read always succeeds and says nothing about content"
+    page {
+        goto "https://a.test/"
+        console as=logs
+    }
+}

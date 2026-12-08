@@ -122,6 +122,31 @@ exec-wait-ambiguous              mode=exec doc=wait-ambiguous exit=3 codes=locat
 exec-text-scope                  mode=exec doc=text-scope exit=3 codes=locator-scope page=text.html
 exec-attr-absent                 mode=exec doc=attr-absent exit=3 codes=attr-absent
 exec-vacuous                     mode=exec doc=vacuous exit=5 witness=5
+# `purpose extract`: a document of captures, no assertion. The run is
+# judged by the required captures it executed (a read with `as=`, a
+# download, a screenshot with `as=`, an http with `save-body=#true`,
+# none of them optional): three executed beside zero checks exits 0
+# and the summary and run.json count them; the only capture in an
+# untaken branch captured nothing, so the run is vacuous (5); a
+# `min=` floor turns an empty list or a short count into the step
+# error `capture-below-min` (3), while `min=0` asks nothing.
+exec-extract-light                mode=exec doc=extract class=light exit=0 captures=3 stdout=captures:
+exec-extract-full                 mode=exec doc=extract class=full exit=0 captures=3 stdout=captures:
+exec-extract-vacuous              mode=exec doc=extract-vacuous exit=5 captures=0 codes=dynamic-vacuous
+exec-list-min-light               mode=exec doc=list-min class=light exit=3 codes=capture-below-min
+exec-list-min-full                mode=exec doc=list-min class=full exit=3 codes=capture-below-min
+exec-count-min-light              mode=exec doc=count-min class=light exit=3 codes=capture-below-min
+exec-count-min-full               mode=exec doc=count-min class=full exit=3 codes=capture-below-min
+exec-list-min-zero-light          mode=exec doc=list-min-zero class=light exit=0 captures=1
+exec-list-min-zero-full           mode=exec doc=list-min-zero class=full exit=0 captures=1
+exec-count-min-secret-light       mode=exec doc=count-min-secret class=light exit=3 codes=capture-below-min records=count:10|error|the~`count`~read~produced~less~than~`min=9`
+exec-count-min-secret-full        mode=exec doc=count-min-secret class=full exit=3 codes=capture-below-min records=count:10|error|the~`count`~read~produced~less~than~`min=9`
+exec-extract-check-vacuous-light  mode=exec doc=extract-check-vacuous class=light exit=5 captures=0 codes=dynamic-vacuous
+exec-extract-check-vacuous-full   mode=exec doc=extract-check-vacuous class=full exit=5 captures=0 codes=dynamic-vacuous
+exec-extract-optional-only-light  mode=exec doc=extract-optional-only class=light exit=5 captures=0 codes=dynamic-vacuous
+exec-extract-optional-only-full   mode=exec doc=extract-optional-only class=full exit=5 captures=0 codes=dynamic-vacuous
+exec-extract-each-empty-light     mode=exec doc=extract-each-empty class=light exit=5 captures=0 codes=dynamic-vacuous
+exec-extract-each-empty-full      mode=exec doc=extract-each-empty class=full exit=5 captures=0 codes=dynamic-vacuous
 exec-console-light               mode=exec doc=console exit=0 page=console-lines.html
 # The provider transports: the undeclared refusal at vet, then the
 # subprocess legs over the fixture providers (echo, slow, crash,
@@ -740,6 +765,22 @@ session-guard-external-carry-full mode=session doc=guard-external-carry class=fu
 session-guard-mode-type       mode=session doc=guard-mode-type exit=6 skip-record events=hello,protocol-error codes=console
 session-guard-csp-light-refused mode=session doc=guard-csp-light-refused exit=2 skip-record statuses=invalid
 session-vacuous            mode=session doc=vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass
+# `purpose extract` at init: the session's whole-session vacuity counts
+# the required captures its segments executed, beside checks. Only the
+# second command captures here, so the session passes with zero checks
+# and run.json names the purpose; with no required capture executed (a
+# read without `as=` and an optional one never count) it is vacuous;
+# an unknown purpose is a protocol error; a `min=` floor is the
+# command's step error.
+session-extract-light      mode=session doc=extract exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="captures_executed":2 run-json="purpose":"extract"
+session-extract-full       mode=session doc=extract class=full exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="captures_executed":2 run-json="purpose":"extract"
+session-extract-vacuous    mode=session doc=extract-vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="captures_executed":0
+session-extract-below-min  mode=session doc=extract-below-min exit=3 events=hello,ready,accepted,result,summary statuses=pass,error codes=capture-below-min
+session-purpose-unknown    mode=session doc=purpose-unknown exit=6 skip-record events=hello,protocol-error codes=purpose
+session-extract-check-vacuous mode=session doc=extract-check-vacuous exit=5 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="captures_executed":0
+session-purpose-in-segment mode=session doc=purpose-in-segment exit=3 events=hello,ready,accepted,result,summary statuses=invalid,pass
+session-purpose-number     mode=session doc=purpose-number exit=6 skip-record events=hello,protocol-error codes=purpose
+session-purpose-null       mode=session doc=purpose-null exit=6 skip-record events=hello,protocol-error codes=purpose
 session-set-secret         mode=session doc=set-secret exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass,pass secret=hunter2-value
 # A wire secret below the 4-byte floor refuses its `run` command as
 # invalid before anything binds; the next command binds a 4-byte one,

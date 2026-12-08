@@ -1,0 +1,8 @@
+// a `goto as=` binds a response, not page content
+probe "extract-goto-as-only" {
+    class light
+    purpose extract reason="fixture: a `goto as=` binds a response, not page content"
+    page {
+        goto "https://a.test/" as=landing
+    }
+}

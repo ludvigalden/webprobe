@@ -3,9 +3,9 @@
 /// The nodes a segment's top level may not hold: the probe header
 /// is fixed at `init`, and a segment-level `matrix` has no whole-run
 /// plan.
-pub const FORBIDDEN: [&str; 12] = [
-    "probe", "class", "wait-cap", "base", "root", "guard", "timeout", "param", "serve", "reserve",
-    "forbid", "matrix",
+pub const FORBIDDEN: [&str; 13] = [
+    "probe", "class", "purpose", "wait-cap", "base", "root", "guard", "timeout", "param", "serve",
+    "reserve", "forbid", "matrix",
 ];
 
 /// The nodes a segment's top level may hold directly under the implicit

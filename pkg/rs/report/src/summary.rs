@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use crate::code::Code;
-use crate::outcome::{Condition, Counts, Run, Status, Unclassifiable, Verdict};
+use crate::outcome::{Condition, Counts, Purpose, Run, Status, Unclassifiable, Verdict};
 use crate::progress::QueueOutcome;
 use crate::record::{Elision, EvalSource, Limitation, NotRunCause};
 
@@ -124,6 +124,12 @@ pub struct Summary {
     pub class: Option<String>,
     pub class_source: Option<String>,
     pub counts: Tally,
+    /// What the document declared it is for.
+    pub purpose: Purpose,
+    /// Required captures that executed: a read with `as=`, a
+    /// `download`, a `screenshot as=` or an `http save-body=#true`, none
+    /// of them `optional`.
+    pub captures_executed: usize,
     pub not_run: NotRunCounts,
     pub elisions: ElisionCounts,
     pub declared: Vec<Declared>,
@@ -279,6 +285,8 @@ impl Run {
                 steps: self.steps().len(),
                 captures,
             },
+            purpose: self.purpose(),
+            captures_executed: self.captures_executed(),
             not_run,
             elisions,
             declared,

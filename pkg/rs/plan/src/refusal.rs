@@ -184,6 +184,10 @@ codes! {
         "a provider name no session claim or manifest entry declares";
     ProviderManifestInvalid => "provider-manifest-invalid",
         "a provider manifest that cannot be read, parsed or contained";
+    ExtractNoCapture => "extract-no-capture",
+        "a `purpose extract` probe with no required capture site, so no run of it can claim anything";
+    ExtractWithoutReason => "extract-without-reason",
+        "a `purpose extract` header with no `reason=`, so the declared mode names no why";
 }
 
 impl fmt::Display for Code {

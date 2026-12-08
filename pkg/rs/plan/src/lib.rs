@@ -18,7 +18,7 @@ mod tree;
 pub use capability::{Capabilities, Capability, Declaration, Support, declare};
 pub use class::{Class, ClassSource};
 pub use locator::{Locator, Match, parse as parse_locator};
-pub use lower::{LowerError, Plan, ReserveDecl, lower, lower_segment};
+pub use lower::{LowerError, Plan, Purpose, ReserveDecl, lower, lower_segment};
 pub use program::{
     Axis, ClientCertRecord, Cond, ElementKind, ExtensionMode, Field, ForcedExtensionRecord, Guards,
     History, Param, ProcessOptions, Program, Row, Step, TargetVerb,

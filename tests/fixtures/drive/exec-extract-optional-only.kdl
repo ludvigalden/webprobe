@@ -1,0 +1,14 @@
+// An optional capture that executes is not a required capture: the
+// required one sits in an untaken branch, so the run is vacuous (5).
+probe "exec-extract-optional-only" {
+    class {{CLASS}}
+    purpose extract reason="fixture: only an optional capture ran"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=heading optional=#true
+        if "no" eq "yes" {
+            text "css=h2" as=sub
+        }
+    }
+}

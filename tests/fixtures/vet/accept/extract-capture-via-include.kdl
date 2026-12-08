@@ -1,0 +1,9 @@
+probe "include-capture" {
+    class light
+    purpose extract reason="fixture: a declared extract"
+    import "frags/extract-grab.kdl" as=lib
+    page {
+        goto "https://a.test/"
+        include lib.grab
+    }
+}

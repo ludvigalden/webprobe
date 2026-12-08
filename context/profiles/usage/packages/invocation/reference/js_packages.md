@@ -76,7 +76,8 @@ diagnostics on stderr.
 2. The client's first command is `init`: the protocol version, the class
    (default `full`), an optional reservation raise, the document root, a
    label, the provider names it will serve, the level, a session
-   timeout, `ignore_https_errors`, `guard` and `serve`. webprobe queues,
+   timeout, `ignore_https_errors`, `guard`, `serve` and `purpose`
+   (`"check"` by default, or `"extract"`). webprobe queues,
    then writes `ready` once the lease is held. No browser exists before
    `ready`.
 3. The client sends `run` commands (a KDL segment, the body of an
@@ -147,7 +148,9 @@ is validated before it touches the browser, its host reads and delivered files i
 end the session, but counts as an error in the session's exit code.
 An infrastructure failure ends the session with exit 4. Otherwise the
 session exits with the same precedence as a one-shot run, computed over
-all its commands, and a session that executed no check at all exits 5.
+all its commands, and a session that executed no check at all exits 5, unless it was
+opened with `purpose: "extract"`, which judges the session by the required
+captures it executed instead (checks then never stand in for a capture).
 A protocol violation exits 6.
 
 The audit verbs run in sessions exactly as in one-shot runs: an `axe`

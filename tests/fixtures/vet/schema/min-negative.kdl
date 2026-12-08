@@ -1,0 +1,10 @@
+probe "min-negative" {
+    class light
+    page {
+        goto "https://a.test/"
+        list "css=.row" as=rows min=-1 {
+            field name text
+        }
+        expect "${rows.count}" gt 0
+    }
+}

@@ -1,0 +1,9 @@
+// a screenshot without `as=` captures nothing nameable
+probe "extract-screenshot-no-as" {
+    class full reason="screenshots need a rendering browser"
+    purpose extract reason="fixture: a screenshot without `as=` captures nothing nameable"
+    page {
+        goto "https://a.test/"
+        screenshot show=path scope=viewport
+    }
+}

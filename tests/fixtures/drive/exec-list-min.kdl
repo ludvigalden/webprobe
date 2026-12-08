@@ -1,0 +1,14 @@
+// A `list` that matched nothing is a value unless `min=` says
+// otherwise: the floor makes an empty list the step error
+// `capture-below-min`, so a broken page never captures quietly.
+probe "exec-list-min" {
+    class {{CLASS}}
+    purpose extract reason="fixture: the list must not be empty"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=#absent" as=none min=1 {
+            field "name" text
+        }
+    }
+}

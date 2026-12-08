@@ -11,6 +11,23 @@ schema webprobe version="0" {
             field reason "optional<String>"
         }
 
+        // `purpose extract` declares a document whose product is what it
+        // captures, not what it asserts; `check` is the default, written
+        // or not. The declaration is the document's, never a flag, and an
+        // `extract` names its `reason=` (the plan refuses one without).
+        enum PurposeKind {
+            member check \
+                    description="the document judges: every run needs an executed check"
+            member extract description="""
+                the document captures: every run needs an executed required capture
+                """
+        }
+
+        object Purpose {
+            field purpose PurposeKind
+            field reason "optional<String>"
+        }
+
         // A header may raise the fixed-wait cap above its 1000 ms default,
         // to at most 5000 ms; a raise to 1000 or below is noise.
         object WaitCap {
@@ -111,6 +128,12 @@ schema webprobe version="0" {
     node class role=record type=ClassDecl {
         parents probe
         field class arg=0
+        field reason property=reason
+    }
+
+    node purpose role=record type=Purpose {
+        parents probe
+        field purpose arg=0
         field reason property=reason
     }
 
