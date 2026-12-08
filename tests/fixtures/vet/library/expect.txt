@@ -19,3 +19,4 @@ providers-unchecked.kdl     2   provider-undeclared  sites=<stdin>:6:9
 policy-reserve-class.kdl    2   policy-denied       max-reserve=512:1000 names=class sites=<stdin>:3:5
 policy-reserve-memory.kdl   2   policy-denied       max-reserve=1024:1000 names=reserve sites=<stdin>:4:5
 policy-reserve-within.kdl   0   -                   max-reserve=1024:1250
+import-nofs.kdl             2   policy-denied       fs=none names=import sites=<stdin>:5:5

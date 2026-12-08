@@ -15,6 +15,12 @@ pub trait HostFs {
     /// when it does not exist.
     fn canonicalize(&self, path: &Path) -> Option<PathBuf>;
 
+    /// Whether [`HostFs::canonicalize`] follows symlinks, so a path it
+    /// answers is where the file really is. A host that answers
+    /// lexically cannot see a symlinked import leave the root, and its
+    /// documents may not import.
+    fn resolves_links(&self) -> bool;
+
     /// Whether `path` is a directory, symlinks followed.
     fn is_dir(&self, path: &Path) -> bool;
 
@@ -44,6 +50,10 @@ pub struct NoFs;
 impl HostFs for NoFs {
     fn canonicalize(&self, path: &Path) -> Option<PathBuf> {
         Some(lexical(path))
+    }
+
+    fn resolves_links(&self) -> bool {
+        false
     }
 
     fn is_dir(&self, _: &Path) -> bool {

@@ -116,6 +116,12 @@ pub struct Read {
 
 /// How the request's text becomes a reading. `None` is a failure the
 /// host keeps its own account of.
+///
+/// A reader must read the documents the text imports through the same
+/// [`HostFs`] the request names, so that what vet judges about a path
+/// is what was read from it. When that filesystem does not resolve
+/// links ([`HostFs::resolves_links`]), vet cannot tell where an import
+/// really is and refuses every `import` as `policy-denied`.
 pub trait Reader {
     fn read(&self, source: &str) -> Option<Read>;
 }
@@ -159,8 +165,9 @@ impl VetPolicy {
         max_reserve: None,
     };
 
-    fn deny(&self) -> Deny {
+    fn deny(&self, fs: &dyn HostFs) -> Deny {
         Deny {
+            unlinked_imports: !fs.resolves_links(),
             host_paths: !self.allow_host_reads,
             serve: !self.allow_serve,
             import: !self.allow_import,
@@ -303,7 +310,8 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         LowerError::Inconsistent(why) => Fault::Infra(format!("vet: {why}")),
         _ => Fault::Infra("vet: lowering failed".to_owned()),
     };
-    let mut denied = webprobe_plan::denied(&reading, request.policy.deny()).map_err(infra)?;
+    let mut denied =
+        webprobe_plan::denied(&reading, request.policy.deny(request.fs)).map_err(infra)?;
     let plan = match webprobe_plan::lower(
         &reading,
         request.root,

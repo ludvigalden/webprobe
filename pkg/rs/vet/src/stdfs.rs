@@ -13,6 +13,10 @@ impl webprobe_plan::HostFs for StdFs {
         path.canonicalize().ok()
     }
 
+    fn resolves_links(&self) -> bool {
+        true
+    }
+
     fn is_dir(&self, path: &Path) -> bool {
         path.is_dir()
     }
