@@ -28,8 +28,9 @@ kdlith is the only first-party dependency. The check fails unless:
    reach none of `webprobe-driver`, `webprobe-lease`,
    `webprobe-provider`, `webprobe-ext`, `libc` or `ureq` in their
    dependency closure. The lock lists dependencies without their target
-   conditions, so the one edge a portable target never takes is
-   skipped: `cpufeatures` -> `libc` (aarch64 Linux and Apple only). A
+   conditions, so the edges a portable target never takes are
+   skipped: `cpufeatures` -> `libc` (aarch64 Linux and Apple only) and
+   `kdlith-runtime` -> `rustix` (Linux and Android only). A
    finding names the shortest path that reaches the crate.
 
 ## docfacts
