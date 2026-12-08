@@ -1,0 +1,32 @@
+change capture-artifacts {
+    summary "Save captures as files with digests and list them in a manifest"
+    category added
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" "pkg/rs/plan" \
+            "pkg/rs/report" "pkg/rs/webprobe-kdl" "tests/tools/webprobe-report-replay" \
+            "tools/webprobe"
+    commit "4e4fb5caf504cb035875d8736858ce63a8f49b88"
+    commit "8d7a138703e5f8ee9c6eacecb7efdff0f8bafe70"
+    commit "112296ffe0fafccb688f9bbc999398bb442fba01"
+    commit "6c4364e2442c01b7908a738a6c80c41af24110d7"
+    commit "624e9fc0cbd8a81d02976f9852f3d72a68844640"
+    commit "8bebf0a97172eb9e13d7b4f32db942fd4bedcfc0"
+    commit "bcf992346c0941f536cb3b6f4c7b94485b0f2680"
+    commit "33db089d33e25195e6b05bd52d76bbcd96941c07"
+    commit "f0700a7a7553ddf250dd10da6a5e2ef466003700"
+    commit "ea1e9de26e789572c8479ecffb478976169e8ac9"
+    commit "8873cd5fd9e3879046c8cc9531d3bb74073f34ed"
+    commit "98a8a288f5b125df6d7d990774d5de295fd21c69"
+    commit "b1afa575fe3212c5f09143040329300e729bd8d8"
+    detail """
+        A content read takes save=#true, and the header capture-storage artifacts \
+        min-bytes=N saves every capture of at least N bytes: the value is written to \
+        captures/<n>-<name>.<ext> through the redaction funnel, and the step carries \
+        an artifact with rel, sha256, bytes and media_type and a short preview. A \
+        value over the 1 MiB inline ceiling without save is refused as \
+        capture-too-large-inline. result.json, the summary and captures.ndjson list \
+        every capture; a session's results carry their command's captures. A secret \
+        bound after a file was saved withholds the file: its rel, sha256, inline and \
+        observed are null and withheld names it.
+        """
+}

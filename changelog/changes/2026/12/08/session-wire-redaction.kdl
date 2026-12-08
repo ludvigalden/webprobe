@@ -1,0 +1,16 @@
+change session-wire-redaction {
+    summary "Redact every line a session writes against its secrets"
+    category fixed
+    impact public
+    touches "pkg/rs/report" "tools/webprobe"
+    commit "b3a20806e67d8d32124b308ef231bd6b942ac7d8"
+    commit "12c19853d19ef22963b6472a12e23da393ea62c2"
+    commit "f09231678113fd73115072fe19511a727d850743"
+    detail """
+        A session line could carry a secret bound earlier in clear, for example in an \
+        accepted document that inlined it. Every line is now redacted against the \
+        secrets bound so far, object keys included; provider_call lines alone go out \
+        in clear, since they carry the host's own values. A line that cannot be \
+        redacted is withheld and ends the session as an infrastructure failure.
+        """
+}

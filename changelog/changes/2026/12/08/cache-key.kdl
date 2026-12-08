@@ -1,0 +1,17 @@
+change cache-key {
+    summary "Give each result a cache_key for hosts that memoize runs"
+    category added
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" "pkg/rs/plan" \
+            "pkg/rs/report" "tests/tools/webprobe-drive" "tests/tools/webprobe-fixtures" \
+            "tests/tools/webprobe-report-replay" "tools/webprobe"
+    commit "9a716c412d7fdaf9bd7da07ed772e6d3f2f8fca5"
+    commit "554e1577420d6602ba877a8dac2307098c392ee0"
+    commit "bfe3f4abb177eb120215318e40768766fafb32a7"
+    detail """
+        The key is a sha256 over the document, its parameters, each imported fragment, \
+        the schema digest, the browser pin and the webprobe version; a session run's \
+        key also names the session's result-affecting init fields. A run with a serve \
+        header has no key, since the served content is not part of it.
+        """
+}
