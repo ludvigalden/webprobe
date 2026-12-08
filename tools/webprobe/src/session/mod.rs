@@ -868,7 +868,7 @@ fn launch_within(
 
 /// The schema digest the hello event carries: one sha256 over every
 /// schema document, in load order.
-fn schema_digest() -> String {
+pub(crate) fn schema_digest() -> String {
     let mut all = Vec::new();
     for (name, text) in crate::document::SCHEMA {
         all.extend_from_slice(name.as_bytes());

@@ -143,7 +143,7 @@ pub(crate) fn doctor(args: DoctorArgs, shared: &Shared) -> Exit {
     let mut emitter = prune::terminal(args.format);
     let outcome = checked(&args, shared, &mut emitter);
     let mut said = Vec::new();
-    let outcome = outcome.map(|checks| {
+    let outcome = outcome.map(|(checks, capabilities)| {
         for check in checks.iter().filter(|check| check.outcome == Outcome::Fail) {
             said.push(match check.code {
                 Some(code) => format!("{code}: {}: {}", check.name, check.reason),
@@ -152,7 +152,9 @@ pub(crate) fn doctor(args: DoctorArgs, shared: &Shared) -> Exit {
         }
         crate::Vetted {
             events: Vec::new(),
-            verdict: verdict(&checks).with_field("verb", Value::str("doctor")),
+            verdict: verdict(&checks)
+                .with_field("capabilities", capabilities)
+                .with_field("verb", Value::str("doctor")),
         }
     });
     let (events, mut more) = crate::decide(outcome, shared);
@@ -169,7 +171,7 @@ fn checked(
     args: &DoctorArgs,
     shared: &Shared,
     emitter: &mut crate::Terminal,
-) -> Result<Vec<Check>, Failure> {
+) -> Result<(Vec<Check>, Value), Failure> {
     let manifest = browsers::manifest_from(args.manifest_file.as_deref())?;
     let overrides = Overrides {
         browser_path: args.browser_path.clone(),
@@ -237,7 +239,9 @@ fn checked(
             checks.push(launch_check(current, shared, emitter));
         }
     }
-    Ok(checks)
+    // The object `webprobe capabilities` prints, by the same function.
+    let capabilities = crate::capabilities::compute(&manifest, &overrides)?.value;
+    Ok((checks, capabilities))
 }
 
 fn verdict(checks: &[Check]) -> VerdictRecord {
@@ -658,6 +662,20 @@ fn install_check(
     dir: &Path,
     manifest: &Manifest,
 ) -> Result<Info, Failure> {
+    install_record(kind, version, dir, manifest)?;
+    resolve::checked(kind, version, dir, missing_code(kind)).map(|checked| checked.info)
+}
+
+/// The part of `install_check` that reads no binary: the record names
+/// this directory and the manifest's pin for the host, and its branding
+/// and policy path are ones an install records. `capabilities` stops
+/// here, since hashing a browser binary is no cheap read.
+pub(crate) fn install_record(
+    kind: Kind,
+    version: &str,
+    dir: &Path,
+    manifest: &Manifest,
+) -> Result<Info, Failure> {
     if !fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         return Err(Failure::coded(
             Code::BrowserInstallUnverifiable,
@@ -736,7 +754,7 @@ fn install_check(
             ),
         ));
     }
-    resolve::checked(kind, version, dir, missing_code(kind)).map(|checked| checked.info)
+    Ok(info)
 }
 
 /// `current` must name a version that verified. A kind with versions
