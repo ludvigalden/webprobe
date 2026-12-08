@@ -324,6 +324,12 @@ impl CdpPage {
         self.last_download = None;
         self.inspector_sheet = None;
         self.css_on = false;
+        // The document responses a `source=#true` read looked up belong
+        // to the closed pages; the next read arms its watch afresh.
+        self.source = None;
+        // A popup the old contexts opened is no stray of the next
+        // fetch's pages.
+        self.forget_popups();
         first.map_or(Ok(()), Err)
     }
 

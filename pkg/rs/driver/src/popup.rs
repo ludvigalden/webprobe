@@ -135,6 +135,17 @@ impl CdpPage {
         Ok(())
     }
 
+    /// A session `reset`: every popup announced so far, judged or not,
+    /// belonged to the closed contexts, so none is reported as a stray
+    /// of a later page. The run-wide watch stays armed.
+    pub(crate) fn forget_popups(&mut self) {
+        if let Some(log) = self.popup_log.as_mut() {
+            while log.created.try_recv().is_ok() {}
+            log.pending.clear();
+            log.bound.clear();
+        }
+    }
+
     /// Arm a `popup` block on the current page: the next page this
     /// page opens is the block's. Every page the browser opens while
     /// the block is armed is attached paused at its start; the block's
