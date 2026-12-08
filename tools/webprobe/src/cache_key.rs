@@ -49,7 +49,39 @@ pub(crate) fn for_run(
         host_mapped: !policy.host_map.is_empty() || !policy.tls_hosts.is_empty(),
         profile_reused: accepted.program.process.persistent_profile.is_some(),
         not_clean: false,
+        imports: accepted.imports.as_deref().unwrap_or(&[]),
+        // A fragment that cannot be read again is a fact the key lacks.
+        served: !accepted.program.serves.is_empty() || accepted.imports.is_none(),
+        init_sha256: None,
     })
+}
+
+/// Each imported fragment as its path under the document root and the
+/// digest of its bytes, or `None` when one cannot be read.
+pub(crate) fn import_digests(
+    paths: &[String],
+    root: &std::path::Path,
+) -> Option<Vec<(String, String)>> {
+    let root = root.canonicalize().ok()?;
+    paths
+        .iter()
+        .map(|path| {
+            let given = std::path::Path::new(path);
+            let full = if given.is_absolute() {
+                given.to_path_buf()
+            } else {
+                root.join(given)
+            };
+            let real = full.canonicalize().ok()?;
+            let bytes = std::fs::read(&real).ok()?;
+            let relative = real
+                .strip_prefix(&root)
+                .ok()?
+                .to_string_lossy()
+                .into_owned();
+            Some((relative, crate::input::sha256(&bytes)))
+        })
+        .collect()
 }
 
 /// What a session `run` command's key is derived from.
@@ -66,6 +98,10 @@ pub(crate) struct CommandFacts<'a> {
     /// The session serves directories: their origins carry ports no
     /// other session shares.
     pub(crate) served: bool,
+    /// The segment's imported fragments, as for a run.
+    pub(crate) imports: Option<&'a [(String, String)]>,
+    /// The digest of the session's result-affecting `init` fields.
+    pub(crate) init_sha256: &'a str,
     /// An `op`, or a command past the first: not clean state.
     pub(crate) not_clean: bool,
 }
@@ -95,9 +131,12 @@ pub(crate) fn for_command(facts: &CommandFacts<'_>) -> Option<String> {
         secret_set: facts.secret_set,
         env_or_provider: reads_env_or_provider(&facts.program.body),
         browser_overridden: facts.browser_overridden,
-        host_mapped: facts.served,
+        host_mapped: false,
         profile_reused: facts.program.process.persistent_profile.is_some(),
         not_clean: facts.not_clean,
+        imports: facts.imports.unwrap_or(&[]),
+        served: facts.served || !facts.program.serves.is_empty() || facts.imports.is_none(),
+        init_sha256: Some(facts.init_sha256),
     })
 }
 

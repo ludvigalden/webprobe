@@ -192,6 +192,7 @@ Invariant: `summary.captures.len() == summary.counts.captures` (`summary.rs:65`)
 {requests: u64, failed: u64, bytes_in: u64, bytes_out: u64, by_origin: [ {origin, requests, failed, bytes_in, bytes_out} ]}
 ```
 
+- Counting is approximate and labelled by `net_counted`: the counter reads CDP network events, so it includes answers the network never carried (the HTTP cache, service workers), which are not excluded. A billing reader treats `net` as the browser's own account of its requests.
 - Source: an always-on counter in the driver over the CDP events already subscribed (`driver/src/page.rs:2082`). It covers every page, popup and out-of-process-iframe session the driver attaches to. It reads no bodies and writes no HAR. Only `http:` and `https:` request URLs count. `data:`, `blob:`, `about:`, WebSocket frames, service-worker and cache hits do not count (plan §5.4).
 - `requests`: `Network.requestWillBeSent` events, each redirect hop counted.
 - `failed`: `Network.loadingFailed` events, including requests blocked by `route` and guards.
@@ -253,9 +254,10 @@ Exit defaults (`exit.rs:59`), used when the cause has no code:
 
 Code overrides. Every code not listed takes its exit's default.
 
-- **`error` codes that are retryable (true):**
-  - `navigation-failed`: network reachability.
-  - `http-failed`: transport-layer failure.
+- **`error` codes that are retryable (true), decided by the cause:** the cause carries its own flag over the code's.
+  - `navigation-failed`: true for a transport failure and for the HTTP statuses 408, 429 and 5xx; false for any other HTTP status (404, 403, ...), for a document that answered no observable status, and for a history entry that does not exist.
+  - `http-failed`: the same split for an `http` step: true for a transport failure and the statuses 408, 429 and 5xx, false for another status and for a request that could not be built.
+  - `source-unavailable`: true when the browser's transport failed reading the body; false when no response was observed, the source watch was not armed, or the body was not decodable.
 - **`infra` codes that are not retryable (false):** the cause persists until someone changes the host or the document.
 
 | Code | Why |
@@ -306,10 +308,14 @@ webprobe <webprobe version, as `webprobe --version` prints it>
 document <sha256 hex of the document bytes: stdin for `run`, the `kdl` string for a session `run`>
 schema <hello.schema, verbatim>
 browser <class> <engine> <version> <variant or ->
+init <sha256 hex>                 session `run` only: the digest of the session's result-affecting `init` fields (below)
 set <name> <len>:<value>          one line per effective --set / `set` pair (last wins), sorted by name bytewise
 host-file <rel path> <sha256 hex>  one line per `run.json` host_files entry, sorted by path bytewise
+import <rel path> <sha256 hex>     one line per imported fragment, its path under the document root and the digest of its bytes, sorted by path bytewise
 ```
 
+- The document bytes name an `import`, not what it brings in, so each imported file's bytes are a preimage line. A fragment that cannot be read again withholds the key.
+- The session `init` digest is the sha256 hex of the canonical JSON (keys sorted, no whitespace) of `{capture_storage: {artifacts, min_bytes}, class, guards: {console, csp_violation, external, page_error}, ignore_https_errors, level, purpose, serve: [[name, dir], ...] sorted, timeout_ms}`, with the guard modes as lower-case words, `level` as spelled (default `steps`) and `timeout_ms` resolved to its default. The label, root, reservation and provider claims are not in it: none changes what a segment observes.
 - `cache_key = "sha256:" + hex(sha256(preimage))`.
 - The webprobe version is part of the key: a behaviour fix between versions with the same schema must miss rather than serve a stale result. A false miss costs a fetch; a false hit returns a wrong value.
 - `<len>` is the value's byte length in decimal. Length-prefixing keeps values with spaces or newlines unambiguous. Names are `VarName`s.
@@ -321,6 +327,7 @@ host-file <rel path> <sha256 hex>  one line per `run.json` host_files entry, sor
 - a `set` or `--set` value is secret (`set` triple's `bool`, `session/protocol.rs:323`), or the document has any `env` read or `provider` step. Such an input is either secret or absent from the preimage, and no key is ever derived from a secret.
 - the browser `version` is `null`, or `--browser-path` or `--light-binary` overrides it.
 - `--map-host` or `--tls-host` is in force, or a persistent profile is reused.
+- the document or the session serves a directory or a command (`serve`): the served origin carries a port no other run shares.
 - it is a session `op` command, or a session `run` command that does not start from clean state. Clean state means the first command after `ready` or after a successful `reset`.
 
 Where it appears:

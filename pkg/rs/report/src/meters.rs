@@ -166,6 +166,24 @@ impl NetMeters {
                 row.origin = REDACTED_ORIGIN.to_owned();
             }
         }
+        // Every origin that overlaps a secret reads the same, so they
+        // are one row: two would tell a reader which differ.
+        let mut merged: Vec<OriginMeters> = Vec::new();
+        for row in rows {
+            match merged
+                .iter_mut()
+                .find(|kept| row.origin == REDACTED_ORIGIN && kept.origin == REDACTED_ORIGIN)
+            {
+                Some(kept) => {
+                    kept.requests += row.requests;
+                    kept.failed += row.failed;
+                    kept.bytes_in += row.bytes_in;
+                    kept.bytes_out += row.bytes_out;
+                }
+                None => merged.push(row),
+            }
+        }
+        let mut rows = merged;
         rows.sort_by(|a, b| {
             b.bytes_in
                 .cmp(&a.bytes_in)

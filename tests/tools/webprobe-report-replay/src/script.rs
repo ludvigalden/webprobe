@@ -244,7 +244,8 @@ impl State {
 /// `step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME]
 /// [path=P] [node=N] [value=V] [show=S] [report=yes]`, and for a capture
 /// the manifest facts: `type=T bytes=N media=M inline=TEXT
-/// saved=REL:SHA256 truncated=yes withheld=yes secret=yes`.
+/// saved=REL:SHA256 truncated=yes withheld=yes secret=yes`, and
+/// `retry=yes|no` for the step's own answer over its code's flag.
 fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
     let mut step = Step::new(status_of(status)?, check_of(check)?);
     let mut detail = Detail::default();
@@ -265,6 +266,8 @@ fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
             Some(("truncated", "yes")) => detail.observed_truncated = true,
             Some(("withheld", "yes")) => facts.withheld = true,
             Some(("secret", "yes")) => facts.secret = true,
+            Some(("retry", "yes")) => step = step.with_retryable(true),
+            Some(("retry", "no")) => step = step.with_retryable(false),
             None if !coded => {
                 step = step.with_code(code_of(field)?);
                 coded = true;
@@ -497,7 +500,8 @@ fn code_of(word: &str) -> Result<Code, String> {
 
 /// The `cache-key` line: `version=`, `document=`, `schema=`,
 /// `browser=<class>/<engine>/<version>/<variant or ->` (or `none`),
-/// `set=NAME=VALUE`, `host-file=PATH:SHA256` and `withhold=<fact>`,
+/// `set=NAME=VALUE`, `host-file=PATH:SHA256`, `import=PATH:SHA256`,
+/// `init=SHA256` and `withhold=<fact>`,
 /// each given as often as it applies.
 fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
     let mut version = None;
@@ -506,6 +510,7 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
     let mut browser: Option<Option<Vec<&str>>> = None;
     let mut sets: Vec<(String, String)> = Vec::new();
     let mut files: Vec<(String, String)> = Vec::new();
+    let mut imports: Vec<(String, String)> = Vec::new();
     let mut input = webprobe_report::CacheKeyInput {
         webprobe_version: "",
         document_sha256: "",
@@ -519,6 +524,9 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
         host_mapped: false,
         profile_reused: false,
         not_clean: false,
+        imports: &[],
+        served: false,
+        init_sha256: None,
     };
     for option in options {
         let (key, value) = option
@@ -550,7 +558,15 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
                     .ok_or_else(|| format!("host-file {value:?} is not PATH:SHA256"))?;
                 files.push((path.to_owned(), digest.to_owned()));
             }
+            "import" => {
+                let (path, digest) = value
+                    .rsplit_once(':')
+                    .ok_or_else(|| format!("import {value:?} is not PATH:SHA256"))?;
+                imports.push((path.to_owned(), digest.to_owned()));
+            }
+            "init" => input.init_sha256 = Some(value),
             "withhold" => match value {
+                "served" => input.served = true,
                 "secret-set" => input.secret_set = true,
                 "env-or-provider" => input.env_or_provider = true,
                 "browser-override" => input.browser_overridden = true,
@@ -576,5 +592,6 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
             });
     input.sets = &sets;
     input.host_files = &files;
+    input.imports = &imports;
     Ok(webprobe_report::cache_key(&input))
 }

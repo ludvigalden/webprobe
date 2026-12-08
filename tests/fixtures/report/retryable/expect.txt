@@ -61,3 +61,9 @@ infra-run-live.outcome                              4  run-live                 
 winner-infra-over-error-code.outcome                4  backend-crashed                         retryable=true
 winner-error-retryable-over-fail.outcome            3  navigation-failed                       retryable=true
 winner-final-infra-over-retryable-error.outcome     4  ledger-unusable                         retryable=false
+error-navigation-http-404.outcome                  3  navigation-failed                  retryable=false
+error-navigation-http-503.outcome                  3  navigation-failed                  retryable=true
+error-http-status-404.outcome                      3  http-failed                        retryable=false
+error-http-status-429.outcome                      3  http-failed                        retryable=true
+error-source-unavailable-transport.outcome         3  source-unavailable                 retryable=true
+error-source-unavailable-missing.outcome           3  source-unavailable                 retryable=false

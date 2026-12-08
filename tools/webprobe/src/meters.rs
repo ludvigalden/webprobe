@@ -100,7 +100,9 @@ impl Reading {
             wall_ms: 0,
             cpu_usec: Some(0),
             net: None,
-            http: http_now(),
+            // The counters are the process's own and start at zero,
+            // so no `http` step precedes the grant.
+            http: HttpMeters::default(),
         }
     }
 }
@@ -222,7 +224,13 @@ pub(crate) fn of_run(run: &Run) -> Meters {
             );
             between(run, &Reading::start(), &to, peak, queue, None)
         }
-        None => Meters::unmeasured(queue.0, queue.1),
+        None => {
+            // No grant was held, but the reservation the request asked
+            // for was resolved before it queued.
+            let mut meters = Meters::unmeasured(queue.0, queue.1);
+            meters.reservation = run.meters.reservation;
+            meters
+        }
     }
 }
 

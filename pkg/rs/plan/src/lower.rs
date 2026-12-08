@@ -59,6 +59,7 @@ pub struct Plan {
     capture_sites: usize,
     purpose: Purpose,
     imports: usize,
+    imported: Vec<String>,
     reserve: Option<ReserveDecl>,
     client_cert: bool,
     run_timeout_ms: Option<u64>,
@@ -120,6 +121,11 @@ impl Plan {
 
     pub fn imports(&self) -> usize {
         self.imports
+    }
+
+    /// The paths of the imported documents, as the reader named them.
+    pub fn imported(&self) -> &[String] {
+        &self.imported
     }
 
     /// The declared `reserve` header, or none.
@@ -393,6 +399,12 @@ fn lower_document(
         capture_sites,
         purpose: header.purpose,
         imports,
+        imported: forest
+            .docs
+            .iter()
+            .skip(1)
+            .map(|doc| doc.path.clone())
+            .collect(),
         reserve: header.reserve,
         client_cert,
         run_timeout_ms: header.run_timeout_ms,

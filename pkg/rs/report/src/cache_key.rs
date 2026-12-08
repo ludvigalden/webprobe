@@ -66,6 +66,16 @@ pub struct CacheKeyInput<'a> {
     /// A session command that does not start from clean state, or an
     /// `op`.
     pub not_clean: bool,
+    /// Each imported fragment: its path under the document root and the
+    /// digest of its bytes. The document bytes name the `import`, not
+    /// what it brings in.
+    pub imports: &'a [(String, String)],
+    /// The document serves a directory or a command: its origin carries
+    /// a port no other run shares.
+    pub served: bool,
+    /// A session's result-affecting `init` fields, as the digest of
+    /// their canonical JSON; `None` outside a session.
+    pub init_sha256: Option<&'a str>,
 }
 
 /// The key, or `None` when any condition withholds it: a secret, an
@@ -78,6 +88,7 @@ pub fn cache_key(input: &CacheKeyInput<'_>) -> Option<String> {
         || input.host_mapped
         || input.profile_reused
         || input.not_clean
+        || input.served
     {
         return None;
     }
@@ -98,6 +109,9 @@ pub fn cache_key(input: &CacheKeyInput<'_>) -> Option<String> {
         browser.version,
         browser.variant.unwrap_or("-")
     ));
+    if let Some(init) = input.init_sha256 {
+        line(&format!("init {init}"));
+    }
     let mut effective: Vec<(&str, &str)> = Vec::new();
     for (name, value) in input.sets {
         match effective.iter_mut().find(|(seen, _)| seen == name) {
@@ -113,6 +127,11 @@ pub fn cache_key(input: &CacheKeyInput<'_>) -> Option<String> {
     files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()).then(a.1.cmp(&b.1)));
     for (path, digest) in files {
         line(&format!("host-file {path} {digest}"));
+    }
+    let mut imports: Vec<&(String, String)> = input.imports.iter().collect();
+    imports.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()).then(a.1.cmp(&b.1)));
+    for (path, digest) in imports {
+        line(&format!("import {path} {digest}"));
     }
     let mut key = String::from("sha256:");
     for byte in Sha256::digest(preimage.as_bytes()) {

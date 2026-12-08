@@ -1,0 +1,3 @@
+# a session's init digest is a preimage line before the sets
+step ok expect
+cache-key version=0.2.0 document=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa schema=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb browser=full/chromium/131.0.6778.85/full init=cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc set=a=1

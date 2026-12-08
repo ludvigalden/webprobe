@@ -155,8 +155,11 @@ without the value). It never decides whether an event is written, and
 
 A result may carry `cache_key`, `"sha256:<hex>"`, a digest of
 everything that decides its outcome: the webprobe version, the document
-bytes, the wire schema, the browser's class, engine, version and
-variant, the `set` pairs and the host files read. Two results with the
+bytes and the bytes of every imported fragment, the wire schema, the
+browser's class, engine, version and variant, the `set` pairs, the host
+files read and, in a session, a digest of the `init` fields that shape
+results (capture storage, guards, certificate stance, level, purpose,
+class and timeout). Two results with the
 same key came from the same inputs. It is `null`, never absent, when
 any of these holds:
 
@@ -166,6 +169,7 @@ any of these holds:
   version is unknown;
 - `--map-host` or `--tls-host` is in force, or a persistent profile is
   reused;
+- the document or the session serves a directory (`serve`);
 - in a session: the command is an `op`, `vars` or anything but a `run`;
   the `run` is not the first command after `ready`; or the session
   serves directories.
@@ -188,7 +192,7 @@ the host. A value that was not measured is `null`, never `0`.
 - `cpu_usec`: the grant's cgroup CPU time; `peak`: `{mem_bytes,
   cpu_millicores_smoothed}`, high-water marks since the grant.
 - `net`: `{requests, failed, bytes_in, bytes_out, by_origin}` counted
-  from the browser's CDP network events (no bodies, no HAR). `by_origin`
+  from the browser's CDP network events (no bodies, no HAR; approximate, since cache and service-worker answers are included). `by_origin`
   lists the 16 largest origins by bytes in, then an `other` row;
   an origin that overlaps a secret reads `«redacted»`. `net` is `null`
   and `net_counted` is `"unavailable"` where the engine declares no

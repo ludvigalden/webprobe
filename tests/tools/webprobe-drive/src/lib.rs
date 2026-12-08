@@ -3621,6 +3621,25 @@ fn check_partition(
             ));
         }
     }
+    // Network and `http` step counters partition the same way: each
+    // scope's share is a difference of cumulative readings.
+    for (path, key) in [
+        ("net", "requests"),
+        ("net", "bytes_in"),
+        ("http_step", "requests"),
+        ("http_step", "bytes_in"),
+    ] {
+        let part = |meters: &Value| meters[path][key].as_u64();
+        if let (Some(first), Some(total)) = (part(ready), part(summary)) {
+            let spent: u64 = results.iter().filter_map(part).sum();
+            if first + spent > total {
+                return Err(format!(
+                    "{path}.{key}: the scopes sum to {}, past the whole {total}",
+                    first + spent
+                ));
+            }
+        }
+    }
     let commands_wall: u64 = results
         .iter()
         .filter_map(|meters| meters["command_wall_ms"].as_u64())
@@ -4344,6 +4363,23 @@ fn session_case(
     }
     stdout_tokens(case, &stdout)?;
     if case.meters.as_deref() == Some("partition") {
+        // The session's own `run.json` carries the whole, not null.
+        let runs = state.join("webprobe").join("runs");
+        let mut whole: Option<Value> = None;
+        for entry in fs::read_dir(&runs).map_err(|e| format!("{}: {e}", runs.display()))? {
+            let path = entry.map_err(|e| e.to_string())?.path().join("run.json");
+            if let Ok(bytes) = fs::read(&path) {
+                let record: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                if record.get("verb").and_then(Value::as_str) == Some("session") {
+                    whole = record.get("meters").cloned();
+                }
+            }
+        }
+        if whole.as_ref() != summary_meters.as_ref() || summary_meters.is_none() {
+            return Err(format!(
+                "session run.json meters {whole:?} differ from the summary's {summary_meters:?}"
+            ));
+        }
         check_partition(
             ready_meters.as_ref(),
             &result_meters,

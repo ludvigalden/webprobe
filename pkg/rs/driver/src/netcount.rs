@@ -69,10 +69,10 @@ impl NetCounts {
                 let was = before.get(now.origin.as_str());
                 let spent = OriginCounts {
                     origin: now.origin.clone(),
-                    requests: now.requests - was.map_or(0, |w| w.requests),
-                    failed: now.failed - was.map_or(0, |w| w.failed),
-                    bytes_in: now.bytes_in - was.map_or(0, |w| w.bytes_in),
-                    bytes_out: now.bytes_out - was.map_or(0, |w| w.bytes_out),
+                    requests: now.requests.saturating_sub(was.map_or(0, |w| w.requests)),
+                    failed: now.failed.saturating_sub(was.map_or(0, |w| w.failed)),
+                    bytes_in: now.bytes_in.saturating_sub(was.map_or(0, |w| w.bytes_in)),
+                    bytes_out: now.bytes_out.saturating_sub(was.map_or(0, |w| w.bytes_out)),
                 };
                 let idle = spent.requests == 0
                     && spent.failed == 0
@@ -82,10 +82,10 @@ impl NetCounts {
             })
             .collect();
         NetCounts {
-            requests: self.requests - earlier.requests,
-            failed: self.failed - earlier.failed,
-            bytes_in: self.bytes_in - earlier.bytes_in,
-            bytes_out: self.bytes_out - earlier.bytes_out,
+            requests: self.requests.saturating_sub(earlier.requests),
+            failed: self.failed.saturating_sub(earlier.failed),
+            bytes_in: self.bytes_in.saturating_sub(earlier.bytes_in),
+            bytes_out: self.bytes_out.saturating_sub(earlier.bytes_out),
             origins,
         }
     }

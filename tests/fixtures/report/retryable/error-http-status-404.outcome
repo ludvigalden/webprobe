@@ -1,0 +1,3 @@
+# an http step answered 404: final
+step ok expect
+step error - http-failed retry=no

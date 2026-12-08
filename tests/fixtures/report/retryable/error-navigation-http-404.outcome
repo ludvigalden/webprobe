@@ -1,0 +1,3 @@
+# a refusing HTTP status is the page, not the transport: final
+step ok expect
+step error - navigation-failed retry=no

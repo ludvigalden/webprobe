@@ -540,6 +540,9 @@ pub(crate) struct Accepted {
     pub(crate) run_timeout_ms: Option<u64>,
     /// The executable program.
     pub(crate) program: webprobe_plan::Program,
+    /// Each imported fragment's path under the root and the digest of
+    /// its bytes; `None` where one could not be read again.
+    pub(crate) imports: Option<Vec<(String, String)>>,
     /// The validated provider manifest the run's provider steps serve,
     /// when one was discovered.
     pub(crate) manifest: Option<webprobe_provider::manifest::Manifest>,
@@ -714,7 +717,7 @@ pub(crate) fn decide(
 
 /// The run's meters, once its lease is released. A verb that never
 /// queued has none.
-fn run_meters(run: &Run) -> Option<webprobe_report::Meters> {
+pub(crate) fn run_meters(run: &Run) -> Option<webprobe_report::Meters> {
     matches!(run.verb, "run" | "session").then(|| meters::of_run(run))
 }
 
@@ -1059,6 +1062,7 @@ pub(crate) fn vet_document(
                 root: root.clone(),
                 hosts,
                 program: plan.program().clone(),
+                imports: cache_key::import_digests(plan.imported(), &root),
                 manifest,
             };
             Ok((Vetted { events, verdict }, Some(accepted)))

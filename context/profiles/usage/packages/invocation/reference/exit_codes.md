@@ -34,7 +34,10 @@ one, else the exit's default.
 | 0, 1, 2, 3, 5, 6 | false |
 | 4 infra, 130, 143 | true |
 
-Overrides: `navigation-failed` and `http-failed` (exit 3) are true.
+Overrides: `navigation-failed` and `http-failed` (exit 3) are true for a
+transport failure and for the HTTP statuses 408, 429 and 5xx, and false for
+any other status (404, 403, ...); `source-unavailable` is true when the
+browser's transport failed and false when no response was observed.
 These infra codes are false, since the cause persists until someone
 changes the host or the document: `node-toolchain-unavailable`,
 `lightpanda-missing`, `browser-install-missing`,

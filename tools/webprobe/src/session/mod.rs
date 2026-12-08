@@ -529,6 +529,7 @@ fn run_session(
         Class::Full => ("full", webprobe_plan::Class::Full),
     };
     let queued_ms = interrupt::lock(shared).queued_ms;
+    let digest_of_init = init_digest(&init, lease_class);
     let mut runner = Runner {
         shared,
         wire,
@@ -574,6 +575,7 @@ fn run_session(
         }),
         browser_overridden: resolved.source == crate::browsers::resolve::Source::Override,
         served: !serves.is_empty(),
+        init_digest: digest_of_init,
         clean: true,
         command_secret: false,
         command_sets: Vec::new(),
@@ -1039,6 +1041,11 @@ fn decide(
         recorder.set_manifest(entries);
     }
     let mut said = crate::lease::release_lease(&mut run);
+    let meters = crate::run_meters(&run);
+    if let (Some(meters), Some(provenance)) = (&meters, run.provenance.as_mut()) {
+        provenance.set_meters(meters);
+    }
+    verdict.set_meters(meters);
     said.extend(crate::persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
     for message in said {
@@ -1063,4 +1070,35 @@ fn kind_of(message: &Msg) -> &'static str {
         Msg::Violation { .. } => "a violation",
         Msg::Overflow { .. } => "an oversized line",
     }
+}
+
+/// The digest of the `init` fields that decide what a command's result
+/// says, as canonical JSON (keys sorted, no whitespace): the session's
+/// purpose, class, level and wall-clock budget, its default context's
+/// certificate stance, its guards, where saveable captures land and
+/// its served roots. The label, root, reservation and provider claims
+/// are not in it: none changes what a segment observes.
+fn init_digest(init: &Init, class: Class) -> String {
+    let mode = |mode: &dyn std::fmt::Debug| format!("{mode:?}").to_lowercase();
+    let mut serve: Vec<(&String, &String)> = init.serve.iter().map(|(n, d)| (n, d)).collect();
+    serve.sort();
+    let value = json!({
+        "capture_storage": {
+            "artifacts": init.capture_storage.artifacts,
+            "min_bytes": init.capture_storage.min_bytes,
+        },
+        "class": class.spelling(),
+        "guards": {
+            "console": mode(&init.guards.console),
+            "csp_violation": mode(&init.guards.csp_violation),
+            "external": mode(&init.guards.external),
+            "page_error": mode(&init.guards.page_error),
+        },
+        "ignore_https_errors": init.ignore_https_errors,
+        "level": init.level.clone().unwrap_or_else(|| "steps".to_owned()),
+        "purpose": init.purpose.spelling(),
+        "serve": serve,
+        "timeout_ms": init.timeout_ms.unwrap_or(TIMEOUT_DEFAULT_MS),
+    });
+    crate::input::sha256(value.to_string().as_bytes())
 }

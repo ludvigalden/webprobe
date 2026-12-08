@@ -99,6 +99,9 @@ pub struct Step {
     status: Status,
     check: Option<Check>,
     code: Option<Code>,
+    /// The step's cause-level answer to "may a re-run differ", over the
+    /// code's flag.
+    retry: Option<bool>,
     elisions: Vec<Elision>,
     not_run: Option<NotRunCause>,
     cell: Option<usize>,
@@ -115,6 +118,7 @@ impl Step {
             status,
             check,
             code: None,
+            retry: None,
             elisions: Vec::new(),
             not_run: None,
             cell: None,
@@ -149,6 +153,14 @@ impl Step {
     #[must_use]
     pub fn with_code(mut self, code: Code) -> Self {
         self.code = Some(code);
+        self
+    }
+
+    /// What this step's own cause says about a re-run, over its code's
+    /// flag.
+    #[must_use]
+    pub fn with_retryable(mut self, retry: bool) -> Self {
+        self.retry = Some(retry);
         self
     }
 
@@ -300,6 +312,10 @@ pub enum Cause {
     Error {
         step: usize,
         code: Option<Code>,
+        /// What the step's own cause says about a re-run, over the
+        /// code's flag: `navigation-failed` is retryable for a transport
+        /// failure and not for a refusing HTTP status.
+        retry: Option<bool>,
     },
     /// The first failed step, by its 1-based event number.
     Fail {
@@ -333,6 +349,12 @@ impl Cause {
     /// Whether re-running the same document unchanged may end
     /// differently: the cause's code decides, else its exit's default.
     pub fn retryable(self) -> bool {
+        if let Cause::Error {
+            retry: Some(retry), ..
+        } = self
+        {
+            return retry;
+        }
         self.code()
             .map_or_else(|| self.exit().retryable_default(), Code::retryable)
     }
@@ -590,6 +612,7 @@ impl Run {
                 Status::Error => raised.push(Cause::Error {
                     step: step.seq as usize,
                     code: step.code,
+                    retry: step.retry,
                 }),
                 Status::Fail => raised.push(Cause::Fail {
                     step: step.seq as usize,

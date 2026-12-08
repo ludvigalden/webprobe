@@ -145,6 +145,8 @@ pub(super) struct Runner<'a> {
     pub(super) browser_overridden: bool,
     /// The session serves directories.
     pub(super) served: bool,
+    /// The digest of the session's result-affecting `init` fields.
+    pub(super) init_digest: String,
     /// No command has ended yet: the browser is in clean state.
     pub(super) clean: bool,
     /// The command in hand: its secret `set`, its plain `set`
@@ -354,8 +356,8 @@ impl Runner<'_> {
             &webprobe_driver::LIGHT,
             Some(self.plan_class),
         );
-        let mut program = match lowered {
-            Ok(plan) => plan.program().clone(),
+        let (mut program, imported) = match lowered {
+            Ok(plan) => (plan.program().clone(), plan.imported().to_vec()),
             Err(webprobe_plan::LowerError::Refused(refusals)) => {
                 let said: Vec<String> = refusals
                     .iter()
@@ -406,6 +408,7 @@ impl Runner<'_> {
             }
         };
         if self.is_run {
+            let imports = crate::cache_key::import_digests(&imported, &self.root);
             self.command_key = crate::cache_key::for_command(&crate::cache_key::CommandFacts {
                 program: &program,
                 digest: &crate::input::sha256(text.as_bytes()),
@@ -415,6 +418,8 @@ impl Runner<'_> {
                 browser: self.cache_browser.as_ref(),
                 browser_overridden: self.browser_overridden,
                 served: self.served,
+                imports: imports.as_deref(),
+                init_sha256: &self.init_digest,
                 not_clean: !self.clean,
             });
         }
@@ -570,7 +575,7 @@ impl Runner<'_> {
                     message.clone(),
                     json!({
                         "precedence_reason": message,
-                        "retryable": failure.retryable(status == Status::Interrupted),
+                        "retryable": failure.retryable(status == Status::Interrupted || status == Status::Infra),
                     }),
                     elapsed,
                 );

@@ -44,8 +44,47 @@ struct HttpAnswer {
 /// the verb's own miss an `optional` may absorb; every other cause is
 /// a transport or request defect and always errors.
 enum HttpFailure {
-    Status(String),
-    Other(String),
+    /// The answer's status and the failure's text.
+    Status(String, u16),
+    /// A transport failure (`true`) or a request that could not be
+    /// built (`false`).
+    Other(String, bool),
+}
+
+/// Whether an HTTP status is a failure a later request may not repeat:
+/// timeouts, throttling and server errors are transient; the rest of
+/// the 4xx answers are the request's own.
+fn status_retryable(status: u64) -> bool {
+    matches!(status, 408 | 429) || status >= 500
+}
+
+/// What a step error's own cause says about a re-run, over its code's
+/// flag: `navigation-failed` is retryable for a transport failure and a
+/// transient HTTP status, final for the rest; `source-unavailable` is
+/// retryable when the browser's transport failed, final when no
+/// response was observed or the body could not be read.
+fn cause_retry(code: Code, message: &str) -> Option<bool> {
+    match code {
+        Code::NavigationFailed => {
+            if let Some(at) = message.find("HTTP ") {
+                let digits: String = message[at + 5..]
+                    .chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect();
+                return digits.parse::<u64>().ok().map(status_retryable);
+            }
+            Some(
+                !(message.contains("no observable status")
+                    || message.contains("history has no entry")),
+            )
+        }
+        Code::SourceUnavailable => Some(
+            !(message.contains("source watch was not armed")
+                || message.contains("no response of the current document")
+                || message.contains("not base64")),
+        ),
+        _ => None,
+    }
 }
 
 fn send_http(
@@ -108,14 +147,16 @@ fn send_http(
     };
     let uri: ureq::http::Uri = url
         .parse()
-        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the uri: {error}")))?;
+        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the uri: {error}"), false))?;
     let mut request = ureq::http::Request::builder().method(method).uri(uri);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
     let request = request
         .body(body.map(<[u8]>::to_vec).unwrap_or_default())
-        .map_err(|error| HttpFailure::Other(format!("{method} {url}: the request: {error}")))?;
+        .map_err(|error| {
+            HttpFailure::Other(format!("{method} {url}: the request: {error}"), false)
+        })?;
     crate::meters::http_sent(
         (method.len()
             + url.len()
@@ -128,8 +169,8 @@ fn send_http(
     let response = agent.run(request).map_err(|error| {
         let why = format!("{method} {url}: {error}");
         match error {
-            ureq::Error::StatusCode(_) => HttpFailure::Status(why),
-            _ => HttpFailure::Other(why),
+            ureq::Error::StatusCode(status) => HttpFailure::Status(why, status),
+            _ => HttpFailure::Other(why, true),
         }
     })?;
     let set_cookies: Vec<String> = response
@@ -165,9 +206,9 @@ fn send_http(
     {
         use std::io::Read as _;
         let mut reader = response.into_body().into_with_config().reader();
-        reader
-            .read_to_string(&mut body)
-            .map_err(|error| HttpFailure::Other(format!("{method} {url}: the body: {error}")))?;
+        reader.read_to_string(&mut body).map_err(|error| {
+            HttpFailure::Other(format!("{method} {url}: the body: {error}"), true)
+        })?;
     }
     crate::meters::http_received((head_bytes + body.len()) as u64);
     Ok(HttpAnswer {
@@ -2713,11 +2754,15 @@ impl Interp<'_, '_> {
             },
         ) {
             Ok(answer) => answer,
-            Err(HttpFailure::Status(why)) if info.optional => {
+            Err(HttpFailure::Status(why, _)) if info.optional => {
                 return Ok(self.optional_miss(detail, Code::HttpFailed, why, started));
             }
-            Err(HttpFailure::Status(why) | HttpFailure::Other(why)) => {
-                return self.error_flow(detail, &info, Code::HttpFailed, why);
+            Err(HttpFailure::Status(why, status)) => {
+                let retry = status_retryable(u64::from(status));
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
+            }
+            Err(HttpFailure::Other(why, retry)) => {
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
             }
         };
         for raw in &answer.set_cookies {
@@ -4976,14 +5021,30 @@ impl Interp<'_, '_> {
         code: Code,
         message: String,
     ) -> Result<Flow, Failure> {
+        let retry = cause_retry(code, &message);
+        self.error_flow_retry(detail, info, code, message, retry)
+    }
+
+    /// An errored step whose cause, not only its code, says whether a
+    /// re-run may end differently.
+    fn error_flow_retry(
+        &mut self,
+        detail: Detail,
+        info: &Info,
+        code: Code,
+        message: String,
+        retry: Option<bool>,
+    ) -> Result<Flow, Failure> {
         let _ = info;
         let mut detail = detail;
         detail.observed = Some(message);
-        self.record(
-            Record::new(Status::Error, None)
-                .with_detail(detail)
-                .with_code(code),
-        );
+        let mut record = Record::new(Status::Error, None)
+            .with_detail(detail)
+            .with_code(code);
+        if let Some(retry) = retry {
+            record = record.with_retryable(retry);
+        }
+        self.record(record);
         Ok(Flow::Abort(Abort::Error))
     }
 

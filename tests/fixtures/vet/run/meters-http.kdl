@@ -1,0 +1,13 @@
+// One `http` step, sent to a port nothing listens on: webprobe's own
+// client counts the request and its bytes out even though no answer
+// comes back (exit 3), so the count does not wait for the browser's. A
+// served root puts a port in the run that no other run shares, so the
+// run has no cache key.
+probe "meters-http" {
+    class full
+    serve "serve-site" as=site
+    page {
+        http GET "http://127.0.0.1:9/x" as=got
+        expect "${got.status}" eq 200
+    }
+}
