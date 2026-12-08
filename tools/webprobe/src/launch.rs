@@ -455,6 +455,7 @@ fn browser(
     // The whole teardown — targets closed, websocket closed gracefully,
     // reader joined, child stopped — before the grant can leave the
     // slot and end the scope. It runs on the failure paths too.
+    interrupt::lock(shared).meters.net_final = page.net_counts();
     let teardown = page.into_driver().close();
     let _ = teardown;
     // The reused profile's version marker is written only once the

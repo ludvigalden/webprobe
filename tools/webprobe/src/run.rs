@@ -660,6 +660,13 @@ pub(crate) fn leased(
     let reservation = ledger
         .reservation(&source, &key, start.declared)
         .map_err(lease::lease_failure)?;
+    let metered = webprobe_report::MeterReservation::new(
+        reservation.mem_mib,
+        reservation.millicores,
+        crate::meters::origin_of(reservation.mem_origin),
+        crate::meters::origin_of(reservation.cpu_origin),
+    );
+    interrupt::lock(shared).meters.reservation = Some(metered);
     let request = Request::new(reservation.mem_mib, reservation.millicores)
         .ok_or_else(|| Failure::infra("run: the reservation is not representable".to_owned()))?;
     let id: Ulid = start
@@ -770,6 +777,7 @@ pub(crate) fn settle(
                 provenance.set_grant(grant.record());
             }
             run.queued_ms = grant.queued_ms();
+            run.meters.granted_at = Some(std::time::Instant::now());
             run.lease = Slot::Granted(Box::new(Holding::new(grant, key.clone())));
             None
         }

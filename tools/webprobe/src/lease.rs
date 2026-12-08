@@ -94,6 +94,11 @@ pub(crate) struct Holding {
 }
 
 impl Holding {
+    /// The sampler's smoothed CPU peak so far, in millicores.
+    pub(crate) fn peak_millicores(&self) -> Option<u64> {
+        self.peak_millicores
+    }
+
     pub(crate) fn new(grant: Grant<'static>, learn: LearnKey) -> Self {
         Self {
             grant,
@@ -123,6 +128,12 @@ pub(crate) fn fault(run: &mut Run, failure: Failure) {
 /// terminal. An event with no report form fails the run.
 pub(crate) fn record(run: &mut Run, progress: Vec<webprobe_lease::Progress>) {
     for one in progress {
+        if matches!(
+            one,
+            webprobe_lease::Progress::Queue(webprobe_lease::QueueEvent::Backfilled { .. })
+        ) {
+            run.meters.queue_bypassed += 1;
+        }
         match crate::progress_event(&one) {
             Ok(event) => {
                 if let Some(recorder) = run.recorder.as_mut() {
@@ -166,6 +177,12 @@ pub(crate) fn release_lease(run: &mut Run) -> Vec<String> {
                 } = *holding;
                 match grant.release(&mut |p| progress.push(p.clone())) {
                     Ok(released) => {
+                        run.meters.closed = Some(crate::meters::Closed {
+                            ended: std::time::Instant::now(),
+                            cpu_usec: released.cpu_usec,
+                            peak_bytes: released.peak_bytes,
+                            peak_millicores,
+                        });
                         if let Some(provenance) = run.provenance.as_mut() {
                             provenance.set_memory_peak(released.peak_bytes);
                         }

@@ -129,6 +129,13 @@ pub(super) struct Runner<'a> {
     pub(super) subprocess: Option<webprobe_provider::subprocess::Subprocess<'a>>,
     /// The provider call ids minted so far, `p1`, `p2`, ….
     pub(super) provider_seq: u64,
+    /// The reading at the end of the previous meter scope (`ready`, or
+    /// the previous `result`); `None` once no grant is held.
+    pub(super) meter_cursor: Option<crate::meters::Reading>,
+    /// When the command in hand was accepted.
+    pub(super) command_started: Option<Instant>,
+    /// What the commands spent between `accepted` and `result`, summed.
+    pub(super) command_wall_ms: u64,
 }
 
 impl Runner<'_> {
@@ -153,6 +160,7 @@ impl Runner<'_> {
     /// One `run` command: bind its `set` values, then the segment
     /// pipeline.
     pub(super) fn run(&mut self, id: &str, kdl: &str, set: &[(String, String, bool)]) -> Status {
+        self.command_started = Some(Instant::now());
         // A wire `set` binds like a document `set`: it persists, and it
         // may replace a name an earlier command persisted. The scope as
         // it stood comes back if the segment never ran.
@@ -196,6 +204,7 @@ impl Runner<'_> {
         args: &[(String, Value)],
         children: &[Value],
     ) -> Status {
+        self.command_started = Some(Instant::now());
         match lower::op(&self.table, op, args, children) {
             Ok(text) => self.segment(id, &text),
             Err(error) => self.invalid(id, &[format!("op {op:?}: {error}")]),
@@ -204,6 +213,7 @@ impl Runner<'_> {
 
     /// One `vars` command: read bindings back, their secrets redacted.
     pub(super) fn vars(&mut self, id: &str, names: &[String]) -> Status {
+        self.command_started = Some(Instant::now());
         let vault = self.vault();
         let mut values = serde_json::Map::new();
         for name in names {
@@ -629,9 +639,30 @@ impl Runner<'_> {
         })
     }
 
+    /// Close the meter scope that ends at this moment and return its
+    /// meters: from the end of the previous scope to now, the idle time
+    /// before the command charged to it, the cumulative counters
+    /// differenced so the scopes sum to the whole. `result` calls it
+    /// for every command; the `reset` command (W6) takes its scope the
+    /// same way, by emitting its result after its teardown.
+    pub(super) fn close_command_scope(&mut self) -> Option<webprobe_report::Meters> {
+        let wall = self.command_started.take().map_or(0, elapsed_ms);
+        let previous = self.meter_cursor.clone()?;
+        let net = self.page.as_ref().and_then(CdpPage::net_counts);
+        let closed = {
+            let run = interrupt::lock(self.shared);
+            crate::meters::close_command_scope(&run, &previous, net, wall)
+        };
+        let (now, meters) = closed?;
+        self.meter_cursor = Some(now);
+        self.command_wall_ms += wall;
+        Some(meters)
+    }
+
     /// Emit one command's result, the last event for its id, and
     /// record it for the session's own exit.
     fn result(&mut self, id: &str, status: Status, reason: String, extra: Value, duration_ms: u64) {
+        let meters = self.close_command_scope();
         let mut body = json!({
             "status": status.spelling(),
             "code": status.code(),
@@ -642,6 +673,11 @@ impl Runner<'_> {
             for (name, value) in source {
                 target.insert(name.clone(), value.clone());
             }
+        }
+        if let Some(meters) = meters
+            && let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(&meters))
+        {
+            body["meters"] = value;
         }
         let _ = self.wire.event("result", Some(id), body, &self.vault());
         self.records.push(CommandRecord {
@@ -687,6 +723,7 @@ impl Runner<'_> {
         exit: Exit,
         reason: &str,
         meta: RunMeta,
+        meters: webprobe_report::Meters,
     ) -> Result<Value, String> {
         let vault = self.vault();
         let bound = vault.len() as u32;
@@ -716,6 +753,9 @@ impl Runner<'_> {
         body["exit_code"] = json!(exit.code());
         body["exit_name"] = json!(exit.name());
         body["precedence_reason"] = json!(reason);
+        if let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(&meters)) {
+            body["meters"] = value;
+        }
         let mut by_status = serde_json::Map::new();
         for record in &self.records {
             let spelling = record.status.spelling();

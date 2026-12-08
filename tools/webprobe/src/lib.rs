@@ -13,6 +13,7 @@ mod interrupt;
 mod launch;
 mod lease;
 pub mod manifest;
+mod meters;
 mod probe;
 mod progress;
 mod prune;
@@ -701,9 +702,20 @@ pub(crate) fn decide(
         .as_ref()
         .and_then(|provenance| provenance.cache_key().map(str::to_owned));
     verdict.set_cache_key(key);
+    let meters = run_meters(&run);
+    if let (Some(meters), Some(provenance)) = (&meters, run.provenance.as_mut()) {
+        provenance.set_meters(meters);
+    }
+    verdict.set_meters(meters);
     said.extend(persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
     (events, said)
+}
+
+/// The run's meters, once its lease is released. A verb that never
+/// queued has none.
+fn run_meters(run: &Run) -> Option<webprobe_report::Meters> {
+    matches!(run.verb, "run" | "session").then(|| meters::of_run(run))
 }
 
 /// The decided verdict's exit; a run that decided none is infra.

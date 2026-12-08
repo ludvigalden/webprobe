@@ -161,6 +161,7 @@ impl Provenance {
                 "captures_executed": 0,
                 "cache_key": null,
                 "grant": null,
+                "meters": null,
                 "queued_ms": 0,
                 "queue_outcome": null,
                 "peaks": { "memory_bytes": null, "cpu_millicores": null },
@@ -224,6 +225,13 @@ impl Provenance {
     /// refusals, and the first refusal reasons.
     pub(crate) fn set_tls_traffic(&mut self, traffic: serde_json::Value) {
         self.value["tls"]["traffic"] = traffic;
+    }
+
+    /// The run's meters, as the wire writes them.
+    pub(crate) fn set_meters(&mut self, meters: &webprobe_report::Meters) {
+        if let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(meters)) {
+            self.value["meters"] = value;
+        }
     }
 
     pub(crate) fn set_memory_peak(&mut self, bytes: Option<u64>) {

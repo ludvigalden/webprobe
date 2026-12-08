@@ -722,6 +722,11 @@ impl CdpPage {
             .position(|context| context.name.is_none())
     }
 
+    /// The browser's network counter, where its engine declares one.
+    pub fn net_counts(&self) -> Option<crate::netcount::NetCounts> {
+        self.driver.net_counts()
+    }
+
     /// Hand the browser back for the whole-scope teardown.
     pub fn into_driver(mut self) -> Driver {
         self.session = None;

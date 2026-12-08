@@ -484,15 +484,32 @@ fn run_session(
             _ => json!(null),
         }
     };
-    let _ = wire.event(
-        "ready",
-        Some(&init.id),
-        json!({
-            "grant": grant,
-            "artifacts": tree.path().to_string_lossy(),
-        }),
-        &vault,
-    );
+    // The launch scope, `G..ready`; the next scope starts here.
+    let (launch_reading, launch_meters) = {
+        let run = interrupt::lock(shared);
+        let reading = crate::meters::live_reading(&run, page.net_counts());
+        let meters = reading.as_ref().map(|now| {
+            crate::meters::between(
+                &run,
+                &crate::meters::Reading::start(),
+                now,
+                crate::meters::live_peak(&run),
+                (run.queued_ms, run.meters.queue_bypassed),
+                None,
+            )
+        });
+        (reading, meters)
+    };
+    let mut ready = json!({
+        "grant": grant,
+        "artifacts": tree.path().to_string_lossy(),
+    });
+    if let Some(meters) = &launch_meters
+        && let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(meters))
+    {
+        ready["meters"] = value;
+    }
+    let _ = wire.event("ready", Some(&init.id), ready, &vault);
     // The deadline watchdog: it only flags; the interpreter and the
     // loop read the flag.
     {
@@ -543,9 +560,13 @@ fn run_session(
         manifest_tried: false,
         subprocess: None,
         provider_seq: 0,
+        meter_cursor: None,
+        command_started: None,
+        command_wall_ms: 0,
     };
     // Each serve's origin is a persisted session name: a segment
     // reaches it as `${name}`, and `vars` reads it back.
+    runner.meter_cursor = launch_reading;
     for handle in &serves {
         runner.scope.bind(&handle.name, &handle.origin, false);
     }
@@ -667,8 +688,22 @@ fn finish(
     });
     // The browser tears down whole, while the grant is still held.
     // The teardown's report rides the run tree, like a run's does.
+    let net_final = runner.page.as_ref().and_then(CdpPage::net_counts);
     let teardown = runner.page.take().map(|page| page.into_driver().close());
     let _ = teardown;
+    // The session's closing reading: the browser is reaped, the grant
+    // not yet released. Its summary and its `run.json` both read it.
+    {
+        let mut run = interrupt::lock(shared);
+        if let Some(reading) = crate::meters::live_reading(&run, net_final) {
+            let peak = crate::meters::live_peak(&run);
+            run.meters.session_end = Some(crate::meters::SessionEnd {
+                reading,
+                peak,
+                command_wall_ms: runner.command_wall_ms,
+            });
+        }
+    }
     // The serves stop after the browser tears down and before the
     // release; a stop failure when the session otherwise passed is the
     // failure that names it, as a run's is.
@@ -691,7 +726,8 @@ fn finish(
         Some(webprobe_report::QueueOutcome::Granted),
         Some(runner.tree.path().to_path_buf()),
     );
-    match runner.summary_body(exit, &reason, meta) {
+    let whole = crate::meters::of_run(&interrupt::lock(shared));
+    match runner.summary_body(exit, &reason, meta, whole) {
         Ok(body) => {
             let _ = runner.wire.event("summary", None, body, &vault);
         }

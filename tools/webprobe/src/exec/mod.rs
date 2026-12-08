@@ -116,6 +116,15 @@ fn send_http(
     let request = request
         .body(body.map(<[u8]>::to_vec).unwrap_or_default())
         .map_err(|error| HttpFailure::Other(format!("{method} {url}: the request: {error}")))?;
+    crate::meters::http_sent(
+        (method.len()
+            + url.len()
+            + headers
+                .iter()
+                .map(|(name, value)| name.len() + value.len() + 4)
+                .sum::<usize>()
+            + body.map_or(0, <[u8]>::len)) as u64,
+    );
     let response = agent.run(request).map_err(|error| {
         let why = format!("{method} {url}: {error}");
         match error {
@@ -143,6 +152,11 @@ fn send_http(
         headers.push((name.as_str().to_owned(), folded));
     }
     let status = u64::from(response.status().as_u16());
+    let head_bytes = response.status().as_str().len()
+        + headers
+            .iter()
+            .map(|(name, value)| name.len() + value.len() + 4)
+            .sum::<usize>();
     let url = {
         use ureq::ResponseExt as _;
         response.get_uri().to_string()
@@ -155,6 +169,7 @@ fn send_http(
             .read_to_string(&mut body)
             .map_err(|error| HttpFailure::Other(format!("{method} {url}: the body: {error}")))?;
     }
+    crate::meters::http_received((head_bytes + body.len()) as u64);
     Ok(HttpAnswer {
         status,
         url,
