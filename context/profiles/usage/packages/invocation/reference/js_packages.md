@@ -228,7 +228,9 @@ table's name for it), `cancelled`, `retryable`, `meters` and
 `session-timeout`). `close` is the only command without a result: the
 `summary` follows it. The `summary` names how the session ended in
 `end`: `close`, `idle-timeout`, `end-of-input`, `session-timeout`,
-`protocol-error`, `input-too-large`, `broken-pipe` or `infra`.
+`protocol-error`, `input-too-large`, `broken-pipe` or `infra`. The
+`summary` also carries `browser`, `{engine, version}` of the build the
+session ran, each `null` where unknown (see `output_and_verbosity.md`).
 
 `reset` (`{"v":1,"id":"r1","type":"reset"}`) closes every page and
 context the session holds, so the cookie jar, storage, routes, extra

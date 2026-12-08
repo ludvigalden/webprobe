@@ -1,10 +1,12 @@
 # CLI invocation
 
 The input is always one KDL document on stdin. webprobe reads stdin
-itself, bounded by a size cap, and writes the bytes to `input.kdl` in
+itself, bounded by a size cap of 1 MiB (1 048 576 bytes), and writes the bytes to `input.kdl` in
 the run's artifact directory before it validates the document or asks
 for a lease. An input over the cap, or an `input.kdl` that cannot be
-written, is an infrastructure failure (exit 4), never a run.
+written, is an infrastructure failure (exit 4), never a run. A session
+holds the same 1 MiB cap per `run` segment and a 16 MiB cap per command
+line; `hello` reports both (`max_document_bytes`, `max_line_bytes`).
 
 ## Verbs
 
@@ -24,6 +26,7 @@ written, is an infrastructure failure (exit 4), never a run.
 | `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                            | no              |
 | `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                                  | no              |
 | `webprobe runs pin ID`                              | copy a finished run into a `pinned/` tree that `prune` never touches                                                             | no              |
+| `webprobe runs rm ID`                               | remove exactly one finished run directory from the runs root; refused while it is live                                           | no              |
 | `webprobe diff RUN-A RUN-B`                         | compare two captured runs' step results, aligned by step path; read-only over the run trees                                      | no              |
 | `webprobe relmap-library`                           | print the carried library webprobe hands relmap when it asks for a browser build                                                 | no              |
 
@@ -62,6 +65,18 @@ else `/tmp/webprobe`.
 | `--engine chromium\|firefox\|webkit` | which engine `class full` runs, beside the class; `chromium` is the default, an engine never combines with `--variant` or `--browser-path` (`WEBPROBE_ENGINE`)                       |
 | `--map-host HOST=ADDRESS[:PORT]`     | resolves one exact hostname to an IPv4 loopback address in the browser and `http` steps, connecting to `PORT` when given; repeatable, each hostname once (see below)                 |
 | `--tls-host HOST`                    | reaches a mapped hostname over https through TLS the run terminates itself, in front of the plain-HTTP port its `--map-host` rule names; repeatable, each hostname once (see below) |
+
+## The run tree's location
+
+`--runs-dir DIR` is a global flag, accepted before or after the verb,
+and `WEBPROBE_RUNS_DIR` is its environment form; the flag wins. It
+chooses the runs root that `run`, `session`, `vet`, `diff`, `prune`,
+`runs pin`, `runs rm` and `doctor`'s `runs-root` check all read and
+write. `DIR` must be an absolute path: a relative or empty one is a
+usage error (exit 6) and nothing falls back to the default, which is
+`$XDG_STATE_HOME/webprobe/runs`. `pinned/` and the retention lock stay
+under the state directory beside it; a run is pinned out of whichever
+root was chosen.
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot
@@ -199,7 +214,8 @@ command `invalid`.
 
 Every run gets one directory under
 `$XDG_STATE_HOME/webprobe/runs/<runid>/` (falling back to
-`~/.local/state/webprobe/runs/`); no flag chooses the location. The run
+`~/.local/state/webprobe/runs/`), or under `--runs-dir` or
+`WEBPROBE_RUNS_DIR` when one is given. The run
 id is the id of the run's lease; `vet`, which leases nothing, uses an
 interim id. The directory is the durable record of the run; there is no
 other result store. All three record files carry `schemaVersion`, which
@@ -465,7 +481,12 @@ writes a log of every apply. `webprobe browsers prune` keeps the
 `current` build of each kind and any build a run holds in use;
 `--keep-last N` selects the rest. `webprobe runs pin ID` byte-verifies
 a finished, non-live run into the `pinned/` tree, which pruning never
-touches; pinning the same run twice is refused.
+touches; pinning the same run twice is refused. `webprobe runs rm ID`
+removes exactly one run directory: `ID` must be a canonical run id (a
+path or `..` is usage, exit 6), the entry must be a real directory of
+the runs root (a symlink is never followed or removed), and a run whose
+grant or `run.lock` is held, or whose liveness cannot be proved, is
+refused with `run-live` (exit 4). It prints what it removed.
 
 ### Doctor
 
