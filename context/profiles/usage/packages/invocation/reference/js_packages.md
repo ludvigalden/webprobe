@@ -110,7 +110,10 @@ freezes at `init`, or at the first context a session opens. A later
 context asking for the other stance fails only that command with
 `process-options-frozen` (exit 3), and the session carries on. A named
 context re-entered with options it did not open with fails the same
-way with `context-options-differ`.
+way with `context-options-differ`. A segment's context may carry
+`identity`, which is a context option; it may not carry `proxy`, which
+belongs to the browser process the session launched at `init`
+(`proxy-invalid`).
 
 `guard` sets the background tripwires every segment runs under, the
 way a run's header `guard` does for its whole walk (a segment holds no

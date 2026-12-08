@@ -119,6 +119,29 @@ and `artifact_path`, the run directory.
   `status-after=empty` runs `webprobe status --format json` over the
   case's ledger afterwards and requires it to list no grant.
 
+Beside the run's own checks, a `verb=run` case may ask for these
+(W8):
+
+- `jar=<path>` holds the file a `cookies save=` wrote under the case's
+  root to `contracts/webprobe-cookie-jar-1.schema.json` (the harness's
+  own validator reads the keywords the schema uses and fails on any
+  other), requires its `saved_at` and `urls` (`jar-urls=none` waives
+  `urls`), and requires the run's `result.json` to carry the
+  `cookie-jar` artifact whose `jar_sha256` is the file's digest.
+- `secret-absent=<text>` requires the text to be in neither stream nor
+  any file of the run's state tree.
+- `trace=methods` judges the stand-in's CDP trace by name: `trace-has=`
+  lists the lines that must appear (`|`-separated; a method alone, or
+  `Emulation.setUserAgentOverride ua=… lang=…` and `Fetch.enable
+  auth=…`, the two calls the stand-in writes arguments for, none a
+  credential), `trace-lacks=` the methods that must not.
+
+The `jar/` category holds jar documents the schema must accept (`saved`,
+`old` from before `saved_at`, `inline` and `loaded`, the shapes the
+usage documents and the compatibility corpus show) and refuse
+(`expect=valid|invalid`); the harness reads the schema from
+`--contracts` (default `contracts/`).
+
 A `verb=run` case names the binary its run resolves. The stand-ins in
 `run/bin/` (`chrome`, `lightpanda`) answer only from inside a
 `webprobe.slice` grant scope; `serve` accepts one loopback connection.

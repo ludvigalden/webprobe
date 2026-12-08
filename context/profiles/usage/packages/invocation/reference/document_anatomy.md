@@ -80,7 +80,8 @@ pages in. Context options include the
 client-certificate and browser-profile forms: `client-cert`,
 `persistent-profile`, `extension`, `force-extension`,
 `service-workers` and
-`ignore-https-errors`. Teardown runs whatever the outcome.
+`ignore-https-errors`; the pass-through opt-ins `identity` and `proxy`
+(below) are context options too. Teardown runs whatever the outcome.
 
 A jar can be carried between runs as a file under the document root.
 `cookies save="jar.json"` writes every cookie the read returns, with
@@ -115,7 +116,7 @@ form too). Both paths stay under the root (`path-escapes-root`).
 
 Every context of a run shares one browser process, so the
 process-wide options — `persistent-profile`, `extension`,
-`force-extension`, `client-cert` and `ignore-https-errors` — must be
+`force-extension`, `client-cert`, `ignore-https-errors` and `proxy` — must be
 written identically in each context, implicit ones included; a run
 whose contexts differ is refused at vet (`process-option-mismatch`,
 exit 2). A contrast between two stances, such as a client certificate
@@ -146,6 +147,89 @@ probe "self-signed" {
     }
 }
 ```
+
+### Identity, proxy and tokens
+
+webprobe passes these through and judges none of them: whether to honour
+a site's `robots.txt`, which identity to present and which proxy to use
+are the author's choice, and webprobe has no robots layer (it never
+reads `robots.txt`). Each is opt-in and declared in
+the document, and a run that cannot carry one is refused rather than run
+without it.
+
+`identity user-agent="…" accept-language="…"` is a context option; at
+least one property is required. It is sent with
+`Emulation.setUserAgentOverride` on every page of the context, popups
+included, and on the dedicated, shared and service workers those pages
+start, so a worker's own requests carry it too. A property left out
+stays the browser's own: a context that writes only `accept-language`
+sends the browser's own user agent beside it. Two contexts may declare
+different identities. Each value is one header line (no control
+character, at most 1024 bytes); an empty or malformed one, a second
+`identity` in one context, or none of the two properties is refused
+`identity-invalid`. The identity each context declared is recorded in
+`run.json` as `identity` (context name, `user_agent`, `accept_language`;
+`null` for a property the browser's own stands in for). The default
+identity is the browser's own, and `extra-headers` cannot replace
+`User-Agent` reliably, which is why this is its own option. Chromium
+only: under `class light` and under `--engine firefox|webkit` the
+capability is not declared and the document is refused
+`engine-lacks-capability`.
+
+```kdl
+context {
+    identity user-agent="Acme-Crawler/1.0 (+https://acme.example/bot)" accept-language="en-GB,en;q=0.8"
+    page { goto "https://target.example/" }
+}
+```
+
+`proxy "http://host:port" bypass="…" credentials="${NAME}"` is a
+process-wide option beside `ignore-https-errors`: written identically in
+every context (`process-option-mismatch` otherwise) and refused in a
+session segment, whose browser is already launched
+(`proxy-invalid`). The url is `http://host:port` or `https://host:port`
+with an explicit port and nothing after it; any other scheme, SOCKS
+included, is refused `proxy-invalid`. `bypass=` lists the hosts that go
+direct, separated by `;` or `,` (`*.internal.test;10.0.0.0/8`), and
+hostnames the run maps with `--map-host`, `*.localhost` and loopback
+never use the proxy: webprobe adds them to the bypass list, so a mapped
+name is resolved by the run's own rules and never by the proxy. Chromium
+only, like the identity: light and the other engines are refused
+`engine-lacks-capability`. The proxy reaches the browser alone: `http`
+steps keep their own host-side transport and its environment settings,
+and a document with a `lighthouse` step, whose browser webprobe does not
+launch, is refused `proxy-invalid` beside a proxy.
+
+A proxy credential is never written in the document. `credentials=`
+names, as exactly `${NAME}`, a header `param` marked `secret=#true`
+whose value is `user:password`; the caller binds it with
+`--set NAME=user:password`, and a missing or malformed value is a usage
+error (exit 6) before any lease. Userinfo in the url, a literal
+`credentials=` or a reference to anything but a secret param is refused
+`proxy-credentials-literal`. The credential is not on the browser's
+command line (chromium ignores userinfo and an argv is readable by the
+whole host): it is bound as a secret, so every record, event and the
+leak scan redact it, and the driver hands it to the browser only as the
+answer to the proxy's own authentication challenge
+(`Fetch.authRequired`, answered once per request, only for a challenge
+from the proxy, never for a server's). `run.json` records the proxy
+without it: `proxy.url`, `proxy.bypass` and `proxy.authenticated`.
+
+```kdl
+probe "through-proxy" {
+    param proxy_login secret=#true
+    context {
+        proxy "http://egress.example:3128" bypass="*.internal.example" credentials="${proxy_login}"
+        page { goto "https://target.example/" }
+    }
+}
+```
+
+Tokens a site expects are sent with `extra-headers`, whose values may
+interpolate a secret: `extra-headers { header "Authorization" "Bearer
+${token}" }` beside `param token secret=#true` and `--set token=…`. The
+value reaches the browser only; the step records the header count and
+every record and event redacts the token.
 
 ### Popups
 
