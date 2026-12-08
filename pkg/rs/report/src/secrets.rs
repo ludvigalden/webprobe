@@ -185,6 +185,26 @@ impl SecretVault {
         Ok(hits)
     }
 
+    /// Scrub already-recorded events against the vault as it stands now,
+    /// in place, and count the events that changed: each held a form of a
+    /// secret bound after it was written, which has therefore leaked
+    /// wherever the event had already been sent.
+    pub fn scrub_recorded(&self, events: &mut [Event]) -> Result<u32, RedactionFailed> {
+        if self.is_empty() {
+            return Ok(0);
+        }
+        let secrets = self.lock();
+        let mut changed = 0;
+        for event in events {
+            let before = crate::json::ndjson_line(event);
+            redact_event(event, &secrets)?;
+            if crate::json::ndjson_line(event) != before {
+                changed += 1;
+            }
+        }
+        Ok(changed)
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Secrets> {
         self.0
             .lock()
