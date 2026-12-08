@@ -428,6 +428,9 @@ pub(crate) struct Execution<'a> {
     pub(crate) runid: &'a str,
     pub(crate) class: &'a str,
     pub(crate) class_source: &'a str,
+    /// What the document declared it is for: an extraction run is
+    /// judged by the required captures it executed as well as checks.
+    pub(crate) purpose: webprobe_report::Purpose,
     pub(crate) queued_ms: u64,
     pub(crate) limits: Vec<Limitation>,
     /// The origins the header's `serve` records bound, name to origin,
@@ -527,6 +530,7 @@ pub(crate) fn execute(
         runid,
         class,
         class_source,
+        purpose,
         queued_ms,
         limits,
         origins,
@@ -611,6 +615,7 @@ pub(crate) fn execute(
     if interp.class == "light" {
         interp.declare_limit(Limitation::PopupsUnobservableOnLight);
     }
+    interp.report.set_purpose(*purpose);
     interp.seed(program, origins, sets);
     // The external guard's allowed origins, after the seed so a `base`
     // written as a whole reference (`base "${site}"`) resolves: every
@@ -656,6 +661,7 @@ pub(crate) fn execute_segment(
         runid,
         class,
         class_source,
+        purpose,
         queued_ms,
         limits,
         root,
@@ -744,6 +750,7 @@ pub(crate) fn execute_segment(
         external_allow: BTreeSet::new(),
         poll: None,
     };
+    interp.report.set_purpose(*purpose);
     for limit in limits {
         interp.report.declare(*limit);
     }
@@ -1280,9 +1287,33 @@ impl Interp<'_, '_> {
             .map_err(|error| failed(error.to_string()))
     }
 
+    /// One step, counting the required captures that executed: a
+    /// required capture site whose own record is `ok` has captured
+    /// something, and a run that only declared `purpose extract` is
+    /// judged by that count.
+    fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
+        if !step.is_required_capture() {
+            return self.step(step);
+        }
+        let before = self.report.steps().len();
+        let flow = self.step(step);
+        let (node, line) = (name_of(step), site_of(step).line);
+        let captured = self.report.steps()[before.min(self.report.steps().len())..]
+            .iter()
+            .any(|record| {
+                record.status() == Status::Ok
+                    && record.detail().node == node
+                    && record.detail().line == Some(line)
+            });
+        if captured {
+            self.report.captures_executed_add(1);
+        }
+        flow
+    }
+
     /// One step. Infrastructure failures end the run; step errors are
     /// recorded and abort their sequence; refusals end the run by name.
-    fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
+    fn step(&mut self, step: &Step) -> Result<Flow, Failure> {
         match step {
             Step::Unimplemented { name, site, detail } => {
                 let form = detail
@@ -2120,6 +2151,17 @@ impl Interp<'_, '_> {
         };
         match attempted {
             Ok(value) => {
+                // A `min=` is the declarer's floor: a result below it is
+                // a step error, never a value, and `optional` does not
+                // absorb it, since the read found its target.
+                if let Some((min, got)) = below_min(step, &value) {
+                    return self.error_flow(
+                        detail,
+                        &info,
+                        Code::CaptureBelowMin,
+                        format!("the `{}` read produced {got}, below `min={min}`", info.name),
+                    );
+                }
                 detail.observed = Some(value.render());
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
@@ -5168,6 +5210,21 @@ fn info(step: &Step) -> Info {
         secret: secret_of(step),
         show: show_of(step),
     }
+}
+
+/// The floor a `list` or `count` read declared with `min=` and what it
+/// produced, when it produced less.
+fn below_min(step: &Step, value: &Val) -> Option<(u64, u64)> {
+    let (min, got) = match (step, value) {
+        (Step::ListRead { min: Some(min), .. }, Val::List(rows)) => {
+            (*min, u64::try_from(rows.len()).unwrap_or(u64::MAX))
+        }
+        (Step::Count { min: Some(min), .. }, Val::Scalar(Scalar::Str(count))) => {
+            (*min, count.parse::<u64>().ok()?)
+        }
+        _ => return None,
+    };
+    (got < min).then_some((min, got))
 }
 
 fn is_container(step: &Step) -> bool {

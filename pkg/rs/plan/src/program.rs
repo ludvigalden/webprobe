@@ -189,6 +189,10 @@ pub enum Step {
         target: String,
         fields: Vec<Field>,
         limit: Option<u64>,
+        /// `min=N`: fewer items than this is the step error
+        /// `capture-below-min`. Unset, and `0`, make an empty list a
+        /// value.
+        min: Option<u64>,
     },
     Count {
         site: Site,
@@ -199,6 +203,9 @@ pub enum Step {
         secret: bool,
         show: Show,
         target: String,
+        /// `min=N`: a count below this is the step error
+        /// `capture-below-min`.
+        min: Option<u64>,
     },
     /// `style <locator> { props … }`: computed properties, one record
     /// per matched element when `all=#true`.
@@ -797,6 +804,69 @@ pub enum Step {
     },
 }
 
+impl Step {
+    /// Whether the step is a required capture site, by the rule vet
+    /// counts them with: a read with `as=`, a `download`, a `screenshot
+    /// as=` or an `http save-body=#true`, none of them `optional`. A run
+    /// that executed one has captured something.
+    pub fn is_required_capture(&self) -> bool {
+        match self {
+            Step::Download { optional, .. } => !optional,
+            Step::Screenshot {
+                optional, capture, ..
+            } => !optional && capture.is_some(),
+            Step::Http {
+                optional,
+                save_body,
+                ..
+            } => !optional && *save_body,
+            Step::PageRead {
+                optional, capture, ..
+            }
+            | Step::ElementRead {
+                optional, capture, ..
+            }
+            | Step::AttrRead {
+                optional, capture, ..
+            }
+            | Step::ListRead {
+                optional, capture, ..
+            }
+            | Step::Count {
+                optional, capture, ..
+            }
+            | Step::StyleRead {
+                optional, capture, ..
+            }
+            | Step::BoxRead {
+                optional, capture, ..
+            }
+            | Step::OverflowRead {
+                optional, capture, ..
+            }
+            | Step::HitTest {
+                optional, capture, ..
+            }
+            | Step::ClsRead {
+                optional, capture, ..
+            }
+            | Step::StabilityRead {
+                optional, capture, ..
+            }
+            | Step::StorageRead {
+                optional, capture, ..
+            }
+            | Step::CookiesRead {
+                optional, capture, ..
+            }
+            | Step::ConsoleRead {
+                optional, capture, ..
+            } => !optional && capture.is_some(),
+            _ => false,
+        }
+    }
+}
+
 /// Which history direction a navigation step takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum History {
@@ -1082,6 +1152,7 @@ const STRUCTURAL: &[&str] = &[
     "provider-spec",
     // Header.
     "class",
+    "purpose",
     "wait-cap",
     "base",
     "root",
@@ -1533,6 +1604,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 })
                 .unwrap_or_default(),
             limit: read.limit,
+            min: read.min,
         },
         ("count", Some(Item::Count(read))) => Step::Count {
             site,
@@ -1543,6 +1615,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             secret: read.secret,
             show: read.show,
             target: read.target.as_str().to_owned(),
+            min: read.min,
         },
         ("style", Some(Item::StyleRead(read))) => Step::StyleRead {
             site,

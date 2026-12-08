@@ -14,7 +14,31 @@ use crate::class::{self, Class, ClassSource, Need};
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
 use crate::program::{Guards, Program, Serve};
 use crate::refusal::{Code, Refusal, Refusals, Site};
-use crate::tree::{At, Forest};
+use crate::tree::{At, Forest, Scalar};
+
+/// What a document declared it is for: the header's `purpose`, `check`
+/// unless written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Purpose {
+    /// The document judges: it needs a check site, and a run an executed
+    /// check.
+    #[default]
+    Check,
+    /// The document captures: it needs a required capture site, and a
+    /// run an executed required capture or check.
+    Extract,
+}
+
+impl Purpose {
+    /// The purpose as the document spells it.
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Purpose::Check => "check",
+            Purpose::Extract => "extract",
+        }
+    }
+}
 
 /// A document the plan accepted, with the facts the verdict reports.
 #[derive(Clone, Debug)]
@@ -24,6 +48,8 @@ pub struct Plan {
     class_source: ClassSource,
     wait_cap_ms: u64,
     check_sites: usize,
+    capture_sites: usize,
+    purpose: Purpose,
     imports: usize,
     reserve: Option<ReserveDecl>,
     client_cert: bool,
@@ -69,6 +95,19 @@ impl Plan {
     /// `if` are counted.
     pub fn check_sites(&self) -> usize {
         self.check_sites
+    }
+
+    /// Required capture sites after includes are expanded and both
+    /// branches of every `if` are counted: a read with `as=`, a
+    /// `download`, a `screenshot as=` and an `http save-body=#true`,
+    /// none of them `optional`.
+    pub fn capture_sites(&self) -> usize {
+        self.capture_sites
+    }
+
+    /// What the document declared it is for.
+    pub fn purpose(&self) -> Purpose {
+        self.purpose
     }
 
     pub fn imports(&self) -> usize {
@@ -290,10 +329,20 @@ fn lower_document(
         .iter()
         .filter(|at| is_check_site(&forest, **at))
         .count();
+    let capture_sites = expanded
+        .iter()
+        .filter(|at| is_capture_site(&forest, **at))
+        .count();
     let client_cert = expanded
         .iter()
         .any(|at| matches!(forest.node(*at).item, Some(Item::ClientCert(_))));
-    if refuse_vacuous && check_sites == 0 {
+    // The purpose names what a document must hold to claim anything:
+    // a check site, or under `purpose extract` a required capture site.
+    let vacuous = match header.purpose {
+        Purpose::Check => check_sites == 0,
+        Purpose::Extract => capture_sites == 0,
+    };
+    if refuse_vacuous && vacuous {
         let entry = &forest.docs[0];
         let site = match lowering.probe() {
             Some(probe) => forest.node(probe).site.clone(),
@@ -302,11 +351,19 @@ fn lower_document(
                 |node| node.site.clone(),
             ),
         };
-        lowering.refusals.push(
-            Code::StaticVacuous,
-            &site,
-            "the document has no check site after expansion, so no run of it can pass".to_owned(),
-        );
+        let (code, message) = match header.purpose {
+            Purpose::Check => (
+                Code::StaticVacuous,
+                "the document has no check site after expansion, so no run of it can pass",
+            ),
+            Purpose::Extract => (
+                Code::ExtractNoCapture,
+                "`purpose extract` needs a required capture site after expansion (a read with \
+                 `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them \
+                 `optional`), so no run of it can capture anything",
+            ),
+        };
+        lowering.refusals.push(code, &site, message.to_owned());
     }
     if !lowering.refusals.is_empty() {
         return Err(LowerError::Refused(lowering.refusals.into_sorted()));
@@ -324,6 +381,8 @@ fn lower_document(
         class_source: header.class_source,
         wait_cap_ms: header.wait_cap_ms,
         check_sites,
+        capture_sites,
+        purpose: header.purpose,
         imports,
         reserve: header.reserve,
         client_cert,
@@ -349,6 +408,9 @@ pub(crate) struct Header {
     pub(crate) class_source: ClassSource,
     /// The site of the `class` declaration, when the document made one.
     pub(crate) class_site: Option<Site>,
+    /// What the document is for: the header's `purpose`, `check` unless
+    /// written.
+    pub(crate) purpose: Purpose,
     pub(crate) wait_cap_ms: u64,
     /// The `timeout run-ms` whole-run deadline, when declared.
     pub(crate) run_timeout_ms: Option<u64>,
@@ -379,7 +441,7 @@ pub(crate) struct Lowering<'f, 'r> {
 
 /// Header items a probe may write at most once.
 const SINGLE_HEADERS: &[&str] = &[
-    "class", "wait-cap", "base", "root", "guard", "timeout", "reserve", "har",
+    "class", "purpose", "wait-cap", "base", "root", "guard", "timeout", "reserve", "har",
 ];
 
 impl<'r> Lowering<'_, 'r> {
@@ -407,6 +469,7 @@ impl<'r> Lowering<'_, 'r> {
             class: Class::Full,
             class_source: ClassSource::Default,
             class_site: None,
+            purpose: Purpose::Check,
             wait_cap_ms: WAIT_CAP_DEFAULT_MS,
             run_timeout_ms: None,
             step_timeout_ms: None,
@@ -453,6 +516,12 @@ impl<'r> Lowering<'_, 'r> {
                     header.class = match decl.class {
                         webprobe_kdl::types::BrowserClass::Light => Class::Light,
                         _ => Class::Full,
+                    };
+                }
+                Some(Item::Purpose(decl)) => {
+                    header.purpose = match decl.purpose {
+                        webprobe_kdl::types::PurposeKind::Extract => Purpose::Extract,
+                        _ => Purpose::Check,
                     };
                 }
                 Some(Item::WaitCap(cap)) => {
@@ -947,5 +1016,46 @@ fn is_check_site(forest: &Forest<'_>, at: At) -> bool {
             .iter()
             .any(|child| forest.docs[at.doc].nodes[*child].name == "until"),
         _ => false,
+    }
+}
+
+/// The reads that bind a value: written with `as=`, they capture what
+/// the page held.
+const CAPTURING_READS: &[&str] = &[
+    "url",
+    "title",
+    "text",
+    "html",
+    "value",
+    "natural",
+    "attr",
+    "list",
+    "count",
+    "style",
+    "box",
+    "overflow-x",
+    "hit-test",
+    "storage",
+    "cookies",
+    "console",
+    "cls",
+    "stability",
+];
+
+/// A required capture site: a read with `as=`, a `download`, a
+/// `screenshot as=` or an `http save-body=#true`. An `optional=#true`
+/// step never counts, since its absence is absorbed and a run that
+/// captured nothing would still pass.
+fn is_capture_site(forest: &Forest<'_>, at: At) -> bool {
+    let node = forest.node(at);
+    if matches!(node.prop("optional"), Some(Scalar::Bool(true))) {
+        return false;
+    }
+    let named = |key: &str| node.prop(key).is_some();
+    match node.name.as_str() {
+        "download" => true,
+        "screenshot" => named("as"),
+        "http" => matches!(node.prop("save-body"), Some(Scalar::Bool(true))),
+        name => named("as") && CAPTURING_READS.contains(&name),
     }
 }

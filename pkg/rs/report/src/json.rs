@@ -391,6 +391,7 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
             "class_source".to_owned(),
             Value::opt_str(summary.class_source.as_deref()),
         ),
+        ("purpose".to_owned(), Value::str(summary.purpose.spelling())),
         (
             "counts".to_owned(),
             Value::Map(vec![
@@ -410,6 +411,10 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
                 (
                     "captures".to_owned(),
                     Value::int(summary.counts.captures as i64),
+                ),
+                (
+                    "captures_executed".to_owned(),
+                    Value::int(summary.captures_executed as i64),
                 ),
             ]),
         ),

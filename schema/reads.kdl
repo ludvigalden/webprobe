@@ -84,6 +84,7 @@ schema webprobe version="0" {
             field target Locator
             field fields "optional<list<ListField>>"
             field limit "optional<U64>"
+            field min "optional<U64>"
         }
 
         object Count {
@@ -100,6 +101,7 @@ schema webprobe version="0" {
                 fallback none
             }
             field target Locator
+            field min "optional<U64>"
         }
 
         enum Pseudo {
@@ -362,6 +364,7 @@ schema webprobe version="0" {
         field show property=show
         field target arg=0
         field limit property=limit
+        field min property=min
         field fields {
             from {
                 children field
@@ -386,6 +389,7 @@ schema webprobe version="0" {
         field secret property=secret
         field show property=show
         field target arg=0
+        field min property=min
     }
 
     // `style <locator> { props … }`: computed values, standard or custom

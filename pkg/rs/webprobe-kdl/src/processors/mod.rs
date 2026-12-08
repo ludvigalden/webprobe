@@ -27,11 +27,11 @@ use crate::types::{
     Eval, ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet, ExtraHeaders, Fill, Flag,
     Forbid, ForcedExtension, FragmentDef, Glob, Goto, Guard, Har, HistoryNav, HitTest, Http,
     Include, InitScript, Let, Lighthouse, ListRead, LoadCookies, MousePath, OverflowRead, PageRead,
-    Param, PathOpt, Pixels, Press, Print, ProviderCall, ProviderDecl, ReadFile, RemoveAttr,
-    Reserve, Root, Route, Screenshot, Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm,
-    StabilityRead, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts, Upload, Viewport,
-    WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl,
-    Wheel,
+    Param, PathOpt, Pixels, Press, Print, ProviderCall, ProviderDecl, Purpose, ReadFile,
+    RemoveAttr, Reserve, Root, Route, Screenshot, Scroll, Select, Serve, SetAttr, SetCookie,
+    StabilityArm, StabilityRead, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts,
+    Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad,
+    WaitNetworkIdle, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -40,6 +40,7 @@ item_type! {
     /// A record or declaration of a document written in the schema.
     pub enum Item {
         ClassDecl => ClassDecl,
+        Purpose => Purpose,
         WaitCap => WaitCap,
         Base => Base,
         Root => Root,

@@ -106,6 +106,10 @@ pub(super) struct Runner<'a> {
     pub(super) events: Vec<Event>,
     /// Checks that reached evaluation across the whole session.
     pub(super) checks_executed: usize,
+    /// What the session declared it is for at `init`.
+    pub(super) purpose: webprobe_report::Purpose,
+    /// Required captures that executed across the whole session.
+    pub(super) captures_executed: usize,
     /// The provider names the client claimed at init; a claim wins over
     /// any manifest entry.
     pub(super) claims: Vec<String>,
@@ -443,6 +447,7 @@ impl Runner<'_> {
             runid: self.tree.id(),
             class: self.class_word,
             class_source: "session",
+            purpose: self.purpose,
             queued_ms,
             limits,
             origins: Vec::new(),
@@ -482,6 +487,8 @@ impl Runner<'_> {
                 self.result(id, status, status.spelling().to_owned(), body, elapsed);
                 if let Some(summary) = vetted.verdict.summary() {
                     self.checks_executed += summary.counts.checks.executed();
+                    self.captures_executed += summary.captures_executed;
+                    self.report.captures_executed_add(summary.captures_executed);
                 }
                 status
             }
@@ -790,12 +797,16 @@ impl Runner<'_> {
 /// The session's exit over every command's outcome: a protocol
 /// violation outranks everything, an abort at the client's end of input
 /// counts as a signal, and the fail-closed ladder decides the rest. A
-/// session that executed no check anywhere is vacuous, never green.
+/// session that executed no check anywhere is vacuous, never green; one
+/// that declared `purpose extract` is vacuous only when it executed no
+/// required capture either.
 /// The third member names the cause code behind the winning exit, when
 /// one exists.
 pub(super) fn session_exit(
     records: &[CommandRecord],
     checks_executed: usize,
+    purpose: webprobe_report::Purpose,
+    captures_executed: usize,
     abort: &Abort,
 ) -> (Exit, String, Option<webprobe_report::Code>) {
     let mut raised: Vec<(Exit, String)> = Vec::new();
@@ -820,11 +831,17 @@ pub(super) fn session_exit(
             raised.push((exit, format!("cmd {}: {}", record.id, record.reason)));
         }
     }
-    if checks_executed == 0 {
-        raised.push((
-            Exit::Vacuous,
-            "no check executed across the session".to_owned(),
-        ));
+    // Under `purpose extract` a required capture judges as a check
+    // does; a session that executed neither is vacuous.
+    let extracted = purpose == webprobe_report::Purpose::Extract && captures_executed > 0;
+    if checks_executed == 0 && !extracted {
+        let reason = match purpose {
+            webprobe_report::Purpose::Extract => {
+                "no check or required capture executed across the session"
+            }
+            _ => "no check executed across the session",
+        };
+        raised.push((Exit::Vacuous, reason.to_owned()));
     }
     let winner = raised
         .into_iter()

@@ -516,6 +516,8 @@ pub(crate) struct Accepted {
     /// The run presents a client certificate, so its browser needs a
     /// per-run managed policy.
     pub(crate) client_cert: bool,
+    /// What the document declared it is for.
+    pub(crate) purpose: webprobe_report::Purpose,
     /// The document root host paths resolve under.
     pub(crate) root: PathBuf,
     /// The host reads vet resolved and read before the lease.
@@ -729,7 +731,13 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
             }
         }
         let absent = tree.absent(&RUN_RECORDS[..2]);
-        let record = provenance.final_record(verdict.exit(), verdict.reason(), limits, &absent);
+        let record = provenance.final_record(
+            verdict.exit(),
+            verdict.reason(),
+            limits,
+            &absent,
+            verdict.summary().map(|summary| summary.captures_executed),
+        );
         let mut bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
         bytes.push(b'\n');
         if let Err(error) = tree.write("run.json", &bytes) {
@@ -974,6 +982,7 @@ pub(crate) fn vet_document(
             };
             if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
                 provenance.set_class(&class, source);
+                provenance.set_purpose(plan.purpose().spelling());
                 provenance.set_loop_iterations(plan.loop_iterations());
                 provenance.add_host_files(host_files(&hosts, &display));
             }
@@ -989,7 +998,9 @@ pub(crate) fn vet_document(
                 .with_field("runid", Value::str(runid.clone()))
                 .with_field("class", Value::str(class))
                 .with_field("class_source", Value::str(source))
+                .with_field("purpose", Value::str(plan.purpose().spelling()))
                 .with_field("check_sites", Value::int(plan.check_sites() as i64))
+                .with_field("capture_sites", Value::int(plan.capture_sites() as i64))
                 .with_field("imports", Value::int(plan.imports() as i64))
                 .with_field("wait_cap_ms", Value::int(plan.wait_cap_ms() as i64));
             if engine != crate::browsers::Engine::Chromium {
@@ -1006,6 +1017,10 @@ pub(crate) fn vet_document(
                 digest,
                 tree,
                 client_cert: plan.client_cert(),
+                purpose: match plan.purpose() {
+                    webprobe_plan::Purpose::Extract => webprobe_report::Purpose::Extract,
+                    _ => webprobe_report::Purpose::Check,
+                },
                 run_timeout_ms: plan.run_timeout_ms(),
                 root: root.clone(),
                 hosts,

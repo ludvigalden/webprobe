@@ -28,6 +28,7 @@ pub(super) enum In {
         reserve: Option<(Option<u64>, Option<u64>)>,
         root: Option<String>,
         label: Option<String>,
+        purpose: webprobe_report::Purpose,
         providers: Vec<String>,
         level: Option<String>,
         timeout_ms: Option<u64>,
@@ -275,6 +276,14 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 .get("label")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
+            purpose: match object.get("purpose") {
+                None => webprobe_report::Purpose::Check,
+                Some(Value::String(word)) => webprobe_report::Purpose::from_spelling(word)
+                    .ok_or_else(|| {
+                        format!("init purpose {word:?} is neither \"check\" nor \"extract\"")
+                    })?,
+                Some(_) => return Err("init purpose is no string".to_owned()),
+            },
             providers: object
                 .get("providers")
                 .and_then(Value::as_array)

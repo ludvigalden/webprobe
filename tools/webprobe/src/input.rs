@@ -157,6 +157,8 @@ impl Provenance {
                 "artifact_path": tree.path(),
                 "class": null,
                 "class_source": null,
+                "purpose": "check",
+                "captures_executed": 0,
                 "grant": null,
                 "queued_ms": 0,
                 "queue_outcome": null,
@@ -249,6 +251,16 @@ impl Provenance {
         self.value["class_source"] = json!(source);
     }
 
+    /// What the document declared it is for: `check` or `extract`.
+    pub(crate) fn set_purpose(&mut self, purpose: &str) {
+        self.value["purpose"] = json!(purpose);
+    }
+
+    /// How many required captures the run executed.
+    pub(crate) fn set_captures_executed(&mut self, count: usize) {
+        self.value["captures_executed"] = json!(count);
+    }
+
     /// The worst-case iteration count of the document's nested loops,
     /// as vet computed it.
     pub(crate) fn set_loop_iterations(&mut self, iterations: u64) {
@@ -285,8 +297,12 @@ impl Provenance {
         reason: &str,
         limits: &[webprobe_report::Limitation],
         unpersisted: &[String],
+        captures_executed: Option<usize>,
     ) -> serde_json::Value {
         let mut record = self.value.clone();
+        if let Some(count) = captures_executed {
+            record["captures_executed"] = json!(count);
+        }
         record["duration_ms"] = json!(self.started.elapsed().as_millis() as u64);
         // Wall clock, for retention: the run id carries the start.
         record["finished_at_ms"] = json!(webprobe_lease::now_ms().ok());

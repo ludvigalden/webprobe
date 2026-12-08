@@ -86,6 +86,8 @@ codes! {
         "an `eval` script threw, or answered a value json cannot carry";
     EvalResultTooLarge => "eval-result-too-large", Error,
         "an `eval` answered more than the eval size bound";
+    CaptureBelowMin => "capture-below-min", Error,
+        "a `list` or `count` read produced fewer items than its `min=` requires";
     FieldAbsent => "field-absent", Error,
         "a list field's sub-locator matched nothing in one item";
     UnsetVariable => "unset-variable", Error,
@@ -133,7 +135,7 @@ codes! {
     ProviderOpUnknown => "provider-op-unknown", Error,
         "an operation the provider did not declare among its ops";
     DynamicVacuous => "dynamic-vacuous", Vacuous,
-        "check sites exist but no check executed";
+        "no check executed, and under `purpose extract` no required capture executed either";
     Sigint => "sigint", Sigint,
         "the run was interrupted by SIGINT";
     Sigterm => "sigterm", Sigterm,

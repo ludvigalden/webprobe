@@ -176,6 +176,8 @@ codes! {
         "a locator regular expression that does not compile";
     StaticVacuous => "static-vacuous",
         "a probe with no check site, so no run of it can claim anything";
+    ExtractNoCapture => "extract-no-capture",
+        "a `purpose extract` probe with no required capture site, so no run of it can claim anything";
     UnderReserve => "under-reserve",
         "a `reserve` field below the class default";
     ReserveExceedsBudget => "reserve-exceeds-budget",

@@ -527,6 +527,17 @@ impl VerdictRecord {
                 let list: Vec<String> = summary.limits.iter().map(ToString::to_string).collect();
                 format!("limits: {}", list.join("; "))
             });
+        if summary.purpose == crate::outcome::Purpose::Extract {
+            // An extraction judges by what it captured: its tally leads
+            // the verdict as the check tally does a check run's.
+            record.lines.insert(
+                1,
+                format!(
+                    "captures: {} executed; purpose extract",
+                    summary.captures_executed
+                ),
+            );
+        }
         record.summary = Some(Box::new(summary.clone()));
         record
     }

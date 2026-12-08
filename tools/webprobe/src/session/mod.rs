@@ -123,6 +123,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 reserve,
                 root,
                 label,
+                purpose,
                 providers,
                 level,
                 timeout_ms,
@@ -136,6 +137,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 reserve,
                 root,
                 label,
+                purpose,
                 providers,
                 level,
                 timeout_ms,
@@ -205,6 +207,8 @@ struct Init {
     reserve: Option<(Option<u64>, Option<u64>)>,
     root: Option<String>,
     label: Option<String>,
+    /// What the session is for: `check` unless `init` says `extract`.
+    purpose: webprobe_report::Purpose,
     providers: Vec<String>,
     level: Option<String>,
     timeout_ms: Option<u64>,
@@ -368,6 +372,7 @@ fn run_session(
         run.recorder = Some(interrupt::recorder(&secrets));
         if let Some(provenance) = run.provenance.as_mut() {
             provenance.set_class(lease_class.spelling(), "session");
+            provenance.set_purpose(init.purpose.spelling());
         }
         if let (Some(provenance), Some(held)) = (run.provenance.as_ref(), run.tree.as_ref()) {
             if let Err(failure) = crate::write_record(held, provenance) {
@@ -517,9 +522,15 @@ fn run_session(
         guards: init.guards,
         ordinal: 0,
         records: Vec::new(),
-        report: webprobe_report::Run::new(),
+        report: {
+            let mut report = webprobe_report::Run::new();
+            report.set_purpose(init.purpose);
+            report
+        },
         events: Vec::new(),
         checks_executed: 0,
+        purpose: init.purpose,
+        captures_executed: 0,
         claims: init.providers,
         manifest: None,
         manifest_tried: false,
@@ -643,6 +654,10 @@ fn finish(
     // stdin closes and its captured stderr passes the scrubber while
     // the run tree still stands to hold the redacted log.
     runner.end_providers();
+    let captured = runner.captures_executed;
+    let _ = crate::run::record(shared, |provenance| {
+        provenance.set_captures_executed(captured)
+    });
     // The browser tears down whole, while the grant is still held.
     // The teardown's report rides the run tree, like a run's does.
     let teardown = runner.page.take().map(|page| page.into_driver().close());
@@ -653,7 +668,13 @@ fn finish(
     let serve_stop = crate::launch::stop_placed(serves);
     let stopped = sampler.and_then(Sampler::stop);
     // The session's exit over every command and the end condition.
-    let (exit, reason, code) = session_exit(&runner.records, runner.checks_executed, &abort);
+    let (exit, reason, code) = session_exit(
+        &runner.records,
+        runner.checks_executed,
+        runner.purpose,
+        runner.captures_executed,
+        &abort,
+    );
     let meta = RunMeta::session(
         runner.tree.id().to_owned(),
         Some(class_word.to_owned()),

@@ -32,6 +32,7 @@ schema webprobe version="0" {
     node probe role=container type=ProbeRoot {
         field name arg=0
         children class
+        children purpose
         children wait-cap
         children base
         children root
