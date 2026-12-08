@@ -1,4 +1,4 @@
-// Over a host that reads nothing, a `glob` matches nothing.
+// A host that resolves no links denies a `glob`, as any host path.
 probe "glob" {
     glob "media/*.webp" as=media
     page {

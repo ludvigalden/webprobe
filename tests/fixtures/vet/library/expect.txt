@@ -3,9 +3,9 @@
 # not through the binary.
 # case                    exit  codes               options
 plain-nofs.kdl              0   -                   fs=none needs=
-read-file-nofs.kdl          2   host-file-missing   fs=none needs=read-file:data/urls.txt sites=<stdin>:5:5
-glob-nofs.kdl               2   host-read-unmatched fs=none needs=glob:media/*.webp
-embedded-offset.kdl         2   host-file-missing   fs=none origin=decl.kdl:17:9 sites=decl.kdl:19:9
+read-file-nofs.kdl          2   policy-denied       fs=none names=read-file needs= sites=<stdin>:5:5
+glob-nofs.kdl               2   policy-denied       fs=none names=glob needs=
+embedded-offset.kdl         2   policy-denied       fs=none origin=decl.kdl:17:9 sites=decl.kdl:19:9
 embedded-diagnostic.kdl     2   KDLITH-BND001       origin=decl.kdl:17:9 sites=decl.kdl:18:5
 embedded-first-line.kdl     2   static-vacuous      origin=decl.kdl:17:9 sites=decl.kdl:17:9
 policy-host-reads.kdl       2   policy-denied       deny=host-reads names=read-file needs= sites=<stdin>:4:5
@@ -21,3 +21,4 @@ policy-reserve-memory.kdl   2   policy-denied       max-reserve=1024:1500 names=
 policy-reserve-within.kdl   0   -                   max-reserve=1024:1250
 import-nofs.kdl             2   policy-denied       fs=none names=import sites=<stdin>:5:5
 policy-serve-unprobed.kdl   2   policy-denied       deny=serve names=serve sites=<stdin>:4:5
+serve-nofs.kdl              2   policy-denied       fs=none names=serve sites=<stdin>:3:5

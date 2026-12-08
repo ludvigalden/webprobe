@@ -1,0 +1,8 @@
+// A host that resolves no links denies a served directory.
+probe "serve-nofs" {
+    serve "site" as=base
+    page {
+        goto "${base}/"
+        expect "1" eq 1
+    }
+}

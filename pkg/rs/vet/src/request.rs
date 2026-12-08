@@ -138,8 +138,9 @@ pub struct Read {
 /// A reader must read the documents the text imports through the same
 /// [`HostFs`] the request names, so that what vet judges about a path
 /// is what was read from it. When that filesystem does not resolve
-/// links ([`HostFs::resolves_links`]), vet cannot tell where an import
-/// really is and refuses every `import` as `policy-denied`.
+/// links ([`HostFs::resolves_links`]), vet cannot tell where a path
+/// really leads and refuses every `import`, `serve` and host path as
+/// `policy-denied`.
 pub trait Reader {
     fn read(&self, source: &str) -> Option<Read>;
 }
@@ -211,7 +212,7 @@ impl VetPolicy {
 
     fn deny(&self, fs: &dyn HostFs) -> Deny {
         Deny {
-            unlinked_imports: !fs.resolves_links(),
+            unlinked: !fs.resolves_links(),
             host_paths: !self.allow_host_reads,
             serve: !self.allow_serve,
             import: !self.allow_import,

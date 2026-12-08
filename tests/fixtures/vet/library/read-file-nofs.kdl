@@ -1,6 +1,6 @@
-// Over a host that reads nothing, a `read-file` refuses as a missing
-// host file, never a panic, and the report still lists it as a read
-// the host would have to stage.
+// A host that reads nothing resolves no links, so it cannot judge where
+// a host path leads: a `read-file` is denied, never a panic, and
+// nothing is read or probed.
 probe "read-file" {
     read-file "data/urls.txt" format=lines as=urls
     page {

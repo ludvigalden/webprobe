@@ -8,17 +8,22 @@ use std::path::{Component, Path, PathBuf};
 /// The host filesystem vet reads through. Paths are host paths: the
 /// document root joined with what the document wrote. Containment under
 /// the root is judged by the caller on what [`HostFs::canonicalize`]
-/// answers, so a host that cannot follow symlinks answers lexically
-/// and keeps containment lexical.
+/// answers.
+///
+/// Whenever [`HostFs::resolves_links`] is `true`, `canonicalize` must
+/// follow every symlink, so the path it answers is where `read`,
+/// `list`, `is_dir` and the rest really go. A host that cannot answers
+/// `false`, canonicalises lexically, and vet then refuses every
+/// `import`, `serve` and host path as `policy-denied`, since a lexical
+/// path cannot show a symlink leaving the root.
 pub trait HostFs {
     /// `path` with every symlink followed, when it resolves; `None`
     /// when it does not exist.
     fn canonicalize(&self, path: &Path) -> Option<PathBuf>;
 
     /// Whether [`HostFs::canonicalize`] follows symlinks, so a path it
-    /// answers is where the file really is. A host that answers
-    /// lexically cannot see a symlinked import leave the root, and its
-    /// documents may not import.
+    /// answers is where the file really is. When `false`, documents may
+    /// not import, serve or name a host path.
     fn resolves_links(&self) -> bool;
 
     /// Whether `path` is a directory, symlinks followed.

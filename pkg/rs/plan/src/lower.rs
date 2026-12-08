@@ -434,9 +434,11 @@ pub struct Deny {
     pub eval: bool,
     /// `har #true`.
     pub har: bool,
-    /// Every `import`, because the host's filesystem does not resolve
-    /// links and so cannot judge where an imported file really is.
-    pub unlinked_imports: bool,
+    /// Every item whose path the host's filesystem would judge: each
+    /// `import`, `serve` and item that names a host path, because that
+    /// filesystem does not resolve links and so cannot judge where a
+    /// path really leads.
+    pub unlinked: bool,
 }
 
 /// The refusals `deny` makes of a reading kdlith accepted, sorted; none
@@ -456,24 +458,34 @@ pub fn denied(reading: &Reading<Item>, deny: Deny) -> Result<Vec<Refusal>, Lower
         for node in &doc.nodes {
             let name = node.name.as_str();
             let har = !matches!(node.arg(0), Some(Scalar::Bool(false)));
-            if name == "import" && deny.unlinked_imports && !deny.import {
-                refusals.push(
-                    Code::PolicyDenied,
-                    &node.site,
-                    "`import` is denied by the vetting host's policy: imports need a host \
-                     filesystem that resolves links"
-                        .to_owned(),
-                );
-                continue;
+            let host_path = node
+                .item
+                .is_some_and(|item| !paths::written(item).is_empty());
+            if deny.unlinked {
+                let what = match name {
+                    "import" if !deny.import => Some("imports need"),
+                    "serve" if !deny.serve => Some("a served directory needs"),
+                    "import" | "serve" => None,
+                    _ if host_path && !deny.host_paths => Some("host paths need"),
+                    _ => None,
+                };
+                if let Some(what) = what {
+                    refusals.push(
+                        Code::PolicyDenied,
+                        &node.site,
+                        format!(
+                            "`{name}` is denied by the vetting host's policy: {what} a host \
+                             filesystem that resolves links"
+                        ),
+                    );
+                    continue;
+                }
             }
             let hit = (deny.serve && name == "serve")
                 || (deny.import && name == "import")
                 || (deny.eval && (name == "eval" || name == "init-script"))
                 || (deny.har && name == "har" && har)
-                || (deny.host_paths
-                    && node
-                        .item
-                        .is_some_and(|item| !paths::written(item).is_empty()));
+                || (deny.host_paths && host_path);
             if hit {
                 refusals.push(
                     Code::PolicyDenied,
