@@ -218,8 +218,17 @@ no, in which case every `meters.net` is `null`).
   recorded against) and `net_counters`.
 - `reservation`: `mem_mib`, `millicores`, and where each came from,
   `origin` and `cpu_origin` (`default`, `learned` or `declared`).
-- `grant`, `timeout_ms` and `idle_timeout_ms` as in force, `artifacts`
-  (the run directory) and `meters` for the launch.
+- `grant`, `timeout_ms` and `idle_timeout_ms` as in force, `run_dir`
+  (the absolute path of the session's run directory, under the chosen
+  runs root; `artifacts` is the same path, kept for older hosts) and
+  `meters` for the launch.
+
+A host that gives `--runs-dir` (or `WEBPROBE_RUNS_DIR`) its own scratch
+area reads `run_dir` from `ready` to find the session's records, and
+removes the run afterwards with `webprobe runs rm <id>` once the
+session has ended. A session's `summary` carries `browser`,
+`{engine, version}` (`null` for each where the build is unknown, as
+for an override binary).
 
 Every `result` is the one terminal line of its command and carries
 `status`, `code` (the command's exit code), `exit_name` (the exit
@@ -228,7 +237,9 @@ table's name for it), `cancelled`, `retryable`, `meters` and
 `session-timeout`). `close` is the only command without a result: the
 `summary` follows it. The `summary` names how the session ended in
 `end`: `close`, `idle-timeout`, `end-of-input`, `session-timeout`,
-`protocol-error`, `input-too-large`, `broken-pipe` or `infra`.
+`protocol-error`, `input-too-large`, `broken-pipe` or `infra`. The
+`summary` also carries `browser`, `{engine, version}` of the build the
+session ran, each `null` where unknown (see `output_and_verbosity.md`).
 
 `reset` (`{"v":1,"id":"r1","type":"reset"}`) closes every page and
 context the session holds, so the cookie jar, storage, routes, extra

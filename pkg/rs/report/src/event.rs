@@ -626,6 +626,14 @@ impl VerdictRecord {
         }
     }
 
+    /// Sets the summary's `browser`, once the run is decided; a verdict
+    /// without a summary has none.
+    pub fn set_browser(&mut self, browser: Option<crate::summary::BrowserId>) {
+        if let Some(summary) = self.summary.as_deref_mut() {
+            summary.browser = browser;
+        }
+    }
+
     /// The run summary, mutably, for the redaction funnel.
     pub(crate) fn summary_mut(&mut self) -> Option<&mut Summary> {
         self.summary.as_deref_mut()

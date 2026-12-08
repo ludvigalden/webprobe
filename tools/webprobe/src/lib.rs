@@ -194,6 +194,11 @@ pub(crate) const PRESENTED_VERSION: &str = match option_env!("WEBPROBE_PRESENTED
     about = "Run a KDL probe document against a leased browser"
 )]
 struct Cli {
+    /// The directory the run tree lives in, an absolute path; applies
+    /// to every verb reading or writing runs. Overrides
+    /// `WEBPROBE_RUNS_DIR`; the default is `$XDG_STATE_HOME/webprobe/runs`
+    #[arg(long, global = true, value_name = "DIR")]
+    runs_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
 }
@@ -321,7 +326,12 @@ pub fn run() -> Exit {
         match words.next() {
             Some(verb) if verb == "run" => interrupt::lock(shared).verb = "run",
             Some(verb) if verb == "prune" => interrupt::lock(shared).verb = "prune",
-            Some(verb) if verb == "runs" => interrupt::lock(shared).verb = "runs pin",
+            Some(verb) if verb == "runs" => {
+                interrupt::lock(shared).verb = match words.next() {
+                    Some(sub) if sub == "rm" => "runs rm",
+                    _ => "runs pin",
+                };
+            }
             Some(verb) if verb == "doctor" => interrupt::lock(shared).verb = "doctor",
             Some(verb) if verb == "status" => interrupt::lock(shared).verb = "status",
             Some(verb) if verb == "capabilities" => {
@@ -337,20 +347,27 @@ pub fn run() -> Exit {
             _ => {}
         }
         match Cli::try_parse() {
-            Ok(cli) => match cli.command {
-                Command::Vet(args) => vet(args, shared),
-                Command::Run(args) => run::run(args, shared),
-                Command::Browsers(args) => browsers::browsers(args, shared),
-                Command::Prune(args) => prune::prune(args, shared),
-                Command::Runs(args) => prune::runs(args, shared),
-                Command::Doctor(args) => doctor::doctor(args, shared),
-                Command::Status(args) => status::status(args, shared),
-                Command::Capabilities(args) => capabilities::capabilities(args, shared),
-                Command::Warm(args) => warm::warm(args, shared),
-                Command::Probe(args) => probe::probe(args, shared),
-                Command::Session(args) => session::session(args, shared),
-                Command::Diff(args) => diff::diff(args, shared),
-                Command::RelmapLibrary => browsers::relmap_library(),
+            Ok(cli) => match input::choose_runs_dir(cli.runs_dir).map(|()| cli.command) {
+                Err(message) => {
+                    decide_usage(shared, &message);
+                    eprintln!("webprobe: {message}");
+                    Exit::Usage
+                }
+                Ok(command) => match command {
+                    Command::Vet(args) => vet(args, shared),
+                    Command::Run(args) => run::run(args, shared),
+                    Command::Browsers(args) => browsers::browsers(args, shared),
+                    Command::Prune(args) => prune::prune(args, shared),
+                    Command::Runs(args) => prune::runs(args, shared),
+                    Command::Doctor(args) => doctor::doctor(args, shared),
+                    Command::Status(args) => status::status(args, shared),
+                    Command::Capabilities(args) => capabilities::capabilities(args, shared),
+                    Command::Warm(args) => warm::warm(args, shared),
+                    Command::Probe(args) => probe::probe(args, shared),
+                    Command::Session(args) => session::session(args, shared),
+                    Command::Diff(args) => diff::diff(args, shared),
+                    Command::RelmapLibrary => browsers::relmap_library(),
+                },
             },
             Err(error) => usage(&error, shared),
         }
@@ -717,6 +734,11 @@ pub(crate) fn decide(
         .as_ref()
         .and_then(|provenance| provenance.cache_key().map(str::to_owned));
     verdict.set_cache_key(key);
+    verdict.set_browser(
+        run.provenance
+            .as_ref()
+            .and_then(input::Provenance::browser_id),
+    );
     let meters = run_meters(&run);
     if let (Some(meters), Some(provenance)) = (&meters, run.provenance.as_mut()) {
         provenance.set_meters(meters);

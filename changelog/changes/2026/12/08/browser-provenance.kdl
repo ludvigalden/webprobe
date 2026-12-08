@@ -1,0 +1,13 @@
+change browser-provenance {
+    summary "Name the resolved browser's engine and version in the result summary"
+    category added
+    impact public
+    touches "pkg/rs/report" "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "41d3a057c4738abfffec78e7a08a68d9df888703"
+    detail """
+        run.json's browser record carries engine, and result.json's summary and a \
+        session's summary carry browser {engine, version} copied from it: null when no \
+        browser was resolved, each field null where unknown, so an override binary is \
+        never guessed from its name.
+        """
+}

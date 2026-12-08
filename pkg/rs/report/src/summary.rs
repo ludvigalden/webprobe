@@ -29,6 +29,22 @@ pub enum LeakScan {
     NotApplicable,
 }
 
+/// The browser a run resolved, as its record is self-describing: the
+/// engine family and the build's version. Each is `None` where it is
+/// not known, as for a binary named by an override; nothing is guessed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct BrowserId {
+    pub engine: Option<String>,
+    pub version: Option<String>,
+}
+
+impl BrowserId {
+    pub fn new(engine: Option<String>, version: Option<String>) -> Self {
+        Self { engine, version }
+    }
+}
+
 /// Run facts the outcome model does not hold: identity, timing, grant
 /// and evidence locations. Leak fields stay `None` until the leak scan
 /// fills them.
@@ -55,6 +71,9 @@ pub struct RunMeta {
     /// what a persistent profile carried out of the run. `None` for
     /// every run that reused no profile.
     pub jar_fingerprint: Option<Vec<String>>,
+    /// The resolved browser, where the verb has it at hand (a session
+    /// does); the run verb fills it where the run is decided.
+    pub browser: Option<BrowserId>,
 }
 
 /// The run-level tallies.
@@ -179,6 +198,10 @@ pub struct Summary {
     /// The memoisation key, `null` where no sound key exists; filled
     /// where the run is decided (`VerdictRecord::set_cache_key`).
     pub cache_key: Option<String>,
+    /// The resolved browser's engine and version, `None` where the
+    /// verb resolved no browser; filled where the run is decided
+    /// (`VerdictRecord::set_browser`).
+    pub browser: Option<BrowserId>,
 }
 
 impl RunMeta {
@@ -208,6 +231,7 @@ impl RunMeta {
             leak_scan: None,
             secrets_bound: None,
             jar_fingerprint: None,
+            browser: None,
         }
     }
 }
@@ -339,6 +363,7 @@ impl Run {
             captures: manifest,
             meters: None,
             cache_key: None,
+            browser: meta.browser,
         };
         Ok((verdict, summary))
     }

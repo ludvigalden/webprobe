@@ -248,7 +248,10 @@ fn acted(
             .map_or(tier::FRESH_MS, |ms| ms.min(tier::FRESH_MS)),
         include_failures: args.include_failures,
     };
-    let pinned_real = contain::real_dir(&trees.pinned)?;
+    let pinned_real = match trees.pinned_to_read() {
+        Some(dir) => contain::real_dir(dir)?,
+        None => None,
+    };
     if let (Some(runs), Some(pinned)) = (runs_real, &pinned_real)
         && (contain::at_or_under(pinned, runs) || contain::at_or_under(runs, pinned))
     {
@@ -259,7 +262,7 @@ fn acted(
         )));
     }
     let (mut entries, logs) = match runs_real {
-        Some(root) => scan(root)?,
+        Some(root) => scan(root, trees.lock_in_runs)?,
         None => (Vec::new(), 0),
     };
     // Liveness is proved before any tier, and through the ledger only:
@@ -333,7 +336,7 @@ fn acted(
 /// Every runs-root entry, contained. A single escape fails the whole
 /// plan before anything is judged, so nothing is ever deleted beside
 /// it. Prune logs are counted, never entries.
-fn scan(root: &Path) -> Result<(Vec<Entry>, usize), Failure> {
+fn scan(root: &Path, lock_in_runs: bool) -> Result<(Vec<Entry>, usize), Failure> {
     let mut entries = Vec::new();
     let mut escapes = Vec::new();
     let mut logs = 0;
@@ -352,6 +355,9 @@ fn scan(root: &Path) -> Result<(Vec<Entry>, usize), Failure> {
             fs::symlink_metadata(&path).map_err(|error| contain::io_failure(&path, &error))?;
         if meta.is_file() && name.starts_with(log::PREFIX) && name.ends_with(log::SUFFIX) {
             logs += 1;
+            continue;
+        }
+        if lock_in_runs && meta.is_file() && name == contain::LOCK_NAME {
             continue;
         }
         let bytes = contain::size(&path)?;

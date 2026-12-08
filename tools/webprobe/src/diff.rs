@@ -47,10 +47,8 @@ fn compared(run_a: &str, run_b: &str) -> Result<VerdictRecord, Failure> {
 /// must be a directory, or the artifact is absent.
 fn resolve(operand: &str) -> Result<PathBuf, String> {
     let path = if prune::ulid_name(operand).is_some() {
-        crate::input::state_home()
+        crate::input::runs_root()
             .map_err(|failure| failure.message)?
-            .join("webprobe")
-            .join("runs")
             .join(operand)
     } else {
         PathBuf::from(operand)

@@ -178,6 +178,18 @@ It is `run.json` `cache_key`, `result.json` `verdict.summary.cache_key`,
 and the `cache_key` of a session `run` result; the session summary has
 none. A key is never derived from a secret.
 
+## `browser`
+
+`run.json` `browser.engine` and `browser.version`, and
+`verdict.summary.browser` (`{engine, version}`), say which build ran,
+so a run record is self-describing. `engine` is `chromium` (the full
+class, including the headless shell), `firefox`, `webkit` or
+`lightpanda`; `version` is the managed build's version. Each is `null`
+where it is not known, as for a binary named by `--browser-path` or
+`--light-binary`, never a guess. `summary.browser` itself is `null` for
+a verb that resolved no browser (`vet`, or a run refused before
+resolution). The session summary carries the same object.
+
 ## Meters
 
 `run.json` `meters` and `verdict.summary.meters` hold what the run cost

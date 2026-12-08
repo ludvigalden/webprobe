@@ -10,23 +10,49 @@ use std::path::{Path, PathBuf};
 
 use crate::Failure;
 
-/// The lock beside the two trees; never unlinked.
-const LOCK_NAME: &str = "retention.lock";
+/// The retention lock; never unlinked. It sits beside the two trees
+/// under `<state>/webprobe`, or inside the runs root when `--runs-dir`
+/// or `WEBPROBE_RUNS_DIR` chose it, so a chosen root holds everything
+/// `prune` and `runs rm` write. Scans and counts skip it there.
+pub(crate) const LOCK_NAME: &str = "retention.lock";
 
-/// The two trees under `<state>/webprobe`.
+/// The two trees: the runs root, and `pinned/` under
+/// `<state>/webprobe`.
 pub(crate) struct Trees {
-    base: PathBuf,
+    /// Where the lock lives.
+    lock_dir: PathBuf,
+    /// Whether the lock lives inside the runs root.
+    pub(crate) lock_in_runs: bool,
     pub(crate) runs: PathBuf,
-    pub(crate) pinned: PathBuf,
+    /// `None` only where a chosen runs root is in use and the state
+    /// directory cannot be named; the pinned tree is then unreachable.
+    pinned: Option<PathBuf>,
+    why_no_pinned: Option<String>,
 }
 
 pub(crate) fn trees() -> Result<Trees, Failure> {
-    let base = crate::input::state_home()?.join("webprobe");
-    Ok(Trees {
-        runs: base.join("runs"),
-        pinned: base.join("pinned"),
-        base,
-    })
+    let runs = crate::input::runs_root()?;
+    let chosen = crate::input::runs_dir_chosen();
+    match crate::input::state_home() {
+        Ok(home) => {
+            let base = home.join("webprobe");
+            Ok(Trees {
+                lock_dir: if chosen { runs.clone() } else { base.clone() },
+                lock_in_runs: chosen,
+                runs,
+                pinned: Some(base.join("pinned")),
+                why_no_pinned: None,
+            })
+        }
+        Err(failure) if chosen => Ok(Trees {
+            lock_dir: runs.clone(),
+            lock_in_runs: true,
+            runs,
+            pinned: None,
+            why_no_pinned: Some(failure.message),
+        }),
+        Err(failure) => Err(failure),
+    }
 }
 
 /// The held retention lock; released when dropped.
@@ -35,11 +61,27 @@ pub(crate) struct Lock {
 }
 
 impl Trees {
+    /// The pinned tree, for a verb that writes it: refused by name
+    /// when the state directory cannot be named.
+    pub(crate) fn pinned_for_write(&self) -> Result<&Path, Failure> {
+        self.pinned.as_deref().ok_or_else(|| {
+            Failure::infra(format!(
+                "the pinned tree needs the state directory: {}",
+                self.why_no_pinned.as_deref().unwrap_or("unavailable")
+            ))
+        })
+    }
+
+    /// The pinned tree to read, `None` where it cannot be named.
+    pub(crate) fn pinned_to_read(&self) -> Option<&Path> {
+        self.pinned.as_deref()
+    }
+
     /// Take the retention lock without waiting: a second `prune
     /// --apply` or `runs pin` is refused, never queued behind the first.
     pub(crate) fn lock(&self) -> Result<Lock, Failure> {
-        make_dir(&self.base)?;
-        let path = self.base.join(LOCK_NAME);
+        make_dir(&self.lock_dir)?;
+        let path = self.lock_dir.join(LOCK_NAME);
         let file = OpenOptions::new()
             .read(true)
             .write(true)

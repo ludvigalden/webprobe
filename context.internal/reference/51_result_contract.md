@@ -340,6 +340,19 @@ Where it appears:
 
 ---
 
+## 6a. `browser` provenance (W11.5)
+
+A run record names the build that produced it. `run.json` `browser` (`browsers/resolve.rs` `Resolved::record`) gains `engine`, the token `cache_key` already pins (`chromium` for the chromium and headless-shell kinds, otherwise the kind's spelling: `firefox`, `webkit`, `lightpanda`). Beside the existing `version`, the summary copies both:
+
+```json
+"summary": { ..., "browser": { "engine": "chromium", "version": "139.0.7258.66" } }
+```
+
+- `summary.browser` is `null` when the verb resolved no browser (`vet`, or a run refused before resolution). It is never absent.
+- Inside it, `engine` and `version` are each `null` where unknown: a `--browser-path` or `--light-binary` override has no installed kind, so neither is known, and none is derived from the file name or a version probe. A value is copied from the resolved record, never fabricated.
+- A session's `summary` event carries the same object, filled from the session's resolved browser. A session's `ready` line gains `run_dir`, the absolute path of its run directory (the same string as the older `artifacts`). A session's `result` events carry no `browser`: it is a property of the whole run, and `ready.browser` already reports it per session.
+- Both values are build identifiers, not text from a page, and carry no secret.
+
 ## 7. Artifact record extension (W4.4)
 
 `Artifact` gains `bytes`, `media_type`, `url` and `suggested_name`. Every kind carries `bytes` and `media_type`. Only `download` writes `url` and `suggested_name` to the wire.
@@ -376,8 +389,8 @@ Every change in sections 1 through 7 adds a field, a key, a file or a code. None
 |---|---|
 | step event | `observed_truncated` (capture steps only); artifact `bytes` and `media_type`; download artifact `url` and `suggested_name` |
 | verdict | `retryable` |
-| summary | `captures`, `meters` and `cache_key`, appended after `jar_fingerprint` (`json.rs:526`) |
-| `run.json` | `meters`, `cache_key`, `retryable` |
+| summary | `captures`, `meters`, `cache_key` and `browser`, appended after `jar_fingerprint` (`json.rs:526`) |
+| `run.json` | `meters`, `cache_key`, `retryable`, `browser.engine` |
 | run tree | `captures/`, `captures.ndjson`, `net/summary.json` |
 | session | `hello.max_inline_capture_bytes`, `init.capture_storage`, `ready.meters`, and `result.retryable`, `result.captures`, `result.meters` and `result.cache_key` (`commands.rs:565`, `:595`) |
 

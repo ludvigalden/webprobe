@@ -49,9 +49,50 @@ pub(crate) fn state_home() -> Result<PathBuf, Failure> {
     }
 }
 
+/// The environment form of `--runs-dir`.
+pub(crate) const RUNS_DIR_ENV: &str = "WEBPROBE_RUNS_DIR";
+
+static RUNS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Choose the runs root for this process: the `--runs-dir` flag, else
+/// `WEBPROBE_RUNS_DIR`, else nothing (the state directory decides). A
+/// relative or empty path is refused, never resolved against the
+/// working directory and never replaced by the default.
+pub(crate) fn choose_runs_dir(flag: Option<PathBuf>) -> Result<(), String> {
+    let (source, dir) = match flag {
+        Some(dir) => ("--runs-dir".to_owned(), dir),
+        None => match std::env::var_os(RUNS_DIR_ENV) {
+            None => return Ok(()),
+            Some(value) => (RUNS_DIR_ENV.to_owned(), PathBuf::from(value)),
+        },
+    };
+    if !dir.is_absolute() {
+        return Err(format!(
+            "{source}: {:?} is not an absolute path; the runs directory is never resolved \
+             against the working directory",
+            dir
+        ));
+    }
+    let _ = RUNS_DIR.set(dir);
+    Ok(())
+}
+
+/// Whether the runs root was chosen by `--runs-dir` or its variable.
+pub(crate) fn runs_dir_chosen() -> bool {
+    RUNS_DIR.get().is_some()
+}
+
+/// The runs root: the chosen directory, else `<state>/webprobe/runs`.
+pub(crate) fn runs_root() -> Result<PathBuf, Failure> {
+    match RUNS_DIR.get() {
+        Some(dir) => Ok(dir.clone()),
+        None => Ok(state_home()?.join("webprobe").join("runs")),
+    }
+}
+
 /// Create the run tree under the run id.
 pub(crate) fn create_tree(id: &str) -> Result<RunTree, Failure> {
-    let runs = state_home()?.join("webprobe").join("runs");
+    let runs = runs_root()?;
     RunTree::create(&runs, id).map_err(|error| persisted(&error.to_string()))
 }
 
@@ -272,6 +313,18 @@ impl Provenance {
     /// The key as recorded.
     pub(crate) fn cache_key(&self) -> Option<&str> {
         self.value["cache_key"].as_str()
+    }
+
+    /// The resolved browser's engine and version as the record holds
+    /// them, `None` where no browser was resolved; each is `None`
+    /// where it is not known.
+    pub(crate) fn browser_id(&self) -> Option<webprobe_report::BrowserId> {
+        let browser = self.value.get("browser").filter(|b| b.is_object())?;
+        let text = |key: &str| browser.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        Some(webprobe_report::BrowserId::new(
+            text("engine"),
+            text("version"),
+        ))
     }
 
     /// How many required captures the run executed.
