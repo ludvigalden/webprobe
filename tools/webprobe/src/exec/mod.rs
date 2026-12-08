@@ -78,11 +78,12 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
                     || message.contains("history has no entry")),
             )
         }
-        Code::SourceUnavailable => Some(
-            !(message.contains("source watch was not armed")
-                || message.contains("no response of the current document")
-                || message.contains("not base64")),
-        ),
+        // Only a failed body request is transient; every other cause
+        // keeps the code's final default, so a new message cannot turn
+        // retryable by omission.
+        Code::SourceUnavailable => message
+            .contains(webprobe_driver::SOURCE_CALL_FAILED)
+            .then_some(true),
         _ => None,
     }
 }

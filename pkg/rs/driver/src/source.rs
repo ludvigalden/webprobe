@@ -12,6 +12,10 @@ use crate::Error;
 use crate::page::{CdpPage, HtmlOptions, PageError, SourceBody};
 use crate::transport::Event;
 
+/// The prefix of a source failure the browser connection caused: the
+/// only `source-unavailable` cause a retry can cure.
+pub const SOURCE_CALL_FAILED: &str = "the body request to the browser failed";
+
 /// How many frames the watch keeps a document response for: one per
 /// frame, the newest, so a frame's reloads overwrite each other.
 const KEEP: usize = 64;
@@ -239,7 +243,9 @@ impl CdpPage {
                 "Network.getResponseBody",
                 json!({ "requestId": request_id }),
             )
-            .map_err(|error| PageError::SourceUnavailable(error.to_string()))?;
+            .map_err(|error| {
+                PageError::SourceUnavailable(format!("{SOURCE_CALL_FAILED}: {error}"))
+            })?;
         let Some(body) = answer.get("body").and_then(Json::as_str) else {
             return Err(PageError::SourceUnavailable(
                 "the browser answered no body for the document".to_owned(),

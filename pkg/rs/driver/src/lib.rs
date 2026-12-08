@@ -47,6 +47,7 @@ pub use page::{
     AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo, HtmlOptions,
     ListField, PageError, Scroll, SourceBody,
 };
+pub use source::SOURCE_CALL_FAILED;
 pub use tlsfront::TlsFront;
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};
 pub use waits::GuardEvent;
