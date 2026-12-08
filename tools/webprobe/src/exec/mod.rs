@@ -1253,6 +1253,11 @@ impl Interp<'_, '_> {
                 ),
             ),
             webprobe_provider::Outcome::Timeout(why) => {
+                // A session wait the client cancelled, or that outlived
+                // its command's own deadline, ended early: it folds into
+                // exactly the failure the step boundary produces, as a
+                // cancelled driver wait does.
+                self.interrupted()?;
                 Err(self.provider_infra(detail, Code::ProviderTimeout, why))
             }
             webprobe_provider::Outcome::Unreachable(why) => {

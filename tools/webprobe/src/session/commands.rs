@@ -188,6 +188,10 @@ pub(super) struct Runner<'a> {
     pub(super) serve_bindings: Vec<(String, String)>,
 }
 
+/// How often a provider callback's wait looks for a cancel or a
+/// deadline that ends it early.
+const PROVIDER_WAIT_SLICE: Duration = Duration::from_millis(200);
+
 /// The host path an inline jar's `load-cookies` step names. It is no
 /// file: the bytes come off the wire, and the step's own record says
 /// where they came from.
@@ -431,9 +435,8 @@ impl Runner<'_> {
         self.deadline_ms = None;
         self.is_run = false;
         self.command_key = None;
-        self.cancelled.insert(id.to_owned());
         let reason = format!("cancelled: the client cancelled `{id}` before it started");
-        Some(self.result(
+        let status = self.result(
             id,
             Status::Interrupted,
             reason.clone(),
@@ -443,7 +446,11 @@ impl Runner<'_> {
                 "cancelled": true,
             }),
             0,
-        ))
+        );
+        if status == Status::Interrupted {
+            self.cancelled.insert(id.to_owned());
+        }
+        Some(status)
     }
 
     /// A `cancel`'s own result, after its target's: `applied` says
@@ -879,7 +886,8 @@ impl Runner<'_> {
                 run.cancel.trip(webprobe_driver::CancelState::Cancel);
             }
         }
-        // The command's own deadline counts from its arrival; what is
+        // The command's own deadline counts from when the command
+        // started (it was taken off the queue, before vetting); what is
         // left of it arms a watchdog that ends with the walk.
         let watchdog = match self.deadline_ms {
             None => None,
@@ -905,7 +913,7 @@ impl Runner<'_> {
             None => Err(Failure::infra("the session's browser is gone".to_owned())),
         };
         drop(watchdog);
-        {
+        let overran = {
             // Whatever reached this command after its last boundary is
             // spent with it: no flag it left may cut the next one short.
             let mut run = interrupt::lock(self.shared);
@@ -913,10 +921,24 @@ impl Runner<'_> {
             if run.session_cancel.as_deref() == Some(id) {
                 run.session_cancel = None;
             }
-            if run.session_command_deadline.as_deref() == Some(id) {
+            let flagged = run.session_command_deadline.as_deref() == Some(id);
+            if flagged {
                 run.session_command_deadline = None;
             }
-        }
+            flagged
+                || self.deadline_ms.is_some_and(|ms| {
+                    self.command_started
+                        .is_some_and(|at| at.elapsed() >= Duration::from_millis(ms))
+                })
+        };
+        // The deadline is checked at each step boundary, so a last step
+        // that outlived it (a long navigation, a provider call) ends the
+        // walk as if it had passed: the command fails closed as
+        // `command-timeout`, never `pass`.
+        let walked = match walked {
+            Ok(_) if overran => Err(Failure::command_timeout(id)),
+            other => other,
+        };
         if let Some(page) = self.page.as_mut() {
             page.park_current();
         }
@@ -963,9 +985,6 @@ impl Runner<'_> {
                     crate::SessionAbort::No => (Status::Infra, None),
                 };
                 let cancelled = abort == crate::SessionAbort::Cancelled;
-                if cancelled {
-                    self.cancelled.insert(id.to_owned());
-                }
                 let message = failure.message.clone();
                 let mut extra = json!({
                     "precedence_reason": message,
@@ -975,7 +994,11 @@ impl Runner<'_> {
                 if let Some(code) = cause {
                     extra["cause"] = json!(code.spelling());
                 }
-                self.result(id, status, message.clone(), extra, elapsed)
+                let status = self.result(id, status, message.clone(), extra, elapsed);
+                if cancelled && status == Status::Interrupted {
+                    self.cancelled.insert(id.to_owned());
+                }
+                status
             }
         }
     }
@@ -1216,6 +1239,11 @@ impl Runner<'_> {
                 target.insert(name.clone(), value.clone());
             }
         }
+        // Only a result that is still interrupted says it was cancelled:
+        // one the transcript turned into a failure says what it is.
+        if status != Status::Interrupted {
+            body["cancelled"] = json!(false);
+        }
         if let Some(meters) = meters
             && let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(&meters))
         {
@@ -1429,16 +1457,41 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
         // `recv_deadline` is unstable; the remaining time is the stable
         // spelling of the same bound, and `recv_timeout` never wakes
         // spuriously.
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let answered = if remaining.is_zero() {
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        } else {
-            recv.recv_timeout(remaining)
+        // The wait goes in slices, so a cancel of the running command,
+        // its own `deadline_ms` or the session's timeout ends it within
+        // a slice instead of at the call's own deadline.
+        let mut ended = None;
+        let answered = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+            }
+            match recv.recv_timeout(remaining.min(PROVIDER_WAIT_SLICE)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                other => break other,
+            }
+            let run = interrupt::lock(self.shared);
+            let mine = |flag: &Option<String>| flag.is_some() && *flag == command;
+            if run.session_deadline {
+                ended = Some("the session's timeout passed");
+            } else if mine(&run.session_command_deadline) {
+                ended = Some("the command's deadline_ms passed");
+            } else if mine(&run.session_cancel) {
+                ended = Some("the client cancelled the command");
+            }
+            if ended.is_some() {
+                break Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+            }
         };
         interrupt::lock(self.shared).provider_answer = None;
-        match answered {
-            Ok(answer) => webprobe_provider::callback::outcome_of(&id, answer),
-            Err(_) => webprobe_provider::Outcome::Timeout(format!(
+        match (answered, ended) {
+            (Ok(answer), _) => webprobe_provider::callback::outcome_of(&id, answer),
+            // The interpreter folds this into the abort the flag names.
+            (Err(_), Some(why)) => webprobe_provider::Outcome::Timeout(format!(
+                "the wait for a provide for `{}` ended: {why}",
+                call.provider
+            )),
+            (Err(_), None) => webprobe_provider::Outcome::Timeout(format!(
                 "the client answered no provide for `{}` within {} ms",
                 call.provider, call.timeout_ms
             )),
