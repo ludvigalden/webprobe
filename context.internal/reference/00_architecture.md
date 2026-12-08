@@ -69,10 +69,22 @@ library decides. The binary's hooks: the read copy read under the
 schema written to a private directory (`Reader`), `StdFs`, the lease's
 budget probe (`BudgetSource`, asked only when a document reserves
 something), and the provider manifest (`ProviderCheck`); its policy
-allows everything. An embedding host supplies its own: `NoFs` refuses
-every host read as `host-file-missing`, a `VetPolicy` refuses what it
-does not allow as `policy-denied` naming the item, and a `SiteOrigin`
-places every site of an embedded subtree in the file it is written in.
+is `VetPolicy::ALLOW_ALL`. An embedding host supplies its own, and the
+library fails closed where it supplies none: `VetRequest::new` starts
+from `VetPolicy::deny_all()`, no `ProviderCheck` refuses every
+`provider` step as `provider-undeclared`, and no budget judges none.
+`NoFs` refuses every host read as `host-file-missing`; a filesystem
+that does not resolve links (`HostFs::resolves_links`) cannot judge a
+symlinked import, so every `import` is refused as `policy-denied`. A
+`VetPolicy` refuses what it does not allow as `policy-denied` naming
+the item, before lowering, so a denied path is never probed; its
+`max_reserve` caps the reservation the lease would take, per field the
+larger of the declared `reserve` and the class default. A
+`SiteOrigin` places every site of an embedded subtree in the file it
+is written in. `accepted` is the report's only acceptance signal, and
+its `Debug` never prints a host value. The map's `webprobe.vet-wasi`
+check builds `webprobe-vet` for `wasm32-wasip1`, so `relmap check`
+fails when the library stops building for WASI.
 The session's segment vet uses the library's pieces (`HostFs`, the
 host-read pass) with its own lowering of a segment.
 
