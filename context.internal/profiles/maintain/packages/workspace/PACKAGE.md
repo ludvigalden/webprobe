@@ -122,5 +122,8 @@ Under `context.internal/reference/`:
   the pinned engine builds — `30_browser_classes.md`
 - the admission model behind the queue: budget, smoothing, hysteresis,
   bypass, learned peaks — `40_lease_queue.md`
+- what webprobe takes on for loam (extraction mode, capture artifacts,
+  meters, the session wire, the vet library, the schema contract) and
+  the decisions that bind it — `50_loam_prerequisites.md`
 - pre-port notes on this repository's development, dated and preserved
   verbatim where the current pages supersede them — `archive/`

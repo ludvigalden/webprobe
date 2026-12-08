@@ -13,6 +13,7 @@ what they are, and what webprobe deliberately does not do.
 | webprobe is a standalone CLI whose only first-party dependency is kdlith | It reimplements what it borrowed from earlier in-house browser tooling (the lease/queue semantics, an interaction step grammar) and keeps no compatibility with their formats; none is a crate, subprocess or runtime dependency. |
 | One document format covers work tests, extraction and control flow | Scrapes and tests share the vocabulary, the class rule and the exit table. |
 | No product behavior in webprobe | No built-in providers, prologues or product data. Consumers plug in through providers and imported fragments. |
+| No robots layer | webprobe neither reads `robots.txt` nor refuses a URL for it. Whether a fetch honours it is the declarer's choice, as identity and proxy are: webprobe passes the declared stance through and judges none of them. A silent robots layer would make a document's outcome depend on a policy it never declared. |
 | webprobe is the host's sole browser arbiter | Its queue admits every browser of either class on the host; there is no coexistence with another lease ledger. |
 | Raw CDP behind one driver abstraction, not a Playwright wrapper | A hand-rolled thin client over a vendored protocol subset with generated types, on one reader thread per connection (`tungstenite`, no async runtime). |
 
@@ -60,7 +61,7 @@ what they are, and what webprobe deliberately does not do.
 | Decision | Consequence |
 |---|---|
 | The exit table and its precedence are data in the report crate | Error outranks fail: a run with one FAIL and one error exits 3, because part of the document went unchecked. |
-| Every document needs a check | Zero check sites is a vet refusal; zero executed is exit 5; captures never count, so capture-only scrapes are refused. |
+| Every document needs a check, or a declared extract purpose with a required capture | Re-decided 2026-12-07 for extraction (`50_loam_prerequisites.md`, W1). Without `purpose extract`, zero check sites is a vet refusal and captures never count, so an undeclared capture-only scrape is still refused. With it, the document must hold a required capture site (a content read with `as=`, a `download`, a `screenshot as=` or an `http save-body=#true`, none of them `optional`) or is refused, and `purpose extract` must give a `reason=`; a run in which no required capture executed is exit 5, whatever checks ran. An empty `list` stays a value unless `min=` says otherwise. The purpose is document-only, never a flag. Until W1 lands, the schema has no `purpose` and the earlier rule holds. |
 | Exactly four elision classes | Duration waits, `optional` misses, skipped matrix cells, `eval`/`init-script` uses; declared per step, counted, never changing the code alone. `forbid` in the header is the strictness lever; there is no `--warn-as-fail`. |
 | An `optional` miss scopes to its own step | The walk continues against the page as it actually is; only a step error stops the rest of its page. |
 | Every timeout names its subject | `step-timeout`, `session-timeout`, `lease-timeout`, `provider-timeout`, `external-tool-timeout`, `run-timeout`; loop exhaustion is `bound-exhausted` (3), never a FAIL, since an exhausted loop judged nothing. |
