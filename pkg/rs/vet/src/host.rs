@@ -27,7 +27,10 @@ pub struct HostRead {
 
 /// The value a values read binds, before the interpreter makes it one
 /// of its own.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Its `Debug` shows the kind and size only, never the content: a host
+/// file can hold secrets, and a report or a log may print it.
+#[derive(Clone, PartialEq)]
 pub enum HostValue {
     /// One string: a `read-file` as text (lossy UTF-8), a `const-from`
     /// pattern's group.
@@ -41,8 +44,23 @@ pub enum HostValue {
     Paths(Vec<String>),
 }
 
-/// What a host read hands the interpreter.
-#[derive(Clone, Debug)]
+impl std::fmt::Debug for HostValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HostValue::Text(text) => write!(f, "Text({} bytes)", text.len()),
+            HostValue::Lines(lines) => write!(f, "Lines({} lines)", lines.len()),
+            HostValue::Json(value) => {
+                let size = serde_json::to_vec(value).map_or(0, |bytes| bytes.len());
+                write!(f, "Json({size} bytes)")
+            }
+            HostValue::Paths(paths) => write!(f, "Paths({} paths)", paths.len()),
+        }
+    }
+}
+
+/// What a host read hands the interpreter. Its `Debug` shows the kind
+/// and size only, as [`HostValue`]'s does.
+#[derive(Clone)]
 enum Taken {
     /// The bound value of a values read.
     Value(HostValue),
@@ -51,6 +69,16 @@ enum Taken {
     /// An `upload` file, handed to the browser by path; its digest is
     /// what the interpreter checks the file against.
     Upload,
+}
+
+impl std::fmt::Debug for Taken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Taken::Value(value) => write!(f, "Value({value:?})"),
+            Taken::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+            Taken::Upload => f.write_str("Upload"),
+        }
+    }
 }
 
 /// Every host read of a document, keyed by its site and its path as

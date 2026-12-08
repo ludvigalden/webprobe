@@ -260,10 +260,24 @@ pub struct VetReport {
 }
 
 /// An accepted document: its plan and what vet read for it.
-#[derive(Debug)]
+///
+/// Its `Debug` shows the plan's facts and the host reads' sites, verbs
+/// and sizes, never a value the document holds or a host file gave.
 pub struct Accepted {
     pub plan: Plan,
     pub hosts: HostReads,
+}
+
+impl std::fmt::Debug for Accepted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Accepted")
+            .field("class", &self.plan.class())
+            .field("purpose", &self.plan.purpose())
+            .field("check_sites", &self.plan.check_sites())
+            .field("capture_sites", &self.plan.capture_sites())
+            .field("hosts", &self.hosts)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The facts of a lowered document the verdict reports.

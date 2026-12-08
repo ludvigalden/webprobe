@@ -11,7 +11,9 @@ pub const FORMAT: &str = "webprobe-cookie-jar/1";
 /// whose domain starts with a dot is a domain cookie and is written by
 /// its domain; any other is host-only and is written by its URL, so the
 /// restored cookie matches exactly the hosts the saved one did.
-#[derive(Clone, Debug, PartialEq)]
+///
+/// Its `Debug` shows the cookie's value by length only.
+#[derive(Clone, PartialEq)]
 pub struct JarCookie {
     pub name: String,
     pub value: String,
@@ -24,6 +26,22 @@ pub struct JarCookie {
     /// When the cookie expires, in seconds since the epoch; `None` is a
     /// session cookie.
     pub expires: Option<f64>,
+}
+
+impl std::fmt::Debug for JarCookie {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JarCookie")
+            .field("name", &self.name)
+            .field("value", &format_args!("<{} bytes>", self.value.len()))
+            .field("url", &self.url)
+            .field("domain", &self.domain)
+            .field("path", &self.path)
+            .field("secure", &self.secure)
+            .field("http_only", &self.http_only)
+            .field("same_site", &self.same_site)
+            .field("expires", &self.expires)
+            .finish()
+    }
 }
 
 /// The cookies of a jar file, or why it is not one.
