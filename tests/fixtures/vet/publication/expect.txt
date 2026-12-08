@@ -1,0 +1,8 @@
+# Publication cases: the schema as a consumer takes it, through the
+# built binary and kdlith (see the harness's publication module).
+# case                    exit  codes  options
+digest-agreement.txt       0    -      check=digest
+out-files.txt              0    -      check=out
+out-refusals.txt           0    -      check=refusals
+roundtrip.txt              0    -      check=roundtrip
+compat-documents.txt       0    -      check=compat

@@ -1,0 +1,2 @@
+# `kdlith vet` compiles the written-out schema and vets documents under
+# an unrelated project with `--source webprobe=DIR`.

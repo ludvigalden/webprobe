@@ -1,0 +1,13 @@
+# The exit table: each process exit code and its name, in ascending
+# order. The codes and their names are part of the schema's
+# compatibility contract; a code is never removed, renumbered or
+# renamed within a schema version.
+0 pass
+1 fail
+2 invalid
+3 error
+4 infra
+5 vacuous
+6 usage
+130 interrupted
+143 interrupted

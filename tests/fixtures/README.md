@@ -278,6 +278,26 @@ ships. Every document in it is accepted under the schema's current
 version, and stays accepted for as long as that version stands; a
 document that needs editing, or a row that stops expecting exit 0, is a
 breaking schema change (`context.internal/reference/20_kdlith_integration.md`).
+`contract/` holds lists the build's own tables must still equal, entry
+for entry and in order: the plan's refusal-code spellings
+(`plan-codes.txt`), each runtime code with its exit and whether a retry
+may differ (`report-codes.txt`) and the exit table (`exit-codes.txt`).
+They are the schema's compatibility contract, so a line edited other
+than by appending one is a breaking change. The `mutate=` cases run the
+same comparison against a list changed on purpose and pass only when
+the comparison finds it, so the check is shown able to fail.
+
+`publication/` checks the schema as a consumer takes it, through the
+built binary and `kdlith` (the harness is given the tool the map
+provides as `--kdlith`): `digest-agreement.txt` (`schema --digest`,
+`hello.schema`, `capabilities.schema_digest`, `--version --json` and
+the `kdlith sources` digest of `schema --out` all name one digest),
+`out-files.txt`, `out-refusals.txt` (`--out` into a non-empty or
+non-directory path is refused), `roundtrip.txt` (`kdlith vet` over a
+document in an unrelated project, with `--source webprobe=DIR`) and
+`compat-documents.txt` (every document of `schema/compat/` is listed
+and stays accepted).
+
 `accept/recipes/` mirrors the six recipe fragments the context module
 ships (`context/profiles/testing/packages/recipes/`, mirrored so the
 vet suite proves every shipped recipe still accepts), and

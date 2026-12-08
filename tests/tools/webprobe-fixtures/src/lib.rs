@@ -3,11 +3,13 @@
 
 mod browser;
 pub mod cdpstub;
+mod contract;
 mod lease;
 mod levels;
 mod manifest;
 mod policy;
 mod prune;
+mod publication;
 mod redaction;
 mod report;
 mod run;
@@ -59,6 +61,9 @@ struct Cli {
     /// The report replay tool to exercise
     #[arg(long, value_name = "PATH", required_unless_present = "list")]
     replay: Option<PathBuf>,
+    /// The `kdlith` executable the publication cases run
+    #[arg(long, value_name = "PATH")]
+    kdlith: Option<PathBuf>,
     /// The vet fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/vet")]
     suite: PathBuf,
@@ -66,6 +71,10 @@ struct Cli {
     /// run as the vet suite's `accept` category
     #[arg(long, value_name = "DIR", default_value = "schema/compat")]
     compat: PathBuf,
+    /// The repository's schema directory, which the publication cases
+    /// compare `webprobe schema --out` with
+    #[arg(long, value_name = "DIR", default_value = "schema")]
+    schema: PathBuf,
     /// The report fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/report")]
     report_suite: PathBuf,
@@ -212,6 +221,16 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .compat
         .canonicalize()
         .map_err(|error| format!("{}: {error}", cli.compat.display()))?;
+    let schema_dir = cli
+        .schema
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.schema.display()))?;
+    if let Some(kdlith) = &cli.kdlith {
+        let kdlith = kdlith
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", kdlith.display()))?;
+        publication::use_kdlith(kdlith);
+    }
     let replay = replay
         .canonicalize()
         .map_err(|error| format!("{}: {error}", replay.display()))?;
@@ -274,7 +293,7 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     let mut per_category: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     for (index, case) in selected.iter().enumerate() {
         let dir = scratch.join(format!("case-{index:03}"));
-        let outcome = one(&binary, &fault_so, &suite, case, &dir);
+        let outcome = one(&binary, &schema_dir, &fault_so, &suite, case, &dir);
         let tally = per_category.entry(&case.category).or_default();
         tally.0 += 1;
         match outcome {
@@ -413,6 +432,7 @@ const LEVELS: [&str; 4] = ["quiet", "steps", "trace", "debug"];
 /// scratch, and every run must meet the same expectation.
 fn one(
     binary: &Path,
+    schema: &Path,
     fault_so: &Option<PathBuf>,
     suite: &Path,
     case: &Case,
@@ -420,6 +440,13 @@ fn one(
 ) -> Result<String, String> {
     if case.category == library::CATEGORY {
         return library::one(suite, case, dir);
+    }
+    if case.category == contract::CATEGORY {
+        return contract::one(suite, case);
+    }
+    if case.category == publication::CATEGORY {
+        let inputs = publication::Inputs { binary, schema };
+        return publication::one(&inputs, suite, case, dir);
     }
     match case.option("levels") {
         None => {

@@ -5,6 +5,14 @@ repo webprobe {
     // No unit tests by policy: the fixture suites below are the tests,
     // and cargo test over the workspace runs none.
     disable rust.test
+    // The fixture harness is the engine of the suites below, not a unit
+    // test: its modules read the corpora and run the built binary.
+    tests allow "tests/tools/webprobe-fixtures/src/contract.rs" \
+            reason="harness module: compares the committed code lists with the build"
+    tests allow "tests/tools/webprobe-fixtures/src/publication.rs" reason="""
+        harness module: runs the built schema verb and kdlith over the written-out \
+        schema
+        """
     // The release workflow is linted by actionlint and planned by act,
     // as relmap's own are, neither needing a container runtime.
     enable core.shell-lint core.taplo-format core.yaml-lint \
@@ -102,14 +110,18 @@ repo webprobe {
         // compatibility corpus, the vet suite's `accept` category; the
         // other directories under tests/fixtures are the other suites'.
         inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                "tests/fixtures/prune/**" "schema/compat/**"
+                "tests/fixtures/prune/**" "schema/**"
         run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" \
-                "--replay" "{capture.build.webprobe-report-replay}" "{cases}" {
+                "--replay" "{capture.build.webprobe-report-replay}" "--kdlith" "{tool.kdlith}" \
+                "{cases}" {
             ok 0
             findings 1
             parse webprobe.cases
         }
         needs rust.build
+        // The publication cases check the schema the binary writes out
+        // with kdlith, the tool the map provides, found on PATH.
+        needs-tool core.kdlith
     }
     // The harness lists its own cases, from the same manifests it runs
     // them from, so a new category or a new row is a case with no map
