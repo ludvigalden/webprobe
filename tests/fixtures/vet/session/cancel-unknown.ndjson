@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"cancel-unknown"}
+{"v":1,"id":"k1","type":"cancel","target":"never-sent"}

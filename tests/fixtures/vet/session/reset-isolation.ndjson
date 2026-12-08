@@ -1,0 +1,8 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"reset-isolation"}
+{"v":1,"id":"c2","type":"op","op":"load_cookies_json","args":{"jar":{"format":"webprobe-cookie-jar/1","cookies":[{"name":"wp-session","value":"reset-isolation-cookie-value","domain":"site.example.test","path":"/","secure":false,"http_only":true}]}}}
+{"v":1,"id":"c3","type":"run","kdl":"cookies as=before\nexpect \"${before.count}\" eq 1 label=\"the loaded cookie is in the jar\""}
+{"v":1,"id":"c4","type":"run","kdl":"set carried \"from-before-the-reset\""}
+{"v":1,"id":"c5","type":"reset"}
+{"v":1,"id":"c6","type":"run","kdl":"cookies as=after\nexpect \"${after.count}\" eq 0 label=\"no cookie survives the reset\""}
+{"v":1,"id":"c7","type":"vars","names":["carried"]}
+{"v":1,"id":"c8","type":"close"}

@@ -1,0 +1,23 @@
+# The session wire without a browser: `webprobe session` launches the
+# CDP stand-in (`light=cdpstub`, this suite's own binary) as its light
+# override, and each case feeds its NDJSON command stream on stdin. The
+# stand-in models contexts, targets and a cookie jar per context, so a
+# disposed context takes its cookies with it; no page loads. Each case's
+# `wire=` file judges the events the session writes (see
+# tests/fixtures/README.md); `stdin=hold` keeps stdin open so the
+# session must end itself; `status-after=empty` asks `webprobe status`
+# over the case's ledger afterwards and requires no grant. The real
+# browser rows of the same contract live in the drive suite
+# (tests/fixtures/session).
+# case                     exit  codes  options
+hello.ndjson               0     -      verb=session wire=hello.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+reset-isolation.ndjson     3     -      verb=session wire=reset-isolation.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+reset-keep-jar.ndjson      3     -      verb=session wire=reset-keep-jar.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+load-cookies-inline.ndjson 3     -      verb=session wire=load-cookies-inline.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+idle-release.ndjson        0     -      verb=session wire=idle-release.wire stdin=hold status-after=empty light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+eof-release.ndjson         130   -      verb=session wire=eof-release.wire status-after=empty light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+cancel-deadline.ndjson     3     -      verb=session wire=cancel-deadline.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+meters-per-command.ndjson  0     -      verb=session wire=meters-per-command.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+init-idle-zero.ndjson      6     -      verb=session wire=init-idle-zero.wire granted=no outcome=none runs=0
+deadline-type.ndjson       6     -      verb=session wire=deadline-type.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+cancel-unknown.ndjson      6     -      verb=session wire=cancel-unknown.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1

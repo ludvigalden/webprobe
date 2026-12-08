@@ -1,0 +1,16 @@
+# An inline jar loads without touching disk: the segment the wire
+# accepts and the run tree keeps names no file and holds no value, the
+# step says where the cookies came from, and no value reaches either
+# stream or any file under the state directory, even at trace. A value
+# shorter than the secret floor, a jar of another format and a jar that
+# is no object are each refused by name, and the session carries on.
+statuses pass,pass,invalid,invalid,invalid
+accepted#1 kdl="load-cookies \"(inline jar)\""
+step#1 node="load-cookies"
+step#1 observed="loaded 2 cookie(s) from (inline jar) into the jar"
+result#3 refusals.0=~op "load_cookies_json": cookie 0 holds a value of 3 bytes
+result#4 refusals.0=~op "load_cookies_json": the jar is refused
+result#5 refusals.0=~op "load_cookies_json" needs `jar`
+secret inline-cookie-secret-a
+secret inline-cookie-secret-b
+summary end="close"

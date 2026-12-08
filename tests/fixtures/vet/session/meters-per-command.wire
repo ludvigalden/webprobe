@@ -1,0 +1,7 @@
+# Every result carries the meters of its own scope, `reset`'s included,
+# and the scopes partition the session's whole.
+statuses pass,pass,pass,pass
+result#2 captures=[]
+result#2 meters.queued_ms=0
+result#2 meters.reservation.mem_mib=64
+partition

@@ -1,0 +1,4 @@
+# An idle bound that is no whole number from 1 to 24 h is a protocol
+# violation before anything is held.
+types hello,protocol-error
+protocol-error reason="init idle_timeout_ms is not a whole number from 1 to 86400000"

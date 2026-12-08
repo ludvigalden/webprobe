@@ -1,0 +1,8 @@
+# No command within `idle_timeout_ms` (stdin stays open): the session
+# ends itself, names the reason in its summary, and is judged over its
+# commands as `close` would judge it; the lease is free afterwards.
+types hello,ready,result,summary
+statuses pass
+ready idle_timeout_ms=400
+summary end="idle-timeout"
+summary exit_name="pass"

@@ -1,0 +1,32 @@
+# The running command cancelled: interrupted and cancelled, then the
+# cancel's own result says it applied. A command past its own
+# `deadline_ms`: an error with `command-timeout`, retryable. The
+# session stays usable: the next command passes. A queued command
+# cancelled before it starts never runs. A cancel of a command that
+# already finished applies to nothing. The deadline's error decides
+# the exit (3).
+statuses interrupted,pass,error,pass,interrupted,pass,pass
+result#1 id="w1"
+result#1 exit_name="interrupted"
+result#1 cancelled=true
+result#1 retryable=true
+result#2 id="k1"
+result#2 target="w1"
+result#2 applied=true
+result#3 id="w2"
+result#3 cause="command-timeout"
+result#3 exit_name="error"
+result#3 cancelled=false
+result#3 retryable=true
+result#4 id="w3"
+result#5 id="w4"
+result#5 cancelled=true
+result#5 duration_ms=0
+result#6 id="k3"
+result#6 applied=true
+result#7 id="k2"
+result#7 applied=false
+lacks "id":"w4","kdl"
+summary end="close"
+summary exit_code=3
+partition

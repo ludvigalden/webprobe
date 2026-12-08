@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"reset-keep-jar"}
+{"v":1,"id":"c2","type":"reset","keep_jar":true}
+{"v":1,"id":"c3","type":"run","kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"close"}

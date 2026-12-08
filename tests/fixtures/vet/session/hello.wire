@@ -1,0 +1,32 @@
+# The wire's identity and limits at hello, the resolved browser and the
+# reservation at ready, and one result's own exit and meters.
+types hello,queue,lease,ready,accepted,result,summary
+statuses pass
+hello protocol="webprobe-session/1"
+hello versions=[1]
+hello max_line_bytes=16777216
+hello max_document_bytes=1048576
+hello max_session_ms=86400000
+hello default_session_ms=1800000
+hello max_inline_capture_bytes=1048576
+hello capabilities=["kdl","ops","providers.callback","meters","captures.artifacts","reset","purpose.extract","net.counters","cancel.queued","deadline","idle_timeout","cookies.inline"]
+ready browser.class="light"
+ready browser.engine="lightpanda"
+ready browser.version="1.0.4"
+ready browser.variant=null
+ready browser.source="override"
+ready browser.net_counters=false
+ready reservation.mem_mib=64
+ready reservation.millicores=300
+ready reservation.origin="default"
+ready grant.id=present
+ready timeout_ms=1800000
+ready idle_timeout_ms=null
+ready meters=present
+result exit_name="pass"
+result code=0
+result cancelled=false
+result meters.command_wall_ms=present
+summary end="close"
+summary exit_name="pass"
+partition

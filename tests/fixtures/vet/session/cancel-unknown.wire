@@ -1,0 +1,4 @@
+# A cancel naming a command the session never read is a desynchronised
+# channel.
+types hello,ready,protocol-error,summary
+protocol-error reason="cancel names \"never-sent\", which is no command this session read"
