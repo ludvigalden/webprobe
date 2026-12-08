@@ -236,20 +236,26 @@ headers and init scripts go with them, and drops every session
 variable except the init `serve` origins. The browser, the lease, the
 providers, the guards and the secret registry (values once bound stay
 redacted) stay, as does what belongs to the run tree: the wire
-transcript and the capture file numbering. Its result is a pass with `captures: []` and the meters
-of its own scope, and the next command starts from clean state again,
+transcript and the capture file numbering. Popups the old pages opened
+and the document responses a `source=#true` read kept go with the
+pages, so the session after a reset behaves as a fresh one. Its result
+is a pass with `captures: []` and the meters of its own scope, and the next command starts from clean state again,
 so a `run` after it carries a `cache_key`. `"keep_jar": true` is
 refused as `invalid`: cookies cross a fetch boundary only on purpose,
 with `set-cookie` or `load_cookies_json`. The browser process keeps the
 certificate stance it froze at its first context. A reset the browser
 fails is infrastructure and ends the session (exit 4), since its state
-can no longer be trusted.
+can no longer be trusted. That a closed context takes its cookie jar
+with it is the browser's own behaviour, which the drive suite's reset
+rows pin on both classes; it is verified on the full class, and on the
+light class not yet against a real Lightpanda.
 
 `cancel` (`{"v":1,"id":"k1","type":"cancel","target":"c7"}`) names a
 command the session has read:
 
-- the running command stops at its next step boundary or inside the
-  wait it is in; its result is `interrupted` (code 130) with
+- the running command stops at its next step boundary, inside the
+  driver wait it is in, or within 200 ms inside a provider callback
+  it is waiting on; its result is `interrupted` (code 130) with
   `cancelled: true` and `retryable: true`;
 - a command still queued behind another never runs; its result is the
   same, with `duration_ms` 0;
@@ -258,14 +264,20 @@ command the session has read:
 The cancel then gets its own result, a `pass` naming the `target` and
 whether it `applied`. A cancel naming an id the session never read is
 a protocol violation (exit 6). A cancelled command weighs nothing in
-the session's exit.
+the session's exit. `cancelled` is `true` only on a result that is
+still `interrupted`: a cancelled command whose result the transcript
+turned into a failure says `false`.
 
-`deadline_ms` on `run` and `op` bounds that command from its arrival.
-Past it the command stops at its next step boundary or inside its wait
-and fails `error` (code 3) with `cause: "command-timeout"`, which is
-retryable and weighs in the session's exit as an error, like any other
-timeout. A provider call the command is blocked on is bounded by its
-own timeout instead. After a cancel or a deadline the session is
+`deadline_ms` on `run` and `op` bounds that command from the moment it
+starts: when webprobe takes it off the queue, so time spent queued
+behind another command does not count, and vetting does. Past it the
+command stops at its next step boundary, inside its driver wait or
+within 200 ms inside a provider callback, and fails `error` (code 3)
+with `cause: "command-timeout"`, which is retryable and weighs in the
+session's exit as an error, like any other timeout. A step no boundary
+can cut short (a navigation, a call into a manifest provider, which
+its own timeout bounds) may finish after the deadline; the command
+then still fails `command-timeout`, never `pass`. After a cancel or a deadline the session is
 usable: the page is left as the stopped step left it, so send `reset`
 before an unrelated fetch.
 
@@ -281,6 +293,26 @@ Closing stdin is a release path, not an error in the commands: the
 summary says `"end": "end-of-input"`, the lease is released and the
 session exits 130 (interrupted), as a signal would end it. A host that
 wants the exit judged over its commands sends `close` first.
+
+What changed for a host written against the earlier wire:
+
+- `init.timeout_ms` out of range or not a whole number is a protocol
+  violation (exit 6); before, it fell back to the default silently.
+  `idle_timeout_ms` and `deadline_ms` follow the same rule.
+- `cancel` may name any command the session read, running, queued or
+  finished, and gets its own `result` line; before, it applied only to
+  the running command and had no result. A cancel naming an id the
+  session never read is a protocol violation.
+- New fields: `hello.protocol`, `max_line_bytes`, `max_document_bytes`,
+  `max_session_ms` and `default_session_ms`; `ready.browser`,
+  `ready.reservation`, `ready.timeout_ms` and `ready.idle_timeout_ms`;
+  `exit_name`, `cancelled` and `cause` on results; `summary.end`; new
+  capabilities. A host that ignores unknown fields reads every old
+  line as before.
+- New commands and fields: `reset`, `deadline_ms`,
+  `init.idle_timeout_ms` and `op load_cookies_json`; the
+  `command-timeout` code.
+- A `run` segment over `max_document_bytes` is refused as `invalid`.
 
 `{"v":1,"id":"j1","type":"op","op":"load_cookies_json","args":{"jar":{…}}}`
 loads a `webprobe-cookie-jar/1` object (the format `cookies save=`
