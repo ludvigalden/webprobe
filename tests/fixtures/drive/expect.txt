@@ -60,7 +60,7 @@ exec-map-host-unmapped-full      mode=exec doc=map-host class=full exit=3 codes=
 exec-tls-host-full               mode=exec doc=tls-host class=full exit=0 secure-page=1 tls-host=login.app.example.test hosts-unchanged=1
 exec-tls-host-unfronted-full     mode=exec doc=tls-host class=full exit=3 codes=navigation-failed secure-page=1 map-host=login.app.example.test hosts-unchanged=1
 exec-tls-host-foreign-full       mode=exec doc=tls-host-foreign class=full exit=3 codes=navigation-failed,net::ERR_CERT_AUTHORITY_INVALID secure-page=1 tls=1 tls-host=login.app.example.test foreign-host=other.app.example.test hosts-unchanged=1
-exec-tls-host-proxied-full       mode=exec doc=tls-host-proxied class=full exit=3 codes=http-failed secure-page=1 tls-host=login.app.example.test env=ALL_PROXY:http://127.0.0.1:9 records=expect:9|ok,http:10|error
+exec-tls-host-proxied-full       mode=exec doc=tls-host-proxied class=full exit=3 codes=http-failed secure-page=1 tls-host=login.app.example.test env=ALL_PROXY:http://127.0.0.1:9 records=expect:9|ok,http:11|error
 exec-fail-expect                 mode=exec doc=fail-expect exit=1 witness=1
 exec-locator-zero                mode=exec doc=locator-zero exit=3 codes=locator-zero witness=3
 exec-locator-ambiguous           mode=exec doc=locator-ambiguous exit=3 codes=locator-ambiguous
