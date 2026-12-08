@@ -1018,8 +1018,8 @@ pub(crate) fn vet_document(
                 tree,
                 client_cert: plan.client_cert(),
                 purpose: match plan.purpose() {
+                    webprobe_plan::Purpose::Check => webprobe_report::Purpose::Check,
                     webprobe_plan::Purpose::Extract => webprobe_report::Purpose::Extract,
-                    _ => webprobe_report::Purpose::Check,
                 },
                 run_timeout_ms: plan.run_timeout_ms(),
                 root: root.clone(),

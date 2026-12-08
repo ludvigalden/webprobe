@@ -157,7 +157,7 @@ impl Provenance {
                 "artifact_path": tree.path(),
                 "class": null,
                 "class_source": null,
-                "purpose": "check",
+                "purpose": null,
                 "captures_executed": 0,
                 "grant": null,
                 "queued_ms": 0,

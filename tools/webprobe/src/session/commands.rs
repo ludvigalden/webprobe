@@ -831,16 +831,19 @@ pub(super) fn session_exit(
             raised.push((exit, format!("cmd {}: {}", record.id, record.reason)));
         }
     }
-    // Under `purpose extract` a required capture judges as a check
-    // does; a session that executed neither is vacuous.
-    let extracted = purpose == webprobe_report::Purpose::Extract && captures_executed > 0;
-    if checks_executed == 0 && !extracted {
-        let reason = match purpose {
-            webprobe_report::Purpose::Extract => {
-                "no check or required capture executed across the session"
-            }
-            _ => "no check executed across the session",
-        };
+    // Under `purpose extract` the required captures judge the session
+    // instead of the checks: checks still run and can fail, but a
+    // session that captured nothing is vacuous whatever they did.
+    let (judged, reason) = match purpose {
+        webprobe_report::Purpose::Check => {
+            (checks_executed > 0, "no check executed across the session")
+        }
+        webprobe_report::Purpose::Extract => (
+            captures_executed > 0,
+            "no required capture executed across the session",
+        ),
+    };
+    if !judged {
         raised.push((Exit::Vacuous, reason.to_owned()));
     }
     let winner = raised

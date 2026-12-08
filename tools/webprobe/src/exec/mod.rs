@@ -1304,6 +1304,8 @@ impl Interp<'_, '_> {
                 record.status() == Status::Ok
                     && record.detail().node == node
                     && record.detail().line == Some(line)
+                    && (!matches!(step, Step::Http { .. })
+                        || saved_status_is_success(record.detail().observed.as_deref()))
             });
         if captured {
             self.report.captures_executed_add(1);
@@ -2155,12 +2157,14 @@ impl Interp<'_, '_> {
                 // a step error, never a value, and `optional` does not
                 // absorb it, since the read found its target.
                 if let Some((min, got)) = below_min(step, &value) {
-                    return self.error_flow(
-                        detail,
-                        &info,
-                        Code::CaptureBelowMin,
-                        format!("the `{}` read produced {got}, below `min={min}`", info.name),
-                    );
+                    // The value is not bound to the secret funnel yet, so
+                    // a secret read names the floor and never the count.
+                    let message = if info.secret {
+                        format!("the `{}` read produced less than `min={min}`", info.name)
+                    } else {
+                        format!("the `{}` read produced {got}, below `min={min}`", info.name)
+                    };
+                    return self.error_flow(detail, &info, Code::CaptureBelowMin, message);
                 }
                 detail.observed = Some(value.render());
                 if let Some(into) = info.capture.as_deref() {
@@ -5381,6 +5385,15 @@ fn site_of(step: &Step) -> &Site {
         | Step::Print { site, .. }
         | Step::Unimplemented { site, .. } => site,
     }
+}
+
+/// Whether an `http` step's observed answer (`<status> <url>`) is 2xx:
+/// a saved error page is not a capture.
+fn saved_status_is_success(observed: Option<&str>) -> bool {
+    observed
+        .and_then(|text| text.split(' ').next())
+        .and_then(|status| status.parse::<u16>().ok())
+        .is_some_and(|status| (200..300).contains(&status))
 }
 
 fn name_of(step: &Step) -> &str {

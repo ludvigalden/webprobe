@@ -295,8 +295,8 @@ pub enum Cause {
     LeakHit {
         hits: u32,
     },
-    /// No check executed and, under `purpose extract`, no required
-    /// capture either.
+    /// No check executed or, under `purpose extract`, no required
+    /// capture executed (whatever checks did).
     Vacuous,
     Pass,
 }
@@ -390,14 +390,15 @@ impl Counts {
 
 /// What a document declared it is for. The purpose decides what a run
 /// must have done to claim anything: a `check` run judged something, an
-/// `extract` run captured something or judged something.
+/// `extract` run captured something. Checks beside an extract run still
+/// run and can fail, but they do not stand in for a capture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum Purpose {
     /// The default: the run needs an executed check.
     #[default]
     Check,
-    /// The run needs an executed required capture, or an executed check.
+    /// The run needs an executed required capture; an executed check
+    /// does not stand in for one.
     Extract,
 }
 
@@ -573,8 +574,10 @@ impl Run {
                 hits: self.leak_hits,
             });
         }
-        let judged = self.counts().executed > 0
-            || (self.purpose == Purpose::Extract && self.captures_executed > 0);
+        let judged = match self.purpose {
+            Purpose::Check => self.counts().executed > 0,
+            Purpose::Extract => self.captures_executed > 0,
+        };
         if !judged {
             raised.push(Cause::Vacuous);
         }
