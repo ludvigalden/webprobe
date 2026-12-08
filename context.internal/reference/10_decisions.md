@@ -72,6 +72,7 @@ what they are, and what webprobe deliberately does not do.
 
 | Decision | Consequence |
 |---|---|
+| webprobe has no robots layer, deliberately | Decided 2026-12-07 (W8). Whether to honour or ignore a site's robots policy, and which identity and proxy a run presents, are the declarer's choice: webprobe passes the declared identity and proxy through (`identity`, `proxy`) and judges none of them. It never fetches, parses or enforces `robots.txt`, has no flag, header or default for it, and adds no silent politeness filter; a host such as loam decides before it writes the document. Any future robots handling would be a deliberate re-decision recorded here, never a quiet layer. |
 | Providers: one wire, two transports | The session's JS callback and a consumer-owned NDJSON subprocess; unreachable or timed out is infrastructure (4), a well-formed op error is 3, and there is no default value on a miss. |
 | Audits and Lighthouse are external tools, never bundled | `axe` and `lighthouse` resolve pinned packages through the global pnpm (`npx` as fallback) at run time; a missing toolchain fails closed (4). |
 | The TypeScript packages are private workspace packages | TypeScript source checked by `tsc`, no build step, consumed from git tags; npm names under `@ludvigalden/webprobe-*` are reserved, with per-platform binary packages as the recorded plan. Binary resolution never falls back past a configured path that fails. |

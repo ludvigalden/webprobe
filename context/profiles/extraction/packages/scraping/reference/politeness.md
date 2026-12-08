@@ -7,7 +7,9 @@ scope deliberate.
   needs. Use `overflow=elide` when you deliberately want only the first
   items; the skipped remainder is declared in the output.
 - Respect the site's terms and robots policy, and extract only what the
-  task requires.
+  task requires. webprobe has no robots layer: it never reads
+  `robots.txt`, so honouring it is the author's (or the host's) choice,
+  made before the document is written.
 - Prefer one `list` read over a page load per item when the list page
   already holds the fields you need.
 - Concurrency is bounded for you: every browser, light or full, is
