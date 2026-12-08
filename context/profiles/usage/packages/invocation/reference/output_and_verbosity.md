@@ -116,7 +116,7 @@ value is `inline`; `bytes` is the length of the canonical encoding
 read-back found a secret in is deleted and listed with `rel`, `sha256`
 and `inline` all `null`. Under `webprobe session` each command's
 `result` carries its own `captures`, the steps prefixed `cmd:<id>/` and
-`seq` is the wire's own number for the step's event (unique across the session); `init.capture_storage`
+`seq` is the wire's own number for the step's event (unique across the session), or `null` for a step the level keeps off the wire, which is then identified by `step`, `name` and `rel`; `init.capture_storage`
 (`{"mode":"inline"|"artifacts","min_bytes":N}`) sets the storage and
 `hello.max_inline_capture_bytes` states the 1 MiB inline ceiling.
 

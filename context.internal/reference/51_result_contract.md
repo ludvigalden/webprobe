@@ -135,7 +135,7 @@ One element per step record whose `capture` is non-null, that is, every capture 
 | `name` | string | the `as=` name |
 | `kind` | string | the read's node name: the same value as the step event's `capture.type` (`json.rs:130`), for example `html`, `list`, `screenshot` or `download` |
 | `step` | string | the step path. In a session it carries the `cmd:<id>/` prefix, as step events do (`session/events.rs:88`). |
-| `seq` | u64 | the step record's event number. This field is an addition to the plan's shape. |
+| `seq` | u64 \| null | the step record's event number. This field is an addition to the plan's shape. In a session it is the wire `seq` of the step's event; for a step the level filter keeps off the wire it is `null`, never a segment-local number, and the entry is identified by `step`, `name` and `rel`. |
 | `rel` | string \| null | the path relative to the run tree for a file-valued capture. `null` when inline or withheld. |
 | `sha256` | string \| null | the hex digest of the file's bytes. `null` when inline or withheld. |
 | `bytes` | u64 | the canonical encoding's length (§1.4), or the file's length for `screenshot` and `download` |

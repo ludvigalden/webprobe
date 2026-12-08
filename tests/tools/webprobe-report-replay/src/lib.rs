@@ -324,7 +324,7 @@ fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
             entry.name,
             entry.kind,
             entry.step,
-            entry.seq,
+            entry.seq.map_or_else(|| "null".to_owned(), |seq| seq.to_string()),
             entry.rel.as_deref().unwrap_or("null"),
             entry.sha256.as_deref().unwrap_or("null"),
             entry.bytes,

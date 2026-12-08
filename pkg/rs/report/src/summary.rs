@@ -122,7 +122,10 @@ pub struct CaptureEntry {
     pub name: String,
     pub kind: String,
     pub step: String,
-    pub seq: u64,
+    /// The step record's sequence number; `None` in a session for a
+    /// step the level filter kept off the wire, whose identity is then
+    /// its `step` path, name and `rel`.
+    pub seq: Option<u64>,
     /// The file relative to the run tree; `None` when inline or
     /// withheld.
     pub rel: Option<String>,
@@ -412,7 +415,7 @@ fn entry(step: &Step, capture: &Capture) -> CaptureEntry {
         name: capture.name.clone(),
         kind: capture.kind.clone(),
         step: detail.path.clone(),
-        seq: step.seq(),
+        seq: Some(step.seq()),
         rel,
         sha256,
         bytes,

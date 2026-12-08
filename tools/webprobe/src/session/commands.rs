@@ -615,6 +615,11 @@ impl Runner<'_> {
     fn stream(&mut self, id: &str, vetted: &Vetted) -> Status {
         let vault = self.vault();
         let mut made = Self::command_captures(id, vetted, &vault);
+        // A step the level keeps off the wire has no wire number: its
+        // element carries no `seq`, never a segment-local one.
+        for entry in &mut made {
+            entry.seq = None;
+        }
         for event in &vetted.events {
             match event {
                 Event::Step(step) => {
@@ -625,7 +630,7 @@ impl Runner<'_> {
                         let path = format!("cmd:{id}/{}", step.detail().path);
                         let wire_seq = self.wire.last_seq();
                         if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
-                            entry.seq = wire_seq;
+                            entry.seq = Some(wire_seq);
                         }
                     }
                     {

@@ -585,7 +585,10 @@ fn capture_value(entry: &crate::summary::CaptureEntry) -> Value {
         ("name".to_owned(), Value::str(entry.name.clone())),
         ("kind".to_owned(), Value::str(entry.kind.clone())),
         ("step".to_owned(), Value::str(entry.step.clone())),
-        ("seq".to_owned(), Value::int(entry.seq as i64)),
+        (
+            "seq".to_owned(),
+            entry.seq.map_or(Value::Null, |seq| Value::int(seq as i64)),
+        ),
         ("rel".to_owned(), Value::opt_str(entry.rel.as_deref())),
         ("sha256".to_owned(), Value::opt_str(entry.sha256.as_deref())),
         ("bytes".to_owned(), Value::int(entry.bytes as i64)),
