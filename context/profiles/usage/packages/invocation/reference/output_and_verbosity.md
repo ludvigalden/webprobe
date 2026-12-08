@@ -230,3 +230,12 @@ for the secret's literal and encoded forms. A hit fails the run with
 exit 1, and the artifact is withheld. Screenshots and downloads cannot
 be scanned that way, and the summary says so whenever a secret was
 bound.
+
+A value written before it was bound as a secret has leaked, since a
+`webprobe session` cannot recall a line it already sent. When a command
+binds a secret that equals text an earlier command put in an event, the
+earlier events are scrubbed in the run tree's records, the command
+fails (exit 1 for the session) and its `result` carries
+`leaked_earlier: <n>`, the number of earlier events that held a form of
+it. A file withheld for the same reason loses its preview and inline
+value too.
