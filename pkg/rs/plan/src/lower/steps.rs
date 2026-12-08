@@ -118,8 +118,8 @@ fn html_form(lowering: &mut Lowering<'_, '_>, at: At, read: &webprobe_kdl::types
         if read.target.is_some() {
             why.push("`source=#true` takes no target");
         }
-        if read.inner {
-            why.push("`source=#true` excludes `inner=#true`");
+        if read.inner || read.outer {
+            why.push("`source=#true` excludes `inner=#true` and `outer=#true`");
         }
         if read.all {
             why.push("`source=#true` excludes `all=#true`");
@@ -131,8 +131,11 @@ fn html_form(lowering: &mut Lowering<'_, '_>, at: At, read: &webprobe_kdl::types
             why.push("`source=#true` excludes `min=`");
         }
     } else {
-        if read.inner && !targeted {
-            why.push("`inner=#true` needs a target");
+        if read.inner && read.outer {
+            why.push("`inner=#true` and `outer=#true` exclude each other");
+        }
+        if (read.inner || read.outer) && !targeted {
+            why.push("`inner=#true` and `outer=#true` need a target");
         }
         if read.all && !targeted {
             why.push("`all=#true` needs a target");

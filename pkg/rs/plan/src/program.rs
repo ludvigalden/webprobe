@@ -174,7 +174,7 @@ pub enum Step {
         kind: ElementKind,
     },
     /// `html`: the rendered document, one element or every match, as
-    /// its outer or inner HTML, or the main document as received.
+    /// its inner (the default) or outer HTML, or the main document as received.
     HtmlRead {
         site: Site,
         label: Option<String>,
@@ -1632,7 +1632,9 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 .as_ref()
                 .map(|target| target.as_str().to_owned())
                 .filter(|target| target != DOCUMENT_TARGET),
-            inner: read.inner,
+            // Innerhtml is the default of an element read; `outer=#true`
+            // asks for the element's own tag.
+            inner: !read.outer,
             all: read.all,
             source: read.source,
             shadow: read.shadow,

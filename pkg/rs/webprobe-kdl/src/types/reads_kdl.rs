@@ -45,6 +45,7 @@ object_type! {
         "show" => show: Show,
         "target" => target: ::core::option::Option<HtmlTarget>,
         "inner" => inner: bool,
+        "outer" => outer: bool,
         "all" => all: bool,
         "source" => source: bool,
         "shadow" => shadow: bool,

@@ -170,7 +170,7 @@ pub enum PageError {
 /// What an `html` read asks of the page.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct HtmlOptions {
-    /// The element's `innerHTML` in place of its `outerHTML`.
+    /// The element's `innerHTML` (the default); false is its `outerHTML`.
     pub inner: bool,
     /// Every match in document order, the empty list over none.
     pub all: bool,

@@ -193,7 +193,7 @@ codes! {
     CaptureStorageMinBytes => "capture-storage-min-bytes",
         "a `capture-storage` whose `min-bytes` is outside 0..=1048576";
     HtmlForm => "html-form",
-        "an `html` read whose options exclude one another: `source=` with a target, `inner=`, `all=`, `shadow=` or `min=`, `inner=` or `all=` with no target, or `min=` without `all=`";
+        "an `html` read whose options exclude one another: `source=` with a target, `inner=`, `outer=`, `all=`, `shadow=` or `min=`, `inner=`, `outer=` or `all=` with no target, `inner=` with `outer=`, or `min=` without `all=`";
     ExtractWithoutReason => "extract-without-reason",
         "a `purpose extract` header with no `reason=`, so the declared mode names no why";
 }
