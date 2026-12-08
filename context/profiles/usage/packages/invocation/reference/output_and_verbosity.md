@@ -232,10 +232,12 @@ be scanned that way, and the summary says so whenever a secret was
 bound.
 
 A value written before it was bound as a secret has leaked, since a
-`webprobe session` cannot recall a line it already sent. When a command
-binds a secret that equals text an earlier command put in an event, the
-earlier events are scrubbed in the run tree's records, the command
-fails (exit 1 for the session) and its `result` carries
-`leaked_earlier: <n>`, the number of earlier events that held a form of
-it. A file withheld for the same reason loses its preview and inline
-value too.
+`webprobe session` cannot recall a line it already sent. The session
+keeps a transcript of every line it wrote, redacted as of the write, in
+the run tree at `session/wire.ndjson` (additive; read back against the
+final vault at the end). When a command binds a secret that equals text
+an earlier wire line carried, the transcript is rewritten without it,
+the command fails (exit 1 for the session) and its `result` carries
+`leaked_earlier: <n>`, the number of wire lines that carried a form of
+it. Steps the init level keeps off the wire never count. A file
+withheld for the same reason loses its preview and inline value too.
