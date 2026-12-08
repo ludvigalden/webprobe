@@ -1,0 +1,19 @@
+// A declared proxy that asks for a credential: the page's navigation to
+// a host no resolver knows goes through the authenticating proxy, which
+// answers 407 until the browser's challenge is met with the credential
+// the secret param holds, then serves a marked page. The credential
+// reaches the browser only as the answer to the challenge: it is on no
+// command line, and the secret scan finds it in no output or run file.
+probe "proxy" {
+    class {{CLASS}}
+    param login secret=#true
+    serve command="tests/fixtures/serve/proxy.py" as=gate health="/healthz"
+    context {
+        proxy "http://127.0.0.1:38417" credentials="${login}"
+        page {
+            goto "http://proxied.test/"
+            text "css=h1" as=seen
+            expect "${seen}" eq "via-proxy" label="the page came through the authenticating proxy"
+        }
+    }
+}

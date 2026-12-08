@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>identity</title>
+  </head>
+  <body>
+    <h1>Identity</h1>
+    <p id="page-ua">none</p>
+    <p id="page-lang">none</p>
+    <p id="worker-ua">none</p>
+    <p id="worker-lang">none</p>
+    <!-- What the page's own request and its dedicated worker's request
+         each carried: the echo answers the headers it was sent. -->
+    <script>
+      fetch("/_webprobe/echo")
+        .then(function (answer) {
+          return answer.json();
+        })
+        .then(function (seen) {
+          document.getElementById("page-ua").textContent =
+            seen.headers["user-agent"] || "absent";
+          document.getElementById("page-lang").textContent =
+            seen.headers["accept-language"] || "absent";
+        });
+      var worker = new Worker("/identity-worker.js");
+      worker.onmessage = function (message) {
+        document.getElementById("worker-ua").textContent = message.data.agent;
+        document.getElementById("worker-lang").textContent = message.data.language;
+      };
+    </script>
+  </body>
+</html>
