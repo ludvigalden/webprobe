@@ -50,8 +50,8 @@ Every capture value has one canonical encoding. These are the bytes a saved file
 | Read | Canonical encoding | ext | `media_type` |
 |---|---|---|---|
 | `text`, `value`, `attr`, `title`, `url` | UTF-8 text, the value as bound | `.txt` | `text/plain; charset=utf-8` |
-| `html` (no target, `document`, target, `inner=#true`, `shadow=#true`) | UTF-8 text. The rendered document starts with its doctype. | `.html` | `text/html; charset=utf-8` |
-| `html all=#true` | NDJSON, one `{"index":N,"html":"…"}` per match, in document order, `\n` after each line | `.ndjson` | `application/x-ndjson` |
+| `html` (no target, `document`, target, `inner=#true`, `outer=#true`, `shadow=#true`) | UTF-8 text. An element read is its innerHTML (`inner=#true` spells the default) or, with `outer=#true`, its outerHTML; the rendered document (no target) is the document element's outerHTML and starts with its doctype. | `.html` | `text/html; charset=utf-8` |
+| `html all=#true` | NDJSON, one `{"index":N,"html":"…"}` per match (innerHTML, outerHTML with `outer=#true`), in document order, `\n` after each line | `.ndjson` | `application/x-ndjson` |
 | `html source=#true` | the main document's response body as CDP returns it, decoded from base64 when CDP flags it | by type: `text/html`→`.html`, `*/json` or `+json`→`.json`, `*/xml` or `+xml`→`.xml`, `text/plain`→`.txt`, else `.bin` | the server's `Content-Type`, trimmed, or `application/octet-stream` when it is absent |
 | `list` | NDJSON, one row per line: a JSON scalar for a plain row, a JSON object for a `field` row | `.ndjson` | `application/x-ndjson` |
 | `eval` | compact JSON of the answered value, with a trailing `\n` | `.json` | `application/json` |

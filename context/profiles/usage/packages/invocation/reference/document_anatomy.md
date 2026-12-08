@@ -259,18 +259,21 @@ the summary's `captures` array and in `captures.ndjson` (see
 | Form                          | Reads                                                                                                           |
 | ----------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `html as=x` or `html "document"` | the rendered document: the doctype and the document element's outerHTML, the top document only (`in-frame` scopes it) |
-| `html "<locator>"`            | the one matching element's outerHTML, on both classes                                                           |
-| `html "<locator>" inner=#true` | the element's innerHTML                                                                                         |
-| `html "<locator>" all=#true [min=N]` | every match's outerHTML, in document order: a list inline, NDJSON when saved; zero matches is a value, and `min=N` refuses fewer `capture-below-min` |
+| `html "<locator>"`            | the one matching element's innerHTML, on both classes (`inner=#true` spells the default) |
+| `html "<locator>" outer=#true` | the element's outerHTML, its own tag included |
+| `html "<locator>" all=#true [min=N]` | every match, in document order, each innerHTML (outerHTML with `outer=#true`): a list inline, NDJSON when saved; zero matches is a value, and `min=N` refuses fewer `capture-below-min` |
 | `html source=#true`           | the main document as the network delivered it (no target), its charset recorded and its file extension following its `Content-Type`; full class only |
 | `html "<locator>" shadow=#true` | the element's markup with open shadow roots serialised; full class only; closed roots are not serialised and the run declares the limitation `closed-shadow-roots-unreached` |
 
-`html` is outerHTML everywhere: an element read returns the element's
-own tag on the light class and the full class alike (the full class
-used to return innerHTML for it; `inner=#true` is that read now).
-Options that exclude one another are refused `html-form`: `source=`
-takes no target, `inner=`, `all=`, `shadow=` or `min=`; `inner=` and
-`all=` need a target; `min=` needs `all=`. `source=#true` and
+An element `html` read is its innerHTML on both classes, as
+`scraping_patterns.md` says; `outer=#true` is the opt-in for the
+element's own tag. (The light class used to return outerHTML for it, a
+divergence now fixed.) Only the no-target form is outerHTML of the
+document element, after the doctype. Options that exclude one another
+are refused `html-form`: `source=` takes no target, `inner=`, `outer=`,
+`all=`, `shadow=` or `min=`; `inner=` and `outer=` exclude each other
+and each needs a target; `all=` needs a target; `min=` needs `all=`.
+`source=#true` and
 `shadow=#true` under `class light` are refused `full-only-under-light`,
 and under an engine without the capability `engine-lacks-capability`;
 `all=#true` and `source=#true` take no `optional=#true`
