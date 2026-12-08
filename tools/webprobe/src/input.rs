@@ -77,6 +77,11 @@ pub(crate) fn choose_runs_dir(flag: Option<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the runs root was chosen by `--runs-dir` or its variable.
+pub(crate) fn runs_dir_chosen() -> bool {
+    RUNS_DIR.get().is_some()
+}
+
 /// The runs root: the chosen directory, else `<state>/webprobe/runs`.
 pub(crate) fn runs_root() -> Result<PathBuf, Failure> {
     match RUNS_DIR.get() {

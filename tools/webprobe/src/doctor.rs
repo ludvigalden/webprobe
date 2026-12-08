@@ -1114,6 +1114,9 @@ fn runs_root_check() -> Check {
         if file && name.starts_with(log::PREFIX) && name.ends_with(log::SUFFIX) {
             continue;
         }
+        if file && trees.lock_in_runs && name == contain::LOCK_NAME {
+            continue;
+        }
         match contain::size(&path) {
             Ok(bytes) => total = total.saturating_add(bytes),
             Err(failure) => return Check::failed(NAME, &failure),

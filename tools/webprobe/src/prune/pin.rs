@@ -220,9 +220,12 @@ fn pinned(runid: &str, shared: &Shared) -> Result<VerdictRecord, Failure> {
         }
     }
     let items = plan(&source)?;
-    contain::make_dir(&trees.pinned)?;
-    let pinned_real = contain::real_dir(&trees.pinned)?
-        .ok_or_else(|| Failure::infra(format!("runs pin: {} vanished", trees.pinned.display())))?;
+    let pinned_dir = trees
+        .pinned_for_write()
+        .map_err(|failure| Failure::infra(format!("runs pin: {}", failure.message)))?;
+    contain::make_dir(pinned_dir)?;
+    let pinned_real = contain::real_dir(pinned_dir)?
+        .ok_or_else(|| Failure::infra(format!("runs pin: {} vanished", pinned_dir.display())))?;
     if contain::at_or_under(&pinned_real, &runs_real)
         || contain::at_or_under(&runs_real, &pinned_real)
     {

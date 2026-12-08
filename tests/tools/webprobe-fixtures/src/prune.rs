@@ -671,6 +671,17 @@ fn one(binary: &Path, case: &Case, dir: &Path) -> Result<(String, Vec<String>), 
         };
         env.extra.push((name.to_owned(), value));
     }
+    // `state=unnamed` leaves no usable state directory: neither
+    // XDG_STATE_HOME nor HOME is absolute.
+    match case.one("state") {
+        None => {}
+        Some("unnamed") => {
+            env.extra
+                .push(("XDG_STATE_HOME".to_owned(), "relative".to_owned()));
+            env.extra.push(("HOME".to_owned(), "relative".to_owned()));
+        }
+        Some(other) => return Err(format!("state={other} is not unnamed")),
+    }
     for pre in case.all("pre") {
         match pre.split_once(':') {
             Some(("pin", label)) => {
@@ -873,6 +884,7 @@ fn one(binary: &Path, case: &Case, dir: &Path) -> Result<(String, Vec<String>), 
     let kept_after: Vec<&(PathBuf, String)> = runs_after
         .iter()
         .filter(|(rel, _)| !is_log(rel) || runs_before.iter().any(|(r, _)| r == rel))
+        .filter(|(rel, _)| rel != Path::new("retention.lock"))
         .filter(|(rel, _)| !gone_rel(rel, &seeds, &partial))
         .collect();
     if kept_before != kept_after {

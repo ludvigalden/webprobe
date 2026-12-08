@@ -74,9 +74,13 @@ chooses the runs root that `run`, `session`, `vet`, `diff`, `prune`,
 `runs pin`, `runs rm` and `doctor`'s `runs-root` check all read and
 write. `DIR` must be an absolute path: a relative or empty one is a
 usage error (exit 6) and nothing falls back to the default, which is
-`$XDG_STATE_HOME/webprobe/runs`. `pinned/` and the retention lock stay
-under the state directory beside it; a run is pinned out of whichever
-root was chosen.
+`$XDG_STATE_HOME/webprobe/runs`. With a chosen root, the retention lock
+that serializes `prune --apply`, `runs pin` and `runs rm` lives inside
+it as `retention.lock` (which prune and `doctor` do not count as a
+run), so those verbs need no state directory. `pinned/` stays under
+the state directory: only `runs pin` writes it, and it refuses by name
+(exit 4) when no state directory can be named; a run is pinned out of
+whichever root was chosen.
 
 Encoding and level are set only from the command line (or, for the
 level, a `WEBPROBE_LEVEL` default below the flag). A document cannot
