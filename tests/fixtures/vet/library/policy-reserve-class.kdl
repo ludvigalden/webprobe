@@ -1,8 +1,0 @@
-// The full class's default reservation alone exceeds the cap.
-probe "reserve-class" {
-    class full
-    page {
-        goto "https://example.test/"
-        expect "1" eq 1
-    }
-}

@@ -1,4 +1,5 @@
-// Memory is declared; the cores the lease takes are the class default.
+// Under a cap a document must declare both fields: the lease could
+// raise undeclared cores to a learned estimate past the cap.
 probe "reserve-memory" {
     class full
     reserve memory-mib=700
