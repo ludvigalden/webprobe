@@ -2629,7 +2629,10 @@ fn exec_case(
                 "a passing run executed {executed} checks; result {result:?}"
             ));
         }
-        if want == 5 && executed != 0 {
+        // A check-based vacuity executes no check; an extract case
+        // that names its captures is vacuous by those alone, and a
+        // check beside it may run.
+        if want == 5 && executed != 0 && case.captures.is_none() {
             return Err(format!(
                 "a vacuous run executed {executed} checks; result {result:?}"
             ));
