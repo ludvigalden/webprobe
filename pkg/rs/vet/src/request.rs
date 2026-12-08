@@ -1,0 +1,448 @@
+//! One vet: the request a host makes, the hooks it answers, and the
+//! report it gets back. The binary and an embedding host make the same
+//! request; only the hooks differ.
+
+use std::path::Path;
+
+use webprobe_kdl::{Item, Reading};
+use webprobe_plan::{
+    Class, ClassSource, Code, Declaration, HostFs, LowerError, Plan, Purpose, ReserveDecl, Site,
+};
+use webprobe_report::Refusal;
+
+use crate::host::{self, HostNeed, HostReads};
+
+/// Where the vetted text sits in the file a reader of the report knows:
+/// the label sites name instead of the reading's own path, and the line
+/// and column the text starts at. A whole file starts at 1:1; a subtree
+/// embedded in a larger document starts where it is written, and every
+/// site inside it is reported relative to that file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteOrigin {
+    pub label: String,
+    /// The 1-based line of the file the text's first line is.
+    pub line: u32,
+    /// The 1-based column of the file the text's first column is, on
+    /// that first line; later lines keep their own columns.
+    pub column: u32,
+}
+
+impl SiteOrigin {
+    /// A whole file, shown as `label`.
+    pub fn file(label: impl Into<String>) -> Self {
+        Self::embedded(label, 1, 1)
+    }
+
+    /// A subtree of the file `label`, starting at `line`:`column`.
+    pub fn embedded(label: impl Into<String>, line: u32, column: u32) -> Self {
+        Self {
+            label: label.into(),
+            line: line.max(1),
+            column: column.max(1),
+        }
+    }
+
+    /// A position of the text as a position of the file. Line 0 is no
+    /// position and stays 0.
+    fn place(&self, line: u32, column: u32) -> (u32, u32) {
+        if line == 0 {
+            return (0, column);
+        }
+        let column = if line == 1 && column > 0 {
+            column.saturating_add(self.column - 1)
+        } else {
+            column
+        };
+        (line.saturating_add(self.line - 1), column)
+    }
+}
+
+/// The engine `class full` runs beside the class.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Engine {
+    #[default]
+    Chromium,
+    Firefox,
+    Webkit,
+}
+
+impl Engine {
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Engine::Chromium => "chromium",
+            Engine::Firefox => "firefox",
+            Engine::Webkit => "webkit",
+        }
+    }
+
+    /// The declaration lowering consults beside the class, `None` for
+    /// the default engine, whose classes carry their own.
+    pub fn declaration(self) -> Option<(&'static str, &'static Declaration)> {
+        match self {
+            Engine::Chromium => None,
+            Engine::Firefox => Some(("firefox", &webprobe_plan::FIREFOX)),
+            Engine::Webkit => Some(("webkit", &webprobe_plan::WEBKIT)),
+        }
+    }
+}
+
+/// What the host can grant one run at most: a `reserve` above it is
+/// refused as `reserve-exceeds-budget`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Budget {
+    pub memory_bytes: u64,
+    pub millicores: u64,
+}
+
+/// Where the budget comes from, asked only when the document declares a
+/// `reserve`. `None` is a failure the host keeps its own account of.
+pub trait BudgetSource {
+    fn budget(&self) -> Option<Budget>;
+}
+
+impl BudgetSource for Budget {
+    fn budget(&self) -> Option<Budget> {
+        Some(*self)
+    }
+}
+
+/// A document read under the built-in schema, and the path its entry
+/// document carries in the reading's sites.
+pub struct Read {
+    pub reading: Reading<Item>,
+    pub entry: String,
+}
+
+/// How the request's text becomes a reading. `None` is a failure the
+/// host keeps its own account of.
+pub trait Reader {
+    fn read(&self, source: &str) -> Option<Read>;
+}
+
+/// The host's judgement of the document's `provider` steps: each call's
+/// provider name and site, already placed in the file. Its refusals are
+/// reported as given; `None` is a failure the host keeps its own account
+/// of.
+pub trait ProviderCheck {
+    fn check(&self, calls: &[(String, Site)]) -> Option<Vec<Refusal>>;
+}
+
+/// One vet.
+pub struct VetRequest<'a> {
+    /// The probe document, verbatim.
+    pub source: &'a str,
+    pub origin: SiteOrigin,
+    pub reader: &'a dyn Reader,
+    /// The document root imports and host paths resolve under.
+    pub root: &'a Path,
+    /// Values for the document's params, like `--set`, for host paths.
+    pub params: &'a [(String, String)],
+    /// The class the command line declares: it raises a light document
+    /// to full and may never lower a declared one.
+    pub class: Option<Class>,
+    pub engine: Engine,
+    pub fs: &'a dyn HostFs,
+    /// The host's budget for `reserve`; `None` judges no budget.
+    pub budget: Option<&'a dyn BudgetSource>,
+    /// The host's provider judgement; `None` judges no provider step.
+    pub providers: Option<&'a dyn ProviderCheck>,
+}
+
+/// Why a vet produced no report: a hook failed, or the layers under the
+/// document disagree. Neither is a verdict about the document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// A hook returned `None`; the host holds the account.
+    Host,
+    /// An infrastructure failure, in one line.
+    Infra(String),
+}
+
+/// What vet found: the refusals, or an accepted plan with the facts the
+/// verdict reports.
+#[derive(Debug)]
+pub struct VetReport {
+    /// Every refusal, placed in the file; empty when the document is
+    /// accepted.
+    pub refusals: Vec<Refusal>,
+    /// The facts of a lowered document, refused for other reasons or
+    /// not.
+    pub facts: Option<Facts>,
+    /// The host reads the document makes, each with its verb, placed
+    /// site and rendered path, read or not, so a host can stage them.
+    pub host_reads: Vec<HostNeed>,
+    /// The plan and the host reads it runs on, when nothing refused.
+    pub accepted: Option<Accepted>,
+    /// The digest of the schema the document was vetted under.
+    pub schema: String,
+}
+
+/// An accepted document: its plan and what vet read for it.
+#[derive(Debug)]
+pub struct Accepted {
+    pub plan: Plan,
+    pub hosts: HostReads,
+}
+
+/// The facts of a lowered document the verdict reports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub class: Class,
+    pub class_source: ClassSource,
+    pub purpose: Purpose,
+    pub check_sites: usize,
+    /// Required capture sites.
+    pub capture_sites: usize,
+    pub imports: usize,
+    pub wait_cap_ms: u64,
+    pub loop_iterations: u64,
+    /// The declared `reserve`, its site placed in the file.
+    pub reservation: Option<ReserveDecl>,
+    pub run_timeout_ms: Option<u64>,
+}
+
+/// How a class became the run's, as the verdict spells it.
+pub fn class_source_spelling(source: ClassSource) -> &'static str {
+    match source {
+        ClassSource::Declared => "declared",
+        ClassSource::CommandLine => "command line",
+        _ => "default",
+    }
+}
+
+/// Vet one document.
+pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
+    let Read { reading, entry } = request.reader.read(request.source).ok_or(Fault::Host)?;
+    let place = Placer {
+        origin: &request.origin,
+        entry: &entry,
+    };
+    let mut report = VetReport {
+        refusals: Vec::new(),
+        facts: None,
+        host_reads: Vec::new(),
+        accepted: None,
+        schema: crate::schema::digest(),
+    };
+    if reading.failed() {
+        for diagnostic in reading.diagnostics() {
+            let (line, column) = place.at(
+                diagnostic.source_path.as_deref(),
+                diagnostic.line.unwrap_or(0),
+                diagnostic.col.unwrap_or(0),
+            );
+            report.refusals.push(Refusal::new(
+                place.path(diagnostic.source_path.as_deref()),
+                line,
+                column,
+                diagnostic.code.as_str(),
+                place.say(diagnostic.message.as_deref().unwrap_or("")),
+            ));
+        }
+        return Ok(report);
+    }
+    let infra = |error: LowerError| match error {
+        LowerError::Inconsistent(why) => Fault::Infra(format!("vet: {why}")),
+        _ => Fault::Infra("vet: lowering failed".to_owned()),
+    };
+    let plan = match webprobe_plan::lower(
+        &reading,
+        request.root,
+        request.fs,
+        &webprobe_plan::LIGHT,
+        request.class,
+        request.engine.declaration(),
+    ) {
+        Ok(plan) => plan,
+        Err(LowerError::Refused(refusals)) => {
+            for refusal in &refusals {
+                report
+                    .refusals
+                    .push(place.refusal(&refusal.site, refusal.code, &refusal.message));
+            }
+            return Ok(report);
+        }
+        Err(error) => return Err(infra(error)),
+    };
+    report.facts = Some(facts(&plan, &place));
+    let mut refusals = reservation(&plan, request.budget, &place)?;
+    if let Some(check) = request.providers {
+        let calls: Vec<(String, Site)> = crate::provider_calls(&plan.program().body)
+            .into_iter()
+            .map(|(name, site)| (name, place.site(&site)))
+            .collect();
+        refusals.extend(check.check(&calls).ok_or(Fault::Host)?);
+    }
+    // Every host read is resolved and read here, before the lease: what
+    // it cannot read refuses the document.
+    let pass = host::pass(plan.program(), request.root, request.params, request.fs);
+    report.host_reads = pass
+        .needs
+        .iter()
+        .map(|need| HostNeed {
+            site: place.site(&need.site),
+            ..need.clone()
+        })
+        .collect();
+    for refusal in &pass.refusals {
+        refusals.push(place.refusal(&refusal.site, refusal.code, &refusal.message));
+    }
+    if refusals.is_empty() {
+        report.accepted = Some(Accepted {
+            plan,
+            hosts: pass.reads,
+        });
+    } else {
+        report.refusals = refusals;
+    }
+    Ok(report)
+}
+
+/// The facts of a lowered plan, sites placed.
+fn facts(plan: &Plan, place: &Placer<'_>) -> Facts {
+    Facts {
+        class: plan.class(),
+        class_source: plan.class_source(),
+        purpose: plan.purpose(),
+        check_sites: plan.check_sites(),
+        capture_sites: plan.capture_sites(),
+        imports: plan.imports(),
+        wait_cap_ms: plan.wait_cap_ms(),
+        loop_iterations: plan.loop_iterations(),
+        reservation: plan.reservation().map(|reserve| ReserveDecl {
+            site: place.site(&reserve.site),
+            ..reserve.clone()
+        }),
+        run_timeout_ms: plan.run_timeout_ms(),
+    }
+}
+
+/// A `reserve` header's violations, one refusal per field below its
+/// class default or above the host's budget. The budget is asked for
+/// only when the document reserves something.
+fn reservation(
+    plan: &Plan,
+    budget: Option<&dyn BudgetSource>,
+    place: &Placer<'_>,
+) -> Result<Vec<Refusal>, Fault> {
+    let Some(reserve) = plan.reservation() else {
+        return Ok(Vec::new());
+    };
+    let class = plan.class();
+    let name = class.name();
+    let cores = match reserve.cores.as_deref() {
+        Some(spelling) => Some(crate::cores::millicores(spelling).ok_or_else(|| {
+            Fault::Infra(format!(
+                "vet: `cores {spelling}` does not parse as a decimal"
+            ))
+        })?),
+        None => None,
+    };
+    let budget = match budget {
+        Some(source) => Some(source.budget().ok_or(Fault::Host)?),
+        None => None,
+    };
+    let mut refusals = Vec::new();
+    let mut push =
+        |code: Code, message: String| refusals.push(place.refusal(&reserve.site, code, &message));
+    if let Some(v) = reserve.memory_mib.filter(|v| *v < class.default_mem_mib()) {
+        push(
+            Code::UnderReserve,
+            format!(
+                "`reserve memory-mib={v}` is below the {name} class default of {} MiB",
+                class.default_mem_mib()
+            ),
+        );
+    }
+    if let (Some(v), Some(budget)) = (reserve.memory_mib, budget)
+        && u128::from(v) << 20 > u128::from(budget.memory_bytes)
+    {
+        push(
+            Code::ReserveExceedsBudget,
+            format!(
+                "`reserve memory-mib={v}` is above the effective budget of {} bytes",
+                budget.memory_bytes
+            ),
+        );
+    }
+    if let Some(cores) = cores {
+        if cores < i128::from(class.default_millicores()) {
+            push(
+                Code::UnderReserve,
+                format!(
+                    "`reserve cores={}` is below the {name} class default of {} millicores",
+                    reserve.cores.as_deref().unwrap_or(""),
+                    class.default_millicores()
+                ),
+            );
+        }
+        if let Some(budget) = budget
+            && cores > i128::from(budget.millicores)
+        {
+            push(
+                Code::ReserveExceedsBudget,
+                format!(
+                    "`reserve cores={}` is above the effective budget of {} millicores",
+                    reserve.cores.as_deref().unwrap_or(""),
+                    budget.millicores
+                ),
+            );
+        }
+    }
+    Ok(refusals)
+}
+
+/// Places the reading's sites in the file the origin names.
+struct Placer<'a> {
+    origin: &'a SiteOrigin,
+    /// The path the entry document carries in the reading.
+    entry: &'a str,
+}
+
+impl Placer<'_> {
+    fn is_entry(&self, path: Option<&str>) -> bool {
+        path.is_none_or(|path| path == self.entry)
+    }
+
+    /// The path a site shows: the origin's label for the entry document
+    /// (and for a diagnostic that names none), any other as read.
+    fn path(&self, path: Option<&str>) -> String {
+        match path {
+            Some(path) if !self.is_entry(Some(path)) => path.to_owned(),
+            _ => self.origin.label.clone(),
+        }
+    }
+
+    fn at(&self, path: Option<&str>, line: u32, column: u32) -> (u32, u32) {
+        if self.is_entry(path) {
+            self.origin.place(line, column)
+        } else {
+            (line, column)
+        }
+    }
+
+    fn site(&self, site: &Site) -> Site {
+        let (line, column) = self.at(Some(&site.path), site.line, site.column);
+        Site::new(&self.path(Some(&site.path)), line, column)
+    }
+
+    /// A message with the reading's entry path shown as the label.
+    fn say(&self, message: &str) -> String {
+        if self.entry.is_empty() {
+            message.to_owned()
+        } else {
+            message.replace(self.entry, &self.origin.label)
+        }
+    }
+
+    fn refusal(&self, site: &Site, code: Code, message: &str) -> Refusal {
+        let site = self.site(site);
+        Refusal::new(
+            site.path,
+            site.line,
+            site.column,
+            code.spelling(),
+            self.say(message),
+        )
+    }
+}

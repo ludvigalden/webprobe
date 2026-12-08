@@ -8,8 +8,6 @@ use kdlith_parse::{Event as Parse, Parser, Value as KdlValue};
 use serde_json::Value;
 use webprobe_plan::{FieldBinding, OpError, OpValue};
 
-use crate::document;
-
 /// One parsed schema file's node declarations: node name to its field
 /// bindings. The `import` declaration is skipped: it is not an op.
 pub(super) struct OpTable(BTreeMap<String, Vec<FieldBinding>>);
@@ -26,7 +24,7 @@ impl OpTable {
 /// empty table refusing every op.
 pub(super) fn table() -> OpTable {
     let mut nodes: BTreeMap<String, Vec<FieldBinding>> = BTreeMap::new();
-    for (_, text) in document::SCHEMA {
+    for (_, text) in webprobe_vet::schema::SCHEMA {
         read_schema(text, &mut nodes);
     }
     OpTable(nodes)

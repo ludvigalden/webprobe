@@ -140,21 +140,58 @@ pub struct HostRefusal {
 /// `None` when it is bound but only known once the run executes.
 type Known = BTreeMap<String, Option<String>>;
 
+/// One host read the document makes: its verb, its site and the path
+/// it renders to under the root, whether or not it could be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostNeed {
+    pub verb: &'static str,
+    pub site: Site,
+    pub path: String,
+}
+
+/// Everything one pass over a program's host reads found.
+#[derive(Clone, Debug, Default)]
+pub struct HostPass {
+    /// What was read.
+    pub reads: HostReads,
+    /// Why reads refused the document; empty when every one was read.
+    pub refusals: Vec<HostRefusal>,
+    /// Every read that rendered to a path under the root, in program
+    /// order, once per site and path.
+    pub needs: Vec<HostNeed>,
+}
+
 /// Resolve and read every host read `program` holds under `root`,
-/// through `fs`. `sets` are the values bound to the document's params
-/// before the first step; a param with neither a set nor a default, and
-/// a secret one, is not known before the lease.
+/// through `fs`, as [`pass`] does, keeping only the reads or the
+/// refusals.
 pub fn read(
     program: &Program,
     root: &Path,
     sets: &[(String, String)],
     fs: &dyn HostFs,
 ) -> Result<HostReads, Vec<HostRefusal>> {
+    let pass = pass(program, root, sets, fs);
+    if pass.refusals.is_empty() {
+        Ok(pass.reads)
+    } else {
+        Err(pass.refusals)
+    }
+}
+
+/// Resolve and read every host read `program` holds under `root`,
+/// through `fs`. `sets` are the values bound to the document's params
+/// before the first step; a param with neither a set nor a default, and
+/// a secret one, is not known before the lease.
+pub fn pass(
+    program: &Program,
+    root: &Path,
+    sets: &[(String, String)],
+    fs: &dyn HostFs,
+) -> HostPass {
     let mut pass = Pass {
         fs,
         root: fs.canonicalize(root).unwrap_or_else(|| root.to_path_buf()),
-        reads: HostReads::default(),
-        refusals: Vec::new(),
+        found: HostPass::default(),
     };
     let mut known = Known::new();
     for param in &program.params {
@@ -166,18 +203,13 @@ pub fn read(
         known.insert(param.name.clone(), value.filter(|_| !param.secret));
     }
     pass.walk(&program.body, &mut known);
-    if pass.refusals.is_empty() {
-        Ok(pass.reads)
-    } else {
-        Err(pass.refusals)
-    }
+    pass.found
 }
 
 struct Pass<'f> {
     fs: &'f dyn HostFs,
     root: PathBuf,
-    reads: HostReads,
-    refusals: Vec<HostRefusal>,
+    found: HostPass,
 }
 
 impl Pass<'_> {
@@ -350,7 +382,7 @@ impl Pass<'_> {
         });
         match read {
             Ok((taken, files)) => {
-                self.reads.0.insert(
+                self.found.reads.0.insert(
                     key,
                     HostRead {
                         site: site.clone(),
@@ -369,7 +401,7 @@ impl Pass<'_> {
     fn resolve(
         &mut self,
         site: &Site,
-        verb: &str,
+        verb: &'static str,
         path: &str,
         known: &Known,
     ) -> Option<((Site, String), String)> {
@@ -389,7 +421,7 @@ impl Pass<'_> {
             }
         };
         let key = (site.clone(), rendered.clone());
-        if self.reads.0.contains_key(&key) {
+        if self.found.reads.0.contains_key(&key) {
             return None;
         }
         // An interpolated value may spell what the schema refuses in a
@@ -404,6 +436,14 @@ impl Pass<'_> {
                 format!("`{verb} {path:?}` renders {rendered:?}, which leaves the document root"),
             );
             return None;
+        }
+        let need = HostNeed {
+            verb,
+            site: site.clone(),
+            path: rendered.clone(),
+        };
+        if !self.found.needs.contains(&need) {
+            self.found.needs.push(need);
         }
         Some((key, rendered))
     }
@@ -449,7 +489,7 @@ impl Pass<'_> {
         };
         match read {
             Ok((value, files)) => {
-                self.reads.0.insert(
+                self.found.reads.0.insert(
                     key,
                     HostRead {
                         site: site.clone(),
@@ -510,7 +550,7 @@ impl Pass<'_> {
     }
 
     fn refuse(&mut self, site: &Site, code: Code, message: String) {
-        self.refusals.push(HostRefusal {
+        self.found.refusals.push(HostRefusal {
             site: site.clone(),
             code,
             message,

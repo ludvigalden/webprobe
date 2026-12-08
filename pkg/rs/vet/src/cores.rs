@@ -1,7 +1,7 @@
 /// A `cores` spelling in integer millicores, fractional millicores
 /// rounded up, saturated at u64::MAX; negative spellings stay negative.
 /// `None` for a spelling outside the schema's number grammar.
-pub(crate) fn millicores(spelling: &str) -> Option<i128> {
+pub fn millicores(spelling: &str) -> Option<i128> {
     let (negative, rest) = match spelling.as_bytes().first() {
         Some(b'+') => (false, &spelling[1..]),
         Some(b'-') => (true, &spelling[1..]),

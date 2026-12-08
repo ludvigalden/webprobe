@@ -5585,26 +5585,7 @@ fn is_container(step: &Step) -> bool {
 /// it was written at: the names a vet checks against the session's
 /// claims and the manifest, before the lease.
 pub(crate) fn provider_calls(steps: &[Step]) -> Vec<(String, Site)> {
-    fn walk(steps: &[Step], found: &mut Vec<(String, Site)>) {
-        for step in steps {
-            if let Step::Provider { site, provider, .. } = step {
-                found.push((provider.clone(), site.clone()));
-            }
-            if let Some(children) = children_of(step) {
-                walk(children, found);
-            }
-            if let Step::If {
-                then, otherwise, ..
-            } = step
-            {
-                walk(then, found);
-                walk(otherwise, found);
-            }
-        }
-    }
-    let mut found = Vec::new();
-    walk(steps, &mut found);
-    found
+    webprobe_vet::provider_calls(steps)
 }
 
 /// Every `lighthouse` step of the program, by site: each runs its own

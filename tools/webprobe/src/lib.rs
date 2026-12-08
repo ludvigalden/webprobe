@@ -3,7 +3,6 @@
 mod browsers;
 mod cache_key;
 mod capabilities;
-mod cores;
 mod diff;
 mod doctor;
 mod document;
@@ -23,11 +22,11 @@ mod session;
 mod status;
 mod warm;
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 use clap::error::ErrorKind;
 use clap::{Args, Parser, Subcommand};
-use webprobe_plan::{ClassSource, LowerError};
 use webprobe_report::{
     Code, Emitter, Event, Exit, Format, HELP_AND_VERSION, Level, Limitation, NoteKind, Refusal,
     RunTree, SecretVault, Value, VerdictRecord,
@@ -976,179 +975,182 @@ pub(crate) fn vet_document(
         staged.map_err(|f| observed(&mut run, f))?
     };
 
-    let read = document::read(&copy, runid.as_str(), shared);
-    // The reading holds its documents' text, so the copy is not needed
-    // to lower it.
-    {
-        let mut run = interrupt::lock(shared);
-        if let Some(path) = run.read_copy.take() {
-            input::remove_read_copy(&path).map_err(|f| observed(&mut run, f))?;
+    let hooks = Hooks {
+        copy: &copy,
+        runid: runid.as_str(),
+        root: &root,
+        providers: providers_flag.as_deref(),
+        shared,
+        manifest: RefCell::new(None),
+        failure: RefCell::new(None),
+    };
+    let request = webprobe_vet::VetRequest {
+        source: text,
+        origin: webprobe_vet::SiteOrigin::file("<stdin>"),
+        reader: &hooks,
+        root: &root,
+        params: sets,
+        class,
+        engine: engine.vet(),
+        fs: &webprobe_vet::StdFs,
+        budget: Some(&hooks),
+        providers: Some(&hooks),
+    };
+    let report = match webprobe_vet::vet(&request) {
+        Ok(report) => report,
+        Err(webprobe_vet::Fault::Host) => {
+            return Err(hooks.failure.take().unwrap_or_else(|| {
+                Failure::infra("vet: a host hook failed without an account".to_owned())
+            }));
         }
-    }
-    let reading = read?;
-    let shown = copy;
+        Err(webprobe_vet::Fault::Infra(message)) => return Err(Failure::infra(message)),
+    };
     let display = |path: &str| {
-        if Path::new(path) == shown {
+        if Path::new(path) == copy.as_path() {
             "<stdin>".to_owned()
         } else {
             path.to_owned()
         }
     };
-    if reading.failed() {
-        let mut events = Vec::new();
-        for diagnostic in reading.diagnostics() {
-            let source = diagnostic
-                .source_path
-                .as_deref()
-                .map_or_else(|| "<stdin>".to_owned(), display);
-            events.push(Event::refusal(Refusal::new(
-                source,
-                diagnostic.line.unwrap_or(0),
-                diagnostic.col.unwrap_or(0),
-                diagnostic.code.as_str(),
-                diagnostic
-                    .message
-                    .as_deref()
-                    .unwrap_or("")
-                    .replace(&*shown.to_string_lossy(), "<stdin>"),
-            )));
+    let Some(webprobe_vet::Accepted { plan, hosts }) = report.accepted else {
+        if report
+            .refusals
+            .iter()
+            .any(|refusal| refusal.code == "secret-literal")
+        {
+            // The input persists the literal verbatim by design; say
+            // so beside the refusals, once per run.
+            interrupt::lock(shared)
+                .limits
+                .push(Limitation::SecretLiteralRefused);
         }
+        let events: Vec<Event> = report.refusals.into_iter().map(Event::refusal).collect();
         let count = events.len();
         let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
         return Ok((Vetted { events, verdict }, None));
+    };
+    let manifest = hooks.manifest.take();
+    let source = webprobe_vet::class_source_spelling(plan.class_source());
+    let class = plan.class().name().to_owned();
+    if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
+        provenance.set_class(&class, source);
+        provenance.set_purpose(plan.purpose().spelling());
+        provenance.set_loop_iterations(plan.loop_iterations());
+        provenance.add_host_files(host_files(&hosts, &display));
     }
-    match webprobe_plan::lower(
-        &reading,
-        &root,
-        &webprobe_vet::StdFs,
-        &webprobe_driver::LIGHT,
-        class,
-        engine.declaration(),
-    ) {
-        Ok(plan) => {
-            let reserve_events = vet_reservation(&plan, &shown)?;
-            let (provider_events, manifest) = vet_providers(
-                plan.program(),
-                &root,
-                providers_flag.as_deref(),
-                &[],
-                &shown,
-                shared,
-                runid.as_str(),
-            )?;
-            let mut refusals = reserve_events;
-            refusals.extend(provider_events);
-            // Every host read is resolved and read here, before the
-            // lease: what it cannot read refuses the document.
-            let hosts =
-                match webprobe_vet::host::read(plan.program(), &root, sets, &webprobe_vet::StdFs) {
-                    Ok(hosts) => hosts,
-                    Err(host_refusals) => {
-                        for refusal in host_refusals {
-                            refusals.push(Event::refusal(Refusal::new(
-                                display(&refusal.site.path),
-                                refusal.site.line,
-                                refusal.site.column,
-                                refusal.code.spelling(),
-                                refusal
-                                    .message
-                                    .replace(&*shown.to_string_lossy(), "<stdin>"),
-                            )));
-                        }
-                        webprobe_vet::host::HostReads::default()
-                    }
-                };
-            if !refusals.is_empty() {
-                let count = refusals.len();
-                let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
-                let events = refusals;
-                return Ok((Vetted { events, verdict }, None));
-            }
-            let (source, class) = match plan.class_source() {
-                ClassSource::Declared => ("declared", plan.class().name().to_owned()),
-                ClassSource::CommandLine => ("command line", plan.class().name().to_owned()),
-                _ => ("default", plan.class().name().to_owned()),
-            };
-            if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
-                provenance.set_class(&class, source);
-                provenance.set_purpose(plan.purpose().spelling());
-                provenance.set_loop_iterations(plan.loop_iterations());
-                provenance.add_host_files(host_files(&hosts, &display));
-            }
-            let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
-            let mut verdict = VerdictRecord::new(Exit::Pass)
-                .with_reason(format!(
-                    "accepted: {} check sites, {} imports, wait cap {} ms",
-                    plan.check_sites(),
-                    plan.imports(),
-                    plan.wait_cap_ms()
-                ))
-                .with_field("verb", Value::str(verb))
-                .with_field("runid", Value::str(runid.clone()))
-                .with_field("class", Value::str(class))
-                .with_field("class_source", Value::str(source))
-                .with_field("purpose", Value::str(plan.purpose().spelling()))
-                .with_field("check_sites", Value::int(plan.check_sites() as i64))
-                .with_field("capture_sites", Value::int(plan.capture_sites() as i64))
-                .with_field("imports", Value::int(plan.imports() as i64))
-                .with_field("wait_cap_ms", Value::int(plan.wait_cap_ms() as i64));
-            if engine != crate::browsers::Engine::Chromium {
-                verdict = verdict.with_field("engine", Value::str(engine.spelling()));
-            }
-            let accepted = Accepted {
-                class: lease_class(plan.class()),
-                class_source: match plan.class_source() {
-                    ClassSource::Declared => Some("declared"),
-                    ClassSource::CommandLine => Some("command line"),
-                    _ => Some("default"),
-                },
-                declared: declared(&plan)?,
-                digest,
-                tree,
-                client_cert: plan.client_cert(),
-                purpose: match plan.purpose() {
-                    webprobe_plan::Purpose::Check => webprobe_report::Purpose::Check,
-                    webprobe_plan::Purpose::Extract => webprobe_report::Purpose::Extract,
-                },
-                run_timeout_ms: plan.run_timeout_ms(),
-                root: root.clone(),
-                hosts,
-                program: plan.program().clone(),
-                imports: cache_key::import_digests(plan.imported(), &root),
-                manifest,
-            };
-            Ok((Vetted { events, verdict }, Some(accepted)))
-        }
-        Err(LowerError::Refused(refusals)) => {
-            let mut events = Vec::new();
-            if refusals
-                .iter()
-                .any(|refusal| refusal.code.spelling() == "secret-literal")
+    let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
+    let mut verdict = VerdictRecord::new(Exit::Pass)
+        .with_reason(format!(
+            "accepted: {} check sites, {} imports, wait cap {} ms",
+            plan.check_sites(),
+            plan.imports(),
+            plan.wait_cap_ms()
+        ))
+        .with_field("verb", Value::str(verb))
+        .with_field("runid", Value::str(runid.clone()))
+        .with_field("class", Value::str(class))
+        .with_field("class_source", Value::str(source))
+        .with_field("purpose", Value::str(plan.purpose().spelling()))
+        .with_field("check_sites", Value::int(plan.check_sites() as i64))
+        .with_field("capture_sites", Value::int(plan.capture_sites() as i64))
+        .with_field("imports", Value::int(plan.imports() as i64))
+        .with_field("wait_cap_ms", Value::int(plan.wait_cap_ms() as i64));
+    if engine != crate::browsers::Engine::Chromium {
+        verdict = verdict.with_field("engine", Value::str(engine.spelling()));
+    }
+    let accepted = Accepted {
+        class: lease_class(plan.class()),
+        class_source: Some(source),
+        declared: declared(&plan)?,
+        digest,
+        tree,
+        client_cert: plan.client_cert(),
+        purpose: match plan.purpose() {
+            webprobe_plan::Purpose::Check => webprobe_report::Purpose::Check,
+            webprobe_plan::Purpose::Extract => webprobe_report::Purpose::Extract,
+        },
+        run_timeout_ms: plan.run_timeout_ms(),
+        root: root.clone(),
+        hosts,
+        program: plan.program().clone(),
+        imports: cache_key::import_digests(plan.imported(), &root),
+        manifest,
+    };
+    Ok((Vetted { events, verdict }, Some(accepted)))
+}
+
+/// What the binary answers vet's hooks with: the read copy on disk, the
+/// lease's budget probe and the provider manifest. A hook that fails
+/// keeps its failure here, since vet reports only that one did.
+struct Hooks<'a> {
+    copy: &'a Path,
+    runid: &'a str,
+    root: &'a Path,
+    providers: Option<&'a Path>,
+    shared: &'a Shared,
+    /// The manifest the provider check loaded, for the run.
+    manifest: RefCell<Option<webprobe_provider::manifest::Manifest>>,
+    failure: RefCell<Option<Failure>>,
+}
+
+impl Hooks<'_> {
+    fn fail(&self, failure: Failure) {
+        *self.failure.borrow_mut() = Some(failure);
+    }
+}
+
+impl webprobe_vet::Reader for Hooks<'_> {
+    /// Read the read copy the document was staged to, then remove it:
+    /// the reading holds its documents' text, so the copy is not needed
+    /// to lower it.
+    fn read(&self, _source: &str) -> Option<webprobe_vet::Read> {
+        let read = document::read(self.copy, self.runid, self.shared);
+        {
+            let mut run = interrupt::lock(self.shared);
+            if let Some(path) = run.read_copy.take()
+                && let Err(failure) = input::remove_read_copy(&path)
             {
-                // The input persists the literal verbatim by design; say
-                // so beside the refusals, once per run.
-                interrupt::lock(shared)
-                    .limits
-                    .push(Limitation::SecretLiteralRefused);
+                self.fail(observed(&mut run, failure));
+                return None;
             }
-            for refusal in &refusals {
-                let site = &refusal.site;
-                events.push(Event::refusal(Refusal::new(
-                    display(&site.path),
-                    site.line,
-                    site.column,
-                    refusal.code.spelling(),
-                    refusal
-                        .message
-                        .replace(&*shown.to_string_lossy(), "<stdin>"),
-                )));
-            }
-            let count = events.len();
-            let verdict = refused(verb, count, runid, &interrupt::lock(shared).limits);
-            Ok((Vetted { events, verdict }, None))
         }
-        Err(LowerError::Inconsistent(why)) => Err(Failure::infra(format!("vet: {why}"))),
-        Err(_) => Err(Failure::infra("vet: lowering failed".to_owned())),
+        match read {
+            Ok(reading) => Some(webprobe_vet::Read {
+                reading,
+                entry: self.copy.to_string_lossy().into_owned(),
+            }),
+            Err(failure) => {
+                self.fail(failure);
+                None
+            }
+        }
+    }
+}
+
+impl webprobe_vet::BudgetSource for Hooks<'_> {
+    /// The host's effective budget through the lease's probe. Vet
+    /// decides nothing in the ledger, so the probe takes no fence;
+    /// `run` re-checks under the fence.
+    fn budget(&self) -> Option<webprobe_vet::Budget> {
+        match webprobe_lease::probe_host(&webprobe_lease::Source::host()) {
+            Ok(probe) => Some(webprobe_vet::Budget {
+                memory_bytes: probe.admission.budget.memory_bytes,
+                millicores: probe.admission.budget.millicores,
+            }),
+            Err(error) => {
+                self.fail(lease::lease_failure(error));
+                None
+            }
+        }
+    }
+}
+
+impl webprobe_vet::ProviderCheck for Hooks<'_> {
+    fn check(&self, calls: &[(String, webprobe_plan::Site)]) -> Option<Vec<Refusal>> {
+        let (refusals, manifest) =
+            vet_providers(calls, self.root, self.providers, self.shared, self.runid);
+        *self.manifest.borrow_mut() = manifest;
+        Some(refusals)
     }
 }
 
@@ -1201,104 +1203,20 @@ fn refused(verb: &str, count: usize, runid: String, limits: &[Limitation]) -> Ve
     record
 }
 
-/// A `reserve` header's violations, one refusal per field below its
-/// class default or above the budget. Vet decides nothing in the ledger,
-/// so its probe takes no fence; `run` re-checks under the fence.
-fn vet_reservation(plan: &webprobe_plan::Plan, shown: &Path) -> Result<Vec<Event>, Failure> {
-    let Some(reserve) = plan.reservation() else {
-        return Ok(Vec::new());
-    };
-    let name = plan.class().name();
-    let class = lease_class(plan.class());
-    let cores = match reserve.cores.as_deref() {
-        Some(spelling) => Some(cores::millicores(spelling).ok_or_else(|| {
-            Failure::infra(format!(
-                "vet: `cores {spelling}` does not parse as a decimal"
-            ))
-        })?),
-        None => None,
-    };
-    let budget = webprobe_lease::probe_host(&webprobe_lease::Source::host())
-        .map(|probe| probe.admission.budget)
-        .map_err(lease::lease_failure)?;
-    let mut events = Vec::new();
-    let site = &reserve.site;
-    let mut push = |code: webprobe_plan::Code, message: String| {
-        events.push(Event::refusal(Refusal::new(
-            if Path::new(&site.path) == shown {
-                "<stdin>".to_owned()
-            } else {
-                site.path.clone()
-            },
-            site.line,
-            site.column,
-            code.spelling(),
-            message.replace(&*shown.to_string_lossy(), "<stdin>"),
-        )));
-    };
-    if let Some(v) = reserve.memory_mib.filter(|v| *v < class.default_mem_mib()) {
-        push(
-            webprobe_plan::Code::UnderReserve,
-            format!(
-                "`reserve memory-mib={v}` is below the {name} class default of {} MiB",
-                class.default_mem_mib()
-            ),
-        );
-    }
-    if let Some(v) = reserve.memory_mib
-        && u128::from(v) << 20 > u128::from(budget.memory_bytes)
-    {
-        push(
-            webprobe_plan::Code::ReserveExceedsBudget,
-            format!(
-                "`reserve memory-mib={v}` is above the effective budget of {} bytes",
-                budget.memory_bytes
-            ),
-        );
-    }
-    if let Some(cores) = cores {
-        if cores < i128::from(class.default_millicores()) {
-            push(
-                webprobe_plan::Code::UnderReserve,
-                format!(
-                    "`reserve cores={}` is below the {name} class default of {} millicores",
-                    reserve.cores.as_deref().unwrap_or(""),
-                    class.default_millicores()
-                ),
-            );
-        }
-        if cores > i128::from(budget.millicores) {
-            push(
-                webprobe_plan::Code::ReserveExceedsBudget,
-                format!(
-                    "`reserve cores={}` is above the effective budget of {} millicores",
-                    reserve.cores.as_deref().unwrap_or(""),
-                    budget.millicores
-                ),
-            );
-        }
-    }
-    Ok(events)
-}
-
-/// The document's provider steps against what serves them: the
-/// session claims (empty for a one-shot) and the discovered
-/// manifest. An undeclared name and an unusable manifest are
-/// refusals before the lease.
-#[allow(clippy::too_many_arguments)]
+/// The document's provider steps, placed in the file, against what
+/// serves them: the discovered manifest (a one-shot has no session
+/// claims). An undeclared name and an unusable manifest are refusals
+/// before the lease.
 fn vet_providers(
-    program: &webprobe_plan::Program,
+    calls: &[(String, webprobe_plan::Site)],
     root: &Path,
     flag: Option<&Path>,
-    claims: &[String],
-    shown: &Path,
     shared: &Shared,
     runid: &str,
-) -> Result<(Vec<Event>, Option<webprobe_provider::manifest::Manifest>), Failure> {
+) -> (Vec<Refusal>, Option<webprobe_provider::manifest::Manifest>) {
     use webprobe_provider::manifest::Source;
-    let calls = exec::provider_calls(&program.body);
     let source = webprobe_provider::manifest::discover(flag, root);
-    let mut events = Vec::new();
+    let mut refusals = Vec::new();
     let mut manifest_failed = false;
     let manifest = match &source {
         None => None,
@@ -1311,13 +1229,13 @@ fn vet_providers(
                     Ok(manifest) => Some(manifest),
                     Err(why) => {
                         manifest_failed = true;
-                        events.push(Event::refusal(Refusal::new(
+                        refusals.push(Refusal::new(
                             source.path().to_string_lossy(),
                             0,
                             0,
                             webprobe_plan::Code::ProviderManifestInvalid.spelling(),
                             why,
-                        )));
+                        ));
                         None
                     }
                 }
@@ -1327,13 +1245,13 @@ fn vet_providers(
     // A failed manifest already refused the run; piling undeclared
     // names under it would name a second cause for one fault.
     if manifest_failed {
-        return Ok((events, None));
+        return (refusals, None);
     }
-    let mut declared: Vec<String> = claims.to_vec();
-    if let Some(manifest) = &manifest {
-        declared.extend(manifest.names());
-    }
-    for (name, site) in &calls {
+    let declared: Vec<String> = manifest
+        .as_ref()
+        .map(webprobe_provider::manifest::Manifest::names)
+        .unwrap_or_default();
+    for (name, site) in calls {
         if !declared.iter().any(|declared| declared == name) {
             let message = if source.is_some() {
                 format!(
@@ -1347,20 +1265,16 @@ fn vet_providers(
                      WEBPROBE_PROVIDERS, or write webprobe-providers.kdl under the root"
                 )
             };
-            events.push(Event::refusal(Refusal::new(
-                if Path::new(&site.path) == shown {
-                    "<stdin>".to_owned()
-                } else {
-                    site.path.clone()
-                },
+            refusals.push(Refusal::new(
+                site.path.clone(),
                 site.line,
                 site.column,
                 webprobe_plan::Code::ProviderUndeclared.spelling(),
-                message.replace(&*shown.to_string_lossy(), "<stdin>"),
-            )));
+                message,
+            ));
         }
     }
-    Ok((events, manifest))
+    (refusals, manifest)
 }
 
 /// Read and validate one manifest: its document through the generated
@@ -1386,6 +1300,19 @@ pub(crate) fn load_manifest(
         .map_err(|problems| format!("{where_}: {}", problems.join("; ")))
 }
 
+// Vet refuses a `reserve` below the plan's class defaults; the lease
+// reserves its own. They are one figure.
+const _: () = assert!(
+    webprobe_plan::Class::Light.default_mem_mib() == webprobe_lease::Class::Light.default_mem_mib()
+        && webprobe_plan::Class::Full.default_mem_mib()
+            == webprobe_lease::Class::Full.default_mem_mib()
+        && webprobe_plan::Class::Light.default_millicores()
+            == webprobe_lease::Class::Light.default_millicores()
+        && webprobe_plan::Class::Full.default_millicores()
+            == webprobe_lease::Class::Full.default_millicores(),
+    "the plan's class defaults must match the lease's"
+);
+
 /// The lease's class for the plan's.
 fn lease_class(class: webprobe_plan::Class) -> webprobe_lease::Class {
     match class {
@@ -1403,7 +1330,7 @@ fn declared(plan: &webprobe_plan::Plan) -> Result<webprobe_lease::Declared, Fail
     };
     let millicores = match reserve.cores.as_deref() {
         Some(spelling) => Some(
-            cores::millicores(spelling)
+            webprobe_vet::cores::millicores(spelling)
                 .and_then(|value| u64::try_from(value).ok())
                 .ok_or_else(|| {
                     Failure::infra(format!("run: `cores {spelling}` is not a reservation"))

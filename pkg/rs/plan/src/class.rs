@@ -23,6 +23,24 @@ impl Class {
             Class::Full => "full",
         }
     }
+
+    /// The class default memory reservation in MiB: a `reserve` below
+    /// it is refused. The lease reserves the same figure.
+    pub const fn default_mem_mib(self) -> u64 {
+        match self {
+            Class::Light => 64,
+            Class::Full => 640,
+        }
+    }
+
+    /// The class default CPU reservation in millicores: a `reserve`
+    /// below it is refused. The lease reserves the same figure.
+    pub const fn default_millicores(self) -> u64 {
+        match self {
+            Class::Light => 300,
+            Class::Full => 1250,
+        }
+    }
 }
 
 /// Where the run's class came from.

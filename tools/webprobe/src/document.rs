@@ -1,104 +1,22 @@
-//! Reading the document through the generated reader: the schema built
-//! into the binary, compiled once per process.
+//! Reading the document through the generated reader: vet's built-in
+//! schema, written to a private directory and compiled per read.
 
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use webprobe_kdl::{
-    CheckScope, DiagnosticRecord, Extensions, Item, LAYERED, Reading, load, reader,
-};
-
-use webprobe_plan::policy::{WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
+use webprobe_kdl::{Item, Reading, reader};
+use webprobe_vet::schema::{SCHEMA, Schema};
 
 use crate::Failure;
 use crate::interrupt::{self, Shared};
 
-/// The schema definition documents, by file name. kdlith loads
-/// definitions from disk only, so they are written out before loading.
-pub(crate) const SCHEMA: [(&str, &str); 15] = [
-    ("webprobe.kdl", include_str!("../../../schema/webprobe.kdl")),
-    ("header.kdl", include_str!("../../../schema/header.kdl")),
-    (
-        "structure.kdl",
-        include_str!("../../../schema/structure.kdl"),
-    ),
-    ("values.kdl", include_str!("../../../schema/values.kdl")),
-    ("flow.kdl", include_str!("../../../schema/flow.kdl")),
-    (
-        "navigation.kdl",
-        include_str!("../../../schema/navigation.kdl"),
-    ),
-    (
-        "interaction.kdl",
-        include_str!("../../../schema/interaction.kdl"),
-    ),
-    ("waits.kdl", include_str!("../../../schema/waits.kdl")),
-    ("reads.kdl", include_str!("../../../schema/reads.kdl")),
-    ("checks.kdl", include_str!("../../../schema/checks.kdl")),
-    ("capture.kdl", include_str!("../../../schema/capture.kdl")),
-    ("network.kdl", include_str!("../../../schema/network.kdl")),
-    ("escape.kdl", include_str!("../../../schema/escape.kdl")),
-    (
-        "providers.kdl",
-        include_str!("../../../schema/providers.kdl"),
-    ),
-    ("audit.kdl", include_str!("../../../schema/audit.kdl")),
-];
-
-/// The number written after the first `key` in `text`; 0 when absent.
-const fn number_after(text: &str, key: &str) -> u64 {
-    let (text, key) = (text.as_bytes(), key.as_bytes());
-    let mut at = 0;
-    while at + key.len() <= text.len() {
-        let mut same = true;
-        let mut i = 0;
-        while i < key.len() {
-            if text[at + i] != key[i] {
-                same = false;
-                break;
-            }
-            i += 1;
-        }
-        if same {
-            let mut value = 0;
-            let mut digit = at + key.len();
-            while digit < text.len() && text[digit].is_ascii_digit() {
-                value = value * 10 + (text[digit] - b'0') as u64;
-                digit += 1;
-            }
-            return value;
-        }
-        at += 1;
-    }
-    0
-}
-
-// The schema bounds the wait cap and the duration wait too; both must
-// agree with the policy table, which the plan enforces again.
-const _: () = assert!(
-    number_after(SCHEMA[1].1, "bound ms min=") == WAIT_CAP_DEFAULT_MS + 1
-        && number_after(SCHEMA[1].1, " max=") == WAIT_CAP_CEILING_MS
-        && number_after(SCHEMA[7].1, "bound ms max=") == WAIT_CAP_CEILING_MS,
-    "the schema's wait bounds must match the policy table"
-);
-
 /// Read `entry` and the documents it imports under the built-in schema.
 pub(crate) fn read(entry: &Path, run_id: &str, shared: &Shared) -> Result<Reading<Item>, Failure> {
-    let schema = SchemaDir::create(run_id, shared)?;
-    let extensions = Extensions::standard().with_resolver(LAYERED);
-    let definition = load(
-        &[schema.entry().as_path()],
-        &extensions,
-        CheckScope::Complete,
-    )
-    .map_err(|records| schema_failure(&records))?;
-    let typed = reader(&definition).map_err(|records| schema_failure(&records))?;
-    typed
-        .link(CheckScope::Complete)
-        .collect(&[entry])
-        .map_err(|error| Failure::infra(format!("reader: {error}")))
+    let dir = SchemaDir::create(run_id, shared)?;
+    let schema = Schema::load(&dir.entry()).map_err(Failure::infra)?;
+    schema.read_document(entry).map_err(Failure::infra)
 }
 
 /// One provider manifest: its declarations, with the line each was
@@ -111,15 +29,10 @@ pub(crate) fn read_manifest(
     run_id: &str,
     shared: &Shared,
 ) -> Result<(Vec<webprobe_provider::manifest::RawDecl>, Vec<String>), Failure> {
-    let schema = SchemaDir::create(run_id, shared)?;
-    let extensions = Extensions::standard().with_resolver(LAYERED);
-    let definition = load(
-        &[schema.entry().as_path()],
-        &extensions,
-        CheckScope::Complete,
-    )
-    .map_err(|records| schema_failure(&records))?;
-    let typed = reader(&definition).map_err(|records| schema_failure(&records))?;
+    let dir = SchemaDir::create(run_id, shared)?;
+    let schema = Schema::load(&dir.entry()).map_err(Failure::infra)?;
+    let typed = reader(schema.definition())
+        .map_err(|records| Failure::infra(webprobe_vet::schema::failure(&records)))?;
     let reading = typed
         .with_profile("providers")
         .collect(&[entry])
@@ -161,17 +74,6 @@ pub(crate) fn read_manifest(
         }
     }
     Ok((decls, problems))
-}
-
-/// A schema the binary carries that does not compile is a broken build.
-fn schema_failure(records: &[DiagnosticRecord]) -> Failure {
-    let first = records
-        .first()
-        .map_or("no diagnostic", |record| record.code.as_str());
-    Failure::infra(format!(
-        "the built-in schema does not compile ({} diagnostics, first {first})",
-        records.len()
-    ))
 }
 
 /// A private directory holding the schema documents for one load,

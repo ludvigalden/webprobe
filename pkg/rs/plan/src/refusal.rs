@@ -215,7 +215,7 @@ pub struct Site {
 }
 
 impl Site {
-    pub(crate) fn new(path: &str, line: u32, column: u32) -> Self {
+    pub fn new(path: &str, line: u32, column: u32) -> Self {
         Self {
             path: path.to_owned(),
             line,
