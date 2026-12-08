@@ -83,6 +83,8 @@ codes! {
         "a step's own deadline passed before its condition held";
     SessionTimeout => "session-timeout", Error, final,
         "the session's wall-clock budget ran out under a running command";
+    CommandTimeout => "command-timeout", Error, retry,
+        "a session command's own `deadline_ms` passed before the command finished";
     BoundExhausted => "bound-exhausted", Error, final,
         "a bounded loop's `until` never held within its bound";
     StylePropUnknown => "style-prop-unknown", Error, final,
