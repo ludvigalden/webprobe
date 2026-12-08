@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "webprobe": "@STR@",
+  "schema_digest": "@SHA256@",
+  "platform": "@PLATFORM@",
+  "lease": {
+    "supported": "@BOOL@",
+    "cgroup": "@OPT_STR@",
+    "budget": "@OPT_OBJ@",
+    "cause": "@OPT_STR@",
+    "remedy": "@OPT_STR@"
+  },
+  "classes": {
+    "light": {
+      "available": false,
+      "source": "installable",
+      "engine": "lightpanda",
+      "version": "1.0.4",
+      "variant": null,
+      "download_bytes": "@INT@",
+      "cause": null
+    },
+    "full": {
+      "available": false,
+      "source": "installable",
+      "engine": "chromium",
+      "version": "156.0.8078.73",
+      "variant": "full",
+      "download_bytes": "@INT@",
+      "cause": null,
+      "other_engines": []
+    }
+  },
+  "features": []
+}

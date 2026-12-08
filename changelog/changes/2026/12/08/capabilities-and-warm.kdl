@@ -1,0 +1,23 @@
+change capabilities-and-warm {
+    summary """
+        Report the browser classes a host can offer, and warm them before a run
+        """
+    category added
+    impact public
+    touches "tools/webprobe"
+    commit "ef0a087c21e3da4a0858a08022696bd91d98ef48"
+    commit "0de74277bd24b00a2062a86c85b99aa646b15916"
+    detail """
+        webprobe capabilities prints a stable object a host reads before it offers \
+        browser work: the webprobe and schema versions, the platform, whether the \
+        lease is supported here (with its cgroup version, budget, cause and remedy), \
+        and for each class whether a run would find a browser (override, served, \
+        managed, installable or missing) with its engine, version and variant. It \
+        takes no ledger lock, starts no browser and reaches no network; it judges the \
+        install root, the engine and variant settings and the in-use lock as a run \
+        does, without rehashing binaries. doctor --format json carries the same \
+        object. webprobe warm asks relmap to serve, or verifies the managed install \
+        of, the pinned build of a class, without a lease or a launch, and exits 0 when \
+        ready and 4 naming the cause otherwise.
+        """
+}

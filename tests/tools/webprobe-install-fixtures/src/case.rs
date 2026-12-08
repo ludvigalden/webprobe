@@ -255,8 +255,11 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         .collect::<Vec<_>>();
     let mut args = args;
     let doctor = args.first().is_some_and(|w| w == "doctor");
+    // `capabilities` reads exactly what `doctor` reads, and changes
+    // nothing either.
+    let capabilities = args.first().is_some_and(|w| w == "capabilities");
     let local = case.one("manifest") != Some("none")
-        && (doctor || args.get(1).is_some_and(|w| w == "install"))
+        && (doctor || capabilities || args.get(1).is_some_and(|w| w == "install"))
         && scratch.manifest.exists();
     if local {
         args.push("--manifest-file".to_owned());
@@ -274,7 +277,7 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
     // A plain doctor changes nothing at all; `--launch` leases, so only
     // its ledger and in-use locks may change.
     let launches = doctor && args.iter().any(|word| word == "--launch");
-    let before = (prunes || doctor).then(|| snapshot(&scratch.dir));
+    let before = (prunes || doctor || capabilities).then(|| snapshot(&scratch.dir));
     let started = Instant::now();
     let output = match case.one("signal") {
         Some(signal) => signalled(binary, &args, &env, signal, scratch, &pins)?,
@@ -325,6 +328,9 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         Some(other) => return Err(format!("library={other}")),
         None => {}
     }
+    for name in case.all("golden") {
+        golden(name, &output.1, suite, &mut problems)?;
+    }
     after(case, scratch, &mut problems)?;
     for value in case.all("recorded-url") {
         recorded_url(value, scratch, &pins, &mut problems)?;
@@ -332,7 +338,9 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
     if prunes {
         pruned(case, &args, before.as_deref(), scratch, &mut problems)?;
     }
-    if doctor && let Some(before) = &before {
+    if (doctor || capabilities)
+        && let Some(before) = &before
+    {
         unchanged(before, &snapshot(&scratch.dir), launches, &mut problems);
     }
     if fs::symlink_metadata(scratch.dir.join("executed")).is_ok() {
@@ -345,6 +353,100 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         }
     }
     Ok(Outcome { problems, codes })
+}
+
+/// `golden=<name>`: the `capabilities` object of the `--format json`
+/// stdout equals `golden/<name>.json`, key for key and in order. A
+/// golden string `@STR@` stands for a non-empty string, `@BOOL@` for a
+/// boolean, `@INT@` for an integer, `@SHA256@` for a hex digest, and
+/// `@OPT_STR@` and `@OPT_OBJ@` for a string or an object that may also
+/// be null; there being fields no fixture can fix (the host's lease and
+/// budget, the build's version and schema digest, a download's size,
+/// which differs by architecture). `@PLATFORM@` is the host's
+/// `linux-<arch>` token. A mask never takes a null its name does not
+/// allow, and each is still required to be present.
+fn golden(
+    name: &str,
+    stdout: &str,
+    suite: &Path,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let path = suite.join("golden").join(format!("{name}.json"));
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    // The platform token is the manifest's own spelling of the host.
+    let text = text.replace("@PLATFORM@", &format!("linux-{}", host()?.arch));
+    let want: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let got: serde_json::Value = match serde_json::from_str(stdout) {
+        Ok(value) => value,
+        Err(error) => {
+            problems.push(format!("stdout is not JSON ({error}): {}", stdout.trim()));
+            return Ok(());
+        }
+    };
+    let found = &got["verdict"]["capabilities"];
+    let mut differences = Vec::new();
+    matches_golden("capabilities", &want, found, &mut differences);
+    for difference in differences {
+        problems.push(format!("golden {name}: {difference}"));
+    }
+    Ok(())
+}
+
+fn matches_golden(
+    at: &str,
+    want: &serde_json::Value,
+    got: &serde_json::Value,
+    differences: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    match (want, got) {
+        // The masks: each states the type its field must have, and
+        // only `@OPT_*@` takes null.
+        (Value::String(word), got) if word.starts_with('@') && word.ends_with('@') => {
+            let fits = match (word.as_str(), got) {
+                ("@STR@", Value::String(text)) => !text.is_empty(),
+                ("@OPT_STR@", Value::String(text)) => !text.is_empty(),
+                ("@OPT_STR@" | "@OPT_OBJ@", Value::Null) => true,
+                ("@OPT_OBJ@", Value::Object(_)) => true,
+                ("@BOOL@", Value::Bool(_)) => true,
+                ("@INT@", Value::Number(n)) => n.is_u64(),
+                ("@SHA256@", Value::String(text)) => {
+                    text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit())
+                }
+                _ => false,
+            };
+            if !fits {
+                differences.push(format!("{at}: {got} does not fit {word}"));
+            }
+        }
+        (Value::Object(want), Value::Object(got)) => {
+            let wanted: Vec<&String> = want.keys().collect();
+            let found: Vec<&String> = got.keys().collect();
+            if wanted != found {
+                differences.push(format!("{at}: keys {found:?}, expected {wanted:?}"));
+                return;
+            }
+            for (key, value) in want {
+                matches_golden(&format!("{at}.{key}"), value, &got[key], differences);
+            }
+        }
+        (Value::Array(want), Value::Array(got)) => {
+            if want.len() != got.len() {
+                differences.push(format!(
+                    "{at}: {} elements, expected {}",
+                    got.len(),
+                    want.len()
+                ));
+                return;
+            }
+            for (index, (w, g)) in want.iter().zip(got).enumerate() {
+                matches_golden(&format!("{at}[{index}]"), w, g, differences);
+            }
+        }
+        (want, got) if want == got => {}
+        (want, got) => differences.push(format!("{at}: {got}, expected {want}")),
+    }
 }
 
 /// A `hold=` point: `lock` holds `install.lock` exclusively, as a
@@ -927,6 +1029,21 @@ fn environment(
     }
     if let Some(shape) = case.one("relmap") {
         env.extend(relmap::stand_in(shape, &scratch.dir, suite, host()?.arch)?);
+    }
+    // `env=NAME=VALUE`: one more variable, with @SCRATCH@ spelled out.
+    for pair in case.all("env") {
+        let (name, value) = pair.split_once('=').ok_or_else(|| format!("env={pair}"))?;
+        env.push((
+            name.to_owned(),
+            value.replace("@SCRATCH@", &scratch.dir.to_string_lossy()),
+        ));
+    }
+    // `home=unset`: no HOME and no XDG_DATA_HOME, so with `root=unset`
+    // the install root cannot be had at all.
+    match case.one("home") {
+        Some("unset") => env.retain(|(name, _)| name != "HOME" && name != "XDG_DATA_HOME"),
+        Some(other) => return Err(format!("home={other}")),
+        None => {}
     }
     Ok(env)
 }
@@ -1619,10 +1736,19 @@ mod relmap {
             )]);
         }
         let manifest = committed(suite)?;
-        let mut script = String::from(
-            "#!/bin/sh\ncase \" $* \" in *\" --no-install \"*) ;; *) echo 'error: doctor installs' >&2; \
-             exit 2;; esac\n",
-        );
+        // `served-install` and `refused-install` are `served` and
+        // `refused` for `warm` too, which asks without `--no-install`
+        // and so may have the build installed.
+        let installs = shape.ends_with("-install");
+        let shape = shape.strip_suffix("-install").unwrap_or(shape);
+        let mut script = if installs {
+            String::from("#!/bin/sh\nhit=0\nrc=0\n")
+        } else {
+            String::from(
+                "#!/bin/sh\nhit=0\nrc=0\ncase \" $* \" in *\" --no-install \"*) ;; *) echo 'error: doctor \
+                 installs' >&2; exit 2;; esac\n",
+            )
+        };
         for (kind, tool, name) in [
             ("chromium", "chrome", "chrome"),
             ("lightpanda", "lightpanda", "lightpanda"),
@@ -1686,12 +1812,16 @@ mod relmap {
                 format!("{{\"type\":\"header\",\"schema\":\"relmap-tools/1\"}}\n{record}\n"),
             )
             .map_err(|e| e.to_string())?;
+            // Every request named is answered, as relmap does; the call
+            // ends in exit 3 when any of them is withheld.
             script.push_str(&format!(
-                "case \" $* \" in *\" {request} \"*) cat {}; exit {exit};; esac\n",
+                "case \" $* \" in *\" {request} \"*) cat {}; hit=1; [ {exit} -eq 0 ] || rc={exit};; esac\n",
                 answer.display()
             ));
         }
-        script.push_str("echo 'error: no such request' >&2\nexit 2\n");
+        script.push_str(
+            "[ \"$hit\" = 1 ] && exit \"$rc\"\necho 'error: no such request' >&2\nexit 2\n",
+        );
         fs::write(&bin, script).map_err(|e| e.to_string())?;
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
         Ok(env)

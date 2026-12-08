@@ -158,6 +158,16 @@ webkit` is refused the same way. The engine's install answers
 `browsers list` and `browsers prune --kind firefox|webkit` like any
 other install, and `webprobe doctor` checks it the same way.
 
+## Which classes a host can offer
+
+`webprobe capabilities --format json` reports, per class, the engine,
+version, variant and source the resolution above would give, and
+whether it is available now (an override, a served build or a managed
+install) or only installable. `webprobe warm` makes the pinned build
+ready ahead of a run. What a host must know before it advertises
+`browser class=light` or `class=full` (Linux, cgroup delegation,
+glibc) is in [Footprint for hosts](distribution.md#footprint-for-hosts).
+
 ## No substitution
 
 If the host cannot provide the resolved class, the run fails with an

@@ -1,6 +1,7 @@
 //! The webprobe command line: argument parsing and verb dispatch.
 
 mod browsers;
+mod capabilities;
 mod cores;
 mod diff;
 mod doctor;
@@ -18,6 +19,7 @@ mod run;
 mod serve;
 mod session;
 mod status;
+mod warm;
 
 use std::path::{Path, PathBuf};
 
@@ -187,6 +189,14 @@ enum Command {
     /// Check, read-only, the installs, overrides, policy state, ledger
     /// and runs root a run depends on; any failing check exits 4
     Doctor(doctor::DoctorArgs),
+    /// Print, read-only and without a ledger, a browser or the network,
+    /// the browser classes this host can offer, for a host that
+    /// advertises them; `--format json` carries one stable object
+    Capabilities(capabilities::CapabilitiesArgs),
+    /// Have relmap install or serve the pinned build of a class and
+    /// verify it, taking no lease and launching nothing; exit 4 when
+    /// it cannot be had
+    Warm(warm::WarmArgs),
     /// Report, read-only, the ledger, queue, budget and learn files a
     /// run would use; the answer is printed before any non-zero exit
     Status(status::StatusArgs),
@@ -289,6 +299,10 @@ pub fn run() -> Exit {
             Some(verb) if verb == "runs" => interrupt::lock(shared).verb = "runs pin",
             Some(verb) if verb == "doctor" => interrupt::lock(shared).verb = "doctor",
             Some(verb) if verb == "status" => interrupt::lock(shared).verb = "status",
+            Some(verb) if verb == "capabilities" => {
+                interrupt::lock(shared).verb = "capabilities";
+            }
+            Some(verb) if verb == "warm" => interrupt::lock(shared).verb = "warm",
             Some(verb) if verb == "probe" => interrupt::lock(shared).verb = "probe",
             Some(verb) if verb == "session" => interrupt::lock(shared).verb = "session",
             Some(verb) if verb == "diff" => interrupt::lock(shared).verb = "diff",
@@ -306,6 +320,8 @@ pub fn run() -> Exit {
                 Command::Runs(args) => prune::runs(args, shared),
                 Command::Doctor(args) => doctor::doctor(args, shared),
                 Command::Status(args) => status::status(args, shared),
+                Command::Capabilities(args) => capabilities::capabilities(args, shared),
+                Command::Warm(args) => warm::warm(args, shared),
                 Command::Probe(args) => probe::probe(args, shared),
                 Command::Session(args) => session::session(args, shared),
                 Command::Diff(args) => diff::diff(args, shared),

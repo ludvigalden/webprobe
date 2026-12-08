@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "webprobe": "@STR@",
+  "schema_digest": "@SHA256@",
+  "platform": "@PLATFORM@",
+  "lease": {
+    "supported": "@BOOL@",
+    "cgroup": "@OPT_STR@",
+    "budget": "@OPT_OBJ@",
+    "cause": "@OPT_STR@",
+    "remedy": "@OPT_STR@"
+  },
+  "classes": {
+    "light": {
+      "available": true,
+      "source": "managed",
+      "engine": "lightpanda",
+      "version": "1.0.2",
+      "variant": null,
+      "download_bytes": null,
+      "cause": null
+    },
+    "full": {
+      "available": true,
+      "source": "managed",
+      "engine": "chromium",
+      "version": "2.0.0.1",
+      "variant": "full",
+      "download_bytes": null,
+      "cause": null,
+      "other_engines": [
+        {
+          "available": true,
+          "source": "managed",
+          "engine": "firefox",
+          "version": "159.0",
+          "variant": null,
+          "download_bytes": null,
+          "cause": null
+        }
+      ]
+    }
+  },
+  "features": []
+}

@@ -40,7 +40,7 @@ stays beside it. The TypeScript packages sit on top of both.
 | `pkg/rs/report/` | run outcomes as data: the exit table, precedence, the code vocabulary, step records, the run tree, the encodings, secret redaction | — |
 | `pkg/rs/provider/` | the provider wire, the manifest, the subprocess and callback transports | lease |
 | `pkg/rs/ext/` | pixel analysis and the static `serve` child | lease |
-| `tools/webprobe/` | the binary: argument parsing, stdin input, execution, `browsers`, `prune`, `runs`, `doctor`, `status`, `probe`, `diff`, `session`; the browser manifest | every crate above |
+| `tools/webprobe/` | the binary: argument parsing, stdin input, execution, `browsers`, `prune`, `runs`, `doctor`, `status`, `capabilities`, `warm`, `probe`, `diff`, `session`; the browser manifest | every crate above |
 | `tools/xtask/` | `lockcheck`, the dependency-boundary check | — |
 | `pkg/es/core/`, `pkg/es/vitest/` | `@ludvigalden/webprobe-core` (binary resolution, one-shot runs, the session client) and `@ludvigalden/webprobe-vitest` (checks and verdicts as vitest results) | the binary, by subprocess |
 | `tests/tools/` | the fixture harnesses, the report replay tool, and the spikes | the binary, by subprocess |
