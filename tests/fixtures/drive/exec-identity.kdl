@@ -1,0 +1,35 @@
+// A declared identity: the page's own request, the request of a
+// dedicated worker it starts and the request of a service worker it
+// registers all carry the user agent and language the context names,
+// in place of the browser's own. The echo answers the headers each
+// request was sent with. The service worker is the unrecorded part: a
+// page-level auto-attach may not reach it, and this row decides.
+probe "identity" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        identity user-agent="WebprobeDriveIdentity/1.0" accept-language="de-DE"
+        page {
+            goto "identity.html"
+            retry-until every-ms=100 max=50 {
+                text "css=#worker-ua" as=worker_ua
+                until "${worker_ua}" ne "none"
+            }
+            retry-until every-ms=100 max=50 {
+                text "css=#sw-ua" as=sw_ua
+                until "${sw_ua}" ne "none"
+            }
+            text "css=#sw-lang" as=sw_lang
+            text "css=#page-ua" as=page_ua
+            text "css=#page-lang" as=page_lang
+            text "css=#worker-lang" as=worker_lang
+            expect "${page_ua}" eq "WebprobeDriveIdentity/1.0" label="the page sent the declared user agent"
+            expect "${page_lang}" contains "de-DE" label="the page sent the declared language"
+            expect "${worker_ua}" eq "WebprobeDriveIdentity/1.0" label="the worker sent the declared user agent"
+            expect "${worker_lang}" contains "de-DE" label="the worker sent the declared language"
+            expect "${sw_ua}" eq "WebprobeDriveIdentity/1.0" label="the service worker sent the declared user agent"
+            expect "${sw_lang}" contains "de-DE" label="the service worker sent the declared language"
+        }
+    }
+}

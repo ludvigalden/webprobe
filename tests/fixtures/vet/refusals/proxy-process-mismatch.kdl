@@ -1,0 +1,15 @@
+probe "b" {
+    context a {
+        proxy "http://proxy.test:3128"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+    context b {
+        proxy "http://other.test:3128"
+        page {
+            goto "https://a.test/"
+        }
+    }
+}

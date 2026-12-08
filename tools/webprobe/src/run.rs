@@ -51,6 +51,14 @@ pub(crate) struct RunArgs {
     /// repeatable, last wins
     #[arg(long = "set", value_name = "NAME=VALUE", value_parser = set_of)]
     sets: Vec<(String, String)>,
+    /// Bind one document `param` from an environment variable read once
+    /// at startup, for example `--set-env token=API_TOKEN`; repeatable,
+    /// last wins. Unlike `--set` the value is never on the command
+    /// line, where other local users can read it; an unset variable is
+    /// a usage error naming the variable, and the same `param` named by
+    /// `--set` too is one
+    #[arg(long = "set-env", value_name = "NAME=VAR", value_parser = set_env_of)]
+    set_envs: Vec<(String, String)>,
     /// The provider manifest the document's `provider` steps serve,
     /// overriding `$WEBPROBE_PROVIDERS` and the document root's own
     /// `webprobe-providers.kdl`
@@ -134,12 +142,58 @@ fn set_of(word: &str) -> Result<(String, String), String> {
     Ok((name.to_owned(), value.to_owned()))
 }
 
+/// One `--set-env NAME=VAR` spelling: a variable name and the name of
+/// the environment variable that holds its value.
+fn set_env_of(word: &str) -> Result<(String, String), String> {
+    let (name, var) = set_of(word)?;
+    let valid = !var.is_empty()
+        && !var.starts_with(|c: char| c.is_ascii_digit())
+        && var
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    if !valid {
+        return Err(format!(
+            "invalid value `{word}`: {var:?} is not an environment variable name"
+        ));
+    }
+    Ok((name, var))
+}
+
+/// The `--set-env` bindings read from the environment, once; the
+/// caller appends them to the `--set` pairs. An unset variable and a
+/// `param` bound by both flags are refusals that name the variable and
+/// the `param`, never a value.
+fn env_sets(
+    sets: &[(String, String)],
+    set_envs: &[(String, String)],
+    read: impl Fn(&str) -> Option<String>,
+) -> Result<Vec<(String, String)>, String> {
+    let mut bound: Vec<(String, String)> = Vec::new();
+    for (name, var) in set_envs {
+        if sets.iter().any(|(set, _)| set == name) {
+            return Err(format!(
+                "--set and --set-env both bind {name}; name one source"
+            ));
+        }
+        let Some(value) = read(var) else {
+            return Err(format!(
+                "--set-env {name}={var}: environment variable {var} is not set"
+            ));
+        };
+        bound.retain(|(set, _)| set != name);
+        bound.push((name.clone(), value));
+    }
+    Ok(bound)
+}
+
 /// How the caller shaped the run beyond the document: its `--set`
 /// bindings, whether `--bail` stops a matrix at its first non-passing
 /// cell, the `--map-host` rules the browser resolves under, and the
 /// `--tls-host` names the run's TLS front serves.
 pub(crate) struct RunPolicy {
     pub(crate) sets: Vec<(String, String)>,
+    /// The names in `sets` that came from `--set-env`, for messages.
+    pub(crate) from_env: Vec<String>,
     pub(crate) bail: bool,
     pub(crate) host_map: Vec<webprobe_driver::HostRule>,
     pub(crate) tls_hosts: Vec<String>,
@@ -232,11 +286,27 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
         variant,
         engine,
     };
+    // `--set-env` values are read once, here, before stdin; the browser
+    // and every child are launched with a cleared environment, so the
+    // variable reaches nothing but this process.
+    let from_env: Vec<String> = args.set_envs.iter().map(|(name, _)| name.clone()).collect();
+    let all_sets = match env_sets(&args.sets, &args.set_envs, |var| std::env::var(var).ok()) {
+        Ok(bound) => {
+            let mut all = args.sets.clone();
+            all.extend(bound);
+            all
+        }
+        Err(message) => {
+            crate::decide_usage(shared, &message);
+            eprintln!("webprobe: {message}");
+            return Exit::Usage;
+        }
+    };
     // An engine under a light class is refused by the plan's engine
     // pass inside vet, one named refusal whatever made the class light.
     let mut inuse = None;
     let outcome =
-        match crate::vet_document(root, shared, args.class, args.providers, engine, &args.sets) {
+        match crate::vet_document(root, shared, args.class, args.providers, engine, &all_sets) {
             Err(failure) => Err(failure),
             Ok((vetted, None)) => Ok(vetted),
             Ok((vetted, Some(accepted))) => {
@@ -251,7 +321,8 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                     run.pending.extend(events);
                 }
                 let policy = RunPolicy {
-                    sets: args.sets.clone(),
+                    sets: all_sets.clone(),
+                    from_env: from_env.clone(),
                     bail: args.bail,
                     host_map: args.host_map.clone(),
                     tls_hosts: args.tls_hosts.clone(),
@@ -292,7 +363,15 @@ fn launched(
 ) -> Result<Vetted, Failure> {
     // Before resolution and the queue: a `--set` naming no document
     // param is command-line misuse, whatever the document holds.
+    let flag = |name: &String| {
+        if policy.from_env.contains(name) {
+            "--set-env"
+        } else {
+            "--set"
+        }
+    };
     for (name, value) in &policy.sets {
+        let flag = flag(name);
         let Some(param) = accepted
             .program
             .params
@@ -300,16 +379,41 @@ fn launched(
             .find(|param| &param.name == name)
         else {
             return Err(Failure::usage(format!(
-                "--set {name} names no `param` of the document"
+                "{flag} {name} names no `param` of the document"
             )));
         };
         // A secret too short to keep secret is refused here, before
         // anything is leased; the message names its length only.
         if param.secret && value.len() < webprobe_report::SECRET_FLOOR {
             return Err(Failure::usage(format!(
-                "--set {name} binds a secret of {} bytes; a secret needs at least {}",
+                "{flag} {name} binds a secret of {} bytes; a secret needs at least {}",
                 value.len(),
                 webprobe_report::SECRET_FLOOR
+            )));
+        }
+    }
+    // A proxy credential is a secret `param` the caller sets as
+    // `user:password`; one unset or malformed is refused here, before
+    // anything is leased, naming the param and never its value.
+    if let Some(name) = accepted
+        .program
+        .process
+        .proxy
+        .as_ref()
+        .and_then(|proxy| proxy.credentials.as_ref())
+    {
+        let value = policy
+            .sets
+            .iter()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.as_str());
+        if value
+            .and_then(webprobe_driver::ProxyCredentials::parse)
+            .is_none()
+        {
+            return Err(Failure::usage(format!(
+                "the proxy's credentials param `{name}` needs a value of the form user:password, \
+                 for example from `--set-env {name}=VAR`"
             )));
         }
     }
@@ -386,6 +490,38 @@ fn launched(
             .map(webprobe_driver::HostRule::record)
             .collect();
         record(shared, |provenance| provenance.set_host_map(records))?;
+    }
+    // What the document declared the browser is and where it goes
+    // through, recorded before anything launches so the record stands
+    // for a run that never reaches its first step.
+    let identities: Vec<serde_json::Value> = accepted
+        .program
+        .identities()
+        .into_iter()
+        .map(|(context, identity)| {
+            serde_json::json!({
+                "context": context,
+                "user_agent": identity.user_agent,
+                "accept_language": identity.accept_language,
+            })
+        })
+        .collect();
+    let proxy = accepted.program.process.proxy.as_ref().map(|proxy| {
+        serde_json::json!({
+            "url": proxy.url,
+            "bypass": proxy.bypass,
+            "authenticated": proxy.credentials.is_some(),
+        })
+    });
+    if !identities.is_empty() || proxy.is_some() {
+        record(shared, |provenance| {
+            if !identities.is_empty() {
+                provenance.set_identity(identities);
+            }
+            if let Some(proxy) = proxy {
+                provenance.set_proxy(proxy);
+            }
+        })?;
     }
     let resolved = match resolve::resolve(accepted.class, overrides) {
         Ok((resolved, lock)) => {

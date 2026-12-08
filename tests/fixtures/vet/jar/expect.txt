@@ -1,0 +1,16 @@
+# The cookie-jar file contract: contracts/webprobe-cookie-jar-1.schema.json
+# against the jars the usage documents show and the compatibility
+# corpus's own, and against jars it must refuse. `saved` is a jar the
+# binary writes today, `old` one written before `saved_at` and `urls`
+# existed (still accepted), `inline` the `load_cookies_json` example of
+# the session wire. A verb=run case with `jar=` holds the jar the
+# binary wrote to the same schema (see the run category).
+# case              exit  codes  options
+saved.json          0     -      expect=valid
+old.json            0     -      expect=valid
+inline.json         0     -      expect=valid
+bad-format.json     0     -      expect=invalid
+bad-saved-at.json   0     -      expect=invalid
+bad-no-cookies.json 0     -      expect=invalid
+bad-cookie.json     0     -      expect=invalid
+loaded.json          0     -      expect=valid

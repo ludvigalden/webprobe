@@ -85,3 +85,7 @@ capture-save-reads.kdl
 capture-storage-inline.kdl
 capture-storage-bounds.kdl
 html-light-forms.kdl
+identity-headers.kdl
+identity-language-only.kdl
+proxy-secret-credentials.kdl
+proxy-plain.kdl

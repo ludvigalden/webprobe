@@ -28,8 +28,8 @@ pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{Deny, LowerError, Plan, Purpose, ReserveDecl, denied, lower, lower_segment};
 pub use program::{
     Axis, CaptureStorage, ClientCertRecord, Cond, DOCUMENT_TARGET, ElementKind, ExtensionMode,
-    Field, ForcedExtensionRecord, Guards, History, Param, ProcessOptions, Program, Row, Step,
-    TargetVerb, cells,
+    Field, ForcedExtensionRecord, Guards, History, IdentityRecord, Param, ProcessOptions, Program,
+    ProxyRecord, Row, Step, TargetVerb, cells,
 };
 pub use refusal::{Code, Refusal, Site};
 pub use segment::{FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, lower_op, quoted, wrap};

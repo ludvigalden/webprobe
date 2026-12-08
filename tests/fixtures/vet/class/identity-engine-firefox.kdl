@@ -1,0 +1,11 @@
+// An identity is declared for chromium alone: an engine whose
+// declaration does not carry it refuses the document by name.
+probe "identity-engine-firefox" {
+    context {
+        identity user-agent="Agent/1.0"
+        page {
+            goto "https://site.example.test/"
+            expect "1" eq 1
+        }
+    }
+}

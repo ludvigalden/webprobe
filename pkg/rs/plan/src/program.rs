@@ -56,6 +56,8 @@ pub enum Step {
         name: Option<String>,
         /// The context's `service-workers` policy, when it wrote one.
         service_workers: Option<ServiceWorkers>,
+        /// The context's declared `identity`, when it wrote one.
+        identity: Option<IdentityRecord>,
         children: Vec<Step>,
     },
     Page {
@@ -1042,6 +1044,59 @@ pub struct ClientCertRecord {
     pub passphrase: Option<String>,
 }
 
+/// The identity a context declared: what its pages and workers send in
+/// place of the browser's own. A property the context left out stays
+/// the browser's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentityRecord {
+    pub user_agent: Option<String>,
+    pub accept_language: Option<String>,
+}
+
+/// The run's one `proxy`: where the browser process sends its traffic.
+/// The credential is never held here: `credentials` names the secret
+/// `param` whose value is `user:password`, resolved by the executor
+/// from the run's bound secrets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProxyRecord {
+    pub site: Site,
+    /// `scheme://host:port`, spelled as written, without userinfo.
+    pub url: String,
+    /// The hosts that go direct, as written.
+    pub bypass: Option<String>,
+    /// The name of the secret `param` that holds `user:password`.
+    pub credentials: Option<String>,
+}
+
+impl Program {
+    /// Every `identity` a context of the document declares, in
+    /// document order, with the context's name; one a repeated matrix
+    /// cell restates appears once.
+    pub fn identities(&self) -> Vec<(Option<String>, IdentityRecord)> {
+        fn walk(steps: &[Step], found: &mut Vec<(Option<String>, IdentityRecord)>) {
+            for step in steps {
+                if let Step::Context {
+                    name,
+                    identity: Some(identity),
+                    ..
+                } = step
+                {
+                    let entry = (name.clone(), identity.clone());
+                    if !found.contains(&entry) {
+                        found.push(entry);
+                    }
+                }
+                if let Some(children) = step.children() {
+                    walk(children, found);
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&self.body, &mut found);
+        found
+    }
+}
+
 /// How the run's one extension arrives: an unpacked directory loaded
 /// by the launch, or one the browser's policy installs from an update
 /// url.
@@ -1076,6 +1131,8 @@ pub struct ProcessOptions {
     /// The `ignore-https-errors` flag as the contexts wrote it.
     pub ignore_https_errors: bool,
     pub client_certs: Vec<ClientCertRecord>,
+    /// The browser process's proxy, when the contexts wrote one.
+    pub proxy: Option<ProxyRecord>,
 }
 
 /// The executable body of an accepted document, with the header facts
@@ -1257,6 +1314,8 @@ const STRUCTURAL: &[&str] = &[
     "client-cert",
     "ignore-https-errors",
     "service-workers",
+    "identity",
+    "proxy",
     // Children a parent's typed value absorbs.
     "else",
     "until",
@@ -1430,6 +1489,17 @@ fn collect_process(lowering: &Lowering<'_, '_>, at: At, item: &Item, process: &m
         Item::Flag(flag) if lowering.forest.node(at).name == "ignore-https-errors" => {
             process.ignore_https_errors = flag.enabled;
         }
+        Item::Proxy(proxy) => {
+            process.proxy = Some(ProxyRecord {
+                site: lowering.forest.node(at).site.clone(),
+                url: proxy.url.clone(),
+                bypass: proxy.bypass.clone(),
+                credentials: proxy
+                    .credentials
+                    .as_ref()
+                    .and_then(|template| credential_name(template.as_str())),
+            });
+        }
         Item::ClientCert(cert) => process.client_certs.push(ClientCertRecord {
             site: lowering.forest.node(at).site.clone(),
             origin: cert.origin.as_str().to_owned(),
@@ -1516,6 +1586,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             site,
             name: name_arg(lowering),
             service_workers: service_workers(lowering, at),
+            identity: identity(lowering, at),
             children: children(lowering, at),
         },
         ("page", _) => Step::Page {
@@ -2595,6 +2666,35 @@ fn service_workers(lowering: &Lowering<'_, '_>, at: At) -> Option<ServiceWorkers
         }
     }
     None
+}
+
+/// The context's own `identity`, from its typed child; the lowering
+/// has refused a second one in the context.
+fn identity(lowering: &Lowering<'_, '_>, at: At) -> Option<IdentityRecord> {
+    for child in lowering.forest.node(at).children.clone() {
+        let child_at = At {
+            doc: at.doc,
+            node: child,
+        };
+        if let Some(Item::Identity(identity)) = lowering.forest.node(child_at).item {
+            return Some(IdentityRecord {
+                user_agent: identity.user_agent.clone(),
+                accept_language: identity.accept_language.clone(),
+            });
+        }
+    }
+    None
+}
+
+/// The name a `credentials=` value references, when it is exactly one
+/// `${NAME}` and nothing else.
+pub(crate) fn credential_name(value: &str) -> Option<String> {
+    let inner = value.strip_prefix("${")?.strip_suffix('}')?;
+    let named = !inner.is_empty()
+        && inner
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-');
+    named.then(|| inner.to_owned())
 }
 
 fn label(label: Option<&webprobe_kdl::types::Label>) -> Option<String> {

@@ -254,6 +254,23 @@ impl Provenance {
         self.value["host_map"] = serde_json::Value::Array(rules);
     }
 
+    /// The identities the document's contexts declared, each with its
+    /// context's name (`null` for an unnamed one); a property the
+    /// context left out is `null`, the browser's own. Written only
+    /// when a context declared one, so a run without it carries no
+    /// key.
+    pub(crate) fn set_identity(&mut self, identities: Vec<serde_json::Value>) {
+        self.value["identity"] = serde_json::Value::Array(identities);
+    }
+
+    /// The run's proxy as the browser was told it, never a credential:
+    /// the url, the declared bypass list and whether a credential was
+    /// supplied (through a secret `param`). Written only when the
+    /// document declared a proxy.
+    pub(crate) fn set_proxy(&mut self, proxy: serde_json::Value) {
+        self.value["proxy"] = proxy;
+    }
+
     /// The run's TLS front: its hosts, the pinned SPKI hash, the
     /// certificates' digests, validity and file, and each listener with
     /// its upstream.

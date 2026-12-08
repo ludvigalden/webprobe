@@ -28,3 +28,5 @@ har-under-light.kdl             0    -                          stdout="class li
 har-engine-firefox.kdl          2    engine-lacks-capability   args="vet --engine firefox"
 html-source-engine-firefox.kdl       2    engine-lacks-capability   args="vet --engine firefox"
 html-shadow-engine-webkit.kdl        2    engine-lacks-capability   args="vet --engine webkit"
+identity-engine-firefox.kdl         2    engine-lacks-capability   args="vet --engine firefox"
+proxy-engine-webkit.kdl             2    engine-lacks-capability   args="vet --engine webkit"

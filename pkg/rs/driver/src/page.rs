@@ -277,6 +277,10 @@ pub trait BrowserDriver {
     fn enable_shared_profile(&mut self);
     /// The policy every page of the next context runs under.
     fn set_context_policy(&mut self, policy: ContextPolicy);
+    /// The credential the browser's proxy challenge is answered with,
+    /// for every page opened from now on. Set once, before the first
+    /// context.
+    fn set_proxy_credentials(&mut self, credentials: ProxyCredentials);
     /// Whether a context (or a live page of one) stands: an open
     /// context, a current page or a parked page. A session that keeps
     /// one context across commands asks this before opening another.
@@ -493,6 +497,10 @@ pub trait BrowserDriver {
         name: Option<&str>,
         url: Option<&str>,
     ) -> Result<Vec<crate::context::CookieRecord>, PageError>;
+    /// The url each live page of the current context stands at, parked
+    /// pages first in the order they were opened, the current page
+    /// last; the blank page is not listed.
+    fn page_urls(&mut self) -> Result<Vec<String>, PageError>;
     /// Write one cookie into the context's jar.
     fn write_cookie(&mut self, cookie: &crate::context::CookieWrite) -> Result<(), PageError>;
     /// Clear the context's jar, or one cookie of it by name.
@@ -590,6 +598,9 @@ pub struct CdpPage {
     /// The policy the next context the caller opens runs its pages
     /// under; the open applies it, and a re-entry compares against it.
     pub(crate) pending_policy: ContextPolicy,
+    /// The credential the browser's proxy challenge is answered with,
+    /// when the run declared a proxy with one.
+    pub(crate) proxy_auth: Option<std::sync::Arc<ProxyCredentials>>,
     /// The browser-process stance (certificate failures ignored) frozen
     /// at the first context a session opens; a later context asking for
     /// a different one is refused by name.
@@ -650,7 +661,7 @@ pub struct CdpPage {
 /// fields are per-session commands, so two contexts of one browser may
 /// differ; the `service-workers` stance is compared exactly, so a
 /// re-entry that writes a stance the context did not open with refuses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContextPolicy {
     /// `ignore-https-errors`: server-certificate failures are ignored
     /// for this context's pages.
@@ -658,6 +669,49 @@ pub struct ContextPolicy {
     /// The context's `service-workers` stance, when it wrote one; only
     /// `block` asks the browser for anything.
     pub service_workers: Option<webprobe_kdl::types::ServiceWorkers>,
+    /// The context's declared `identity`, sent for every page and
+    /// worker target it opens; `None` keeps the browser's own.
+    pub identity: Option<webprobe_plan::IdentityRecord>,
+}
+
+/// The credential of the run's proxy, held for the browser's challenge
+/// and for nothing else. It is built from a secret the run's vault
+/// already holds, never printed (`Debug` names no byte) and never
+/// compared or logged.
+#[derive(Clone)]
+pub struct ProxyCredentials {
+    username: String,
+    password: String,
+}
+
+impl ProxyCredentials {
+    /// `user:password`, split at the first colon; a value with no colon
+    /// or an empty user is no credential.
+    pub fn parse(secret: &str) -> Option<Self> {
+        let (username, password) = secret.split_once(':')?;
+        (!username.is_empty()).then(|| Self {
+            username: username.to_owned(),
+            password: password.to_owned(),
+        })
+    }
+
+    /// The answer to a proxy's `Fetch.authRequired`.
+    pub(crate) fn answer(&self, request_id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "requestId": request_id,
+            "authChallengeResponse": {
+                "response": "ProvideCredentials",
+                "username": self.username,
+                "password": self.password,
+            },
+        })
+    }
+}
+
+impl std::fmt::Debug for ProxyCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProxyCredentials(<redacted>)")
+    }
 }
 
 impl ContextPolicy {
@@ -680,6 +734,7 @@ impl CdpPage {
             contexts: Vec::new(),
             current: 0,
             pending_policy: ContextPolicy::default(),
+            proxy_auth: None,
             process_stance: None,
             responses: None,
             download: None,
@@ -1311,6 +1366,10 @@ impl BrowserDriver for CdpPage {
 
     fn set_context_policy(&mut self, policy: ContextPolicy) {
         self.pending_policy = policy;
+    }
+
+    fn set_proxy_credentials(&mut self, credentials: ProxyCredentials) {
+        self.proxy_auth = Some(std::sync::Arc::new(credentials));
     }
 
     fn context_live(&self) -> bool {
@@ -2183,6 +2242,10 @@ impl BrowserDriver for CdpPage {
         url: Option<&str>,
     ) -> Result<Vec<crate::context::CookieRecord>, PageError> {
         self.read_cookies_impl(name, url)
+    }
+
+    fn page_urls(&mut self) -> Result<Vec<String>, PageError> {
+        self.page_urls_impl()
     }
 
     fn write_cookie(&mut self, cookie: &crate::context::CookieWrite) -> Result<(), PageError> {

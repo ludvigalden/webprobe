@@ -278,17 +278,20 @@ pub enum ArtifactKind {
     Har,
     Axe,
     HttpBody,
+    /// A jar file a `cookies save=` read wrote under the document root.
+    CookieJar,
 }
 
 impl ArtifactKind {
     /// Every artifact kind, in table order.
-    pub const ALL: [ArtifactKind; 6] = [
+    pub const ALL: [ArtifactKind; 7] = [
         ArtifactKind::Screenshot,
         ArtifactKind::Download,
         ArtifactKind::Capture,
         ArtifactKind::Har,
         ArtifactKind::Axe,
         ArtifactKind::HttpBody,
+        ArtifactKind::CookieJar,
     ];
 
     /// The kind as printed.
@@ -300,6 +303,7 @@ impl ArtifactKind {
             "har",
             "axe",
             "http-body",
+            "cookie-jar",
         ][self as usize]
     }
 }
@@ -311,7 +315,8 @@ pub struct Artifact {
     pub kind: ArtifactKind,
     /// Absolute path.
     pub path: PathBuf,
-    /// Path relative to the artifact store.
+    /// Path relative to the artifact store; for a cookie jar, the path
+    /// as `save=` wrote it, relative to the document root.
     pub rel: String,
     pub sha256: String,
     /// The file's length in bytes.

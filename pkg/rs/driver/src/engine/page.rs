@@ -346,6 +346,11 @@ impl BrowserDriver for EnginePage {
         // control, so a policy that asked for either never vetted.
     }
 
+    fn set_proxy_credentials(&mut self, _credentials: crate::page::ProxyCredentials) {
+        // The engines declare no proxy, so a document that carried a
+        // credential never vetted.
+    }
+
     fn context_live(&self) -> bool {
         self.context.is_some() || self.current.is_some() || !self.parked.is_empty()
     }
@@ -1188,6 +1193,12 @@ impl BrowserDriver for EnginePage {
         _name: Option<&str>,
         _url: Option<&str>,
     ) -> Result<Vec<crate::context::CookieRecord>, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::CookieJar.spelling(),
+        ))
+    }
+
+    fn page_urls(&mut self) -> Result<Vec<String>, PageError> {
         Err(PageError::CapabilityRefused(
             Capability::CookieJar.spelling(),
         ))

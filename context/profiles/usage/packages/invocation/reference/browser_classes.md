@@ -142,7 +142,12 @@ declared in the document.
 Hostname mapping (`--map-host`, see `cli_invocation.md`) and the TLS
 endpoint in front of a mapped hostname (`--tls-host`) are chromium's
 alone: both are refused beside `--engine firefox` or `--engine webkit`,
-and under `class light`.
+and under `class light`. So are the document's `identity` and `proxy`
+options (`document_anatomy.md`): their capabilities are declared for
+the chromium build alone, and light, firefox and webkit refuse a
+document that writes one with `engine-lacks-capability`. Identity is
+applied to pages and to the workers a page auto-attaches; service-worker
+coverage is unverified until the drive lane records it.
 
 `browsers install --engine firefox` and `browsers install --engine
 webkit` install the pinned playwright CDN builds beside chromium under

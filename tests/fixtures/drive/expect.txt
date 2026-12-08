@@ -962,3 +962,17 @@ session-idle-release-full  mode=session doc=idle-release class=full hold=1 exit=
 # context's jar, and its value reaches neither stream nor the run tree.
 session-load-cookies-inline-light mode=session doc=load-cookies-inline exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline
 session-load-cookies-inline-full  mode=session doc=load-cookies-inline class=full exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline
+# W8 pass-through opt-ins, real browser. A declared identity reaches the
+# page's own request, the request of a dedicated worker it starts and
+# the request of a service worker it registers
+# (Emulation.setUserAgentOverride on the page session and on the
+# auto-attached worker targets); without one the browser's own agent
+# stays. The service worker is the part nothing here has recorded: a
+# page-level auto-attach may not reach it, and this row decides. A declared proxy that asks for a credential is answered through
+# Fetch.authRequired with the secret param's value, which is read from the environment (`--set-env`), on no
+# command line and in no output (the secret scan), against a fixture
+# proxy on a fixed loopback port. These rows are written, not yet
+# recorded: the drive lane needs managed browsers.
+exec-identity-full               mode=exec doc=identity class=full exit=0 serves=1
+exec-identity-default-full       mode=exec doc=identity-default class=full exit=0 serves=1
+exec-proxy-full                  mode=exec doc=proxy class=full exit=0 serves=1 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1

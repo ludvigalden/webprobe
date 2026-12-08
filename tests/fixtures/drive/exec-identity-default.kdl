@@ -1,0 +1,18 @@
+// No identity declared: the browser's own user agent stays, so the
+// page's request carries none of the declared value.
+probe "identity-default" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        page {
+            goto "identity.html"
+            retry-until every-ms=100 max=50 {
+                text "css=#page-ua" as=page_ua
+                until "${page_ua}" ne "none"
+            }
+            expect "${page_ua}" ne "WebprobeDriveIdentity/1.0" label="the browser's own user agent stays"
+            expect "${page_ua}" ne "absent" label="the browser sent one"
+        }
+    }
+}

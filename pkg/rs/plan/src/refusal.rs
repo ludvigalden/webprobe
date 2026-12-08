@@ -198,6 +198,12 @@ codes! {
         "an `html` read whose options exclude one another: `source=` with a target, `inner=`, `outer=`, `all=`, `shadow=` or `min=`, `inner=`, `outer=` or `all=` with no target, `inner=` with `outer=`, or `min=` without `all=`";
     ExtractWithoutReason => "extract-without-reason",
         "a `purpose extract` header with no `reason=`, so the declared mode names no why";
+    IdentityInvalid => "identity-invalid",
+        "an `identity` that names neither `user-agent=` nor `accept-language=`, holds an empty or control-character value, or is written twice in one context";
+    ProxyInvalid => "proxy-invalid",
+        "a `proxy` whose url is not `http://host:port` or `https://host:port`, whose `bypass=` is empty or malformed, or that stands in a session segment or beside a `lighthouse` step";
+    ProxyCredentialsLiteral => "proxy-credentials-literal",
+        "a `proxy` carrying a credential as a literal: userinfo in its url, or a `credentials=` that is not `${NAME}` of a secret `param`";
 }
 
 impl fmt::Display for Code {

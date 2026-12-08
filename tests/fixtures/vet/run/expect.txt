@@ -199,3 +199,23 @@ meters-net-origins      5     -      doc=extract-vacuous-full.kdl verb=run insta
 meters-product          5     -      doc=extract-vacuous-full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-product=meters.mem_mib_ms=meters.reservation.mem_mib*meters.browser_wall_ms run-field=meters.schema=1 run-field-also=meters.http_step.requests=0
 meters-light-unavailable 5    -      doc=extract-vacuous.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none run-field=meters.net=null run-field-also=meters.net_counted=~unavailable run-field-more=meters.queue_bypassed=0
 meters-http-served      3     -      doc=meters-http.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes args="run" run-field=meters.http_step.requests=1 run-field-also=meters.http_step.bytes_in=0 run-field-more=cache_key=null run-field-last=meters.http_step.bytes_out=%50:23
+# A saved jar: the file validates against contracts/webprobe-cookie-jar-1.schema.json,
+# holds `saved_at` and `urls`, and the run's artifact record is a
+# `cookie-jar` whose `jar_sha256` is the file's digest.
+jar-save               0     -      doc=jar-save.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none jar=out/jar.json jar-urls=none
+# W8 identity and proxy against the stand-in. The identity is applied
+# to the page's session before its first document (the trace line
+# carries the user agent and language sent), recorded in run.json, and
+# an identity under the light class is refused before any lease. The
+# proxy rides the launch argv without a credential; the credential
+# (`--set login=...`) reaches neither stream, the argv, nor any file of
+# the run's state, and the page's Fetch domain handles auth challenges.
+identity-record        0     -      doc=identity-record.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none trace=methods trace-has="Emulation.setUserAgentOverride ua=Fixture-Agent/1.0 lang=de-DE|Target.setAutoAttach" run-field=identity.0.context=~named run-field-also=identity.0.user_agent=~Fixture-Agent/1.0 run-field-more=identity.0.accept_language=~de-DE
+identity-language-record 0   -      doc=identity-language-record.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none trace=methods trace-has="Emulation.setUserAgentOverride ua=fixture lang=fr-FR" run-field=identity.0.user_agent=null run-field-also=identity.0.accept_language=~fr-FR
+proxy-record           0     -      doc=proxy-record.kdl args="run --set login=fixture-user:fixture-not-a-secret" verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none trace=methods trace-has="Fetch.enable auth=true" secret-absent=fixture-not-a-secret run-field=proxy.url=~http://proxy.test:3128 run-field-also=proxy.authenticated=true run-field-more=proxy.bypass=~*.internal.test,10.0.0.0/8 run-json="--proxy-server=http://proxy.test:3128" run-json-also="--proxy-bypass-list=*.internal.test;10.0.0.0/8;*.localhost"
+proxy-record-env        0     -      doc=proxy-record.kdl args="run --set-env login=FIXTURE_PROXY_LOGIN" env=FIXTURE_PROXY_LOGIN=fixture-user:fixture-not-a-secret verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none trace=methods trace-has="Fetch.enable auth=true" secret-absent=fixture-not-a-secret run-field=proxy.authenticated=true run-json="--proxy-server=http://proxy.test:3128"
+proxy-env-unset         6     -      doc=proxy-record.kdl args="run --set-env login=FIXTURE_PROXY_LOGIN" verb=run full=cdpstub granted=no outcome=none stderr="FIXTURE_PROXY_LOGIN"
+proxy-env-malformed     6     -      doc=proxy-record.kdl args="run --set-env login=FIXTURE_PROXY_LOGIN" env=FIXTURE_PROXY_LOGIN=fixture-not-a-secret-no-colon verb=run full=cdpstub granted=no outcome=none stderr="login" secret-absent=fixture-not-a-secret-no-colon
+proxy-env-and-set       6     -      doc=proxy-record.kdl args="run --set login=fixture-user:fixture-not-a-secret --set-env login=FIXTURE_PROXY_LOGIN" env=FIXTURE_PROXY_LOGIN=fixture-user:fixture-other-fake verb=run full=cdpstub granted=no outcome=none stderr="both bind login" secret-absent=fixture-not-a-secret
+proxy-env-short         6     -      doc=proxy-record.kdl args="run --set-env login=FIXTURE_PROXY_LOGIN" env=FIXTURE_PROXY_LOGIN=a:b verb=run full=cdpstub granted=no outcome=none stderr="--set-env login binds a secret of 3 bytes"
+proxy-missing-credential 6   -      doc=proxy-record.kdl args="run" verb=run full=cdpstub granted=no outcome=none stderr="login"

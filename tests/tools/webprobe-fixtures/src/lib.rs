@@ -4,6 +4,7 @@
 mod browser;
 pub mod cdpstub;
 mod contract;
+mod jar;
 mod lease;
 mod levels;
 mod manifest;
@@ -75,6 +76,11 @@ struct Cli {
     /// compare `webprobe schema --out` with
     #[arg(long, value_name = "DIR", default_value = "schema")]
     schema: PathBuf,
+    /// The directory of the committed contracts, the JSON Schemas of the
+    /// formats webprobe exchanges, which the jar cases hold documents
+    /// and written jars to
+    #[arg(long, value_name = "DIR", default_value = "contracts")]
+    contracts: PathBuf,
     /// The report fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/report")]
     report_suite: PathBuf,
@@ -225,6 +231,11 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .schema
         .canonicalize()
         .map_err(|error| format!("{}: {error}", cli.schema.display()))?;
+    let contracts = cli
+        .contracts
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.contracts.display()))?;
+    jar::use_contracts(contracts);
     if let Some(kdlith) = &cli.kdlith {
         let kdlith = kdlith
             .canonicalize()
@@ -443,6 +454,9 @@ fn one(
     }
     if case.category == contract::CATEGORY {
         return contract::one(suite, case);
+    }
+    if case.category == jar::CATEGORY {
+        return jar::one(suite, case);
     }
     if case.category == publication::CATEGORY {
         let inputs = publication::Inputs { binary, schema };

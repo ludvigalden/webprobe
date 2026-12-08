@@ -87,3 +87,6 @@ capture-save-secret            refusals/capture-save-secret.kdl
 capture-save-without-as        refusals/capture-save-without-as.kdl
 capture-storage-min-bytes      refusals/capture-storage-min-bytes.kdl
 html-form                      refusals/html-source-with-target.kdl
+identity-invalid               refusals/identity-empty.kdl
+proxy-invalid                  refusals/proxy-socks.kdl
+proxy-credentials-literal      refusals/proxy-credentials-literal.kdl

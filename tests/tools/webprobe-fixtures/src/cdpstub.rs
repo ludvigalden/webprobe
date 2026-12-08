@@ -308,7 +308,33 @@ fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Re
                     .unwrap_or_default()
                     .to_owned();
                 if let Some(Ok(file)) = trace_file.as_mut() {
-                    let _ = writeln!(file, "{method}");
+                    // The trace names methods; two calls also carry the
+                    // arguments the declared opt-ins are judged by, none
+                    // of them a credential: the identity sent, and whether
+                    // the Fetch domain handles auth challenges.
+                    let params = parsed.as_ref().and_then(|value| value.get("params"));
+                    let argument = |key: &str| {
+                        params
+                            .and_then(|params| params.get(key))
+                            .map(|value| {
+                                value
+                                    .as_str()
+                                    .map_or_else(|| value.to_string(), str::to_owned)
+                            })
+                            .unwrap_or_default()
+                    };
+                    let _ = match method.as_str() {
+                        "Emulation.setUserAgentOverride" => writeln!(
+                            file,
+                            "{method} ua={} lang={}",
+                            argument("userAgent"),
+                            argument("acceptLanguage")
+                        ),
+                        "Fetch.enable" => {
+                            writeln!(file, "{method} auth={}", argument("handleAuthRequests"))
+                        }
+                        _ => writeln!(file, "{method}"),
+                    };
                 }
                 let modelled = parsed
                     .as_ref()

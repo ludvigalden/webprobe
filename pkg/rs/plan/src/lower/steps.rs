@@ -23,6 +23,8 @@ const CONTEXT_OPTIONS: &[&str] = &[
     "persistent-profile",
     "service-workers",
     "init-script",
+    "identity",
+    "proxy",
 ];
 
 /// Options of the browser process itself: one run, one process.
@@ -34,6 +36,7 @@ const PROCESS_OPTIONS: &[&str] = &[
     "force-extension",
     "client-cert",
     "ignore-https-errors",
+    "proxy",
 ];
 
 /// What may stand in a matrix with no page around it.
@@ -240,6 +243,8 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
                 );
             }
         }
+        Item::Identity(identity) => identity_form(lowering, at, identity),
+        Item::Proxy(proxy) => proxy_form(lowering, at, proxy),
         Item::SetCookie(set) if set.url.is_none() && set.domain.is_none() => {
             lowering.refuse(
                 Code::CookieScopeMissing,
@@ -270,6 +275,175 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
         );
         }
         _ => {}
+    }
+}
+
+/// Whether a declared header value is one the browser can send: at
+/// least one byte, at most `IDENTITY_MAX`, and no control character, so
+/// a value can never end its header line.
+const IDENTITY_MAX: usize = 1024;
+
+fn header_value_ok(value: &str) -> Result<(), &'static str> {
+    if value.is_empty() {
+        Err("is empty")
+    } else if value.len() > IDENTITY_MAX {
+        Err("is longer than 1024 bytes")
+    } else if value.chars().any(char::is_control) {
+        Err("holds a control character")
+    } else {
+        Ok(())
+    }
+}
+
+/// An `identity` names at least one of its two properties, each a
+/// sendable header value.
+fn identity_form(
+    lowering: &mut Lowering<'_, '_>,
+    at: At,
+    identity: &webprobe_kdl::types::Identity,
+) {
+    if identity.user_agent.is_none() && identity.accept_language.is_none() {
+        lowering.refuse(
+            Code::IdentityInvalid,
+            at,
+            "an `identity` names neither `user-agent=` nor `accept-language=`, so it declares nothing"
+                .to_owned(),
+        );
+    }
+    for (property, value) in [
+        ("user-agent", &identity.user_agent),
+        ("accept-language", &identity.accept_language),
+    ] {
+        if let Some(Err(why)) = value.as_deref().map(header_value_ok) {
+            lowering.refuse(
+                Code::IdentityInvalid,
+                at,
+                format!("the `identity` `{property}=` {why}"),
+            );
+        }
+    }
+}
+
+/// The scheme, host and port of a proxy url, or why it is not one.
+fn proxy_parts(url: &str) -> Result<(), String> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(format!(
+            "{url:?} is not `scheme://host:port`; a proxy is `http://host:port` or `https://host:port`"
+        ));
+    };
+    if !matches!(scheme, "http" | "https") {
+        return Err(format!(
+            "the proxy scheme {scheme:?} is not one webprobe passes through: only `http` and \
+             `https` are accepted (a SOCKS proxy takes no credential through the browser's \
+             challenge, so it is refused whole)"
+        ));
+    }
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    let Some((host, port)) = authority.rsplit_once(':') else {
+        return Err("the proxy url names no port; write `http://host:port`".to_owned());
+    };
+    let bracketed = host.starts_with('[') && host.ends_with(']') && host.len() > 2;
+    let named = !host.is_empty()
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.' || byte == b'-');
+    if !(bracketed || named) {
+        return Err(format!(
+            "{host:?} is no proxy host: a hostname, an IPv4 address or a bracketed IPv6 address"
+        ));
+    }
+    if bracketed
+        && !host[1..host.len() - 1]
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() || byte == b':' || byte == b'.')
+    {
+        return Err(format!("{host:?} is no bracketed IPv6 address"));
+    }
+    match port.parse::<u16>() {
+        Ok(number) if number != 0 && port.bytes().all(|byte| byte.is_ascii_digit()) => Ok(()),
+        _ => Err(format!(
+            "{port:?} is not a port in 1..=65535 (the url has no path, query or fragment)"
+        )),
+    }
+}
+
+/// The `bypass=` list: hosts and patterns separated by `;` or `,`, none
+/// empty, no whitespace or control character.
+fn bypass_form(value: &str) -> Result<(), &'static str> {
+    if value.is_empty() {
+        return Err("is empty");
+    }
+    if value.len() > 1024 {
+        return Err("is longer than 1024 bytes");
+    }
+    if value.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("holds whitespace or a control character");
+    }
+    if value.split([';', ',']).any(str::is_empty) {
+        return Err("holds an empty entry");
+    }
+    Ok(())
+}
+
+/// A `proxy`: the url's form, the bypass list, a credential only
+/// through a secret `param`, and the places a proxy does not reach.
+fn proxy_form(lowering: &mut Lowering<'_, '_>, at: At, proxy: &webprobe_kdl::types::Proxy) {
+    if lowering.segment {
+        lowering.refuse(
+            Code::ProxyInvalid,
+            at,
+            "a session segment cannot set the browser process's proxy: the session's browser is \
+             already launched, so the option would reach nothing"
+                .to_owned(),
+        );
+    }
+    let url = proxy.url.as_str();
+    let authority = url.split_once("://").map_or("", |(_, rest)| rest);
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') {
+        lowering.refuse(
+            Code::ProxyCredentialsLiteral,
+            at,
+            "the proxy url carries userinfo, a literal credential; the browser ignores it and the \
+             document would persist it. Pass `credentials=\"${NAME}\"` of a secret `param` holding \
+             `user:password`"
+                .to_owned(),
+        );
+    } else if let Err(why) = proxy_parts(url) {
+        lowering.refuse(Code::ProxyInvalid, at, why);
+    }
+    if let Some(Err(why)) = proxy.bypass.as_deref().map(bypass_form) {
+        lowering.refuse(Code::ProxyInvalid, at, format!("the proxy `bypass=` {why}"));
+    }
+    if let Some(credentials) = &proxy.credentials {
+        let named = crate::program::credential_name(credentials.as_str());
+        let secret = named.as_deref().is_some_and(|name| {
+            lowering.items().iter().any(|(_, item)| {
+                matches!(item, Item::Param(param) if param.secret && param.name.as_str() == name)
+            })
+        });
+        if !secret {
+            lowering.refuse(
+                Code::ProxyCredentialsLiteral,
+                at,
+                "the proxy `credentials=` is not exactly `${NAME}` of a header `param` marked \
+                 `secret=#true`; a credential reaches the browser only through a secret param"
+                    .to_owned(),
+            );
+        }
+    }
+    let audits = lowering
+        .items()
+        .iter()
+        .any(|(_, item)| matches!(item, Item::Lighthouse(_)));
+    if audits {
+        lowering.refuse(
+            Code::ProxyInvalid,
+            at,
+            "a `lighthouse` step runs a browser of its own, which the proxy cannot reach, so its \
+             traffic would leave unproxied"
+                .to_owned(),
+        );
     }
 }
 
@@ -701,7 +875,7 @@ pub(super) fn lifecycle(lowering: &mut Lowering<'_, '_>, probe: At) {
             lowering.refuse(
                 Code::ProcessOptionMismatch,
                 at,
-                "every context of a run shares one browser process, so `persistent-profile`, `extension`, `force-extension`, `client-cert` and `ignore-https-errors` must be identical in each".to_owned(),
+                "every context of a run shares one browser process, so `persistent-profile`, `extension`, `force-extension`, `client-cert`, `ignore-https-errors` and `proxy` must be identical in each".to_owned(),
             );
         }
     }
@@ -791,6 +965,16 @@ fn options(lowering: &mut Lowering<'_, '_>, context: At) {
         if matches!(name.as_str(), "page" | "http" | "matrix") {
             opened = true;
         } else if CONTEXT_OPTIONS.contains(&name.as_str()) {
+            if name == "identity" {
+                if seen.contains(&name) {
+                    lowering.refuse(
+                        Code::IdentityInvalid,
+                        at,
+                        "`identity` is written twice in one context".to_owned(),
+                    );
+                }
+                seen.push(name.clone());
+            }
             if opened {
                 lowering.refuse(
                     Code::ContextOptionOrder,

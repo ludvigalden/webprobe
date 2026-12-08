@@ -52,6 +52,12 @@ fn release(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        // A popup is announced to the browser itself; an announcement
+        // carried on a page's session is that page's own worker, which
+        // its identity thread releases.
+        if event.session_id.is_some() {
+            continue;
+        }
         let params = &event.params;
         let Some(session_id) = params.get("sessionId").and_then(Json::as_str) else {
             continue;

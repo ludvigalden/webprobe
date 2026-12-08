@@ -82,3 +82,7 @@ capture-save-reads.kdl               0    -      stdout="class light (declared)"
 capture-storage-inline.kdl           0    -      stdout="class light (declared)"
 capture-storage-bounds.kdl           0    -      stdout="class light (declared)"
 html-light-forms.kdl                 0    -      stdout="class light (declared)"
+identity-headers.kdl                 0    -
+identity-language-only.kdl           0    -
+proxy-secret-credentials.kdl         0    -
+proxy-plain.kdl                      0    -

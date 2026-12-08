@@ -1,0 +1,13 @@
+// A declared identity against the stand-in: the context's page is
+// attached with the user agent and language the document names, and
+// run.json records them. The stand-in has no page content, so what a
+// real browser then sends is the drive suite's row.
+probe "identity-record" {
+    context named {
+        identity user-agent="Fixture-Agent/1.0" accept-language="de-DE"
+        page {
+            emulate color-scheme="dark"
+            expect "saved" eq "saved" label="the page was set up under the identity"
+        }
+    }
+}

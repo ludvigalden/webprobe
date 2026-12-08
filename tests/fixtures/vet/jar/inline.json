@@ -1,0 +1,1 @@
+{"format": "webprobe-cookie-jar/1", "cookies": [{"name": "sid", "value": "inline-jar-secret-value", "domain": "a.test", "path": "/"}]}

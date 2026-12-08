@@ -1,0 +1,9 @@
+probe "b" {
+    context {
+        proxy "socks5://proxy.test:1080"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

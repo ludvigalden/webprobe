@@ -139,3 +139,19 @@ html-all-optional.kdl                2    optional-not-applicable
 html-source-optional.kdl             2    optional-not-applicable
 html-source-under-light.kdl          2    full-only-under-light
 html-shadow-under-light.kdl          2    full-only-under-light
+# The W8 pass-through opt-ins: a declared identity and proxy are judged
+# for their form and for the engine that must carry them; none is
+# judged for its content.
+identity-empty.kdl                   2    identity-invalid
+identity-control-char.kdl            2    identity-invalid
+identity-twice.kdl                   2    identity-invalid
+identity-under-light.kdl             2    engine-lacks-capability
+proxy-under-light.kdl                2    engine-lacks-capability
+proxy-socks.kdl                      2    proxy-invalid
+proxy-no-port.kdl                    2    proxy-invalid
+proxy-bypass-empty-entry.kdl         2    proxy-invalid
+proxy-lighthouse.kdl                 2    proxy-invalid
+proxy-userinfo.kdl                   2    proxy-credentials-literal
+proxy-credentials-literal.kdl        2    proxy-credentials-literal
+proxy-credentials-plain-param.kdl    2    proxy-credentials-literal
+proxy-process-mismatch.kdl           2    process-option-mismatch

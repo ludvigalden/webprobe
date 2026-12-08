@@ -365,6 +365,7 @@ A run record names the build that produced it. `run.json` `browser` (`browsers/r
 | `har` | file length | `application/json` |
 | `axe` | file length | `application/json` |
 | `http-body` | file length | the response `Content-Type`, or `null` |
+| `cookie-jar` | file length | `application/json` |
 
 Download fields:
 
@@ -387,10 +388,10 @@ Every change in sections 1 through 7 adds a field, a key, a file or a code. None
 
 | Record | New keys |
 |---|---|
-| step event | `observed_truncated` (capture steps only); artifact `bytes` and `media_type`; download artifact `url` and `suggested_name` |
+| step event | `observed_truncated` (capture steps only); artifact `bytes` and `media_type`; download artifact `url` and `suggested_name`; the `cookie-jar` artifact kind and its `jar_sha256` (§7a) |
 | verdict | `retryable` |
 | summary | `captures`, `meters`, `cache_key` and `browser`, appended after `jar_fingerprint` (`json.rs:526`) |
-| `run.json` | `meters`, `cache_key`, `retryable`, `browser.engine` |
+| `run.json` | `meters`, `cache_key`, `retryable`, `browser.engine`; `identity` and `proxy` when declared (§7b) |
 | run tree | `captures/`, `captures.ndjson`, `net/summary.json` |
 | session | `hello.max_inline_capture_bytes`, `init.capture_storage`, `ready.meters`, and `result.retryable`, `result.captures`, `result.meters` and `result.cache_key` (`commands.rs:565`, `:595`) |
 
@@ -417,10 +418,30 @@ Byte-for-byte golden fixtures, such as `tests/fixtures/report/*` and `session/*.
 | `cache_key` | the hash of a secret input | the key is `null` whenever a secret, `env` or `provider` input exists (§6) |
 | capture filenames | — | the name is a document `VarName`, never a value |
 | `net/summary.json` | origins | the same redaction as `by_origin` |
+| a saved jar's `sha256` and `jar_sha256` | the digest of a file that holds cookie values the document asked for | the jar is the one file written unredacted by request (§7a); its digest is over the whole file, which carries a `saved_at` time, so saves a second apart differ in digest even with the same cookies. The cookie values themselves stay out of every record and event (`secret=#true`). |
+| the proxy credential | the `user:password` of a secret param | never in the document, the argv, `run.json` or any record: the document names the param (`${NAME}`), the vault binds its value at the seed, the driver holds it for the proxy's `Fetch.authRequired` and prints nothing (`Debug` is `<redacted>`). `run.json` records `proxy.url`, `proxy.bypass` and `proxy.authenticated` only. |
+| `identity` | a user agent or language | not a secret: declared in the document and recorded verbatim in `run.json`. |
 
 Pre-existing and unchanged: `host_files` digests cover files under the root, and those files may hold cookie jars.
 
 ---
+
+### 7a. Saved cookie jars (W8)
+
+`cookies save=PATH` writes a `webprobe-cookie-jar/1` file under the document root and now records it: one artifact of kind `cookie-jar` on the step, `path` the file, `rel` the `save=` path as written, `sha256` and `bytes` over the file's bytes, `media_type` `application/json`. The kind is a new value of the closed `kind` vocabulary (additive). The artifact also writes `jar_sha256` on the wire, a copy of `sha256`: the two are always equal, because the artifact is the file as written and the file is never rewritten or redacted (the document asked for the values; `secret=#true` keeps them out of the run tree, not out of the file). `jar_sha256` exists so a consumer that stores the jar elsewhere can name the jar's identity in a field that no other kind carries. No other kind writes it.
+
+The file gains two optional properties, `saved_at` (RFC 3339 UTC, to the second, for example `2026-12-08T12:00:00Z`) and `urls` (the URLs of the context's pages when the jar was saved, each reduced to scheme, host, port and path: userinfo, query and fragment are dropped, and `about:blank` is skipped). A jar without them stays valid: `load-cookies` accepts every jar it accepted, and a loader ignores the two properties. The JSON Schema of the file is `contracts/webprobe-cookie-jar-1.schema.json`. It lives beside, not under, `schema/`: `schema/` holds the published document schema alone. A context with no navigated page writes `"urls": []`.
+
+### 7b. `run.json` provenance of the pass-through opt-ins (W8)
+
+Two optional keys, written only when the document declared the option, so a run without it carries no key:
+
+```json
+"identity": [{"context": "named", "user_agent": "Acme/1.0", "accept_language": "de-DE"}],
+"proxy": {"url": "http://egress.example:3128", "bypass": "*.internal.example", "authenticated": true}
+```
+
+`identity` lists the identities the document's contexts declared, in document order, with the context's name (`null` for an unnamed one); a property the context left out is `null`, meaning the browser's own value stands. The two are recorded before the browser launches, as declared. `proxy` holds the url as written (no userinfo can reach it: it is refused at vet), the `bypass=` list as written (webprobe also adds the run's mapped hostnames and `*.localhost` to the browser's list, visible in `browser.launch.argv`), and `authenticated`, whether a credential was supplied. The credential is in neither key.
 
 ## 10. Rust sketches
 
@@ -428,8 +449,8 @@ The `report` crate encodes by hand through `Value` (`json.rs`). It has no serde 
 
 ```rust
 // pkg/rs/report/src/record.rs
-pub enum ArtifactKind { Screenshot, Download, Capture /* was Html */, Har, Axe, HttpBody }
-// spelling: ["screenshot","download","capture","har","axe","http-body"]
+pub enum ArtifactKind { Screenshot, Download, Capture /* was Html */, Har, Axe, HttpBody, CookieJar }
+// spelling: ["screenshot","download","capture","har","axe","http-body","cookie-jar"]
 
 #[non_exhaustive]
 pub struct Artifact {

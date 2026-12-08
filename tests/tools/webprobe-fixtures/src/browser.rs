@@ -63,8 +63,8 @@ pub(crate) fn arrange(
         relmap: None,
     };
     if let Some(shape) = case.option("trace") {
-        if shape != "no-input" {
-            return Err(format!("trace={shape} is not no-input"));
+        if !matches!(shape, "no-input" | "methods") {
+            return Err(format!("trace={shape} is not no-input or methods"));
         }
         arranged.trace = Some(scratch.join("cdp-trace"));
     }
@@ -561,7 +561,7 @@ pub(crate) fn check(case: &Case, arranged: &Arranged, state: &Path, problems: &m
     let launched = case.option("launched");
     let inuse = case.option("inuse");
     if let Some(path) = &arranged.trace {
-        cdp_trace(path, problems);
+        cdp_trace(case, path, problems);
     }
     relmap_asked(case, arranged, problems);
     if source.is_none() && launched.is_none() && inuse.is_none() {
@@ -644,7 +644,12 @@ fn relmap_asked(case: &Case, arranged: &Arranged, problems: &mut Vec<String>) {
 /// The CDP trace the stand-in recorded: `no-input` proves a refused
 /// step never reached an input, DOM or node-addressed call — only the
 /// launch proof and the session setup may appear.
-fn cdp_trace(path: &Path, problems: &mut Vec<String>) {
+///
+/// `trace=methods` judges the trace by name instead: `trace-has=` lists
+/// the lines (a method, or a method with the arguments the stand-in
+/// writes beside it) that must appear, `trace-lacks=` the methods that
+/// must not, each `|`-separated.
+fn cdp_trace(case: &Case, path: &Path, problems: &mut Vec<String>) {
     let bytes = match fs::read_to_string(path) {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -655,6 +660,32 @@ fn cdp_trace(path: &Path, problems: &mut Vec<String>) {
     let lines: Vec<&str> = bytes.lines().filter(|line| !line.is_empty()).collect();
     if lines.is_empty() {
         problems.push("the CDP trace recorded no call".to_owned());
+    }
+    if case.option("trace") == Some("methods") {
+        for wanted in case
+            .option("trace-has")
+            .unwrap_or_default()
+            .split('|')
+            .filter(|w| !w.is_empty())
+        {
+            if !lines.contains(&wanted) {
+                problems.push(format!("the CDP trace lacks {wanted:?}"));
+            }
+        }
+        for banned in case
+            .option("trace-lacks")
+            .unwrap_or_default()
+            .split('|')
+            .filter(|w| !w.is_empty())
+        {
+            if lines
+                .iter()
+                .any(|line| line.split(' ').next() == Some(banned))
+            {
+                problems.push(format!("the CDP trace holds {banned:?}"));
+            }
+        }
+        return;
     }
     let touched: Vec<&str> = lines
         .iter()

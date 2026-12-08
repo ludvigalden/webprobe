@@ -59,7 +59,12 @@ document was judged. `mapHost` passes `--map-host` rules, hostname to
 `ADDRESS[:PORT]`, and `tlsHost` passes `--tls-host` names (see
 `cli_invocation.md`). Any other code is a contract error. A `kdl`
 template tag quotes interpolated values safely; secrets go through
-`set`, never into the document text.
+`set`, never into the document text. A secret has no `set` spelling in
+a one-shot run, whose values would be on webprobe's command line, where
+other local users can read them; a command-line caller binds a secret
+`param` with `webprobe run --set-env NAME=VAR` (the value comes from the
+environment variable `VAR`), and a session binds it through the `set`
+envelope, which is on no command line.
 
 ## Sessions: `webprobe session`
 
@@ -110,7 +115,10 @@ freezes at `init`, or at the first context a session opens. A later
 context asking for the other stance fails only that command with
 `process-options-frozen` (exit 3), and the session carries on. A named
 context re-entered with options it did not open with fails the same
-way with `context-options-differ`.
+way with `context-options-differ`. A segment's context may carry
+`identity`, which is a context option; it may not carry `proxy`, which
+belongs to the browser process the session launched at `init`
+(`proxy-invalid`).
 
 `guard` sets the background tripwires every segment runs under, the
 way a run's header `guard` does for its whole walk (a segment holds no

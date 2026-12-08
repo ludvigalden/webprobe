@@ -939,6 +939,7 @@ fn identity(grant: &webprobe_lease::Grant<'_>, browser: &Browser) -> Result<Iden
             mounts: &[],
             host_map: &[],
             tls: None,
+            proxy: None,
         };
         let line = webprobe_driver::launch::version_probe(grant, &cfg)
             .and_then(|probe| probe.line())
@@ -966,6 +967,7 @@ fn connect(
         mounts: &[],
         host_map: &[],
         tls: None,
+        proxy: None,
     };
     let who = identity(grant, browser).map_err(DriverError::Protocol)?;
     webprobe_driver::launch::start(grant, &cfg).and_then(|spawned| spawned.connect(who))
@@ -1729,6 +1731,7 @@ fn launch_cfg<'a>(browser: &'a Browser, home: &'a Path, profile: &'a Path) -> La
         mounts: &[],
         host_map: &[],
         tls: None,
+        proxy: None,
     }
 }
 

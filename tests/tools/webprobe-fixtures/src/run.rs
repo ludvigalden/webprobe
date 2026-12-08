@@ -142,6 +142,10 @@ pub(crate) fn run(
     if let Some(level) = case.option("level-env") {
         command.env("WEBPROBE_LEVEL", level);
     }
+    if let Some(pair) = case.option("env") {
+        let (name, value) = pair.split_once('=').ok_or("env= wants NAME=VALUE")?;
+        command.env(name, value);
+    }
     if let Some(manifest) = case.option("providers-env") {
         command.env("WEBPROBE_PROVIDERS", dir.join(manifest));
     }
@@ -211,6 +215,25 @@ pub(crate) fn run(
         }
     }
     crate::lease::check(case, &state, &ledger, &mut environment);
+    // `jar=PATH`: the jar the run saved under its root is a jar the
+    // committed schema accepts, and the artifact record names its digest.
+    if let Some(path) = case.option("jar") {
+        let wants_urls = case.option("jar-urls") != Some("none");
+        let results = fs::read_dir(state.join("webprobe").join("runs"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| fs::read_to_string(entry.path().join("result.json")).ok())
+            .collect::<String>();
+        environment.extend(crate::jar::written(&dir.join(path), &results, wants_urls));
+    }
+    // `secret-absent=TEXT`: the text (a fixture's stand-in credential)
+    // reached neither stream, nor any file of the run's state tree.
+    if let Some(secret) = case.option("secret-absent") {
+        let mut leaks = Vec::new();
+        secret_absent(secret, &output.stdout, &output.stderr, &state, &mut leaks);
+        environment.extend(leaks);
+    }
     if let Some((arranged, policy)) = &arranged {
         crate::browser::check(case, arranged, &state, &mut environment);
         crate::policy::check(case, policy, &mut environment);

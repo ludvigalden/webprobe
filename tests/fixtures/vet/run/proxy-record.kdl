@@ -1,0 +1,15 @@
+// A proxy and its credential against the stand-in: the launch argv
+// carries the address and the bypass list (the hostname the run maps
+// beside them) and never the credential, which reaches the browser
+// only as the answer to its proxy challenge; the Fetch domain handles
+// auth challenges for the page. run.json records the proxy without it.
+probe "proxy-record" {
+    param login secret=#true
+    context {
+        proxy "http://proxy.test:3128" bypass="*.internal.test,10.0.0.0/8" credentials="${login}"
+        page {
+            emulate color-scheme="dark"
+            expect "saved" eq "saved" label="the page was set up behind the proxy"
+        }
+    }
+}

@@ -1,0 +1,21 @@
+change identity-and-proxy {
+    summary "Declare a context identity and a process proxy with secret credentials"
+    category added
+    impact public
+    touches "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/webprobe-kdl" \
+            "tests/tools/webprobe-cdp-spike" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-engine-spike" "tests/tools/webprobe-fixtures" \
+            "tests/tools/webprobe-lease-fixtures" "tools/webprobe"
+    commit "21fed506c574bf0b0921f33d965c6234dd7cdd1e"
+    detail """
+        identity user-agent= accept-language= overrides the browser's identity for a \
+        context's pages and the workers they attach (service workers are unverified), \
+        recorded in run.json identity. proxy "http(s)://host:port" bypass= \
+        credentials="${secret-param}" sends a chromium run through a proxy; mapped \
+        hosts bypass it, the credential answers only a proxy's challenge and is never \
+        on argv or in a record, and run.json records the proxy without it. New \
+        refusals: identity-invalid, proxy-invalid, proxy-credentials-literal; both \
+        refuse as engine-lacks-capability outside chromium full. webprobe has no \
+        robots layer, by decision.
+        """
+}

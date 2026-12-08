@@ -1,0 +1,7 @@
+{
+  "format": "webprobe-cookie-jar/1",
+  "cookies": [
+    {"name": "sid", "value": "fixture-session", "domain": "a.test", "path": "/", "expires": null, "secure": true, "http_only": true, "same_site": "Lax"},
+    {"name": "pref", "value": "dark", "domain": ".a.test", "path": "/", "expires": 1893456000, "secure": false, "http_only": false}
+  ]
+}

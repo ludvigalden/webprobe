@@ -1,0 +1,9 @@
+probe "b" {
+    context {
+        proxy "http://proxy.test:3128" bypass="a.test;;b.test"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

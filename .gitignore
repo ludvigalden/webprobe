@@ -16,6 +16,7 @@
 !/clippy.toml
 !/context/
 !/context.internal/
+!/contracts/
 !/map/
 !/pkg/
 !/rustfmt.toml

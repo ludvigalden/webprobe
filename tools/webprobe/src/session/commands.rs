@@ -525,6 +525,7 @@ impl Runner<'_> {
                 page.set_context_policy(webprobe_driver::ContextPolicy {
                     ignore_https_errors: self.ignore_https_errors,
                     service_workers: None,
+                    identity: None,
                 });
                 closed.and_then(|()| {
                     if self.ignore_https_errors {
