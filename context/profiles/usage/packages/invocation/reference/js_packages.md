@@ -198,6 +198,8 @@ refuses there:
 |---|---|
 | `protocol` | `"webprobe-session/1"`: the wire's name and major version |
 | `versions` | `[1]`, the `v` and `init.version` webprobe accepts |
+| `schema_version` | the schema's version N: a document accepted under N stays accepted under every release of N |
+| `schema` | the schema's tree digest, `sha256:<hex>`: what `webprobe schema --digest` prints, and what the host records as the schema it vetted against |
 | `capabilities` | what this build's wire offers: `kdl`, `ops`, `providers.callback`, `meters`, `captures.artifacts`, `reset`, `purpose.extract`, `net.counters`, `cancel.queued`, `deadline`, `idle_timeout`, `cookies.inline` |
 | `max_line_bytes` | 16 777 216: one command line past it ends the session `input-too-large` (exit 4) |
 | `max_document_bytes` | 1 048 576: a `run` segment past it is refused as `invalid` (`input-too-large`), as stdin past it is for `webprobe run` |
@@ -314,7 +316,7 @@ What changed for a host written against the earlier wire:
   finished, and gets its own `result` line; before, it applied only to
   the running command and had no result. A cancel naming an id the
   session never read is a protocol violation.
-- New fields: `hello.protocol`, `max_line_bytes`, `max_document_bytes`,
+- New fields: `hello.schema_version` (and `hello.schema`, now the canonical `sha256:<hex>` tree digest where it was a bare hex one), `hello.protocol`, `max_line_bytes`, `max_document_bytes`,
   `max_session_ms` and `default_session_ms`; `ready.browser`,
   `ready.reservation`, `ready.timeout_ms` and `ready.idle_timeout_ms`;
   `exit_name`, `cancelled` and `cause` on results; `summary.end`; new

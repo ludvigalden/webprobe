@@ -121,6 +121,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
             "versions": [1],
             "webprobe": env!("CARGO_PKG_VERSION"),
             "schema": schema_digest(),
+            "schema_version": webprobe_vet::schema::VERSION,
             "capabilities": CAPABILITIES,
             "max_inline_capture_bytes": webprobe_report::INLINE_CAPTURE_MAX_BYTES,
             "max_line_bytes": LINE_CAP,

@@ -358,7 +358,8 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
 /// `golden=<name>`: the `capabilities` object of the `--format json`
 /// stdout equals `golden/<name>.json`, key for key and in order. A
 /// golden string `@STR@` stands for a non-empty string, `@BOOL@` for a
-/// boolean, `@INT@` for an integer, `@SHA256@` for a hex digest, and
+/// boolean, `@INT@` for an integer, `@SHA256@` for a hex digest,
+/// `@DIGEST@` for a canonical `sha256:<hex>` digest, and
 /// `@OPT_STR@` and `@OPT_OBJ@` for a string or an object that may also
 /// be null; there being fields no fixture can fix (the host's lease and
 /// budget, the build's version and schema digest, a download's size,
@@ -413,6 +414,14 @@ fn matches_golden(
                 ("@INT@", Value::Number(n)) => n.is_u64(),
                 ("@SHA256@", Value::String(text)) => {
                     text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit())
+                }
+                ("@DIGEST@", Value::String(text)) => {
+                    text.strip_prefix("sha256:").is_some_and(|hex| {
+                        hex.len() == 64
+                            && hex
+                                .chars()
+                                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+                    })
                 }
                 _ => false,
             };

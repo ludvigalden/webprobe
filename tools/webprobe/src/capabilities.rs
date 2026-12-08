@@ -259,6 +259,10 @@ pub(crate) fn compute(manifest: &Manifest, overrides: &Overrides) -> Result<Foun
         ("schema".to_owned(), Value::int(SCHEMA)),
         ("webprobe".to_owned(), Value::str(env!("CARGO_PKG_VERSION"))),
         (
+            "schema_version".to_owned(),
+            Value::int(webprobe_vet::schema::VERSION as i64),
+        ),
+        (
             "schema_digest".to_owned(),
             Value::str(crate::session::schema_digest()),
         ),
