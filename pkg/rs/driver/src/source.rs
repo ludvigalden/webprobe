@@ -16,8 +16,8 @@ use crate::transport::Event;
 /// only `source-unavailable` cause a retry can cure.
 pub const SOURCE_CALL_FAILED: &str = "the body request to the browser failed";
 
-/// How many frames the watch keeps a document response for: one per
-/// frame, the newest, so a frame's reloads overwrite each other.
+/// How many document responses the watch keeps, newest last, keyed by
+/// (frame, loader).
 const KEEP: usize = 64;
 
 /// One main-resource response a navigation received.
@@ -72,10 +72,14 @@ impl SourceWatch {
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
             let frame_id = text("frameId");
-            self.replies.retain(|reply| reply.frame_id != frame_id);
+            let loader_id = text("loaderId");
+            // One reply per (frame, loader): a newer navigation of the
+            // frame never evicts the loader that is still committed.
+            self.replies
+                .retain(|reply| !(reply.frame_id == frame_id && reply.loader_id == loader_id));
             self.replies.push(Reply {
                 frame_id,
-                loader_id: text("loaderId"),
+                loader_id,
                 request_id: text("requestId"),
                 content_type,
             });
@@ -198,10 +202,13 @@ impl CdpPage {
     pub(crate) fn arm_source_impl(&mut self) -> Result<(), PageError> {
         self.gate(Capability::SourceBody)?;
         if self.source.is_none() {
-            let inbox = self
-                .driver
-                .transport()
-                .subscribe("Network.responseReceived");
+            // Only document responses are queued at all, so the inbox
+            // stays small however many requests a page makes.
+            let inbox = self.driver.transport().subscribe_matching(
+                "Network.responseReceived",
+                "type",
+                "Document",
+            );
             self.source = Some(SourceWatch::new(inbox));
         }
         Ok(())
