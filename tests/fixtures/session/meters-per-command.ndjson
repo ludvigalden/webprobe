@@ -1,0 +1,6 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"meters-per-command"}
+{"v":1,"id":"c2","type":"run","kdl":"goto \"{{BASE}}/\"\ntext \"css=h1\" as=heading\nexpect \"${heading}\" eq \"Exec fixture\""}
+{"v":1,"id":"c3","type":"reset"}
+{"v":1,"id":"c4","type":"run","kdl":"goto \"{{BASE}}/\"\ncount \"css=li.item\" as=n\nexpect \"${n}\" eq 3"}
+{"v":1,"id":"c5","type":"vars","names":[]}
+{"v":1,"id":"c6","type":"close"}
