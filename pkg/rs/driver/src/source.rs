@@ -16,9 +16,14 @@ use crate::transport::Event;
 /// only `source-unavailable` cause a retry can cure.
 pub const SOURCE_CALL_FAILED: &str = "the body request to the browser failed";
 
-/// How many document responses the watch keeps, newest last, keyed by
-/// (frame, loader).
-const KEEP: usize = 64;
+/// How many document responses the watch keeps per frame, newest last,
+/// keyed by (frame, loader).
+const KEEP_PER_FRAME: usize = 4;
+
+/// How many frames the watch keeps replies for. Past it the frame
+/// touched longest ago goes whole; a frame's latest reply is never
+/// evicted while its frame is kept.
+const KEEP_FRAMES: usize = 64;
 
 /// One main-resource response a navigation received.
 struct Reply {
@@ -45,7 +50,7 @@ impl SourceWatch {
     }
 
     /// Fold every buffered `responseReceived` of a document into the
-    /// replies, newest last, dropping the oldest past the bound.
+    /// replies, newest last, within the per-frame and frame bounds.
     pub(crate) fn pump(&mut self) {
         while let Ok(event) = self.inbox.try_recv() {
             if event.params.get("type").and_then(Json::as_str) != Some("Document") {
@@ -78,14 +83,42 @@ impl SourceWatch {
             self.replies
                 .retain(|reply| !(reply.frame_id == frame_id && reply.loader_id == loader_id));
             self.replies.push(Reply {
-                frame_id,
+                frame_id: frame_id.clone(),
                 loader_id,
                 request_id: text("requestId"),
                 content_type,
             });
-            if self.replies.len() > KEEP {
-                self.replies.remove(0);
+            self.trim(&frame_id);
+        }
+    }
+
+    /// Bound the replies after one for `frame_id` arrived: the newest
+    /// few of that frame stay, and past the frame cap the frame whose
+    /// latest reply is oldest goes whole (never `frame_id`, the newest).
+    fn trim(&mut self, frame_id: &str) {
+        let mut seen = 0;
+        let mut index = self.replies.len();
+        while index > 0 {
+            index -= 1;
+            if self.replies[index].frame_id == frame_id {
+                seen += 1;
+                if seen > KEEP_PER_FRAME {
+                    self.replies.remove(index);
+                }
             }
+        }
+        let mut frames: Vec<&str> = Vec::new();
+        for reply in self.replies.iter().rev() {
+            if !frames.contains(&reply.frame_id.as_str()) {
+                frames.push(&reply.frame_id);
+            }
+        }
+        if frames.len() > KEEP_FRAMES {
+            let keep: Vec<String> = frames[..KEEP_FRAMES]
+                .iter()
+                .map(|f| (*f).to_owned())
+                .collect();
+            self.replies.retain(|reply| keep.contains(&reply.frame_id));
         }
     }
 
