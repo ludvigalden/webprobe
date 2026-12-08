@@ -634,7 +634,7 @@ impl BrowserDriver for EnginePage {
         for field in fields {
             let extractor = match field.kind {
                 FieldKind::Text => format!("{TEXT_NORM}(e)"),
-                FieldKind::Html => "e.outerHTML".to_owned(),
+                FieldKind::Html => "e.innerHTML".to_owned(),
                 FieldKind::Value => "(e.value===undefined?null:e.value)".to_owned(),
                 FieldKind::Attr => {
                     let Some(name) = &field.attr_name else {
