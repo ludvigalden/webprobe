@@ -906,3 +906,13 @@ exec-meters-net-full             mode=exec doc=meters-net class=full exit=0 serv
 exec-meters-http-full            mode=exec doc=meters-http class=full exit=0 serves=1 meters=http:1:100000
 exec-meters-light                mode=exec doc=meters-light class=light exit=0 serves=1 meters=light
 session-meters-partition-light mode=session doc=meters-partition exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass,pass meters=partition
+# A secret bound for a command never reaches the wire through a capture:
+# the URL a `goto as=` and the answer an `http as=` captured inline are
+# redacted in the result's `captures` and the summary's.
+session-capture-secret-wire-light mode=session doc=capture-secret-wire exit=0 statuses=pass,pass secret=ember-quartz-wire
+session-capture-secret-wire-full mode=session doc=capture-secret-wire class=full exit=0 statuses=pass,pass secret=ember-quartz-wire
+# A secret bound by a later command is found in an earlier command's saved
+# file by the read-back: the file goes, the later command's result names it
+# in `withheld`, and the session's manifest lists it with no path or digest.
+session-capture-late-secret-light mode=session doc=capture-late-secret page=capture-late.html exit=1 stdout="withheld":["captures/0001-page.html"]
+session-capture-late-secret-full  mode=session doc=capture-late-secret class=full page=capture-late.html exit=1 stdout="withheld":["captures/0001-page.html"]
