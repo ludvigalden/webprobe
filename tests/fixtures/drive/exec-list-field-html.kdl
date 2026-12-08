@@ -1,0 +1,13 @@
+// A list field read as `html` is the element's inner markup on both
+// classes, as the `html` read itself is: the item's text, not its tag.
+probe "list-field-html" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=li.item" as=rows {
+            field markup html
+        }
+        expect "${rows[0].markup}" eq "alpha" label="the inner markup, not the li tag"
+    }
+}
