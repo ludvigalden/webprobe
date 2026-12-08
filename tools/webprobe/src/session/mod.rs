@@ -1111,8 +1111,9 @@ fn launch_within(
     Ok((CdpPage::new(driver), sampler))
 }
 
-/// The schema digest the hello event carries: one sha256 over every
-/// schema document, in load order.
+/// The schema digest the hello event, `capabilities` and `--version
+/// --json` carry: kdlith's canonical tree digest of the schema
+/// documents, the value `webprobe schema --digest` prints.
 pub(crate) fn schema_digest() -> String {
     webprobe_vet::schema::digest()
 }

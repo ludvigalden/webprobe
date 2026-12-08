@@ -731,11 +731,10 @@ mod library {
     //! lists, in order.
 
     use std::fs;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
-    use webprobe_vet::schema::{SCHEMA, Schema};
     use webprobe_vet::{
-        HostFs, NoFs, Read, Reader, ReserveCap, SiteOrigin, StdFs, VetPolicy, VetRequest,
+        BuiltinReader, HostFs, NoFs, ReserveCap, SiteOrigin, StdFs, VetPolicy, VetRequest,
     };
 
     use crate::manifest::Case;
@@ -744,25 +743,6 @@ mod library {
     /// The category whose cases run in process.
     pub(crate) const CATEGORY: &str = "library";
 
-    /// Reads the request's text from a copy in the document root, under the
-    /// schema the case compiled, as the binary reads its read copy.
-    struct CopyReader {
-        schema: Schema,
-        copy: PathBuf,
-    }
-
-    impl Reader for CopyReader {
-        fn read(&self, source: &str) -> Option<Read> {
-            fs::write(&self.copy, source).ok()?;
-            let reading = self.schema.read_document(&self.copy);
-            fs::remove_file(&self.copy).ok()?;
-            Some(Read {
-                reading: reading.ok()?,
-                entry: self.copy.to_string_lossy().into_owned(),
-            })
-        }
-    }
-
     /// Run one library case in `dir`.
     pub(crate) fn one(suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
         let root = dir.join("root");
@@ -770,18 +750,9 @@ mod library {
         let root = root
             .canonicalize()
             .map_err(|error| format!("{}: {error}", root.display()))?;
-        let schema_dir = dir.join("schema");
-        fs::create_dir_all(&schema_dir).map_err(|error| error.to_string())?;
-        for (name, text) in SCHEMA {
-            fs::write(schema_dir.join(name), text).map_err(|error| error.to_string())?;
-        }
-        let schema = Schema::load(&schema_dir.join(SCHEMA[0].0))?;
         let source = fs::read_to_string(root.join(&case.id))
             .map_err(|error| format!("{}: {error}", case.id))?;
-        let reader = CopyReader {
-            schema,
-            copy: root.join(".webprobe-input.kdl"),
-        };
+        let reader = BuiltinReader::new(&root);
         let fs: &dyn HostFs = match case.option("fs") {
             None | Some("std") => &StdFs,
             Some("none") => &NoFs,

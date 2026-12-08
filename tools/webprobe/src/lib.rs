@@ -999,7 +999,6 @@ pub(crate) fn vet_document(
 
     let hooks = Hooks {
         copy: &copy,
-        runid: runid.as_str(),
         root: &root,
         providers: providers_flag.as_deref(),
         shared,
@@ -1103,7 +1102,6 @@ pub(crate) fn vet_document(
 /// keeps its failure here, since vet reports only that one did.
 struct Hooks<'a> {
     copy: &'a Path,
-    runid: &'a str,
     root: &'a Path,
     providers: Option<&'a Path>,
     shared: &'a Shared,
@@ -1123,7 +1121,7 @@ impl webprobe_vet::Reader for Hooks<'_> {
     /// the reading holds its documents' text, so the copy is not needed
     /// to lower it.
     fn read(&self, _source: &str) -> Option<webprobe_vet::Read> {
-        let read = document::read(self.copy, self.runid, self.shared);
+        let read = document::read(self.copy);
         {
             let mut run = interrupt::lock(self.shared);
             if let Some(path) = run.read_copy.take()
@@ -1166,8 +1164,7 @@ impl webprobe_vet::BudgetSource for Hooks<'_> {
 
 impl webprobe_vet::ProviderCheck for Hooks<'_> {
     fn check(&self, calls: &[(String, webprobe_plan::Site)]) -> Option<Vec<Refusal>> {
-        let (refusals, manifest) =
-            vet_providers(calls, self.root, self.providers, self.shared, self.runid);
+        let (refusals, manifest) = vet_providers(calls, self.root, self.providers);
         *self.manifest.borrow_mut() = manifest;
         Some(refusals)
     }
@@ -1230,8 +1227,6 @@ fn vet_providers(
     calls: &[(String, webprobe_plan::Site)],
     root: &Path,
     flag: Option<&Path>,
-    shared: &Shared,
-    runid: &str,
 ) -> (Vec<Refusal>, Option<webprobe_provider::manifest::Manifest>) {
     use webprobe_provider::manifest::Source;
     let source = webprobe_provider::manifest::discover(flag, root);
@@ -1244,7 +1239,7 @@ fn vet_providers(
             if calls.is_empty() && !explicit {
                 None
             } else {
-                match load_manifest(source, root, shared, runid) {
+                match load_manifest(source, root) {
                     Ok(manifest) => Some(manifest),
                     Err(why) => {
                         manifest_failed = true;
@@ -1302,12 +1297,10 @@ fn vet_providers(
 pub(crate) fn load_manifest(
     source: &webprobe_provider::manifest::Source,
     root: &Path,
-    shared: &Shared,
-    runid: &str,
 ) -> Result<webprobe_provider::manifest::Manifest, String> {
     let path = source.path();
     let where_ = path.to_string_lossy();
-    let (decls, problems) = crate::document::read_manifest(path, runid, shared)
+    let (decls, problems) = crate::document::read_manifest(path)
         .map_err(|failure| format!("{where_}: the manifest reader failed: {}", failure.message))?;
     if !problems.is_empty() {
         return Err(format!("{where_}: {}", problems.join("; ")));

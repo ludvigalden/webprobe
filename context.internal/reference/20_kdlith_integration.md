@@ -21,7 +21,7 @@ only first-party dependency.
   kdlith built at the revision the root `Cargo.toml` pins:
 
   ```sh
-  kdlith gen schema --root . --out pkg/rs/webprobe-kdl \
+  kdlith gen schema --root schema --out pkg/rs/webprobe-kdl \
     --crate webprobe-kdl --kdlith-workspace schema/webprobe.kdl
   ```
 
@@ -70,6 +70,19 @@ One function in `pkg/rs/vet/src/schema.rs` computes it, and `schema
 --json` and the vet report all state its value. It moves with any byte
 of any document, so it identifies a build's schema exactly, where
 `schema_version` identifies what a consumer may rely on.
+
+## The schema tree
+
+The 15 documents are one tree and name each other from its root:
+`import "/header.kdl"`, never a sibling-relative path. The same tree
+resolves identically from the directory `webprobe schema --out DIR`
+writes (a consumer's `--source webprobe=DIR`), from a named kdlith
+source, and from `SourceTree::embedded`, which is how the binary and
+`webprobe-vet` load it: `Schema::builtin()` compiles the embedded tree
+once per process as the named source `webprobe`, anchoring its entry at
+the source's root, with no file written. A path load of
+`schema/webprobe.kdl` therefore needs the tree's root as the project
+root (`--root schema`); the regeneration command below says so.
 
 ## Stdin
 
