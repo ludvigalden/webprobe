@@ -2549,7 +2549,12 @@ fn exec_case(
     let want = case.exit.ok_or("an exec case names exit=")?;
     match output.status.code() {
         Some(code) if code == want => {}
-        other => return Err(format!("exit {other:?}, want {want}; stderr {stderr:?}")),
+        other => {
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return Err(format!(
+                "exit {other:?}, want {want}; stderr {stderr:?}, stdout {stdout:?}"
+            ));
+        }
     }
     if case.profiles_clean {
         let profiles = state.join("webprobe").join("profiles");
