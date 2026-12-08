@@ -66,6 +66,9 @@ pub struct Secrets {
     /// longer form behind a shorter one.
     forms: Vec<Form>,
     bound: usize,
+    /// Bumped whenever a form is added (a bind or a taint), so a caller
+    /// can tell the vault learned something without counting secrets.
+    generation: u64,
 }
 
 impl std::fmt::Debug for Secrets {
@@ -124,6 +127,22 @@ impl SecretVault {
     /// How many secrets are bound.
     pub fn len(&self) -> usize {
         self.lock().len()
+    }
+
+    /// A counter that grows whenever the vault gains a form, a derived
+    /// one included.
+    pub fn generation(&self) -> u64 {
+        self.lock().generation
+    }
+
+    /// Whether `text` is, exactly, one of the bound secrets' forms.
+    pub fn is_form(&self, text: &str) -> bool {
+        self.lock().forms.iter().any(|form| form.text == text)
+    }
+
+    /// Whether any form occurs in `text`.
+    pub fn found_in_text(&self, text: &str) -> bool {
+        self.lock().found_in(text.as_bytes())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -253,6 +272,7 @@ impl Secrets {
                     name: name.to_owned(),
                     text,
                 });
+                self.generation += 1;
             }
         }
         self.forms
