@@ -19,15 +19,23 @@ use crate::tree::{At, Forest, Scalar};
 /// What a document declared it is for: the header's `purpose`, `check`
 /// unless written.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum Purpose {
     /// The document judges: it needs a check site, and a run an executed
     /// check.
     #[default]
     Check,
     /// The document captures: it needs a required capture site, and a
-    /// run an executed required capture or check.
+    /// run an executed required capture, whatever checks ran.
     Extract,
+}
+
+impl From<webprobe_kdl::types::PurposeKind> for Purpose {
+    fn from(kind: webprobe_kdl::types::PurposeKind) -> Self {
+        match kind {
+            webprobe_kdl::types::PurposeKind::Check => Purpose::Check,
+            webprobe_kdl::types::PurposeKind::Extract => Purpose::Extract,
+        }
+    }
 }
 
 impl Purpose {
@@ -519,10 +527,17 @@ impl<'r> Lowering<'_, 'r> {
                     };
                 }
                 Some(Item::Purpose(decl)) => {
-                    header.purpose = match decl.purpose {
-                        webprobe_kdl::types::PurposeKind::Extract => Purpose::Extract,
-                        _ => Purpose::Check,
-                    };
+                    header.purpose = Purpose::from(decl.purpose);
+                    let reasoned = decl.reason.as_deref().is_some_and(|r| !r.trim().is_empty());
+                    if header.purpose == Purpose::Extract && !reasoned {
+                        self.refuse(
+                            Code::ExtractWithoutReason,
+                            at,
+                            "`purpose extract` needs a `reason=\"…\"` saying why the document \
+                             captures instead of checking"
+                                .to_owned(),
+                        );
+                    }
                 }
                 Some(Item::WaitCap(cap)) => {
                     if cap.ms <= WAIT_CAP_DEFAULT_MS || cap.ms > WAIT_CAP_CEILING_MS {
@@ -1019,31 +1034,9 @@ fn is_check_site(forest: &Forest<'_>, at: At) -> bool {
     }
 }
 
-/// The reads that bind a value: written with `as=`, they capture what
-/// the page held.
-const CAPTURING_READS: &[&str] = &[
-    "url",
-    "title",
-    "text",
-    "html",
-    "value",
-    "natural",
-    "attr",
-    "list",
-    "count",
-    "style",
-    "box",
-    "overflow-x",
-    "hit-test",
-    "storage",
-    "cookies",
-    "console",
-    "cls",
-    "stability",
-];
-
-/// A required capture site: a read with `as=`, a `download`, a
-/// `screenshot as=` or an `http save-body=#true`. An `optional=#true`
+/// A required capture site: a content read with `as=` (see
+/// `program::CAPTURE_READS`), a `download`, a `screenshot as=` or an
+/// `http save-body=#true`. An `optional=#true`
 /// step never counts, since its absence is absorbed and a run that
 /// captured nothing would still pass.
 fn is_capture_site(forest: &Forest<'_>, at: At) -> bool {
@@ -1056,6 +1049,6 @@ fn is_capture_site(forest: &Forest<'_>, at: At) -> bool {
         "download" => true,
         "screenshot" => named("as"),
         "http" => matches!(node.prop("save-body"), Some(Scalar::Bool(true))),
-        name => named("as") && CAPTURING_READS.contains(&name),
+        name => named("as") && crate::program::CAPTURE_READS.contains(&name),
     }
 }

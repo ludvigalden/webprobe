@@ -804,11 +804,21 @@ pub enum Step {
     },
 }
 
+/// The content reads that capture when written with `as=`: what the
+/// page held. The environmental reads (`console`, `stability`,
+/// `cookies`, `storage`) always succeed and say nothing about content,
+/// so they never count. Vet counts these nodes; `Step::is_required_capture`
+/// counts the steps they lower to.
+pub const CAPTURE_READS: &[&str] = &[
+    "url", "title", "text", "html", "value", "natural", "attr", "list", "count",
+];
+
 impl Step {
     /// Whether the step is a required capture site, by the rule vet
-    /// counts them with: a read with `as=`, a `download`, a `screenshot
-    /// as=` or an `http save-body=#true`, none of them `optional`. A run
-    /// that executed one has captured something.
+    /// counts them with: a content read with `as=`, a `download`, a
+    /// `screenshot as=` or an `http save-body=#true`, none of them
+    /// `optional`. A run that executed one has captured something. The
+    /// variants listed here are exactly the nodes of `CAPTURE_READS`.
     pub fn is_required_capture(&self) -> bool {
         match self {
             Step::Download { optional, .. } => !optional,
@@ -833,33 +843,6 @@ impl Step {
                 optional, capture, ..
             }
             | Step::Count {
-                optional, capture, ..
-            }
-            | Step::StyleRead {
-                optional, capture, ..
-            }
-            | Step::BoxRead {
-                optional, capture, ..
-            }
-            | Step::OverflowRead {
-                optional, capture, ..
-            }
-            | Step::HitTest {
-                optional, capture, ..
-            }
-            | Step::ClsRead {
-                optional, capture, ..
-            }
-            | Step::StabilityRead {
-                optional, capture, ..
-            }
-            | Step::StorageRead {
-                optional, capture, ..
-            }
-            | Step::CookiesRead {
-                optional, capture, ..
-            }
-            | Step::ConsoleRead {
                 optional, capture, ..
             } => !optional && capture.is_some(),
             _ => false,
