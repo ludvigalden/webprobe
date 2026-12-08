@@ -294,6 +294,7 @@ impl Provenance {
     pub(crate) fn final_record(
         &self,
         exit: Exit,
+        retryable: bool,
         reason: &str,
         limits: &[webprobe_report::Limitation],
         unpersisted: &[String],
@@ -320,6 +321,7 @@ impl Provenance {
         record["unpersisted"] = json!(unpersisted);
         record["exit_code"] = json!(exit.code());
         record["exit_name"] = json!(exit.name());
+        record["retryable"] = json!(retryable);
         record["verdict"] = json!(reason);
         record
     }

@@ -354,6 +354,14 @@ impl Exit {
         self.row().meaning
     }
 
+    /// Whether a run that ends in this exit with no named code may end
+    /// differently when re-run unchanged: host, queue and backend
+    /// failures and interrupts do, a judgement of the document or page
+    /// does not.
+    pub fn retryable_default(self) -> bool {
+        matches!(self, Exit::Infra | Exit::Sigint | Exit::Sigterm)
+    }
+
     /// Position in [`PRECEDENCE`]; lower outranks higher.
     pub fn rank(self) -> usize {
         PRECEDENCE

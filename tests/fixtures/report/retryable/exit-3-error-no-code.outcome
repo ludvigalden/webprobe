@@ -1,0 +1,3 @@
+# error with no code takes the exit default (false)
+step ok expect
+step error -

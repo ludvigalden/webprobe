@@ -510,7 +510,10 @@ impl Runner<'_> {
                     id,
                     status,
                     message.clone(),
-                    json!({ "precedence_reason": message }),
+                    json!({
+                        "precedence_reason": message,
+                        "retryable": failure.retryable(status == Status::Interrupted),
+                    }),
                     elapsed,
                 );
                 status
@@ -622,6 +625,7 @@ impl Runner<'_> {
             "bindings": self.scope.names(),
             "precedence_reason": vetted.verdict.reason(),
             "captures": captures,
+            "retryable": vetted.verdict.retryable(),
         })
     }
 
@@ -632,6 +636,7 @@ impl Runner<'_> {
             "status": status.spelling(),
             "code": status.code(),
             "duration_ms": duration_ms,
+            "retryable": matches!(status, Status::Infra | Status::Interrupted),
         });
         if let (Some(target), Some(source)) = (body.as_object_mut(), extra.as_object()) {
             for (name, value) in source {
@@ -668,7 +673,7 @@ impl Runner<'_> {
             id,
             Status::Infra,
             message.clone(),
-            json!({ "reason": message }),
+            json!({ "reason": message, "retryable": failure.retryable(true) }),
             duration,
         );
         Status::Infra

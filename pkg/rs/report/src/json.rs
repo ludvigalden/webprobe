@@ -78,6 +78,7 @@ pub(crate) fn event_object(event: &Event) -> String {
             object.number_field("exit_code", i64::from(record.exit().code()));
             object.field("exit_name", Value::str(record.exit().name()));
             object.field("reason", Value::str(record.reason()));
+            object.field("retryable", Value::Bool(record.retryable()));
             for (name, value) in record.fields() {
                 object.field(name, value.clone());
             }

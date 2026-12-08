@@ -259,6 +259,7 @@ fn record_files(
         "verb": "replay",
         "exit_code": verdict.exit().code(),
         "exit_name": verdict.exit().name(),
+        "retryable": verdict.retryable(),
         "verdict": verdict.precedence_reason(),
     });
     let mut bytes = serde_json::to_vec_pretty(&run).map_err(|error| error.to_string())?;
@@ -272,11 +273,12 @@ fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
     let cause = verdict.cause();
     let checks = &summary.counts.checks;
     let mut out = format!(
-        "exit {} {}\ncause {} {}\nreason {}\ncounts executed={} ok={} fail={} warn={} error={} not-run={}\n",
+        "exit {} {}\ncause {} {}\nretryable {}\nreason {}\ncounts executed={} ok={} fail={} warn={} error={} not-run={}\n",
         exit.code(),
         exit.name(),
         exit.name(),
         cause.code().map_or("-", |code| code.spelling()),
+        verdict.retryable(),
         verdict.precedence_reason(),
         checks.executed(),
         checks.ok(),

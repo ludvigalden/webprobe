@@ -972,7 +972,7 @@ fn decide(
         .with_reason(reason.to_owned())
         .with_field("verb", Value::str("session"));
     if let Some(code) = code {
-        verdict = verdict.with_field("code", Value::str(code.spelling()));
+        verdict = verdict.with_code(code);
     }
     if let Some(tree) = interrupt::lock(shared).tree.as_ref() {
         verdict = verdict.with_field("runid", Value::str(tree.id()));

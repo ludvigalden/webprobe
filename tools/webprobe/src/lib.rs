@@ -148,13 +148,19 @@ impl Failure {
         }
     }
 
+    /// Whether a re-run may end differently: the failure's code decides,
+    /// else `default`, the status's.
+    pub(crate) fn retryable(&self, default: bool) -> bool {
+        self.code.map_or(default, Code::retryable)
+    }
+
     /// The verdict record for this failure under `verb`.
     pub(crate) fn verdict_record(&self, verb: &str) -> VerdictRecord {
         let mut record = VerdictRecord::new(self.exit)
             .with_reason(self.message.clone())
             .with_field("verb", Value::str(verb));
         if let Some(code) = self.code {
-            record = record.with_field("code", Value::str(code.spelling()));
+            record = record.with_code(code);
         }
         record
     }
@@ -739,6 +745,7 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
         let absent = tree.absent(&RUN_RECORDS[..3]);
         let record = provenance.final_record(
             verdict.exit(),
+            verdict.retryable(),
             verdict.reason(),
             limits,
             &absent,
@@ -802,13 +809,16 @@ pub(crate) fn rebuilt(
 ) -> VerdictRecord {
     let recoded = exit != from.exit();
     let mut record = VerdictRecord::new(exit).with_reason(reason);
+    if !recoded {
+        record = record.with_retryable(from.retryable());
+    }
     for (name, value) in from.fields() {
         if !(recoded && name == "code") {
             record = record.with_field(name.clone(), value.clone());
         }
     }
     if recoded && let Some(code) = code {
-        record = record.with_field("code", Value::str(code.spelling()));
+        record = record.with_code(code);
     }
     for line in from.lines() {
         record = record.with_line(line.clone());

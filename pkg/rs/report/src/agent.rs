@@ -59,6 +59,7 @@ fn summary_value(record: &VerdictRecord, retained: &[Event]) -> crate::event::Va
         ),
         ("exit".to_owned(), Value::str(record.exit().name())),
         ("reason".to_owned(), Value::str(record.reason())),
+        ("retryable".to_owned(), Value::Bool(record.retryable())),
     ];
     for (name, value) in record.fields() {
         object.push((name.clone(), value.clone()));

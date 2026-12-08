@@ -366,7 +366,7 @@ fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
             if let Some(tree) = &run.tree {
                 record = record.with_field("runid", Value::str(tree.id()));
             }
-            record.with_field("code", Value::str(signal.code().spelling()))
+            record.with_code(signal.code())
         }
     }
 }

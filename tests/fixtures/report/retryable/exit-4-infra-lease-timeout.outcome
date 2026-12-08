@@ -1,0 +1,3 @@
+# infra: host, queue or backend
+infra lease-timeout
+step ok expect

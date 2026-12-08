@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use crate::code::Code;
 use crate::exit::Exit;
 use crate::outcome::{Status, Step, Verdict};
 use crate::progress::Progress;
@@ -461,6 +462,7 @@ impl Value {
 pub struct VerdictRecord {
     exit: Exit,
     reason: String,
+    retryable: bool,
     fields: Vec<(String, Value)>,
     lines: Vec<String>,
     summary: Option<Box<Summary>>,
@@ -471,6 +473,7 @@ impl VerdictRecord {
         Self {
             exit,
             reason: String::new(),
+            retryable: exit.retryable_default(),
             fields: Vec::new(),
             lines: Vec::new(),
             summary: None,
@@ -479,6 +482,20 @@ impl VerdictRecord {
 
     pub fn with_reason(mut self, reason: impl Into<String>) -> Self {
         self.reason = reason.into();
+        self
+    }
+
+    /// Names the code behind the verdict: writes the `code` field and
+    /// takes the code's retry flag over the exit's default.
+    pub fn with_code(mut self, code: Code) -> Self {
+        self.retryable = code.retryable();
+        self.with_field("code", Value::str(code.spelling()))
+    }
+
+    /// Carries another record's flag over, for a verdict rebuilt
+    /// around it.
+    pub fn with_retryable(mut self, retryable: bool) -> Self {
+        self.retryable = retryable;
         self
     }
 
@@ -501,6 +518,7 @@ impl VerdictRecord {
         // The exit and reason are common to every verdict; the summary
         // carries the rest, so no field is written twice.
         let mut record = Self::new(verdict.exit()).with_reason(verdict.precedence_reason());
+        record.retryable = verdict.retryable();
         let checks = summary.counts.checks;
         let not_run = summary.not_run;
         let elisions = summary.elisions;
@@ -550,6 +568,13 @@ impl VerdictRecord {
     /// Why this exit was reached, as one clause.
     pub fn reason(&self) -> &str {
         &self.reason
+    }
+
+    /// Whether re-running the same document unchanged may end
+    /// differently: the cause lies in the host, the transport or the
+    /// queue.
+    pub fn retryable(&self) -> bool {
+        self.retryable
     }
 
     /// The reason, mutably, for the redaction funnel.

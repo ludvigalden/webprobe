@@ -1,0 +1,4 @@
+# the winning cause is infra, so the error's flag is not read
+step ok expect
+step error - locator-zero
+infra backend-crashed

@@ -330,6 +330,13 @@ impl Cause {
         }
     }
 
+    /// Whether re-running the same document unchanged may end
+    /// differently: the cause's code decides, else its exit's default.
+    pub fn retryable(self) -> bool {
+        self.code()
+            .map_or_else(|| self.exit().retryable_default(), Code::retryable)
+    }
+
     /// The named code behind the cause, when it has one.
     pub fn code(self) -> Option<Code> {
         match self {
@@ -737,6 +744,11 @@ impl Verdict {
 
     pub fn cause(&self) -> Cause {
         self.winner
+    }
+
+    /// Whether the winning cause may end differently on a re-run.
+    pub fn retryable(&self) -> bool {
+        self.winner.retryable()
     }
 
     /// The failing classes the winner outranked, in precedence order.

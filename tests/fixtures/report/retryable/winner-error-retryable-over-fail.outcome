@@ -1,0 +1,3 @@
+# the winning cause is the navigation error
+step FAIL expect
+step error - navigation-failed
