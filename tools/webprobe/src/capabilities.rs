@@ -1,10 +1,16 @@
 //! `webprobe capabilities`: what browser classes this host can offer,
-//! as one stable object. It takes no ledger lock, starts no browser
-//! and contacts no network: relmap, when found, is asked with
-//! `--no-install`, and an installed build is judged by its record, never
-//! re-hashed (`doctor` does that). `doctor --format json` carries the
-//! same object, computed by the same function.
+//! as one stable object. webprobe itself takes no ledger lock, starts
+//! no browser, contacts no network and writes nothing: relmap, when
+//! found, is asked once for both classes with `--no-install`, and it
+//! may itself create its hold file and record the choice in the lock
+//! of the map root it runs in (it is run from the caller's directory,
+//! as a run runs it). An installed build is judged by its record and
+//! its binary's presence, never re-hashed: a run's own refusal is
+//! authoritative, and `doctor` and `warm` verify fully. `doctor
+//! --format json` carries the same object, computed by the same
+//! function.
 
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
@@ -13,8 +19,8 @@ use webprobe_report::{Code, Exit, Format, Value, VerdictRecord};
 
 use crate::Failure;
 use crate::browsers::resolve::{self, Overrides};
-use crate::browsers::served::{self, Unserved};
-use crate::browsers::{self, CURRENT, info, root};
+use crate::browsers::served::{self, Served, Unserved};
+use crate::browsers::{self, CURRENT, Variant, info, root};
 use crate::doctor;
 use crate::interrupt::Shared;
 use crate::manifest::{Kind, Manifest};
@@ -44,12 +50,7 @@ pub(crate) struct CapabilitiesArgs {
 pub(crate) fn capabilities(args: CapabilitiesArgs, shared: &Shared) -> Exit {
     let emitter = prune::terminal(args.format);
     let outcome = browsers::manifest_from(args.manifest_file.as_deref()).and_then(|manifest| {
-        let overrides = Overrides {
-            browser_path: None,
-            light_binary: None,
-            variant: None,
-            engine: browsers::Engine::Chromium,
-        };
+        let overrides = env_overrides(None, None)?;
         let found = compute(&manifest, &overrides)?;
         let mut verdict = VerdictRecord::new(Exit::Pass)
             .with_reason("capabilities computed; availability is data, not a verdict".to_owned())
@@ -72,14 +73,61 @@ pub(crate) struct Found {
     pub(crate) lines: Vec<String>,
 }
 
+/// The overrides a run takes from its environment, and the engine and
+/// chromium variant it selects there, read through the helpers `run`
+/// uses; an unusable value is usage, as for `run`. The flags are the
+/// caller's (`doctor` has them).
+pub(crate) fn env_overrides(
+    browser_path: Option<PathBuf>,
+    light_binary: Option<PathBuf>,
+) -> Result<Overrides, Failure> {
+    let variant = crate::run::variant_flag_or_env(None).map_err(Failure::usage)?;
+    let engine = crate::engine_flag_or_env(None).map_err(Failure::usage)?;
+    Ok(Overrides {
+        browser_path,
+        light_binary,
+        variant,
+        engine,
+    })
+}
+
+/// The kind a run of `class` resolves, as `resolve::resolve` picks it.
+pub(crate) fn kind_of(class: Class, overrides: &Overrides) -> Kind {
+    match class {
+        Class::Light => Kind::Lightpanda,
+        _ => overrides
+            .engine
+            .kind(overrides.variant.unwrap_or(Variant::Full)),
+    }
+}
+
 /// One class's standing: where its build would come from, and whether
 /// a run could use it now.
 pub(crate) struct Standing {
     /// `override`, `served`, `managed`, `installable` or `missing`.
     pub(crate) source: &'static str,
+    pub(crate) engine: &'static str,
+    pub(crate) variant: Option<&'static str>,
     pub(crate) version: Option<String>,
     pub(crate) download_bytes: Option<u64>,
     pub(crate) cause: Option<String>,
+}
+
+pub(crate) fn engine_of(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Lightpanda => "lightpanda",
+        Kind::Chromium | Kind::HeadlessShell => "chromium",
+        Kind::Firefox => "firefox",
+        Kind::Webkit => "webkit",
+    }
+}
+
+fn variant_of(kind: Kind) -> Option<&'static str> {
+    match kind {
+        Kind::Chromium => Some("full"),
+        Kind::HeadlessShell => Some("headless-shell"),
+        _ => None,
+    }
 }
 
 impl Standing {
@@ -89,21 +137,27 @@ impl Standing {
         matches!(self.source, "override" | "served" | "managed")
     }
 
-    fn missing(cause: impl Into<String>) -> Self {
-        Self {
-            source: "missing",
-            version: None,
-            download_bytes: None,
-            cause: Some(cause.into()),
-        }
-    }
-
-    fn of(source: &'static str, version: Option<String>) -> Self {
+    fn new(kind: Kind, source: &'static str, version: Option<String>) -> Self {
         Self {
             source,
+            engine: engine_of(kind),
+            // An override carries neither a version nor a variant: the
+            // file is all it has.
+            variant: if source == "override" {
+                None
+            } else {
+                variant_of(kind)
+            },
             version,
             download_bytes: None,
             cause: None,
+        }
+    }
+
+    fn missing(kind: Kind, cause: impl Into<String>) -> Self {
+        Self {
+            cause: Some(cause.into()),
+            ..Self::new(kind, "missing", None)
         }
     }
 }
@@ -113,61 +167,88 @@ pub(crate) struct Inputs<'a> {
     pub(crate) manifest: &'a Manifest,
     pub(crate) overrides: &'a Overrides,
     pub(crate) relmap: Result<Option<served::Relmap>, Failure>,
-    pub(crate) root: PathBuf,
-    pub(crate) root_refused: Option<Failure>,
+    /// relmap's answers, one process start for every kind a run of a
+    /// class without an override would ask it for.
+    asked: Vec<(Kind, Result<Served, Unserved>)>,
+    /// The install root, or why it is unusable: a root that cannot be
+    /// had matters only to a class that falls to the managed install.
+    pub(crate) root: Result<PathBuf, String>,
 }
 
 impl<'a> Inputs<'a> {
-    /// A malformed root override is usage, as for every browsers verb.
+    /// Only a malformed root override is usage, as for every browsers
+    /// verb; any other trouble with the root is the managed install's
+    /// cause.
     pub(crate) fn read(manifest: &'a Manifest, overrides: &'a Overrides) -> Result<Self, Failure> {
-        let root = root::install_root()?;
-        let root_refused = root::refuse_shared(&root).err();
+        let root = match root::install_root() {
+            Ok(root) => root::refuse_shared(&root)
+                .map(|()| root)
+                .map_err(|failure| failure.message),
+            Err(failure) if failure.exit == Exit::Usage => return Err(failure),
+            Err(failure) => Err(failure.message),
+        };
+        let relmap = served::locate();
+        let mut kinds = Vec::new();
+        if let Ok(Some(_)) = &relmap {
+            for class in [Class::Light, Class::Full] {
+                let kind = kind_of(class, overrides);
+                if resolve::given(class, overrides).is_none()
+                    && matches!(served::serves(kind), Ok(true))
+                {
+                    kinds.push(kind);
+                }
+            }
+        }
+        let asked = match &relmap {
+            Ok(Some(relmap)) if !kinds.is_empty() => {
+                let answers = served::ask_many(relmap, &kinds, true);
+                kinds.into_iter().zip(answers).collect()
+            }
+            _ => Vec::new(),
+        };
         Ok(Self {
             manifest,
             overrides,
-            relmap: served::locate(),
+            relmap,
+            asked,
             root,
-            root_refused,
         })
     }
 }
 
 /// The whole object, computed without a lock, a launch or the network.
+/// `Err` only for a usage error (a malformed install root).
 pub(crate) fn compute(manifest: &Manifest, overrides: &Overrides) -> Result<Found, Failure> {
     let inputs = Inputs::read(manifest, overrides)?;
-    // Each class asks relmap once, side by side, so the verb waits for
-    // one answer. The other engines are listed from managed installs
-    // alone and never ask relmap: they are not advertised by default,
-    // and every question to relmap costs the verb its answer time.
-    let (light, full) = std::thread::scope(|scope| {
-        let shared = &inputs;
-        let light = scope.spawn(move || standing(Class::Light, Kind::Lightpanda, shared));
-        let full = standing(Class::Full, Kind::Chromium, shared);
-        (
-            light
-                .join()
-                .unwrap_or_else(|_| Standing::missing("internal panic")),
-            full,
-        )
-    });
+    let full_kind = kind_of(Class::Full, overrides);
+    let light = standing(Class::Light, Kind::Lightpanda, &inputs);
+    let full = standing(Class::Full, full_kind, &inputs);
+    // The other engines are listed from managed installs alone and
+    // never ask relmap: they are not advertised by default. One that is
+    // installed and broken is listed, unavailable, with its cause.
     let others: Vec<(Kind, Standing)> = [Kind::Firefox, Kind::Webkit]
         .into_iter()
+        .filter(|kind| *kind != full_kind && inputs.root.is_ok())
         .filter_map(|kind| match managed(kind, &inputs) {
-            Ok(Some(version)) => Some((kind, Standing::of("managed", Some(version)))),
-            _ => None,
+            Ok(Some(version)) => Some((kind, Standing::new(kind, "managed", Some(version)))),
+            Ok(None) => None,
+            Err(cause) => Some((kind, Standing::missing(kind, cause))),
         })
         .collect();
     let lease = lease();
-    let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
+    let platform = match browsers::host_platform() {
+        Ok((os, arch)) => format!("{}-{}", os.spelling(), arch.spelling()),
+        Err(_) => format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+    };
     let mut lines = vec![format!(
         "capabilities schema {SCHEMA}, webprobe {}, {platform}",
         env!("CARGO_PKG_VERSION")
     )];
     lines.push(lease.line);
-    lines.push(class_line("light", "lightpanda", &light));
-    lines.push(class_line("full", "chromium", &full));
-    for (kind, standing) in &others {
-        lines.push(class_line("full (other engine)", kind.spelling(), standing));
+    lines.push(class_line("light", &light));
+    lines.push(class_line("full", &full));
+    for (_, standing) in &others {
+        lines.push(class_line("full (other engine)", standing));
     }
     lines.push(if FEATURES.is_empty() {
         "features none".to_owned()
@@ -186,20 +267,15 @@ pub(crate) fn compute(manifest: &Manifest, overrides: &Overrides) -> Result<Foun
         (
             "classes".to_owned(),
             Value::Map(vec![
-                (
-                    "light".to_owned(),
-                    class_value(&light, "lightpanda", None, None),
-                ),
+                ("light".to_owned(), class_value(&light, None)),
                 (
                     "full".to_owned(),
                     class_value(
                         &full,
-                        "chromium",
-                        Some("full"),
                         Some(Value::List(
                             others
                                 .iter()
-                                .map(|(kind, standing)| other_value(*kind, standing))
+                                .map(|(_, standing)| class_value(standing, None))
                                 .collect(),
                         )),
                     ),
@@ -214,27 +290,16 @@ pub(crate) fn compute(manifest: &Manifest, overrides: &Overrides) -> Result<Foun
     Ok(Found { value, lines })
 }
 
-fn class_value(
-    standing: &Standing,
-    engine: &str,
-    variant: Option<&str>,
-    others: Option<Value>,
-) -> Value {
-    // An override carries no variant: the file's name is all it has.
-    let variant = if standing.source == "override" {
-        None
-    } else {
-        variant
-    };
+fn class_value(standing: &Standing, others: Option<Value>) -> Value {
     let mut fields = vec![
         ("available".to_owned(), Value::Bool(standing.available())),
         ("source".to_owned(), Value::str(standing.source)),
-        ("engine".to_owned(), Value::str(engine)),
+        ("engine".to_owned(), Value::str(standing.engine)),
         (
             "version".to_owned(),
             Value::opt_str(standing.version.as_deref()),
         ),
-        ("variant".to_owned(), Value::opt_str(variant)),
+        ("variant".to_owned(), Value::opt_str(standing.variant)),
         (
             "download_bytes".to_owned(),
             standing.download_bytes.map_or(Value::Null, |bytes| {
@@ -252,19 +317,8 @@ fn class_value(
     Value::Map(fields)
 }
 
-fn other_value(kind: Kind, standing: &Standing) -> Value {
-    Value::Map(vec![
-        ("engine".to_owned(), Value::str(kind.spelling())),
-        (
-            "version".to_owned(),
-            Value::opt_str(standing.version.as_deref()),
-        ),
-        ("source".to_owned(), Value::str(standing.source)),
-        ("available".to_owned(), Value::Bool(standing.available())),
-    ])
-}
-
-fn class_line(class: &str, engine: &str, standing: &Standing) -> String {
+fn class_line(class: &str, standing: &Standing) -> String {
+    let engine = standing.engine;
     let mut line = format!(
         "class {class} {} source {} engine {engine}",
         if standing.available() {
@@ -276,6 +330,9 @@ fn class_line(class: &str, engine: &str, standing: &Standing) -> String {
     );
     if let Some(version) = &standing.version {
         line.push_str(&format!(" version {version}"));
+    }
+    if let Some(variant) = standing.variant {
+        line.push_str(&format!(" variant {variant}"));
     }
     if let Some(bytes) = standing.download_bytes {
         line.push_str(&format!(" (first use downloads {bytes} bytes)"));
@@ -289,59 +346,107 @@ fn class_line(class: &str, engine: &str, standing: &Standing) -> String {
 /// Where a run of `class` on `kind` would get its build, in the order
 /// a run takes: an override, a build relmap serves, the managed install.
 pub(crate) fn standing(class: Class, kind: Kind, inputs: &Inputs<'_>) -> Standing {
-    // Only the class's default build takes an override; an engine
-    // resolves its own kind and nothing else.
-    if matches!(kind, Kind::Chromium | Kind::Lightpanda)
-        && let Some((given, _)) = resolve::given(class, inputs.overrides)
-    {
+    if let Some((given, _)) = resolve::given(class, inputs.overrides) {
         return match override_usable(class, &given) {
-            Ok(()) => Standing::of("override", None),
-            Err(failure) => Standing::missing(failure.message),
+            Ok(()) => Standing::new(kind, "override", None),
+            Err(failure) => Standing::missing(kind, failure.message),
         };
     }
     let relmap = match &inputs.relmap {
-        Err(failure) => return Standing::missing(failure.message.clone()),
+        Err(failure) => return Standing::missing(kind, failure.message.clone()),
         Ok(relmap) => relmap.as_ref(),
     };
-    if let Some(relmap) = relmap {
+    if relmap.is_some() {
         match served::serves(kind) {
-            Err(failure) => return Standing::missing(failure.message),
+            Err(failure) => return Standing::missing(kind, failure.message),
             Ok(false) => {}
-            Ok(true) => return from_relmap(class, kind, relmap, inputs.manifest),
+            Ok(true) => {
+                return match inputs.asked.iter().find(|(asked, _)| *asked == kind) {
+                    Some((_, answer)) => from_relmap(class, kind, answer, inputs.manifest),
+                    None => Standing::missing(kind, "relmap was not asked for this build"),
+                };
+            }
         }
     }
     match managed(kind, inputs) {
-        Ok(Some(version)) => Standing::of("managed", Some(version)),
-        Ok(None) => Standing::missing(absent(class, kind, relmap.is_none(), &inputs.root)),
-        Err(cause) => Standing::missing(cause),
+        Ok(Some(version)) => Standing::new(kind, "managed", Some(version)),
+        Ok(None) => {
+            let root = inputs.root.as_ref().map_or(Path::new(""), |root| root);
+            Standing::missing(kind, absent(class, kind, relmap.is_none(), root))
+        }
+        Err(cause) => Standing::missing(kind, cause),
     }
 }
 
-/// What relmap answers under `--no-install`: served, installable, or
+/// What relmap answered under `--no-install`: served, installable, or
 /// its refusal, which a run would stop on.
-fn from_relmap(class: Class, kind: Kind, relmap: &served::Relmap, manifest: &Manifest) -> Standing {
-    match served::ask(relmap, kind, true) {
+fn from_relmap(
+    class: Class,
+    kind: Kind,
+    answer: &Result<Served, Unserved>,
+    manifest: &Manifest,
+) -> Standing {
+    match answer {
         Ok(found) => {
-            if info::is_executable(&found.binary) {
-                Standing::of("served", Some(found.version))
-            } else {
-                Standing::missing(format!(
-                    "{}: the served {} is missing or not executable",
-                    missing_code(class).spelling(),
-                    found.binary.display()
-                ))
+            if !info::is_executable(&found.binary) {
+                return Standing::missing(
+                    kind,
+                    format!(
+                        "{}: the served {} is missing or not executable",
+                        missing_code(class).spelling(),
+                        found.binary.display()
+                    ),
+                );
+            }
+            // A run takes the entry's hold file read-write.
+            match lock_usable(&found.hold) {
+                Ok(()) => Standing::new(kind, "served", Some(found.version.clone())),
+                Err(cause) => Standing::missing(kind, cause),
             }
         }
         Err(Unserved::Installable(_)) => {
             let (version, bytes) = pinned(manifest, kind).unzip();
             Standing {
-                source: "installable",
-                version,
                 download_bytes: bytes,
-                cause: None,
+                ..Standing::new(kind, "installable", version)
             }
         }
-        Err(Unserved::Refused(failure)) => Standing::missing(failure.message),
+        Err(Unserved::Refused(failure)) => Standing::missing(kind, failure.message.clone()),
+    }
+}
+
+/// Whether a run could take this lock as it does: opened read-write,
+/// created when absent. Nothing is created or changed here: an existing
+/// lock is opened and closed, an absent one has its directory asked
+/// whether it is writable.
+fn lock_usable(path: &Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let cannot = |error: &dyn std::fmt::Display| {
+        format!(
+            "browsers: {}: {error}; a run takes this lock read-write, so its directory must be \
+             writable",
+            path.display()
+        )
+    };
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)
+    {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let dir = path.parent().unwrap_or(Path::new("/"));
+            let c = std::ffi::CString::new(dir.as_os_str().as_bytes())
+                .map_err(|error| cannot(&error))?;
+            // SAFETY: `c` is a valid NUL-terminated path for the call.
+            if unsafe { libc::access(c.as_ptr(), libc::W_OK) } == 0 {
+                Ok(())
+            } else {
+                Err(cannot(&std::io::Error::last_os_error()))
+            }
+        }
+        Err(error) => Err(cannot(&error)),
     }
 }
 
@@ -395,10 +500,8 @@ fn override_usable(class: Class, given: &Path) -> Result<(), Failure> {
 /// is whole and names the manifest's pin and whose binary is there:
 /// `Ok(None)` for nothing installed, an error for one that is broken.
 pub(crate) fn managed(kind: Kind, inputs: &Inputs<'_>) -> Result<Option<String>, String> {
-    if let Some(refused) = &inputs.root_refused {
-        return Err(refused.message.clone());
-    }
-    let kind_dir = inputs.root.join(kind.spelling());
+    let root = inputs.root.as_ref().map_err(String::clone)?;
+    let kind_dir = root.join(kind.spelling());
     let link = kind_dir.join(CURRENT);
     let broken = |why: String| format!("{}: {why}", missing_code_of(kind).spelling());
     let target = match std::fs::read_link(&link) {
@@ -426,6 +529,8 @@ pub(crate) fn managed(kind: Kind, inputs: &Inputs<'_>) -> Result<Option<String>,
             dir.join(&record.binary).display()
         )));
     }
+    // A run takes the version's in-use lock read-write.
+    lock_usable(&kind_dir.join(format!("{version}{}", resolve::INUSE_SUFFIX)))?;
     Ok(Some(version))
 }
 
@@ -468,38 +573,49 @@ struct Lease {
 
 #[cfg(not(target_os = "macos"))]
 fn lease() -> Lease {
-    use webprobe_lease::{Hierarchy, ProcRoots, Source};
+    use webprobe_lease::{Error, Hierarchy, ProcRoots, REMEDY, Source};
 
     let roots = ProcRoots::host();
+    // Null where no cgroup filesystem is mounted at all.
     let cgroup = match roots.hierarchy() {
-        Hierarchy::Legacy => "v1",
-        _ => "v2",
+        Hierarchy::Legacy => Some("v1"),
+        _ if roots.cgroup_root().join("cgroup.controllers").is_file() => Some("v2"),
+        _ => None,
     };
-    let refused = |why: String| Lease {
-        line: format!("lease unsupported (cgroup {cgroup}): {why}"),
-        value: Value::Map(vec![
-            ("supported".to_owned(), Value::Bool(false)),
-            ("cgroup".to_owned(), Value::str(cgroup)),
-            ("budget".to_owned(), Value::Null),
-            ("remedy".to_owned(), Value::str(why)),
-        ]),
+    let refused = |error: Error| {
+        let remedy = matches!(error, Error::DelegationMissing { .. }).then_some(REMEDY);
+        let cause = match &error {
+            Error::DelegationMissing { why } => format!("{}: {why}", error.code()),
+            other => other.to_string(),
+        };
+        Lease {
+            line: format!("lease unsupported: {cause}"),
+            value: Value::Map(vec![
+                ("supported".to_owned(), Value::Bool(false)),
+                ("cgroup".to_owned(), Value::opt_str(cgroup)),
+                ("budget".to_owned(), Value::Null),
+                ("cause".to_owned(), Value::str(cause)),
+                ("remedy".to_owned(), Value::opt_str(remedy)),
+            ]),
+        }
     };
     if let Err(error) = webprobe_lease::delegation(&roots) {
-        return refused(error.to_string());
+        return refused(error);
     }
     match webprobe_lease::probe_host(&Source::host()) {
-        Err(error) => refused(error.to_string()),
+        Err(error) => refused(error),
         Ok(probe) => {
             let budget = probe.admission.budget;
             let mem_mib = (budget.memory_bytes >> 20) as i64;
             let millicores = budget.millicores as i64;
             Lease {
                 line: format!(
-                    "lease supported (cgroup {cgroup}), budget {mem_mib} MiB and {millicores} mc"
+                    "lease supported (cgroup {}), budget {mem_mib} MiB and {millicores} mc",
+                    cgroup.unwrap_or("?")
                 ),
                 value: Value::Map(vec![
                     ("supported".to_owned(), Value::Bool(true)),
-                    ("cgroup".to_owned(), Value::str(cgroup)),
+                    ("cgroup".to_owned(), Value::opt_str(cgroup)),
                     (
                         "budget".to_owned(),
                         Value::Map(vec![
@@ -507,6 +623,7 @@ fn lease() -> Lease {
                             ("millicores".to_owned(), Value::int(millicores)),
                         ]),
                     ),
+                    ("cause".to_owned(), Value::Null),
                     ("remedy".to_owned(), Value::Null),
                 ]),
             }
@@ -516,16 +633,20 @@ fn lease() -> Lease {
 
 #[cfg(target_os = "macos")]
 fn lease() -> Lease {
-    let why = "the lease is Linux-only: no darwin release exists and the memory guard has no \
-               darwin source; run webprobe on a Linux host with cgroup delegation"
+    let cause = "the lease is Linux-only: no darwin release exists and the memory guard has no \
+                 darwin source"
         .to_owned();
     Lease {
-        line: format!("lease unsupported: {why}"),
+        line: format!("lease unsupported: {cause}"),
         value: Value::Map(vec![
             ("supported".to_owned(), Value::Bool(false)),
             ("cgroup".to_owned(), Value::Null),
             ("budget".to_owned(), Value::Null),
-            ("remedy".to_owned(), Value::str(why)),
+            ("cause".to_owned(), Value::str(cause)),
+            (
+                "remedy".to_owned(),
+                Value::str("run webprobe on a Linux host with cgroup delegation"),
+            ),
         ]),
     }
 }

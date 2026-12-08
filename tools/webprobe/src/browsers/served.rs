@@ -122,19 +122,55 @@ pub(crate) enum Unserved {
 /// `browser-served-refused` naming relmap's cause; exit 2 and anything
 /// else are relmap failing webprobe's request, an internal error.
 pub(crate) fn ask(relmap: &Relmap, kind: Kind, no_install: bool) -> Result<Served, Unserved> {
-    let request = request(kind);
+    ask_many(relmap, &[kind], no_install)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| {
+            Err(Unserved::Refused(Failure::infra(
+                "browsers: no request".to_owned(),
+            )))
+        })
+}
+
+/// Ask `relmap` for several kinds in one process start, each answer
+/// judged as `ask` judges its own: relmap answers every request with a
+/// record of its own, so an exit 3 that some of them caused leaves the
+/// ones that are `ok` served. One answer per kind, in order.
+pub(crate) fn ask_many(
+    relmap: &Relmap,
+    kinds: &[Kind],
+    no_install: bool,
+) -> Vec<Result<Served, Unserved>> {
+    let requests: Vec<String> = kinds.iter().map(|kind| request(*kind)).collect();
     let shown = relmap.path.display();
     let mut command = Command::new(&relmap.path);
     command.args(["tools", "path", "--json", "--library", "-"]);
     if no_install {
         command.arg("--no-install");
     }
-    command.arg(&request);
+    command.args(&requests);
     let infra = |why: String| Unserved::Refused(Failure::infra(format!("browsers: {why}")));
+    let all = |error: Unserved| -> Vec<Result<Served, Unserved>> {
+        let Unserved::Refused(failure) = error else {
+            return Vec::new();
+        };
+        kinds
+            .iter()
+            .map(|_| {
+                Err(Unserved::Refused(Failure {
+                    exit: failure.exit,
+                    code: failure.code,
+                    message: failure.message.clone(),
+                }))
+            })
+            .collect()
+    };
     // The library reaches relmap's stdin through a pipe a thread fills,
     // so its size never meets the pipe's capacity.
-    let (read, write) =
-        pipe().map_err(|error| infra(format!("a pipe for relmap's stdin: {error}")))?;
+    let (read, write) = match pipe() {
+        Ok(ends) => ends,
+        Err(error) => return all(infra(format!("a pipe for relmap's stdin: {error}"))),
+    };
     let feeder = std::thread::spawn(move || {
         let mut write = File::from(write);
         // relmap may exit before reading it all; its exit says why.
@@ -148,12 +184,50 @@ pub(crate) fn ask(relmap: &Relmap, kind: Kind, no_install: bool) -> Result<Serve
     // early lets the feeder's write fail instead of block.
     drop(command);
     let _ = feeder.join();
-    let output = output?;
+    let output = match output {
+        Ok(output) => output,
+        Err(error) => return all(error),
+    };
     let stderr = String::from_utf8_lossy(&output.stderr);
     let diagnostics = diagnostics(&stderr);
-    let record = tool_record(&output.stdout, &request);
-    match output.status.code() {
+    kinds
+        .iter()
+        .zip(&requests)
+        .map(|(kind, request)| {
+            judge(
+                relmap,
+                *kind,
+                request,
+                no_install,
+                output.status.code(),
+                &output.stdout,
+                diagnostics.clone(),
+            )
+        })
+        .collect()
+}
+
+/// One request's answer, from the call's exit and its records.
+fn judge(
+    relmap: &Relmap,
+    kind: Kind,
+    request: &str,
+    no_install: bool,
+    code: Option<i32>,
+    stdout: &[u8],
+    diagnostics: Option<String>,
+) -> Result<Served, Unserved> {
+    let shown = relmap.path.display();
+    let infra = |why: String| Unserved::Refused(Failure::infra(format!("browsers: {why}")));
+    let record = tool_record(stdout, request);
+    // Under several requests, exit 3 says only that some were withheld:
+    // a record that is `ok` is served all the same.
+    let served = record
+        .as_ref()
+        .is_some_and(|record| record["state"] == "ok");
+    match code {
         Some(0) => {}
+        Some(3) if served => {}
         Some(3) => {
             let (state, cause) = record.as_ref().map_or_else(
                 || (None, None),
@@ -200,7 +274,7 @@ pub(crate) fn ask(relmap: &Relmap, kind: Kind, no_install: bool) -> Result<Serve
             "relmap at {shown} exited 0 but printed no record for {request}"
         )));
     };
-    recognised(relmap, kind, &request, &record).map_err(Unserved::Refused)
+    recognised(relmap, kind, request, &record).map_err(Unserved::Refused)
 }
 
 /// A pipe, both ends close-on-exec: relmap's stdin is the read end,

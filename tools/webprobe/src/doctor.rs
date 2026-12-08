@@ -173,12 +173,9 @@ fn checked(
     emitter: &mut crate::Terminal,
 ) -> Result<(Vec<Check>, Value), Failure> {
     let manifest = browsers::manifest_from(args.manifest_file.as_deref())?;
-    let overrides = Overrides {
-        browser_path: args.browser_path.clone(),
-        light_binary: args.light_binary.clone(),
-        variant: None,
-        engine: crate::browsers::Engine::Chromium,
-    };
+    // The flags, and what the environment gives a run beside them.
+    let overrides =
+        crate::capabilities::env_overrides(args.browser_path.clone(), args.light_binary.clone())?;
     let mut checks = vec![path_check()];
     // What stands in for each class's managed install: a usable
     // override, else a build relmap serves or would install.
@@ -240,6 +237,8 @@ fn checked(
         }
     }
     // The object `webprobe capabilities` prints, by the same function.
+    // It fails only for usage, which was returned above, so no trouble
+    // with the install root costs the checks.
     let capabilities = crate::capabilities::compute(&manifest, &overrides)?.value;
     Ok((checks, capabilities))
 }

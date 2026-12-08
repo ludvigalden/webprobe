@@ -94,7 +94,7 @@ fn class_of(word: &str) -> Result<webprobe_plan::Class, String> {
 /// The chromium variant, the `--variant` flag before the
 /// `WEBPROBE_VARIANT` environment value; absent when neither is given.
 /// An unusable environment value is usage, never ignored.
-fn variant_flag_or_env(
+pub(crate) fn variant_flag_or_env(
     flag: Option<crate::browsers::Variant>,
 ) -> Result<Option<crate::browsers::Variant>, String> {
     if let Some(variant) = flag {

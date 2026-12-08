@@ -11,8 +11,9 @@ use webprobe_report::{Code, Exit, Format, Value, VerdictRecord};
 
 use crate::Failure;
 use crate::browsers::resolve::{self, Overrides};
+use crate::browsers::root;
 use crate::browsers::served;
-use crate::browsers::{self, root};
+use crate::capabilities;
 use crate::interrupt::Shared;
 use crate::manifest::Kind;
 use crate::prune;
@@ -87,9 +88,21 @@ pub(crate) fn warm(args: WarmArgs, shared: &Shared) -> Exit {
         Some(WarmClass::Light) => &[Class::Light],
         Some(WarmClass::Full) => &[Class::Full],
     };
-    // A malformed root override is usage, as for every browsers verb.
-    let outcome = root::install_root().map(|_| {
-        let warmed: Vec<Warmed> = classes.iter().map(|class| one(*class)).collect();
+    // A malformed root override, engine or variant is usage, as for
+    // `run`; any other trouble with the install root is the managed
+    // install's cause, as for a run.
+    let outcome = capabilities::env_overrides(None, None).and_then(|overrides| {
+        match root::install_root() {
+            Err(failure) if failure.exit == Exit::Usage => return Err(failure),
+            _ => {}
+        }
+        Ok(overrides)
+    });
+    let outcome = outcome.map(|overrides| {
+        let warmed: Vec<Warmed> = classes
+            .iter()
+            .map(|class| one(*class, &overrides))
+            .collect();
         let failed: Vec<&Warmed> = warmed.iter().filter(|w| w.ready.is_err()).collect();
         let mut verdict = VerdictRecord::new(if failed.is_empty() {
             Exit::Pass
@@ -144,26 +157,21 @@ pub(crate) fn warm(args: WarmArgs, shared: &Shared) -> Exit {
 /// Warm one class: an override is the caller's own build and only
 /// needs to be usable; else relmap installs or serves the pin and it
 /// is checked as a run checks it; else the managed install is checked.
-fn one(class: Class) -> Warmed {
-    let (kind, engine) = match class {
-        Class::Light => (Kind::Lightpanda, "lightpanda"),
-        _ => (Kind::Chromium, "chromium"),
-    };
+fn one(class: Class, overrides: &Overrides) -> Warmed {
+    let kind = capabilities::kind_of(class, overrides);
     Warmed {
         class,
-        engine,
-        ready: ready(class, kind),
+        engine: capabilities::engine_of(kind),
+        ready: ready(class, kind, overrides),
     }
 }
 
-fn ready(class: Class, kind: Kind) -> Result<(&'static str, Option<String>), Failure> {
-    let overrides = Overrides {
-        browser_path: None,
-        light_binary: None,
-        variant: None,
-        engine: browsers::Engine::Chromium,
-    };
-    if let Some((given, _)) = resolve::given(class, &overrides) {
+fn ready(
+    class: Class,
+    kind: Kind,
+    overrides: &Overrides,
+) -> Result<(&'static str, Option<String>), Failure> {
+    if let Some((given, _)) = resolve::given(class, overrides) {
         let resolved = resolve::overridden(class, &given)?;
         return Ok((resolved.source.spelling(), None));
     }
@@ -179,10 +187,11 @@ fn ready(class: Class, kind: Kind) -> Result<(&'static str, Option<String>), Fai
             resolved.version().map(str::to_owned),
         ));
     }
-    let install = if class == Class::Light {
-        "webprobe browsers install --lightpanda"
-    } else {
-        "webprobe browsers install"
+    let install = match kind {
+        Kind::Lightpanda => "webprobe browsers install --lightpanda".to_owned(),
+        Kind::Chromium => "webprobe browsers install".to_owned(),
+        Kind::HeadlessShell => "webprobe browsers install --variant headless-shell".to_owned(),
+        other => format!("webprobe browsers install --engine {}", other.spelling()),
     };
     let (resolved, _inuse) = resolve::managed(class, kind).map_err(|failure| {
         if relmap.is_some() {
@@ -196,7 +205,8 @@ fn ready(class: Class, kind: Kind) -> Result<(&'static str, Option<String>), Fai
                 _ => Code::BrowserInstallMissing,
             }),
             format!(
-                "relmap is not found ({} unset, no relmap on PATH), so nothing can be served or                  installed, and the managed install fails: {}; install relmap or run `{install}`",
+                "relmap is not found ({} unset, no relmap on PATH), so nothing can be served or \
+                 installed, and the managed install fails: {}; install relmap or run `{install}`",
                 served::RELMAP_BIN_ENV,
                 failure
                     .message
