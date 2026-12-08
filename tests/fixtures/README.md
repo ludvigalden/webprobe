@@ -298,6 +298,18 @@ document in an unrelated project, with `--source webprobe=DIR`) and
 `compat-documents.txt` (every document of `schema/compat/` is listed
 and stays accepted).
 
+`wasi/library.txt` holds what each `vet/library` case shows when it is
+run in process: the verdict, every refusal with its site and message,
+and the host reads, one line per case. The cases themselves run through
+the harness as the `library` category, and the same documents run twice
+more against that file, by `tests/tools/webprobe-vet-cases`: natively
+(`webprobe.vet-cases`) and on wasm32-wasip1 under Node's WASI
+(`webprobe.vet-wasi-cases`), so the library's verdicts are the same on
+both targets. The WASI run has no `canonicalize` (std does not offer it
+there), so the runner supplies a filesystem that resolves a path
+lexically; the corpus holds no symlink. A change to a case's verdict
+rewrites its line, which is reviewed like any fixture.
+
 `accept/recipes/` mirrors the six recipe fragments the context module
 ships (`context/profiles/testing/packages/recipes/`, mirrored so the
 vet suite proves every shipped recipe still accepts), and

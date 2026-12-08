@@ -1221,6 +1221,7 @@ dependencies = [
  "webprobe-plan",
  "webprobe-report",
  "webprobe-vet",
+ "webprobe-vet-cases",
 ]
 
 [[package]]
@@ -1320,6 +1321,13 @@ dependencies = [
  "webprobe-kdl",
  "webprobe-plan",
  "webprobe-report",
+]
+
+[[package]]
+name = "webprobe-vet-cases"
+version = "0.2.0"
+dependencies = [
+ "webprobe-vet",
 ]
 
 [[package]]

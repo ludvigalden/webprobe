@@ -13,6 +13,8 @@ repo webprobe {
         harness module: runs the built schema verb and kdlith over the written-out \
         schema
         """
+    tests allow "tests/tools/webprobe-vet-cases/src/**" \
+            reason="runner of the vet library cases, native and on WASI: the suite's engine"
     // The release workflow is linted by actionlint and planned by act,
     // as relmap's own are, neither needing a container runtime.
     enable core.shell-lint core.taplo-format core.yaml-lint \
@@ -77,6 +79,50 @@ repo webprobe {
             parse rust.diagnostics
             parse rust.cargo stream=stderr rule="cargo" severity=error
         }
+    }
+    // The vet library's own cases (tests/fixtures/vet/library), run in
+    // process through webprobe-vet. The runner prints one observation
+    // per case, and tests/fixtures/wasi/library.txt holds them: this
+    // action runs the native build against it, and vet-wasi-cases runs
+    // the wasm32-wasip1 build against the same file, so the two are
+    // identical to each other through it.
+    action vet-cases kind=test {
+        about "Runs the vet library cases natively against their committed observations"
+        on repo
+        attach "pkg/rs/vet" "tests/tools/webprobe-vet-cases"
+        inputs "tests/fixtures/vet/library/**" "tests/fixtures/wasi/**" "schema/**"
+        run "{capture.build.webprobe-vet-cases}" "--dir" "tests/fixtures/vet/library" \
+                "--expect" "tests/fixtures/wasi/library.txt" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+        needs rust.build
+    }
+    // The same cases on wasm32-wasip1 under Node's WASI: cargo builds
+    // the runner for the target (the cargo recipe adds the standard
+    // library, as for vet-wasi) and runs it through the launcher, which
+    // preopens the corpus and the observations and sets PWD to the
+    // corpus, where the program starts.
+    action vet-wasi-cases kind=test tool=rust.cargo {
+        about "Runs the vet library cases on wasm32-wasip1 under Node's WASI"
+        on repo
+        env CARGO_TARGET_WASM32_WASIP1_RUNNER \
+                "{tool.node} --no-warnings tests/tools/webprobe-vet-cases/wasi-run.mjs"
+        timeout "30m"
+        exclusive "cargo-build-dir"
+        attach "pkg/rs/vet" "tests/tools/webprobe-vet-cases"
+        inputs "Cargo.lock" "Cargo.toml" "**/Cargo.toml" "pkg/rs/**/*.rs" "schema/**" \
+                "tests/fixtures/vet/library/**" "tests/fixtures/wasi/**" \
+                "tests/tools/webprobe-vet-cases/**"
+        option target fixed="wasm32-wasip1"
+        run "cargo" "run" "--locked" "-p" "webprobe-vet-cases" "--target" \
+                "{option.target}" "--quiet" "--" "--expect" "/golden/library.txt" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+        needs-tool node.node
     }
     // ---- fixture suites ----------------------------------------------------------
 

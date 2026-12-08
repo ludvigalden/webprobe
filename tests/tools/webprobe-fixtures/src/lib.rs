@@ -775,12 +775,9 @@ mod library {
     //! `` `item` ``; and `needs=<verb>:<path>,…`, the host reads the report
     //! lists, in order.
 
-    use std::fs;
     use std::path::Path;
 
-    use webprobe_vet::{
-        BuiltinReader, HostFs, NoFs, ReserveCap, SiteOrigin, StdFs, VetPolicy, VetRequest,
-    };
+    use webprobe_vet_cases::{native_fs, observe};
 
     use crate::manifest::Case;
     use crate::run;
@@ -788,42 +785,27 @@ mod library {
     /// The category whose cases run in process.
     pub(crate) const CATEGORY: &str = "library";
 
-    /// Run one library case in `dir`.
+    /// Run one library case in `dir`. The run itself is
+    /// `webprobe_vet_cases::observe`, the function the WASI runner
+    /// calls too; the case's expectations are judged here.
     pub(crate) fn one(suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
         let root = dir.join("root");
         run::copy_tree(&suite.join(&case.category), &root)?;
         let root = root
             .canonicalize()
             .map_err(|error| format!("{}: {error}", root.display()))?;
-        let source = fs::read_to_string(root.join(&case.id))
-            .map_err(|error| format!("{}: {error}", case.id))?;
-        let reader = BuiltinReader::new(&root);
-        let fs: &dyn HostFs = match case.option("fs") {
-            None | Some("std") => &StdFs,
-            Some("none") => &NoFs,
-            Some(other) => return Err(format!("fs={other} is not `none` or `std`")),
-        };
-        let request = VetRequest::new(&source, &reader, &root, fs)
-            .with_origin(origin(case.option("origin"))?)
-            .with_policy(policy(case)?);
-        let (exit, report) = match webprobe_vet::vet(&request) {
-            Ok(report) if report.accepted.is_some() => (0, Some(report)),
-            Ok(report) => (2, Some(report)),
-            Err(_) => (4, None),
-        };
+        let observation = observe(
+            &root,
+            &case.id,
+            &|key| case.option(key).map(str::to_owned),
+            native_fs(),
+        )?;
+        let exit = observation.exit;
         let mut problems = Vec::new();
         if exit != case.exit {
             problems.push(format!("exit {exit} (expected {})", case.exit));
         }
-        let refusals = report
-            .as_ref()
-            .map_or(&[][..], |report| &report.refusals[..]);
-        let mut codes: Vec<String> = refusals
-            .iter()
-            .map(|refusal| refusal.code.clone())
-            .collect();
-        codes.sort();
-        codes.dedup();
+        let codes = observation.codes();
         let mut expected = case.codes.clone();
         expected.sort();
         if codes != expected {
@@ -834,10 +816,7 @@ mod library {
             ));
         }
         if let Some(want) = case.option("sites") {
-            let sites: Vec<String> = refusals
-                .iter()
-                .map(|refusal| format!("{}:{}:{}", refusal.source, refusal.line, refusal.column))
-                .collect();
+            let sites = observation.sites();
             if sites.join(",") != want {
                 problems.push(format!("sites [{}] (expected [{want}])", sites.join(",")));
             }
@@ -845,24 +824,21 @@ mod library {
         if let Some(names) = case.option("names") {
             for name in names.split(',') {
                 let quoted = format!("`{name}`");
-                if !refusals
+                if !observation
+                    .refusals
                     .iter()
-                    .any(|refusal| refusal.message.contains(&quoted))
+                    .any(|refusal| refusal.4.contains(&quoted))
                 {
                     problems.push(format!("no refusal names {quoted}"));
                 }
             }
         }
         if let Some(want) = case.option("needs") {
-            let needs: Vec<String> = report.as_ref().map_or_else(Vec::new, |report| {
-                report
-                    .host_reads
-                    .iter()
-                    .map(|need| format!("{}:{}", need.verb, need.path))
-                    .collect()
-            });
-            if needs.join(",") != want {
-                problems.push(format!("needs [{}] (expected [{want}])", needs.join(",")));
+            if observation.needs.join(",") != want {
+                problems.push(format!(
+                    "needs [{}] (expected [{want}])",
+                    observation.needs.join(",")
+                ));
             }
         }
         if problems.is_empty() {
@@ -870,50 +846,5 @@ mod library {
         } else {
             Err(problems.join("; "))
         }
-    }
-
-    /// The origin an `origin=` option names, else the document itself.
-    fn origin(option: Option<&str>) -> Result<SiteOrigin, String> {
-        let Some(option) = option else {
-            return Ok(SiteOrigin::file("<stdin>"));
-        };
-        let mut parts = option.rsplitn(3, ':');
-        let (Some(column), Some(line), Some(label)) = (parts.next(), parts.next(), parts.next())
-        else {
-            return Err(format!("origin={option} is not <label>:<line>:<column>"));
-        };
-        let number = |text: &str| {
-            text.parse::<u32>()
-                .map_err(|_| format!("origin={option}: {text:?} is not a number"))
-        };
-        Ok(SiteOrigin::embedded(label, number(line)?, number(column)?))
-    }
-
-    /// The policy the case's `deny=` and `max-reserve=` options make.
-    fn policy(case: &Case) -> Result<VetPolicy, String> {
-        let mut policy = VetPolicy::ALLOW_ALL;
-        if let Some(items) = case.option("deny") {
-            for item in items.split('+') {
-                match item {
-                    "host-reads" => policy.allow_host_reads = false,
-                    "serve" => policy.allow_serve = false,
-                    "import" => policy.allow_import = false,
-                    "eval" => policy.allow_eval = false,
-                    "har" => policy.allow_har = false,
-                    other => return Err(format!("deny={other} names no policy item")),
-                }
-            }
-        }
-        if let Some(cap) = case.option("max-reserve") {
-            let (memory, cores) = cap
-                .split_once(':')
-                .ok_or_else(|| format!("max-reserve={cap} is not <MiB>:<millicores>"))?;
-            let number = |text: &str| {
-                text.parse::<u64>()
-                    .map_err(|_| format!("max-reserve={cap}: {text:?} is not a number"))
-            };
-            policy = policy.with_max_reserve(ReserveCap::new(number(memory)?, number(cores)?));
-        }
-        Ok(policy)
     }
 }
