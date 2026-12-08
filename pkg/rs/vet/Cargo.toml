@@ -1,0 +1,13 @@
+[package]
+name = "webprobe-vet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+autotests = false
+
+[lints]
+workspace = true
+
+[dependencies]
+webprobe-kdl = { path = "../webprobe-kdl" }
+webprobe-plan = { path = "../plan" }

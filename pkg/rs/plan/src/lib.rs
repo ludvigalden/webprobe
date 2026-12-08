@@ -7,6 +7,7 @@
 mod capability;
 mod class;
 pub mod declare;
+pub mod fs;
 mod locator;
 mod lower;
 pub mod policy;
@@ -22,6 +23,7 @@ pub use declare::{
     CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
     FULL, LIGHT, VERIFIED, Verified, WEBKIT,
 };
+pub use fs::{HostFs, NoFs};
 pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{LowerError, Plan, Purpose, ReserveDecl, lower, lower_segment};
 pub use program::{

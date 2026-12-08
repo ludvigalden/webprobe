@@ -7,13 +7,14 @@ use std::path::{Component, Path, PathBuf};
 use webprobe_kdl::{Item, TypedItem};
 
 use super::Lowering;
+use crate::fs::HostFs;
 use crate::policy::IMPORT_MAX_COUNT;
 use crate::refusal::{Code, Site};
 use crate::tree::{At, Scalar};
 
 /// Check every import and host path; returns the import count.
 pub(super) fn check(lowering: &mut Lowering<'_, '_>, root: &Path) -> usize {
-    let Ok(root) = root.canonicalize() else {
+    let Some(root) = lowering.fs.canonicalize(root) else {
         // The caller placed the read copy in the root, so it exists; a
         // root that no longer resolves contains nothing.
         let site = Site::new(&lowering.forest.docs[0].path, 1, 1);
@@ -59,7 +60,7 @@ pub(super) fn check(lowering: &mut Lowering<'_, '_>, root: &Path) -> usize {
         }
         for target in &request.targets {
             let path = root.join(target);
-            match contained(&root, &path) {
+            match contained(lowering.fs, &root, &path) {
                 Ok(real) => {
                     if let Some(first) = seen.get(&real) {
                         lowering.refuse(
@@ -93,7 +94,7 @@ fn host_paths(lowering: &mut Lowering<'_, '_>, root: &Path) {
     for (at, item) in lowering.items() {
         for path in written(item) {
             let prefix = literal_prefix(&path);
-            if let Err(why) = contained(root, &root.join(prefix)) {
+            if let Err(why) = contained(lowering.fs, root, &root.join(prefix)) {
                 lowering.refuse(Code::PathEscapesRoot, at, format!("{path:?} {why}"));
             }
         }
@@ -106,7 +107,7 @@ fn host_paths(lowering: &mut Lowering<'_, '_>, root: &Path) {
                 continue;
             }
             if let Some(path) = node.arg(0).and_then(Scalar::text).map(str::to_owned)
-                && let Err(why) = contained(root, &root.join(&path))
+                && let Err(why) = contained(lowering.fs, root, &root.join(&path))
             {
                 lowering.refuse(Code::PathEscapesRoot, at, format!("{path:?} {why}"));
             }
@@ -149,8 +150,9 @@ fn literal_prefix(path: &str) -> &str {
     }
 }
 
-/// The canonical path when `path` stays under `root`; otherwise why not.
-pub(super) fn contained(root: &Path, path: &Path) -> Result<PathBuf, String> {
+/// The canonical path when `path` stays under `root`, as `fs` resolves
+/// it; otherwise why not.
+pub(super) fn contained(fs: &dyn HostFs, root: &Path, path: &Path) -> Result<PathBuf, String> {
     if path
         .components()
         .any(|part| matches!(part, Component::ParentDir))
@@ -160,9 +162,9 @@ pub(super) fn contained(root: &Path, path: &Path) -> Result<PathBuf, String> {
     let mut existing = path;
     let mut rest = Vec::new();
     let real = loop {
-        match existing.canonicalize() {
-            Ok(real) => break real,
-            Err(_) => match (existing.parent(), existing.file_name()) {
+        match fs.canonicalize(existing) {
+            Some(real) => break real,
+            None => match (existing.parent(), existing.file_name()) {
                 (Some(parent), Some(name)) => {
                     rest.push(name.to_owned());
                     existing = parent;

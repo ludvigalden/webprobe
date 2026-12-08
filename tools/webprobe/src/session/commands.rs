@@ -681,6 +681,7 @@ impl Runner<'_> {
         let lowered = webprobe_plan::lower_segment(
             &reading,
             &self.root,
+            &webprobe_vet::StdFs,
             &webprobe_driver::LIGHT,
             Some(self.plan_class),
         );

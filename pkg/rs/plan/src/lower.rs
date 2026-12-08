@@ -11,6 +11,7 @@ use webprobe_kdl::{Item, Reading, TypedItem};
 
 use crate::capability::{Capabilities, Capability, Declaration, Support};
 use crate::class::{self, Class, ClassSource, Need};
+use crate::fs::HostFs;
 use crate::policy::{INCLUDE_MAX_DEPTH, WAIT_CAP_CEILING_MS, WAIT_CAP_DEFAULT_MS};
 use crate::program::{Guards, Program, Serve};
 use crate::refusal::{Code, Refusal, Refusals, Site};
@@ -178,8 +179,8 @@ fn serve_roots(lowering: &mut Lowering<'_, '_>, root: &Path, header: &Header) ->
             }
             (Some(dir), None) => {
                 let joined = root.join(dir);
-                match joined.canonicalize() {
-                    Ok(real) if real.is_dir() => (Some(real), None),
+                match lowering.fs.canonicalize(&joined) {
+                    Some(real) if lowering.fs.is_dir(&real) => (Some(real), None),
                     _ => {
                         lowering.refuse(
                             Code::ServeDirMissing,
@@ -194,7 +195,7 @@ fn serve_roots(lowering: &mut Lowering<'_, '_>, root: &Path, header: &Header) ->
                 }
             }
             (None, Some(command)) => {
-                let resolved = match paths::contained(root, &root.join(command)) {
+                let resolved = match paths::contained(lowering.fs, root, &root.join(command)) {
                     Ok(real) => real,
                     Err(why) => {
                         lowering.refuse(
@@ -205,14 +206,7 @@ fn serve_roots(lowering: &mut Lowering<'_, '_>, root: &Path, header: &Header) ->
                         continue;
                     }
                 };
-                let executable = resolved.is_file()
-                    && std::fs::metadata(&resolved)
-                        .map(|meta| {
-                            use std::os::unix::fs::PermissionsExt;
-                            meta.permissions().mode() & 0o111 != 0
-                        })
-                        .unwrap_or(false);
-                if !executable {
+                if !lowering.fs.is_executable(&resolved) {
                     lowering.refuse(
                         Code::ServeCommandMissing,
                         serve.at,
@@ -250,7 +244,8 @@ pub enum LowerError {
 }
 
 /// Lower a reading that kdlith accepted. `root` is the document root the
-/// read copy sat in; imports and host paths must stay under it. `light`
+/// read copy sat in; imports and host paths must stay under it, as `fs`
+/// resolves them, and `serve` forms resolve through `fs` too. `light`
 /// is the light class's capability declaration, consulted only when the
 /// effective class is light. `command_line` is the class the command
 /// line declared: it raises a light document to full, and a value that
@@ -261,11 +256,12 @@ pub enum LowerError {
 pub fn lower(
     reading: &Reading<Item>,
     root: &Path,
+    fs: &dyn HostFs,
     light: &Declaration,
     command_line: Option<Class>,
     engine: Option<(&str, &Declaration)>,
 ) -> Result<Plan, LowerError> {
-    lower_document(reading, root, light, command_line, engine, false)
+    lower_document(reading, root, fs, light, command_line, engine, false)
 }
 
 /// Lower one session segment: the same rules as a document, except a
@@ -276,15 +272,17 @@ pub fn lower(
 pub fn lower_segment(
     reading: &Reading<Item>,
     root: &Path,
+    fs: &dyn HostFs,
     light: &Declaration,
     command_line: Option<Class>,
 ) -> Result<Plan, LowerError> {
-    lower_document(reading, root, light, command_line, None, true)
+    lower_document(reading, root, fs, light, command_line, None, true)
 }
 
 fn lower_document(
     reading: &Reading<Item>,
     root: &Path,
+    fs: &dyn HostFs,
     light: &Declaration,
     command_line: Option<Class>,
     engine: Option<(&str, &Declaration)>,
@@ -306,6 +304,7 @@ fn lower_document(
     let mut lowering = Lowering {
         forest: &forest,
         reading,
+        fs,
         refusals: Refusals::default(),
         segment,
     };
@@ -454,6 +453,8 @@ pub(crate) struct Header {
 pub(crate) struct Lowering<'f, 'r> {
     pub(crate) forest: &'f Forest<'r>,
     pub(crate) reading: &'r Reading<Item>,
+    /// The host filesystem every containment and `serve` check reads.
+    pub(crate) fs: &'f dyn HostFs,
     pub(crate) refusals: Refusals,
     /// A session segment, not a whole document: a named context here is
     /// always a second one beside the session's persistent default, so

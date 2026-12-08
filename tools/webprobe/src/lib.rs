@@ -1020,6 +1020,7 @@ pub(crate) fn vet_document(
     match webprobe_plan::lower(
         &reading,
         &root,
+        &webprobe_vet::StdFs,
         &webprobe_driver::LIGHT,
         class,
         engine.declaration(),
