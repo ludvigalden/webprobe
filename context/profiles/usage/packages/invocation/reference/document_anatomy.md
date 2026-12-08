@@ -51,6 +51,7 @@ fragment accept-terms {
 | `forbid eval\|duration-waits\|optional`               | turns those constructs into refusals for this document                                                                                                                                                                                                                                                                                                                                                       |
 | `guard console= page-error= csp-violation= external=` | background tripwires (`fail`, `warn`, `off`; `external` is `block`, `record` or `allow`)                                                                                                                                                                                                                                                                                                                     |
 | `har #true`                                           | opt-in capture of the run's browser network traffic as one HAR file in the run tree's `net/`; off unless written, refused at vet under an engine that cannot observe network events, and the captured bytes are redacted through the secret funnel like every text artifact                                                                                                                                  |
+| `capture-storage inline\|artifacts [min-bytes=<n>]`   | where a capture's value goes: `inline` (the default) keeps it in the records; `artifacts` saves each saveable read of at least `min-bytes` bytes (default 4096, 0 to 1048576) as a file under `captures/`; an explicit `save=` on a read always wins; `min-bytes` outside its range is refused `capture-storage-min-bytes` |
 | `reserve memory-mib= cores=`                          | raises the lease reservation above the class default (never lowers it)                                                                                                                                                                                                                                                                                                                                       |
 | `serve "<dir>" as=<var>`                              | serves a static directory for the run on a port webprobe chooses                                                                                                                                                                                                                                                                                                                                             |
 | `serve command="<exe>" [health="<path>"] as=<var>`    | spawns an executable under the document root instead: env-cleared behind the provider allowlist, the derived port injected as `WEBPROBE_SERVE_PORT`, killed when the run ends; `health=` polls a path until it answers 2xx (bounded, the first-healthy duration recorded) — a command that dies or never turns healthy ends the run as infrastructure exit 4                                                 |
@@ -230,9 +231,56 @@ keystroke: the keys before it stay `ok` and the keys after it record
 checked between the keys of one `press`; to check the page after each
 key, write one `press` per key with the check between them.
 
+### Saved captures and the `html` read
+
+`save=#true|#false` on `text`, `attr`, `value`, `title`, `url`, `html`,
+`list` and `eval` decides whether the capture's value is written to the
+run tree as `captures/NNNN-<name>.<ext>` (`NNNN` counts the run's saved
+captures from 0001) or stays inline in the records. Absent, it follows
+the header's `capture-storage`: `inline` keeps the value, `artifacts`
+saves it once it reaches `min-bytes`. The variable always binds the
+full value, whatever is saved. The value is redacted first, encoded,
+verified against the run's secrets, then written (mode 0600): `text`
+as UTF-8, `html` as markup, `list` and `html all=#true` as NDJSON (one
+`list` row, or one `{"index":N,"html":"…"}` object, per line), `eval`
+as compact JSON. The step records its sha256 and byte length, and its
+`observed` holds only the first 512 bytes (`observed_truncated`). A
+saved capture needs `as=` (`save=#true` without it is refused
+`capture-save-without-as`) and is never secret (`save=#true` on a
+`secret=#true` capture is refused `capture-save-secret`). An inline
+capture over 1 MiB, or inline captures over 8 MiB together, fail the
+step `capture-too-large-inline` (exit 3), and `optional=#true` does not
+absorb it: save such a value instead. Every saved capture is listed in
+the summary's `captures` array and in `captures.ndjson` (see
+`output_and_verbosity.md`).
+
+`html` has these forms, each saveable the same way:
+
+| Form                          | Reads                                                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `html as=x` or `html "document"` | the rendered document: the doctype and the document element's outerHTML, the top document only (`in-frame` scopes it) |
+| `html "<locator>"`            | the one matching element's outerHTML, on both classes                                                           |
+| `html "<locator>" inner=#true` | the element's innerHTML                                                                                         |
+| `html "<locator>" all=#true [min=N]` | every match's outerHTML, in document order: a list inline, NDJSON when saved; zero matches is a value, and `min=N` refuses fewer `capture-below-min` |
+| `html source=#true`           | the main document as the network delivered it (no target), its charset recorded and its file extension following its `Content-Type`; full class only |
+| `html "<locator>" shadow=#true` | the element's markup with open shadow roots serialised; full class only; closed roots are not serialised and the run declares the limitation `closed-shadow-roots-unreached` |
+
+`html` is outerHTML everywhere: an element read returns the element's
+own tag on the light class and the full class alike (the full class
+used to return innerHTML for it; `inner=#true` is that read now).
+Options that exclude one another are refused `html-form`: `source=`
+takes no target, `inner=`, `all=`, `shadow=` or `min=`; `inner=` and
+`all=` need a target; `min=` needs `all=`. `source=#true` and
+`shadow=#true` under `class light` are refused `full-only-under-light`,
+and under an engine without the capability `engine-lacks-capability`;
+`all=#true` and `source=#true` take no `optional=#true`
+(`optional-not-applicable`). An `html` read with `as=` that is not
+optional is a required capture under `purpose extract`.
+
 Common properties: `as=<var>` captures a result, `label="…"` names the
 reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
-capture secret, `show=` chooses how a capture prints in text output
+capture secret, `save=#true|#false` writes or keeps inline a saveable
+capture, `show=` chooses how a capture prints in text output
 (`none`, `value`, `json`, `table`, `path`), and `optional=#true`
 marks a step whose failure is a declared elision instead of an error.
 

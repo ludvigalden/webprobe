@@ -102,6 +102,35 @@ accepts the document) and `captures_executed` at its top level.
 `captures_executed` counts executions: a capture inside a loop counts
 once per iteration.
 
+## Captures
+
+Every capture of a run is listed in the summary's `captures` array, in
+step order, and again in the run tree's `captures.ndjson` (one element
+per line, empty when the run captured nothing). An element is
+`{name, kind, step, seq, rel, sha256, bytes, inline, media_type,
+secret}`: `rel` and `sha256` name the saved file (`captures/NNNN-name.ext`
+under the run tree) and are `null` for an inline capture, whose redacted
+value is `inline`; `bytes` is the length of the canonical encoding
+(`media_type` says which). A secret capture lists the length of its
+`«secret:<name>»` marker and is never a file. A file the end-of-run
+read-back found a secret in is deleted and listed with `rel`, `sha256`
+and `inline` all `null`. Under `webprobe session` each command's
+`result` carries its own `captures`, the steps prefixed `cmd:<id>/` and
+`seq` counted within the command; `init.capture_storage`
+(`{"mode":"inline"|"artifacts","min_bytes":N}`) sets the storage and
+`hello.max_inline_capture_bytes` states the 1 MiB inline ceiling.
+
+A saved capture's step record carries a short preview in `observed`
+(at most 512 bytes, cut at a character boundary) with
+`observed_truncated: true` when it was cut; text output prints it as
+`… [captures/0001-page.html 5242880 bytes]`. The value itself is the
+file, so a record stays small however large the page. An artifact entry
+carries `kind`, `path`, `rel`, `sha256`, `bytes` and, where known,
+`media_type`; a `download` artifact adds `url` and `suggested_name`
+(null on the light class, which gets no download events). `webprobe
+diff` compares saved captures by sha256 and prints
+`capture sha256 A -> B` for a changed one.
+
 ## `show=`
 
 `show=` on a capturing step controls only how that capture's value
