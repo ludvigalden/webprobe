@@ -123,9 +123,11 @@ fn send_http(
     // reaches the host the system resolver or a proxy would name; a
     // TLS host is reached through the run's front and trusted on the
     // run's CA alone.
-    let agent = if host_map.is_empty() {
-        ureq::Agent::new_with_config(config(false, None))
-    } else {
+    // `localhost` and every `*.localhost` name are loopback by
+    // construction, as the browser pins them, so a served site is
+    // reached here even where the system resolver does not answer
+    // for them, and never through a proxy.
+    let agent = {
         let fronted = front.map(|front| {
             let ca = ureq::tls::Certificate::from_der(front.ca_der()).to_owned();
             (
@@ -223,9 +225,54 @@ fn send_http(
     })
 }
 
-/// The `http` step's resolver under `--map-host`: a mapped hostname
-/// resolves to its rule's loopback target alone, never through the
-/// system; every other name resolves as it always does.
+/// Where a pinned hostname's connection goes: the socket, and the
+/// mapped rule's hostname when a `--map-host` rule pinned it.
+struct Pinned<'a> {
+    socket: std::net::SocketAddr,
+    rule: Option<&'a str>,
+}
+
+/// The pin of `uri`'s hostname, if it has one: a `--map-host` rule's
+/// loopback target, or 127.0.0.1 for `localhost` and every
+/// `*.localhost` name (RFC 6761), as the browser pins them. Neither
+/// asks the system resolver or a proxy. `None` for every other name.
+fn pinned<'a>(
+    rules: &'a [HostRule],
+    uri: &ureq::http::Uri,
+) -> Result<Option<Pinned<'a>>, ureq::Error> {
+    let Some(host) = uri.host() else {
+        return Ok(None);
+    };
+    let rule = webprobe_driver::hostmap::lookup(rules, host);
+    let name = host.trim_end_matches('.').to_ascii_lowercase();
+    let loopback = name == "localhost" || name.ends_with(".localhost");
+    if rule.is_none() && !loopback {
+        return Ok(None);
+    }
+    let port = match uri.port_u16() {
+        Some(port) => port,
+        None => match uri.scheme_str() {
+            Some("https") => 443,
+            Some("http") => 80,
+            _ => return Err(ureq::Error::HostNotFound),
+        },
+    };
+    Ok(Some(match rule {
+        Some(rule) => Pinned {
+            socket: rule.socket(port),
+            rule: Some(rule.host()),
+        },
+        None => Pinned {
+            socket: std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, port)),
+            rule: None,
+        },
+    }))
+}
+
+/// The `http` step's resolver: a pinned hostname (a `--map-host`
+/// rule's, or a `*.localhost` name) resolves to its loopback target
+/// alone, never through the system; every other name resolves as it
+/// always does.
 #[derive(Debug)]
 struct MappedResolver {
     rules: Vec<HostRule>,
@@ -239,22 +286,11 @@ impl ureq::unversioned::resolver::Resolver for MappedResolver {
         config: &ureq::config::Config,
         timeout: ureq::unversioned::transport::NextTimeout,
     ) -> Result<ureq::unversioned::resolver::ResolvedSocketAddrs, ureq::Error> {
-        let mapped = uri
-            .host()
-            .and_then(|host| webprobe_driver::hostmap::lookup(&self.rules, host));
-        let Some(rule) = mapped else {
+        let Some(route) = pinned(&self.rules, uri)? else {
             return self.system.resolve(uri, config, timeout);
         };
-        let port = match uri.port_u16() {
-            Some(port) => port,
-            None => match uri.scheme_str() {
-                Some("https") => 443,
-                Some("http") => 80,
-                _ => return Err(ureq::Error::HostNotFound),
-            },
-        };
         let mut addrs = self.empty();
-        addrs.push(rule.socket(port));
+        addrs.push(route.socket);
         Ok(addrs)
     }
 }
@@ -267,8 +303,9 @@ struct Routes<'a> {
     front: Option<&'a TlsFront>,
 }
 
-/// The `http` step's connections under `--map-host`: a mapped
-/// hostname's connection is made here, to its rule's loopback target,
+/// The `http` step's connections: a pinned hostname's connection (a
+/// `--map-host` rule's, or a `*.localhost` name's) is made here, to its
+/// loopback target,
 /// never through the environment's proxy; a TLS front's hostname is
 /// verified against the run's CA alone, with the ordinary path and
 /// name checks. Every other hostname connects as it always does.
@@ -289,27 +326,15 @@ impl Connector<()> for MappedConnector {
         details: &ConnectionDetails,
         chained: Option<()>,
     ) -> Result<Option<Self::Out>, ureq::Error> {
-        let mapped = details
-            .uri
-            .host()
-            .and_then(|host| webprobe_driver::hostmap::lookup(&self.rules, host));
-        let Some(rule) = mapped else {
+        let Some(route) = pinned(&self.rules, details.uri)? else {
             return self.system.connect(details, chained);
         };
-        let port = match details.uri.port_u16() {
-            Some(port) => port,
-            None => match details.uri.scheme_str() {
-                Some("https") => 443,
-                Some("http") => 80,
-                _ => return Err(ureq::Error::HostNotFound),
-            },
-        };
-        let config = match &self.fronted {
-            Some((hosts, config)) if hosts.iter().any(|host| host == rule.host()) => config,
+        let config = match (&self.fronted, route.rule) {
+            (Some((hosts, config)), Some(rule)) if hosts.iter().any(|host| host == rule) => config,
             _ => &self.direct,
         };
         let mut addrs = details.resolver.empty();
-        addrs.push(rule.socket(port));
+        addrs.push(route.socket);
         let direct = ConnectionDetails {
             uri: details.uri,
             addrs,
