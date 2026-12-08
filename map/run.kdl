@@ -228,6 +228,8 @@ repo webprobe {
     action drive kind=test {
         about "Runs the real-browser work tests"
         on repo
+        // 475 real-browser cases outlast the 30-minute default for tests.
+        timeout "3h"
         attach "tools/webprobe" "pkg/rs/driver" "tests/tools/webprobe-drive"
         // Its cases also start the serve scripts, the provider manifests
         // and the session documents beside the drive corpus.
