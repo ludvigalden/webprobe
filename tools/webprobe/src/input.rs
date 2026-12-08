@@ -49,9 +49,45 @@ pub(crate) fn state_home() -> Result<PathBuf, Failure> {
     }
 }
 
+/// The environment form of `--runs-dir`.
+pub(crate) const RUNS_DIR_ENV: &str = "WEBPROBE_RUNS_DIR";
+
+static RUNS_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Choose the runs root for this process: the `--runs-dir` flag, else
+/// `WEBPROBE_RUNS_DIR`, else nothing (the state directory decides). A
+/// relative or empty path is refused, never resolved against the
+/// working directory and never replaced by the default.
+pub(crate) fn choose_runs_dir(flag: Option<PathBuf>) -> Result<(), String> {
+    let (source, dir) = match flag {
+        Some(dir) => ("--runs-dir".to_owned(), dir),
+        None => match std::env::var_os(RUNS_DIR_ENV) {
+            None => return Ok(()),
+            Some(value) => (RUNS_DIR_ENV.to_owned(), PathBuf::from(value)),
+        },
+    };
+    if !dir.is_absolute() {
+        return Err(format!(
+            "{source}: {:?} is not an absolute path; the runs directory is never resolved \
+             against the working directory",
+            dir
+        ));
+    }
+    let _ = RUNS_DIR.set(dir);
+    Ok(())
+}
+
+/// The runs root: the chosen directory, else `<state>/webprobe/runs`.
+pub(crate) fn runs_root() -> Result<PathBuf, Failure> {
+    match RUNS_DIR.get() {
+        Some(dir) => Ok(dir.clone()),
+        None => Ok(state_home()?.join("webprobe").join("runs")),
+    }
+}
+
 /// Create the run tree under the run id.
 pub(crate) fn create_tree(id: &str) -> Result<RunTree, Failure> {
-    let runs = state_home()?.join("webprobe").join("runs");
+    let runs = runs_root()?;
     RunTree::create(&runs, id).map_err(|error| persisted(&error.to_string()))
 }
 

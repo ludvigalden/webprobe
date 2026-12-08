@@ -508,10 +508,11 @@ fn release_immutable(dir: &Path) {
 }
 
 /// The arguments, with `@label` replaced by the seeded name.
-fn argv(case: &Case, seeds: &[Seed]) -> Result<Vec<String>, String> {
+fn argv(case: &Case, seeds: &[Seed], runs: &Path) -> Result<Vec<String>, String> {
     let args = case.one("args").ok_or("no args=")?;
     args.split_whitespace()
         .map(|word| match word.strip_prefix('@') {
+            Some("runs") => Ok(runs.to_string_lossy().into_owned()),
             Some(label) => seeds
                 .iter()
                 .find(|s| s.label == label)
@@ -541,6 +542,7 @@ fn invoke(binary: &Path, env: &Env, args: &[String]) -> Result<Ran, String> {
         .env("XDG_STATE_HOME", &env.state)
         .env("WEBPROBE_LEDGER", &env.ledger)
         .env("LANG", "C")
+        .envs(env.extra.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::null());
     let started = Instant::now();
     let output = command
@@ -568,6 +570,7 @@ fn invoke_stdin(binary: &Path, env: &Env, args: &[String], document: &[u8]) -> R
         .env("XDG_STATE_HOME", &env.state)
         .env("WEBPROBE_LEDGER", &env.ledger)
         .env("LANG", "C")
+        .envs(env.extra.iter().map(|(k, v)| (k, v)))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -597,21 +600,29 @@ struct Env {
     tmp: PathBuf,
     state: PathBuf,
     ledger: PathBuf,
+    /// Extra variables the case's main invocation carries.
+    extra: Vec<(String, String)>,
 }
 
 /// Run one case. `Ok` carries a note and what it witnessed.
 fn one(binary: &Path, case: &Case, dir: &Path) -> Result<(String, Vec<String>), String> {
-    let env = Env {
+    let mut env = Env {
         home: dir.join("home"),
         tmp: dir.join("tmp"),
         state: dir.join("state"),
         ledger: dir.join("ledger"),
+        extra: Vec::new(),
     };
     let outside = dir.join("outside");
     for path in [&env.home, &env.tmp, &env.state, &outside] {
         fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    let runs = env.state.join("webprobe").join("runs");
+    // `runs-at=NAME` seeds an absolute runs root of the case's own,
+    // outside the state directory, for `--runs-dir` and its variable.
+    let runs = match case.one("runs-at") {
+        Some(name) => dir.join(name),
+        None => env.state.join("webprobe").join("runs"),
+    };
     let pinned = env.state.join("webprobe").join("pinned");
     fs::create_dir_all(&runs).map_err(|e| format!("{}: {e}", runs.display()))?;
     // The ledger the binary will locate, laid out by the same chain.
@@ -648,6 +659,17 @@ fn one(binary: &Path, case: &Case, dir: &Path) -> Result<(String, Vec<String>), 
                 &mut held,
             )?);
         }
+    }
+    for spec in case.all("env") {
+        let (name, value) = spec
+            .split_once('=')
+            .ok_or_else(|| format!("env={spec} is not NAME=VALUE"))?;
+        let value = if value == "@runs" {
+            runs.to_string_lossy().into_owned()
+        } else {
+            value.to_owned()
+        };
+        env.extra.push((name.to_owned(), value));
     }
     for pre in case.all("pre") {
         match pre.split_once(':') {
@@ -723,7 +745,7 @@ fn one(binary: &Path, case: &Case, dir: &Path) -> Result<(String, Vec<String>), 
     let runs_before = snapshot(&runs);
     let outside_before = snapshot(&outside);
     let pinned_before = snapshot(&pinned);
-    let mut args = argv(case, &seeds)?;
+    let mut args = argv(case, &seeds, &runs)?;
     let structured = case.one("text") != Some("yes");
     if structured {
         args.extend(["--format".to_owned(), "ndjson".to_owned()]);

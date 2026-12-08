@@ -23,7 +23,7 @@ pub(crate) struct Trees {
 pub(crate) fn trees() -> Result<Trees, Failure> {
     let base = crate::input::state_home()?.join("webprobe");
     Ok(Trees {
-        runs: base.join("runs"),
+        runs: crate::input::runs_root()?,
         pinned: base.join("pinned"),
         base,
     })

@@ -26,7 +26,12 @@
 # pre=vet:label     run a real `webprobe vet` first (must exit 0); the
 #                   run directory it leaves is registered as the seed
 # ledger=file       a file where the ledger directory belongs
-# args="..."        the arguments; @label is the seed's directory name
+# runs-at=NAME      the runs root is <scratch>/NAME, outside the state
+#                   directory, for --runs-dir and WEBPROBE_RUNS_DIR
+# env=NAME=VALUE    a variable for the main invocation; @runs stands
+#                   for the runs root
+# args="..."        the arguments; @label is the seed's directory name,
+#                   @runs the runs root
 # tier=label:tier   the plan puts the seed in that tier (pinned: in
 #                   the plan's pinned list)
 # gone=label        the seed is deleted; every other seed, everything
@@ -93,3 +98,34 @@ pin-exists              4  seed=a/dead/48h pre=pin:a args="runs pin @a" stderr="
 pin-ledger-unusable     4  seed=a/dead/48h ledger=file args="runs pin @a" stderr="ledger-unusable" not-pinned=a
 pinned-listed           0  seed=a/dead/10d pre=pin:a args="prune" tier=a:pinned tier=a:reclaimable
 prune-spares-pinned     0  seed=a/dead/10d pre=pin:a args="prune --apply --older-than 2d --max-bytes 0" gone=a pinned-unchanged=yes log=yes
+
+# The runs root: `--runs-dir` before `WEBPROBE_RUNS_DIR` before the state
+# directory; a relative or empty path is a usage error, never a fallback.
+runs-dir-relative       6  args="--runs-dir rel/runs prune" stderr="not an absolute path" stderr="--runs-dir"
+runs-dir-relative-sub   6  args="prune --runs-dir ./runs" stderr="not an absolute path"
+runs-dir-env-relative   6  env=WEBPROBE_RUNS_DIR=rel/runs args="prune" stderr="WEBPROBE_RUNS_DIR" stderr="not an absolute path"
+runs-dir-env-empty      6  env=WEBPROBE_RUNS_DIR= args="prune" stderr="not an absolute path"
+runs-dir-flag-prune     0  runs-at=alt seed=old/dead/10d seed=fresh/dead/2h args="--runs-dir @runs prune --apply --older-than 2d" gone=old log=yes tier=fresh:fresh
+runs-dir-env-prune      0  runs-at=alt seed=old/dead/10d env=WEBPROBE_RUNS_DIR=@runs args="prune --older-than 2d" tier=old:reclaimable entries=1
+runs-dir-flag-wins      0  runs-at=alt seed=old/dead/10d env=WEBPROBE_RUNS_DIR=/nonexistent/elsewhere args="--runs-dir @runs prune --older-than 2d" tier=old:reclaimable entries=1
+runs-dir-flag-wins-rel  0  runs-at=alt seed=old/dead/10d env=WEBPROBE_RUNS_DIR=rel args="--runs-dir @runs prune --older-than 2d" tier=old:reclaimable entries=1
+runs-dir-vet-writes      0  runs-at=alt env=WEBPROBE_RUNS_DIR=@runs pre=vet:real args="prune" tier=real:fresh entries=1
+runs-dir-env-other      0  runs-at=alt seed=old/dead/10d env=WEBPROBE_RUNS_DIR=/nonexistent/elsewhere args="prune --older-than 2d" entries=0
+
+# runs rm: one run directory by id, refused unless it is a real, dead run
+# of the chosen root.
+rm-finished             0  seed=a/dead/48h seed=b/dead/48h args="runs rm @a" gone=a stdout="removed"
+rm-runs-dir-flag        0  runs-at=alt seed=a/dead/48h seed=b/dead/48h args="--runs-dir @runs runs rm @a" gone=a stdout="removed"
+rm-runs-dir-env         0  runs-at=alt seed=a/dead/48h env=WEBPROBE_RUNS_DIR=@runs args="runs rm @a" gone=a
+rm-vet-finished         0  seed=a/vet/48h args="runs rm @a" gone=a
+rm-live                 4  seed=a/live args="runs rm @a" stderr="run-live:"
+rm-vet-live             4  seed=a/vetlive args="runs rm @a" stderr="run-live:"
+rm-unknown-id           4  seed=a/dead/48h args="runs rm 01ARZ3NDEKTSV4RRFFQ69G5FAV" stderr="no run 01ARZ3NDEKTSV4RRFFQ69G5FAV"
+rm-no-runs-root         4  runs-at=alt args="--runs-dir /nonexistent/elsewhere runs rm 01ARZ3NDEKTSV4RRFFQ69G5FAV" stderr="no runs root"
+rm-traversal            6  seed=a/dead/48h args="runs rm ../state" stderr="not a run id"
+rm-traversal-deep       6  seed=a/dead/48h args="runs rm ../../outside" stderr="not a run id"
+rm-absolute             6  seed=a/dead/48h args="runs rm /tmp" stderr="not a run id"
+rm-lowercase-alias      6  seed=a/dead/48h args="runs rm 01arz3ndektsv4rrffq69g5fav" stderr="not a run id"
+rm-symlink              4  seed=esc/escape/10d args="runs rm @esc" stderr="not a run directory"
+rm-ledger-unusable      4  seed=a/dead/48h ledger=file args="runs rm @a" stderr="ledger-unusable"
+rm-not-pinned-copy      0  seed=a/dead/10d pre=pin:a args="runs rm @a" gone=a pinned-unchanged=yes

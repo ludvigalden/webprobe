@@ -32,6 +32,18 @@ enum RunsCommand {
     /// Copy a finished run into the pinned tree, which prune never
     /// touches; the run itself stays where it is
     Pin(PinArgs),
+    /// Remove exactly one run directory, by id, from the runs root;
+    /// refused for a run still held and for anything that is no run
+    Rm(RmArgs),
+}
+
+#[derive(Args)]
+struct RmArgs {
+    /// The run id: the run directory's name, a canonical ULID
+    runid: String,
+    /// The output encoding
+    #[arg(long, value_parser = crate::format_of, default_value = Format::DEFAULT.spelling())]
+    format: Format,
 }
 
 #[derive(Args)]
@@ -44,13 +56,100 @@ struct PinArgs {
 }
 
 pub(crate) fn runs(args: RunsArgs, shared: &Shared) -> Exit {
-    let RunsCommand::Pin(pin_args) = args.command;
+    let pin_args = match args.command {
+        RunsCommand::Pin(pin_args) => pin_args,
+        RunsCommand::Rm(rm_args) => {
+            let emitter = super::terminal(rm_args.format);
+            let outcome = removed(&rm_args.runid, shared).map(|verdict| crate::Vetted {
+                events: Vec::new(),
+                verdict: verdict.with_field("verb", Value::str("runs rm")),
+            });
+            return super::finish(emitter, outcome, shared);
+        }
+    };
     let emitter = super::terminal(pin_args.format);
     let outcome = pinned(&pin_args.runid, shared).map(|verdict| crate::Vetted {
         events: Vec::new(),
         verdict: verdict.with_field("verb", Value::str("runs pin")),
     });
     super::finish(emitter, outcome, shared)
+}
+
+/// `runs rm`: remove one run directory. The id must be a canonical
+/// ULID (so it can hold no separator or `..`), the entry must be a real
+/// directory contained in the canonical runs root (a symlink is never
+/// followed or removed), and its grant must provably be dead.
+fn removed(runid: &str, shared: &Shared) -> Result<VerdictRecord, Failure> {
+    if tier::ulid_name(runid).is_none() {
+        return Err(Failure::usage(format!(
+            "runs rm: {runid:?} is not a run id: expected a canonical ULID"
+        )));
+    }
+    let trees = contain::trees()?;
+    let runs_real = contain::real_dir(&trees.runs)?.ok_or_else(|| {
+        Failure::infra(format!(
+            "runs rm: no runs root at {}, so no run {runid}",
+            trees.runs.display()
+        ))
+    })?;
+    let planned = runs_real.join(runid);
+    let meta = fs::symlink_metadata(&planned).map_err(|_| {
+        Failure::infra(format!(
+            "runs rm: no run {runid} under {}",
+            runs_real.display()
+        ))
+    })?;
+    if !meta.is_dir() {
+        return Err(Failure::infra(format!(
+            "runs rm: {} is not a run directory",
+            planned.display()
+        )));
+    }
+    let _lock = trees.lock()?;
+    let ledger = crate::lease::ledger().map_err(crate::lease::lease_failure)?;
+    ledger
+        .fence("runs rm", |_| Ok(()))
+        .map_err(crate::lease::lease_failure)?;
+    let live = |why: String| Failure::coded(Code::RunLive, format!("run {runid}: {why}"));
+    match ledger.probe(RecordKind::Grant, &[runid]).first() {
+        Some(Probed::Dead) => {
+            if let tier::RunLock::Live = tier::run_lock(&planned) {
+                return Err(live("its run lock is held".to_owned()));
+            }
+        }
+        Some(Probed::Live) => {
+            return Err(live(
+                "its grant is held; it is still being written".to_owned(),
+            ));
+        }
+        // A vet holds no grant: only a free `run.lock` plus a final
+        // record proves it dead, as prune judges it.
+        Some(Probed::Unknown { why }) => match tier::run_lock(&planned) {
+            tier::RunLock::Live => return Err(live("its run lock is held".to_owned())),
+            tier::RunLock::Unknown(lock) => {
+                return Err(live(format!("liveness unknown: {why}; run.lock: {lock}")));
+            }
+            tier::RunLock::Dead => {
+                let start = tier::ulid_name(runid).map_or(0, webprobe_lease::Ulid::unix_ms);
+                if let Err(no_verdict) = tier::ended(&planned, runid, start) {
+                    return Err(live(format!(
+                        "liveness unknown: the run lock is free but run.json holds no \
+                         verdict: {no_verdict}"
+                    )));
+                }
+            }
+        },
+        _ => return Err(live("the ledger gave no provable answer".to_owned())),
+    }
+    let bytes = contain::size(&planned)?;
+    contain::remove(&runs_real, runid.as_ref(), &planned, shared)
+        .map_err(|why| Failure::infra(format!("runs rm: {why}")))?;
+    Ok(VerdictRecord::new(Exit::Pass)
+        .with_reason(format!("removed {runid}: {bytes} bytes"))
+        .with_field("runid", Value::str(runid))
+        .with_field("removed", Value::str(planned.to_string_lossy()))
+        .with_field("bytes", Value::int(super::clamp(bytes)))
+        .with_line(format!("removed {}", planned.display())))
 }
 
 /// One entry of the source tree, planned before anything is written.
