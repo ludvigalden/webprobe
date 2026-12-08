@@ -1,0 +1,10 @@
+// `min-bytes` takes 0 through 1048576, both ends.
+probe "capture-storage-bounds" {
+    class light
+    capture-storage artifacts min-bytes=1048576
+    page {
+        goto "https://a.test/"
+        html "css=main" as=main
+        expect "1" eq 1
+    }
+}

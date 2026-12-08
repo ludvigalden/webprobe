@@ -1,0 +1,5 @@
+# A file the end-of-run leak scan withheld: rel, sha256 and inline are
+# all null together, and only the length stays.
+step ok - path=page:main/1 node=html as=page type=html bytes=2048 media="text/html; charset=utf-8" withheld=yes
+step ok expect path=page:main/2 node=expect
+captured 1

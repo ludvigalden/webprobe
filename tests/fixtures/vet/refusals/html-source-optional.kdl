@@ -1,0 +1,9 @@
+// `source=#true` finds its target by construction, so `optional=#true`
+// has no absence to absorb.
+probe "html-source-optional" {
+    page {
+        goto "https://a.test/"
+        html source=#true optional=#true as=raw
+        expect "1" eq 1
+    }
+}

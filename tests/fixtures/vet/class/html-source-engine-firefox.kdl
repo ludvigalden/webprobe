@@ -1,0 +1,9 @@
+// `source=#true` under an engine whose declaration has no
+// `source-body`: refused at vet, before any lease.
+probe "html-source-engine-firefox" {
+    page {
+        goto "https://site.example.test/"
+        html source=#true as=raw
+        expect "1" eq 1
+    }
+}

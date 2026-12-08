@@ -1,9 +1,10 @@
 //! The outcome script: one step, cell, condition or declaration per line.
 
 use webprobe_report::{
-    Ahead, Capture, Cell, Check, Code, Condition, Detail, Elision, EvalSource, Event, Expected,
-    LeaseProgress, Limitation, NotRunCause, NoteKind, Progress, Purpose, QueueOutcome,
-    QueueProgress, Run, SecretSource, Secrets, Show, SkipReason, Status, Step,
+    Ahead, Artifact, ArtifactKind, Capture, Cell, Check, Code, Condition, Detail, Elision,
+    EvalSource, Event, Expected, LeaseProgress, Limitation, NotRunCause, NoteKind, Progress,
+    Purpose, QueueOutcome, QueueProgress, Run, SecretSource, Secrets, Show, SkipReason, Status,
+    Step, Value,
 };
 
 /// The check kinds as scripts spell them.
@@ -230,13 +231,29 @@ impl State {
 }
 
 /// `step <status> <check|-> [<code>] [cell=N] [cause=C] [ms=N] [as=NAME]
-/// [path=P] [node=N] [value=V] [show=S] [report=yes]`.
+/// [path=P] [node=N] [value=V] [show=S] [report=yes]`, and for a capture
+/// the manifest facts: `type=T bytes=N media=M inline=TEXT
+/// saved=REL:SHA256 truncated=yes withheld=yes secret=yes`.
 fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
     let mut step = Step::new(status_of(status)?, check_of(check)?);
     let mut detail = Detail::default();
     let mut coded = false;
+    let mut facts = CaptureFacts::default();
     for field in rest {
         match field.split_once('=') {
+            Some(("type", kind)) => facts.kind = Some(kind.to_owned()),
+            Some(("bytes", count)) => facts.bytes = Some(number(count)?),
+            Some(("media", media)) => facts.media = Some(media.to_owned()),
+            Some(("inline", text)) => facts.inline = Some(text.to_owned()),
+            Some(("saved", file)) => {
+                let (rel, sha) = file
+                    .split_once(':')
+                    .ok_or_else(|| format!("saved={file:?} is not REL:SHA256"))?;
+                facts.saved = Some((rel.to_owned(), sha.to_owned()));
+            }
+            Some(("truncated", "yes")) => detail.observed_truncated = true,
+            Some(("withheld", "yes")) => facts.withheld = true,
+            Some(("secret", "yes")) => facts.secret = true,
             None if !coded => {
                 step = step.with_code(code_of(field)?);
                 coded = true;
@@ -276,7 +293,57 @@ fn step_of(status: &str, check: &str, rest: &[&str]) -> Result<Step, String> {
             Some((key, _)) => return Err(format!("unknown step option {key:?}")),
         }
     }
+    facts.apply(&mut detail)?;
     Ok(step.with_detail(detail))
+}
+
+/// What a script says about the capture a step bound.
+#[derive(Default)]
+struct CaptureFacts {
+    kind: Option<String>,
+    bytes: Option<u64>,
+    media: Option<String>,
+    inline: Option<String>,
+    saved: Option<(String, String)>,
+    withheld: bool,
+    secret: bool,
+}
+
+impl CaptureFacts {
+    fn apply(self, detail: &mut Detail) -> Result<(), String> {
+        let described = self.bytes.is_some()
+            || self.media.is_some()
+            || self.inline.is_some()
+            || self.saved.is_some();
+        let Some(capture) = detail.capture.take() else {
+            if described || self.kind.is_some() || self.withheld || self.secret {
+                return Err("a capture fact needs `as=` first".to_owned());
+            }
+            return Ok(());
+        };
+        let name = capture.name.clone();
+        let mut capture =
+            Capture::new(&name, self.kind.as_deref().unwrap_or("string"), self.secret);
+        if described {
+            let bytes = self.bytes.unwrap_or(0);
+            capture = capture.described(bytes, self.media.clone(), self.inline.map(Value::Str));
+            if let Some((rel, sha)) = &self.saved {
+                detail.artifacts.push(
+                    Artifact::new(
+                        ArtifactKind::Capture,
+                        std::path::PathBuf::from(rel),
+                        rel.clone(),
+                        sha.clone(),
+                        bytes,
+                    )
+                    .with_media_type(self.media),
+                );
+            }
+        }
+        capture.withheld = self.withheld;
+        detail.capture = Some(capture);
+        Ok(())
+    }
 }
 
 /// A `progress` line's payload; the grammar is in the tool's help.

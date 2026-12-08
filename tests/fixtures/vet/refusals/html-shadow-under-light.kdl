@@ -1,0 +1,9 @@
+// Shadow serialisation is full-class only.
+probe "html-shadow-under-light" {
+    class light
+    page {
+        goto "https://a.test/"
+        html shadow=#true as=page
+        expect "1" eq 1
+    }
+}

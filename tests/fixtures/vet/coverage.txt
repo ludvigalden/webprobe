@@ -82,3 +82,7 @@ provider-manifest-invalid       providers/provider-manifest-escape.kdl
 static-vacuous                 refusals/static-vacuous.kdl
 extract-no-capture             refusals/extract-no-capture.kdl
 extract-without-reason         refusals/extract-without-reason.kdl
+capture-save-secret            refusals/capture-save-secret.kdl
+capture-save-without-as        refusals/capture-save-without-as.kdl
+capture-storage-min-bytes      refusals/capture-storage-min-bytes.kdl
+html-form                      refusals/html-source-with-target.kdl

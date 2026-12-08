@@ -1,0 +1,19 @@
+// `save=` on every saveable read; `#false` keeps a value inline under
+// `capture-storage artifacts`.
+probe "capture-save-reads" {
+    class light
+    capture-storage artifacts
+    page {
+        goto "https://a.test/"
+        title as=title save=#true
+        url as=where save=#false
+        text "css=h1" as=heading save=#true
+        value "css=input" as=typed
+        attr "css=a" "href" as=target save=#true
+        list "css=.item" as=items save=#true {
+            field name text
+        }
+        eval "document.title" as=evaluated save=#true reason="the saved answer of a script"
+        expect "1" eq 1
+    }
+}

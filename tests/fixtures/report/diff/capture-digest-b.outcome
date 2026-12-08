@@ -1,0 +1,2 @@
+step ok - path=page:main/1 node=html as=page type=html value="<!DOCTYPE html><html>" truncated=yes bytes=5000 media="text/html; charset=utf-8" saved=captures/0001-page.html:bbbb02
+step ok expect path=page:main/2 node=expect

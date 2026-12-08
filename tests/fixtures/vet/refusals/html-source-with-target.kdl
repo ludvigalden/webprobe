@@ -1,0 +1,8 @@
+// `source=#true` is the main document as received: it takes no target.
+probe "html-source-with-target" {
+    page {
+        goto "https://a.test/"
+        html "css=main" source=#true as=raw
+        expect "1" eq 1
+    }
+}

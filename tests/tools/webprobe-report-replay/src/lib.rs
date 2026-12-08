@@ -64,6 +64,8 @@ Script lines (`#` starts a comment):
   artifact-bytes <name> <count>                 (a text artifact of <count> filler bytes)
   step options for presentation: node=N value=V show=S report=yes
       label=L expected=OP:VALUE[:TOL]
+  step options for a capture (after as=): type=T bytes=N media=M inline=TEXT
+      saved=REL:SHA256 truncated=yes withheld=yes secret=yes
 ";
 
 /// Parse the arguments, replay the script and exit with its code.
@@ -249,6 +251,7 @@ fn record_files(
         .map_err(|error| format!("the recording: {error}"))?;
     tree.write("events.ndjson", &recorded.events)
         .and_then(|()| tree.write("result.json", &recorded.result))
+        .and_then(|()| tree.write("captures.ndjson", &recorded.captures))
         .map_err(|error| error.to_string())?;
     let run = serde_json::json!({
         "schemaVersion": 1,
@@ -305,6 +308,35 @@ fn render(verdict: &Verdict, summary: &Summary, quarantined: usize) -> String {
         elisions.cells_skipped,
         elisions.cells,
     ));
+    // The capture manifest, one line per element, only where a script
+    // bound a capture: its saved file, length, type and inline value.
+    for entry in &summary.captures {
+        out.push_str(&format!(
+            "capture {} kind={} step={} seq={} rel={} sha256={} bytes={} media={} inline={} secret={}\n",
+            entry.name,
+            entry.kind,
+            entry.step,
+            entry.seq,
+            entry.rel.as_deref().unwrap_or("null"),
+            entry.sha256.as_deref().unwrap_or("null"),
+            entry.bytes,
+            entry.media_type.as_deref().unwrap_or("null"),
+            match &entry.inline {
+                None => "null".to_owned(),
+                Some(webprobe_report::Value::Str(text)) => text.clone(),
+                Some(webprobe_report::Value::List(items)) => items
+                    .iter()
+                    .map(|item| match item {
+                        webprobe_report::Value::Str(text) => text.clone(),
+                        other => format!("{other:?}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(","),
+                Some(other) => format!("{other:?}"),
+            },
+            entry.secret,
+        ));
+    }
     let limits: Vec<String> = summary.limits.iter().map(ToString::to_string).collect();
     if limits.is_empty() {
         out.push_str("limits none\n");

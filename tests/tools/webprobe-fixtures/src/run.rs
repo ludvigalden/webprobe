@@ -16,11 +16,16 @@ use sha2::{Digest, Sha256};
 use crate::manifest::Case;
 
 /// The run-tree files every run directory declares.
-const RECORDS: [&str; 3] = ["events.ndjson", "result.json", "run.json"];
+const RECORDS: [&str; 4] = [
+    "events.ndjson",
+    "result.json",
+    "captures.ndjson",
+    "run.json",
+];
 
 /// The reserved directories every run tree holds, empty until a later
 /// verb writes into them.
-const RESERVED: [&str; 4] = ["shots", "downloads", "net", "logs"];
+const RESERVED: [&str; 5] = ["shots", "captures", "downloads", "net", "logs"];
 
 /// What one run of the binary did.
 pub(crate) struct Observed {
@@ -692,7 +697,8 @@ fn versioned(name: &str, bytes: &[u8]) -> Result<(), String> {
     } else {
         vec![text]
     };
-    if documents.is_empty() {
+    // A run that captured nothing leaves an empty `captures.ndjson`.
+    if documents.is_empty() && name != "captures.ndjson" {
         return Err("empty".to_owned());
     }
     for document in documents {

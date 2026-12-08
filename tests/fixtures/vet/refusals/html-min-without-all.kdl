@@ -1,0 +1,8 @@
+// `min=` is the floor of `all=#true`'s count.
+probe "html-min-without-all" {
+    page {
+        goto "https://a.test/"
+        html "css=main" min=1 as=main
+        expect "1" eq 1
+    }
+}

@@ -77,3 +77,8 @@ scraping/link_follow_patterns.kdl 0    -
 scraping/list_to_detail.kdl     0    -
 scraping/rendering_patterns.kdl  0    -
 popup-binds.kdl                  0    -
+capture-html-forms.kdl               0    -
+capture-save-reads.kdl               0    -      stdout="class light (declared)"
+capture-storage-inline.kdl           0    -      stdout="class light (declared)"
+capture-storage-bounds.kdl           0    -      stdout="class light (declared)"
+html-light-forms.kdl                 0    -      stdout="class light (declared)"

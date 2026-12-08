@@ -1,0 +1,11 @@
+# The capture manifest as the summary and captures.ndjson hold it. Each
+# script is replayed once and its verdict record prints one `capture`
+# line per manifest element; the needles pin the file, digest, length
+# and inline value of that line.
+# case                 exit  cause  options
+inline-text.outcome     0    -      stdout="rel=null sha256=null bytes=12 media=text/plain; charset=utf-8 inline=Shop listing secret=false"
+inline-list.outcome     0    -      stdout="capture items kind=list step=page:main/1 seq=1 rel=null sha256=null bytes=40 media=application/x-ndjson inline=A, B secret=false"
+saved-html.outcome      0    -      stdout="capture page kind=html step=page:main/1 seq=1 rel=captures/0001-page.html sha256=9f2ce1 bytes=5242880"
+secret-marker.outcome   0    -      limits="binary-artifacts-unscanned" stdout="bytes=16 media=text/plain; charset=utf-8 inline=«secret:token» secret=true"
+withheld.outcome        0    -      stdout="rel=null sha256=null bytes=2048 media=text/html; charset=utf-8 inline=null secret=false"
+none.outcome            0    -      stdout="exit 0 pass"

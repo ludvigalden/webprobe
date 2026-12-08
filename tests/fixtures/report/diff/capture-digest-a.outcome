@@ -1,0 +1,4 @@
+# Two runs whose saved capture has the same preview and different
+# digests are a change, never the same.
+step ok - path=page:main/1 node=html as=page type=html value="<!DOCTYPE html><html>" truncated=yes bytes=5000 media="text/html; charset=utf-8" saved=captures/0001-page.html:aaaa01
+step ok expect path=page:main/2 node=expect

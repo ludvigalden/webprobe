@@ -27,3 +27,7 @@ one-operand-usage       6    -     a=same.outcome operands=1
 wait-timing-jitter      0    -     a=wait-jitter-a.outcome b=wait-jitter-b.outcome stdout="same   page:main/2 ok"
 wait-state-still-counts 1    -     a=wait-jitter-a.outcome b=wait-state-b.outcome stdout="observed visible after 84 ms → hidden after 84 ms"
 network-idle-timing     0    -     a=idle-jitter-a.outcome b=idle-jitter-b.outcome stdout="same   page:main/2 ok"
+# A saved capture's digest is compared beside its preview: equal previews
+# with different digests are a change.
+capture-digest-differs  1    -     a=capture-digest-a.outcome b=capture-digest-b.outcome stdout="capture sha256 aaaa01 → bbbb02"
+capture-digest-same     0    -     a=capture-digest-a.outcome stdout="same   page:main/1 ok"

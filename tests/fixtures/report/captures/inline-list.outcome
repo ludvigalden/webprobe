@@ -1,0 +1,5 @@
+# A list capture held inline: NDJSON is its canonical encoding, an
+# array of rows its manifest value.
+step ok - path=page:main/1 node=list as=items type=list value="A, B" bytes=40 media=application/x-ndjson inline="A, B"
+step ok expect path=page:main/2 node=expect
+captured 1
