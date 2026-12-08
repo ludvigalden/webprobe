@@ -545,11 +545,34 @@ impl Runner<'_> {
         let elapsed = elapsed_ms(started);
         match walked {
             Ok(vetted) => {
+                // A secret this command bound may already stand in an earlier
+                // command's output: each such event has leaked (the wire
+                // cannot recall it), so the command fails, and the stored
+                // copies are cleaned so the count is made once.
+                let leaked = match self.vault().scrub_recorded(&mut self.events) {
+                    Ok(leaked) => leaked,
+                    Err(_) => {
+                        return self.infra(
+                            id,
+                            Failure::coded(
+                                webprobe_report::Code::RedactionFailed,
+                                "secret bytes survived redaction in earlier events".to_owned(),
+                            ),
+                            started,
+                        );
+                    }
+                };
+                self.report.leak_hits(leaked);
                 let status = match self.stream(id, &vetted) {
                     Ok(status) => status,
                     // Entries a scrub could not clean are never emitted:
                     // the command ends as infrastructure, by name.
                     Err(failure) => return self.infra(id, failure, started),
+                };
+                let status = if leaked > 0 && matches!(status, Status::Pass | Status::Vacuous) {
+                    Status::Fail
+                } else {
+                    status
                 };
                 let withheld = self.withhold_files();
                 let mut body = self.result_body(&vetted);
@@ -558,6 +581,9 @@ impl Runner<'_> {
                 // sent and cannot be recalled, so this names what they
                 // list that is no longer on disk.
                 body["withheld"] = json!(withheld);
+                // How many earlier events held a form of a secret this
+                // command bound: a count, never a value.
+                body["leaked_earlier"] = json!(leaked);
                 self.result(id, status, status.spelling().to_owned(), body, elapsed);
                 if let Some(summary) = vetted.verdict.summary() {
                     self.checks_executed += summary.counts.checks.executed();
