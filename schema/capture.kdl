@@ -1,5 +1,5 @@
 // Screenshots, pixel reads, downloads.
-schema webprobe version="0" {
+schema webprobe version="1" {
     types {
         enum ShotScope {
             member viewport

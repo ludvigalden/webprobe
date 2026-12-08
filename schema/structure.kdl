@@ -1,6 +1,6 @@
 // Structure: the probe root, browser contexts, pages, and fragments.
 // A context owns a cookie jar and storage; its pages share them.
-schema webprobe version="0" {
+schema webprobe version="1" {
     types {
         object ProbeRoot {
             field name Label

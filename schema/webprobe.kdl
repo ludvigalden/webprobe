@@ -1,6 +1,6 @@
 // webprobe document schema, entry document: the shared scalars, the one
 // comparison form, the profiles, and the fragment reference type.
-schema webprobe version="0" {
+schema webprobe version="1" {
     import "header.kdl"
     import "structure.kdl"
     import "values.kdl"
