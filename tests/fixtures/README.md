@@ -270,6 +270,14 @@ first. `retired=<date>` marks a code no document can produce today:
 its plan guard stays armed, and the row must return to a fixture the
 moment a capability is re-marked pending under light.
 
+`accept/` is the compatibility corpus, and its one copy is
+`schema/compat/`, not a directory here: the harness lays it into its
+copy of this suite as the `accept` category, so a case is still named
+`accept/NAME`, and the documents cannot drift from what the schema
+ships. Every document in it is accepted under the schema's current
+version, and stays accepted for as long as that version stands; a
+document that needs editing, or a row that stops expecting exit 0, is a
+breaking schema change (`context.internal/reference/20_kdlith_integration.md`).
 `accept/recipes/` mirrors the six recipe fragments the context module
 ships (`context/profiles/testing/packages/recipes/`, mirrored so the
 vet suite proves every shipped recipe still accepts), and

@@ -13,7 +13,8 @@ probe "capture-save-reads" {
         list "css=.item" as=items save=#true {
             field name text
         }
-        eval "document.title" as=evaluated save=#true reason="the saved answer of a script"
+        eval "document.title" as=evaluated save=#true \
+                reason="the saved answer of a script"
         expect "1" eq 1
     }
 }

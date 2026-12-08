@@ -62,6 +62,10 @@ struct Cli {
     /// The vet fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/vet")]
     suite: PathBuf,
+    /// The compatibility corpus: the documents `schema/compat/` ships,
+    /// run as the vet suite's `accept` category
+    #[arg(long, value_name = "DIR", default_value = "schema/compat")]
+    compat: PathBuf,
     /// The report fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/report")]
     report_suite: PathBuf,
@@ -152,9 +156,13 @@ pub fn run() -> ExitCode {
 /// path the suite was given as.
 fn list(cli: &Cli) -> Result<(), String> {
     let mut records = Vec::new();
-    for case in manifest::cases(&cli.suite)? {
-        let at = cli.suite.join(&case.category).join("expect.txt");
-        records.push((case.name, at));
+    for case in manifest::cases_with_compat(&cli.suite, &cli.compat)? {
+        let home = if case.category == manifest::COMPAT_CATEGORY {
+            &cli.compat
+        } else {
+            &cli.suite.join(&case.category)
+        };
+        records.push((case.name, home.join("expect.txt")));
     }
     for case in manifest::cases(&cli.report_suite)? {
         let at = cli.report_suite.join(&case.category).join("expect.txt");
@@ -196,10 +204,14 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .canonicalize()
         .map_err(|error| format!("{}: {error}", binary.display()))?;
     let bytes = fs::read(&binary).map_err(|error| format!("{}: {error}", binary.display()))?;
-    let suite = cli
+    let vet_suite = cli
         .suite
         .canonicalize()
         .map_err(|error| format!("{}: {error}", cli.suite.display()))?;
+    let compat = cli
+        .compat
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.compat.display()))?;
     let replay = replay
         .canonicalize()
         .map_err(|error| format!("{}: {error}", replay.display()))?;
@@ -215,13 +227,20 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         replay.display(),
         run::sha256(&replay_bytes)
     );
-    println!("suite {}", suite.display());
+    println!("suite {}", vet_suite.display());
+    println!("compat {}", compat.display());
     println!("report suite {}", report_suite.display());
 
     let roots_before: Vec<bool> = REAL_LEDGER_ROOTS
         .iter()
         .map(|root| Path::new(root).exists())
         .collect();
+    // The vet suite's one tree: its own categories and, as `accept`,
+    // the compatibility corpus, so a case reads both from one root.
+    let scratch = scratch_root()?;
+    let suite = scratch.join("suite");
+    run::copy_tree(&vet_suite, &suite)?;
+    run::copy_tree(&compat, &suite.join(manifest::COMPAT_CATEGORY))?;
     let cases = manifest::cases(&suite)?;
     let defects = manifest::defects(&suite)?;
     let coverage = manifest::coverage(&suite)?;
@@ -249,7 +268,6 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .iter()
         .filter(|case| selection.takes(&case.name))
         .collect();
-    let scratch = scratch_root()?;
     let fault_so = compile_fault_preload(&suite, &selected, &scratch)?;
     let mut passed = 0;
     let mut defect_cases = Vec::new();

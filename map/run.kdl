@@ -98,10 +98,11 @@ repo webprobe {
         timeout "1h"
         attach "tools/webprobe" "tests/tools/webprobe-fixtures" \
                 "tests/tools/webprobe-report-replay"
-        // The suite reads the vet, report and prune corpora; the other
-        // directories under tests/fixtures are the other suites'.
+        // The suite reads the vet, report and prune corpora and the
+        // compatibility corpus, the vet suite's `accept` category; the
+        // other directories under tests/fixtures are the other suites'.
         inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                "tests/fixtures/prune/**"
+                "tests/fixtures/prune/**" "schema/compat/**"
         run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" \
                 "--replay" "{capture.build.webprobe-report-replay}" "{cases}" {
             ok 0
@@ -119,11 +120,13 @@ repo webprobe {
     // batches that run side by side, each in a scratch of its own.
     suite fixtures action=webprobe.fixtures {
         about "One case per row of the vet, report and prune manifests"
-        root "tests/fixtures/vet" "tests/fixtures/report" "tests/fixtures/prune"
+        root "tests/fixtures/vet" "tests/fixtures/report" "tests/fixtures/prune" \
+                "schema/compat"
         discover engine {
             run "{capture.build.webprobe-fixtures}" "--list"
             inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                    "tests/fixtures/prune/**" "tests/tools/webprobe-fixtures/src/**"
+                    "tests/fixtures/prune/**" "schema/compat/**" \
+                    "tests/tools/webprobe-fixtures/src/**"
         }
         select group max=25
         engine "Cargo.toml" "Cargo.lock"

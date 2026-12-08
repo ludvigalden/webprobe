@@ -102,7 +102,7 @@ Semantics, all fail-closed:
 **Refusal codes.** `extract-no-capture` (vet), `capture-below-min` (run, exit 3), `purpose-extract-not-needed` is deliberately absent (no nagging).
 
 **Acceptance fixtures.**
-- `tests/fixtures/vet/accept/extract-only.kdl` (the example above): exit 0.
+- `schema/compat/extract-only.kdl` (the example above): exit 0.
 - `vet/refusals/extract-no-capture.kdl` (purpose extract, only actions and optional reads): exit 2, `extract-no-capture`.
 - `vet/refusals/capture-only.kdl` unchanged: still `static-vacuous`.
 - `vet/refusals/extract-purpose-repeated.kdl`: `header-repeated`.
