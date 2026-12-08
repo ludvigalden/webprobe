@@ -1,0 +1,14 @@
+change cookie-jar-record {
+    summary "Stamp saved cookie jars and record them as artifacts"
+    category added
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" "pkg/rs/report" \
+            "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "10164ecfa82a315e623e2bf3c96f6311f8e837fb"
+    detail """
+        cookies save= writes saved_at and the visited URLs into the \
+        webprobe-cookie-jar/1 file (load-cookies still takes jars without them), and \
+        the saved jar gets a cookie-jar artifact record with jar_sha256. The jar's \
+        JSON Schema is contracts/webprobe-cookie-jar-1.schema.json.
+        """
+}

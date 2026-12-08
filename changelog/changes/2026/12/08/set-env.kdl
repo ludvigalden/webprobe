@@ -1,0 +1,13 @@
+change set-env {
+    summary "Bind a param from the environment with --set-env, off the command line"
+    category added
+    impact public
+    touches "context" "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "9afe4061f802d3990add4903fa32d8c98b2fc632"
+    detail """
+        run --set-env NAME=VAR binds param NAME from environment variable VAR, so a \
+        secret such as a proxy credential or token is not readable in the process list \
+        as a --set value is. An unset variable, or one param bound by both flags, is a \
+        usage error naming the variable and param, never a value.
+        """
+}
