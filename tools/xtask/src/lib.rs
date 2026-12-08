@@ -1,6 +1,7 @@
 //! Repository maintenance tasks. Each task is run deliberately; none is
 //! wired into a hook.
 
+mod docfacts;
 mod lockcheck;
 
 use std::path::Path;
@@ -22,6 +23,9 @@ enum Task {
     /// no path dependency outside the workspace, and no forbidden
     /// dependency
     Lockcheck,
+    /// Check that the usage docs state the class default reservations
+    /// the lease crate defines
+    Docfacts,
 }
 
 /// Parse the task and run it.
@@ -29,6 +33,7 @@ pub fn run() -> ExitCode {
     let root = workspace_root();
     let outcome = match Cli::parse().task {
         Task::Lockcheck => lockcheck::run(&root),
+        Task::Docfacts => docfacts::run(&root),
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

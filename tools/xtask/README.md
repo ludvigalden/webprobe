@@ -5,6 +5,7 @@ from the workspace root; none is wired into a hook.
 
 ```sh
 cargo run -p xtask -- lockcheck   # dependency-boundary check
+cargo run -p xtask -- docfacts    # usage docs against the code's defaults
 ```
 
 ## lockcheck
@@ -22,3 +23,11 @@ kdlith is the only first-party dependency. The check fails unless:
 4. the shipped `webprobe` package's dependency closure contains no
    workspace member under `tests/`, so the fixture harness and the
    report replay tool can never reach a release.
+
+## docfacts
+
+The usage docs state the class default reservations. The check reads
+`Class::default_mem_mib` and `Class::default_millicores` in
+`pkg/rs/lease/src/reserve.rs` as text and fails unless
+`queueing_and_leases.md` contains the sentence they render to, for
+example `full 640 MiB and 1.25 cores, light 64 MiB and 0.3 core`.
