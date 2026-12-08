@@ -255,8 +255,11 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         .collect::<Vec<_>>();
     let mut args = args;
     let doctor = args.first().is_some_and(|w| w == "doctor");
+    // `capabilities` reads exactly what `doctor` reads, and changes
+    // nothing either.
+    let capabilities = args.first().is_some_and(|w| w == "capabilities");
     let local = case.one("manifest") != Some("none")
-        && (doctor || args.get(1).is_some_and(|w| w == "install"))
+        && (doctor || capabilities || args.get(1).is_some_and(|w| w == "install"))
         && scratch.manifest.exists();
     if local {
         args.push("--manifest-file".to_owned());
@@ -274,7 +277,7 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
     // A plain doctor changes nothing at all; `--launch` leases, so only
     // its ledger and in-use locks may change.
     let launches = doctor && args.iter().any(|word| word == "--launch");
-    let before = (prunes || doctor).then(|| snapshot(&scratch.dir));
+    let before = (prunes || doctor || capabilities).then(|| snapshot(&scratch.dir));
     let started = Instant::now();
     let output = match case.one("signal") {
         Some(signal) => signalled(binary, &args, &env, signal, scratch, &pins)?,
@@ -325,6 +328,9 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         Some(other) => return Err(format!("library={other}")),
         None => {}
     }
+    for name in case.all("golden") {
+        golden(name, &output.1, suite, &mut problems)?;
+    }
     after(case, scratch, &mut problems)?;
     for value in case.all("recorded-url") {
         recorded_url(value, scratch, &pins, &mut problems)?;
@@ -332,7 +338,9 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
     if prunes {
         pruned(case, &args, before.as_deref(), scratch, &mut problems)?;
     }
-    if doctor && let Some(before) = &before {
+    if (doctor || capabilities)
+        && let Some(before) = &before
+    {
         unchanged(before, &snapshot(&scratch.dir), launches, &mut problems);
     }
     if fs::symlink_metadata(scratch.dir.join("executed")).is_ok() {
@@ -345,6 +353,79 @@ fn run_in(case: &Case, binary: &Path, suite: &Path, scratch: &Scratch) -> Result
         }
     }
     Ok(Outcome { problems, codes })
+}
+
+/// `golden=<name>`: the `capabilities` object of the `--format json`
+/// stdout equals `golden/<name>.json`, key for key and in order. A
+/// golden string `@ANY@` stands for any value, there being fields no
+/// fixture can fix (the host's platform and lease, the build's version
+/// and schema digest, and a download's size, which differs by
+/// architecture), and `@INT@` for any integer; each is still required
+/// to be present.
+fn golden(
+    name: &str,
+    stdout: &str,
+    suite: &Path,
+    problems: &mut Vec<String>,
+) -> Result<(), String> {
+    let path = suite.join("golden").join(format!("{name}.json"));
+    let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let want: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let got: serde_json::Value = match serde_json::from_str(stdout) {
+        Ok(value) => value,
+        Err(error) => {
+            problems.push(format!("stdout is not JSON ({error}): {}", stdout.trim()));
+            return Ok(());
+        }
+    };
+    let found = &got["verdict"]["capabilities"];
+    let mut differences = Vec::new();
+    matches_golden("capabilities", &want, found, &mut differences);
+    for difference in differences {
+        problems.push(format!("golden {name}: {difference}"));
+    }
+    Ok(())
+}
+
+fn matches_golden(
+    at: &str,
+    want: &serde_json::Value,
+    got: &serde_json::Value,
+    differences: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    match (want, got) {
+        (Value::String(word), Value::Null) if word == "@ANY@" => {}
+        (Value::String(word), _) if word == "@ANY@" => {}
+        (Value::String(word), Value::Number(n)) if word == "@INT@" && n.is_u64() => {}
+        (Value::Object(want), Value::Object(got)) => {
+            let wanted: Vec<&String> = want.keys().collect();
+            let found: Vec<&String> = got.keys().collect();
+            if wanted != found {
+                differences.push(format!("{at}: keys {found:?}, expected {wanted:?}"));
+                return;
+            }
+            for (key, value) in want {
+                matches_golden(&format!("{at}.{key}"), value, &got[key], differences);
+            }
+        }
+        (Value::Array(want), Value::Array(got)) => {
+            if want.len() != got.len() {
+                differences.push(format!(
+                    "{at}: {} elements, expected {}",
+                    got.len(),
+                    want.len()
+                ));
+                return;
+            }
+            for (index, (w, g)) in want.iter().zip(got).enumerate() {
+                matches_golden(&format!("{at}[{index}]"), w, g, differences);
+            }
+        }
+        (want, got) if want == got => {}
+        (want, got) => differences.push(format!("{at}: {got}, expected {want}")),
+    }
 }
 
 /// A `hold=` point: `lock` holds `install.lock` exclusively, as a
@@ -1241,10 +1322,8 @@ fn after(case: &Case, scratch: &Scratch, problems: &mut Vec<String>) -> Result<(
     if scratch.data.exists() {
         problems.push("the default install root under XDG_DATA_HOME was created".to_owned());
     }
-    for leftover in [".staging"] {
-        if scratch.root.join(leftover).exists() {
-            problems.push(format!("{leftover} was left in the install root"));
-        }
+    if scratch.root.join(".staging").exists() {
+        problems.push(".staging was left in the install root".to_owned());
     }
     for kind in [
         "chromium",
@@ -1621,10 +1700,19 @@ mod relmap {
             )]);
         }
         let manifest = committed(suite)?;
-        let mut script = String::from(
-            "#!/bin/sh\ncase \" $* \" in *\" --no-install \"*) ;; *) echo 'error: doctor installs' >&2; \
-             exit 2;; esac\n",
-        );
+        // `served-install` and `refused-install` are `served` and
+        // `refused` for `warm` too, which asks without `--no-install`
+        // and so may have the build installed.
+        let installs = shape.ends_with("-install");
+        let shape = shape.strip_suffix("-install").unwrap_or(shape);
+        let mut script = if installs {
+            String::from("#!/bin/sh\n")
+        } else {
+            String::from(
+                "#!/bin/sh\ncase \" $* \" in *\" --no-install \"*) ;; *) echo 'error: doctor \
+                 installs' >&2; exit 2;; esac\n",
+            )
+        };
         for (kind, tool, name) in [
             ("chromium", "chrome", "chrome"),
             ("lightpanda", "lightpanda", "lightpanda"),

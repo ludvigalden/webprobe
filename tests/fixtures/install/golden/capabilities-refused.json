@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "webprobe": "@ANY@",
+  "schema_digest": "@ANY@",
+  "platform": "@ANY@",
+  "lease": "@ANY@",
+  "classes": {
+    "light": {
+      "available": false,
+      "source": "missing",
+      "engine": "lightpanda",
+      "version": null,
+      "variant": null,
+      "download_bytes": null,
+      "cause": "@ANY@"
+    },
+    "full": {
+      "available": false,
+      "source": "missing",
+      "engine": "chromium",
+      "version": null,
+      "variant": "full",
+      "download_bytes": null,
+      "cause": "@ANY@",
+      "other_engines": []
+    }
+  },
+  "features": []
+}

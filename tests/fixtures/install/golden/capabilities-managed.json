@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "webprobe": "@ANY@",
+  "schema_digest": "@ANY@",
+  "platform": "@ANY@",
+  "lease": "@ANY@",
+  "classes": {
+    "light": {
+      "available": true,
+      "source": "managed",
+      "engine": "lightpanda",
+      "version": "1.0.2",
+      "variant": null,
+      "download_bytes": null,
+      "cause": null
+    },
+    "full": {
+      "available": true,
+      "source": "managed",
+      "engine": "chromium",
+      "version": "2.0.0.1",
+      "variant": "full",
+      "download_bytes": null,
+      "cause": null,
+      "other_engines": [
+        {
+          "engine": "firefox",
+          "version": "159.0",
+          "source": "managed",
+          "available": true
+        }
+      ]
+    }
+  },
+  "features": []
+}

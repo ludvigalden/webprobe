@@ -59,7 +59,15 @@
 #                   served (a stand-in binary as the committed manifest's
 #                   pin for the host), installable (not in its store yet),
 #                   refused (exit 3, a digest mismatch); bin-missing names
-#                   no file. A request without --no-install exits 2
+#                   no file. A request without --no-install exits 2, except
+#                   under served-install and refused-install, the answers
+#                   for `warm` too, the one verb that has relmap install
+# golden=<name>     the `capabilities` object of the `--format json` stdout
+#                   equals golden/<name>.json, keys in order; `@ANY@` stands
+#                   for any value (the host's platform and lease, the build's
+#                   version and schema digest, a cause naming the scratch
+#                   path) and `@INT@` for any integer (a download's size,
+#                   which differs by architecture)
 # library=committed  stdout is the carried library, and its recipes are
 #                   exactly the committed manifest's pins, by url, sha256
 #                   and size, but the macOS chromium builds, which it must
@@ -75,6 +83,10 @@
 # byte-identical to its state before the run, apart from `gone=` and
 # `partial=` trees and what an apply may add: its log, install.lock and
 # in-use locks. Every prune refusal must be witnessed by a passing case.
+#
+# A `capabilities` case is passed the case's local manifest like a
+# doctor case and, like one, ends with the whole scratch directory
+# identical: it takes no ledger lock, creates nothing and writes nothing.
 #
 # A `doctor` case is passed the case's local manifest and ends with the
 # whole scratch directory, install root and ledger included, identical
@@ -259,3 +271,36 @@ engine-variant          6  manifest=none args="browsers install --engine firefox
 list-engines            0  entry=firefox/159.0/firefox-good entry=webkit/2.55.0/webkit-good pre=install:159.0 pre=install:2.55.0 args="browsers list" stdout="firefox 159.0 (current)" stdout="webkit 2.55.0 (current)" stdout="2 installed versions"
 bp-engine-kind          0  entry=firefox/159.0/firefox-good entry=firefox/158.0/firefox-good pre=install:158.0 pre=install:159.0 args="browsers prune --apply --kind firefox --keep-last 0" gone=firefox/158.0 installed=firefox/159.0 stdout="deleted 1 of 2" log=yes
 doctor-engines          0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good entry=firefox/159.0/firefox-good entry=webkit/2.55.0/webkit-good pre=install:2.0.0.1 pre=install:1.0.2 pre=install:159.0 pre=install:2.55.0 args="doctor" stdout="ok install:firefox/159.0: verified" stdout="ok current:firefox: points at 159.0" stdout="ok current:webkit: points at 2.55.0" stdout="0 fail"
+
+# Capabilities: one object a host reads instead of doctor's text. It is
+# data: exit 0 whether or not a class is available, and `available` is
+# true for an override, a served build or a verified managed install,
+# never for a build relmap would first install. It takes no ledger, so a
+# ledger that is a file does not touch it, and it asks relmap only with
+# --no-install.
+capabilities-bare         0  args="capabilities --format json" golden=capabilities-bare stdout="relmap is not found" stdout="webprobe browsers install --lightpanda"
+capabilities-managed      0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good entry=firefox/159.0/firefox-good pre=install:2.0.0.1 pre=install:1.0.2 pre=install:159.0 args="capabilities --format json" golden=capabilities-managed
+capabilities-served       0  relmap=served args="capabilities --format json" golden=capabilities-served
+capabilities-installable  0  relmap=installable args="capabilities --format json" golden=capabilities-installable
+capabilities-refused      0  relmap=refused args="capabilities --format json" golden=capabilities-refused stdout="no other build is used in its place"
+capabilities-relmap-gone  0  relmap=bin-missing args="capabilities --format json" golden=capabilities-refused stdout="names no executable file"
+capabilities-tampered     0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=tamper-info:chromium/2.0.0.1 args="capabilities --format json" stdout="the manifest pins"
+capabilities-no-ledger    0  ledger=file args="capabilities --format json" golden=capabilities-bare
+capabilities-text         0  entry=lightpanda/1.0.2/lightpanda-good pre=install:1.0.2 args="capabilities" stdout="class light available source managed engine lightpanda version 1.0.2" stdout="class full unavailable source missing engine chromium" stdout="features none"
+capabilities-bad-root     6  root=relative args="capabilities" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"
+capabilities-bad-flag     6  args="capabilities --frobnicate"
+doctor-capabilities       0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good entry=firefox/159.0/firefox-good pre=install:2.0.0.1 pre=install:1.0.2 pre=install:159.0 args="doctor --format json" golden=capabilities-managed
+
+# Warm: ask relmap to install or serve the pinned build and verify it,
+# taking no lease and launching nothing. Exit 0 ready, 4 unavailable by
+# name; with no relmap and no managed install it names both.
+warm-no-relmap            4  args="warm --class light" code=lightpanda-missing stderr="relmap is not found" stderr="webprobe browsers install --lightpanda"
+warm-no-relmap-full       4  args="warm --class full" code=browser-install-missing stderr="relmap is not found" stderr="no managed chromium is installed"
+warm-both-no-relmap       4  args="warm" code=lightpanda-missing stdout="warm light unavailable" stdout="warm full unavailable"
+warm-managed              0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:1.0.2 args="warm" stdout="warm light ready: lightpanda 1.0.2 from managed" stdout="warm full ready: chromium 2.0.0.1 from managed"
+warm-served               0  relmap=served-install args="warm" stdout="warm light ready: lightpanda 1.0.4 from served" stdout="warm full ready: chromium 156.0.8078.73 from served"
+warm-refused              4  relmap=refused-install args="warm --class full" code=browser-served-refused stderr="no other build is used in its place"
+warm-relmap-gone          4  relmap=bin-missing args="warm --class light" code=browser-served-refused stderr="names no executable file"
+warm-json                 4  args="warm --class light --format json" code=lightpanda-missing stdout=infra stdout=lightpanda-missing
+warm-bad-class            6  args="warm --class both" stderr="possible values: light, full"
+warm-bad-root             6  root=relative args="warm" stderr="WEBPROBE_BROWSERS_HOME must be an absolute path"

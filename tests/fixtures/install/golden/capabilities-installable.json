@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "webprobe": "@ANY@",
+  "schema_digest": "@ANY@",
+  "platform": "@ANY@",
+  "lease": "@ANY@",
+  "classes": {
+    "light": {
+      "available": false,
+      "source": "installable",
+      "engine": "lightpanda",
+      "version": "1.0.4",
+      "variant": null,
+      "download_bytes": "@INT@",
+      "cause": null
+    },
+    "full": {
+      "available": false,
+      "source": "installable",
+      "engine": "chromium",
+      "version": "156.0.8078.73",
+      "variant": "full",
+      "download_bytes": "@INT@",
+      "cause": null,
+      "other_engines": []
+    }
+  },
+  "features": []
+}
