@@ -787,19 +787,9 @@ mod library {
             Some("none") => &NoFs,
             Some(other) => return Err(format!("fs={other} is not `none` or `std`")),
         };
-        let request = VetRequest {
-            source: &source,
-            origin: origin(case.option("origin"))?,
-            reader: &reader,
-            root: &root,
-            params: &[],
-            class: None,
-            engine: webprobe_vet::Engine::Chromium,
-            policy: policy(case)?,
-            fs,
-            budget: None,
-            providers: None,
-        };
+        let request = VetRequest::new(&source, &reader, &root, fs)
+            .with_origin(origin(case.option("origin"))?)
+            .with_policy(policy(case)?);
         let (exit, report) = match webprobe_vet::vet(&request) {
             Ok(report) if report.accepted.is_some() => (0, Some(report)),
             Ok(report) => (2, Some(report)),
@@ -906,10 +896,7 @@ mod library {
                 text.parse::<u64>()
                     .map_err(|_| format!("max-reserve={cap}: {text:?} is not a number"))
             };
-            policy.max_reserve = Some(ReserveCap {
-                memory_mib: number(memory)?,
-                millicores: number(cores)?,
-            });
+            policy = policy.with_max_reserve(ReserveCap::new(number(memory)?, number(cores)?));
         }
         Ok(policy)
     }

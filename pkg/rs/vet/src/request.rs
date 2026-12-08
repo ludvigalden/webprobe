@@ -77,6 +77,7 @@ impl SiteOrigin {
 
 /// The engine `class full` runs beside the class.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Engine {
     #[default]
     Chromium,
@@ -154,9 +155,13 @@ pub trait ProviderCheck {
 /// What a vetting host lets an embedded document do. Each item the
 /// policy does not allow is refused as `policy-denied`, naming it. A
 /// denied document is refused before it is lowered: vet probes no path
-/// it names and reads no host file. The default allows everything,
-/// as the `webprobe` binary does.
+/// it names and reads no host file.
+///
+/// A host starts from [`VetPolicy::ALLOW_ALL`], as the `webprobe` binary
+/// does, or from [`VetPolicy::deny_all`], which [`VetRequest::new`]
+/// takes, and sets the fields it means to change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct VetPolicy {
     /// Items that name a host path: `const-from`, `read-file`, `glob`,
     /// `upload`, `body-file`, `init-script file=`, `load-cookies`,
@@ -168,7 +173,7 @@ pub struct VetPolicy {
     pub allow_eval: bool,
     /// `har #true`.
     pub allow_har: bool,
-    /// The most a `reserve` may declare.
+    /// The most the run may reserve, class default included.
     pub max_reserve: Option<ReserveCap>,
 }
 
@@ -183,6 +188,25 @@ impl VetPolicy {
         max_reserve: None,
     };
 
+    /// Every item denied, no reserve cap: a document that names no host
+    /// path and serves, imports, evaluates and records nothing.
+    pub const fn deny_all() -> Self {
+        VetPolicy {
+            allow_host_reads: false,
+            allow_serve: false,
+            allow_import: false,
+            allow_eval: false,
+            allow_har: false,
+            max_reserve: None,
+        }
+    }
+
+    /// This policy with `cap` as the most the run may reserve.
+    pub const fn with_max_reserve(mut self, cap: ReserveCap) -> Self {
+        self.max_reserve = Some(cap);
+        self
+    }
+
     fn deny(&self, fs: &dyn HostFs) -> Deny {
         Deny {
             unlinked_imports: !fs.resolves_links(),
@@ -195,20 +219,25 @@ impl VetPolicy {
     }
 }
 
-impl Default for VetPolicy {
-    fn default() -> Self {
-        Self::ALLOW_ALL
-    }
-}
-
 /// The most a `reserve` header may declare under a host's policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ReserveCap {
     pub memory_mib: u64,
     pub millicores: u64,
 }
 
-/// One vet.
+impl ReserveCap {
+    pub const fn new(memory_mib: u64, millicores: u64) -> Self {
+        ReserveCap {
+            memory_mib,
+            millicores,
+        }
+    }
+}
+
+/// One vet. Made with [`VetRequest::new`] and the `with_` setters.
+#[non_exhaustive]
 pub struct VetRequest<'a> {
     /// The probe document, verbatim.
     pub source: &'a str,
@@ -231,9 +260,73 @@ pub struct VetRequest<'a> {
     pub providers: Option<&'a dyn ProviderCheck>,
 }
 
+impl<'a> VetRequest<'a> {
+    /// A request for `source`, read by `reader` under `root` through
+    /// `fs`. It starts fail-closed: the whole file shown as `<input>`,
+    /// no params, no command-line class, the default engine,
+    /// [`VetPolicy::deny_all`], no budget and no provider check (so
+    /// every `provider` step is undeclared).
+    pub fn new(
+        source: &'a str,
+        reader: &'a dyn Reader,
+        root: &'a Path,
+        fs: &'a dyn HostFs,
+    ) -> Self {
+        VetRequest {
+            source,
+            origin: SiteOrigin::file("<input>"),
+            reader,
+            root,
+            params: &[],
+            class: None,
+            engine: Engine::default(),
+            policy: VetPolicy::deny_all(),
+            fs,
+            budget: None,
+            providers: None,
+        }
+    }
+
+    pub fn with_origin(mut self, origin: SiteOrigin) -> Self {
+        self.origin = origin;
+        self
+    }
+
+    pub fn with_params(mut self, params: &'a [(String, String)]) -> Self {
+        self.params = params;
+        self
+    }
+
+    pub fn with_class(mut self, class: Option<Class>) -> Self {
+        self.class = class;
+        self
+    }
+
+    pub fn with_engine(mut self, engine: Engine) -> Self {
+        self.engine = engine;
+        self
+    }
+
+    pub fn with_policy(mut self, policy: VetPolicy) -> Self {
+        self.policy = policy;
+        self
+    }
+
+    pub fn with_budget(mut self, budget: &'a dyn BudgetSource) -> Self {
+        self.budget = Some(budget);
+        self
+    }
+
+    pub fn with_providers(mut self, providers: &'a dyn ProviderCheck) -> Self {
+        self.providers = Some(providers);
+        self
+    }
+}
+
 /// Why a vet produced no report: a hook failed, or the layers under the
 /// document disagree. Neither is a verdict about the document.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Fault {
     /// A hook returned `None`; the host holds the account.
     Host,
@@ -248,6 +341,7 @@ pub enum Fault {
 /// accepted. An empty `refusals` alone is not one, and `facts` is
 /// present for some refused documents too.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct VetReport {
     /// Every refusal, placed in the file; empty when the document is
     /// accepted.
@@ -257,19 +351,28 @@ pub struct VetReport {
     pub facts: Option<Facts>,
     /// The host reads the document makes, each with its verb, placed
     /// site and rendered path, read or not, so a host can stage them.
+    /// Their sites are placed in the file the origin names, unlike the
+    /// keys of [`Accepted::hosts`].
     pub host_reads: Vec<HostNeed>,
     /// The plan and the host reads it runs on, when nothing refused.
     pub accepted: Option<Accepted>,
-    /// The digest of the schema the document was vetted under.
-    pub schema: String,
+    /// The digest of the built-in schema ([`crate::schema::digest`]),
+    /// the one a [`Reader`] is expected to read under. At this kdlith
+    /// pin the reader loads the schema itself, so this is not a digest
+    /// of what it actually loaded.
+    pub builtin_schema: String,
 }
 
 /// An accepted document: its plan and what vet read for it.
 ///
 /// Its `Debug` shows the plan's facts and the host reads' sites, verbs
 /// and sizes, never a value the document holds or a host file gave.
+#[non_exhaustive]
 pub struct Accepted {
     pub plan: Plan,
+    /// What vet read, keyed by the reading's own sites (the entry's path
+    /// and positions as read, not placed): the sites the plan's steps
+    /// carry, so the interpreter finds each step's read by its site.
     pub hosts: HostReads,
 }
 
@@ -323,7 +426,7 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         facts: None,
         host_reads: Vec::new(),
         accepted: None,
-        schema: crate::schema::digest(),
+        builtin_schema: crate::schema::digest(),
     };
     if reading.failed() {
         // A failed reading that says nothing is the reader's fault, not

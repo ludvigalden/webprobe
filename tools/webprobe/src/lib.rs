@@ -984,19 +984,14 @@ pub(crate) fn vet_document(
         manifest: RefCell::new(None),
         failure: RefCell::new(None),
     };
-    let request = webprobe_vet::VetRequest {
-        source: text,
-        origin: webprobe_vet::SiteOrigin::file("<stdin>"),
-        reader: &hooks,
-        root: &root,
-        params: sets,
-        class,
-        engine: engine.vet(),
-        policy: webprobe_vet::VetPolicy::ALLOW_ALL,
-        fs: &webprobe_vet::StdFs,
-        budget: Some(&hooks),
-        providers: Some(&hooks),
-    };
+    let request = webprobe_vet::VetRequest::new(text, &hooks, &root, &webprobe_vet::StdFs)
+        .with_origin(webprobe_vet::SiteOrigin::file("<stdin>"))
+        .with_params(sets)
+        .with_class(class)
+        .with_engine(engine.vet())
+        .with_policy(webprobe_vet::VetPolicy::ALLOW_ALL)
+        .with_budget(&hooks)
+        .with_providers(&hooks);
     let report = match webprobe_vet::vet(&request) {
         Ok(report) => report,
         Err(webprobe_vet::Fault::Host) => {
@@ -1005,6 +1000,7 @@ pub(crate) fn vet_document(
             }));
         }
         Err(webprobe_vet::Fault::Infra(message)) => return Err(Failure::infra(message)),
+        Err(fault) => return Err(Failure::infra(format!("vet: {fault:?}"))),
     };
     let display = |path: &str| {
         if Path::new(path) == copy.as_path() {
@@ -1013,7 +1009,7 @@ pub(crate) fn vet_document(
             path.to_owned()
         }
     };
-    let Some(webprobe_vet::Accepted { plan, hosts }) = report.accepted else {
+    let Some(webprobe_vet::Accepted { plan, hosts, .. }) = report.accepted else {
         if report
             .refusals
             .iter()
