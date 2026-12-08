@@ -46,8 +46,8 @@ pub use record::{
 };
 pub use secrets::{RedactionFailed, SECRET_FLOOR, SecretSource, SecretVault, Secrets, url_encode};
 pub use summary::{
-    CaptureEntry, CellReport, Declared, ElisionCounts, Grant, LeakScan, NotRunCounts, RunMeta,
-    Summary, Tally,
+    BrowserId, CaptureEntry, CellReport, Declared, ElisionCounts, Grant, LeakScan, NotRunCounts,
+    RunMeta, Summary, Tally,
 };
 #[cfg(unix)]
 pub use tree::RunTree;

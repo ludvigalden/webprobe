@@ -136,6 +136,7 @@ impl Resolved {
             "sha256": self.sha256,
             "kind": self.installed.as_ref().map(|(kind, _)| kind.spelling()),
             "version": self.installed.as_ref().map(|(_, version)| version.as_str()),
+            "engine": self.pin().map(|(engine, _, _)| engine),
             "variant": self.variant,
             "inuse_lock": self.inuse_path,
             "served": self.served,

@@ -734,6 +734,11 @@ pub(crate) fn decide(
         .as_ref()
         .and_then(|provenance| provenance.cache_key().map(str::to_owned));
     verdict.set_cache_key(key);
+    verdict.set_browser(
+        run.provenance
+            .as_ref()
+            .and_then(input::Provenance::browser_id),
+    );
     let meters = run_meters(&run);
     if let (Some(meters), Some(provenance)) = (&meters, run.provenance.as_mut()) {
         provenance.set_meters(meters);

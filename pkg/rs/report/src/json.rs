@@ -576,6 +576,21 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
             "cache_key".to_owned(),
             Value::opt_str(summary.cache_key.as_deref()),
         ),
+        (
+            "browser".to_owned(),
+            summary.browser.as_ref().map_or(Value::Null, |browser| {
+                Value::Map(vec![
+                    (
+                        "engine".to_owned(),
+                        Value::opt_str(browser.engine.as_deref()),
+                    ),
+                    (
+                        "version".to_owned(),
+                        Value::opt_str(browser.version.as_deref()),
+                    ),
+                ])
+            }),
+        ),
     ])
 }
 

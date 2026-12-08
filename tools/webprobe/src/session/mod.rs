@@ -863,7 +863,7 @@ fn finish(
         runner.captures_executed,
         &abort,
     );
-    let meta = RunMeta::session(
+    let mut meta = RunMeta::session(
         runner.tree.id().to_owned(),
         Some(class_word.to_owned()),
         Some("session".to_owned()),
@@ -872,6 +872,10 @@ fn finish(
         Some(webprobe_report::QueueOutcome::Granted),
         Some(runner.tree.path().to_path_buf()),
     );
+    meta.browser = interrupt::lock(shared)
+        .provenance
+        .as_ref()
+        .and_then(input::Provenance::browser_id);
     let whole = crate::meters::of_run(&interrupt::lock(shared));
     // The transcript stays in the run tree as the session's wire record:
     // read back against the final vault before it is trusted. A

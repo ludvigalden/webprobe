@@ -310,6 +310,18 @@ impl Provenance {
         self.value["cache_key"].as_str()
     }
 
+    /// The resolved browser's engine and version as the record holds
+    /// them, `None` where no browser was resolved; each is `None`
+    /// where it is not known.
+    pub(crate) fn browser_id(&self) -> Option<webprobe_report::BrowserId> {
+        let browser = self.value.get("browser").filter(|b| b.is_object())?;
+        let text = |key: &str| browser.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        Some(webprobe_report::BrowserId::new(
+            text("engine"),
+            text("version"),
+        ))
+    }
+
     /// How many required captures the run executed.
     pub(crate) fn set_captures_executed(&mut self, count: usize) {
         self.value["captures_executed"] = json!(count);

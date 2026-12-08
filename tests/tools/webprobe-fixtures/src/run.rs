@@ -732,6 +732,17 @@ fn check_records(
             if name == "run.json" {
                 run_record(case, &bytes, exit, &unpersisted, problems);
             }
+            if name == "result.json"
+                && let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes)
+            {
+                pinned(
+                    case,
+                    &record,
+                    "result.json",
+                    &["result-field", "result-field-also"],
+                    problems,
+                );
+            }
         }
     }
 }
@@ -811,41 +822,19 @@ fn run_record(
             "run.json lists unpersisted {listed:?} (expected {unpersisted:?})"
         ));
     }
-    // `run-field=PATH=VALUE` pins one field of `run.json`; PATH is dotted
-    // (`meters.net.requests`). VALUE is the field's JSON spelling
-    // (`null`, `true`, `7`), `~PREFIX` for a string that starts with
-    // PREFIX, or `%PCT:N` for a number within PCT percent of N.
-    for key in [
-        "run-field",
-        "run-field-also",
-        "run-field-more",
-        "run-field-last",
-    ] {
-        let Some(spec) = case.option(key) else {
-            continue;
-        };
-        let Some((name, want)) = spec.split_once('=') else {
-            problems.push(format!("{key} {spec:?} is not PATH=VALUE"));
-            continue;
-        };
-        let field = dotted(&record, name);
-        let holds = match (want.strip_prefix('~'), want.strip_prefix('%'), field) {
-            (Some(prefix), _, Some(serde_json::Value::String(text))) => text.starts_with(prefix),
-            (Some(_), _, _) => false,
-            (None, Some(tolerance), Some(value)) => within(tolerance, value),
-            (None, Some(_), None) => false,
-            (None, None, Some(value)) => {
-                serde_json::from_str::<serde_json::Value>(want).is_ok_and(|want| want == *value)
-            }
-            (None, None, None) => false,
-        };
-        if !holds {
-            problems.push(format!(
-                "run.json {name} is {} (expected {want})",
-                field.map_or("absent".to_owned(), ToString::to_string)
-            ));
-        }
-    }
+    // `run-field=PATH=VALUE` pins one field of `run.json`; see `pinned`.
+    pinned(
+        case,
+        &record,
+        "run.json",
+        &[
+            "run-field",
+            "run-field-also",
+            "run-field-more",
+            "run-field-last",
+        ],
+        problems,
+    );
     // `run-product=A=B*C` pins a number to the exact product of two
     // others, all by dotted path: the charge is the reservation times
     // the wall time.
@@ -868,6 +857,45 @@ fn run_record(
             && !String::from_utf8_lossy(bytes).contains(needle)
         {
             problems.push(format!("run.json lacks {needle:?}"));
+        }
+    }
+}
+
+/// `KEY=PATH=VALUE` options pin fields of one record: PATH is dotted
+/// (`meters.net.requests`), VALUE is the field's JSON spelling (`null`,
+/// `true`, `7`), `~PREFIX` for a string that starts with PREFIX, or
+/// `%PCT:N` for a number within PCT percent of N.
+fn pinned(
+    case: &Case,
+    record: &serde_json::Value,
+    file: &str,
+    keys: &[&str],
+    problems: &mut Vec<String>,
+) {
+    for key in keys {
+        let Some(spec) = case.option(key) else {
+            continue;
+        };
+        let Some((name, want)) = spec.split_once('=') else {
+            problems.push(format!("{key} {spec:?} is not PATH=VALUE"));
+            continue;
+        };
+        let field = dotted(record, name);
+        let holds = match (want.strip_prefix('~'), want.strip_prefix('%'), field) {
+            (Some(prefix), _, Some(serde_json::Value::String(text))) => text.starts_with(prefix),
+            (Some(_), _, _) => false,
+            (None, Some(tolerance), Some(value)) => within(tolerance, value),
+            (None, Some(_), None) => false,
+            (None, None, Some(value)) => {
+                serde_json::from_str::<serde_json::Value>(want).is_ok_and(|want| want == *value)
+            }
+            (None, None, None) => false,
+        };
+        if !holds {
+            problems.push(format!(
+                "{file} {name} is {} (expected {want})",
+                field.map_or("absent".to_owned(), ToString::to_string)
+            ));
         }
     }
 }
