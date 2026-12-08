@@ -233,8 +233,10 @@ bound.
 
 A value written before it was bound as a secret has leaked, since a
 `webprobe session` cannot recall a line it already sent. The session
-keeps a transcript of every line it wrote, redacted as of the write, in
-the run tree at `session/wire.ndjson` (additive; read back against the
+redacts every line it writes against the secrets bound at that moment
+(object keys, strings and numbers equal to a secret; `provider_call`
+alone goes to the host provider in clear), and keeps those bytes as a
+transcript in the run tree at `session/wire.ndjson` (additive; read back against the
 final vault at the end). When a command binds a secret that equals text
 an earlier wire line carried, the transcript is rewritten without it,
 the command fails (exit 1 for the session) and its `result` carries

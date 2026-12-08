@@ -925,4 +925,5 @@ session-capture-late-secret-full  mode=session doc=capture-late-secret class=ful
 session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=1 statuses=pass,fail stdout="leaked_earlier":3, tree-secret=Exec%20fixture
 session-capture-late-secret-events-summary mode=session doc=capture-late-secret-events exit=1 events=hello,queue,lease,ready,accepted,result,result,summary statuses=pass,fail stdout="leak_scan":"hit(
 session-late-secret-below-level-light mode=session doc=late-secret-below-level exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=hit( tree-secret=Exec%20fixture
+session-late-secret-accepted-light mode=session doc=late-secret-accepted exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=amber-cobalt-prism
 session-capture-read-then-run-light mode=session doc=capture-read-then-run exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=hit(
