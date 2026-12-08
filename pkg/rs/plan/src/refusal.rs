@@ -180,6 +180,8 @@ codes! {
         "a `reserve` field below the class default";
     ReserveExceedsBudget => "reserve-exceeds-budget",
         "a `reserve` field above the effective resource budget";
+    PolicyDenied => "policy-denied",
+        "an item the vetting host's policy denies: a host path, `serve`, `import`, `eval` or `init-script`, `har`, or a `reserve` above the host's cap";
     ProviderUndeclared => "provider-undeclared",
         "a provider name no session claim or manifest entry declares";
     ProviderManifestInvalid => "provider-manifest-invalid",

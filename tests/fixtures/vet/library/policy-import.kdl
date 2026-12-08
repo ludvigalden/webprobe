@@ -1,0 +1,8 @@
+probe "import" {
+    class light
+    import "frags/heading.kdl" as=lib
+    page {
+        goto "https://example.test/"
+        include lib.heading
+    }
+}

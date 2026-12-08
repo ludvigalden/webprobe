@@ -6,7 +6,8 @@ use std::path::Path;
 
 use webprobe_kdl::{Item, Reading};
 use webprobe_plan::{
-    Class, ClassSource, Code, Declaration, HostFs, LowerError, Plan, Purpose, ReserveDecl, Site,
+    Class, ClassSource, Code, Declaration, Deny, HostFs, LowerError, Plan, Purpose, ReserveDecl,
+    Site,
 };
 use webprobe_report::Refusal;
 
@@ -127,6 +128,61 @@ pub trait ProviderCheck {
     fn check(&self, calls: &[(String, Site)]) -> Option<Vec<Refusal>>;
 }
 
+/// What a vetting host lets an embedded document do. Each item the
+/// policy does not allow is refused as `policy-denied`, naming it, and a
+/// denied document reads no host file. The default allows everything,
+/// as the `webprobe` binary does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VetPolicy {
+    /// Items that name a host path: `const-from`, `read-file`, `glob`,
+    /// `upload`, `body-file`, `init-script file=`, `load-cookies`,
+    /// `cookies save=`, client certificates, extensions, profiles.
+    pub allow_host_reads: bool,
+    pub allow_serve: bool,
+    pub allow_import: bool,
+    /// `eval` and `init-script`.
+    pub allow_eval: bool,
+    /// `har #true`.
+    pub allow_har: bool,
+    /// The most a `reserve` may declare.
+    pub max_reserve: Option<ReserveCap>,
+}
+
+impl VetPolicy {
+    /// Everything allowed, no cap.
+    pub const ALLOW_ALL: VetPolicy = VetPolicy {
+        allow_host_reads: true,
+        allow_serve: true,
+        allow_import: true,
+        allow_eval: true,
+        allow_har: true,
+        max_reserve: None,
+    };
+
+    fn deny(&self) -> Deny {
+        Deny {
+            host_paths: !self.allow_host_reads,
+            serve: !self.allow_serve,
+            import: !self.allow_import,
+            eval: !self.allow_eval,
+            har: !self.allow_har,
+        }
+    }
+}
+
+impl Default for VetPolicy {
+    fn default() -> Self {
+        Self::ALLOW_ALL
+    }
+}
+
+/// The most a `reserve` header may declare under a host's policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReserveCap {
+    pub memory_mib: u64,
+    pub millicores: u64,
+}
+
 /// One vet.
 pub struct VetRequest<'a> {
     /// The probe document, verbatim.
@@ -141,6 +197,7 @@ pub struct VetRequest<'a> {
     /// to full and may never lower a declared one.
     pub class: Option<Class>,
     pub engine: Engine,
+    pub policy: VetPolicy,
     pub fs: &'a dyn HostFs,
     /// The host's budget for `reserve`; `None` judges no budget.
     pub budget: Option<&'a dyn BudgetSource>,
@@ -245,6 +302,7 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         LowerError::Inconsistent(why) => Fault::Infra(format!("vet: {why}")),
         _ => Fault::Infra("vet: lowering failed".to_owned()),
     };
+    let mut denied = webprobe_plan::denied(&reading, request.policy.deny()).map_err(infra)?;
     let plan = match webprobe_plan::lower(
         &reading,
         request.root,
@@ -254,7 +312,10 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         request.engine.declaration(),
     ) {
         Ok(plan) => plan,
-        Err(LowerError::Refused(refusals)) => {
+        Err(LowerError::Refused(mut refusals)) => {
+            refusals.append(&mut denied);
+            refusals.sort();
+            refusals.dedup();
             for refusal in &refusals {
                 report
                     .refusals
@@ -265,6 +326,17 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         Err(error) => return Err(infra(error)),
     };
     report.facts = Some(facts(&plan, &place));
+    // A document the policy denies reads nothing and asks the host for
+    // nothing more.
+    let mut denials: Vec<Refusal> = denied
+        .iter()
+        .map(|refusal| place.refusal(&refusal.site, refusal.code, &refusal.message))
+        .collect();
+    denials.extend(capped(&plan, request.policy.max_reserve, &place)?);
+    if !denials.is_empty() {
+        report.refusals = denials;
+        return Ok(report);
+    }
     let mut refusals = reservation(&plan, request.budget, &place)?;
     if let Some(check) = request.providers {
         let calls: Vec<(String, Site)> = crate::provider_calls(&plan.program().body)
@@ -315,6 +387,39 @@ fn facts(plan: &Plan, place: &Placer<'_>) -> Facts {
         }),
         run_timeout_ms: plan.run_timeout_ms(),
     }
+}
+
+/// A `reserve` above the policy's cap, refused once as `policy-denied`
+/// naming the header item.
+fn capped(
+    plan: &Plan,
+    cap: Option<ReserveCap>,
+    place: &Placer<'_>,
+) -> Result<Option<Refusal>, Fault> {
+    let (Some(cap), Some(reserve)) = (cap, plan.reservation()) else {
+        return Ok(None);
+    };
+    let cores = match reserve.cores.as_deref() {
+        Some(spelling) => crate::cores::millicores(spelling).ok_or_else(|| {
+            Fault::Infra(format!(
+                "vet: `cores {spelling}` does not parse as a decimal"
+            ))
+        })?,
+        None => 0,
+    };
+    let over = reserve.memory_mib.is_some_and(|v| v > cap.memory_mib)
+        || cores > i128::from(cap.millicores);
+    Ok(over.then(|| {
+        place.refusal(
+            &reserve.site,
+            Code::PolicyDenied,
+            &format!(
+                "`reserve` is denied by the vetting host's policy: it allows at most {} MiB and \
+                 {} millicores",
+                cap.memory_mib, cap.millicores
+            ),
+        )
+    }))
 }
 
 /// A `reserve` header's violations, one refusal per field below its

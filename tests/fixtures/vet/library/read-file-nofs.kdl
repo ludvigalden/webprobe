@@ -1,0 +1,10 @@
+// Over a host that reads nothing, a `read-file` refuses as a missing
+// host file, never a panic, and the report still lists it as a read
+// the host would have to stage.
+probe "read-file" {
+    read-file "data/urls.txt" format=lines as=urls
+    page {
+        goto "https://example.test/"
+        expect "${urls}" contains "https://example.test/"
+    }
+}

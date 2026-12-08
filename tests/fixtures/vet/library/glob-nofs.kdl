@@ -1,0 +1,8 @@
+// Over a host that reads nothing, a `glob` matches nothing.
+probe "glob" {
+    glob "media/*.webp" as=media
+    page {
+        goto "https://example.test/"
+        expect "${media}" contains "hero.webp"
+    }
+}

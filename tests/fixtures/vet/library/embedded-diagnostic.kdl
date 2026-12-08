@@ -1,0 +1,7 @@
+probe "embedded" {
+    no-such-step "x"
+    page {
+        goto "https://example.test/"
+        expect "1" eq 1
+    }
+}

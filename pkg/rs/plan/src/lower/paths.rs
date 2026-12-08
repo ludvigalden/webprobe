@@ -116,7 +116,7 @@ fn host_paths(lowering: &mut Lowering<'_, '_>, root: &Path) {
 }
 
 /// The host paths a typed value names, as written.
-fn written(item: &Item) -> Vec<String> {
+pub(super) fn written(item: &Item) -> Vec<String> {
     let text = |path: &webprobe_kdl::types::HostPath| path.as_str().to_owned();
     match item {
         Item::ConstFrom(read) => vec![text(&read.path)],

@@ -1,0 +1,7 @@
+probe "serve" {
+    serve "site" as=base
+    page {
+        goto "${base}/"
+        expect "1" eq 1
+    }
+}

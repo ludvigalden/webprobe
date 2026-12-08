@@ -14,8 +14,8 @@ mod stdfs;
 mod values;
 
 pub use request::{
-    Accepted, Budget, BudgetSource, Engine, Facts, Fault, ProviderCheck, Read, Reader, SiteOrigin,
-    VetReport, VetRequest, class_source_spelling, vet,
+    Accepted, Budget, BudgetSource, Engine, Facts, Fault, ProviderCheck, Read, Reader, ReserveCap,
+    SiteOrigin, VetPolicy, VetReport, VetRequest, class_source_spelling, vet,
 };
 pub use stdfs::StdFs;
 pub use webprobe_plan::fs::lexical;

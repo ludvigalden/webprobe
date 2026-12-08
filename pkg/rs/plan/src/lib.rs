@@ -25,7 +25,7 @@ pub use declare::{
 };
 pub use fs::{HostFs, NoFs};
 pub use locator::{Locator, Match, parse as parse_locator};
-pub use lower::{LowerError, Plan, Purpose, ReserveDecl, lower, lower_segment};
+pub use lower::{Deny, LowerError, Plan, Purpose, ReserveDecl, denied, lower, lower_segment};
 pub use program::{
     Axis, CaptureStorage, ClientCertRecord, Cond, DOCUMENT_TARGET, ElementKind, ExtensionMode,
     Field, ForcedExtensionRecord, Guards, History, Param, ProcessOptions, Program, Row, Step,

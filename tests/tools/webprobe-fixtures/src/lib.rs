@@ -400,6 +400,9 @@ fn one(
     case: &Case,
     dir: &Path,
 ) -> Result<String, String> {
+    if case.category == library::CATEGORY {
+        return library::one(suite, case, dir);
+    }
     match case.option("levels") {
         None => {
             let note = one_at(binary, fault_so, suite, case, dir, &[]).1?;
@@ -703,4 +706,211 @@ fn scratch_root() -> Result<PathBuf, String> {
         .create(&dir)
         .map_err(|error| format!("{}: {error}", dir.display()))?;
     Ok(dir)
+}
+
+mod library {
+    //! The library cases: documents vetted in process through the
+    //! `webprobe-vet` crate, as an embedding host vets them, with the host
+    //! hooks a case names instead of the binary's. A case reads its
+    //! document from the `library` category, and its options choose:
+    //!
+    //! - `fs=none` vets over [`webprobe_vet::NoFs`], which reads nothing;
+    //!   the default is the native filesystem, rooted at the case's copy of
+    //!   the category;
+    //! - `deny=<item>+<item>` denies items by policy: `host-reads`, `serve`,
+    //!   `import`, `eval`, `har`;
+    //! - `max-reserve=<MiB>:<millicores>` caps a `reserve`;
+    //! - `origin=<label>:<line>:<column>` vets the document as a subtree of
+    //!   the file `label`, starting there.
+    //!
+    //! The exit is 0 for an accepted document, 2 for a refused one and 4 for
+    //! a fault, the codes the refusals' as a set. Beyond them a case may
+    //! expect `sites=<label>:<line>:<column>,…`, the refusals' sites in
+    //! order; `names=<item>,…`, each named in a refusal's message as
+    //! `` `item` ``; and `needs=<verb>:<path>,…`, the host reads the report
+    //! lists, in order.
+
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use webprobe_vet::schema::{SCHEMA, Schema};
+    use webprobe_vet::{
+        HostFs, NoFs, Read, Reader, ReserveCap, SiteOrigin, StdFs, VetPolicy, VetRequest,
+    };
+
+    use crate::manifest::Case;
+    use crate::run;
+
+    /// The category whose cases run in process.
+    pub(crate) const CATEGORY: &str = "library";
+
+    /// Reads the request's text from a copy in the document root, under the
+    /// schema the case compiled, as the binary reads its read copy.
+    struct CopyReader {
+        schema: Schema,
+        copy: PathBuf,
+    }
+
+    impl Reader for CopyReader {
+        fn read(&self, source: &str) -> Option<Read> {
+            fs::write(&self.copy, source).ok()?;
+            let reading = self.schema.read_document(&self.copy);
+            fs::remove_file(&self.copy).ok()?;
+            Some(Read {
+                reading: reading.ok()?,
+                entry: self.copy.to_string_lossy().into_owned(),
+            })
+        }
+    }
+
+    /// Run one library case in `dir`.
+    pub(crate) fn one(suite: &Path, case: &Case, dir: &Path) -> Result<String, String> {
+        let root = dir.join("root");
+        run::copy_tree(&suite.join(&case.category), &root)?;
+        let root = root
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", root.display()))?;
+        let schema_dir = dir.join("schema");
+        fs::create_dir_all(&schema_dir).map_err(|error| error.to_string())?;
+        for (name, text) in SCHEMA {
+            fs::write(schema_dir.join(name), text).map_err(|error| error.to_string())?;
+        }
+        let schema = Schema::load(&schema_dir.join(SCHEMA[0].0))?;
+        let source = fs::read_to_string(root.join(&case.id))
+            .map_err(|error| format!("{}: {error}", case.id))?;
+        let reader = CopyReader {
+            schema,
+            copy: root.join(".webprobe-input.kdl"),
+        };
+        let fs: &dyn HostFs = match case.option("fs") {
+            None | Some("std") => &StdFs,
+            Some("none") => &NoFs,
+            Some(other) => return Err(format!("fs={other} is not `none` or `std`")),
+        };
+        let request = VetRequest {
+            source: &source,
+            origin: origin(case.option("origin"))?,
+            reader: &reader,
+            root: &root,
+            params: &[],
+            class: None,
+            engine: webprobe_vet::Engine::Chromium,
+            policy: policy(case)?,
+            fs,
+            budget: None,
+            providers: None,
+        };
+        let (exit, report) = match webprobe_vet::vet(&request) {
+            Ok(report) if report.accepted.is_some() => (0, Some(report)),
+            Ok(report) => (2, Some(report)),
+            Err(_) => (4, None),
+        };
+        let mut problems = Vec::new();
+        if exit != case.exit {
+            problems.push(format!("exit {exit} (expected {})", case.exit));
+        }
+        let refusals = report
+            .as_ref()
+            .map_or(&[][..], |report| &report.refusals[..]);
+        let mut codes: Vec<String> = refusals
+            .iter()
+            .map(|refusal| refusal.code.clone())
+            .collect();
+        codes.sort();
+        codes.dedup();
+        let mut expected = case.codes.clone();
+        expected.sort();
+        if codes != expected {
+            problems.push(format!(
+                "codes [{}] (expected [{}])",
+                codes.join(","),
+                expected.join(",")
+            ));
+        }
+        if let Some(want) = case.option("sites") {
+            let sites: Vec<String> = refusals
+                .iter()
+                .map(|refusal| format!("{}:{}:{}", refusal.source, refusal.line, refusal.column))
+                .collect();
+            if sites.join(",") != want {
+                problems.push(format!("sites [{}] (expected [{want}])", sites.join(",")));
+            }
+        }
+        if let Some(names) = case.option("names") {
+            for name in names.split(',') {
+                let quoted = format!("`{name}`");
+                if !refusals
+                    .iter()
+                    .any(|refusal| refusal.message.contains(&quoted))
+                {
+                    problems.push(format!("no refusal names {quoted}"));
+                }
+            }
+        }
+        if let Some(want) = case.option("needs") {
+            let needs: Vec<String> = report.as_ref().map_or_else(Vec::new, |report| {
+                report
+                    .host_reads
+                    .iter()
+                    .map(|need| format!("{}:{}", need.verb, need.path))
+                    .collect()
+            });
+            if needs.join(",") != want {
+                problems.push(format!("needs [{}] (expected [{want}])", needs.join(",")));
+            }
+        }
+        if problems.is_empty() {
+            Ok(format!("  library exit {exit}"))
+        } else {
+            Err(problems.join("; "))
+        }
+    }
+
+    /// The origin an `origin=` option names, else the document itself.
+    fn origin(option: Option<&str>) -> Result<SiteOrigin, String> {
+        let Some(option) = option else {
+            return Ok(SiteOrigin::file("<stdin>"));
+        };
+        let mut parts = option.rsplitn(3, ':');
+        let (Some(column), Some(line), Some(label)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Err(format!("origin={option} is not <label>:<line>:<column>"));
+        };
+        let number = |text: &str| {
+            text.parse::<u32>()
+                .map_err(|_| format!("origin={option}: {text:?} is not a number"))
+        };
+        Ok(SiteOrigin::embedded(label, number(line)?, number(column)?))
+    }
+
+    /// The policy the case's `deny=` and `max-reserve=` options make.
+    fn policy(case: &Case) -> Result<VetPolicy, String> {
+        let mut policy = VetPolicy::ALLOW_ALL;
+        if let Some(items) = case.option("deny") {
+            for item in items.split('+') {
+                match item {
+                    "host-reads" => policy.allow_host_reads = false,
+                    "serve" => policy.allow_serve = false,
+                    "import" => policy.allow_import = false,
+                    "eval" => policy.allow_eval = false,
+                    "har" => policy.allow_har = false,
+                    other => return Err(format!("deny={other} names no policy item")),
+                }
+            }
+        }
+        if let Some(cap) = case.option("max-reserve") {
+            let (memory, cores) = cap
+                .split_once(':')
+                .ok_or_else(|| format!("max-reserve={cap} is not <MiB>:<millicores>"))?;
+            let number = |text: &str| {
+                text.parse::<u64>()
+                    .map_err(|_| format!("max-reserve={cap}: {text:?} is not a number"))
+            };
+            policy.max_reserve = Some(ReserveCap {
+                memory_mib: number(memory)?,
+                millicores: number(cores)?,
+            });
+        }
+        Ok(policy)
+    }
 }

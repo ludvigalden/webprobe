@@ -1,0 +1,7 @@
+probe "embedded" {
+    page {
+        read-file "data/urls.txt" as=urls
+        goto "https://example.test/"
+        expect "${urls}" contains "https://example.test/"
+    }
+}

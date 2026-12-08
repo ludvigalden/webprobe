@@ -992,6 +992,7 @@ pub(crate) fn vet_document(
         params: sets,
         class,
         engine: engine.vet(),
+        policy: webprobe_vet::VetPolicy::ALLOW_ALL,
         fs: &webprobe_vet::StdFs,
         budget: Some(&hooks),
         providers: Some(&hooks),

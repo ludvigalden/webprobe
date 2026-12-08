@@ -1,0 +1,7 @@
+probe "reserve" {
+    reserve memory-mib=2048 cores=2
+    page {
+        goto "https://example.test/"
+        expect "1" eq 1
+    }
+}

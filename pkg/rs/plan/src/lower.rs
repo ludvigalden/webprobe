@@ -412,6 +412,60 @@ fn lower_document(
     })
 }
 
+/// The items a vetting host's policy denies a document. Each `true`
+/// refuses every item it names as `policy-denied`, wherever it is
+/// written, imported documents included.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Deny {
+    /// Every item that names a host path: the host reads, the files a
+    /// step delivers, `cookies save=`, client certificates, extensions
+    /// and profiles.
+    pub host_paths: bool,
+    pub serve: bool,
+    pub import: bool,
+    /// `eval` and `init-script`.
+    pub eval: bool,
+    /// `har #true`.
+    pub har: bool,
+}
+
+/// The refusals `deny` makes of a reading kdlith accepted, sorted; none
+/// when it denies nothing.
+pub fn denied(reading: &Reading<Item>, deny: Deny) -> Result<Vec<Refusal>, LowerError> {
+    if deny == Deny::default() {
+        return Ok(Vec::new());
+    }
+    if reading.failed() {
+        return Err(LowerError::Inconsistent(
+            "a policy needs a reading that did not fail".to_owned(),
+        ));
+    }
+    let forest = Forest::build(reading).map_err(LowerError::Inconsistent)?;
+    let mut refusals = Refusals::default();
+    for doc in &forest.docs {
+        for node in &doc.nodes {
+            let name = node.name.as_str();
+            let har = !matches!(node.arg(0), Some(Scalar::Bool(false)));
+            let hit = (deny.serve && name == "serve")
+                || (deny.import && name == "import")
+                || (deny.eval && (name == "eval" || name == "init-script"))
+                || (deny.har && name == "har" && har)
+                || (deny.host_paths
+                    && node
+                        .item
+                        .is_some_and(|item| !paths::written(item).is_empty()));
+            if hit {
+                refusals.push(
+                    Code::PolicyDenied,
+                    &node.site,
+                    format!("`{name}` is denied by the vetting host's policy"),
+                );
+            }
+        }
+    }
+    Ok(refusals.into_sorted())
+}
+
 /// One `serve` header record as the document wrote it.
 pub(crate) struct HeaderServe {
     pub(crate) at: At,
