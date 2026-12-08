@@ -10,8 +10,10 @@
     <p id="page-lang">none</p>
     <p id="worker-ua">none</p>
     <p id="worker-lang">none</p>
-    <!-- What the page's own request and its dedicated worker's request
-         each carried: the echo answers the headers it was sent. -->
+    <p id="sw-ua">none</p>
+    <p id="sw-lang">none</p>
+    <!-- What the page's own request, its dedicated worker's request and
+         its service worker's request each carried: the echo answers the headers it was sent. -->
     <script>
       fetch("/_webprobe/echo")
         .then(function (answer) {
@@ -28,6 +30,21 @@
         document.getElementById("worker-ua").textContent = message.data.agent;
         document.getElementById("worker-lang").textContent = message.data.language;
       };
+      // The service worker answers a message with the headers its own
+      // request carried; a worker the identity never reached answers
+      // with the browser's own.
+      navigator.serviceWorker.addEventListener("message", function (message) {
+        document.getElementById("sw-ua").textContent = message.data.agent;
+        document.getElementById("sw-lang").textContent = message.data.language;
+      });
+      navigator.serviceWorker
+        .register("/identity-sw.js")
+        .then(function () {
+          return navigator.serviceWorker.ready;
+        })
+        .then(function (ready) {
+          ready.active.postMessage("probe");
+        });
     </script>
   </body>
 </html>

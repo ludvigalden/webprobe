@@ -160,8 +160,15 @@ without it.
 `identity user-agent="…" accept-language="…"` is a context option; at
 least one property is required. It is sent with
 `Emulation.setUserAgentOverride` on every page of the context, popups
-included, and on the dedicated, shared and service workers those pages
-start, so a worker's own requests carry it too. A property left out
+included, and on the workers each page auto-attaches (dedicated and
+shared workers, and the service workers the page's own target reports),
+each held at its start until the override is set, so a worker's own
+requests carry it too; a worker whose override fails stays paused and
+sends nothing. What is verified: pages. What is not: service-worker
+coverage, since a service worker is a browser-level target that a
+page-level auto-attach may not report, in which case its requests carry
+the browser's own identity; the real-browser row `exec-identity-full`
+asserts a service worker's request and decides it. A property left out
 stays the browser's own: a context that writes only `accept-language`
 sends the browser's own user agent beside it. Two contexts may declare
 different identities. Each value is one header line (no control
