@@ -2,12 +2,12 @@
 
 | Code     | Name        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | -------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 0        | pass        | at least one check executed, every executed check passed (warnings allowed), nothing below applies                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 0        | pass        | at least one check executed (or, under `purpose extract`, one required capture), every executed check passed (warnings allowed), nothing below applies                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | 1        | fail        | at least one check FAILed, or a secret was found in an artifact                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| 2        | invalid     | the document was refused before any lease: schema errors, plan refusals, a class or capability conflict, a name used but never bound, nested loops above 10,000 worst-case iterations (`loop-ceiling-exceeded`), a host read or delivered file (`upload`, `body-file`, `init-script file=`) that cannot be read before the lease (`host-file-missing`, `host-read-unmatched`, `host-path-unresolved`), no check anywhere in the document                                                                                                                                                     |
-| 3        | error       | a step could not be performed or evaluated: navigation failed, a locator matched nothing or too much, a timeout, a bounded loop's `until` never held inside its bound (`bound-exhausted`), a layout read inside a light-class `eval` (the tripwire), use of a variable left unset, a provider returned an error, a secret bound at run time held fewer than 4 bytes (`secret-too-short`); under `webprobe session`, the init-declared wall-clock budget ran out (`session-timeout`)                                                                                                          |
+| 2        | invalid     | the document was refused before any lease: schema errors, plan refusals, a class or capability conflict, a name used but never bound, nested loops above 10,000 worst-case iterations (`loop-ceiling-exceeded`), a host read or delivered file (`upload`, `body-file`, `init-script file=`) that cannot be read before the lease (`host-file-missing`, `host-read-unmatched`, `host-path-unresolved`), no check anywhere in the document (`static-vacuous`), or under `purpose extract` no required capture site (`extract-no-capture`)                                                      |
+| 3        | error       | a step could not be performed or evaluated: navigation failed, a locator matched nothing or too much, a timeout, a bounded loop's `until` never held inside its bound (`bound-exhausted`), a layout read inside a light-class `eval` (the tripwire), use of a variable left unset, a provider returned an error, a secret bound at run time held fewer than 4 bytes (`secret-too-short`), a `list` or `count` that produced fewer than its `min=` (`capture-below-min`); under `webprobe session`, the init-declared wall-clock budget ran out (`session-timeout`)                           |
 | 4        | infra       | an infrastructure failure: no lease, the document's whole-run deadline (`timeout run-ms`, armed at the lease grant so the queue wait never consumes it) expired (`run-timeout`), the requested class is unavailable, a browser install is missing or unverifiable, the browser crashed or was stopped for exceeding its reservation, a serve's port was taken, its health never turned healthy, or its process died, the node toolchain an `axe` or `lighthouse` step needs is missing or its pinned package failed, artifacts could not be written, a provider was unreachable or timed out |
-| 5        | vacuous     | the document has checks, but none of them executed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 5        | vacuous     | the document has checks, but none of them executed (under `purpose extract`: no check and no required capture executed)                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | 6        | usage       | the command line was wrong, including a `--set` secret of fewer than 4 bytes; no document was judged                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 130, 143 | interrupted | SIGINT or SIGTERM; the lease was still released                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
@@ -40,7 +40,10 @@ empty capture and never a FAIL. `optional=#true` turns the miss into a
 counted `warn` and leaves the variable unset; the run continues with
 the next step, which reads the page as it actually is, and using an
 unset variable later is an error too. `count` and `list` treat zero
-matches as a value. An `optional` step whose secret capture holds
+matches as a value, unless the read carries `min=<n>`: a result below
+`n` is the step error `capture-below-min` (exit 3), which `optional`
+does not absorb, so an empty list is never a quiet success where the
+document says it must not be. `min=0` asks nothing. An `optional` step whose secret capture holds
 fewer than 4 bytes is absorbed the same way: a counted `warn` carrying
 `secret-too-short`, with the name left unset. The same holds for a
 failed navigation, a wait that timed out, and the own misses of
@@ -62,6 +65,51 @@ captures, actions, waits, screenshots and `print` are not checks.
   scrape therefore carries at least one check, such as
   `expect "${count}" gt 0`.
 - A run whose checks all sat in untaken branches or empty loops exits 5.
+
+### Documents that only capture
+
+A document whose product is what it captures, not what it asserts,
+declares it in its header, with the reason:
+
+```kdl
+probe "listing" {
+    class light
+    purpose extract reason="loam fetch op: structured capture, no assertion"
+    page {
+        goto "https://shop.example/list"
+        list "css=.item" as=items min=1 {
+            field name text
+            field href attr "href"
+        }
+        html "css=main" as=main
+    }
+}
+```
+
+`purpose check` is the default and may be written. Under `purpose
+extract` the rule is the same one, counted over captures:
+
+- The document must hold at least one required capture site after
+  include expansion, counting both branches of every `if`: a read with
+  `as=`, a `download`, a `screenshot as=`, or an `http save-body=#true`.
+  An `optional=#true` step never counts. A document with none is
+  refused at vet as `extract-no-capture` (exit 2). Checks may stand
+  beside the captures.
+- A run exits 0 only when at least one required capture executed (or a
+  check did) and no step errored. A run whose captures all sat in
+  untaken branches or empty loops, and which executed no check, exits 5.
+  A read that matches nothing is still exit 3.
+- `purpose` is the document's, never a flag. Written twice it is
+  `header-repeated`, and any value but `check` or `extract` is a schema
+  error. `forbid` is unrelated and stays in force.
+- Without `purpose extract`, captures never count: an undeclared
+  capture-only scrape is still refused (`static-vacuous`).
+
+The summary and `run.json` carry `purpose` and `captures_executed`. A
+`webprobe session` takes the same declaration at `init`
+(`"purpose": "extract"`): its whole-session vacuity then counts the
+required captures its commands executed beside checks, so a session
+that ran one check or one required capture is not vacuous.
 
 ## Elisions
 

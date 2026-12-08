@@ -37,6 +37,34 @@ is that a list or count is not empty. A scrape that returns empty lists
 from a broken page must not pass, so a dump with no claim attached
 never exits 0.
 
+A caller that wants the capture and no claim, such as a fetch that
+hands the structured result to another program, says so in the header
+instead of inventing a check that cannot fail:
+
+```kdl
+probe "listing" {
+    class light
+    purpose extract reason="structured capture, no assertion"
+    page {
+        goto "https://shop.example/list"
+        list "css=.item" as=items min=1 {
+            field name text
+            field href attr "href"
+        }
+    }
+}
+```
+
+`purpose extract` replaces the check with a required capture: the
+document must hold a read with `as=` (or a `download`, a `screenshot
+as=`, an `http save-body=#true`), none of them `optional`, or vet
+refuses it as `extract-no-capture`. A run exits 0 only when one
+executed, and exits 5 when every capture sat in an untaken branch.
+`min=<n>` on `list` and `count` makes a result below `n` the error
+`capture-below-min` (exit 3), so an empty list from a broken page is
+never a quiet success; without `min=`, zero is still a value. Checks may
+stand beside the captures.
+
 ## Locators
 
 - `count` and `list` accept any number of matches, including zero.
