@@ -6,6 +6,7 @@
 
 mod capability;
 mod class;
+pub mod declare;
 mod locator;
 mod lower;
 pub mod policy;
@@ -17,6 +18,10 @@ mod tree;
 
 pub use capability::{Capabilities, Capability, Declaration, Support, declare};
 pub use class::{Class, ClassSource};
+pub use declare::{
+    CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
+    FULL, LIGHT, VERIFIED, Verified, WEBKIT,
+};
 pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{LowerError, Plan, Purpose, ReserveDecl, lower, lower_segment};
 pub use program::{

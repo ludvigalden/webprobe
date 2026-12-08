@@ -33,10 +33,9 @@ mod waits;
 pub use ax::{AxMatch, matches_over};
 pub use cancel::{Cancel, CancelState};
 pub use context::{CookieRecord, CookieWrite, ResponseRecord, RouteRule};
-pub use declare::{
-    CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
-    FULL, Identity, LIGHT, WEBKIT,
-};
+pub use declare::Identity;
+// The declarations are the plan crate's data; the driver re-exports
+// them so its callers name one source.
 pub use engine::{Engine, EngineDriver, EnginePage};
 pub use error::Error;
 pub use geometry::Shot;
@@ -51,3 +50,7 @@ pub use source::SOURCE_CALL_FAILED;
 pub use tlsfront::TlsFront;
 pub use transport::{CLOSE_BOUND, CloseReport, Event, Transport};
 pub use waits::GuardEvent;
+pub use webprobe_plan::{
+    CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
+    FULL, LIGHT, WEBKIT,
+};
