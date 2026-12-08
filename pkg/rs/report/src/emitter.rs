@@ -169,13 +169,22 @@ impl<O: Write, E: Write> Emitter<O, E> {
         };
         let mut verdict = verdict;
         self.secrets.scrub(&mut verdict).map_err(io::Error::other)?;
-        let mut events: Vec<u8> = record
-            .events
-            .iter()
-            .flat_map(crate::json::ndjson_line)
-            .collect();
+        // A secret bound after an event was recorded must not survive in
+        // it: every stored event is scrubbed against the vault as it
+        // stands now, before it is encoded, and a failure ends the render.
+        let mut stored = record.events.clone();
+        let mut retained = record.retained.clone();
+        for event in stored.iter_mut().chain(retained.iter_mut()) {
+            self.secrets.scrub(event).map_err(io::Error::other)?;
+        }
+        let mut events: Vec<u8> = stored.iter().flat_map(crate::json::ndjson_line).collect();
         events.extend_from_slice(&crate::json::ndjson_line(&verdict));
-        let result = crate::json::document_bytes(&verdict, &record.retained);
+        let result = crate::json::document_bytes(&verdict, &retained);
+        // What is about to be written is what is read back: no secret's
+        // bytes may remain in either file.
+        if self.secrets.found_in(&events) || self.secrets.found_in(&result) {
+            return Err(io::Error::other(crate::RedactionFailed));
+        }
         let captures = match (&self.manifest, &verdict) {
             (Some(entries), _) => {
                 let mut entries = entries.clone();

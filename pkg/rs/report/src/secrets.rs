@@ -433,6 +433,24 @@ fn redact_value(value: &mut Value, secrets: &Secrets) -> Result<(), RedactionFai
             secrets.redact_text(name)?;
             redact_value(value, secrets)
         }),
+        // A number whose literal holds a secret's form is not a number
+        // any more: it becomes the redacted text.
+        Value::Int(number) => {
+            let mut text = number.to_string();
+            secrets.redact_text(&mut text)?;
+            if text != number.to_string() {
+                *value = Value::Str(text);
+            }
+            Ok(())
+        }
+        Value::Number(literal) => {
+            let mut text = literal.clone();
+            secrets.redact_text(&mut text)?;
+            if text != *literal {
+                *value = Value::Str(text);
+            }
+            Ok(())
+        }
         _ => Ok(()),
     }
 }

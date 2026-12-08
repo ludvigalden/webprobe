@@ -233,8 +233,14 @@ impl Step {
             !(artifact.kind == crate::record::ArtifactKind::Capture && artifact.rel == rel)
         });
         let held = self.detail.artifacts.len() != before;
-        if held && let Some(capture) = &mut self.detail.capture {
-            capture.withheld = true;
+        if held {
+            // The preview is the file's own first bytes: it goes with it.
+            self.detail.observed = None;
+            self.detail.observed_truncated = false;
+            if let Some(capture) = &mut self.detail.capture {
+                capture.withheld = true;
+                capture.inline = None;
+            }
         }
         held
     }
