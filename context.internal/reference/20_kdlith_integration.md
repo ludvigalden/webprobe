@@ -50,7 +50,14 @@ fragments from the caller's tree. webprobe therefore:
    so imports resolve against the caller's tree and provenance names a
    real path, and removes the copy afterwards.
 
-Revisit this when kdlith gains an import root for in-memory sources.
+The schema text, its digest and its compile live in the vet library
+(`pkg/rs/vet/src/schema.rs`); the binary writes the documents to a
+private directory and compiles them per read, and the library's
+`Reader` hook is how a reading reaches `vet`. Revisit this when kdlith
+gains an import root for in-memory sources: the pin bump that brings
+`Source.home` and embedded source trees moves the schema load and the
+read in memory inside the library, behind the same `Reader` and
+`VetRequest`.
 
 ## Imports and fragments
 

@@ -70,7 +70,7 @@ CHANGELOG.md                      relmap's markdown rendering of changelog/
 - **One limit table.** Every numeric bound the CLI enforces lives in
   `pkg/rs/plan/src/policy.rs`.
 - **Declared capabilities.** What a backend can do is data in
-  `pkg/rs/driver/src/declare.rs`, recorded from verified driver facts
+  `pkg/rs/plan/src/declare.rs`, recorded from verified driver facts
   and never probed at run time (`reference/30_browser_classes.md`).
 - **No product behavior.** webprobe ships no providers, prologues or
   product data; consumers plug in through providers and imported
