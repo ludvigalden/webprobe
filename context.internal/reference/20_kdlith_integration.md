@@ -57,10 +57,13 @@ digest of the documents (below). The policy a consumer may rely on:
   The plan's `Code::ALL` spellings and the exit each maps to are fixed
   within N; a fixture compares them with a committed list and fails when
   a spelling changes. A new code is added at the end of the table.
-- **The compatibility corpus proves the first rule.** `schema/compat/`
+- **The compatibility corpus proves the first rule.** `schema-compat/`
   holds the documents accepted under the current N; a fixture asserts
   each one stays accepted. A change that needs a corpus document edited
-  is a breaking change and so needs N+1.
+  is a breaking change and so needs N+1. It ships beside the schema,
+  not inside it: loam pins `path="schema"` at a tree digest, so
+  `schema/` holds exactly the published files and `schema --digest`
+  equals the digest of that directory (a fixture compares them).
 
 The digest is kdlith's canonical tree digest, `sha256:<hex>` over one
 line per file, `<hex sha256 of the bytes>  <name>\n`, in the byte order

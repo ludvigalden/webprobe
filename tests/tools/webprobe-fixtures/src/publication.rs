@@ -13,6 +13,8 @@
 //! - `check=refusals`: `schema` takes exactly one mode; `--out` never
 //!   writes into a non-empty directory, over a file, or over an
 //!   existing file, and leaves what stood there as it was.
+//! - `check=repo-digest`: the digest of the repository's `schema/` is
+//!   `schema --digest`; `mutate=extra-file` shows it can fail.
 //! - `check=roundtrip`: `kdlith vet` compiles the written-out schema
 //!   and vets documents under an unrelated project with
 //!   `--source webprobe=DIR`: an accepted document is accepted and a
@@ -65,6 +67,7 @@ pub(crate) fn one(
         Some("out") => out(inputs, dir, &mut problems)?,
         Some("refusals") => refusals(inputs, dir, &mut problems)?,
         Some("roundtrip") => roundtrip(inputs, suite, dir, &mut problems)?,
+        Some("repo-digest") => repo_digest(inputs, case, dir, &mut problems)?,
         Some("compat") => compat(suite, case, &mut problems)?,
         Some(other) => return Err(format!("check={other} is not a publication check")),
         None => return Err("a publication case needs check=<name>".to_owned()),
@@ -337,6 +340,81 @@ fn digest(inputs: &Inputs<'_>, dir: &Path, problems: &mut Vec<String>) -> Result
         &want,
     );
     Ok(format!("  {want} at version {version}"))
+}
+
+/// The digest `kdlith sources list` states for the directory `at`.
+fn tree_digest(dir: &Path, at: &Path) -> Result<String, String> {
+    let manifest = dir.join("tree.kdl");
+    fs::write(
+        &manifest,
+        format!("sources {{\n    source tree dir=\"{}\"\n}}\n", at.display()),
+    )
+    .map_err(|error| error.to_string())?;
+    let listed = kdlith(dir, dir, &["sources", "list", "--sources", "tree.kdl"])?;
+    if listed.exit != Some(0) {
+        return Err(format!(
+            "kdlith sources list {}: exit {:?}: {}",
+            at.display(),
+            listed.exit,
+            listed.stderr.trim()
+        ));
+    }
+    let listed = json(
+        listed.stdout.lines().next().unwrap_or(""),
+        "kdlith sources list",
+    )?;
+    listed["digest"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "kdlith sources list prints no digest".to_owned())
+}
+
+/// The repository's own `schema/` directory is the tree loam pins by
+/// digest, so its digest must be the one `schema --digest` states: the
+/// directory holds exactly the published files and nothing else.
+/// `mutate=extra-file` runs the same comparison over a copy of the
+/// directory with one more file, and passes only when the digests
+/// differ, which shows the check can fail.
+fn repo_digest(
+    inputs: &Inputs<'_>,
+    case: &Case,
+    dir: &Path,
+    problems: &mut Vec<String>,
+) -> Result<String, String> {
+    let want = webprobe(inputs, dir, &["schema", "--digest"], b"")?;
+    let want = want.stdout.trim().to_owned();
+    if !is_digest(&want) {
+        return Err(format!("schema --digest prints {want:?}"));
+    }
+    match case.option("mutate") {
+        None => {
+            let got = tree_digest(dir, inputs.schema)?;
+            expect(
+                problems,
+                "the digest of schema/",
+                &Value::String(got),
+                &want,
+            );
+        }
+        Some("extra-file") => {
+            let copy = dir.join("schema-copy");
+            make_dir(&copy)?;
+            for entry in fs::read_dir(inputs.schema).map_err(|error| error.to_string())? {
+                let entry = entry.map_err(|error| error.to_string())?;
+                if entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                    fs::copy(entry.path(), copy.join(entry.file_name()))
+                        .map_err(|error| error.to_string())?;
+                }
+            }
+            fs::write(copy.join("NOTES.md"), "not a published file\n")
+                .map_err(|error| error.to_string())?;
+            if tree_digest(dir, &copy)? == want {
+                problems.push("an extra file in schema/ does not move its digest".to_owned());
+            }
+        }
+        Some(other) => return Err(format!("mutate={other} is not `extra-file`")),
+    }
+    Ok(format!("  schema/ is {want}"))
 }
 
 fn expect(problems: &mut Vec<String>, what: &str, got: &Value, want: &str) {

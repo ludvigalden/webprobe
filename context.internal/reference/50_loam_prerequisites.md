@@ -102,7 +102,7 @@ Semantics, all fail-closed:
 **Refusal codes.** `extract-no-capture` (vet), `capture-below-min` (run, exit 3), `purpose-extract-not-needed` is deliberately absent (no nagging).
 
 **Acceptance fixtures.**
-- `schema/compat/extract-only.kdl` (the example above): exit 0.
+- `schema-compat/extract-only.kdl` (the example above): exit 0. The compatibility corpus lives in `schema-compat/`, beside the schema and not inside it, because loam pins `path="schema"` at a tree digest and `schema/` must hold exactly the 15 published files.
 - `vet/refusals/extract-no-capture.kdl` (purpose extract, only actions and optional reads): exit 2, `extract-no-capture`.
 - `vet/refusals/capture-only.kdl` unchanged: still `static-vacuous`.
 - `vet/refusals/extract-purpose-repeated.kdl`: `header-repeated`.
@@ -127,7 +127,7 @@ Semantics, all fail-closed:
    - **Cross-repo import:** loam's schema imports `$webprobe/webprobe.kdl as=wp` and lets `probe` appear under a loam node. This needs kdlith to allow an imported root node to be placed under a host node (a contribution-scope question, `60_contribution_scope.md`). Worth having for loam's formatter and editor support, but not on the critical path.
    Either way webprobe must guarantee: `probe` is self-contained (no reference outside the document except declared host reads); header items that touch the host (`root`, `import`, `serve`, host reads) are all listed in one table so a host can forbid them (see W3 policy); and a probe document parses identically regardless of the line it starts at.
 
-**Acceptance.** `webprobe schema --out` round-trips: `kdlith vet` over the output compiles with `--source webprobe=DIR` under an unrelated project; digest equality test between `schema --digest`, `hello.schema` and the digest computed with `kdlith sources`; fixture asserting a document accepted under schema version N fixtures stays accepted (the whole `tests/fixtures/vet/accept` set is the compatibility corpus; ship it as `schema/compat/`).
+**Acceptance.** `webprobe schema --out` round-trips: `kdlith vet` over the output compiles with `--source webprobe=DIR` under an unrelated project; digest equality test between `schema --digest`, `hello.schema` and the digest computed with `kdlith sources`; fixture asserting a document accepted under schema version N fixtures stays accepted (the whole `tests/fixtures/vet/accept` set is the compatibility corpus; ship it as `schema-compat/`).
 
 ### W3. `webprobe-vet`: a WASI-buildable vet library (L)
 

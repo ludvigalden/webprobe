@@ -67,9 +67,9 @@ struct Cli {
     /// The vet fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/vet")]
     suite: PathBuf,
-    /// The compatibility corpus: the documents `schema/compat/` ships,
+    /// The compatibility corpus: the documents `schema-compat/` holds, beside the schema,
     /// run as the vet suite's `accept` category
-    #[arg(long, value_name = "DIR", default_value = "schema/compat")]
+    #[arg(long, value_name = "DIR", default_value = "schema-compat")]
     compat: PathBuf,
     /// The repository's schema directory, which the publication cases
     /// compare `webprobe schema --out` with

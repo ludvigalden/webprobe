@@ -1,4 +1,4 @@
-# The documents of the compatibility corpus, `schema/compat/`, by their
+# The documents of the compatibility corpus, `schema-compat/`, by their
 # case names: each is accepted under the schema's current version and
 # stays a document of the corpus, accepted, for as long as that version
 # stands. A document is added by appending a line; one that must be

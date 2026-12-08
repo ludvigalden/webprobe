@@ -6,3 +6,5 @@ out-files.txt              0    -      check=out
 out-refusals.txt           0    -      check=refusals
 roundtrip.txt              0    -      check=roundtrip
 compat-documents.txt       0    -      check=compat
+repo-digest.txt             0    -      check=repo-digest
+repo-digest-extra-file      0    -      doc=repo-digest.txt check=repo-digest mutate=extra-file

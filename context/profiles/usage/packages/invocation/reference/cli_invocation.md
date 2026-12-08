@@ -87,7 +87,7 @@ What a consumer may rely on, for a schema `version="N"`:
   changes.
 - A deprecated construct stays accepted for one major.
 - Refusal-code spellings and exit codes are part of the contract.
-- Every document the compatibility corpus holds, `schema/compat/` in
+- Every document the compatibility corpus holds, `schema-compat/` in
   the webprobe repository, is accepted under every release of N.
 
 ## Flags on `run`

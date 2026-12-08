@@ -99,7 +99,7 @@ pub(crate) fn cases_with_compat(suite: &Path, compat: &Path) -> Result<Vec<Case>
 
 /// The category the compatibility corpus's cases are listed under, and
 /// the directory the harness's suite copy holds it in: the corpus is
-/// the single copy of the documents `schema/compat/` ships, read by
+/// the single copy of the documents `schema-compat/` holds, beside the schema, read by
 /// the vet suite as its `accept` lane.
 pub(crate) const COMPAT_CATEGORY: &str = "accept";
 

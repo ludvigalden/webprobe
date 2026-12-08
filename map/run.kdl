@@ -156,7 +156,7 @@ repo webprobe {
         // compatibility corpus, the vet suite's `accept` category; the
         // other directories under tests/fixtures are the other suites'.
         inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                "tests/fixtures/prune/**" "schema/**"
+                "tests/fixtures/prune/**" "schema/**" "schema-compat/**"
         run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" \
                 "--replay" "{capture.build.webprobe-report-replay}" "--kdlith" "{tool.kdlith}" \
                 "{cases}" {
@@ -179,11 +179,11 @@ repo webprobe {
     suite fixtures action=webprobe.fixtures {
         about "One case per row of the vet, report and prune manifests"
         root "tests/fixtures/vet" "tests/fixtures/report" "tests/fixtures/prune" \
-                "schema/compat"
+                "schema-compat"
         discover engine {
             run "{capture.build.webprobe-fixtures}" "--list"
             inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                    "tests/fixtures/prune/**" "schema/compat/**" \
+                    "tests/fixtures/prune/**" "schema-compat/**" \
                     "tests/tools/webprobe-fixtures/src/**"
         }
         select group max=25
