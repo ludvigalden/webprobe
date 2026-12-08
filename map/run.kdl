@@ -34,6 +34,22 @@ repo webprobe {
         }
         needs rust.build
     }
+    // The reservation sentence of the usage docs against the lease
+    // crate's class defaults.
+    action docfacts kind=lint {
+        about "Checks the usage docs state the lease class defaults"
+        on repo
+        attach "tools/xtask"
+        inputs "pkg/rs/lease/src/reserve.rs" \
+                "context/profiles/usage/packages/invocation/reference/queueing_and_leases.md"
+        check "{capture.build.xtask}" "docfacts" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask severity=error
+        }
+        needs rust.build
+    }
     // ---- fixture suites ----------------------------------------------------------
 
     // The suites print one verdict line per case: `pass  NAME`,

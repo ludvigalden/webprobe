@@ -26,7 +26,7 @@ resource budget, not by a fixed count.
 ## Reservations
 
 Each lease reserves memory and CPU. The defaults are per class: full
-768 MiB and 1 core, light 96 MiB and a quarter core. An engine selected
+640 MiB and 1.25 cores, light 64 MiB and 0.3 core. An engine selected
 with `--engine firefox|webkit` is a full-class renderer and leases with
 the full class's reservation; there is no engine-specific reservation.
 A document can
