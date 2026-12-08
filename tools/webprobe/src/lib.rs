@@ -61,6 +61,9 @@ const RUN_RECORDS: [&str; 4] = [
 pub(crate) enum SessionAbort {
     Cancelled,
     Deadline,
+    /// The command's own `deadline_ms` passed: the command fails with
+    /// `command-timeout`, and the session carries on.
+    CommandDeadline,
     No,
 }
 
@@ -118,6 +121,14 @@ impl Failure {
         )
     }
 
+    /// A session command's own `deadline_ms` passed while it ran.
+    pub(crate) fn command_timeout(target: &str) -> Self {
+        Self::coded(
+            Code::CommandTimeout,
+            format!("`{target}` ran past its deadline_ms"),
+        )
+    }
+
     /// The one-shot run's `timeout run-ms` whole-run budget ran out.
     pub(crate) fn run_timeout() -> Self {
         Self::coded(
@@ -145,6 +156,8 @@ impl Failure {
             SessionAbort::Cancelled
         } else if failure.message.starts_with("session-timeout: ") {
             SessionAbort::Deadline
+        } else if failure.code == Some(Code::CommandTimeout) {
+            SessionAbort::CommandDeadline
         } else {
             SessionAbort::No
         }

@@ -1,0 +1,7 @@
+# The client closes stdin without `close`: the session writes its
+# summary naming the end of input, releases the lease and exits 130
+# (interrupted, as a signal would end it).
+types hello,ready,result,summary
+statuses pass
+summary end="end-of-input"
+summary exit_code=130

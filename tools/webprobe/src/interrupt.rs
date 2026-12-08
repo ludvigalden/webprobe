@@ -59,6 +59,13 @@ pub(crate) struct Run {
     /// The command a session's client cancelled at the next step
     /// boundary, set by the reader thread, taken by the interpreter.
     pub(crate) session_cancel: Option<String>,
+    /// The command whose own `deadline_ms` passed while it ran, set by
+    /// its watchdog, taken by the interpreter at its next boundary.
+    pub(crate) session_command_deadline: Option<String>,
+    /// Commands the client cancelled before they started: the reader
+    /// notes them, and the loop answers each with an interrupted result
+    /// instead of running it.
+    pub(crate) session_precancelled: Vec<String>,
     /// The provider call a session's interpreter blocks on, with the
     /// channel the reader thread routes the client's `provide` answer
     /// onto; set by the interpreter, taken back when the call ends.
@@ -131,6 +138,8 @@ pub(crate) fn install() -> Result<Shared, String> {
         verdict: None,
         session_running: None,
         session_cancel: None,
+        session_command_deadline: None,
+        session_precancelled: Vec::new(),
         provider_answer: None,
         session_deadline: false,
         run_deadline: false,

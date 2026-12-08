@@ -95,13 +95,29 @@ The options are:
   `queued-min=<ms>` state what a `verb=run` case's lease did;
   `ticket-lock=yes` requires the run's ticket lock file to remain.
 
-After every `verb=run` case the ledger holds no grant or ticket
+After every `verb=run` or `verb=session` case the ledger holds no grant or ticket
 record; the run's grant lock exists exactly when it was granted; no
 revocation marker names it; the scope `run.json` names is gone; and
 `run.json` carries `grant` (its id is the run id, or null),
 `queued_ms`, `queue_outcome`, `class`, `class_source`,
 `peaks.memory_bytes` (a number exactly when granted), the exit code
 and `artifact_path`, the run directory.
+
+- `verb=session` runs `webprobe session` from the case's directory
+  with the case's document as its NDJSON command stream, under the
+  same lease checks as `verb=run`. `wire=<file>` names the file in the
+  case's directory that judges the events it writes, one expectation
+  per line: `types a,b,…` (those event types occur in that order),
+  `statuses a,b,…` (every result's status, exactly), `<type>[#n|#last]
+  <path>=<value>` (a dotted field of the first, nth or last event of
+  that type; the value is its JSON spelling, `~PREFIX` a string
+  prefix, `present` or `absent` the key itself), `lacks <text>` (raw
+  stdout must not hold it), `secret <text>` (absent from both streams
+  and the state tree) and `partition` (the meter scopes partition the
+  session's whole). `stdin=hold` keeps stdin open after the stream,
+  so the session must end itself (killed after 60 s);
+  `status-after=empty` runs `webprobe status --format json` over the
+  case's ledger afterwards and requires it to list no grant.
 
 A `verb=run` case names the binary its run resolves. The stand-ins in
 `run/bin/` (`chrome`, `lightpanda`) answer only from inside a

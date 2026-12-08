@@ -1,0 +1,5 @@
+# A `deadline_ms` that is no whole number is a protocol violation, never
+# a command with no deadline.
+types hello,ready,protocol-error,summary
+protocol-error reason="run deadline_ms is not a whole number from 1 to 86400000"
+summary end="protocol-error"

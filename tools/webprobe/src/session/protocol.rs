@@ -75,6 +75,7 @@ pub(super) enum In {
         providers: Vec<String>,
         level: Option<String>,
         timeout_ms: Option<u64>,
+        idle_timeout_ms: Option<u64>,
         ignore_https_errors: bool,
         guards: Guards,
         serve: Vec<(String, String)>,
@@ -84,12 +85,22 @@ pub(super) enum In {
         id: String,
         kdl: String,
         set: Vec<(String, String, bool)>,
+        deadline_ms: Option<u64>,
     },
     Op {
         id: String,
         op: String,
         args: Vec<(String, Value)>,
         children: Vec<Value>,
+        deadline_ms: Option<u64>,
+    },
+    /// Back to clean state between unrelated fetches: every page and
+    /// context closed, the jar, storage, routes and variables gone, the
+    /// browser and the lease kept. `keep_jar` is parsed so that asking
+    /// for it is refused by name, never ignored.
+    Reset {
+        id: String,
+        keep_jar: bool,
     },
     Vars {
         id: String,
@@ -157,16 +168,13 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
             },
         };
         let violation = matches!(message, Msg::Violation { .. } | Msg::Overflow { .. });
-        let is_cancel =
-            matches!(&message, Msg::Command(command) if matches!(**command, In::Cancel { .. }));
-        if violation || is_cancel {
-            // A desynchronised channel or a cancel stops the walk: the
-            // boundary flag first, then the token, so a wait that
-            // observes the trip always finds the flag that spells the
-            // failure.
-            let running = interrupt::lock(shared).session_running.clone();
-            if let Some(running) = running {
-                let mut run = interrupt::lock(shared);
+        if violation {
+            // A desynchronised channel stops the walk: the boundary flag
+            // first, then the token, so a wait that observes the trip
+            // always finds the flag that spells the failure. A cancel
+            // trips its own target in `parse`.
+            let mut run = interrupt::lock(shared);
+            if let Some(running) = run.session_running.clone() {
                 run.session_cancel = Some(running);
                 run.cancel.trip(webprobe_driver::CancelState::Cancel);
             }
@@ -264,26 +272,36 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
         };
     }
     if kind == "cancel" {
-        // A cancel is judged against the running command, not the
-        // seen-id set; its own id still must be fresh.
+        // A cancel names a command this session already read: the one
+        // running now is stopped at its next step boundary (or inside
+        // an armed wait); one still queued is noted, and the loop
+        // answers it as interrupted without running it; one already
+        // finished is past cancelling, and the cancel's own result says
+        // it applied to nothing. A target never read is a
+        // desynchronised channel. The cancel's own id must be fresh.
         let id = id_of(object)?;
         let target = object
             .get("target")
             .and_then(Value::as_str)
             .ok_or_else(|| "cancel names no target".to_owned())?
             .to_owned();
-        let running = interrupt::lock(shared).session_running.clone();
-        return match running {
-            Some(running) if running == target => {
-                if !seen.insert(id.clone()) {
-                    return Err(format!("the id {id:?} was already used"));
-                }
-                Ok(Msg::Command(Box::new(In::Cancel { id, target })))
-            }
-            _ => Err(format!(
-                "cancel names {target:?}, which is not the running command"
-            )),
-        };
+        if !seen.contains(&target) {
+            return Err(format!(
+                "cancel names {target:?}, which is no command this session read"
+            ));
+        }
+        if !seen.insert(id.clone()) {
+            return Err(format!("the id {id:?} was already used"));
+        }
+        let mut run = interrupt::lock(shared);
+        if run.session_running.as_deref() == Some(target.as_str()) {
+            run.session_cancel = Some(target.clone());
+            run.cancel.trip(webprobe_driver::CancelState::Cancel);
+        } else if !run.session_precancelled.contains(&target) {
+            run.session_precancelled.push(target.clone());
+        }
+        drop(run);
+        return Ok(Msg::Command(Box::new(In::Cancel { id, target })));
     }
     let id = id_of(object)?;
     if !seen.insert(id.clone()) {
@@ -343,7 +361,8 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 .get("level")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            timeout_ms: object.get("timeout_ms").and_then(Value::as_u64),
+            timeout_ms: positive_ms(object, "init", "timeout_ms")?,
+            idle_timeout_ms: positive_ms(object, "init", "idle_timeout_ms")?,
             ignore_https_errors: match object.get("ignore_https_errors") {
                 None => false,
                 Some(Value::Bool(flag)) => *flag,
@@ -375,6 +394,7 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 .ok_or_else(|| "run names no kdl".to_owned())?
                 .to_owned(),
             set: set_of(object.get("set"))?,
+            deadline_ms: positive_ms(object, "run", "deadline_ms")?,
             id,
         },
         "op" => In::Op {
@@ -396,6 +416,15 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default(),
+            deadline_ms: positive_ms(object, "op", "deadline_ms")?,
+            id,
+        },
+        "reset" => In::Reset {
+            keep_jar: match object.get("keep_jar") {
+                None => false,
+                Some(Value::Bool(flag)) => *flag,
+                Some(_) => return Err("reset keep_jar is no boolean".to_owned()),
+            },
             id,
         },
         "vars" => In::Vars {
@@ -414,6 +443,27 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
     };
     Ok(Msg::Command(Box::new(command)))
 }
+
+/// An optional millisecond bound: absent, or a whole number from 1 to
+/// [`MS_MAX`]. Anything else is a violation, never a silent default.
+fn positive_ms(
+    object: &serde_json::Map<String, Value>,
+    command: &str,
+    key: &str,
+) -> Result<Option<u64>, String> {
+    match object.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .filter(|ms| (1..=MS_MAX).contains(ms))
+            .map(Some)
+            .ok_or_else(|| format!("{command} {key} is not a whole number from 1 to {MS_MAX}")),
+    }
+}
+
+/// The longest any millisecond bound on the wire may be: 24 hours, the
+/// session's own lifetime ceiling.
+pub(super) const MS_MAX: u64 = 24 * 60 * 60 * 1000;
 
 /// The command id: a string of at most [`ID_MAX`] bytes.
 fn id_of(object: &serde_json::Map<String, Value>) -> Result<String, String> {

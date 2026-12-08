@@ -2,11 +2,13 @@
 //! per-command result, the session scope it binds into, and the whole
 //! session's records the exit and summary come from.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use webprobe_driver::{BrowserDriver as _, CdpPage};
@@ -54,6 +56,19 @@ impl Status {
             Status::Infra => 4,
             Status::Vacuous => 5,
             Status::Interrupted => 130,
+        }
+    }
+
+    /// The exit this status reports as, by the exit table's own name.
+    fn exit(self) -> Exit {
+        match self {
+            Status::Pass => Exit::Pass,
+            Status::Fail => Exit::Fail,
+            Status::Invalid => Exit::Invalid,
+            Status::Error => Exit::Error,
+            Status::Infra => Exit::Infra,
+            Status::Vacuous => Exit::Vacuous,
+            Status::Interrupted => Exit::Sigint,
         }
     }
 
@@ -161,7 +176,29 @@ pub(super) struct Runner<'a> {
     pub(super) command_sets: Vec<(String, String)>,
     pub(super) command_key: Option<String>,
     pub(super) is_run: bool,
+    /// The command in hand's own `deadline_ms`, when it set one.
+    pub(super) deadline_ms: Option<u64>,
+    /// The commands whose result said they were cancelled, so a
+    /// `cancel`'s own result can say whether it applied.
+    pub(super) cancelled: HashSet<String>,
+    /// The init certificate stance a `reset` re-opens the default
+    /// context under.
+    pub(super) ignore_https_errors: bool,
+    /// The session names a `reset` keeps: each init `serve` origin.
+    pub(super) serve_bindings: Vec<(String, String)>,
 }
+
+/// How often a provider callback's wait looks for a cancel or a
+/// deadline that ends it early.
+const PROVIDER_WAIT_SLICE: Duration = Duration::from_millis(200);
+
+/// The host path an inline jar's `load-cookies` step names. It is no
+/// file: the bytes come off the wire, and the step's own record says
+/// where they came from.
+const INLINE_JAR: &str = "(inline jar)";
+
+/// The op that loads a `webprobe-cookie-jar/1` object given inline.
+pub(super) const LOAD_COOKIES_JSON: &str = "load_cookies_json";
 
 impl Runner<'_> {
     /// The secret registry every emitter and the scan share.
@@ -196,9 +233,16 @@ impl Runner<'_> {
 
     /// One `run` command: bind its `set` values, then the segment
     /// pipeline.
-    pub(super) fn run(&mut self, id: &str, kdl: &str, set: &[(String, String, bool)]) -> Status {
+    pub(super) fn run(
+        &mut self,
+        id: &str,
+        kdl: &str,
+        set: &[(String, String, bool)],
+        deadline_ms: Option<u64>,
+    ) -> Status {
         self.command_started = Some(Instant::now());
         self.vault_mark = self.vault().generation();
+        self.deadline_ms = deadline_ms;
         self.is_run = true;
         self.command_key = None;
         self.command_secret = set.iter().any(|(_, _, secret)| *secret);
@@ -227,6 +271,18 @@ impl Runner<'_> {
         if !short.is_empty() {
             return self.invalid(id, &short);
         }
+        // A segment longer than a document may be is refused, as stdin
+        // past the cap is: `hello.max_document_bytes` is the bound.
+        if kdl.len() as u64 > webprobe_plan::policy::INPUT_MAX_BYTES {
+            return self.invalid(
+                id,
+                &[format!(
+                    "input-too-large: the segment holds {} bytes; a document may hold at most {}",
+                    kdl.len(),
+                    webprobe_plan::policy::INPUT_MAX_BYTES
+                )],
+            );
+        }
         for (name, value, secret) in set {
             if *secret {
                 self.vault()
@@ -234,7 +290,7 @@ impl Runner<'_> {
             }
             self.scope.bind(name, value, *secret);
         }
-        let status = self.segment(id, kdl);
+        let status = self.segment(id, kdl, None);
         if status == Status::Invalid {
             self.scope = before;
         }
@@ -249,21 +305,273 @@ impl Runner<'_> {
         op: &str,
         args: &[(String, Value)],
         children: &[Value],
+        deadline_ms: Option<u64>,
     ) -> Status {
         self.command_started = Some(Instant::now());
         self.vault_mark = self.vault().generation();
+        self.deadline_ms = deadline_ms;
         self.is_run = false;
         self.command_key = None;
+        if op == LOAD_COOKIES_JSON {
+            return self.load_cookies_json(id, args, children);
+        }
         match lower::op(&self.table, op, args, children) {
-            Ok(text) => self.segment(id, &text),
+            Ok(text) => self.segment(id, &text, None),
             Err(error) => self.invalid(id, &[format!("op {op:?}: {error}")]),
         }
+    }
+
+    /// `op load_cookies_json`: a `webprobe-cookie-jar/1` object given
+    /// inline as `args.jar`, loaded into the current context's jar the
+    /// way `load-cookies` loads a file. The jar never touches disk:
+    /// every non-empty value is bound as a secret before anything runs,
+    /// so the scrubber redacts it from every event and record; the
+    /// segment the run tree keeps names no file and holds no value; and
+    /// no host file is recorded. A value shorter than the secret floor
+    /// cannot be redacted safely, so it refuses the command.
+    fn load_cookies_json(
+        &mut self,
+        id: &str,
+        args: &[(String, Value)],
+        children: &[Value],
+    ) -> Status {
+        if !children.is_empty() {
+            return self.invalid(id, &[format!("op {LOAD_COOKIES_JSON:?} takes no children")]);
+        }
+        let mut jar = None;
+        for (name, value) in args {
+            match name.as_str() {
+                "jar" => jar = Some(value),
+                other => {
+                    return self.invalid(
+                        id,
+                        &[format!(
+                            "op {LOAD_COOKIES_JSON:?} takes no argument {other:?}"
+                        )],
+                    );
+                }
+            }
+        }
+        let Some(jar) = jar.filter(|jar| jar.is_object()) else {
+            return self.invalid(
+                id,
+                &[format!(
+                    "op {LOAD_COOKIES_JSON:?} needs `jar`, one jar object"
+                )],
+            );
+        };
+        let bytes = match serde_json::to_vec(jar) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return self.invalid(id, &[format!("op {LOAD_COOKIES_JSON:?}: {error}")]);
+            }
+        };
+        let writes = match crate::exec::jar::decode(&bytes) {
+            Ok(writes) => writes,
+            Err(why) => {
+                return self.invalid(
+                    id,
+                    &[format!(
+                        "op {LOAD_COOKIES_JSON:?}: the jar is refused: {why}"
+                    )],
+                );
+            }
+        };
+        let short: Vec<String> = writes
+            .iter()
+            .enumerate()
+            .filter(|(_, cookie)| {
+                !cookie.value.is_empty() && cookie.value.len() < webprobe_report::SECRET_FLOOR
+            })
+            .map(|(index, cookie)| {
+                format!(
+                    "op {LOAD_COOKIES_JSON:?}: cookie {index} holds a value of {} bytes; an \
+                     inline jar's values are secrets, and a secret needs at least {}",
+                    cookie.value.len(),
+                    webprobe_report::SECRET_FLOOR
+                )
+            })
+            .collect();
+        if !short.is_empty() {
+            return self.invalid(id, &short);
+        }
+        let vault = self.vault();
+        for (index, cookie) in writes.iter().enumerate() {
+            if !cookie.value.is_empty() {
+                vault.bind(
+                    &format!("{id}.jar.{index}"),
+                    webprobe_report::SecretSource::Param,
+                    &cookie.value,
+                );
+            }
+        }
+        let text = format!("load-cookies {}", webprobe_plan::quoted(INLINE_JAR));
+        self.segment(id, &text, Some(&bytes))
+    }
+
+    /// A command the client cancelled before it started: answered as
+    /// interrupted and cancelled, never run. Returns its result's
+    /// status when `id` was such a command.
+    pub(super) fn take_precancelled(&mut self, id: &str) -> Option<Status> {
+        let found = {
+            let mut run = interrupt::lock(self.shared);
+            match run
+                .session_precancelled
+                .iter()
+                .position(|target| target == id)
+            {
+                Some(at) => {
+                    run.session_precancelled.remove(at);
+                    true
+                }
+                None => false,
+            }
+        };
+        if !found {
+            return None;
+        }
+        self.command_started = Some(Instant::now());
+        self.vault_mark = self.vault().generation();
+        self.deadline_ms = None;
+        self.is_run = false;
+        self.command_key = None;
+        let reason = format!("cancelled: the client cancelled `{id}` before it started");
+        let status = self.result(
+            id,
+            Status::Interrupted,
+            reason.clone(),
+            json!({
+                "precedence_reason": reason,
+                "retryable": true,
+                "cancelled": true,
+            }),
+            0,
+        );
+        if status == Status::Interrupted {
+            self.cancelled.insert(id.to_owned());
+        }
+        Some(status)
+    }
+
+    /// A `cancel`'s own result, after its target's: `applied` says
+    /// whether the target's result was the cancelled one, or the target
+    /// had already finished. The browser is untouched, so clean state
+    /// stays what it was.
+    pub(super) fn cancel_ack(&mut self, id: &str, target: &str) -> Status {
+        self.command_started = Some(Instant::now());
+        self.vault_mark = self.vault().generation();
+        self.deadline_ms = None;
+        self.is_run = false;
+        self.command_key = None;
+        // Channel order put the target before this cancel, so whatever
+        // note the reader left for it is spent.
+        interrupt::lock(self.shared)
+            .session_precancelled
+            .retain(|pending| pending != target);
+        let applied = self.cancelled.contains(target);
+        let clean = self.clean;
+        let status = self.result(
+            id,
+            Status::Pass,
+            "cancel".to_owned(),
+            json!({
+                "precedence_reason": if applied { "cancel applied" } else { "cancel applied to nothing: the target had finished" },
+                "target": target,
+                "applied": applied,
+            }),
+            0,
+        );
+        // A cancel leaves the browser as it was; a transcript failure
+        // that made it infrastructure ends clean state with the rest.
+        if status == Status::Pass {
+            self.clean = clean;
+        }
+        status
+    }
+
+    /// One `reset`: every page and context closed, so the jar, storage,
+    /// routes, extra headers and init scripts go with them; the
+    /// session's variables back to the init `serve` origins alone. The
+    /// browser, the lease, the providers, the guards and the secret
+    /// registry stay. A successful reset puts the session back in clean
+    /// state. `keep_jar` is refused: a reset that kept the jar would
+    /// carry one fetch's cookies into the next unseen. A reset the
+    /// browser fails leaves state that cannot be trusted, so it ends
+    /// the session as infrastructure.
+    pub(super) fn reset(&mut self, id: &str, keep_jar: bool) -> Status {
+        self.command_started = Some(Instant::now());
+        self.vault_mark = self.vault().generation();
+        self.deadline_ms = None;
+        self.is_run = false;
+        self.command_key = None;
+        let started = Instant::now();
+        if keep_jar {
+            return self.invalid(
+                id,
+                &[
+                    "reset keep_jar is refused: a reset carries no cookie into the next fetch; \
+                   carry one on purpose with `set-cookie` or `op load_cookies_json`"
+                        .to_owned(),
+                ],
+            );
+        }
+        let reopened = match self.page.as_mut() {
+            None => Err("the session's browser is gone".to_owned()),
+            Some(page) => {
+                let closed = page.reset_contexts().map_err(|error| error.to_string());
+                // The next context opens under the init stance, as the
+                // first one did; an init that ignored certificate
+                // errors opens its default context again now.
+                page.set_context_policy(webprobe_driver::ContextPolicy {
+                    ignore_https_errors: self.ignore_https_errors,
+                    service_workers: None,
+                });
+                closed.and_then(|()| {
+                    if self.ignore_https_errors {
+                        page.open_named_context(None)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+        };
+        if let Err(why) = reopened {
+            return self.infra(id, Failure::infra(format!("reset: {why}")), started);
+        }
+        self.scope.reset();
+        for (name, origin) in &self.serve_bindings {
+            self.scope.bind(name, origin, false);
+        }
+        // What the previous command captured is no longer this
+        // command's: the reset's own result lists none.
+        self.command_captures.clear();
+        let elapsed = elapsed_ms(started);
+        let status = self.result(
+            id,
+            Status::Pass,
+            "reset".to_owned(),
+            json!({
+                "precedence_reason": "reset",
+                "bindings": self.scope.names(),
+                "captures": [],
+            }),
+            elapsed,
+        );
+        // Clean state again, unless the result itself failed (a
+        // transcript failure or a leak an earlier line held).
+        if status == Status::Pass {
+            self.clean = true;
+        }
+        status
     }
 
     /// One `vars` command: read bindings back, their secrets redacted.
     pub(super) fn vars(&mut self, id: &str, names: &[String]) -> Status {
         self.command_started = Some(Instant::now());
         self.vault_mark = self.vault().generation();
+        self.deadline_ms = None;
         self.is_run = false;
         self.command_key = None;
         let vault = self.vault();
@@ -292,7 +600,7 @@ impl Runner<'_> {
     /// The segment pipeline both `run` and `op` walk: persist, accept,
     /// vet against the session's root, execute against the live
     /// browser, and decide the command.
-    fn segment(&mut self, id: &str, text: &str) -> Status {
+    fn segment(&mut self, id: &str, text: &str, inline_jar: Option<&[u8]>) -> Status {
         self.ordinal += 1;
         let started = Instant::now();
         let name = format!("{:04}-{}.kdl", self.ordinal, file_word(id));
@@ -409,7 +717,15 @@ impl Runner<'_> {
             .filter(|name| !self.scope.secret(name))
             .filter_map(|name| self.scope.rendered(&name).map(|value| (name, value)))
             .collect();
-        let hosts = match exec::host::read(&program, &self.root, &carried) {
+        let read = match inline_jar {
+            Some(bytes) => Ok(exec::host::HostReads::inline_jar(
+                &program.body,
+                INLINE_JAR,
+                bytes,
+            )),
+            None => exec::host::read(&program, &self.root, &carried),
+        };
+        let hosts = match read {
             Ok(hosts) => hosts,
             Err(refusals) => {
                 let said: Vec<String> = refusals
@@ -550,15 +866,79 @@ impl Runner<'_> {
             front: None,
             capture_storage: self.capture_storage,
         };
-        interrupt::lock(self.shared).session_running = Some(id.to_owned());
-        // A stale trip from an earlier command must not cut this one's
-        // waits short: the cell resets the moment the command runs.
-        interrupt::lock(self.shared).cancel.reset();
+        {
+            let mut run = interrupt::lock(self.shared);
+            run.session_running = Some(id.to_owned());
+            // A stale trip from an earlier command must not cut this
+            // one's waits short: the cell resets the moment the command
+            // runs.
+            run.cancel.reset();
+            // A cancel that arrived while the command was still being
+            // vetted names it as queued: it applies now, at the first
+            // boundary.
+            if let Some(at) = run
+                .session_precancelled
+                .iter()
+                .position(|target| target == id)
+            {
+                run.session_precancelled.remove(at);
+                run.session_cancel = Some(id.to_owned());
+                run.cancel.trip(webprobe_driver::CancelState::Cancel);
+            }
+        }
+        // The command's own deadline counts from when the command
+        // started (it was taken off the queue, before vetting); what is
+        // left of it arms a watchdog that ends with the walk.
+        let watchdog = match self.deadline_ms {
+            None => None,
+            Some(ms) => {
+                let spent = self
+                    .command_started
+                    .map_or(Duration::ZERO, |at| at.elapsed());
+                match arm_deadline(
+                    self.shared,
+                    id,
+                    Duration::from_millis(ms).saturating_sub(spent),
+                ) {
+                    Ok(stop) => Some(stop),
+                    Err(failure) => {
+                        interrupt::lock(self.shared).session_running = None;
+                        return self.infra(id, failure, started);
+                    }
+                }
+            }
+        };
         let walked = match self.page.as_mut() {
             Some(page) => exec::execute_segment(&mut execution, page, &mut self.scope),
             None => Err(Failure::infra("the session's browser is gone".to_owned())),
         };
-        interrupt::lock(self.shared).session_running = None;
+        drop(watchdog);
+        let overran = {
+            // Whatever reached this command after its last boundary is
+            // spent with it: no flag it left may cut the next one short.
+            let mut run = interrupt::lock(self.shared);
+            run.session_running = None;
+            if run.session_cancel.as_deref() == Some(id) {
+                run.session_cancel = None;
+            }
+            let flagged = run.session_command_deadline.as_deref() == Some(id);
+            if flagged {
+                run.session_command_deadline = None;
+            }
+            flagged
+                || self.deadline_ms.is_some_and(|ms| {
+                    self.command_started
+                        .is_some_and(|at| at.elapsed() >= Duration::from_millis(ms))
+                })
+        };
+        // The deadline is checked at each step boundary, so a last step
+        // that outlived it (a long navigation, a provider call) ends the
+        // walk as if it had passed: the command fails closed as
+        // `command-timeout`, never `pass`.
+        let walked = match walked {
+            Ok(_) if overran => Err(Failure::command_timeout(id)),
+            other => other,
+        };
         if let Some(page) = self.page.as_mut() {
             page.park_current();
         }
@@ -590,23 +970,35 @@ impl Runner<'_> {
                 // A read-back that withheld files before the failure still
                 // applies to the session's own records.
                 let _ = self.withhold_files();
-                let status = match Failure::session_abort(&failure) {
-                    crate::SessionAbort::Cancelled | crate::SessionAbort::Deadline => {
-                        Status::Interrupted
+                let abort = Failure::session_abort(&failure);
+                let (status, cause) = match abort {
+                    crate::SessionAbort::Cancelled => (Status::Interrupted, None),
+                    crate::SessionAbort::Deadline => {
+                        (Status::Interrupted, Some(Code::SessionTimeout))
                     }
-                    crate::SessionAbort::No => Status::Infra,
+                    // The command's own deadline is a timeout like any
+                    // other: an error of that command, and the session
+                    // carries on.
+                    crate::SessionAbort::CommandDeadline => {
+                        (Status::Error, Some(Code::CommandTimeout))
+                    }
+                    crate::SessionAbort::No => (Status::Infra, None),
                 };
+                let cancelled = abort == crate::SessionAbort::Cancelled;
                 let message = failure.message.clone();
-                self.result(
-                    id,
-                    status,
-                    message.clone(),
-                    json!({
-                        "precedence_reason": message,
-                        "retryable": failure.retryable(failure.exit.retryable_default()),
-                    }),
-                    elapsed,
-                )
+                let mut extra = json!({
+                    "precedence_reason": message,
+                    "retryable": failure.retryable(failure.exit.retryable_default()),
+                    "cancelled": cancelled,
+                });
+                if let Some(code) = cause {
+                    extra["cause"] = json!(code.spelling());
+                }
+                let status = self.result(id, status, message.clone(), extra, elapsed);
+                if cancelled && status == Status::Interrupted {
+                    self.cancelled.insert(id.to_owned());
+                }
+                status
             }
         }
     }
@@ -837,6 +1229,8 @@ impl Runner<'_> {
             "leaked_earlier": leaked,
             "status": status.spelling(),
             "code": status.code(),
+            "exit_name": status.exit().name(),
+            "cancelled": false,
             "duration_ms": duration_ms,
             "retryable": matches!(status, Status::Infra | Status::Interrupted),
         });
@@ -844,6 +1238,11 @@ impl Runner<'_> {
             for (name, value) in source {
                 target.insert(name.clone(), value.clone());
             }
+        }
+        // Only a result that is still interrupted says it was cancelled:
+        // one the transcript turned into a failure says what it is.
+        if status != Status::Interrupted {
+            body["cancelled"] = json!(false);
         }
         if let Some(meters) = meters
             && let Ok(value) = serde_json::from_str(&webprobe_report::meters_object(&meters))
@@ -996,6 +1395,9 @@ pub(super) enum Abort {
     Deadline,
     /// A wire line could not be redacted and was withheld.
     Redaction,
+    /// No command arrived within `init.idle_timeout_ms`: a clean end,
+    /// judged over the commands like `close`.
+    Idle,
 }
 
 /// The session's provider transport: a claimed name goes to the client
@@ -1055,16 +1457,41 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
         // `recv_deadline` is unstable; the remaining time is the stable
         // spelling of the same bound, and `recv_timeout` never wakes
         // spuriously.
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let answered = if remaining.is_zero() {
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        } else {
-            recv.recv_timeout(remaining)
+        // The wait goes in slices, so a cancel of the running command,
+        // its own `deadline_ms` or the session's timeout ends it within
+        // a slice instead of at the call's own deadline.
+        let mut ended = None;
+        let answered = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+            }
+            match recv.recv_timeout(remaining.min(PROVIDER_WAIT_SLICE)) {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                other => break other,
+            }
+            let run = interrupt::lock(self.shared);
+            let mine = |flag: &Option<String>| flag.is_some() && *flag == command;
+            if run.session_deadline {
+                ended = Some("the session's timeout passed");
+            } else if mine(&run.session_command_deadline) {
+                ended = Some("the command's deadline_ms passed");
+            } else if mine(&run.session_cancel) {
+                ended = Some("the client cancelled the command");
+            }
+            if ended.is_some() {
+                break Err(std::sync::mpsc::RecvTimeoutError::Timeout);
+            }
         };
         interrupt::lock(self.shared).provider_answer = None;
-        match answered {
-            Ok(answer) => webprobe_provider::callback::outcome_of(&id, answer),
-            Err(_) => webprobe_provider::Outcome::Timeout(format!(
+        match (answered, ended) {
+            (Ok(answer), _) => webprobe_provider::callback::outcome_of(&id, answer),
+            // The interpreter folds this into the abort the flag names.
+            (Err(_), Some(why)) => webprobe_provider::Outcome::Timeout(format!(
+                "the wait for a provide for `{}` ended: {why}",
+                call.provider
+            )),
+            (Err(_), None) => webprobe_provider::Outcome::Timeout(format!(
                 "the client answered no provide for `{}` within {} ms",
                 call.provider, call.timeout_ms
             )),
@@ -1107,7 +1534,7 @@ pub(super) fn session_exit(
 ) -> (Exit, String, Option<webprobe_report::Code>) {
     let mut raised: Vec<(Exit, String)> = Vec::new();
     match abort {
-        Abort::None => {}
+        Abort::None | Abort::Idle => {}
         Abort::Protocol(reason) => raised.push((Exit::Usage, reason.clone())),
         Abort::InputTooLarge => raised.push((
             Exit::Infra,
@@ -1160,6 +1587,33 @@ pub(super) fn session_exit(
         None
     };
     (winner.0, winner.1, code)
+}
+
+/// Arm a command's own deadline: past `after`, if the command is still
+/// the running one, its flag is set and the cancellation cell trips, so
+/// the walk ends at its next boundary or armed wait with
+/// `command-timeout`. Dropping the returned sender disarms it at once.
+fn arm_deadline(
+    shared: &Shared,
+    id: &str,
+    after: Duration,
+) -> Result<std::sync::mpsc::Sender<()>, Failure> {
+    let (stop, stopped) = std::sync::mpsc::channel::<()>();
+    let watched = std::sync::Arc::clone(shared);
+    let target = id.to_owned();
+    std::thread::Builder::new()
+        .name("webprobe-command-deadline".to_owned())
+        .spawn(move || {
+            if let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(after) {
+                let mut run = interrupt::lock(&watched);
+                if run.session_running.as_deref() == Some(target.as_str()) {
+                    run.session_command_deadline = Some(target);
+                    run.cancel.trip(webprobe_driver::CancelState::Deadline);
+                }
+            }
+        })
+        .map(|_| stop)
+        .map_err(|error| Failure::infra(format!("session: the command deadline: {error}")))
 }
 
 /// A command id as one path word.

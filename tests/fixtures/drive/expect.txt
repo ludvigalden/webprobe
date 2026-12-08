@@ -846,7 +846,7 @@ session-serve-outside     mode=session doc=session-serve-outside exit=2 skip-rec
 session-provider-callback       mode=session doc=provider-callback exit=0 events=hello,ready,provider_call,step,result,summary statuses=pass provide={"word":"text=hi"}
 session-provider-timeout        mode=session doc=provider-callback-timeout exit=4 events=hello,ready,provider_call,result,summary statuses=infra
 session-protocol-error     mode=session doc=protocol-error exit=6 events=hello,ready,accepted,protocol-error statuses=pass
-session-eof-release        mode=session doc=eof-release exit=130 events=hello,ready,summary
+session-eof-release        mode=session doc=eof-release exit=130 events=hello,ready,summary stdout="end":"end-of-input" status-after=released
 session-line-overflow      mode=session doc=line-overflow exit=4 overflow=1 events=hello,ready,protocol-error
 # The init-declared wall-clock budget runs out under a running command:
 # the command's result is interrupted and the session ends exit 3,
@@ -929,3 +929,36 @@ session-capture-late-secret-events-summary mode=session doc=capture-late-secret-
 session-late-secret-below-level-light mode=session doc=late-secret-below-level exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=hit( tree-secret=Exec%20fixture
 session-late-secret-accepted-light mode=session doc=late-secret-accepted exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=amber-cobalt-prism
 session-capture-read-then-run-light mode=session doc=capture-read-then-run exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=hit(
+# The session wire for a long-lived host (W6). `reset` between unrelated
+# fetches: a cookie set before it is gone after it, and so are the
+# session's variables, while the browser and the lease stay; the run
+# after a reset starts from clean state again, so it carries a
+# cache_key, and every result's meters partition the whole.
+session-reset-isolation-light mode=session doc=reset-isolation exit=3 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,invalid
+session-reset-isolation-full  mode=session doc=reset-isolation class=full exit=3 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,invalid
+session-meters-per-command-light mode=session doc=meters-per-command exit=0 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,pass meters=reset
+session-meters-per-command-full  mode=session doc=meters-per-command class=full exit=0 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,pass meters=reset
+# A cancel of the running command answers it interrupted and cancelled
+# within the bound; a command past its own `deadline_ms` fails
+# `command-timeout` (exit 3, retryable) in an armed wait far shorter
+# than the wait's own timeout; the next command passes, so the session
+# stays usable after both. The cancel arrives after `close` was read,
+# so its own result is never owed.
+session-cancel-deadline-light mode=session doc=cancel-deadline cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,accepted,result,accepted,result,accepted,result,summary statuses=interrupted,error,pass stdout="cancelled":true
+session-cancel-deadline-full  mode=session doc=cancel-deadline class=full cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,accepted,result,accepted,result,accepted,result,summary statuses=interrupted,error,pass stdout="cancelled":true
+# A provider callback the client never answers, under a 20 s call
+# timeout: a cancel ends the wait within a slice (interrupted,
+# cancelled), and a command's own `deadline_ms` ends it as
+# `command-timeout`, never the provider's infrastructure timeout; the
+# session stays usable after both.
+session-cancel-provider-light mode=session doc=cancel-provider cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,provider_call,result,provider_call,result,result,summary statuses=interrupted,error,pass stdout="cancelled":true
+session-cancel-provider-full  mode=session doc=cancel-provider class=full cancel=w1 prompt_ms=2000 exit=3 codes=command-timeout events=hello,ready,provider_call,result,provider_call,result,result,summary statuses=interrupted,error,pass stdout="cancelled":true
+# No command within `idle_timeout_ms`, stdin held open: the session ends
+# itself, names `idle-timeout` in its summary, is judged like `close`,
+# and `webprobe status` no longer lists its grant.
+session-idle-release-light mode=session doc=idle-release hold=1 exit=0 events=hello,ready,accepted,result,summary statuses=pass stdout="end":"idle-timeout" status-after=released
+session-idle-release-full  mode=session doc=idle-release class=full hold=1 exit=0 events=hello,ready,accepted,result,summary statuses=pass stdout="end":"idle-timeout" status-after=released
+# `op load_cookies_json`: the jar arrives inline, its cookie reaches the
+# context's jar, and its value reaches neither stream nor the run tree.
+session-load-cookies-inline-light mode=session doc=load-cookies-inline exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline
+session-load-cookies-inline-full  mode=session doc=load-cookies-inline class=full exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline

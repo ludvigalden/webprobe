@@ -293,6 +293,46 @@ impl CdpPage {
         first.map_or(Ok(()), |error| Err(backend(error)))
     }
 
+    /// A session's `reset`: close every context it holds, each one's
+    /// pages first, so the jar, storage, routes, extra headers, init
+    /// scripts and viewport that belonged to them go too, and forget
+    /// the per-page state a later segment would otherwise inherit. The
+    /// browser process, its frozen certificate stance and its network
+    /// counter stay. Every context is tried; the first failure answers.
+    pub fn reset_contexts(&mut self) -> Result<(), PageError> {
+        self.park_current_into_context();
+        let mut first = None;
+        while !self.contexts.is_empty() {
+            self.current = self.contexts.len() - 1;
+            if let Err(error) = self.close_context_impl() {
+                first.get_or_insert(error);
+            }
+        }
+        self.current = 0;
+        self.current_name = None;
+        self.responses = None;
+        self.download = None;
+        self.popup = None;
+        self.frames.clear();
+        self.pointer = (0.0, 0.0);
+        self.watch.clear();
+        self.console.clear();
+        self.console_lines.clear();
+        self.net = None;
+        self.net_error = None;
+        self.requests = None;
+        self.last_download = None;
+        self.inspector_sheet = None;
+        self.css_on = false;
+        // The document responses a `source=#true` read looked up belong
+        // to the closed pages; the next read arms its watch afresh.
+        self.source = None;
+        // A popup the old contexts opened is no stray of the next
+        // fetch's pages.
+        self.forget_popups();
+        first.map_or(Ok(()), Err)
+    }
+
     /// Open one page of the current context, or re-enter the live page
     /// `name` names. The context's routes, extra headers and viewport
     /// apply at open. Returns whether an existing page was re-entered.

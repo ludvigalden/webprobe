@@ -1,0 +1,7 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"load-cookies-inline","level":"trace"}
+{"v":1,"id":"c2","type":"op","op":"load_cookies_json","args":{"jar":{"format":"webprobe-cookie-jar/1","cookies":[{"name":"wp-a","value":"inline-cookie-secret-a","domain":"site.example.test","path":"/"},{"name":"wp-b","value":"inline-cookie-secret-b","domain":".example.test","path":"/","expires":4102444800}]}}}
+{"v":1,"id":"c3","type":"run","kdl":"cookies as=jar\nexpect \"${jar.count}\" eq 2"}
+{"v":1,"id":"c4","type":"op","op":"load_cookies_json","args":{"jar":{"format":"webprobe-cookie-jar/1","cookies":[{"name":"wp-short","value":"abc","domain":"site.example.test"}]}}}
+{"v":1,"id":"c5","type":"op","op":"load_cookies_json","args":{"jar":{"format":"other/1","cookies":[]}}}
+{"v":1,"id":"c6","type":"op","op":"load_cookies_json","args":{"jar":"not an object"}}
+{"v":1,"id":"c7","type":"close"}

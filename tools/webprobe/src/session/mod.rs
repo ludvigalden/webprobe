@@ -20,7 +20,7 @@ use crate::lease::Sampler;
 use crate::run::{LEASE_TIMEOUT_MAX_MS, LeaseStart};
 use crate::session::commands::{Abort, Runner, Status, session_exit};
 use crate::session::events::Wire;
-use crate::session::protocol::{In, Msg};
+use crate::session::protocol::{In, LINE_CAP, MS_MAX, Msg};
 use crate::{Failure, input};
 
 mod commands;
@@ -30,6 +30,29 @@ mod protocol;
 
 /// The session's wall-clock default: half an hour.
 const TIMEOUT_DEFAULT_MS: u64 = 30 * 60 * 1000;
+
+/// The protocol a host matches before it sends `init`: the wire's
+/// name and major version. A host that speaks another refuses the
+/// session at `hello`.
+pub(crate) const PROTOCOL: &str = "webprobe-session/1";
+
+/// What this build's wire offers, for a host to check at `hello`.
+/// `net.counters` names the build's counter; whether the launched
+/// engine declares it is `ready.browser.net_counters`.
+const CAPABILITIES: [&str; 12] = [
+    "kdl",
+    "ops",
+    "providers.callback",
+    "meters",
+    "captures.artifacts",
+    "reset",
+    "purpose.extract",
+    "net.counters",
+    "cancel.queued",
+    "deadline",
+    "idle_timeout",
+    "cookies.inline",
+];
 
 /// How long the command loop waits on the reader between checks of the
 /// deadline and the wire.
@@ -94,11 +117,16 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
         "hello",
         None,
         json!({
+            "protocol": PROTOCOL,
             "versions": [1],
             "webprobe": env!("CARGO_PKG_VERSION"),
             "schema": schema_digest(),
-            "capabilities": ["kdl", "ops", "providers.callback"],
+            "capabilities": CAPABILITIES,
             "max_inline_capture_bytes": webprobe_report::INLINE_CAPTURE_MAX_BYTES,
+            "max_line_bytes": LINE_CAP,
+            "max_document_bytes": webprobe_plan::policy::INPUT_MAX_BYTES,
+            "max_session_ms": MS_MAX,
+            "default_session_ms": TIMEOUT_DEFAULT_MS,
         }),
         &vault,
     );
@@ -128,6 +156,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 providers,
                 level,
                 timeout_ms,
+                idle_timeout_ms,
                 ignore_https_errors,
                 guards,
                 serve,
@@ -143,6 +172,7 @@ pub(crate) fn session(args: SessionArgs, shared: &Shared) -> Exit {
                 providers,
                 level,
                 timeout_ms,
+                idle_timeout_ms,
                 ignore_https_errors,
                 guards,
                 serve,
@@ -217,6 +247,10 @@ struct Init {
     providers: Vec<String>,
     level: Option<String>,
     timeout_ms: Option<u64>,
+    /// How long the session waits for a command between commands
+    /// before it ends itself and releases the lease; `None` waits for
+    /// the session's own deadline.
+    idle_timeout_ms: Option<u64>,
     /// The certificate stance of the session's default context, and so
     /// of its one browser process: every later context must match it.
     ignore_https_errors: bool,
@@ -510,8 +544,45 @@ fn run_session(
         });
         (reading, meters)
     };
+    // The browser the session launched, as resolved and as it
+    // answered, and the reservation the grant holds with its origin.
+    let browser = {
+        let pin = resolved.pin();
+        let identity = page.identity();
+        json!({
+            "class": lease_class.spelling(),
+            "engine": pin.map_or(
+                match lease_class {
+                    Class::Full => "chromium",
+                    Class::Light => "lightpanda",
+                },
+                |(engine, _, _)| engine,
+            ),
+            "version": pin.map_or(identity.version.as_str(), |(_, version, _)| version),
+            "variant": pin.and_then(|(_, _, variant)| variant),
+            "source": resolved.source.spelling(),
+            "verified": identity.verified,
+            "net_counters": page.net_counts().is_some(),
+        })
+    };
+    let reservation =
+        interrupt::lock(shared)
+            .meters
+            .reservation
+            .map_or(json!(null), |reservation| {
+                json!({
+                    "mem_mib": reservation.mem_mib,
+                    "millicores": reservation.millicores,
+                    "origin": reservation.origin.spelling(),
+                    "cpu_origin": reservation.cpu_origin.spelling(),
+                })
+            });
     let mut ready = json!({
         "grant": grant,
+        "browser": browser,
+        "reservation": reservation,
+        "timeout_ms": timeout_ms,
+        "idle_timeout_ms": init.idle_timeout_ms,
         "artifacts": tree.path().to_string_lossy(),
     });
     if let Some(meters) = &launch_meters
@@ -593,14 +664,25 @@ fn run_session(
         command_sets: Vec::new(),
         command_key: None,
         is_run: false,
+        deadline_ms: None,
+        cancelled: std::collections::HashSet::new(),
+        ignore_https_errors: init.ignore_https_errors,
+        serve_bindings: serves
+            .iter()
+            .map(|handle| (handle.name.clone(), handle.origin.clone()))
+            .collect(),
     };
     // Each serve's origin is a persisted session name: a segment
     // reaches it as `${name}`, and `vars` reads it back.
     runner.meter_cursor = launch_reading;
-    for handle in &serves {
-        runner.scope.bind(&handle.name, &handle.origin, false);
+    for (name, origin) in runner.serve_bindings.clone() {
+        runner.scope.bind(&name, &origin, false);
     }
     let mut abort = Abort::None;
+    // How the session ended, as the summary names it.
+    let mut end = "close";
+    // When the last command ended (or `ready`): the idle clock.
+    let mut idle_since = Instant::now();
     loop {
         if interrupt::arrived() {
             // The watcher records and ends the process; this thread
@@ -608,64 +690,90 @@ fn run_session(
             interrupt::yield_to_watcher();
         }
         if runner.wire.broken().is_some() {
-            abort = if runner.wire.redaction_failed() {
-                Abort::Redaction
+            if runner.wire.redaction_failed() {
+                abort = Abort::Redaction;
+                end = "infra";
             } else {
-                Abort::SignalLike
-            };
+                abort = Abort::SignalLike;
+                end = "broken-pipe";
+            }
             break;
         }
         if interrupt::lock(shared).session_deadline {
             abort = Abort::Deadline;
+            end = "session-timeout";
             break;
         }
         match recv.recv_timeout(POLL) {
-            Ok(Msg::Command(command)) => match *command {
-                In::Init { .. } => {
-                    abort = Abort::Protocol("init arrives twice".to_owned());
+            Ok(Msg::Command(command)) => {
+                // A command the client cancelled while it queued is
+                // answered without running.
+                if let Some(id) = queued_id(&command)
+                    && let Some(status) = runner.take_precancelled(id)
+                {
+                    idle_since = Instant::now();
+                    if status == Status::Infra {
+                        end = "infra";
+                        break;
+                    }
+                    continue;
+                }
+                let status = match *command {
+                    In::Init { .. } => {
+                        abort = Abort::Protocol("init arrives twice".to_owned());
+                        end = "protocol-error";
+                        break;
+                    }
+                    In::Run {
+                        id,
+                        kdl,
+                        set,
+                        deadline_ms,
+                    } => runner.run(&id, &kdl, &set, deadline_ms),
+                    In::Op {
+                        id,
+                        op,
+                        args,
+                        children,
+                        deadline_ms,
+                    } => runner.op(&id, &op, &args, &children, deadline_ms),
+                    In::Vars { id, names } => runner.vars(&id, &names),
+                    In::Reset { id, keep_jar } => runner.reset(&id, keep_jar),
+                    In::Cancel { id, target } => runner.cancel_ack(&id, &target),
+                    In::Close => break,
+                };
+                // The idle clock starts again when the command ends.
+                idle_since = Instant::now();
+                if status == Status::Infra {
+                    // Session-fatal: the summary and release still run,
+                    // and the records carry the infra.
+                    end = "infra";
                     break;
                 }
-                In::Run { id, kdl, set } => {
-                    if runner.run(&id, &kdl, &set) == Status::Infra {
-                        // Session-fatal: the summary and release still
-                        // run, and the records carry the infra.
-                        break;
-                    }
-                }
-                In::Op {
-                    id,
-                    op,
-                    args,
-                    children,
-                } => {
-                    if runner.op(&id, &op, &args, &children) == Status::Infra {
-                        break;
-                    }
-                }
-                In::Vars { id, names } => {
-                    if runner.vars(&id, &names) == Status::Infra {
-                        break;
-                    }
-                }
-                In::Cancel { id, target } => {
-                    // The reader applied the cancel against the running
-                    // command, whose result then said interrupted; the
-                    // ids are kept here only so the arm names them.
-                    let _ = (id, target);
-                }
-                In::Close => break,
-            },
+            }
             Ok(Msg::Eof) => {
                 abort = Abort::SignalLike;
+                end = "end-of-input";
                 break;
             }
             Ok(Msg::Answered) => continue,
+            Err(RecvTimeoutError::Timeout)
+                if init
+                    .idle_timeout_ms
+                    .is_some_and(|ms| idle_since.elapsed() >= Duration::from_millis(ms)) =>
+            {
+                abort = Abort::Idle;
+                end = "idle-timeout";
+                break;
+            }
             Ok(Msg::Violation { reason, .. }) => {
                 abort = Abort::Protocol(reason);
+                end = "protocol-error";
                 break;
             }
             Ok(Msg::Overflow { .. }) => {
                 abort = Abort::InputTooLarge;
+                end = "input-too-large";
                 break;
             }
             Err(RecvTimeoutError::Timeout) => continue,
@@ -673,11 +781,12 @@ fn run_session(
                 // The reader ended without a word: treat its silence
                 // as end of input, never as a free continuation.
                 abort = Abort::SignalLike;
+                end = "end-of-input";
                 break;
             }
         }
     }
-    finish(runner, abort, serves, sampler, queued_ms, started)
+    finish(runner, abort, end, serves, sampler, queued_ms, started)
 }
 
 /// One session end: emit what the end owes (a protocol error when the
@@ -686,6 +795,7 @@ fn run_session(
 fn finish(
     mut runner: Runner<'_>,
     abort: Abort,
+    end: &str,
     serves: Vec<webprobe_ext::serve::Handle>,
     sampler: Result<Sampler, Failure>,
     queued_ms: u64,
@@ -792,7 +902,8 @@ fn finish(
         ended = amend(ended, why);
     }
     match runner.summary_body(ended.0, &ended.1, meta, whole) {
-        Ok(body) => {
+        Ok(mut body) => {
+            body["end"] = json!(end);
             let _ = runner.wire.event("summary", None, body, &vault);
         }
         Err(why) => ended = amend(ended, why),
@@ -1109,6 +1220,17 @@ fn decide(
     exit
 }
 
+/// The id of a command that may sit in the queue behind another, and so
+/// be cancelled before it starts.
+fn queued_id(command: &In) -> Option<&str> {
+    match command {
+        In::Run { id, .. } | In::Op { id, .. } | In::Vars { id, .. } | In::Reset { id, .. } => {
+            Some(id)
+        }
+        In::Init { .. } | In::Cancel { .. } | In::Close => None,
+    }
+}
+
 /// The wire's name for one message's command type.
 fn kind_of(message: &Msg) -> &'static str {
     match message {
@@ -1117,6 +1239,7 @@ fn kind_of(message: &Msg) -> &'static str {
             In::Run { .. } => "run",
             In::Op { .. } => "op",
             In::Vars { .. } => "vars",
+            In::Reset { .. } => "reset",
             In::Cancel { .. } => "cancel",
             In::Close => "close",
         },

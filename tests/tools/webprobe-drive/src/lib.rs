@@ -348,6 +348,8 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("step-nodes="))
                 .map(|list| list.split(',').map(str::to_owned).collect()),
             overflow: row.options.iter().any(|o| o == "overflow=1"),
+            hold: row.options.iter().any(|o| o == "hold=1"),
+            status_after: row.options.iter().any(|o| o == "status-after=released"),
             records: row
                 .options
                 .iter()
@@ -685,6 +687,12 @@ struct Case {
     /// Feed one line past the session's 16 MiB cap before the input
     /// ends, and expect the `input-too-large` exit.
     overflow: bool,
+    /// A session row whose stdin stays open once the stream is fed: the
+    /// session must end itself (`idle_timeout_ms`, the deadline).
+    hold: bool,
+    /// A session row whose grant `webprobe status` must no longer list
+    /// once the session has exited.
+    status_after: bool,
     /// Step records an exec case must hold, `suffix|status[|observed]`
     /// each: exactly one record whose path ends in `/<suffix>`, with
     /// that status and, when named, that observed text (`~` spells a
@@ -4143,8 +4151,15 @@ fn session_case(
     } else {
         None
     };
+    let host = base
+        .split_once("://")
+        .map_or(base, |(_, rest)| rest)
+        .split([':', '/'])
+        .next()
+        .unwrap_or_default();
     let text = text
         .replace("{{BASE}}", base)
+        .replace("{{HOST}}", host)
         .replace("{{CLASS}}", class)
         .replace("{{TLS}}", tls.as_ref().map_or("", |tls| &tls.origin));
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
@@ -4180,15 +4195,24 @@ fn session_case(
         .ok_or("the session's stdin is not piped")?;
     let mut stdout = String::new();
     let mut stderr = String::new();
+    // A held stdin is kept here, open, until the session has exited.
+    let mut held = None;
     if case.provide.is_empty() && case.cancel.is_empty() {
         {
             let feed = lines.clone();
-            thread::spawn(move || {
+            let hold = case.hold;
+            let feeder = thread::spawn(move || {
                 for line in feed {
                     let _ = stdin.write_all(line.as_bytes());
                     let _ = stdin.write_all(b"\n");
                 }
+                hold.then_some(stdin)
             });
+            if case.hold {
+                held = feeder
+                    .join()
+                    .map_err(|_| "the session's stdin feeder panicked".to_owned())?;
+            }
         }
         {
             let out = child
@@ -4293,6 +4317,7 @@ fn session_case(
     let status = child
         .wait()
         .map_err(|e| format!("the session's exit: {e}"))?;
+    drop(held);
     let exit = status.code();
     let want = case.exit.unwrap_or(0);
     if exit != Some(want) {
@@ -4312,11 +4337,18 @@ fn session_case(
     let mut result_meters: Vec<Value> = Vec::new();
     let mut summary_meters: Option<Value> = None;
     let mut result_keys: Vec<Value> = Vec::new();
+    let mut grant_id: Option<String> = None;
     for line in stdout.lines() {
         let value: Value = serde_json::from_str(line)
             .map_err(|e| format!("the wire line {line:?} is not JSON: {e}"))?;
         match value.get("type").and_then(Value::as_str) {
-            Some("ready") => ready_meters = value.get("meters").cloned(),
+            Some("ready") => {
+                ready_meters = value.get("meters").cloned();
+                grant_id = value
+                    .pointer("/grant/id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
             Some("result") => {
                 result_meters.extend(value.get("meters").cloned());
                 result_keys.push(value.get("cache_key").cloned().unwrap_or(Value::Null));
@@ -4377,7 +4409,7 @@ fn session_case(
         return Err(format!("step events {step_nodes:?}, want {want:?}"));
     }
     stdout_tokens(case, &stdout)?;
-    if case.meters.as_deref() == Some("partition") {
+    if let Some(mode @ ("partition" | "reset")) = case.meters.as_deref() {
         // The session's own `run.json` carries the whole, not null.
         let runs = state.join("webprobe").join("runs");
         let mut whole: Option<Value> = None;
@@ -4402,11 +4434,18 @@ fn session_case(
             statuses.len(),
         )?;
         // The first command starts from clean state: a managed browser
-        // gives its `run` a key; the later `run` and the `vars` none.
+        // gives its `run` a key; the later `run` and the `vars` none. A
+        // successful `reset` makes the state clean again, so the `run`
+        // after it is keyed too, and the reset itself is not.
         let keyed: Vec<bool> = result_keys.iter().map(Value::is_string).collect();
-        if keyed != [true, false, false] {
+        let want: &[bool] = if mode == "reset" {
+            &[true, false, true, false]
+        } else {
+            &[true, false, false]
+        };
+        if keyed != want {
             return Err(format!(
-                "result cache_keys {result_keys:?}, want a key on the first alone"
+                "result cache_keys {result_keys:?}, want keyed {want:?}"
             ));
         }
     }
@@ -4438,10 +4477,34 @@ fn session_case(
             ));
         }
     }
-    // A secret the case binds must reach neither stream.
+    // A secret the case binds must reach neither stream nor any file
+    // the session wrote.
     for value in &case.secret {
-        if stdout.contains(value.as_str()) || stderr.contains(value.as_str()) {
-            return Err(format!("the secret {value:?} reached a stream"));
+        check_secret(value, stdout.as_bytes(), &stderr, &state)
+            .map_err(|why| format!("the secret {value:?}: {why}"))?;
+    }
+    // The session's grant is gone once it has exited: `webprobe status`
+    // over the same ledger no longer lists it.
+    if case.status_after {
+        let grant = grant_id.ok_or("ready named no grant id")?;
+        let output = Command::new(binary)
+            .args(["status", "--format", "json"])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &home)
+            .output()
+            .map_err(|e| format!("webprobe status: {e}"))?;
+        let report: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("webprobe status is not JSON: {e}"))?;
+        let grants = report
+            .pointer("/verdict/grants")
+            .and_then(Value::as_array)
+            .ok_or("webprobe status lists no grants array")?;
+        if grants
+            .iter()
+            .any(|entry| entry.to_string().contains(&grant))
+        {
+            return Err(format!("webprobe status still lists the grant {grant}"));
         }
     }
     // A callback-served provider names its transport in the step

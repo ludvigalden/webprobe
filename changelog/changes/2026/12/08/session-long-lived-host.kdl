@@ -1,0 +1,25 @@
+change session-long-lived-host {
+    summary "Let a long-lived host reset, cancel and time-bound session commands"
+    category added
+    impact public
+    touches "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "abb0accf1e0ba031110c048f72b954b5b419a06e"
+    commit "12fb2405632d2ae60985ff6f9644071f7774d4ca"
+    commit "9ad9a77034928f17de4211d98d197a469ef9da8b"
+    commit "8d9707e4eb18fe32e23523cff2052a24a4d29260"
+    commit "4bac0028ab652f54acd35987e0824221022f325b"
+    detail """
+        hello names the protocol webprobe-session/1, its limits and twelve \
+        capabilities, and ready reports the browser and the reservation. reset drops \
+        the session's contexts, pages, cookies, storage, routes, headers, init scripts \
+        and variables while the browser, lease, providers, guards and secrets stay. A \
+        run or op takes deadline_ms: past it the command is a retryable \
+        command-timeout error (exit 3) and the session goes on, also when its last \
+        step or a provider wait outlived the deadline. A cancel answers with its own \
+        result and may cancel a queued command; init.idle_timeout_ms ends an idle \
+        session as close would and releases the lease; every result carries exit_name \
+        and cancelled, and the summary says how the session ended. op \
+        load_cookies_json loads a cookie jar inline, its values bound as secrets \
+        before anything runs.
+        """
+}

@@ -1,0 +1,13 @@
+# The command's only step outlives its `deadline_ms`: the stand-in
+# answers the cookie read 1500 ms late, and no step boundary follows
+# it. The command still fails closed as `command-timeout`, never
+# `pass`, and the session carries on.
+statuses pass,error,pass
+result#2 id="w1"
+result#2 cause="command-timeout"
+result#2 exit_name="error"
+result#2 retryable=true
+result#2 cancelled=false
+summary end="close"
+summary exit_code=3
+partition

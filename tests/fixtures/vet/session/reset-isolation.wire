@@ -1,0 +1,14 @@
+# A cookie loaded before `reset` is gone after it, and so are the
+# session's variables: the later `vars` of a name set before the reset
+# is refused. The reset's own result is a pass with no captures and
+# its own meters.
+statuses pass,pass,pass,pass,pass,invalid
+result#4 precedence_reason="reset"
+result#4 captures=[]
+result#4 bindings=[]
+result#4 meters.command_wall_ms=present
+result#4 cache_key=null
+result#6 refusals=["`carried` is not bound in this session"]
+summary end="close"
+secret reset-isolation-cookie-value
+partition

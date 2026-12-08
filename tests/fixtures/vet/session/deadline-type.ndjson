@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"deadline-type"}
+{"v":1,"id":"c2","type":"run","deadline_ms":"soon","kdl":"expect \"1\" eq \"1\""}

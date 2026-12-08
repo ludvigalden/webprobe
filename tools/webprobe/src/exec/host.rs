@@ -81,6 +81,39 @@ impl HostReads {
     pub(crate) fn reads(&self) -> impl Iterator<Item = &HostRead> {
         self.0.values()
     }
+
+    /// A session's inline jar as the reads of every `load-cookies` in
+    /// `steps` that names `path`: the bytes come off the wire, never
+    /// off disk, so the read names no file and nothing lands in
+    /// `host_files`. The jar was decoded before this is called.
+    pub(crate) fn inline_jar(steps: &[Step], path: &str, bytes: &[u8]) -> Self {
+        let mut reads = Self::default();
+        reads.collect_jar(steps, path, bytes);
+        reads
+    }
+
+    fn collect_jar(&mut self, steps: &[Step], path: &str, bytes: &[u8]) {
+        for step in steps {
+            match step {
+                Step::LoadCookies { site, path: at, .. } if at == path => {
+                    self.0.insert(
+                        (site.clone(), path.to_owned()),
+                        HostRead {
+                            site: site.clone(),
+                            verb: "load-cookies",
+                            files: Vec::new(),
+                            taken: Taken::Bytes(bytes.to_vec()),
+                        },
+                    );
+                }
+                other => {
+                    if let Some(children) = children_of(other) {
+                        self.collect_jar(children, path, bytes);
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// Why one host read refused the document.

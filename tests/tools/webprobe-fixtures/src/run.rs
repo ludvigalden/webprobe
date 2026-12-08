@@ -145,7 +145,7 @@ pub(crate) fn run(
     if let Some(manifest) = case.option("providers-env") {
         command.env("WEBPROBE_PROVIDERS", dir.join(manifest));
     }
-    let arranged = if verb == "run" {
+    let arranged = if verb == "run" || verb == "session" {
         let mut added = Vec::new();
         let arranged =
             crate::browser::arrange(case, suite, scratch, &home, &mut command, &mut added)?;
@@ -162,7 +162,12 @@ pub(crate) fn run(
     let output = if case.option("signal").is_some() {
         crate::signal::run(command, case, &stdin, &cwd)?
     } else {
-        fed(command, &stdin, binary)?
+        let hold = match case.option("stdin") {
+            None => false,
+            Some("hold") => true,
+            Some(other) => return Err(format!("stdin={other} is not hold")),
+        };
+        fed(command, &stdin, binary, hold)?
     };
     let duration = start.elapsed();
     drop(blocker);
@@ -185,6 +190,17 @@ pub(crate) fn run(
         &mut environment,
     );
     check_ids(verb, &state, &ledger, &mut environment);
+    if verb == "session" {
+        session_check(
+            case,
+            &dir,
+            &state,
+            &output.stdout,
+            &output.stderr,
+            &mut environment,
+        );
+        session_status_after(case, binary, &ledger, &mut environment);
+    }
     check_ledger(verb, &ledger, &ledger_before, &mut environment)?;
     if case.option("ledger") == Some("relative") && cwd.join("ledger").exists() {
         environment.push("the relative ledger override was created under the CWD".to_owned());
@@ -218,8 +234,14 @@ pub(crate) struct Output {
     pub(crate) stderr: Vec<u8>,
 }
 
-/// Run the child with `stdin` fed in full and closed.
-fn fed(mut command: Command, stdin: &[u8], binary: &Path) -> Result<Output, String> {
+/// How long a `stdin=hold` case may run before the harness kills it: the
+/// session under test must end itself well inside this.
+const HOLD_LIMIT: Duration = Duration::from_secs(60);
+
+/// Run the child with `stdin` fed in full and closed, or, with `hold`,
+/// fed in full and kept open until the child exits, so the binary sees
+/// no end of input and must end by itself (killed past [`HOLD_LIMIT`]).
+fn fed(mut command: Command, stdin: &[u8], binary: &Path, hold: bool) -> Result<Output, String> {
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -231,17 +253,36 @@ fn fed(mut command: Command, stdin: &[u8], binary: &Path) -> Result<Output, Stri
     let fed = stdin.to_vec();
     // The binary may stop reading early (an oversized input); a broken
     // pipe is then the expected end of the feed, not a harness error.
-    let feeder = thread::spawn(move || match pipe.write_all(&fed) {
-        Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(error.to_string()),
-        _ => Ok(()),
+    let feeder = thread::spawn(move || {
+        let written = match pipe.write_all(&fed) {
+            Err(error) if error.kind() != ErrorKind::BrokenPipe => Err(error.to_string()),
+            _ => Ok(()),
+        };
+        written.map(|()| hold.then_some(pipe))
+    });
+    // A held stdin outlives the child only up to the limit: past it the
+    // child is killed, and its exit says so.
+    let pid = child.id();
+    let (done, finished) = std::sync::mpsc::channel::<()>();
+    let killer = hold.then(|| {
+        thread::spawn(move || {
+            if finished.recv_timeout(HOLD_LIMIT).is_err() {
+                let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            }
+        })
     });
     let output = child
         .wait_with_output()
         .map_err(|error| format!("wait for {}: {error}", binary.display()))?;
-    feeder
+    let _ = done.send(());
+    if let Some(killer) = killer {
+        let _ = killer.join();
+    }
+    let held = feeder
         .join()
         .map_err(|_| "the stdin feeder panicked".to_owned())?
         .map_err(|error| format!("feed stdin: {error}"))?;
+    drop(held);
     Ok(Output {
         exit: output.status.code(),
         stdout: output.stdout,
@@ -439,10 +480,11 @@ fn verb_of(case: &Case) -> Result<&'static str, String> {
     match word {
         "vet" => Ok("vet"),
         "run" => Ok("run"),
+        "session" => Ok("session"),
         // A usage case names no verb the binary knows; it reads no
         // input, so it mints nothing and is held to vet's contract.
         _ if case.option("args").is_some() => Ok("vet"),
-        other => Err(format!("verb={other} is not vet or run")),
+        other => Err(format!("verb={other} is not vet, run or session")),
     }
 }
 
@@ -519,11 +561,17 @@ fn arguments(case: &Case, dir: &Path) -> Result<(PathBuf, Vec<String>), String> 
     let verb = match case.option("verb") {
         None | Some("vet") => "vet",
         Some("run") => "run",
-        Some(other) => return Err(format!("verb={other} is not vet or run")),
+        Some("session") => "session",
+        Some(other) => return Err(format!("verb={other} is not vet, run or session")),
     };
     let mut args = vec![verb.to_owned()];
     if let Some(timeout) = case.option("lease-timeout") {
         args.extend(["--lease-timeout".to_owned(), timeout.to_owned()]);
+    }
+    // A session takes its root from `init`, else its working directory:
+    // the case's directory, so its segments resolve there.
+    if verb == "session" {
+        return Ok((dir.to_path_buf(), args));
     }
     match case.option("root") {
         Some("none") => Ok((dir.to_path_buf(), args)),
@@ -851,7 +899,7 @@ fn check_ids(verb: &str, state: &Path, ledger: &Path, problems: &mut Vec<String>
         }
         let line = format!("\"event\":\"issue\",\"id\":\"{name}\"");
         let times = issued.lines().filter(|l| l.contains(&line)).count();
-        if verb == "run" && times != 1 {
+        if (verb == "run" || verb == "session") && times != 1 {
             problems.push(format!("run id {name} was not issued once by the ledger"));
         }
         if verb == "vet" && issued.contains(&name) {
@@ -917,4 +965,318 @@ fn within(spec: &str, value: &serde_json::Value) -> bool {
         return false;
     };
     (value - centre).abs() <= centre * percent / 100.0
+}
+
+/// Session cases (`verb=session`): the case's NDJSON command stream is
+/// fed on stdin to `webprobe session`, and the wire it writes is judged
+/// against the case's `wire=` file, one expectation per line:
+///
+/// ```text
+/// # a comment
+/// types hello,ready,result,summary      these event types occur in this order (a subsequence)
+/// statuses pass,invalid                 every result's status, exactly and in order
+/// hello protocol="webprobe-session/1"   a field of the first event of that type
+/// result#2 cancelled=true               … of the second; `#last` is the last
+/// ready browser.version=~1.             `~PREFIX` a string starting with PREFIX
+/// ready grant.id=present                `present` / `absent` for the key itself
+/// lacks "type":"flow"                   text stdout must not hold
+/// secret s3cr3t-value                   text absent from both streams and the state tree
+/// partition                             the meter scopes partition the session's whole
+/// ```
+///
+/// Field paths are dotted (`meters.net.requests`), an array index a
+/// number. Values are the field's JSON spelling (`null`, `7`, `"x"`).
+///
+/// Judge one session case's wire and state tree.
+pub(crate) fn session_check(
+    case: &Case,
+    dir: &Path,
+    state: &Path,
+    stdout: &[u8],
+    stderr: &[u8],
+    problems: &mut Vec<String>,
+) {
+    let Some(name) = case.option("wire") else {
+        problems.push("a session case names no wire= file".to_owned());
+        return;
+    };
+    let spec = match fs::read_to_string(dir.join(name)) {
+        Ok(spec) => spec,
+        Err(error) => {
+            problems.push(format!("wire={name}: {error}"));
+            return;
+        }
+    };
+    let text = String::from_utf8_lossy(stdout);
+    let mut events = Vec::new();
+    for line in text.lines() {
+        match serde_json::from_str::<serde_json::Value>(line) {
+            Ok(value)
+                if value
+                    .get("type")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some() =>
+            {
+                events.push(value);
+            }
+            _ => problems.push(format!("the wire line {line:?} is no typed JSON event")),
+        }
+    }
+    let kind = |event: &serde_json::Value| {
+        event
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if events.first().map(kind).as_deref() != Some("hello") {
+        problems.push("the wire does not open with hello".to_owned());
+    }
+    for line in spec.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let rest = rest.trim();
+        match word {
+            "types" => {
+                let kinds: Vec<String> = events.iter().map(kind).collect();
+                let mut at = 0;
+                for wanted in rest.split(',') {
+                    match kinds[at..].iter().position(|kind| kind == wanted) {
+                        Some(found) => at += found + 1,
+                        None => {
+                            problems.push(format!(
+                                "no {wanted} event follows position {at}: {kinds:?}"
+                            ));
+                            break;
+                        }
+                    }
+                }
+            }
+            "statuses" => {
+                let statuses: Vec<&str> = events
+                    .iter()
+                    .filter(|event| kind(event) == "result")
+                    .filter_map(|event| event.get("status").and_then(serde_json::Value::as_str))
+                    .collect();
+                let wanted: Vec<&str> = rest.split(',').collect();
+                if statuses != wanted {
+                    problems.push(format!("result statuses {statuses:?}, want {wanted:?}"));
+                }
+            }
+            "lacks" => {
+                if text.contains(rest) {
+                    problems.push(format!("the wire holds {rest:?}"));
+                }
+            }
+            "secret" => secret_absent(rest, stdout, stderr, state, problems),
+            "partition" => {
+                if let Err(why) = wire_partition(&events) {
+                    problems.push(why);
+                }
+            }
+            selector => wire_field(selector, rest, &events, problems),
+        }
+    }
+}
+
+/// `<type>[#n|#last] <path>=<value>`: one field of one event.
+fn wire_field(
+    selector: &str,
+    rest: &str,
+    events: &[serde_json::Value],
+    problems: &mut Vec<String>,
+) {
+    let (kind, nth) = selector.split_once('#').unwrap_or((selector, "1"));
+    let of_kind: Vec<&serde_json::Value> = events
+        .iter()
+        .filter(|event| event.get("type").and_then(serde_json::Value::as_str) == Some(kind))
+        .collect();
+    let event = match nth {
+        "last" => of_kind.last().copied(),
+        n => n
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .and_then(|n| of_kind.get(n).copied()),
+    };
+    let Some(event) = event else {
+        problems.push(format!("no {selector} event on the wire"));
+        return;
+    };
+    let Some((path, want)) = rest.split_once('=') else {
+        problems.push(format!("wire line {selector} {rest:?} is not PATH=VALUE"));
+        return;
+    };
+    let found = path.split('.').try_fold(event, |at, key| match at {
+        serde_json::Value::Array(items) => key.parse::<usize>().ok().and_then(|n| items.get(n)),
+        _ => at.get(key),
+    });
+    let holds = match (want, want.strip_prefix('~'), found) {
+        ("present", _, found) => found.is_some(),
+        ("absent", _, found) => found.is_none(),
+        (_, Some(prefix), Some(serde_json::Value::String(text))) => text.starts_with(prefix),
+        (_, Some(_), _) => false,
+        (_, None, Some(value)) => {
+            serde_json::from_str::<serde_json::Value>(want).is_ok_and(|want| want == *value)
+        }
+        (_, None, None) => false,
+    };
+    if !holds {
+        problems.push(format!(
+            "{selector} {path} is {} (expected {want})",
+            found.map_or("absent".to_owned(), ToString::to_string)
+        ));
+    }
+}
+
+/// A secret the case bound reaches neither stream nor any file the
+/// session wrote under its state directory.
+fn secret_absent(
+    secret: &str,
+    stdout: &[u8],
+    stderr: &[u8],
+    state: &Path,
+    problems: &mut Vec<String>,
+) {
+    let needle = secret.as_bytes();
+    let holds = |bytes: &[u8]| bytes.windows(needle.len()).any(|window| window == needle);
+    if needle.is_empty() {
+        problems.push("a secret line names no text".to_owned());
+        return;
+    }
+    if holds(stdout) {
+        problems.push(format!("the secret {secret:?} reached stdout"));
+    }
+    if holds(stderr) {
+        problems.push(format!("the secret {secret:?} reached stderr"));
+    }
+    let mut stack = vec![state.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => stack.push(path),
+                Ok(kind) if kind.is_file() && fs::read(&path).is_ok_and(|bytes| holds(&bytes)) => {
+                    problems.push(format!(
+                        "the secret {secret:?} was written to {}",
+                        path.strip_prefix(state).unwrap_or(&path).display()
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The meter scopes partition the session: `ready` and every `result`
+/// carry meters, a command scope has no queue wait and outlasts its
+/// own command, its charge is exactly the reservation times its wall
+/// time, and the scopes sum to no more than the summary's whole, whose
+/// command time is exactly the commands' sum.
+fn wire_partition(events: &[serde_json::Value]) -> Result<(), String> {
+    fn of<'a>(
+        events: &'a [serde_json::Value],
+        kind: &'a str,
+    ) -> impl Iterator<Item = &'a serde_json::Value> {
+        events.iter().filter(move |event| {
+            event.get("type").and_then(serde_json::Value::as_str) == Some(kind)
+        })
+    }
+    let number = |meters: &serde_json::Value, key: &str| -> Result<u64, String> {
+        meters
+            .get(key)
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| format!("meters.{key} is not a number in {meters}"))
+    };
+    let ready = of(events, "ready")
+        .next()
+        .and_then(|event| event.get("meters"))
+        .ok_or("ready carries no meters")?;
+    let summary = of(events, "summary")
+        .next()
+        .and_then(|event| event.get("meters"))
+        .ok_or("the summary carries no meters")?;
+    let mut wall = number(ready, "browser_wall_ms")?;
+    let mut commands = 0;
+    for result in of(events, "result") {
+        let meters = result
+            .get("meters")
+            .ok_or_else(|| format!("a result carries no meters: {result}"))?;
+        let scope = number(meters, "browser_wall_ms")?;
+        wall += scope;
+        if number(meters, "queued_ms")? != 0 || number(meters, "queue_bypassed")? != 0 {
+            return Err(format!("a command scope has a queue wait: {meters}"));
+        }
+        let command = number(meters, "command_wall_ms")?;
+        if command > scope {
+            return Err(format!("a command outlasts its scope: {meters}"));
+        }
+        commands += command;
+        let mem = meters["reservation"]["mem_mib"].as_u64().unwrap_or(0);
+        if number(meters, "mem_mib_ms")? != mem * scope {
+            return Err(format!("a command's charge is not exact: {meters}"));
+        }
+    }
+    let whole = number(summary, "browser_wall_ms")?;
+    if wall > whole {
+        return Err(format!(
+            "the scopes sum to {wall} ms, past the whole {whole}"
+        ));
+    }
+    if number(summary, "command_wall_ms")? != commands {
+        return Err("the summary's command wall time is not the commands' sum".to_owned());
+    }
+    Ok(())
+}
+
+/// `status-after=empty`: once the session has exited, `webprobe status`
+/// over the case's ledger reports no grant — the lease is free.
+pub(crate) fn session_status_after(
+    case: &Case,
+    binary: &Path,
+    ledger: &Path,
+    problems: &mut Vec<String>,
+) {
+    match case.option("status-after") {
+        None => return,
+        Some("empty") => {}
+        Some(other) => {
+            problems.push(format!("status-after={other} is not empty"));
+            return;
+        }
+    }
+    let output = std::process::Command::new(binary)
+        .args(["status", "--format", "json"])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("WEBPROBE_LEDGER", ledger)
+        .output();
+    let output = match output {
+        Ok(output) => output,
+        Err(error) => {
+            problems.push(format!("webprobe status: {error}"));
+            return;
+        }
+    };
+    let verdict = serde_json::from_slice::<serde_json::Value>(&output.stdout)
+        .ok()
+        .and_then(|value| value.get("verdict").cloned());
+    match verdict.as_ref().and_then(|verdict| verdict.get("grants")) {
+        Some(serde_json::Value::Array(grants)) if grants.is_empty() => {}
+        other => problems.push(format!(
+            "webprobe status after the session lists grants {other:?}"
+        )),
+    }
+    if output.status.code() != Some(0) {
+        problems.push(format!(
+            "webprobe status after the session exited {:?}: {}",
+            output.status.code(),
+            verdict.map_or_else(String::new, |verdict| verdict["reason"].to_string())
+        ));
+    }
 }

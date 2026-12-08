@@ -1,0 +1,6 @@
+# `reset` with `keep_jar: true` is refused by name: the command is
+# invalid, and the session carries on.
+statuses invalid,pass
+result#1 exit_name="invalid"
+result#1 refusals.0=~reset keep_jar is refused
+summary end="close"

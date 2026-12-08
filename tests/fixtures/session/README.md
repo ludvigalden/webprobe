@@ -23,3 +23,11 @@ An init may carry `serve`, mapping names to directories resolved under
 the init `root` (relative to the suite's working directory, the repo
 root); the origin binds as the named session variable, and a dir that
 escapes the root refuses the init (exit 2).
+A row with `hold=1` keeps stdin open after the last line, so the
+session must end itself (the idle bound); `status-after=released`
+then runs `webprobe status` and requires that it no longer lists the
+grant `ready` named. `{{HOST}}` rewrites to the served page's
+`host:port`, for a cookie jar's `domain`. A row with `meters=reset`
+judges the meter partition of a stream of `run`, `reset`, `run`,
+`vars`: a `cache_key` on each `run` (the one after the reset starts
+from clean state again) and none on the `reset` or the `vars`.

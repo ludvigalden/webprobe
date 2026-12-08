@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"deadline-last-step"}
+{"v":1,"id":"s1","type":"run","kdl":"set-cookie \"cdpstub-delay-ms\" \"1500\" domain=\"site.example.test\" path=\"/\"\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"w1","type":"run","deadline_ms":300,"kdl":"cookies as=jar"}
+{"v":1,"id":"w2","type":"run","kdl":"expect \"1\" eq \"1\" label=\"the session is usable after the deadline\""}
+{"v":1,"id":"c9","type":"close"}

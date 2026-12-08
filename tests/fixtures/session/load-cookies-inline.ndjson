@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"load-cookies-inline","level":"trace"}
+{"v":1,"id":"c2","type":"op","op":"load_cookies_json","args":{"jar":{"format":"webprobe-cookie-jar/1","cookies":[{"name":"wp-inline","value":"inline-jar-secret-value","domain":"{{HOST}}","path":"/","secure":false,"http_only":false}]}}}
+{"v":1,"id":"c3","type":"run","kdl":"goto \"{{BASE}}/\"\ncookies as=jar\nexpect \"${jar.count}\" eq 1 label=\"the inline jar's cookie is in the context's jar\""}
+{"v":1,"id":"c4","type":"close"}

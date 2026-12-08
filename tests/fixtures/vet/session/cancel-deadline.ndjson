@@ -1,0 +1,9 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"cancel-deadline"}
+{"v":1,"id":"w1","type":"run","kdl":"repeat 40 {\n    wait-at-least 100 reason=\"cancelled\"\n}"}
+{"v":1,"id":"k1","type":"cancel","target":"w1"}
+{"v":1,"id":"w2","type":"run","deadline_ms":400,"kdl":"repeat 40 {\n    wait-at-least 100 reason=\"past its deadline\"\n}"}
+{"v":1,"id":"w3","type":"run","kdl":"expect \"1\" eq \"1\" label=\"the session is usable after a cancel and a deadline\""}
+{"v":1,"id":"w4","type":"run","kdl":"expect \"1\" eq \"2\""}
+{"v":1,"id":"k3","type":"cancel","target":"w4"}
+{"v":1,"id":"k2","type":"cancel","target":"c1"}
+{"v":1,"id":"c9","type":"close"}

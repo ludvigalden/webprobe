@@ -1,0 +1,14 @@
+change session-strict-bounds {
+    summary "Refuse out-of-range session time bounds instead of defaulting them"
+    category changed
+    impact public
+    touches "tools/webprobe"
+    commit "9ad9a77034928f17de4211d98d197a469ef9da8b"
+    detail """
+        init.timeout_ms that is not a whole number from 1 to 86400000 used to fall \
+        back to the default silently; it is now a protocol violation (exit 6), as are \
+        idle_timeout_ms and deadline_ms out of that range. A cancel may now name any \
+        command already read and gets a result line of its own, and a run segment over \
+        1 MiB is refused as invalid.
+        """
+}

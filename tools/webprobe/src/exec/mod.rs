@@ -28,7 +28,7 @@ use crate::{Failure, Vetted};
 mod capture;
 pub(crate) mod external;
 pub(crate) mod host;
-mod jar;
+pub(crate) mod jar;
 
 /// One webprobe-side request. No browser semantics ride it: only the
 /// headers the document wrote, the jar's `Cookie`, and the body.
@@ -563,6 +563,16 @@ impl SessionScope {
 
     pub(crate) fn names(&self) -> Vec<String> {
         self.bindings.keys().cloned().collect()
+    }
+
+    /// A session `reset`: the bindings and the origins the external
+    /// guard held internal go, as a new fetch's would. The capture file
+    /// numbers belong to the run tree, which the reset keeps, so the
+    /// next capture still never reuses one.
+    pub(crate) fn reset(&mut self) {
+        self.bindings.clear();
+        self.allowed.clear();
+        self.withheld.clear();
     }
 
     /// Bind one string value; the caller has already refused a rebind.
@@ -1243,6 +1253,11 @@ impl Interp<'_, '_> {
                 ),
             ),
             webprobe_provider::Outcome::Timeout(why) => {
+                // A session wait the client cancelled, or that outlived
+                // its command's own deadline, ended early: it folds into
+                // exactly the failure the step boundary produces, as a
+                // cancelled driver wait does.
+                self.interrupted()?;
                 Err(self.provider_infra(detail, Code::ProviderTimeout, why))
             }
             webprobe_provider::Outcome::Unreachable(why) => {
@@ -5148,6 +5163,9 @@ impl Interp<'_, '_> {
         }
         if run.session_deadline {
             return Err(Failure::session_timeout());
+        }
+        if let Some(target) = run.session_command_deadline.take() {
+            return Err(Failure::command_timeout(&target));
         }
         if let Some(target) = run.session_cancel.take() {
             return Err(Failure::session_cancelled(&target));
