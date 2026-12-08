@@ -149,7 +149,8 @@ end the session, but counts as an error in the session's exit code.
 An infrastructure failure ends the session with exit 4. Otherwise the
 session exits with the same precedence as a one-shot run, computed over
 all its commands, and a session that executed no check at all exits 5, unless it was
-opened with `purpose: "extract"` and executed a required capture.
+opened with `purpose: "extract"`, which judges the session by the required
+captures it executed instead (checks then never stand in for a capture).
 A protocol violation exits 6.
 
 The audit verbs run in sessions exactly as in one-shot runs: an `axe`

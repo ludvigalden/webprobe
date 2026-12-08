@@ -32,10 +32,10 @@ An extraction document reads content into captures (`text`, `attr`,
 `html`, `value`, `count`, `list`, `url`, `title`) and presents them with
 `show=`. Reads alone never make a run pass: every document needs at
 least one check, typically that the list or count you extracted is not
-empty, or the header declaration `purpose extract` with a required
-capture (`reference/scraping_patterns.md`). A missing target is an error, not an empty value. Declare
-`class light` for content-only documents; a document without a `class`
-runs on full.
+empty, or the header declaration `purpose extract reason="…"` with a
+required capture (`reference/scraping_patterns.md`). A missing target is
+an error, not an empty value. Declare `class light` for content-only
+documents; a document without a `class` runs on full.
 
 This profile builds on the usage profile, which defines the CLI, the
 document vocabulary, browser classes, output encodings and exit codes.

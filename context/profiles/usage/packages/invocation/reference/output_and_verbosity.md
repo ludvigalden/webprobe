@@ -96,8 +96,11 @@ executed, ok, FAIL, warn, error, not run), the document's `purpose`
 declared limitations, wall time and queue time, the lease, the
 artifact directory and the input digest. Under `purpose extract` the
 text summary also carries a `captures: <n> executed; purpose extract`
-line, and `run.json` and the JSON summary carry `purpose` and
-`counts.captures_executed` in every run.
+line. The JSON summary carries `purpose` and `counts.captures_executed`
+in every run, and `run.json` carries `purpose` (null until the plan
+accepts the document) and `captures_executed` at its top level.
+`captures_executed` counts executions: a capture inside a loop counts
+once per iteration.
 
 ## `show=`
 
