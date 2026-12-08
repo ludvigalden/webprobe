@@ -28,6 +28,12 @@ pub struct Released {
     /// The scope's peak memory, read before the scope was removed;
     /// `None` for a grant that never had a scope.
     pub peak_bytes: Option<u64>,
+    /// The scope's cumulative CPU time in microseconds (`cpu.stat`
+    /// `usage_usec`, or `cpuacct.usage` over 1000 under cgroup v1),
+    /// read after its processes ended and before it was removed;
+    /// `None` for a grant that never had a scope or a counter that
+    /// could not be read.
+    pub cpu_usec: Option<u64>,
 }
 
 /// A live grant. Dropping it releases the record on a best-effort
@@ -165,7 +171,10 @@ impl<'l> Grant<'l> {
 
     fn release_record(&mut self) -> Result<Released, Error> {
         let Some(lock) = self.lock.take() else {
-            return Ok(Released { peak_bytes: None });
+            return Ok(Released {
+                peak_bytes: None,
+                cpu_usec: None,
+            });
         };
         let scope = self.scope.take();
         let measured = match &scope {
@@ -175,6 +184,7 @@ impl<'l> Grant<'l> {
                 .and_then(|()| scope.peak_bytes())
                 .map(Some),
         };
+        let cpu_usec = scope.as_ref().and_then(|scope| scope.cpu_usage_usec().ok());
         let id = self.record.id.to_string();
         let deleted = self
             .ledger
@@ -191,7 +201,10 @@ impl<'l> Grant<'l> {
         let peak_bytes = measured?;
         deleted?;
         removed?;
-        Ok(Released { peak_bytes })
+        Ok(Released {
+            peak_bytes,
+            cpu_usec,
+        })
     }
 }
 

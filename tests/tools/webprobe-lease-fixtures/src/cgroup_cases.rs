@@ -423,6 +423,10 @@ fn live(report: &mut Report, dir: &Path) {
             live_scope(&dir.join("scope"), &parent, &mut created),
         );
         report.check(
+            "cgroup-live-cpu-usec",
+            live_cpu_usec(&dir.join("cpu"), &parent, &mut created),
+        );
+        report.check(
             "cgroup-live-launch-placement",
             live_placement(&dir.join("placement"), &parent, &mut created),
         );
@@ -468,6 +472,10 @@ fn live_legacy(report: &mut Report, dir: &Path) {
     report.check(
         "cgroup-legacy-scope",
         legacy_scope(&dir.join("scope"), &parent, &mut created),
+    );
+    report.check(
+        "cgroup-legacy-cpu-usec",
+        live_cpu_usec(&dir.join("cpu"), &parent, &mut created),
     );
     report.check(
         "cgroup-legacy-over-reservation",
@@ -565,6 +573,13 @@ fn legacy_scope(dir: &Path, parent: &Parent, created: &mut Created) -> Result<()
     let peak = released.peak_bytes.ok_or("no peak")?;
     if peak == 0 || peak > mib * 3 / 2 {
         return Err(format!("peak {peak}"));
+    }
+    // The scope's CPU counter is read at release (`cpu.stat` under v2,
+    // `cpuacct.usage` under v1): a sleeping child burns almost nothing,
+    // but a counter that cannot be read is `None`, never a zero.
+    let cpu = released.cpu_usec.ok_or("no cpu_usec")?;
+    if cpu > 5_000_000 {
+        return Err(format!("a sleeping child used {cpu} us of CPU"));
     }
     if let Some(left) = copies.iter().find(|dir| dir.exists()) {
         return Err(format!("{} outlived release", left.display()));
@@ -832,6 +847,13 @@ fn live_scope(dir: &Path, parent: &Parent, created: &mut Created) -> Result<(), 
     if peak == 0 || peak > mib * 3 / 2 {
         return Err(format!("peak {peak}"));
     }
+    // The scope's CPU counter is read at release (`cpu.stat` under v2,
+    // `cpuacct.usage` under v1): a sleeping child burns almost nothing,
+    // but a counter that cannot be read is `None`, never a zero.
+    let cpu = released.cpu_usec.ok_or("no cpu_usec")?;
+    if cpu > 5_000_000 {
+        return Err(format!("a sleeping child used {cpu} us of CPU"));
+    }
     if sdir.exists() {
         return Err("the scope outlived release".to_string());
     }
@@ -844,6 +866,42 @@ fn live_scope(dir: &Path, parent: &Parent, created: &mut Created) -> Result<(), 
         "  scope: {rel}; child {pid} ended by SIGTERM in {} ms; peak {peak} B",
         took.as_millis()
     );
+    Ok(())
+}
+
+/// The scope's CPU time at release (`cpu.stat` `usage_usec` under v2,
+/// `cpuacct.usage` over 1000 under v1): a child that spins for a while
+/// and exits leaves a counter that release reads, positive and below
+/// the wall time the spin took, times the cores it could use.
+fn live_cpu_usec(dir: &Path, parent: &Parent, created: &mut Created) -> Result<(), String> {
+    let ledger = ledger_at(dir)?;
+    let mut grant = granted(&ledger, parent, "cpu", 96, 1000)?;
+    let id = grant.id();
+    created.scopes.push(parent.dir.join(format!("{id}.scope")));
+    grant.attach_scope(parent).map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    let mut child = launched(
+        &grant,
+        &[
+            "sh",
+            "-c",
+            "i=0; while [ $i -lt 300000 ]; do i=$((i+1)); done",
+        ],
+    )?;
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let wall_us = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+    if !status.success() {
+        return Err(format!("the spinning child ended {status:?}"));
+    }
+    let mut sink = |_: &webprobe_lease::Progress| {};
+    let released = grant.release(&mut sink).map_err(|e| e.to_string())?;
+    let cpu = released.cpu_usec.ok_or("no cpu_usec")?;
+    if cpu < 10_000 || cpu > wall_us.saturating_mul(2) {
+        return Err(format!(
+            "cpu_usec {cpu} after a spin of {wall_us} us of wall time"
+        ));
+    }
+    println!("  scope cpu: {cpu} us over {wall_us} us of wall time");
     Ok(())
 }
 
