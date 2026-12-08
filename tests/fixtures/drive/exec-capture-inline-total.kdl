@@ -1,0 +1,20 @@
+// Nine inline captures of about 900 KiB each: every one is under the
+// 1 MiB ceiling and the ninth crosses the 8 MiB total.
+probe "capture-inline-total" {
+    class {{CLASS}}
+    serve "site" as=site
+    base "${site}"
+    page {
+        goto "mid.html"
+        html "css=html" as=a1
+        html "css=html" as=a2
+        html "css=html" as=a3
+        html "css=html" as=a4
+        html "css=html" as=a5
+        html "css=html" as=a6
+        html "css=html" as=a7
+        html "css=html" as=a8
+        html "css=html" as=a9
+        expect "1" eq 1 label="never reached"
+    }
+}

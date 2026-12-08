@@ -1,0 +1,15 @@
+// `capture-storage artifacts min-bytes=N`: a value under N stays
+// inline, one at or over N is saved; `save=#true` saves either.
+probe "capture-storage-threshold" {
+    class {{CLASS}}
+    capture-storage artifacts min-bytes=200
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "capture.html"
+        html "css=#list" as=small
+        html "css=html" as=doc
+        html "css=#list" inner=#true as=forced save=#true
+        expect "${small}" contains "alpha"
+    }
+}

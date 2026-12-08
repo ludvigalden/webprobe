@@ -1,0 +1,18 @@
+// The rendered document against the source as received: the rendered
+// markup holds the script-inserted element and starts with the doctype,
+// the source holds neither. `inner` and `all` match golden files.
+probe "capture-html-forms" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "capture.html"
+        html as=rendered save=#true
+        html source=#true as=raw save=#true
+        html "css=#list" inner=#true as=inner save=#true
+        html "css=.item" all=#true as=items save=#true
+        html "document" as=same save=#false
+        expect "${rendered}" contains "id=\"inserted\"" label="the rendered document has the inserted element"
+        expect "${raw}" not-contains "id=\"inserted\"" label="the source does not"
+    }
+}

@@ -485,11 +485,42 @@ exec-http-capture-full           mode=exec doc=http-capture class=full exit=0 se
 # 82 bytes, the second follows it and holds the redaction marker.
 exec-http-body-light             mode=exec doc=http-body exit=0 serves=1 bodies=82,74
 exec-http-body-full              mode=exec doc=http-body class=full exit=0 serves=1 bodies=82,74
-exec-download-full                mode=exec doc=download class=full exit=0 serves=1
+# Captures as files (W4): `save=#true` writes the canonical encoding to
+# `captures/NNNN-name.ext` and the record keeps its sha256, byte length
+# and a preview under 1 KiB. The harness generates the big pages
+# (`gen-page=`); `capture-files=` pins which files landed, each declared
+# in captures.ndjson with its own digest and length.
+exec-capture-html-save-full      mode=exec doc=capture-html-save class=full root=scratch gen-page=big.html:5242880 exit=0 serves=1 capture-files=captures/0001-page.html capture-min=captures/0001-page.html:5242000 capture-starts=captures/0001-page.html~<html result-max=65536
+# The rendered document holds the script-inserted element and starts
+# with the doctype, the source as received holds neither; `inner` and
+# `all` equal their golden files.
+exec-capture-html-forms-full     mode=exec doc=capture-html-forms class=full exit=0 serves=1 capture-files=captures/0001-rendered.html,captures/0002-raw.html,captures/0003-inner.html,captures/0004-items.ndjson capture-starts=captures/0001-rendered.html~<!DOCTYPE%20html> capture-has=captures/0001-rendered.html~id="inserted" capture-lacks=captures/0002-raw.html~id="inserted" capture-golden=captures/0003-inner.html~capture-inner.html,captures/0004-items.ndjson~capture-all.ndjson
+# The light class's element `html` is outerHTML, as the full class's.
+exec-capture-html-light          mode=exec doc=capture-html-light exit=0 serves=1 capture-files=captures/0001-outer.html,captures/0002-inner.html capture-starts=captures/0001-outer.html~<ul%20id="list"> capture-golden=captures/0002-inner.html~capture-inner.html
+exec-capture-html-all-min-zero-light mode=exec doc=capture-html-all-min-zero exit=3 serves=1 codes=capture-below-min
+exec-capture-html-all-min-zero-full  mode=exec doc=capture-html-all-min-zero class=full exit=3 serves=1 codes=capture-below-min
+exec-capture-save-false-light    mode=exec doc=capture-save-false exit=0 serves=1 capture-files=captures/0001-filed.html capture-manifest=kept:inline,filed:saved
+exec-capture-save-false-full     mode=exec doc=capture-save-false class=full exit=0 serves=1 capture-files=captures/0001-filed.html capture-manifest=kept:inline,filed:saved
+exec-capture-storage-threshold-light mode=exec doc=capture-storage-threshold exit=0 serves=1 capture-files=captures/0001-doc.html,captures/0002-forced.html capture-manifest=small:inline,doc:saved,forced:saved
+exec-capture-storage-threshold-full  mode=exec doc=capture-storage-threshold class=full exit=0 serves=1 capture-files=captures/0001-doc.html,captures/0002-forced.html capture-manifest=small:inline,doc:saved,forced:saved
+exec-capture-list-ndjson-light   mode=exec doc=capture-list-ndjson exit=0 serves=1 capture-files=captures/0001-rows.ndjson capture-golden=captures/0001-rows.ndjson~capture-list.ndjson
+exec-capture-list-ndjson-full    mode=exec doc=capture-list-ndjson class=full exit=0 serves=1 capture-files=captures/0001-rows.ndjson capture-golden=captures/0001-rows.ndjson~capture-list.ndjson
+# A secret bound before the read is redacted inside the saved file; one
+# bound after the write is found by the end-of-run read-back, which
+# deletes the file and withholds it (the leak scan fails the run).
+exec-capture-secret-in-page-light mode=exec doc=capture-secret-in-page exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~secret:
+exec-capture-secret-in-page-full mode=exec doc=capture-secret-in-page class=full exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~secret:
+exec-capture-late-secret-light   mode=exec doc=capture-late-secret exit=1 serves=1 secret=harbor-willow-granite env=WEBPROBE_CAPTURE_SECRET:harbor-willow-granite capture-files=
+exec-capture-late-secret-full    mode=exec doc=capture-late-secret class=full exit=1 serves=1 secret=harbor-willow-granite env=WEBPROBE_CAPTURE_SECRET:harbor-willow-granite capture-files=
+# The inline ceilings: a capture over 1 MiB, and an eighth megabyte past
+# 8 MiB in total, fail the step with `capture-too-large-inline` (exit 3).
+exec-capture-too-large-inline-full mode=exec doc=capture-too-large-inline class=full root=scratch gen-page=big.html:2097152 exit=3 serves=1 codes=capture-too-large-inline
+exec-capture-inline-total-full   mode=exec doc=capture-inline-total class=full root=scratch gen-page=mid.html:921600 exit=3 serves=1 codes=capture-too-large-inline
+exec-download-full                mode=exec doc=download class=full exit=0 serves=1 download-meta=full
 # The light class lands the same download with no completion events:
 # the polled file is the completion. Without a Content-Disposition the
 # link's `download` attribute names it, as on full.
-exec-download-light               mode=exec doc=download-light exit=0 serves=1
+exec-download-light               mode=exec doc=download-light exit=0 serves=1 download-meta=light
 # Popups: a `popup "name"` block runs its triggers on the opener and
 # binds the page they open — `window.open` or a `target=_blank` link —
 # in the opener's context; its nested `page "name"` runs there and the
@@ -860,3 +891,13 @@ session-context-differ-full mode=session doc=context-differ class=full exit=3 ev
 session-axe-full           mode=session doc=axe class=full exit=0 audits=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass page=a11y-clean.html env=PATH:/usr/local/bin:/usr/bin:/bin
 session-axe-toolchain-full mode=session doc=axe-toolchain class=full exit=4 codes=node-toolchain-unavailable events=hello,ready,accepted,result,summary statuses=infra page=a11y-clean.html env=PATH:
 session-axe-light-refused  mode=session doc=axe-light-refused exit=3 events=hello,ready,accepted,result,summary statuses=invalid,pass page=a11y-clean.html
+
+# Captures as files over the wire: `init.capture_storage` turns saving on,
+# `hello` states the inline ceiling, and the result's `captures` array
+# lists each capture under its command-prefixed step, a saved one with
+# its `captures/NNNN-name.ext` path and digest, an inline one with its
+# value and no file.
+session-capture-artifacts-light mode=session doc=capture-artifacts exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout=max_inline_capture_bytes
+session-capture-artifacts-saved-light mode=session doc=capture-artifacts exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="rel":"captures/
+session-capture-artifacts-inline-light mode=session doc=capture-artifacts exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="inline":"Exec fixture"
+session-capture-artifacts-full mode=session doc=capture-artifacts class=full exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="rel":"captures/

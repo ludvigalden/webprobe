@@ -1,0 +1,14 @@
+// The light class's `html` read returns outerHTML: an element read
+// holds the element's own tag, and `inner` does not.
+probe "capture-html-light" {
+    class light
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "capture.html"
+        html "css=#list" as=outer save=#true
+        html "css=#list" inner=#true as=inner save=#true
+        expect "${outer}" starts-with "<ul id=\"list\">" label="outerHTML names the element"
+        expect "${inner}" starts-with "<li" label="innerHTML starts at the children"
+    }
+}

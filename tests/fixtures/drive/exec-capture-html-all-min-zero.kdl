@@ -1,0 +1,11 @@
+// `all=#true` over zero matches is a value, and `min=1` refuses it.
+probe "capture-html-all-min-zero" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "capture.html"
+        html "css=.nothing" all=#true min=1 as=none
+        expect "1" eq 1 label="never reached"
+    }
+}

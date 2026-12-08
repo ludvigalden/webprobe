@@ -419,6 +419,38 @@ pub fn run() -> ExitCode {
                         .map(|size| size.parse::<usize>().unwrap_or(usize::MAX))
                         .collect()
                 }),
+            gen_page: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("gen-page="))
+                .and_then(|spec| spec.split_once(':'))
+                .and_then(|(name, size)| Some((name.to_owned(), size.parse::<usize>().ok()?))),
+            capture_files: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("capture-files="))
+                .map(|rels| {
+                    rels.split(',')
+                        .filter(|rel| !rel.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                }),
+            capture_min: split_pairs(&row.options, "capture-min=", ':'),
+            capture_has: split_pairs(&row.options, "capture-has=", '~'),
+            capture_lacks: split_pairs(&row.options, "capture-lacks=", '~'),
+            capture_starts: split_pairs(&row.options, "capture-starts=", '~'),
+            capture_golden: split_pairs(&row.options, "capture-golden=", '~'),
+            capture_manifest: split_pairs(&row.options, "capture-manifest=", ':'),
+            download_meta: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("download-meta="))
+                .map(str::to_owned),
+            result_max: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("result-max="))
+                .and_then(|n| n.parse::<usize>().ok()),
         };
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
@@ -538,6 +570,35 @@ struct Case {
     /// an `http-body` artifact with the digest it holds; empty
     /// (`bodies=`) demands that no body file landed.
     bodies: Option<Vec<usize>>,
+    /// A page the harness generates into the scratch site (`root=scratch`
+    /// cases): `NAME:BYTES`, a valid HTML document padded to that size,
+    /// so no multi-megabyte fixture is committed.
+    gen_page: Option<(String, usize)>,
+    /// The saved capture files (`captures/NNNN-name.ext`) the run tree
+    /// must hold, exactly; each must be declared in `captures.ndjson`
+    /// with the sha256 and byte length of the file. Empty
+    /// (`capture-files=`) demands that none landed.
+    capture_files: Option<Vec<String>>,
+    /// `REL:N`: the saved file is at least N bytes.
+    capture_min: Vec<(String, String)>,
+    /// `REL~TEXT`: the saved file holds TEXT.
+    capture_has: Vec<(String, String)>,
+    /// `REL~TEXT`: the saved file does not hold TEXT.
+    capture_lacks: Vec<(String, String)>,
+    /// `REL~TEXT`: the saved file starts with TEXT.
+    capture_starts: Vec<(String, String)>,
+    /// `REL~NAME`: the saved file equals `drive/golden/NAME` byte for byte.
+    capture_golden: Vec<(String, String)>,
+    /// `NAME:saved` or `NAME:inline`: how `captures.ndjson` lists the
+    /// capture of that name.
+    capture_manifest: Vec<(String, String)>,
+    /// `full` or `light`: every `download` artifact carries its sha256,
+    /// byte length and url; the suggested name is the page's on full
+    /// and null on light, which has no download events.
+    download_meta: Option<String>,
+    /// `result.json` stays under this many bytes, and no step's
+    /// `observed` preview reaches 1 KiB.
+    result_max: Option<usize>,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
@@ -2196,6 +2257,10 @@ fn exec_case(
     let mut root = if case.scratch_root {
         copy_tree(&canonical.join("ext"), &dir.join("ext"))?;
         copy_tree(&canonical.join("site"), &dir.join("site"))?;
+        if let Some((name, size)) = &case.gen_page {
+            let to = dir.join("site").join(name);
+            fs::write(&to, generated_page(*size)).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
         if case.certs {
             make_certs(&dir.join("certs"))?;
         }
@@ -2608,6 +2673,10 @@ fn exec_case(
     }
     if let Some(sizes) = &case.bodies {
         check_bodies(&runs, &result, sizes)?;
+    }
+    check_capture_files(&runs, case, fixtures)?;
+    if let Some(class) = &case.download_meta {
+        check_download_meta(&result, class)?;
     }
     if case.cells.is_some() || case.cells_skipped.is_some() {
         check_cells(&result, case.cells, case.cells_skipped)?;
@@ -3103,6 +3172,230 @@ fn check_bodies(runs: &Path, result: &Value, sizes: &[usize]) -> Result<(), Stri
     }
     if seen != sizes {
         return Err(format!("saved body sizes {seen:?}, want {sizes:?}"));
+    }
+    Ok(())
+}
+
+/// The `download` artifacts: digest, length and source url on both
+/// classes, the suggested name on full only.
+fn check_download_meta(result: &Value, class: &str) -> Result<(), String> {
+    fn visit<'a>(value: &'a Value, out: &mut Vec<&'a serde_json::Map<String, Value>>) {
+        match value {
+            Value::Object(map) => {
+                if map.get("kind").and_then(Value::as_str) == Some("download") {
+                    out.push(map);
+                }
+                map.values().for_each(|inner| visit(inner, out));
+            }
+            Value::Array(items) => items.iter().for_each(|item| visit(item, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    visit(result, &mut found);
+    if found.is_empty() {
+        return Err("the records declare no download artifact".to_owned());
+    }
+    for map in found {
+        let sha = map
+            .get("sha256")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!("a download artifact lacks its sha256: {map:?}"));
+        }
+        if map
+            .get("bytes")
+            .and_then(Value::as_u64)
+            .is_none_or(|n| n == 0)
+        {
+            return Err(format!("a download artifact lacks its bytes: {map:?}"));
+        }
+        let url = map.get("url").and_then(Value::as_str).unwrap_or_default();
+        if !url.contains("/data/payload") {
+            return Err(format!("a download artifact names url {url:?}"));
+        }
+        let name = map.get("suggested_name").and_then(Value::as_str);
+        match (class, name) {
+            ("full", Some(name)) if name.starts_with("payload") => {}
+            ("light", None) => {}
+            _ => return Err(format!("a {class} download suggests {name:?}")),
+        }
+    }
+    Ok(())
+}
+
+/// `key=A:B,C:D` option pairs, split at the first `sep` of each.
+fn split_pairs(options: &[String], key: &str, sep: char) -> Vec<(String, String)> {
+    options
+        .iter()
+        .find_map(|o| o.strip_prefix(key))
+        .map(|list| {
+            list.split(',')
+                .filter_map(|pair| pair.split_once(sep))
+                .map(|(a, b)| (a.to_owned(), b.replace("%20", " ")))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A valid HTML page of exactly `size` bytes: a marker paragraph, then a
+/// comment of filler lines.
+fn generated_page(size: usize) -> Vec<u8> {
+    let head = "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>generated</title></head>\n<body><p id=\"x\">big-marker</p>\n<!--";
+    let tail = "-->\n</body></html>\n";
+    let mut out = String::from(head);
+    let filler = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde\n";
+    while out.len() + tail.len() + filler.len() <= size {
+        out.push_str(filler);
+    }
+    while out.len() + tail.len() < size {
+        out.push('.');
+    }
+    out.push_str(tail);
+    out.into_bytes()
+}
+
+fn hex_sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The saved capture files of the run tree against `captures.ndjson`:
+/// the files present are exactly the ones the case names, each declared
+/// there with its own digest and byte length, and the file contents
+/// meet the case's needles and golden files.
+fn check_capture_files(runs: &Path, case: &Case, fixtures: &Path) -> Result<(), String> {
+    let wants_files = case.capture_files.is_some()
+        || !case.capture_manifest.is_empty()
+        || case.result_max.is_some();
+    if !wants_files {
+        return Ok(());
+    }
+    let manifest = run_text(runs, "captures.ndjson")?;
+    let mut entries = Vec::new();
+    for line in manifest.lines().filter(|line| !line.trim().is_empty()) {
+        let entry: Value =
+            serde_json::from_str(line).map_err(|e| format!("captures.ndjson: {e}"))?;
+        entries.push(entry);
+    }
+    let result_path = run_text_path(runs, "result.json")?;
+    let run_dir = result_path
+        .parent()
+        .ok_or("result.json has no directory")?
+        .to_path_buf();
+    if let Some(max) = case.result_max {
+        let size = fs::metadata(&result_path).map_err(|e| e.to_string())?.len() as usize;
+        if size >= max {
+            return Err(format!("result.json is {size} bytes, want under {max}"));
+        }
+        let result = run_file(runs, "result.json")?;
+        fn previews(value: &Value, out: &mut Vec<usize>) {
+            match value {
+                Value::Object(map) => {
+                    for (key, inner) in map {
+                        if key == "observed"
+                            && let Some(text) = inner.as_str()
+                        {
+                            out.push(text.len());
+                        }
+                        previews(inner, out);
+                    }
+                }
+                Value::Array(items) => items.iter().for_each(|item| previews(item, out)),
+                _ => {}
+            }
+        }
+        let mut lengths = Vec::new();
+        previews(&result, &mut lengths);
+        if let Some(long) = lengths.iter().find(|len| **len >= 1024) {
+            return Err(format!("a step preview is {long} bytes, want under 1024"));
+        }
+    }
+    let captures_dir = run_dir.join("captures");
+    let mut present: Vec<String> = fs::read_dir(&captures_dir)
+        .map(|dir| {
+            dir.flatten()
+                .map(|entry| format!("captures/{}", entry.file_name().to_string_lossy()))
+                .collect()
+        })
+        .unwrap_or_default();
+    present.sort();
+    if let Some(wanted) = &case.capture_files {
+        let mut wanted = wanted.clone();
+        wanted.sort();
+        if present != wanted {
+            return Err(format!("captures/ holds {present:?}, want {wanted:?}"));
+        }
+    }
+    for rel in &present {
+        let bytes = fs::read(run_dir.join(rel)).map_err(|e| format!("{rel}: {e}"))?;
+        let declared = entries
+            .iter()
+            .find(|entry| entry["rel"].as_str() == Some(rel))
+            .ok_or_else(|| format!("captures.ndjson declares no {rel}"))?;
+        let digest = hex_sha256(&bytes);
+        if declared["sha256"].as_str() != Some(&digest) {
+            return Err(format!(
+                "{rel} digests {digest}, captures.ndjson says {}",
+                declared["sha256"]
+            ));
+        }
+        if declared["bytes"].as_u64() != Some(bytes.len() as u64) {
+            return Err(format!(
+                "{rel} is {} bytes, captures.ndjson says {}",
+                bytes.len(),
+                declared["bytes"]
+            ));
+        }
+    }
+    for (name, how) in &case.capture_manifest {
+        let entry = entries
+            .iter()
+            .find(|entry| entry["name"].as_str() == Some(name))
+            .ok_or_else(|| format!("captures.ndjson lists no capture {name:?}"))?;
+        let saved = !entry["rel"].is_null();
+        if saved != (how == "saved") {
+            return Err(format!("capture {name:?} is {entry}, want {how}"));
+        }
+    }
+    let file = |rel: &str| -> Result<Vec<u8>, String> {
+        fs::read(run_dir.join(rel)).map_err(|e| format!("{rel}: {e}"))
+    };
+    for (rel, min) in &case.capture_min {
+        let min: usize = min.parse().map_err(|_| format!("capture-min {min:?}"))?;
+        let len = file(rel)?.len();
+        if len < min {
+            return Err(format!("{rel} is {len} bytes, want at least {min}"));
+        }
+    }
+    for (rel, text) in &case.capture_has {
+        if !String::from_utf8_lossy(&file(rel)?).contains(text.as_str()) {
+            return Err(format!("{rel} lacks {text:?}"));
+        }
+    }
+    for (rel, text) in &case.capture_lacks {
+        if String::from_utf8_lossy(&file(rel)?).contains(text.as_str()) {
+            return Err(format!("{rel} holds {text:?}"));
+        }
+    }
+    for (rel, text) in &case.capture_starts {
+        if !String::from_utf8_lossy(&file(rel)?).starts_with(text.as_str()) {
+            return Err(format!("{rel} does not start with {text:?}"));
+        }
+    }
+    for (rel, golden) in &case.capture_golden {
+        let want = fs::read(fixtures.join("golden").join(golden))
+            .map_err(|e| format!("golden/{golden}: {e}"))?;
+        let got = file(rel)?;
+        if got != want {
+            return Err(format!(
+                "{rel} differs from golden/{golden}: got {:?}",
+                String::from_utf8_lossy(&got)
+            ));
+        }
     }
     Ok(())
 }

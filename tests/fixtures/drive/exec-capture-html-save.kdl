@@ -1,0 +1,13 @@
+// A 5 MiB document saved as a file: the run tree holds the file, the
+// record holds its digest and a short preview. The page is generated
+// by the harness (`gen-page=`), not committed.
+probe "capture-html-save" {
+    class {{CLASS}}
+    serve "site" as=site
+    base "${site}"
+    page {
+        goto "big.html"
+        html "css=html" as=page save=#true
+        expect "${page}" contains "big-marker" label="the full value is bound"
+    }
+}

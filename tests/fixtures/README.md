@@ -364,7 +364,7 @@ never a pass-through.
 The sets are `precedence/` (every exit row and every ordered pair of
 the eight condition classes), `absent-target/`, `example-c/`,
 `vacuity/`, `elisions/`, `cells/`, `levels/`, `redaction/`,
-`persistence/`, `queue/` and `diff/`. Their `expect.txt` rows read
+`persistence/`, `queue/`, `captures/` and `diff/`. Their `expect.txt` rows read
 `case exit cause [options]`, where `cause` is the code behind the
 winning condition or `-`. Options `sites=`, `not-run=`, `waits=`,
 `optional=`, `eval=`, `skipped=` and `limits=` must equal the text
@@ -420,6 +420,18 @@ judges its exit and stdout needles. The cases cover the same pair (exit
 steps (exit 1), an elision-count delta (exit 1), a corrupted
 `result.json` and a removed `run.json` (exit 2), an operand naming no
 run (exit 2) and a single operand (usage, exit 6).
+
+A `step` line also takes the capture options `type=` (the capture's
+kind), `bytes=`, `media=`, `inline=` (the redacted inline value),
+`saved=REL:SHA` (a saved file and its digest), `truncated=yes` (the
+preview was cut), `withheld=yes` (the leak scan deleted the file) and
+`secret=yes`. The replay writes the run's `captures.ndjson` and prints
+one `capture <name> kind=… step=… seq=… rel=… sha256=… bytes=…
+media=… inline=… secret=…` line per manifest element, which the
+`captures/` rows judge with `stdout=` needles. In `diff/`, the
+`capture-digest-a` and `capture-digest-b` operands differ only in a
+saved capture's sha256: the diff prints `capture sha256 A -> B` and
+exits 1.
 
 Each `redaction/` script is replayed once for its verdict record and
 then at all sixteen `--format` × `--level` combinations. The oracle is
@@ -730,7 +742,20 @@ gone and the browser dead. `over-reservation-kill` stays witnessed by
 the lease suite's cgroup case: a page hogging memory is absorbed by
 the scope's 1.25× `memory.high` throttle before the 1.5× bound is
 ever reached. The `ax-cost` case records the chromium AX-tree
-enablement cost. Run it from the repository root:
+enablement cost. The capture rows judge the run tree's `captures/`
+through these options: `gen-page=NAME:BYTES` (with `root=scratch`) has
+the harness write a valid HTML page of that size into the scratch site,
+so no large page is committed; `capture-files=REL,…` is the exact set of
+saved files (empty for none), each of which must be declared in
+`captures.ndjson` with its own sha256 and byte length;
+`capture-min=REL:N`, `capture-has=REL~TEXT`, `capture-lacks=REL~TEXT`
+and `capture-starts=REL~TEXT` judge a file's size and content (`%20`
+stands for a space in `TEXT`); `capture-golden=REL~NAME` compares a file
+byte for byte with `drive/golden/NAME`; `capture-manifest=NAME:saved|inline`
+judges how the manifest lists a capture; `result-max=N` bounds
+`result.json` and every step preview below 1 KiB; `download-meta=full|light`
+judges the `download` artifacts' sha256, bytes, url and suggested name.
+Run it from the repository root:
 
 ```sh
 webprobe-drive --binary "${CARGO_TARGET_DIR:-target}/debug/webprobe"

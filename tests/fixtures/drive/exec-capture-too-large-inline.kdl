@@ -1,0 +1,12 @@
+// An inline capture over 1 MiB fails the step; `optional` does not
+// absorb it.
+probe "capture-too-large-inline" {
+    class {{CLASS}}
+    serve "site" as=site
+    base "${site}"
+    page {
+        goto "big.html"
+        html "css=html" as=page
+        expect "1" eq 1 label="never reached"
+    }
+}
