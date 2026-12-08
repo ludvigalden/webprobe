@@ -1,0 +1,7 @@
+change session-run-dir {
+    summary "Report a session's run directory as run_dir in ready"
+    category added
+    impact public
+    touches "context" "context.internal" "tools/webprobe"
+    commit "d2945e83e3b97c073b7b54fe356c25ef6935a8e0"
+}

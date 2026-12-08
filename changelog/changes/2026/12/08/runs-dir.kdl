@@ -1,0 +1,16 @@
+change runs-dir {
+    summary "Choose the run tree with --runs-dir and remove one run with runs rm"
+    category added
+    impact public
+    touches "context" "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "5f100eafa62684ffd54521f43e6f225455f75374"
+    commit "0f6fd512c5f16f4b7760ca2c4ff609fc4ee0b5c7"
+    detail """
+        --runs-dir DIR, or WEBPROBE_RUNS_DIR, puts the run tree under an absolute \
+        directory; a relative or empty one is refused, never resolved or replaced by \
+        the default. Every verb that reads or writes runs uses it, and the retention \
+        lock moves inside it, so prune and runs rm need no state directory. runs rm ID \
+        removes one run: the id must be a canonical run id, the entry a real directory \
+        of the root, and the run provably ended, else run-live.
+        """
+}
