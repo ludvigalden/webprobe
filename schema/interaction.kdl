@@ -273,6 +273,25 @@ schema webprobe version="1" {
             field passphrase "optional<Template>"
         }
 
+        // The context's declared identity: what its pages and workers
+        // send as `User-Agent` and `Accept-Language`, in place of the
+        // browser's own. At least one is written; a value left out stays
+        // the browser's.
+        object Identity {
+            field user-agent "optional<String>"
+            field accept-language "optional<String>"
+        }
+
+        // The browser process's one outbound proxy, `http://host:port` or
+        // `https://host:port`; `bypass` lists the hosts that go direct,
+        // and `credentials` is `${NAME}` of a secret `param` holding
+        // `user:password`, never a literal.
+        object Proxy {
+            field url String
+            field bypass "optional<String>"
+            field credentials "optional<Template>"
+        }
+
         object Flag {
             field enabled Bool {
                 fallback #true
@@ -590,6 +609,19 @@ schema webprobe version="1" {
     node ignore-https-errors role=record type=Flag {
         parents context
         field enabled arg=0
+    }
+
+    node identity role=record type=Identity {
+        parents context
+        field user-agent property=user-agent
+        field accept-language property=accept-language
+    }
+
+    node proxy role=record type=Proxy {
+        parents context
+        field url arg=0
+        field bypass property=bypass
+        field credentials property=credentials
     }
 
     node extension role=record type=PathOpt {

@@ -66,6 +66,18 @@ pub const FULL: Declaration = declare(&[
     // browser context (recorded probe, 2026-11-13, managed
     // 156.0.8078.73).
     (Popups, Yes),
+    // `Emulation.setUserAgentOverride` is a method of the vendored
+    // protocol; the driver sends it on every page session and every
+    // worker target of the context. The drive rows `exec-identity` pin
+    // the page and worker answers against a real build and are not yet
+    // recorded.
+    (Identity, Yes),
+    // `--proxy-server` and `--proxy-bypass-list` are chromium's own
+    // switches; a proxy's challenge is answered through
+    // `Fetch.authRequired` and `Fetch.continueWithAuth`, both in the
+    // vendored protocol. The drive rows `exec-proxy` pin them against a
+    // real build and are not yet recorded.
+    (Proxy, Yes),
 ]);
 
 const _: () = assert!(FULL.all_yes(), "the full class declares every capability");
@@ -161,6 +173,12 @@ pub const LIGHT: Declaration = declare(&[
     // no Target.targetCreated, and getTargets lists the opener alone
     // (recorded probe, 2026-11-13, re-recorded against 1.0.4).
     (Popups, No),
+    // `Emulation.setUserAgentOverride` has no recorded answer on the
+    // verified build, and lightpanda reads no proxy through the
+    // protocol; a capability is declared only from a recorded probe, so
+    // light declares neither and refuses a document that asks.
+    (Identity, No),
+    (Proxy, No),
 ]);
 
 /// The conservative light set: the 1.0.4 declaration with its pending
@@ -216,6 +234,8 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (EvalScript, Yes),
     (TextZoom, No),
     (Popups, No),
+    (Identity, No),
+    (Proxy, No),
 ]);
 
 /// The conservative set for the full class: every verified revision to
@@ -258,6 +278,8 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     (EvalScript, Yes),
     (TextZoom, Yes),
     (Popups, Yes),
+    (Identity, Yes),
+    (Proxy, Yes),
 ]);
 
 const _: () = assert!(
@@ -311,6 +333,8 @@ pub const FIREFOX: Declaration = declare(&[
     (EvalScript, No),
     (TextZoom, No),
     (Popups, No),
+    (Identity, No),
+    (Proxy, No),
 ]);
 
 /// The webkit engine at the pinned build (the binary's own version
@@ -359,6 +383,8 @@ pub const WEBKIT: Declaration = declare(&[
     (EvalScript, No),
     (TextZoom, No),
     (Popups, No),
+    (Identity, No),
+    (Proxy, No),
 ]);
 
 /// The conservative firefox set: no firefox revision has a verified

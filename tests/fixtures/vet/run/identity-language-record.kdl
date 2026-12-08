@@ -1,0 +1,11 @@
+// A language alone keeps the browser's own user agent: the stand-in's
+// version proof names it, and the override carries that string.
+probe "identity-language-record" {
+    context {
+        identity accept-language="fr-FR"
+        page {
+            emulate color-scheme="dark"
+            expect "saved" eq "saved" label="the page was set up under the identity"
+        }
+    }
+}

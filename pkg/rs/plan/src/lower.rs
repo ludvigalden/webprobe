@@ -998,6 +998,16 @@ impl<'r> Lowering<'_, 'r> {
                          `class light`"
                             .to_owned(),
                     )
+                } else if name == "identity" || name == "proxy" {
+                    (
+                        Code::EngineLacksCapability,
+                        format!(
+                            "`{name}` under `class light`: the light engine's declaration does not \
+                             carry {}, and a capability is declared only from a recorded probe; the \
+                             document declares `class light`",
+                            spelled(no)
+                        ),
+                    )
                 } else if name == "popup" {
                     (
                         Code::PopupsUnsupportedUnderLight,

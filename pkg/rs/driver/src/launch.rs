@@ -54,6 +54,19 @@ pub struct LaunchConfig<'a> {
     pub mounts: &'a [(std::path::PathBuf, std::path::PathBuf)],
     pub host_map: &'a [HostRule],
     pub tls: Option<&'a TlsFront>,
+    /// The browser process's proxy, when the document declared one.
+    /// Chromium alone takes it; any other backend refuses the launch.
+    pub proxy: Option<ProxyLaunch<'a>>,
+}
+
+/// The proxy a chromium launch is given: its `scheme://host:port`
+/// without userinfo, and the hosts that go direct. A credential is
+/// never part of it: it reaches the browser over the debug connection,
+/// never on the command line.
+#[derive(Clone, Copy, Debug)]
+pub struct ProxyLaunch<'a> {
+    pub url: &'a str,
+    pub bypass: Option<&'a str>,
 }
 
 impl LaunchConfig<'_> {
@@ -78,6 +91,12 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                 return Err(Error::Protocol(
                     "the light class realizes no per-run policy, so a launch naming mounts \
                      cannot be a light one"
+                        .to_owned(),
+                ));
+            }
+            if cfg.proxy.is_some() {
+                return Err(Error::Protocol(
+                    "the light class takes no proxy, so a launch naming one cannot be a light one"
                         .to_owned(),
                 ));
             }
@@ -108,6 +127,7 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                 cfg.extension,
                 &rules,
                 cfg.tls.map(TlsFront::spki),
+                cfg.proxy,
             );
             (
                 args,

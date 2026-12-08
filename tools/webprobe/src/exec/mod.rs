@@ -689,6 +689,7 @@ pub(crate) fn execute(
     }
     interp.report.set_purpose(*purpose);
     interp.seed(program, origins, sets);
+    interp.arm_proxy_credentials(program)?;
     // The external guard's allowed origins, after the seed so a `base`
     // written as a whole reference (`base "${site}"`) resolves: every
     // serve origin and the base before the first step, each navigation
@@ -1016,6 +1017,33 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// Hand the browser the proxy's credential, once, before the first
+    /// context: the value of the secret `param` the proxy names, split
+    /// at its first colon. It is already in the vault from the seed, so
+    /// every record and the leak scan treat it as the secret it is; the
+    /// driver keeps it for the proxy's challenge and prints nothing.
+    fn arm_proxy_credentials(&mut self, program: &Program) -> Result<(), Failure> {
+        let Some(name) = program
+            .process
+            .proxy
+            .as_ref()
+            .and_then(|proxy| proxy.credentials.as_ref())
+        else {
+            return Ok(());
+        };
+        let secret = self.lookup(name).map(Val::render);
+        let Some(credentials) = secret
+            .as_deref()
+            .and_then(webprobe_driver::ProxyCredentials::parse)
+        else {
+            return Err(Failure::usage(format!(
+                "the proxy credential `{name}` is unset or is not `user:password`"
+            )));
+        };
+        self.driver.set_proxy_credentials(credentials);
+        Ok(())
+    }
+
     fn body(&mut self, steps: &[Step]) -> Result<(), Failure> {
         self.sequence(steps)?;
         Ok(())
@@ -1074,6 +1102,7 @@ impl Interp<'_, '_> {
                 .set_context_policy(webprobe_driver::ContextPolicy {
                     ignore_https_errors: self.ignore_https_errors,
                     service_workers: None,
+                    identity: None,
                 });
             // A session's implicit context is the persistent default
             // (opened once, re-entered after); a one-shot run's is a
@@ -1563,6 +1592,7 @@ impl Interp<'_, '_> {
             Step::Context {
                 name,
                 service_workers,
+                identity,
                 children,
                 ..
             } => {
@@ -1575,6 +1605,7 @@ impl Interp<'_, '_> {
                 let policy = webprobe_driver::ContextPolicy {
                     ignore_https_errors: self.ignore_https_errors,
                     service_workers: *service_workers,
+                    identity: identity.clone(),
                 };
                 self.driver.set_context_policy(policy);
                 let session = self.session.is_some();

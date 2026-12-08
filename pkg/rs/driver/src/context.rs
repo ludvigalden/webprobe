@@ -184,7 +184,7 @@ impl CdpPage {
         } else {
             Some(self.driver.create_context().map_err(backend)?)
         };
-        let policy = self.pending_policy;
+        let policy = self.pending_policy.clone();
         self.contexts.push(ContextState::new(None, id, policy));
         self.current = self.contexts.len() - 1;
         Ok(())
@@ -201,7 +201,7 @@ impl CdpPage {
         &mut self,
         name: Option<&str>,
     ) -> Result<bool, PageError> {
-        let policy = self.pending_policy;
+        let policy = self.pending_policy.clone();
         match policy.ignore_https_errors {
             stance if self.process_stance.is_none() => self.process_stance = Some(stance),
             stance if self.process_stance != Some(stance) => {
@@ -236,7 +236,8 @@ impl CdpPage {
             } else {
                 Some(page.driver.create_context().map_err(backend)?)
             };
-            page.contexts.push(ContextState::new(name, id, policy));
+            page.contexts
+                .push(ContextState::new(name, id, policy.clone()));
             page.current = page.contexts.len() - 1;
             Ok(false)
         };
@@ -400,10 +401,20 @@ impl CdpPage {
                 init_scripts: context.init_scripts.clone(),
                 layout,
                 extra_headers: context.extra_headers.clone(),
-                routes: (!context.routes.lock().unwrap().is_empty())
+                // A proxy credential rides the Fetch domain's auth
+                // handling, which pauses every request for the router
+                // to continue, so a run with one always routes.
+                routes: (!context.routes.lock().unwrap().is_empty() || self.proxy_auth.is_some())
                     .then(|| Arc::clone(&context.routes)),
                 viewport: context.viewport.clone(),
-                policy: context.policy,
+                policy: context.policy.clone(),
+                identity: context.policy.identity.as_ref().map(|identity| {
+                    identity_param(
+                        identity,
+                        self.driver.proof.get("userAgent").and_then(Json::as_str),
+                    )
+                }),
+                proxy_auth: self.proxy_auth.clone(),
             },
             None => PageSetup {
                 layout,
@@ -798,7 +809,7 @@ impl CdpPage {
             return Ok(());
         };
         let rules = Arc::clone(&context.routes);
-        arm_routes_on(&session, rules)
+        arm_routes_on(&session, rules, self.proxy_auth.is_some())
     }
 
     /// Apply the current context's extra headers to the current page's
@@ -1426,6 +1437,125 @@ fn spawn_router(session: Session, rules: Arc<Mutex<Vec<RouteRule>>>) {
     });
 }
 
+/// The proxy's challenge, answered on one page's session: the credential
+/// goes to a `Proxy` challenge and to nothing else, once per request; a
+/// server's challenge keeps the browser's default, and a proxy that
+/// refuses the credential is cancelled, never retried. It ends with the
+/// transport, like every subscriber.
+fn spawn_proxy_auth(session: Session, credentials: Arc<crate::page::ProxyCredentials>) {
+    let challenged = session.subscribe("Fetch.authRequired");
+    std::thread::spawn(move || {
+        let mut answered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        while let Ok(event) = challenged.recv() {
+            if let Some(theirs) = event.session_id.as_deref()
+                && theirs != session.session_id.as_str()
+            {
+                continue;
+            }
+            let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
+                continue;
+            };
+            let from_proxy = event
+                .params
+                .pointer("/authChallenge/source")
+                .and_then(Json::as_str)
+                == Some("Proxy");
+            let params = if from_proxy && answered.insert(id.to_owned()) {
+                credentials.answer(id)
+            } else if from_proxy {
+                json!({ "requestId": id, "authChallengeResponse": { "response": "CancelAuth" } })
+            } else {
+                json!({ "requestId": id, "authChallengeResponse": { "response": "Default" } })
+            };
+            let _ = session.call("Fetch.continueWithAuth", params);
+        }
+    });
+}
+
+/// The `Emulation.setUserAgentOverride` parameters of a declared
+/// identity. The command's `userAgent` is required, so an identity that
+/// names only a language sends the browser's own user agent, read from
+/// the version proof, beside it.
+fn identity_param(identity: &webprobe_plan::IdentityRecord, own: Option<&str>) -> Json {
+    let agent = identity.user_agent.as_deref().or(own).unwrap_or_default();
+    let mut params = json!({ "userAgent": agent });
+    if let Some(language) = &identity.accept_language {
+        params["acceptLanguage"] = json!(language);
+    }
+    params
+}
+
+/// Auto-attach to the workers a page starts, each paused at its start
+/// so the identity reaches it before its first request.
+fn worker_auto_attach() -> Json {
+    json!({
+        "autoAttach": true,
+        "waitForDebuggerOnStart": true,
+        "flatten": true,
+        "filter": [
+            { "type": "worker" },
+            { "type": "service_worker" },
+            { "type": "shared_worker" },
+        ],
+    })
+}
+
+/// The identity thread of one page: every worker the page (or a worker
+/// of it) starts gets the identity, then is released. A worker whose
+/// override fails is left paused, so it never sends a request under the
+/// browser's own identity.
+fn watch_workers(session: &Session, identity: Json) {
+    let attached = session.subscribe("Target.attachedToTarget");
+    let transport = session.transport().clone();
+    let mut tree: std::collections::BTreeSet<String> =
+        std::collections::BTreeSet::from([session.session_id.clone()]);
+    std::thread::spawn(move || {
+        while let Ok(event) = attached.recv() {
+            let Some(parent) = event.session_id.as_deref() else {
+                continue;
+            };
+            if !tree.contains(parent) {
+                continue;
+            }
+            let Some(child) = event.params.get("sessionId").and_then(Json::as_str) else {
+                continue;
+            };
+            let kind = event
+                .params
+                .pointer("/targetInfo/type")
+                .and_then(Json::as_str);
+            if !matches!(kind, Some("worker" | "service_worker" | "shared_worker")) {
+                continue;
+            }
+            tree.insert(child.to_owned());
+            let timeout = crate::session::CALL_TIMEOUT;
+            if transport
+                .call(
+                    "Emulation.setUserAgentOverride",
+                    identity.clone(),
+                    Some(child),
+                    timeout,
+                )
+                .is_err()
+            {
+                continue;
+            }
+            let _ = transport.call(
+                "Target.setAutoAttach",
+                worker_auto_attach(),
+                Some(child),
+                timeout,
+            );
+            let _ = transport.call(
+                "Runtime.runIfWaitingForDebugger",
+                json!({}),
+                Some(child),
+                timeout,
+            );
+        }
+    });
+}
+
 /// One glob over URL text: `**` crosses `/`, `*` stays inside a
 /// segment.
 pub(crate) fn glob_match(pattern: &str, url: &str) -> bool {
@@ -1469,6 +1599,11 @@ pub(crate) struct PageSetup {
     routes: Option<Arc<Mutex<Vec<RouteRule>>>>,
     viewport: Option<(u64, u64, Option<String>)>,
     policy: crate::page::ContextPolicy,
+    /// The `Emulation.setUserAgentOverride` parameters of the context's
+    /// declared identity, sent for the page and every worker it starts.
+    identity: Option<Json>,
+    /// The credential the proxy's challenge is answered with.
+    proxy_auth: Option<Arc<crate::page::ProxyCredentials>>,
 }
 
 /// Set a freshly attached page's session up as its context asks, before
@@ -1488,11 +1623,25 @@ pub(crate) fn prepare(
     if !setup.extra_headers.is_empty() {
         extra_headers_on(session, &setup.extra_headers)?;
     }
+    if let Some(auth) = &setup.proxy_auth {
+        spawn_proxy_auth(session.clone(), Arc::clone(auth));
+    }
     if let Some(rules) = &setup.routes {
-        arm_routes_on(session, Arc::clone(rules))?;
+        arm_routes_on(session, Arc::clone(rules), setup.proxy_auth.is_some())?;
     }
     if let Some((width, height, dpr)) = &setup.viewport {
         viewport_on(session, *width, *height, dpr.as_deref())?;
+    }
+    // The context's declared identity, before any document loads: on
+    // the page's own session, and on every worker the page starts.
+    if let Some(identity) = &setup.identity {
+        watch_workers(session, identity.clone());
+        session
+            .call("Emulation.setUserAgentOverride", identity.clone())
+            .map_err(backend)?;
+        session
+            .call("Target.setAutoAttach", worker_auto_attach())
+            .map_err(backend)?;
     }
     // The context's policy, on the page's own session: certificate
     // failures ignored, requests bypassing the controlling service
@@ -1542,9 +1691,20 @@ pub(crate) fn prepare_paused(
             headers_param(&setup.extra_headers),
         ));
     }
+    if let Some(auth) = &setup.proxy_auth {
+        spawn_proxy_auth(session.clone(), Arc::clone(auth));
+    }
     if let Some(rules) = &setup.routes {
-        commands.push(("Fetch.enable", routes_param(rules)));
+        commands.push((
+            "Fetch.enable",
+            routes_param(rules, setup.proxy_auth.is_some()),
+        ));
         spawn_router(session.clone(), Arc::clone(rules));
+    }
+    if let Some(identity) = &setup.identity {
+        watch_workers(session, identity.clone());
+        commands.push(("Emulation.setUserAgentOverride", identity.clone()));
+        commands.push(("Target.setAutoAttach", worker_auto_attach()));
     }
     if let Some((width, height, dpr)) = &setup.viewport {
         commands.push((
@@ -1585,16 +1745,20 @@ pub(crate) fn prepare_paused(
 
 /// Intercept by every rule's pattern on `session`, and start the router
 /// that answers its paused requests by the rules.
-fn arm_routes_on(session: &Session, rules: Arc<Mutex<Vec<RouteRule>>>) -> Result<(), PageError> {
+fn arm_routes_on(
+    session: &Session,
+    rules: Arc<Mutex<Vec<RouteRule>>>,
+    auth: bool,
+) -> Result<(), PageError> {
     session
-        .call("Fetch.enable", routes_param(&rules))
+        .call("Fetch.enable", routes_param(&rules, auth))
         .map_err(backend)?;
     spawn_router(session.clone(), rules);
     Ok(())
 }
 
-fn routes_param(rules: &Mutex<Vec<RouteRule>>) -> Json {
-    let patterns: Vec<Json> = rules
+fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool) -> Json {
+    let mut patterns: Vec<Json> = rules
         .lock()
         .unwrap()
         .iter()
@@ -1605,7 +1769,12 @@ fn routes_param(rules: &Mutex<Vec<RouteRule>>) -> Json {
             })
         })
         .collect();
-    json!({ "patterns": patterns })
+    if auth {
+        // Auth handling pauses what a pattern matches: every request,
+        // which the router continues unless a rule answers it.
+        patterns.push(json!({ "urlPattern": "*", "requestStage": "Request" }));
+    }
+    json!({ "patterns": patterns, "handleAuthRequests": auth })
 }
 
 fn extra_headers_on(session: &Session, extra: &[(String, String)]) -> Result<(), PageError> {

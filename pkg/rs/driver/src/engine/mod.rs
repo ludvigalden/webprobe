@@ -63,6 +63,12 @@ pub fn start(
                 .to_owned(),
         ));
     }
+    if cfg.proxy.is_some() {
+        return Err(Error::Protocol(
+            "the engines declare no proxy, so a launch naming one cannot be an engine one"
+                .to_owned(),
+        ));
+    }
     if !cfg.host_map.is_empty() || cfg.tls.is_some() {
         return Err(Error::Protocol(
             "the engines take no resolver rules and no pinned certificate, so a launch mapping \

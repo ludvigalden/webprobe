@@ -5,8 +5,8 @@
 use super::Item;
 use crate::types::{
     Blur, ClearCookies, Click, ClientCert, Emulate, ExtraHeaders, Fill, Flag, ForcedExtension,
-    LoadCookies, MousePath, PathOpt, Press, RemoveAttr, Route, Scroll, Select, SetAttr, SetCookie,
-    SwPolicy, Target, Targets, Upload, Viewport, Wheel,
+    Identity, LoadCookies, MousePath, PathOpt, Press, Proxy, RemoveAttr, Route, Scroll, Select,
+    SetAttr, SetCookie, SwPolicy, Target, Targets, Upload, Viewport, Wheel,
 };
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
@@ -58,6 +58,8 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record::<Route>(),
     ::kdlith_engine::Handler::record::<ClientCert>(),
     ::kdlith_engine::Handler::record::<Flag>(),
+    ::kdlith_engine::Handler::record::<Identity>(),
+    ::kdlith_engine::Handler::record::<Proxy>(),
     ::kdlith_engine::Handler::record_with::<PathOpt>(|fields| {
         ::kdlith_engine::read_fields(fields).map(Item::Extension)
     })

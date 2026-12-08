@@ -76,6 +76,8 @@ schema webprobe version="1" {
         children emulate
         children client-cert
         children ignore-https-errors
+        children identity
+        children proxy
         children extension
         children force-extension
         children persistent-profile

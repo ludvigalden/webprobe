@@ -1,0 +1,11 @@
+// A proxy is chromium's alone: an engine whose declaration does not
+// carry it refuses the document by name.
+probe "proxy-engine-webkit" {
+    context {
+        proxy "http://proxy.test:3128"
+        page {
+            goto "https://site.example.test/"
+            expect "1" eq 1
+        }
+    }
+}

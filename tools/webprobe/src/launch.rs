@@ -61,17 +61,24 @@ pub(crate) fn drive(
     // The run's TLS front, when the run names TLS hostnames: minted and
     // listening before the browser starts, stopped after it is gone.
     let front = start_front(accepted, policy, shared)?;
-    let cfg = LaunchConfig {
-        binary: &resolved.path,
-        class: resolved.class,
-        home: &home,
-        user_data_dir: &user_data_dir,
-        extension: extension.as_deref(),
-        version: resolved.version(),
-        mounts: &mounts,
-        host_map: &policy.host_map,
-        tls: front.as_ref(),
-    };
+    let cfg =
+        LaunchConfig {
+            binary: &resolved.path,
+            class: resolved.class,
+            home: &home,
+            user_data_dir: &user_data_dir,
+            extension: extension.as_deref(),
+            version: resolved.version(),
+            mounts: &mounts,
+            host_map: &policy.host_map,
+            tls: front.as_ref(),
+            proxy: accepted.program.process.proxy.as_ref().map(|proxy| {
+                webprobe_driver::ProxyLaunch {
+                    url: &proxy.url,
+                    bypass: proxy.bypass.as_deref(),
+                }
+            }),
+        };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
     // What the front saw, once the browser that used it is gone; the
     // listeners stop with it.

@@ -223,6 +223,13 @@ pub(crate) fn run(
             .collect::<String>();
         environment.extend(crate::jar::written(&dir.join(path), &results, wants_urls));
     }
+    // `secret-absent=TEXT`: the text (a fixture's stand-in credential)
+    // reached neither stream, nor any file of the run's state tree.
+    if let Some(secret) = case.option("secret-absent") {
+        let mut leaks = Vec::new();
+        secret_absent(secret, &output.stdout, &output.stderr, &state, &mut leaks);
+        environment.extend(leaks);
+    }
     if let Some((arranged, policy)) = &arranged {
         crate::browser::check(case, arranged, &state, &mut environment);
         crate::policy::check(case, policy, &mut environment);

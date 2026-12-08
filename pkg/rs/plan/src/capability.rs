@@ -60,6 +60,8 @@ capabilities! {
     EvalScript => "eval-script",
     TextZoom => "text-zoom",
     Popups => "popups",
+    Identity => "identity",
+    Proxy => "proxy",
 }
 
 const COUNT: usize = Capability::ALL.len();

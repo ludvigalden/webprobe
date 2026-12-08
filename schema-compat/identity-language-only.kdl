@@ -1,0 +1,18 @@
+// An identity that names only a language keeps the browser's own user
+// agent; two contexts may declare different identities.
+probe "identity-language-only" {
+    context first {
+        identity accept-language="fr-FR"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+    context second {
+        identity user-agent="Second-Agent/2.0"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

@@ -1,0 +1,10 @@
+probe "b" {
+    context {
+        identity user-agent="One/1.0"
+        identity accept-language="en"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

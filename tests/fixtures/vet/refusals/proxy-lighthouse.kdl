@@ -1,0 +1,10 @@
+probe "b" {
+    context {
+        proxy "http://proxy.test:3128"
+        page {
+            goto "https://a.test/"
+            lighthouse "https://a.test/" as=scores
+            expect "1" eq 1
+        }
+    }
+}

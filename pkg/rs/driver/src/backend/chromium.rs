@@ -26,6 +26,7 @@ pub(crate) fn argv(
     extension: Option<&Path>,
     host_map: &[HostRule],
     pinned: Option<&str>,
+    proxy: Option<crate::launch::ProxyLaunch<'_>>,
 ) -> (Vec<String>, Option<&'static str>) {
     // `*.localhost` is loopback by construction, never by resolver
     // luck: the first rule pins every such host to loopback, ports
@@ -45,6 +46,24 @@ pub(crate) fn argv(
     // switch needs `--user-data-dir`, which every launch passes.
     if let Some(spki) = pinned {
         argv.push(format!("--ignore-certificate-errors-spki-list={spki}"));
+    }
+    if let Some(proxy) = proxy {
+        // The proxy's address and its bypass list; the credential is
+        // never here (the browser ignores userinfo, and an argv is
+        // readable by every process of the host). A hostname the run
+        // maps never goes through a proxy: the proxy would resolve it
+        // itself, around the resolver rules, so every mapped name and
+        // `*.localhost` ride the bypass list beside the declared hosts.
+        argv.push(format!("--proxy-server={}", proxy.url));
+        let mut direct: Vec<String> = proxy
+            .bypass
+            .iter()
+            .flat_map(|list| list.split([';', ',']))
+            .map(str::to_owned)
+            .collect();
+        direct.push("*.localhost".to_owned());
+        direct.extend(host_map.iter().map(|rule| rule.host().to_owned()));
+        argv.push(format!("--proxy-bypass-list={}", direct.join(";")));
     }
     if let Some(dir) = extension {
         // The three switches, as the extension-testing stack passes

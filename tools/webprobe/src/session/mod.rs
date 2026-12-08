@@ -506,6 +506,7 @@ fn run_session(
         page.set_context_policy(webprobe_driver::ContextPolicy {
             ignore_https_errors: true,
             service_workers: None,
+            identity: None,
         });
         if let Err(error) = page.open_named_context(None) {
             let failure = Failure::infra(format!("session: the default context: {error}"));
@@ -1037,6 +1038,7 @@ fn launch(
         mounts: &[],
         host_map: &[],
         tls: None,
+        proxy: None,
     };
     let outcome = launch_within(resolved, &cfg, shared);
     // The staged tree goes on every way out.

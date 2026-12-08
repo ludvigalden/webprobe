@@ -1,0 +1,17 @@
+// A proxy that needs no credential, identical in every context.
+probe "proxy-plain" {
+    context first {
+        proxy "https://proxy.test:8443"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+    context second {
+        proxy "https://proxy.test:8443"
+        page {
+            goto "https://b.test/"
+            expect "1" eq 1
+        }
+    }
+}

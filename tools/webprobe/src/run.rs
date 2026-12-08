@@ -313,6 +313,30 @@ fn launched(
             )));
         }
     }
+    // A proxy credential is a secret `param` the caller sets as
+    // `user:password`; one unset or malformed is refused here, before
+    // anything is leased, naming the param and never its value.
+    if let Some(name) = accepted
+        .program
+        .process
+        .proxy
+        .as_ref()
+        .and_then(|proxy| proxy.credentials.as_ref())
+    {
+        let value = policy
+            .sets
+            .iter()
+            .find(|(set, _)| set == name)
+            .map(|(_, value)| value.as_str());
+        if value
+            .and_then(webprobe_driver::ProxyCredentials::parse)
+            .is_none()
+        {
+            return Err(Failure::usage(format!(
+                "the proxy's credentials param `{name}` needs `--set {name}=user:password`"
+            )));
+        }
+    }
     // The headless-shell variant is an explicit choice about which
     // chromium build runs: it cannot name a light document's binary,
     // and it cannot stand beside an override that names one directly.
@@ -386,6 +410,38 @@ fn launched(
             .map(webprobe_driver::HostRule::record)
             .collect();
         record(shared, |provenance| provenance.set_host_map(records))?;
+    }
+    // What the document declared the browser is and where it goes
+    // through, recorded before anything launches so the record stands
+    // for a run that never reaches its first step.
+    let identities: Vec<serde_json::Value> = accepted
+        .program
+        .identities()
+        .into_iter()
+        .map(|(context, identity)| {
+            serde_json::json!({
+                "context": context,
+                "user_agent": identity.user_agent,
+                "accept_language": identity.accept_language,
+            })
+        })
+        .collect();
+    let proxy = accepted.program.process.proxy.as_ref().map(|proxy| {
+        serde_json::json!({
+            "url": proxy.url,
+            "bypass": proxy.bypass,
+            "authenticated": proxy.credentials.is_some(),
+        })
+    });
+    if !identities.is_empty() || proxy.is_some() {
+        record(shared, |provenance| {
+            if !identities.is_empty() {
+                provenance.set_identity(identities);
+            }
+            if let Some(proxy) = proxy {
+                provenance.set_proxy(proxy);
+            }
+        })?;
     }
     let resolved = match resolve::resolve(accepted.class, overrides) {
         Ok((resolved, lock)) => {

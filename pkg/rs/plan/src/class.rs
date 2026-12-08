@@ -98,6 +98,8 @@ const ANIMATIONS: Capabilities = one(Capability::Animations);
 const LAYOUT: Capabilities = one(Capability::Layout);
 const PAINT: Capabilities = one(Capability::Paint);
 const POPUPS: Capabilities = one(Capability::Popups);
+const IDENTITY: Capabilities = one(Capability::Identity);
+const PROXY: Capabilities = one(Capability::Proxy);
 
 const NEEDS: &[(&str, Need)] = &[
     // Header and structure.
@@ -179,6 +181,8 @@ const NEEDS: &[(&str, Need)] = &[
     ("route", Need::Flags(FETCH_ROUTING)),
     ("client-cert", Need::Flags(CLIENT_CERT)),
     ("ignore-https-errors", Need::Flags(CERT_IGNORE)),
+    ("identity", Need::Flags(IDENTITY)),
+    ("proxy", Need::Flags(PROXY)),
     ("extension", Need::Flags(EXTENSIONS)),
     ("force-extension", Need::Flags(EXTENSIONS)),
     ("persistent-profile", Need::Flags(PERSISTENT_PROFILE)),

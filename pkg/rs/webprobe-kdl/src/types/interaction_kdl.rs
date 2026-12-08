@@ -348,6 +348,23 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct Identity {
+        "user-agent" => user_agent: ::core::option::Option<String>,
+        "accept-language" => accept_language: ::core::option::Option<String>,
+    }
+}
+
+object_type! {
+    exhaustive;
+    pub struct Proxy {
+        "url" => url: String,
+        "bypass" => bypass: ::core::option::Option<String>,
+        "credentials" => credentials: ::core::option::Option<Template>,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct Flag {
         "enabled" => enabled: bool,
     }
@@ -411,6 +428,8 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Route as ::kdlith_engine::Shaped>::SHAPE,
     <ServiceWorkers as ::kdlith_engine::Shaped>::SHAPE,
     <ClientCert as ::kdlith_engine::Shaped>::SHAPE,
+    <Identity as ::kdlith_engine::Shaped>::SHAPE,
+    <Proxy as ::kdlith_engine::Shaped>::SHAPE,
     <Flag as ::kdlith_engine::Shaped>::SHAPE,
     <PathOpt as ::kdlith_engine::Shaped>::SHAPE,
     <ForcedExtension as ::kdlith_engine::Shaped>::SHAPE,
