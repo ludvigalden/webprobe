@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"capture-read-then-run"}
+{"v":1,"id":"c2","type":"run","set":{"token":{"secret":true,"value":"ember-quartz-clean"}},"kdl":"goto \"{{BASE}}/?q=${token}\" as=where\ntext \"css=h1\" as=heading"}
+{"v":1,"id":"c3","type":"run","kdl":"count \"css=li.item\" as=items\nexpect \"${items}\" eq \"3\""}
+{"v":1,"id":"c4","type":"close"}

@@ -923,3 +923,5 @@ session-capture-late-secret-full  mode=session doc=capture-late-secret class=ful
 # had already been sent, so the binding command fails (exit 1) and names
 # the count in `leaked_earlier`.
 session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=1 statuses=pass,fail stdout="leaked_earlier":1 tree-secret=Exec%20fixture
+session-capture-late-secret-events-summary mode=session doc=capture-late-secret-events exit=1 events=hello,queue,lease,ready,accepted,result,result,summary statuses=pass,fail stdout="leak_scan":"hit(
+session-capture-read-then-run-light mode=session doc=capture-read-then-run exit=0 statuses=pass,pass stdout="leaked_earlier":0 stdout-lacks=hit(

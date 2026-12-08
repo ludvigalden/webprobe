@@ -562,6 +562,8 @@ fn run_session(
         manifest_tried: false,
         subprocess: None,
         provider_seq: 0,
+        sent_calls: Vec::new(),
+        scrub_failed: false,
         meter_cursor: None,
         command_started: None,
         command_wall_ms: 0,

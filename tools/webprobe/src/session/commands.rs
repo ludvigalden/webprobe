@@ -132,6 +132,12 @@ pub(super) struct Runner<'a> {
     pub(super) subprocess: Option<webprobe_provider::subprocess::Subprocess<'a>>,
     /// The provider call ids minted so far, `p1`, `p2`, ….
     pub(super) provider_seq: u64,
+    /// The `provider_call` events sent to the client, each redacted when
+    /// it was sent, so a secret bound later can be counted against them.
+    pub(super) sent_calls: Vec<String>,
+    /// A recorded event the vault could not clean: the command ends as
+    /// infrastructure, by name, instead of storing it.
+    pub(super) scrub_failed: bool,
     /// The reading at the end of the previous meter scope (`ready`, or
     /// the previous `result`); `None` once no grant is held.
     pub(super) meter_cursor: Option<crate::meters::Reading>,
@@ -172,8 +178,20 @@ impl Runner<'_> {
                 let _ = recorder.emit(event.clone());
             }
         }
-        self.events.push(event.clone());
+        self.keep(event);
         self.wire.note(event, &self.vault());
+    }
+
+    /// Keep one event for the session's own scans, scrubbed against the
+    /// vault as it stands: a later change to a kept event can then only
+    /// come from a secret bound later.
+    fn keep(&mut self, event: &Event) {
+        let mut event = event.clone();
+        if self.vault().scrub(&mut event).is_err() {
+            self.scrub_failed = true;
+            return;
+        }
+        self.events.push(event);
     }
 
     /// One `run` command: bind its `set` values, then the segment
@@ -496,6 +514,7 @@ impl Runner<'_> {
             claims: &self.claims,
             subprocess: self.subprocess.as_mut(),
             seq: &mut self.provider_seq,
+            sent: &mut self.sent_calls,
         };
         // An external-tool audit step starts its children under the
         // session's held grant, the same launcher a run hands its
@@ -545,34 +564,11 @@ impl Runner<'_> {
         let elapsed = elapsed_ms(started);
         match walked {
             Ok(vetted) => {
-                // A secret this command bound may already stand in an earlier
-                // command's output: each such event has leaked (the wire
-                // cannot recall it), so the command fails, and the stored
-                // copies are cleaned so the count is made once.
-                let leaked = match self.vault().scrub_recorded(&mut self.events) {
-                    Ok(leaked) => leaked,
-                    Err(_) => {
-                        return self.infra(
-                            id,
-                            Failure::coded(
-                                webprobe_report::Code::RedactionFailed,
-                                "secret bytes survived redaction in earlier events".to_owned(),
-                            ),
-                            started,
-                        );
-                    }
-                };
-                self.report.leak_hits(leaked);
                 let status = match self.stream(id, &vetted) {
                     Ok(status) => status,
                     // Entries a scrub could not clean are never emitted:
                     // the command ends as infrastructure, by name.
                     Err(failure) => return self.infra(id, failure, started),
-                };
-                let status = if leaked > 0 && matches!(status, Status::Pass | Status::Vacuous) {
-                    Status::Fail
-                } else {
-                    status
                 };
                 let withheld = self.withhold_files();
                 let mut body = self.result_body(&vetted);
@@ -581,10 +577,7 @@ impl Runner<'_> {
                 // sent and cannot be recalled, so this names what they
                 // list that is no longer on disk.
                 body["withheld"] = json!(withheld);
-                // How many earlier events held a form of a secret this
-                // command bound: a count, never a value.
-                body["leaked_earlier"] = json!(leaked);
-                self.result(id, status, status.spelling().to_owned(), body, elapsed);
+                let status = self.result(id, status, status.spelling().to_owned(), body, elapsed);
                 if let Some(summary) = vetted.verdict.summary() {
                     self.checks_executed += summary.counts.checks.executed();
                     self.captures_executed += summary.captures_executed;
@@ -679,7 +672,7 @@ impl Runner<'_> {
                             let _ = recorder.emit(event.clone());
                         }
                     }
-                    self.events.push(event.clone());
+                    self.keep(event);
                     self.report.push((**step).clone());
                 }
                 other @ (Event::Note(_) | Event::Progress(_))
@@ -692,7 +685,7 @@ impl Runner<'_> {
                     if let Some(recorder) = run.recorder.as_mut() {
                         let _ = recorder.emit(other.clone());
                     }
-                    self.events.push(other.clone());
+                    self.keep(other);
                 }
             }
         }
@@ -808,8 +801,35 @@ impl Runner<'_> {
 
     /// Emit one command's result, the last event for its id, and
     /// record it for the session's own exit.
-    fn result(&mut self, id: &str, status: Status, reason: String, extra: Value, duration_ms: u64) {
+    fn result(
+        &mut self,
+        id: &str,
+        status: Status,
+        reason: String,
+        extra: Value,
+        duration_ms: u64,
+    ) -> Status {
         let meters = self.close_command_scope();
+        // A secret this command bound may already stand in earlier
+        // output, which the wire cannot recall: each such event or
+        // provider call has leaked, so the command fails, and the kept
+        // copies are cleaned so the count is made once. Every command
+        // arm ends here, so no leak goes unattributed.
+        let (leaked, status, reason) = match self.earlier_leaks() {
+            Ok(0) => (0, status, reason),
+            Ok(leaked) if matches!(status, Status::Pass | Status::Vacuous) => (
+                leaked,
+                Status::Fail,
+                format!("{leaked} earlier output(s) held a secret this command bound"),
+            ),
+            Ok(leaked) => (leaked, status, reason),
+            Err(()) => (
+                0,
+                Status::Infra,
+                "redaction-failed: secret bytes survived redaction in earlier events".to_owned(),
+            ),
+        };
+        self.report.leak_hits(leaked);
         // The command's `cache_key`: a `run` command's, when its
         // segment reached the key, else `null`. Any command ends clean
         // state.
@@ -822,6 +842,7 @@ impl Runner<'_> {
         self.is_run = false;
         let mut body = json!({
             "cache_key": cache_key,
+            "leaked_earlier": leaked,
             "status": status.spelling(),
             "code": status.code(),
             "duration_ms": duration_ms,
@@ -848,6 +869,26 @@ impl Runner<'_> {
             status,
             reason,
         });
+        status
+    }
+
+    /// How many kept events and provider calls hold a form of a secret
+    /// bound since they were kept; the kept copies are cleaned. `Err`
+    /// when a kept event could not be cleaned, or one failed to store.
+    fn earlier_leaks(&mut self) -> Result<u32, ()> {
+        if std::mem::take(&mut self.scrub_failed) {
+            return Err(());
+        }
+        let vault = self.vault();
+        let mut leaked = vault.scrub_recorded(&mut self.events).map_err(|_| ())?;
+        for text in &mut self.sent_calls {
+            let before = text.clone();
+            vault.redact(text).map_err(|_| ())?;
+            if *text != before {
+                leaked += 1;
+            }
+        }
+        Ok(leaked)
     }
 
     /// A command the session refused before the browser: its result is
@@ -890,10 +931,13 @@ impl Runner<'_> {
     ) -> Result<Value, String> {
         let vault = self.vault();
         let bound = vault.len() as u32;
-        let hits = vault
+        let scanned = vault
             .scan(&self.events)
             .map_err(|_| "secret bytes survived redaction".to_owned())?;
-        self.report.leak_hits(hits);
+        self.report.leak_hits(scanned);
+        // The earlier leaks the commands counted stand beside the end
+        // scan's: the summary's leak scan names them all.
+        let hits = self.report.leak_hit_count();
         let leak = if bound == 0 {
             webprobe_report::LeakScan::NotApplicable
         } else if hits > 0 {
@@ -955,6 +999,7 @@ struct CallbackHost<'a, 'l> {
     claims: &'a [String],
     subprocess: Option<&'a mut webprobe_provider::subprocess::Subprocess<'l>>,
     seq: &'a mut u64,
+    sent: &'a mut Vec<String>,
 }
 
 impl webprobe_provider::Host for CallbackHost<'_, '_> {
@@ -986,6 +1031,13 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
         // The inputs reach the client in clear — the client is the
         // provider here, the one party that needs them; the event never
         // enters the run tree's records.
+        let mut sent = payload.to_string();
+        let held = interrupt::lock(self.shared).secrets.clone();
+        // What was sent is kept redacted, for the session's later scan.
+        if held.redact(&mut sent).is_err() {
+            sent.clear();
+        }
+        self.sent.push(sent);
         let vault = SecretVault::new();
         if self
             .wire
