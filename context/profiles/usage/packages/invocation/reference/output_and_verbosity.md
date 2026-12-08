@@ -139,6 +139,64 @@ records), `path` (a screenshot or download path) or `none` (the label
 without the value). It never decides whether an event is written, and
 `ndjson` and `json` always carry the value.
 
+## `cache_key`
+
+A result may carry `cache_key`, `"sha256:<hex>"`, a digest of
+everything that decides its outcome: the webprobe version, the document
+bytes, the wire schema, the browser's class, engine, version and
+variant, the `set` pairs and the host files read. Two results with the
+same key came from the same inputs. It is `null`, never absent, when
+any of these holds:
+
+- a `set` value is secret, or the document reads `env` or calls a
+  `provider`;
+- the browser is an override (`--browser-path`, `--light-binary`) or its
+  version is unknown;
+- `--map-host` or `--tls-host` is in force, or a persistent profile is
+  reused;
+- in a session: the command is an `op`, `vars` or anything but a `run`;
+  the `run` is not the first command after `ready`; or the session
+  serves directories.
+
+It is `run.json` `cache_key`, `result.json` `verdict.summary.cache_key`,
+and the `cache_key` of a session `run` result; the session summary has
+none. A key is never derived from a secret.
+
+## Meters
+
+`run.json` `meters` and `verdict.summary.meters` hold what the run cost
+the host. A value that was not measured is `null`, never `0`.
+
+- `queued_ms`, `queue_bypassed`: the queue wait, and how many later
+  requests were granted ahead.
+- `browser_wall_ms`: the grant's wall time, from grant to release.
+  `mem_mib_ms` is `reservation.mem_mib * browser_wall_ms`, exactly.
+- `reservation`: `{mem_mib, millicores, origin, cpu_origin}`, each
+  origin one of `default`, `learned`, `declared`.
+- `cpu_usec`: the grant's cgroup CPU time; `peak`: `{mem_bytes,
+  cpu_millicores_smoothed}`, high-water marks since the grant.
+- `net`: `{requests, failed, bytes_in, bytes_out, by_origin}` counted
+  from the browser's CDP network events (no bodies, no HAR). `by_origin`
+  lists the 16 largest origins by bytes in, then an `other` row;
+  an origin that overlaps a secret reads `«redacted»`. `net` is `null`
+  and `net_counted` is `"unavailable"` where the engine declares no
+  network counter (the light class today); otherwise `net_counted` is
+  `"cdp-network-events"`.
+- `http_step`: `{requests, bytes_in, bytes_out}` of the `http` steps,
+  counted in webprobe's own client; zeros when there are none.
+
+A lease timeout or refusal reports an object with `queued_ms` set and
+the browser fields `null`. `vet` has `meters: null`. Meters never
+change the verdict or the exit.
+
+In a session, `ready.meters` covers grant to ready and each command's
+`result.meters` covers the time since the previous scope ended (idle
+time is charged to the command), with `command_wall_ms` the time from
+accepted to result, and `queued_ms` and `queue_bypassed` 0. The session
+summary's `meters` is the whole; `ready.browser_wall_ms` plus every
+result's plus the tail after the last result equals it, and `cpu_usec`,
+`net` and `http_step` partition the same way. `peak` stays grant-wide.
+
 ## Secrets
 
 Secret values are captures marked `secret=#true`, secret params and

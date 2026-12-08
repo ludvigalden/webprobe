@@ -19,6 +19,36 @@ input placed in the document root, and the run directory records the
 interrupted exit beside any condition observed before the signal. A
 refusal or usage error decided before the signal keeps its code.
 
+## Retryable
+
+Every verdict carries `"retryable": bool`, right after `reason` (in
+ndjson, `result.json`, the `agent` summary, `run.json` and each session
+`result`). It says whether running the same document again, unchanged,
+on the same host may give a different exit: the cause is the host, the
+transport or the queue, not the document or the page. It is computed
+from the winning cause only: the code's own flag when the cause names
+one, else the exit's default.
+
+| Exit | Default |
+| ---- | ------- |
+| 0, 1, 2, 3, 5, 6 | false |
+| 4 infra, 130, 143 | true |
+
+Overrides: `navigation-failed` and `http-failed` (exit 3) are true.
+These infra codes are false, since the cause persists until someone
+changes the host or the document: `node-toolchain-unavailable`,
+`lightpanda-missing`, `browser-install-missing`,
+`browser-install-unverifiable`, `browser-checksum-mismatch`,
+`browser-path-shared-cache`, `browser-path-missing`,
+`binary-lacks-extensions`, `binary-lacks-client-cert`,
+`binary-lacks-persistent-profile`, `profile-version-newer`,
+`nss-tools-missing`, `policy-write-refused`, `request-will-not-fit`,
+`cgroup-delegation-missing`, `ledger-unusable`, `launch-without-grant`,
+`driver-unavailable`, `serve-exited`, `pin-exists`, `input-too-large`
+and `redaction-failed`. Every other infra code (`lease-timeout`,
+`run-timeout`, `backend-crashed`, `over-reservation-kill`, the serve
+port and readiness codes, `provider-unreachable`, ...) is true.
+
 ## Precedence
 
 When several conditions hold in one run, the first that applies wins:
