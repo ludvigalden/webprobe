@@ -211,6 +211,18 @@ pub(crate) fn run(
         }
     }
     crate::lease::check(case, &state, &ledger, &mut environment);
+    // `jar=PATH`: the jar the run saved under its root is a jar the
+    // committed schema accepts, and the artifact record names its digest.
+    if let Some(path) = case.option("jar") {
+        let wants_urls = case.option("jar-urls") != Some("none");
+        let results = fs::read_dir(state.join("webprobe").join("runs"))
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .filter_map(|entry| fs::read_to_string(entry.path().join("result.json")).ok())
+            .collect::<String>();
+        environment.extend(crate::jar::written(&dir.join(path), &results, wants_urls));
+    }
     if let Some((arranged, policy)) = &arranged {
         crate::browser::check(case, arranged, &state, &mut environment);
         crate::policy::check(case, policy, &mut environment);

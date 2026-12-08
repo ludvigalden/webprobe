@@ -178,6 +178,15 @@ pub(crate) fn event_object(event: &Event) -> String {
                                     Value::opt_str(artifact.media_type.as_deref()),
                                 ),
                             ];
+                            // A saved jar's digest is the file's, so a host can
+                            // tell a changed jar from an unchanged one before it
+                            // stores the jar again; it equals `sha256`.
+                            if artifact.kind == crate::record::ArtifactKind::CookieJar {
+                                fields.push((
+                                    "jar_sha256".to_owned(),
+                                    Value::str(artifact.sha256.clone()),
+                                ));
+                            }
                             if let Some(download) = &artifact.download {
                                 fields.push((
                                     "url".to_owned(),

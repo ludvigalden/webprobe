@@ -715,6 +715,28 @@ impl CdpPage {
         Ok(cookies)
     }
 
+    /// The url each live page of the current context stands at: the
+    /// parked pages in the order they were opened, then the current
+    /// page. A page that cannot answer fails the read, never drops out
+    /// of it; the blank page is not listed.
+    pub(crate) fn page_urls_impl(&mut self) -> Result<Vec<String>, PageError> {
+        let mut sessions: Vec<Session> = Vec::new();
+        if let Some(context) = self.context() {
+            sessions.extend(context.parked.iter().map(|page| page.session.clone()));
+        }
+        sessions.extend(self.session.clone());
+        let mut urls = Vec::new();
+        for session in sessions {
+            let answer = session.evaluate("location.href").map_err(backend)?;
+            if let Some(url) = answer.as_str()
+                && url != "about:blank"
+            {
+                urls.push(url.to_owned());
+            }
+        }
+        Ok(urls)
+    }
+
     /// One storage area of the current page's origin, key to value.
     pub(crate) fn read_storage_impl(
         &mut self,

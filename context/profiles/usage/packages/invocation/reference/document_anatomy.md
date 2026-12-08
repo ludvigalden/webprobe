@@ -91,11 +91,19 @@ and a domain cookie by its domain. The file is one JSON object:
 
 ```json
 {"format": "webprobe-cookie-jar/1",
+ "saved_at": "2026-12-08T12:00:00Z",
+ "urls": ["https://app.example.test/home"],
  "cookies": [{"name": "sid", "value": "…", "domain": "app.example.test", "path": "/",
               "expires": 1795622527.1, "secure": true, "http_only": true, "same_site": "Lax"}]}
 ```
 
 `expires` is seconds since the epoch, `null` for a session cookie.
+`saved_at` (RFC 3339 UTC) and `urls` (the context's page URLs at the
+save, each without userinfo, query and fragment) are written by `save`
+and optional on a jar: `load-cookies` ignores them and still accepts a
+jar without them. The save records the file as a `cookie-jar` artifact
+whose `jar_sha256` is the file's digest (equal to its `sha256`). The
+file's JSON Schema is `contracts/webprobe-cookie-jar-1.schema.json`.
 `load-cookies` reads its file before the lease like the other host
 reads, so a file that is missing or is no jar is refused at vet
 (`host-file-missing`, `host-read-unmatched`), and a run cannot load a

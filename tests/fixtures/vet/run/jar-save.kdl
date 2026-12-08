@@ -1,0 +1,14 @@
+// A saved jar against the stand-in: a cookie planted before any
+// navigation is saved whole to a file under the document root. The
+// file carries the format, the time it was saved and the pages' URL
+// list, and the run's result.json carries its artifact record with the
+// digest of the file. The stand-in has no page, so the URL list is
+// empty; the real-browser URL list is the drive suite's row.
+probe "jar-save" {
+    class light
+    page {
+        set-cookie "jar-fixture" "fixture-value-not-a-secret" url="https://a.test/"
+        cookies save="out/jar.json" secret=#true as=jar
+        expect "saved" eq "saved" label="the save step ran to its end"
+    }
+}

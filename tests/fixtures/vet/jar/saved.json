@@ -1,0 +1,1 @@
+{"cookies":[{"domain":"a.test","expires":null,"http_only":true,"name":"sid","path":"/","same_site":"Lax","secure":true,"value":"fixture-session"}],"format":"webprobe-cookie-jar/1","saved_at":"2026-12-08T12:00:00Z","urls":["https://a.test/app/"]}

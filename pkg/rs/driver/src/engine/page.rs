@@ -1193,6 +1193,12 @@ impl BrowserDriver for EnginePage {
         ))
     }
 
+    fn page_urls(&mut self) -> Result<Vec<String>, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::CookieJar.spelling(),
+        ))
+    }
+
     fn write_cookie(&mut self, _cookie: &crate::context::CookieWrite) -> Result<(), PageError> {
         Err(PageError::CapabilityRefused(
             Capability::CookieJar.spelling(),

@@ -1391,12 +1391,15 @@ impl Interp<'_, '_> {
     /// under the document root, mode 0600: the one place a run writes a
     /// cookie's value outside the browser, because the document asked
     /// for it. The plan checked the path stays under the root; the
-    /// directory it names is checked again once it exists.
+    /// directory it names is checked again once it exists. The file
+    /// names when it was saved and the pages the context held, and the
+    /// artifact answers with the file's digest as `sha256` and as
+    /// `jar_sha256`.
     fn save_jar(
         &mut self,
         path: &str,
         cookies: &[webprobe_driver::CookieRecord],
-    ) -> Result<(), Failure> {
+    ) -> Result<Artifact, Failure> {
         let target = self.root.join(path);
         let failed =
             |why: String| Failure::coded(Code::PersistenceFailed, format!("{path}: {why}"));
@@ -1414,8 +1417,18 @@ impl Interp<'_, '_> {
         if !real.starts_with(&root) {
             return Err(failed("resolves outside the document root".to_owned()));
         }
-        write_private(&target, jar::encode(cookies).as_bytes())
-            .map_err(|error| failed(error.to_string()))
+        let urls = self.driver.page_urls().map_err(backend_failure)?;
+        let saved_at = webprobe_lease::now_ms().map_err(|error| failed(error.to_string()))?;
+        let bytes = jar::encode(cookies, saved_at, &urls).into_bytes();
+        write_private(&target, &bytes).map_err(|error| failed(error.to_string()))?;
+        Ok(Artifact::new(
+            ArtifactKind::CookieJar,
+            target,
+            path.to_owned(),
+            crate::input::sha256(&bytes),
+            bytes.len() as u64,
+        )
+        .with_media_type(Some("application/json".to_owned())))
     }
 
     /// One step, counting the required captures that executed: a
@@ -2073,7 +2086,8 @@ impl Interp<'_, '_> {
                     .driver
                     .read_cookies(name.as_deref(), resolved.as_deref());
                 if let (Ok(cookies), Some(save)) = (&read, save) {
-                    self.save_jar(save, cookies)?;
+                    let artifact = self.save_jar(save, cookies)?;
+                    detail.artifacts.push(artifact);
                 }
                 read.map(|cookies| {
                     if name.is_some() {

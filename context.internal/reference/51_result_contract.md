@@ -365,6 +365,7 @@ A run record names the build that produced it. `run.json` `browser` (`browsers/r
 | `har` | file length | `application/json` |
 | `axe` | file length | `application/json` |
 | `http-body` | file length | the response `Content-Type`, or `null` |
+| `cookie-jar` | file length | `application/json` |
 
 Download fields:
 
@@ -422,14 +423,20 @@ Pre-existing and unchanged: `host_files` digests cover files under the root, and
 
 ---
 
+### 7a. Saved cookie jars (W8)
+
+`cookies save=PATH` writes a `webprobe-cookie-jar/1` file under the document root and now records it: one artifact of kind `cookie-jar` on the step, `path` the file, `rel` the `save=` path as written, `sha256` and `bytes` over the file's bytes, `media_type` `application/json`. The kind is a new value of the closed `kind` vocabulary (additive). The artifact also writes `jar_sha256` on the wire, a copy of `sha256`: the two are always equal, because the artifact is the file as written and the file is never rewritten or redacted (the document asked for the values; `secret=#true` keeps them out of the run tree, not out of the file). `jar_sha256` exists so a consumer that stores the jar elsewhere can name the jar's identity in a field that no other kind carries. No other kind writes it.
+
+The file gains two optional properties, `saved_at` (RFC 3339 UTC, to the second, for example `2026-12-08T12:00:00Z`) and `urls` (the URLs of the context's pages when the jar was saved, each reduced to scheme, host, port and path: userinfo, query and fragment are dropped, and `about:blank` is skipped). A jar without them stays valid: `load-cookies` accepts every jar it accepted, and a loader ignores the two properties. The JSON Schema of the file is `contracts/webprobe-cookie-jar-1.schema.json`. It lives beside, not under, `schema/`: `schema/` holds the published document schema alone. A context with no navigated page writes `"urls": []`.
+
 ## 10. Rust sketches
 
 The `report` crate encodes by hand through `Value` (`json.rs`). It has no serde derive, so the serde names below are the JSON keys `json.rs` writes.
 
 ```rust
 // pkg/rs/report/src/record.rs
-pub enum ArtifactKind { Screenshot, Download, Capture /* was Html */, Har, Axe, HttpBody }
-// spelling: ["screenshot","download","capture","har","axe","http-body"]
+pub enum ArtifactKind { Screenshot, Download, Capture /* was Html */, Har, Axe, HttpBody, CookieJar }
+// spelling: ["screenshot","download","capture","har","axe","http-body","cookie-jar"]
 
 #[non_exhaustive]
 pub struct Artifact {

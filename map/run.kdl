@@ -9,6 +9,10 @@ repo webprobe {
     // test: its modules read the corpora and run the built binary.
     tests allow "tests/tools/webprobe-fixtures/src/contract.rs" \
             reason="harness module: compares the committed code lists with the build"
+    tests allow "tests/tools/webprobe-fixtures/src/jar.rs" reason="""
+        harness module: validates saved cookie jars against the published jar schema \
+        under contracts/
+        """
     tests allow "tests/tools/webprobe-fixtures/src/publication.rs" reason="""
         harness module: runs the built schema verb and kdlith over the written-out \
         schema
@@ -156,7 +160,7 @@ repo webprobe {
         // compatibility corpus, the vet suite's `accept` category; the
         // other directories under tests/fixtures are the other suites'.
         inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                "tests/fixtures/prune/**" "schema/**" "schema-compat/**"
+                "tests/fixtures/prune/**" "schema/**" "schema-compat/**" "contracts/**"
         run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" \
                 "--replay" "{capture.build.webprobe-report-replay}" "--kdlith" "{tool.kdlith}" \
                 "{cases}" {
@@ -183,7 +187,7 @@ repo webprobe {
         discover engine {
             run "{capture.build.webprobe-fixtures}" "--list"
             inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                    "tests/fixtures/prune/**" "schema-compat/**" \
+                    "tests/fixtures/prune/**" "schema-compat/**" "contracts/**" \
                     "tests/tools/webprobe-fixtures/src/**"
         }
         select group max=25

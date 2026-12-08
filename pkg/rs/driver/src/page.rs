@@ -493,6 +493,10 @@ pub trait BrowserDriver {
         name: Option<&str>,
         url: Option<&str>,
     ) -> Result<Vec<crate::context::CookieRecord>, PageError>;
+    /// The url each live page of the current context stands at, parked
+    /// pages first in the order they were opened, the current page
+    /// last; the blank page is not listed.
+    fn page_urls(&mut self) -> Result<Vec<String>, PageError>;
     /// Write one cookie into the context's jar.
     fn write_cookie(&mut self, cookie: &crate::context::CookieWrite) -> Result<(), PageError>;
     /// Clear the context's jar, or one cookie of it by name.
@@ -2183,6 +2187,10 @@ impl BrowserDriver for CdpPage {
         url: Option<&str>,
     ) -> Result<Vec<crate::context::CookieRecord>, PageError> {
         self.read_cookies_impl(name, url)
+    }
+
+    fn page_urls(&mut self) -> Result<Vec<String>, PageError> {
+        self.page_urls_impl()
     }
 
     fn write_cookie(&mut self, cookie: &crate::context::CookieWrite) -> Result<(), PageError> {
