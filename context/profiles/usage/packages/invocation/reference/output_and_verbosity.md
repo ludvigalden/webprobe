@@ -116,9 +116,21 @@ value is `inline`; `bytes` is the length of the canonical encoding
 read-back found a secret in is deleted and listed with `rel`, `sha256`
 and `inline` all `null`. Under `webprobe session` each command's
 `result` carries its own `captures`, the steps prefixed `cmd:<id>/` and
-`seq` counted within the command; `init.capture_storage`
+`seq` is the wire's own number for the step's event (unique across the session); `init.capture_storage`
 (`{"mode":"inline"|"artifacts","min_bytes":N}`) sets the storage and
 `hello.max_inline_capture_bytes` states the 1 MiB inline ceiling.
+
+A secret bound by a later command can match a file an earlier command
+saved. The read-back after that command deletes the file, nulls its
+`rel`, `sha256` and `inline` in the session's manifest, `captures.ndjson`
+and the recorded events, and lists it in that command's `result` as
+`withheld: ["captures/NNNN-name.ext", …]` (every `run` result carries the
+field, empty when nothing was withheld). The earlier `result` and `step`
+lines were already sent and cannot be recalled: they keep naming the
+file. A read-back that cannot read the directory or a file, or cannot
+delete a hit, fails by name (`persistence-failed`) instead of passing.
+Every `result` carries `captures`, an empty array when the command made
+none.
 
 A saved capture's step record carries a short preview in `observed`
 (at most 512 bytes, cut at a character boundary) with
