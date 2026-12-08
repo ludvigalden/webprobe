@@ -1,0 +1,10 @@
+// A host that reads nothing resolves no links, so it cannot judge where
+// a host path leads: a `read-file` is denied, never a panic, and
+// nothing is read or probed.
+probe "read-file" {
+    read-file "data/urls.txt" format=lines as=urls
+    page {
+        goto "https://example.test/"
+        expect "${urls}" contains "https://example.test/"
+    }
+}

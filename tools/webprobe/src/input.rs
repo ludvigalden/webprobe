@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 
 use kdlith_parse::{Event, Parser, Value};
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use webprobe_plan::policy::INPUT_MAX_BYTES;
 use webprobe_report::{Code, Exit, RunTree, SCHEMA_VERSION};
 
@@ -347,10 +346,7 @@ impl Provenance {
 }
 
 pub(crate) fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    webprobe_vet::sha256(bytes)
 }
 
 /// Where the document root came from.

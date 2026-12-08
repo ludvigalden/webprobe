@@ -1,0 +1,29 @@
+change vet-library {
+    summary "Vet probe documents through the webprobe-vet library, also on WASI"
+    category added
+    impact public
+    touches "pkg/rs/lease" "pkg/rs/plan" "pkg/rs/vet" \
+            "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "039127887760c224c9f7111fe3a41ceba8053cc7"
+    commit "07fe316fd98a5982e0e25156e8268ff1ab503473"
+    commit "1da4ea7ca5482af56b3af566be0a710de174c569"
+    commit "7e0e4034634bb14c0683bd90fa527e1122ea00ee"
+    commit "7fa347d1f108b104e5ce5003ef7cc2585fff35a6"
+    commit "921f0f68575b860ab878f6ff7255152ee6058aa5"
+    commit "ab6c0843a7b73f63819972cb15d0cfb0f01304df"
+    commit "ba62bbd54a53238de2cb471a3d8b6df4d178ebb5"
+    commit "cf790d5b291a13f803819e437e90db4ff28f3a3b"
+    commit "dc0e972cae279aac8f0b4732e6993bc08a74c2a0"
+    detail """
+        webprobe-vet is the one vet the binary and an embedding host share: \
+        vet(&VetRequest) reads the host only through HostFs and imports through the \
+        host's Reader, places refusals in an embedding file, and builds for \
+        wasm32-wasip1. A request starts fail-closed: every host read, serve, import, \
+        eval and har is denied and every provider step is undeclared until the host \
+        allows them. A denied item is refused as policy-denied before lowering; under \
+        a reserve cap a document must declare both reserve fields within it; a host \
+        filesystem that resolves no links refuses every import, serve and host path. \
+        The binary vets through it with everything allowed, so its verdicts are \
+        unchanged.
+        """
+}

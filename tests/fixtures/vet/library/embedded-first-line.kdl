@@ -1,0 +1,1 @@
+probe "embedded" { page { goto "https://example.test/"; }; }

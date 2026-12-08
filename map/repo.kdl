@@ -1,5 +1,5 @@
 // webprobe, as relmap sees it: the Rust workspace (the driver, lease,
-// plan, provider and report crates, the command line, the xtask
+// plan, vet, provider and report crates, the command line, the xtask
 // maintenance tool and the test harnesses), the document schema under
 // schema/, the JavaScript packages under pkg/es, and the fixture corpus
 // the harnesses read.

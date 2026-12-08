@@ -1,0 +1,12 @@
+// The default policy allows every item the others deny.
+probe "allow-all" {
+    serve "site" as=base
+    har #true
+    import "frags/heading.kdl" as=lib
+    reserve memory-mib=2048 cores=2
+    page {
+        goto "${base}/"
+        eval "document.title" as=title reason="read the title"
+        include lib.heading
+    }
+}

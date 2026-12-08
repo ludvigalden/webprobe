@@ -1,0 +1,7 @@
+probe "har" {
+    har #true
+    page {
+        goto "https://example.test/"
+        expect "1" eq 1
+    }
+}

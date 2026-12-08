@@ -19,6 +19,9 @@ mod record;
 mod secrets;
 mod summary;
 mod text;
+// The run tree is a native host's: private directory and file modes on
+// a filesystem. A host without one (a WASI vet) has no run tree.
+#[cfg(unix)]
 mod tree;
 
 pub use cache_key::{BrowserPin, CacheKeyInput, cache_key};
@@ -46,4 +49,10 @@ pub use summary::{
     CaptureEntry, CellReport, Declared, ElisionCounts, Grant, LeakScan, NotRunCounts, RunMeta,
     Summary, Tally,
 };
-pub use tree::{RunTree, SCHEMA_VERSION};
+#[cfg(unix)]
+pub use tree::RunTree;
+
+/// The artifact-tree schema version. It is carried by `run.json`, by
+/// every `events.ndjson` line and by the `result.json` document, and it
+/// rises additively: fields are added, never renamed or removed.
+pub const SCHEMA_VERSION: u8 = 1;

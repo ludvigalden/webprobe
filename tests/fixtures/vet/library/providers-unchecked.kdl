@@ -1,0 +1,9 @@
+// A host that passes no provider check declares no provider.
+probe "providers-unchecked" {
+    class light
+    page {
+        goto "https://example.test/"
+        provider inbox otp as=code
+        expect "${code}" eq "1"
+    }
+}

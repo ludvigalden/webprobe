@@ -1,0 +1,8 @@
+// A host that resolves no links denies a `glob`, as any host path.
+probe "glob" {
+    glob "media/*.webp" as=media
+    page {
+        goto "https://example.test/"
+        expect "${media}" contains "hero.webp"
+    }
+}

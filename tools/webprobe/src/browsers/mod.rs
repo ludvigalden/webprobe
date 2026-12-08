@@ -109,13 +109,12 @@ impl Engine {
         }
     }
 
-    /// The capability declaration pair the vet pass consults, `None`
-    /// for the default engine whose classes carry their own.
-    pub(crate) fn declaration(self) -> Option<(&'static str, &'static webprobe_plan::Declaration)> {
+    /// The engine as vet names it.
+    pub(crate) fn vet(self) -> webprobe_vet::Engine {
         match self {
-            Engine::Chromium => None,
-            Engine::Firefox => Some(("firefox", &webprobe_driver::FIREFOX)),
-            Engine::Webkit => Some(("webkit", &webprobe_driver::WEBKIT)),
+            Engine::Chromium => webprobe_vet::Engine::Chromium,
+            Engine::Firefox => webprobe_vet::Engine::Firefox,
+            Engine::Webkit => webprobe_vet::Engine::Webkit,
         }
     }
 }

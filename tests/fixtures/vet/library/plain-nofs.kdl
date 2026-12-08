@@ -1,0 +1,10 @@
+// A document with no host read vets over a host that reads nothing as
+// it vets anywhere.
+probe "plain" {
+    class light
+    page {
+        goto "https://example.test/"
+        text "css=h1" as=title
+        expect "${title}" contains "Example"
+    }
+}

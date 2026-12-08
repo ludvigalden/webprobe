@@ -1,40 +1,69 @@
 //! The host reads — `const-from`, `read-file`, `glob`, and the files of
 //! `upload`, `body-file`, `init-script file=` and `load-cookies` —
-//! resolved and read before the lease; the interpreter uses only what was
-//! read here.
+//! resolved and read through the host's filesystem before the lease;
+//! the interpreter uses only what was read here.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use webprobe_kdl::Value as KdlValue;
-use webprobe_plan::{Code, Program, Site, Step};
-
-use super::{
-    Row, Scalar, Val, cells, children_of, file_value, json_select, next_reference, regex_group,
-    wildcard_match,
-};
+use webprobe_plan::{Code, HostFs, Program, Site, Step, cells, next_interpolation};
 
 /// One file a host read took in: its path under the root and its digest.
 #[derive(Clone, Debug)]
-pub(crate) struct HostFile {
-    pub(crate) path: String,
-    pub(crate) sha256: String,
+pub struct HostFile {
+    pub path: String,
+    pub sha256: String,
 }
 
 /// One host read as it was read before the lease.
 #[derive(Clone, Debug)]
-pub(crate) struct HostRead {
-    pub(crate) site: Site,
-    pub(crate) verb: &'static str,
-    pub(crate) files: Vec<HostFile>,
+pub struct HostRead {
+    pub site: Site,
+    pub verb: &'static str,
+    pub files: Vec<HostFile>,
     taken: Taken,
 }
 
-/// What a host read hands the interpreter.
-#[derive(Clone, Debug)]
+/// The value a values read binds, before the interpreter makes it one
+/// of its own.
+///
+/// Its `Debug` shows the kind and size only, never the content: a host
+/// file can hold secrets, and a report or a log may print it.
+#[derive(Clone, PartialEq)]
+pub enum HostValue {
+    /// One string: a `read-file` as text (lossy UTF-8), a `const-from`
+    /// pattern's group.
+    Text(String),
+    /// The non-blank lines of a `read-file` as lines.
+    Lines(Vec<String>),
+    /// A `read-file` json document, or what a `const-from` json-path
+    /// selected.
+    Json(serde_json::Value),
+    /// The paths a `glob` matched under the root, sorted.
+    Paths(Vec<String>),
+}
+
+impl std::fmt::Debug for HostValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HostValue::Text(text) => write!(f, "Text({} bytes)", text.len()),
+            HostValue::Lines(lines) => write!(f, "Lines({} lines)", lines.len()),
+            HostValue::Json(value) => {
+                let size = serde_json::to_vec(value).map_or(0, |bytes| bytes.len());
+                write!(f, "Json({size} bytes)")
+            }
+            HostValue::Paths(paths) => write!(f, "Paths({} paths)", paths.len()),
+        }
+    }
+}
+
+/// What a host read hands the interpreter. Its `Debug` shows the kind
+/// and size only, as [`HostValue`]'s does.
+#[derive(Clone)]
 enum Taken {
     /// The bound value of a values read.
-    Value(Val),
+    Value(HostValue),
     /// The bytes a `body-file` or `init-script file=` delivers.
     Bytes(Vec<u8>),
     /// An `upload` file, handed to the browser by path; its digest is
@@ -42,15 +71,25 @@ enum Taken {
     Upload,
 }
 
+impl std::fmt::Debug for Taken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Taken::Value(value) => write!(f, "Value({value:?})"),
+            Taken::Bytes(bytes) => write!(f, "Bytes({} bytes)", bytes.len()),
+            Taken::Upload => f.write_str("Upload"),
+        }
+    }
+}
+
 /// Every host read of a document, keyed by its site and its path as
 /// rendered, so a read whose path a matrix axis varies is one read per
 /// distinct path.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct HostReads(BTreeMap<(Site, String), HostRead>);
+pub struct HostReads(BTreeMap<(Site, String), HostRead>);
 
 impl HostReads {
     /// The value the read at `site` took from `path`, when it was read.
-    pub(super) fn value(&self, site: &Site, path: &str) -> Option<&Val> {
+    pub fn value(&self, site: &Site, path: &str) -> Option<&HostValue> {
         match &self.get(site, path)?.taken {
             Taken::Value(value) => Some(value),
             _ => None,
@@ -58,7 +97,7 @@ impl HostReads {
     }
 
     /// The bytes the read at `site` took from `path`, when it was read.
-    pub(super) fn bytes(&self, site: &Site, path: &str) -> Option<&[u8]> {
+    pub fn bytes(&self, site: &Site, path: &str) -> Option<&[u8]> {
         match &self.get(site, path)?.taken {
             Taken::Bytes(bytes) => Some(bytes),
             _ => None,
@@ -66,7 +105,7 @@ impl HostReads {
     }
 
     /// The digest the `upload` at `site` took of `path`, when it was read.
-    pub(super) fn upload_digest(&self, site: &Site, path: &str) -> Option<&str> {
+    pub fn upload_digest(&self, site: &Site, path: &str) -> Option<&str> {
         let read = self.get(site, path)?;
         match (&read.taken, read.files.as_slice()) {
             (Taken::Upload, [file]) => Some(&file.sha256),
@@ -78,7 +117,8 @@ impl HostReads {
         self.0.get(&(site.clone(), path.to_owned()))
     }
 
-    pub(crate) fn reads(&self) -> impl Iterator<Item = &HostRead> {
+    /// Every read, ordered by site and rendered path.
+    pub fn reads(&self) -> impl Iterator<Item = &HostRead> {
         self.0.values()
     }
 
@@ -86,7 +126,7 @@ impl HostReads {
     /// `steps` that names `path`: the bytes come off the wire, never
     /// off disk, so the read names no file and nothing lands in
     /// `host_files`. The jar was decoded before this is called.
-    pub(crate) fn inline_jar(steps: &[Step], path: &str, bytes: &[u8]) -> Self {
+    pub fn inline_jar(steps: &[Step], path: &str, bytes: &[u8]) -> Self {
         let mut reads = Self::default();
         reads.collect_jar(steps, path, bytes);
         reads
@@ -107,7 +147,7 @@ impl HostReads {
                     );
                 }
                 other => {
-                    if let Some(children) = children_of(other) {
+                    if let Some(children) = other.children() {
                         self.collect_jar(children, path, bytes);
                     }
                 }
@@ -117,29 +157,69 @@ impl HostReads {
 }
 
 /// Why one host read refused the document.
-pub(crate) struct HostRefusal {
-    pub(crate) site: Site,
-    pub(crate) code: Code,
-    pub(crate) message: String,
+#[derive(Clone, Debug)]
+pub struct HostRefusal {
+    pub site: Site,
+    pub code: Code,
+    pub message: String,
 }
 
 /// The names a host path may interpolate: each one's rendered value, or
 /// `None` when it is bound but only known once the run executes.
 type Known = BTreeMap<String, Option<String>>;
 
-/// Resolve and read every host read `program` holds under `root`.
-/// `sets` are the values bound to the document's params before the
-/// first step; a param with neither a set nor a default, and a secret
-/// one, is not known before the lease.
-pub(crate) fn read(
+/// One host read the document makes: its verb, its site and the path
+/// it renders to under the root, whether or not it could be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostNeed {
+    pub verb: &'static str,
+    pub site: Site,
+    pub path: String,
+}
+
+/// Everything one pass over a program's host reads found.
+#[derive(Clone, Debug, Default)]
+pub struct HostPass {
+    /// What was read.
+    pub reads: HostReads,
+    /// Why reads refused the document; empty when every one was read.
+    pub refusals: Vec<HostRefusal>,
+    /// Every read that rendered to a path under the root, in program
+    /// order, once per site and path.
+    pub needs: Vec<HostNeed>,
+}
+
+/// Resolve and read every host read `program` holds under `root`,
+/// through `fs`, as [`pass`] does, keeping only the reads or the
+/// refusals.
+pub fn read(
     program: &Program,
     root: &Path,
     sets: &[(String, String)],
+    fs: &dyn HostFs,
 ) -> Result<HostReads, Vec<HostRefusal>> {
+    let pass = pass(program, root, sets, fs);
+    if pass.refusals.is_empty() {
+        Ok(pass.reads)
+    } else {
+        Err(pass.refusals)
+    }
+}
+
+/// Resolve and read every host read `program` holds under `root`,
+/// through `fs`. `sets` are the values bound to the document's params
+/// before the first step; a param with neither a set nor a default, and
+/// a secret one, is not known before the lease.
+pub fn pass(
+    program: &Program,
+    root: &Path,
+    sets: &[(String, String)],
+    fs: &dyn HostFs,
+) -> HostPass {
     let mut pass = Pass {
-        root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()),
-        reads: HostReads::default(),
-        refusals: Vec::new(),
+        fs,
+        root: fs.canonicalize(root).unwrap_or_else(|| root.to_path_buf()),
+        found: HostPass::default(),
     };
     let mut known = Known::new();
     for param in &program.params {
@@ -151,20 +231,16 @@ pub(crate) fn read(
         known.insert(param.name.clone(), value.filter(|_| !param.secret));
     }
     pass.walk(&program.body, &mut known);
-    if pass.refusals.is_empty() {
-        Ok(pass.reads)
-    } else {
-        Err(pass.refusals)
-    }
+    pass.found
 }
 
-struct Pass {
+struct Pass<'f> {
+    fs: &'f dyn HostFs,
     root: PathBuf,
-    reads: HostReads,
-    refusals: Vec<HostRefusal>,
+    found: HostPass,
 }
 
-impl Pass {
+impl Pass<'_> {
     fn walk(&mut self, steps: &[Step], known: &mut Known) {
         for step in steps {
             match step {
@@ -256,7 +332,7 @@ impl Pass {
                 | Step::InitScript { .. }
                 | Step::LoadCookies { .. } => self.files(step, known),
                 other => {
-                    if let Some(children) = children_of(other) {
+                    if let Some(children) = other.children() {
                         self.walk(children, known);
                     }
                 }
@@ -286,7 +362,7 @@ impl Pass {
             } => self.deliver(site, "http", path, known, |bytes| Ok(Taken::Bytes(bytes))),
             Step::LoadCookies { site, path, .. } => {
                 self.deliver(site, "load-cookies", path, known, |bytes| {
-                    super::jar::decode(&bytes)
+                    crate::jar::decode(&bytes)
                         .map(|_| Taken::Bytes(bytes))
                         .map_err(|why| format!("it is not a cookie jar: {why}"))
                 });
@@ -334,7 +410,7 @@ impl Pass {
         });
         match read {
             Ok((taken, files)) => {
-                self.reads.0.insert(
+                self.found.reads.0.insert(
                     key,
                     HostRead {
                         site: site.clone(),
@@ -353,7 +429,7 @@ impl Pass {
     fn resolve(
         &mut self,
         site: &Site,
-        verb: &str,
+        verb: &'static str,
         path: &str,
         known: &Known,
     ) -> Option<((Site, String), String)> {
@@ -373,7 +449,7 @@ impl Pass {
             }
         };
         let key = (site.clone(), rendered.clone());
-        if self.reads.0.contains_key(&key) {
+        if self.found.reads.0.contains_key(&key) {
             return None;
         }
         // An interpolated value may spell what the schema refuses in a
@@ -388,6 +464,14 @@ impl Pass {
                 format!("`{verb} {path:?}` renders {rendered:?}, which leaves the document root"),
             );
             return None;
+        }
+        let need = HostNeed {
+            verb,
+            site: site.clone(),
+            path: rendered.clone(),
+        };
+        if !self.found.needs.contains(&need) {
+            self.found.needs.push(need);
         }
         Some((key, rendered))
     }
@@ -405,7 +489,7 @@ impl Pass {
         };
         let read = match step {
             Step::ReadFile { format, .. } => self.file(&rendered).and_then(|(bytes, file)| {
-                file_value(&bytes, *format)
+                crate::values::file_value(&bytes, *format)
                     .map(|value| (value, vec![file]))
                     .map_err(|why| (Code::HostReadUnmatched, format!("{rendered:?}: {why}")))
             }),
@@ -417,9 +501,12 @@ impl Pass {
             } => self.file(&rendered).and_then(|(bytes, file)| {
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 let value = match (json_path, pattern) {
-                    (Some(json_path), _) => json_select(&text, json_path),
-                    (_, Some(pattern)) => regex_group(&text, pattern, *group)
-                        .map(|found| Val::Scalar(Scalar::Str(found))),
+                    (Some(json_path), _) => {
+                        crate::values::json_select(&text, json_path).map(HostValue::Json)
+                    }
+                    (_, Some(pattern)) => {
+                        crate::values::regex_group(&text, pattern, *group).map(HostValue::Text)
+                    }
                     _ => Err("it names neither json-path nor pattern".to_owned()),
                 };
                 value
@@ -430,7 +517,7 @@ impl Pass {
         };
         match read {
             Ok((value, files)) => {
-                self.reads.0.insert(
+                self.found.reads.0.insert(
                     key,
                     HostRead {
                         site: site.clone(),
@@ -446,7 +533,7 @@ impl Pass {
 
     /// One file under the root, read whole, with its digest.
     fn file(&self, path: &str) -> Result<(Vec<u8>, HostFile), (Code, String)> {
-        let real = self.root.join(path).canonicalize().map_err(|_| {
+        let real = self.fs.canonicalize(&self.root.join(path)).ok_or_else(|| {
             (
                 Code::HostFileMissing,
                 format!("{path:?} does not exist under the document root"),
@@ -458,11 +545,13 @@ impl Pass {
                 format!("{path:?} resolves outside the document root"),
             ));
         }
-        let bytes = std::fs::read(&real)
-            .map_err(|_| (Code::HostFileMissing, format!("{path:?} cannot be read")))?;
+        let bytes = self
+            .fs
+            .read(&real)
+            .ok_or_else(|| (Code::HostFileMissing, format!("{path:?} cannot be read")))?;
         let file = HostFile {
             path: path.to_owned(),
-            sha256: crate::input::sha256(&bytes),
+            sha256: crate::sha256(&bytes),
         };
         Ok((bytes, file))
     }
@@ -470,10 +559,10 @@ impl Pass {
     /// One glob walk under the root — `*` and `?` within a segment, `**`
     /// across segments — in sorted order, every match read for its
     /// digest. A walk matching no file selects nothing.
-    fn glob(&self, pattern: &str) -> Result<(Val, Vec<HostFile>), (Code, String)> {
+    fn glob(&self, pattern: &str) -> Result<(HostValue, Vec<HostFile>), (Code, String)> {
         let mut found = Vec::new();
         let parts: Vec<&str> = pattern.split('/').collect();
-        walk(&self.root, &parts, "", &mut found);
+        walk(self.fs, &self.root, &parts, "", &mut found);
         found.sort();
         if found.is_empty() {
             return Err((
@@ -485,17 +574,11 @@ impl Pass {
         for path in &found {
             files.push(self.file(path)?.1);
         }
-        let value = Val::List(
-            found
-                .into_iter()
-                .map(|path| Row::Item(Scalar::Str(path)))
-                .collect(),
-        );
-        Ok((value, files))
+        Ok((HostValue::Paths(found), files))
     }
 
     fn refuse(&mut self, site: &Site, code: Code, message: String) {
-        self.refusals.push(HostRefusal {
+        self.found.refusals.push(HostRefusal {
             site: site.clone(),
             code,
             message,
@@ -503,42 +586,68 @@ impl Pass {
     }
 }
 
-fn walk(dir: &Path, parts: &[&str], prefix: &str, found: &mut Vec<String>) {
+fn walk(fs: &dyn HostFs, dir: &Path, parts: &[&str], prefix: &str, found: &mut Vec<String>) {
     let Some(part) = parts.first() else {
-        if dir.is_file() {
+        if fs.is_file(dir) {
             found.push(prefix.to_owned());
         }
         return;
     };
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let Some(entries) = fs.list(dir) else {
         return;
     };
     if *part == "**" {
-        walk(dir, &parts[1..], prefix, found);
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                let name = prefix.to_owned() + &entry.file_name().to_string_lossy() + "/";
-                walk(&path, parts, &name, found);
+        walk(fs, dir, &parts[1..], prefix, found);
+        for (name, path) in entries {
+            if fs.is_dir(&path) {
+                let name = prefix.to_owned() + &name + "/";
+                walk(fs, &path, parts, &name, found);
             }
         }
         return;
     }
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
+    for (name, path) in entries {
         if !wildcard_match(part, &name) {
             continue;
         }
-        let path = entry.path();
         let spelled = format!("{prefix}{name}");
         if parts.len() == 1 {
-            if path.is_file() {
+            if fs.is_file(&path) {
                 found.push(spelled);
             }
-        } else if path.is_dir() {
-            walk(&path, &parts[1..], &format!("{spelled}/"), found);
+        } else if fs.is_dir(&path) {
+            walk(fs, &path, &parts[1..], &format!("{spelled}/"), found);
         }
     }
+}
+
+/// Whether a path segment matches a wildcard pattern: `*` any run, `?`
+/// any one byte.
+fn wildcard_match(pattern: &str, name: &str) -> bool {
+    let pattern = pattern.as_bytes();
+    let name = name.as_bytes();
+    let (mut p, mut n) = (0usize, 0usize);
+    let (mut star, mut star_n) = (usize::MAX, 0usize);
+    while n < name.len() {
+        if p < pattern.len() && (pattern[p] == b'?' || pattern[p] == name[n]) {
+            p += 1;
+            n += 1;
+        } else if p < pattern.len() && pattern[p] == b'*' {
+            star = p;
+            star_n = n;
+            p += 1;
+        } else if star != usize::MAX {
+            p = star + 1;
+            star_n += 1;
+            n = star_n;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == b'*' {
+        p += 1;
+    }
+    p == pattern.len()
 }
 
 /// A literal value as the interpreter renders it; a list or map has no
@@ -559,7 +668,7 @@ fn literal(value: &KdlValue) -> Option<String> {
 fn render(text: &str, known: &Known) -> Result<String, String> {
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
-    while let Some(reference) = next_reference(text, at) {
+    while let Some(reference) = next_interpolation(text, at) {
         let written = &text[reference.open..reference.close];
         let value = known
             .get(reference.name)

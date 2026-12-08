@@ -8,7 +8,7 @@ use serde_json::{Map, Value as Json, json};
 use webprobe_driver::{CookieRecord, CookieWrite};
 
 /// The layout's name and version.
-pub(crate) const FORMAT: &str = "webprobe-cookie-jar/1";
+pub(crate) const FORMAT: &str = webprobe_vet::jar::FORMAT;
 
 /// The jar file of the cookies a read returned, as pretty JSON.
 pub(crate) fn encode(cookies: &[CookieRecord]) -> String {
@@ -35,57 +35,21 @@ pub(crate) fn encode(cookies: &[CookieRecord]) -> String {
     text
 }
 
-/// The jar writes of a jar file, or why it is not one. A cookie whose
-/// domain starts with a dot is a domain cookie and is written by its
-/// domain; any other is host-only and is written by its URL, so the
-/// restored cookie matches exactly the hosts the saved one did.
+/// The jar writes of a jar file, or why it is not one: vet's reading of
+/// the file, as the driver writes it.
 pub(crate) fn decode(bytes: &[u8]) -> Result<Vec<CookieWrite>, String> {
-    let doc: Json =
-        serde_json::from_slice(bytes).map_err(|error| format!("it is not JSON: {error}"))?;
-    if doc.get("format").and_then(Json::as_str) != Some(FORMAT) {
-        return Err(format!("its `format` is not {FORMAT:?}"));
-    }
-    let Some(cookies) = doc.get("cookies").and_then(Json::as_array) else {
-        return Err("it has no `cookies` list".to_owned());
-    };
-    let mut writes = Vec::with_capacity(cookies.len());
-    for (index, cookie) in cookies.iter().enumerate() {
-        let text = |key: &str| cookie.get(key).and_then(Json::as_str).map(str::to_owned);
-        let flag = |key: &str| cookie.get(key).and_then(Json::as_bool);
-        let (Some(name), Some(value), Some(domain)) = (text("name"), text("value"), text("domain"))
-        else {
-            return Err(format!("cookie {index} lacks a name, value or domain"));
-        };
-        if name.is_empty() || domain.trim_start_matches('.').is_empty() {
-            return Err(format!("cookie {index} has an empty name or domain"));
-        }
-        let path = text("path").filter(|path| path.starts_with('/'));
-        let secure = flag("secure");
-        let (url, domain) = if domain.starts_with('.') {
-            (None, Some(domain))
-        } else {
-            let scheme = if secure == Some(true) {
-                "https"
-            } else {
-                "http"
-            };
-            let at = path.as_deref().unwrap_or("/");
-            (Some(format!("{scheme}://{domain}{at}")), None)
-        };
-        writes.push(CookieWrite {
-            name,
-            value,
-            url,
-            domain,
-            path,
-            secure,
-            http_only: flag("http_only"),
-            same_site: text("same_site").filter(|same| !same.is_empty()),
-            expires: cookie
-                .get("expires")
-                .and_then(Json::as_f64)
-                .filter(|expires| *expires > 0.0),
-        });
-    }
-    Ok(writes)
+    Ok(webprobe_vet::jar::decode(bytes)?
+        .into_iter()
+        .map(|cookie| CookieWrite {
+            name: cookie.name,
+            value: cookie.value,
+            url: cookie.url,
+            domain: cookie.domain,
+            path: cookie.path,
+            secure: cookie.secure,
+            http_only: cookie.http_only,
+            same_site: cookie.same_site,
+            expires: cookie.expires,
+        })
+        .collect())
 }

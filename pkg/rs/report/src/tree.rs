@@ -6,11 +6,6 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-/// The artifact-tree schema version. It is carried by `run.json`, by
-/// every `events.ndjson` line and by the `result.json` document, and it
-/// rises additively: fields are added, never renamed or removed.
-pub const SCHEMA_VERSION: u8 = 1;
-
 /// The reserved subdirectories of a run tree. They are created empty so
 /// the tree every run leaves is the tree the design names; `net` holds
 /// the `har` header's opt-in capture.

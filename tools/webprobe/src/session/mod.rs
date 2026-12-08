@@ -1109,14 +1109,7 @@ fn launch_within(
 /// The schema digest the hello event carries: one sha256 over every
 /// schema document, in load order.
 pub(crate) fn schema_digest() -> String {
-    let mut all = Vec::new();
-    for (name, text) in crate::document::SCHEMA {
-        all.extend_from_slice(name.as_bytes());
-        all.push(0);
-        all.extend_from_slice(text.as_bytes());
-        all.push(0);
-    }
-    input::sha256(&all)
+    webprobe_vet::schema::digest()
 }
 
 fn variant_or_usage(

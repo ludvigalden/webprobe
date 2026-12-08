@@ -88,7 +88,7 @@ pub(crate) fn import_digests(
 pub(crate) struct CommandFacts<'a> {
     pub(crate) program: &'a webprobe_plan::Program,
     pub(crate) digest: &'a str,
-    pub(crate) hosts: &'a crate::exec::host::HostReads,
+    pub(crate) hosts: &'a webprobe_vet::host::HostReads,
     /// The command's own non-secret `set` pairs.
     pub(crate) sets: &'a [(String, String)],
     pub(crate) secret_set: bool,

@@ -1,0 +1,9 @@
+// A policy without host reads refuses each item naming a host path,
+// and the denied document reads nothing.
+probe "host-reads" {
+    read-file "data/urls.txt" format=lines as=urls
+    page {
+        goto "https://example.test/"
+        expect "${urls}" contains "https://example.test/"
+    }
+}

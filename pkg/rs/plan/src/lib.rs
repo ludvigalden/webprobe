@@ -6,6 +6,8 @@
 
 mod capability;
 mod class;
+pub mod declare;
+pub mod fs;
 mod locator;
 mod lower;
 pub mod policy;
@@ -17,13 +19,18 @@ mod tree;
 
 pub use capability::{Capabilities, Capability, Declaration, Support, declare};
 pub use class::{Class, ClassSource};
+pub use declare::{
+    CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
+    FULL, LIGHT, VERIFIED, Verified, WEBKIT,
+};
+pub use fs::{HostFs, NoFs};
 pub use locator::{Locator, Match, parse as parse_locator};
-pub use lower::{LowerError, Plan, Purpose, ReserveDecl, lower, lower_segment};
+pub use lower::{Deny, LowerError, Plan, Purpose, ReserveDecl, denied, lower, lower_segment};
 pub use program::{
     Axis, CaptureStorage, ClientCertRecord, Cond, DOCUMENT_TARGET, ElementKind, ExtensionMode,
     Field, ForcedExtensionRecord, Guards, History, Param, ProcessOptions, Program, Row, Step,
-    TargetVerb,
+    TargetVerb, cells,
 };
 pub use refusal::{Code, Refusal, Site};
 pub use segment::{FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, lower_op, quoted, wrap};
-pub use template::{FILTERS, split_filter};
+pub use template::{FILTERS, Interpolation, next_interpolation, split_filter};

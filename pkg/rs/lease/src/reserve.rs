@@ -18,7 +18,7 @@ impl Class {
     /// from leased runs of light and heavy documents per class (light
     /// worst peak 47.3 MiB; full worst peak 455 MiB) with headroom for
     /// heavier pages.
-    pub fn default_mem_mib(self) -> u64 {
+    pub const fn default_mem_mib(self) -> u64 {
         match self {
             Class::Light => 64,
             Class::Full => 640,
@@ -27,7 +27,7 @@ impl Class {
 
     /// The class default CPU reservation, in millicores, measured in the
     /// same runs (light worst 273, full worst 1221).
-    pub fn default_millicores(self) -> u64 {
+    pub const fn default_millicores(self) -> u64 {
         match self {
             Class::Light => 300,
             Class::Full => 1250,

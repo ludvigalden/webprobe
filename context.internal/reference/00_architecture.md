@@ -1,6 +1,6 @@
 # Architecture
 
-webprobe is one binary over six library crates and a generated reader.
+webprobe is one binary over seven library crates and a generated reader.
 A document arrives on stdin and passes through a fixed sequence of
 stages; `vet` stops after the plan, so it never requests a browser.
 
@@ -14,7 +14,8 @@ stdin (one KDL document)
                root-anchored copy, so imports resolve against the
                caller's tree
   -> plan      locator parse, class derivation, variables, imports,
-               host reads, refusals; vet ends here
+               host reads, refusals; vet ends here (read and plan run
+               inside the vet library, with the binary's hooks)
   -> lease     budget ledger, queue, grant, cgroup scope, liveness,
                release on every exit path
   -> driver    CDP to the leased backend (chromium, firefox, webkit or
@@ -40,21 +41,56 @@ ends, `session/commands.rs` the per-command results and `reset`,
 | Path | Role | Depends on |
 |---|---|---|
 | `pkg/rs/webprobe-kdl/` | the typed reader `kdlith gen schema` writes from `schema/` | kdlith |
-| `pkg/rs/plan/` | typed items to a validated plan: locators, class derivation, variables, imports, host reads, the refusal table, the one policy-number table (`policy.rs`) | webprobe-kdl, kdlith |
+| `pkg/rs/plan/` | typed items to a validated plan: locators, class derivation, variables, imports, host-path containment, the refusal table, the one policy-number table (`policy.rs`), the per-class and per-engine capability declarations (`declare.rs`), the `HostFs` trait every filesystem check goes through, and the policy pass (`Deny`) | webprobe-kdl, kdlith |
+| `pkg/rs/vet/` | `webprobe-vet`, the one vet implementation: `vet(VetRequest) -> VetReport` over host hooks (a `Reader`, a `HostFs`, a `BudgetSource`, a `ProviderCheck`) and a `VetPolicy`; the host reads and their digests, cookie-jar decoding, `cores` parsing, the built-in schema text and its digest; `StdFs` natively, `NoFs` for a host that reads nothing. `std` only, `#![forbid(unsafe_code)]`, no libc, threads or network | plan, webprobe-kdl, report |
 | `pkg/rs/lease/` | the host-wide ledger: locks, records, admission, queue, cgroup enforcement, learned peaks, the one launch under a grant | — |
-| `pkg/rs/driver/` | the CDP driver: transport, the generated protocol module, page, interaction, waits, geometry, audit, HAR, popups, the per-engine capability declarations (`declare.rs`) | webprobe-kdl, plan, lease |
+| `pkg/rs/driver/` | the CDP driver: transport, the generated protocol module, page, interaction, waits, geometry, audit, HAR, popups; a binary's identity and the declaration it may speak for (`declare.rs`, re-exporting plan's declarations) | webprobe-kdl, plan, lease |
 | `pkg/rs/report/` | run outcomes as data: the exit table, precedence, the code vocabulary, step records, the run tree, the encodings, secret redaction | — |
 | `pkg/rs/provider/` | the provider wire, the manifest, the subprocess and callback transports | lease |
 | `pkg/rs/ext/` | pixel analysis and the static `serve` child | lease |
 | `tools/webprobe/` | the binary: argument parsing, stdin input, execution, `browsers`, `prune`, `runs`, `doctor`, `status`, `capabilities`, `warm`, `probe`, `diff`, `session`; the browser manifest | every crate above |
 | `tools/xtask/` | `lockcheck`, the dependency-boundary check | — |
 | `pkg/es/core/`, `pkg/es/vitest/` | `@ludvigalden/webprobe-core` (binary resolution, one-shot runs, the session client) and `@ludvigalden/webprobe-vitest` (checks and verdicts as vitest results) | the binary, by subprocess |
-| `tests/tools/` | the fixture harnesses, the report replay tool, and the spikes | the binary, by subprocess |
+| `tests/tools/` | the fixture harnesses, the report replay tool, and the spikes; the vet suite's `library` category runs in process through `webprobe-vet` | the binary, by subprocess |
 
 The report crate owns the exit code: step records and the run summary
 never feed it. The lease crate is the only place a browser process is
 spawned. `lockcheck` keeps the shipped binary's dependency closure free
-of anything under `tests/`.
+of anything under `tests/`, and the closures of `webprobe-vet` and
+`webprobe-plan` free of `driver`, `lease`, `provider`, `ext`, `libc`
+and `ureq`.
+
+## The vet library
+
+`webprobe vet`, `webprobe run` and a session's per-command vet are one
+implementation: the binary stages the document (input persistence, the
+run tree, the read copy) and answers the library's hooks, and the
+library decides. The binary's hooks: the read copy read under the
+schema written to a private directory (`Reader`), `StdFs`, the lease's
+budget probe (`BudgetSource`, asked only when a document reserves
+something), and the provider manifest (`ProviderCheck`); its policy
+is `VetPolicy::ALLOW_ALL`. An embedding host supplies its own, and the
+library fails closed where it supplies none: `VetRequest::new` starts
+from `VetPolicy::deny_all()`, no `ProviderCheck` refuses every
+`provider` step as `provider-undeclared`, and no budget judges none
+(the one unbounded default: `deny_all` sets no reserve cap). A
+filesystem that does not resolve links (`HostFs::resolves_links`, false
+for `NoFs`) cannot judge where a path leads, so every `import`, `serve`
+and host path is refused as `policy-denied`; a filesystem that answers
+true must canonicalise through links. A `VetPolicy` refuses what it
+does not allow as `policy-denied` naming the item, before lowering, so
+a denied path is never probed (the `Reader` may already have read an
+import's documents). Its `max_reserve` requires a document to declare
+both `reserve` fields within the cap, since the lease takes declared
+fields as written and may raise an undeclared one to a learned
+estimate up to the budget. A
+`SiteOrigin` places every site of an embedded subtree in the file it
+is written in. `accepted` is the report's only acceptance signal, and
+its `Debug` never prints a host value. The map's `webprobe.vet-wasi`
+check builds `webprobe-vet` for `wasm32-wasip1`, so `relmap check`
+fails when the library stops building for WASI.
+The session's segment vet uses the library's pieces (`HostFs`, the
+host-read pass) with its own lowering of a segment.
 
 ## Document shape
 

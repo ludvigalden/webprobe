@@ -1106,6 +1106,7 @@ dependencies = [
  "webprobe-plan",
  "webprobe-provider",
  "webprobe-report",
+ "webprobe-vet",
  "zip",
 ]
 
@@ -1181,6 +1182,7 @@ dependencies = [
  "sha2 0.11.0",
  "tungstenite",
  "webprobe-lease",
+ "webprobe-vet",
 ]
 
 [[package]]
@@ -1266,6 +1268,18 @@ name = "webprobe-report-replay"
 version = "0.2.0"
 dependencies = [
  "serde_json",
+ "webprobe-report",
+]
+
+[[package]]
+name = "webprobe-vet"
+version = "0.2.0"
+dependencies = [
+ "regex",
+ "serde_json",
+ "sha2 0.11.0",
+ "webprobe-kdl",
+ "webprobe-plan",
  "webprobe-report",
 ]
 

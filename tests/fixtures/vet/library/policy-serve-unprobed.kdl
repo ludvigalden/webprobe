@@ -1,0 +1,9 @@
+// A denied document is not lowered: the missing serve root it names is
+// never probed, so the denial is its only refusal.
+probe "serve-unprobed" {
+    serve "no-such-dir" as=base
+    page {
+        goto "${base}/"
+        expect "1" eq 1
+    }
+}

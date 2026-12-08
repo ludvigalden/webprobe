@@ -1,0 +1,10 @@
+// Both fields declared within the cap: what vet judges is what the
+// lease takes.
+probe "reserve-within" {
+    class full
+    reserve memory-mib=700 cores=1.25
+    page {
+        goto "https://example.test/"
+        expect "1" eq 1
+    }
+}

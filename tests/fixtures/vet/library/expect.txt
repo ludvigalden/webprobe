@@ -1,0 +1,24 @@
+# Library cases: vetted in process through the webprobe-vet crate with
+# the host hooks the options name (see the harness's library module),
+# not through the binary.
+# case                    exit  codes               options
+plain-nofs.kdl              0   -                   fs=none needs=
+read-file-nofs.kdl          2   policy-denied       fs=none names=read-file needs= sites=<stdin>:5:5
+glob-nofs.kdl               2   policy-denied       fs=none names=glob needs=
+embedded-offset.kdl         2   policy-denied       fs=none origin=decl.kdl:17:9 sites=decl.kdl:19:9
+embedded-diagnostic.kdl     2   KDLITH-BND001       origin=decl.kdl:17:9 sites=decl.kdl:18:5
+embedded-first-line.kdl     2   static-vacuous      origin=decl.kdl:17:9 sites=decl.kdl:17:9
+policy-host-reads.kdl       2   policy-denied       deny=host-reads names=read-file needs= sites=<stdin>:4:5
+policy-serve.kdl            2   policy-denied       deny=serve names=serve
+policy-import.kdl           2   policy-denied       deny=import names=import
+policy-eval.kdl             2   policy-denied       deny=eval names=eval
+policy-har.kdl              2   policy-denied       deny=har names=har
+policy-reserve.kdl          2   policy-denied       max-reserve=1024:1500 names=reserve
+policy-allow-all.kdl        0   -
+providers-unchecked.kdl     2   provider-undeclared  sites=<stdin>:6:9
+policy-reserve-missing.kdl  2   policy-denied       max-reserve=1024:1500 names=reserve sites=<stdin>:5:5
+policy-reserve-memory.kdl   2   policy-denied       max-reserve=1024:1500 names=reserve sites=<stdin>:5:5
+policy-reserve-within.kdl   0   -                   max-reserve=1024:1250
+import-nofs.kdl             2   policy-denied       fs=none names=import sites=<stdin>:5:5
+policy-serve-unprobed.kdl   2   policy-denied       deny=serve names=serve sites=<stdin>:4:5
+serve-nofs.kdl              2   policy-denied       fs=none names=serve sites=<stdin>:3:5

@@ -1,0 +1,4 @@
+fragment heading {
+    text "css=h1" as=heading
+    expect "${heading}" contains "Example"
+}

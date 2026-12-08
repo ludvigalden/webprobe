@@ -1,0 +1,10 @@
+// A host filesystem that does not resolve links cannot judge where an
+// import really is: every import is denied.
+probe "import-nofs" {
+    class light
+    import "frags/heading.kdl" as=lib
+    page {
+        goto "https://example.test/"
+        include lib.heading
+    }
+}

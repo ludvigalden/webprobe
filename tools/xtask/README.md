@@ -23,6 +23,14 @@ kdlith is the only first-party dependency. The check fails unless:
 4. the shipped `webprobe` package's dependency closure contains no
    workspace member under `tests/`, so the fixture harness and the
    report replay tool can never reach a release.
+5. the portable packages `webprobe-vet` and `webprobe-plan`, which an
+   embedding host builds for any target (`wasm32-wasip1` included),
+   reach none of `webprobe-driver`, `webprobe-lease`,
+   `webprobe-provider`, `webprobe-ext`, `libc` or `ureq` in their
+   dependency closure. The lock lists dependencies without their target
+   conditions, so the one edge a portable target never takes is
+   skipped: `cpufeatures` -> `libc` (aarch64 Linux and Apple only). A
+   finding names the shortest path that reaches the crate.
 
 ## docfacts
 

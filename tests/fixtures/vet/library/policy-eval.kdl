@@ -1,0 +1,7 @@
+probe "eval" {
+    page {
+        goto "https://example.test/"
+        eval "document.title" as=title reason="read the title"
+        expect "${title}" contains "Example"
+    }
+}

@@ -1,0 +1,10 @@
+// Under a cap a document without `reserve` is denied, even when its
+// class default fits: after enough runs the lease may raise an
+// undeclared reservation to a learned estimate up to the host's budget.
+probe "reserve-missing" {
+    class full
+    page {
+        goto "https://example.test/"
+        expect "1" eq 1
+    }
+}

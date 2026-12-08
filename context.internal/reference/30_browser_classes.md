@@ -37,14 +37,16 @@ or modifiers are full-only.
 
 ## Capabilities are declared data
 
-`pkg/rs/driver/src/declare.rs` holds one capability declaration per
+`pkg/rs/plan/src/declare.rs` holds one capability declaration per
 backend — `FULL`, `LIGHT`, `FIREFOX`, `WEBKIT` — and a conservative
-set for each. A declaration is recorded from facts the driver has
+set for each; they live with the plan so vet judges against them
+without the native driver, which re-exports them and keeps a binary's
+identity (`pkg/rs/driver/src/declare.rs`). A declaration is recorded from facts the driver has
 verified on a pinned build, never probed at run time, and it follows
 the binary, never the class declared for it.
 
 - `VERIFIED` maps each pinned version to the declaration recorded
-  against it: lightpanda `1.0.4`, Chrome for Testing `156.0.8078.73`,
+  against it, and the name it prints as: lightpanda `1.0.4`, Chrome for Testing `156.0.8078.73`,
   Firefox `159.0`, WPE WebKit `2.55.0`.
 - An override binary (`--browser-path`, `--light-binary`) whose
   `--version` names no verified version runs on the conservative set

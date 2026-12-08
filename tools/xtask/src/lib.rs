@@ -20,8 +20,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Task {
     /// Check that Cargo.lock admits only the pinned kdlith git source,
-    /// no path dependency outside the workspace, and no forbidden
-    /// dependency
+    /// no path dependency outside the workspace, no forbidden
+    /// dependency, and no native-only crate under the vet library
     Lockcheck,
     /// Check that the usage docs state the class default reservations
     /// the lease crate defines

@@ -873,6 +873,27 @@ pub const CAPTURE_READS: &[&str] = &[
 ];
 
 impl Step {
+    /// The steps a container holds, in order; `None` for a step that is
+    /// no container. An `if` keeps its two branches apart and is not
+    /// one.
+    pub fn children(&self) -> Option<&[Step]> {
+        match self {
+            Step::Context { children, .. }
+            | Step::Page { children, .. }
+            | Step::Group { children, .. }
+            | Step::Each { children, .. }
+            | Step::Repeat { children, .. }
+            | Step::Matrix { children, .. }
+            | Step::Include { children, .. }
+            | Step::RetryUntil { children, .. }
+            | Step::InFrame { children, .. }
+            | Step::Response { children, .. }
+            | Step::Download { children, .. }
+            | Step::Popup { children, .. } => Some(children),
+            _ => None,
+        }
+    }
+
     /// Whether the step is a required capture site, by the rule vet
     /// counts them with: a content read with `as=`, a `download`, a
     /// `screenshot as=` or an `http save-body=#true`, none of them
@@ -910,6 +931,24 @@ impl Step {
             _ => false,
         }
     }
+}
+
+/// The cells of a matrix's axes, first axis outermost: each cell binds
+/// every axis name to one of its values.
+pub fn cells(axes: &[Axis]) -> Vec<Vec<(String, String)>> {
+    let mut cells: Vec<Vec<(String, String)>> = vec![Vec::new()];
+    for axis in axes {
+        let mut next = Vec::new();
+        for cell in &cells {
+            for value in &axis.values {
+                let mut cell = cell.clone();
+                cell.push((axis.name.clone(), value.clone()));
+                next.push(cell);
+            }
+        }
+        cells = next;
+    }
+    cells
 }
 
 /// Which history direction a navigation step takes.
