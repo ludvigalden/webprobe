@@ -222,6 +222,10 @@ codes! {
         "redaction or the secret leak scan failed internally";
     CaptureBelowMin => "capture-below-min", Error,
         "a `list` or `count` read produced fewer items than its `min=` requires";
+    CaptureTooLargeInline => "capture-too-large-inline", Error,
+        "an inline capture, or the inline captures together, exceeded the ceiling; save the capture instead";
+    SourceUnavailable => "source-unavailable", Error,
+        "the main document's response body could not be read from the browser";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

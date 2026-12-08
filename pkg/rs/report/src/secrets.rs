@@ -7,7 +7,7 @@ use std::sync::Arc;
 use crate::event::{Event, Value, VerdictRecord};
 use crate::outcome::Step;
 use crate::record::Elision;
-use crate::summary::Summary;
+use crate::summary::{CaptureEntry, Summary};
 
 /// Where a secret entered the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -140,6 +140,24 @@ impl SecretVault {
     /// same funnel an event's fields pass.
     pub fn redact(&self, text: &mut String) -> Result<(), RedactionFailed> {
         self.lock().redact_text(text)
+    }
+
+    /// Redact a capture manifest's free text in place, as the summary's
+    /// own is.
+    pub fn scrub_captures(&self, entries: &mut [CaptureEntry]) -> Result<(), RedactionFailed> {
+        let secrets = self.lock();
+        if secrets.is_empty() {
+            return Ok(());
+        }
+        entries
+            .iter_mut()
+            .try_for_each(|entry| redact_capture_entry(entry, &secrets))
+    }
+
+    /// Whether any bound secret's bytes occur in `bytes`: the read-back
+    /// over a file before it is trusted.
+    pub fn found_in(&self, bytes: &[u8]) -> bool {
+        self.lock().found_in(bytes)
     }
 
     /// The leak scan over rendered events: each is scrubbed, rendered,
@@ -345,9 +363,18 @@ fn redact_step(step: &mut Step, secrets: &Secrets) -> Result<(), RedactionFailed
     if let Some(capture) = &mut detail.capture {
         secrets.redact_text(&mut capture.name)?;
         secrets.redact_text(&mut capture.kind)?;
+        secrets.redact_opt(&mut capture.media_type)?;
+        if let Some(inline) = &mut capture.inline {
+            redact_value(inline, secrets)?;
+        }
     }
     for artifact in &mut detail.artifacts {
         secrets.redact_text(&mut artifact.rel)?;
+        secrets.redact_opt(&mut artifact.media_type)?;
+        if let Some(download) = &mut artifact.download {
+            secrets.redact_opt(&mut download.url)?;
+            secrets.redact_opt(&mut download.suggested_name)?;
+        }
     }
     for elision in step.elisions_mut() {
         redact_elision(elision, secrets)?;
@@ -412,6 +439,24 @@ fn redact_summary(summary: &mut Summary, secrets: &Secrets) -> Result<(), Redact
     if let Some(grant) = &mut summary.grant {
         secrets.redact_text(&mut grant.id)?;
         secrets.redact_text(&mut grant.reservation)?;
+    }
+    for entry in &mut summary.captures {
+        redact_capture_entry(entry, secrets)?;
+    }
+    Ok(())
+}
+
+fn redact_capture_entry(
+    entry: &mut CaptureEntry,
+    secrets: &Secrets,
+) -> Result<(), RedactionFailed> {
+    secrets.redact_text(&mut entry.name)?;
+    secrets.redact_text(&mut entry.kind)?;
+    secrets.redact_text(&mut entry.step)?;
+    secrets.redact_opt(&mut entry.rel)?;
+    secrets.redact_opt(&mut entry.media_type)?;
+    if let Some(inline) = &mut entry.inline {
+        redact_value(inline, secrets)?;
     }
     Ok(())
 }

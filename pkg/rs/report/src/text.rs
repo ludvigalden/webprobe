@@ -68,7 +68,11 @@ fn step_line(step: &crate::outcome::Step) -> String {
                 shown_value(show, detail.observed.as_deref().unwrap_or(""))
             ),
         };
-        return format!("{:6} {path} {}{value}", "·", capture.name);
+        let cut = match (detail.observed_truncated, detail.artifacts.first()) {
+            (true, Some(file)) => format!(" … [{} {} bytes]", file.rel, file.bytes),
+            _ => String::new(),
+        };
+        return format!("{:6} {path} {}{value}{cut}", "·", capture.name);
     }
 
     let subject = detail.label.clone().unwrap_or_else(|| detail.node.clone());

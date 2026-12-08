@@ -93,7 +93,7 @@ impl Check {
 /// One step's record: its outcome, what it declared, and the
 /// presentation fields. Only the status, check kind and code feed the
 /// verdict.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Step {
     status: Status,
@@ -210,6 +210,21 @@ impl Step {
     /// The presentation fields, mutably, for the redaction funnel.
     pub(crate) fn detail_mut(&mut self) -> &mut Detail {
         &mut self.detail
+    }
+
+    /// Withhold the capture file `rel`: its artifact leaves the record
+    /// and the capture is marked, so the manifest nulls `rel`, `sha256`
+    /// and `inline`. Returns whether this step held it.
+    pub fn withhold(&mut self, rel: &str) -> bool {
+        let before = self.detail.artifacts.len();
+        self.detail.artifacts.retain(|artifact| {
+            !(artifact.kind == crate::record::ArtifactKind::Capture && artifact.rel == rel)
+        });
+        let held = self.detail.artifacts.len() != before;
+        if held && let Some(capture) = &mut self.detail.capture {
+            capture.withheld = true;
+        }
+        held
     }
 
     /// The declared elisions, mutably, for the redaction funnel.
@@ -513,6 +528,13 @@ impl Run {
     /// Record leak-scan hits; a hit fails the run.
     pub fn leak_hits(&mut self, hits: u32) {
         self.leak_hits = self.leak_hits.saturating_add(hits);
+    }
+
+    /// Withhold the capture file `rel` from every step that names it.
+    pub fn withhold(&mut self, rel: &str) {
+        for step in &mut self.steps {
+            step.withhold(rel);
+        }
     }
 
     pub fn steps(&self) -> &[Step] {

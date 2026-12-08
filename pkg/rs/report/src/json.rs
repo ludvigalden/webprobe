@@ -112,6 +112,9 @@ pub(crate) fn event_object(event: &Event) -> String {
                     .map_or(Value::Null, |code| Value::str(code.spelling())),
             );
             object.field("observed", Value::opt_str(detail.observed.as_deref()));
+            if detail.capture.is_some() {
+                object.field("observed_truncated", Value::Bool(detail.observed_truncated));
+            }
             object.field(
                 "expected",
                 detail.expected.as_ref().map_or(Value::Null, |expected| {
@@ -154,7 +157,7 @@ pub(crate) fn event_object(event: &Event) -> String {
                         .artifacts
                         .iter()
                         .map(|artifact| {
-                            Value::Map(vec![
+                            let mut fields = vec![
                                 ("kind".to_owned(), Value::str(artifact.kind.spelling())),
                                 (
                                     "path".to_owned(),
@@ -162,7 +165,23 @@ pub(crate) fn event_object(event: &Event) -> String {
                                 ),
                                 ("rel".to_owned(), Value::str(artifact.rel.clone())),
                                 ("sha256".to_owned(), Value::str(artifact.sha256.clone())),
-                            ])
+                                ("bytes".to_owned(), Value::int(artifact.bytes as i64)),
+                                (
+                                    "media_type".to_owned(),
+                                    Value::opt_str(artifact.media_type.as_deref()),
+                                ),
+                            ];
+                            if let Some(download) = &artifact.download {
+                                fields.push((
+                                    "url".to_owned(),
+                                    Value::opt_str(download.url.as_deref()),
+                                ));
+                                fields.push((
+                                    "suggested_name".to_owned(),
+                                    Value::opt_str(download.suggested_name.as_deref()),
+                                ));
+                            }
+                            Value::Map(fields)
                         })
                         .collect(),
                 ),
@@ -534,5 +553,48 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
                 Value::List(jar.iter().map(|entry| Value::str(entry.clone())).collect())
             }),
         ),
+        (
+            "captures".to_owned(),
+            Value::List(summary.captures.iter().map(capture_value).collect()),
+        ),
     ])
+}
+
+/// One capture manifest element as a JSON value.
+fn capture_value(entry: &crate::summary::CaptureEntry) -> Value {
+    Value::Map(vec![
+        ("name".to_owned(), Value::str(entry.name.clone())),
+        ("kind".to_owned(), Value::str(entry.kind.clone())),
+        ("step".to_owned(), Value::str(entry.step.clone())),
+        ("seq".to_owned(), Value::int(entry.seq as i64)),
+        ("rel".to_owned(), Value::opt_str(entry.rel.as_deref())),
+        ("sha256".to_owned(), Value::opt_str(entry.sha256.as_deref())),
+        ("bytes".to_owned(), Value::int(entry.bytes as i64)),
+        (
+            "inline".to_owned(),
+            entry.inline.clone().unwrap_or(Value::Null),
+        ),
+        (
+            "media_type".to_owned(),
+            Value::opt_str(entry.media_type.as_deref()),
+        ),
+        ("secret".to_owned(), Value::Bool(entry.secret)),
+    ])
+}
+
+/// The manifest elements as one JSON array, for a wire that frames it
+/// itself.
+pub fn captures_array(entries: &[crate::summary::CaptureEntry]) -> String {
+    encode_value(&Value::List(entries.iter().map(capture_value).collect()))
+}
+
+/// `captures.ndjson`: one manifest element per line, each under the
+/// schema version; empty when the run captured nothing.
+pub(crate) fn captures_ndjson(entries: &[crate::summary::CaptureEntry]) -> Vec<u8> {
+    let mut out = String::new();
+    for entry in entries {
+        out.push_str(&versioned(encode_value(&capture_value(entry))));
+        out.push('\n');
+    }
+    out.into_bytes()
 }

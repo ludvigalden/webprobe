@@ -23,6 +23,10 @@ pub struct Emitter<O: Write, E: Write> {
     verdict: Option<Event>,
     /// The same stream, encoded at trace level for the run tree.
     record: Option<Record>,
+    /// The capture manifest a caller holds itself, for a record whose
+    /// verdict carries no summary: a session's, whose commands each
+    /// ran their own run.
+    manifest: Option<Vec<crate::summary::CaptureEntry>>,
 }
 
 /// The recorded stream's buffers: the trace-level ndjson lines and the
@@ -40,6 +44,8 @@ struct Record {
 pub struct Recorded {
     pub events: Vec<u8>,
     pub result: Vec<u8>,
+    /// `captures.ndjson`: the capture manifest, one element per line.
+    pub captures: Vec<u8>,
 }
 
 impl<O: Write, E: Write> Emitter<O, E> {
@@ -59,6 +65,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
             retained: Vec::new(),
             verdict: None,
             record: None,
+            manifest: None,
         }
     }
 
@@ -71,6 +78,12 @@ impl<O: Write, E: Write> Emitter<O, E> {
             retained: Vec::new(),
         });
         self
+    }
+
+    /// The capture manifest `captures.ndjson` holds, in place of the
+    /// verdict summary's.
+    pub fn set_manifest(&mut self, entries: Vec<crate::summary::CaptureEntry>) {
+        self.manifest = Some(entries);
     }
 
     /// Run one event through the pipeline. The verdict is held back;
@@ -146,7 +159,26 @@ impl<O: Write, E: Write> Emitter<O, E> {
         let mut events = record.events.clone();
         events.extend_from_slice(&crate::json::ndjson_line(&verdict));
         let result = crate::json::document_bytes(&verdict, &record.retained);
-        Ok(Recorded { events, result })
+        let captures = match (&self.manifest, &verdict) {
+            (Some(entries), _) => {
+                let mut entries = entries.clone();
+                self.secrets
+                    .scrub_captures(&mut entries)
+                    .map_err(io::Error::other)?;
+                crate::json::captures_ndjson(&entries)
+            }
+            (None, Event::Verdict(record)) => crate::json::captures_ndjson(
+                record
+                    .summary()
+                    .map_or(&[][..], |summary| summary.captures.as_slice()),
+            ),
+            _ => Vec::new(),
+        };
+        Ok(Recorded {
+            events,
+            result,
+            captures,
+        })
     }
 
     /// Close the stream with the held verdict. The json encoding
