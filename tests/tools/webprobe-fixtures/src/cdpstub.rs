@@ -157,11 +157,110 @@ fn bind(address: (Ipv4Addr, u16)) -> Result<TcpListener, String> {
     TcpListener::bind(SocketAddr::from(address)).map_err(|e| format!("bind {address:?}: {e}"))
 }
 
-/// Answer one accepted stream until the client closes: the version,
-/// target and session commands with fixed payloads, everything else
-/// with an empty result, and `Browser.close` by exiting once answered.
-/// Each method received is appended to the trace file, when one was
-/// given.
+/// The stand-in's browser model, as far as a session's `reset` and its
+/// jar need one: every created context and target numbered, each
+/// target's context remembered, each attached session's target, and a
+/// cookie jar per context, so a disposed context takes its cookies
+/// with it as a browser's does. The first target and session keep the
+/// fixed `-1` names every earlier case was recorded against.
+#[derive(Default)]
+struct Model {
+    contexts: u64,
+    targets: u64,
+    sessions: u64,
+    /// Target id to its context id (`""` for the browser's default).
+    target_context: std::collections::BTreeMap<String, String>,
+    /// Session id to its target id.
+    session_target: std::collections::BTreeMap<String, String>,
+    /// Context id to its cookies, each `{name, value, domain, path}`.
+    jars: std::collections::BTreeMap<String, Vec<Value>>,
+}
+
+impl Model {
+    /// The context the call's session addresses.
+    fn context_of(&self, request: &Value) -> String {
+        request
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .and_then(|session| self.session_target.get(session))
+            .and_then(|target| self.target_context.get(target))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The answer to one method the model keeps state for, or `None`
+    /// for every other method.
+    fn answer(&mut self, method: &str, request: &Value) -> Option<Value> {
+        let params = request.get("params").cloned().unwrap_or(Value::Null);
+        let text = |key: &str| params.get(key).and_then(Value::as_str).map(str::to_owned);
+        Some(match method {
+            "Target.createBrowserContext" => {
+                self.contexts += 1;
+                let id = format!("fixture-context-{}", self.contexts);
+                self.jars.insert(id.clone(), Vec::new());
+                json!({ "browserContextId": id })
+            }
+            "Target.disposeBrowserContext" => {
+                if let Some(id) = text("browserContextId") {
+                    self.jars.remove(&id);
+                }
+                json!({})
+            }
+            "Target.createTarget" => {
+                self.targets += 1;
+                let id = format!("fixture-target-{}", self.targets);
+                self.target_context
+                    .insert(id.clone(), text("browserContextId").unwrap_or_default());
+                json!({ "targetId": id })
+            }
+            "Target.attachToTarget" => {
+                self.sessions += 1;
+                let id = format!("fixture-session-{}", self.sessions);
+                self.session_target
+                    .insert(id.clone(), text("targetId").unwrap_or_default());
+                json!({ "sessionId": id })
+            }
+            "Network.setCookie" => {
+                let context = self.context_of(request);
+                let domain = text("domain").or_else(|| {
+                    text("url").and_then(|url| {
+                        let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+                        rest.split(['/', ':']).next().map(str::to_owned)
+                    })
+                });
+                let cookie = json!({
+                    "name": text("name").unwrap_or_default(),
+                    "value": text("value").unwrap_or_default(),
+                    "domain": domain.unwrap_or_default(),
+                    "path": text("path").unwrap_or_else(|| "/".to_owned()),
+                    "secure": params.get("secure").and_then(Value::as_bool).unwrap_or(false),
+                    "httpOnly": params.get("httpOnly").and_then(Value::as_bool).unwrap_or(false),
+                    "session": true,
+                });
+                let jar = self.jars.entry(context).or_default();
+                jar.retain(|held| held.get("name") != cookie.get("name"));
+                jar.push(cookie);
+                json!({ "success": true })
+            }
+            "Network.getCookies" => {
+                let context = self.context_of(request);
+                json!({ "cookies": self.jars.get(&context).cloned().unwrap_or_default() })
+            }
+            "Network.clearBrowserCookies" => {
+                let context = self.context_of(request);
+                self.jars.remove(&context);
+                json!({})
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// Answer one accepted stream until the client closes: the version
+/// command with a fixed payload, the target, context and cookie
+/// commands from the [`Model`], everything else with an empty result,
+/// and `Browser.close` by exiting once answered. Each method received
+/// is appended to the trace file, when one was given.
 fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Result<(), String> {
     let (stream, _) = listener.accept().map_err(|e| format!("accept: {e}"))?;
     stream
@@ -179,6 +278,7 @@ fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Re
         return Err(why.clone());
     }
     let mut traffic_sent = false;
+    let mut model = Model::default();
     loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -194,18 +294,17 @@ fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Re
                 if let Some(Ok(file)) = trace_file.as_mut() {
                     let _ = writeln!(file, "{method}");
                 }
-                let result = match method.as_str() {
-                    "Browser.getVersion" => json!({
+                let modelled = parsed
+                    .as_ref()
+                    .and_then(|request| model.answer(&method, request));
+                let result = match (method.as_str(), modelled) {
+                    (_, Some(answer)) => answer,
+                    ("Browser.getVersion", None) => json!({
                         "protocolVersion": "1.3",
                         "product": "Fixture/1.0",
                         "revision": "@fixture",
                         "userAgent": "fixture"
                     }),
-                    "Target.createBrowserContext" => {
-                        json!({ "browserContextId": "fixture-context-1" })
-                    }
-                    "Target.createTarget" => json!({ "targetId": "fixture-target-1" }),
-                    "Target.attachToTarget" => json!({ "sessionId": "fixture-session-1" }),
                     _ => json!({}),
                 };
                 let reply = json!({ "id": id, "result": result });

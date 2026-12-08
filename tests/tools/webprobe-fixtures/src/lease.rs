@@ -90,11 +90,12 @@ pub(crate) fn blocker(case: &Case, root: &Path, scratch: &Path) -> Result<Option
     }
 }
 
-/// After a `run` case (`verb=run`): the ledger holds no record, the
-/// run's grant lock exists exactly when it was granted, nothing revoked
-/// it, its scope is gone, and `run.json` carries the lease keys.
+/// After a `run` or `session` case (`verb=run`, `verb=session`): the
+/// ledger holds no record, the run's grant lock exists exactly when it
+/// was granted, nothing revoked it, its scope is gone, and `run.json`
+/// carries the lease keys.
 pub(crate) fn check(case: &Case, state: &Path, ledger: &Path, problems: &mut Vec<String>) {
-    if case.option("verb") != Some("run") {
+    if !matches!(case.option("verb"), Some("run" | "session")) {
         return;
     }
     for dir in ["grants", "tickets"] {
