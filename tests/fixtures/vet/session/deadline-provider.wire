@@ -1,0 +1,13 @@
+# A provider callback nobody answers, under a 20 s call timeout and a
+# 400 ms `deadline_ms`: the wait ends at the command's deadline, not
+# the call's, as `command-timeout` (not a provider timeout, which is
+# infrastructure and would end the session), and the session carries
+# on.
+types hello,ready,provider_call,result,result,summary
+statuses error,pass
+result#1 id="w1"
+result#1 cause="command-timeout"
+result#1 retryable=true
+summary end="close"
+summary exit_code=3
+partition

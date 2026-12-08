@@ -157,6 +157,10 @@ fn bind(address: (Ipv4Addr, u16)) -> Result<TcpListener, String> {
     TcpListener::bind(SocketAddr::from(address)).map_err(|e| format!("bind {address:?}: {e}"))
 }
 
+/// The cookie whose value delays the stand-in's `Network.getCookies`
+/// answer by that many milliseconds.
+const DELAY_COOKIE: &str = "cdpstub-delay-ms";
+
 /// The stand-in's browser model, as far as a session's `reset` and its
 /// jar need one: every created context and target numbered, each
 /// target's context remembered, each attached session's target, and a
@@ -244,7 +248,19 @@ impl Model {
             }
             "Network.getCookies" => {
                 let context = self.context_of(request);
-                json!({ "cookies": self.jars.get(&context).cloned().unwrap_or_default() })
+                let jar = self.jars.get(&context).cloned().unwrap_or_default();
+                // A cookie named `cdpstub-delay-ms` makes the read answer
+                // that late: a step no boundary can cut short, for the
+                // cases that pin a deadline passing inside the last step.
+                let delay = jar
+                    .iter()
+                    .find(|cookie| cookie.get("name").and_then(Value::as_str) == Some(DELAY_COOKIE))
+                    .and_then(|cookie| cookie.get("value").and_then(Value::as_str))
+                    .and_then(|value| value.parse::<u64>().ok());
+                if let Some(ms) = delay {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
+                json!({ "cookies": jar })
             }
             "Network.clearBrowserCookies" => {
                 let context = self.context_of(request);

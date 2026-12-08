@@ -2,7 +2,9 @@
 # CDP stand-in (`light=cdpstub`, this suite's own binary) as its light
 # override, and each case feeds its NDJSON command stream on stdin. The
 # stand-in models contexts, targets and a cookie jar per context, so a
-# disposed context takes its cookies with it; no page loads. Each case's
+# disposed context takes its cookies with it; no page loads. A cookie
+# named `cdpstub-delay-ms` makes its cookie read answer that many ms
+# late, a step no boundary cuts short. Each case's
 # `wire=` file judges the events the session writes (see
 # tests/fixtures/README.md); `stdin=hold` keeps stdin open so the
 # session must end itself; `status-after=empty` asks `webprobe status`
@@ -21,3 +23,5 @@ meters-per-command.ndjson  0     -      verb=session wire=meters-per-command.wir
 init-idle-zero.ndjson      6     -      verb=session wire=init-idle-zero.wire granted=no outcome=none runs=0
 deadline-type.ndjson       6     -      verb=session wire=deadline-type.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
 cancel-unknown.ndjson      6     -      verb=session wire=cancel-unknown.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+deadline-last-step.ndjson  3     -      verb=session wire=deadline-last-step.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+deadline-provider.ndjson   3     -      verb=session wire=deadline-provider.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
