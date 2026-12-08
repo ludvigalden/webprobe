@@ -727,6 +727,11 @@ impl CdpPage {
         self.driver.net_counts()
     }
 
+    /// The identity the launched browser answered with.
+    pub fn identity(&self) -> &crate::Identity {
+        self.driver.identity()
+    }
+
     /// Hand the browser back for the whole-scope teardown.
     pub fn into_driver(mut self) -> Driver {
         self.session = None;
