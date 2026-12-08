@@ -246,6 +246,11 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("serves="))
                 .and_then(|count| count.parse::<usize>().ok()),
+            meters: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("meters="))
+                .map(str::to_owned),
             captures: row
                 .options
                 .iter()
@@ -549,6 +554,11 @@ struct Case {
     limits: Vec<String>,
     /// How many `serve` records an exec case expects in run.json.
     serves: Option<usize>,
+    /// The meters the run must report: `net:REQUESTS:BYTES_IN` (the
+    /// browser's count exact, its bytes in within 5%), `http:REQUESTS:
+    /// BYTES_MIN` (the `http` step's own client) or `light` (no
+    /// counter declared).
+    meters: Option<String>,
     /// The document declares `purpose extract`: the summary's
     /// `captures_executed` must be exactly this many, run.json must say
     /// so and name the purpose, and a passing run needs one of them in
@@ -2656,6 +2666,9 @@ fn exec_case(
     if let Some(count) = case.serves {
         check_serves(&record, count)?;
     }
+    if let Some(spec) = &case.meters {
+        check_meters(&record, &result, spec)?;
+    }
     if let Some(host) = &case.map_host {
         check_host_map(&record, host, page_port)?;
     }
@@ -3554,6 +3567,161 @@ fn check_serve_health(record: &Value) -> Result<(), String> {
 /// What run.json's serve records must hold, and what must be gone once
 /// the run ended: origins on `*.localhost` ports below the ephemeral
 /// window, children in the grant's scope, and no listener left.
+/// A session's wall time is partitioned: `ready` plus every `result`
+/// plus the tail after the last result is the summary's whole, and the
+/// same holds for the CPU time. A command's queue wait is zero, its
+/// command wall time inside its scope, and its charge exact.
+fn check_partition(
+    ready: Option<&Value>,
+    results: &[Value],
+    summary: Option<&Value>,
+    commands: usize,
+) -> Result<(), String> {
+    let ready = ready.ok_or("ready carries no meters")?;
+    let summary = summary.ok_or("summary carries no meters")?;
+    if results.len() != commands {
+        return Err(format!(
+            "{} of {commands} results carry meters",
+            results.len()
+        ));
+    }
+    let field = |meters: &Value, key: &str| -> Result<u64, String> {
+        meters
+            .get(key)
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("meters.{key} is not a number in {meters}"))
+    };
+    let mut wall = field(ready, "browser_wall_ms")?;
+    for meters in results {
+        let scope = field(meters, "browser_wall_ms")?;
+        wall += scope;
+        if field(meters, "queued_ms")? != 0 || field(meters, "queue_bypassed")? != 0 {
+            return Err(format!("a command scope has a queue wait: {meters}"));
+        }
+        if field(meters, "command_wall_ms")? > scope {
+            return Err(format!("a command outlasts its scope: {meters}"));
+        }
+        let mem = meters["reservation"]["mem_mib"].as_u64().unwrap_or(0);
+        if field(meters, "mem_mib_ms")? != mem * scope {
+            return Err(format!("a command's charge is not exact: {meters}"));
+        }
+    }
+    let whole = field(summary, "browser_wall_ms")?;
+    if wall > whole {
+        return Err(format!(
+            "the scopes sum to {wall} ms, past the whole {whole}"
+        ));
+    }
+    if let (Some(first), Some(whole)) = (ready["cpu_usec"].as_u64(), summary["cpu_usec"].as_u64()) {
+        let spent: u64 = results.iter().filter_map(|m| m["cpu_usec"].as_u64()).sum();
+        if first + spent > whole {
+            return Err(format!(
+                "the scopes' CPU {} exceeds the whole {whole}",
+                first + spent
+            ));
+        }
+    }
+    let commands_wall: u64 = results
+        .iter()
+        .filter_map(|meters| meters["command_wall_ms"].as_u64())
+        .sum();
+    if field(summary, "command_wall_ms")? != commands_wall {
+        return Err("the summary's command wall time is not the commands' sum".to_owned());
+    }
+    Ok(())
+}
+
+/// The run's meters (`run.json` and the summary alike), judged against
+/// what the case's page is known to cost.
+fn check_meters(record: &Value, result: &Value, spec: &str) -> Result<(), String> {
+    let meters = record
+        .get("meters")
+        .filter(|meters| meters.is_object())
+        .ok_or("run.json carries no meters object")?;
+    let summary = result
+        .get("verdict")
+        .and_then(|verdict| verdict.get("summary"))
+        .and_then(|summary| summary.get("meters"));
+    if summary != Some(meters) {
+        return Err("the summary's meters differ from run.json's".to_owned());
+    }
+    let number = |value: &Value, path: &[&str]| -> Result<u64, String> {
+        path.iter()
+            .try_fold(value, |at, key| at.get(*key))
+            .and_then(Value::as_u64)
+            .ok_or_else(|| format!("meters.{} is not a number", path.join(".")))
+    };
+    // The charge, in every class: exact product of two integers.
+    let wall = number(meters, &["browser_wall_ms"])?;
+    let mem = number(meters, &["reservation", "mem_mib"])?;
+    let charge = number(meters, &["mem_mib_ms"])?;
+    if charge != mem * wall {
+        return Err(format!("mem_mib_ms {charge} is not {mem} * {wall}"));
+    }
+    let mut parts = spec.split(':');
+    match parts.next() {
+        Some("light") => {
+            if !meters["net"].is_null() || meters["net_counted"] != "unavailable" {
+                return Err(format!(
+                    "a light run's net is {} counted {}",
+                    meters["net"], meters["net_counted"]
+                ));
+            }
+        }
+        Some("net") => {
+            let want = |part: Option<&str>| {
+                part.and_then(|text| text.parse::<u64>().ok())
+                    .ok_or_else(|| format!("meters={spec} is not net:REQUESTS:BYTES_IN"))
+            };
+            let requests = want(parts.next())?;
+            let bytes = want(parts.next())?;
+            if meters["net_counted"] != "cdp-network-events" {
+                return Err(format!("net_counted is {}", meters["net_counted"]));
+            }
+            let seen = number(meters, &["net", "requests"])?;
+            if seen != requests {
+                return Err(format!("net.requests is {seen}, want exactly {requests}"));
+            }
+            let received = number(meters, &["net", "bytes_in"])?;
+            if received.abs_diff(bytes) * 20 > bytes {
+                return Err(format!(
+                    "net.bytes_in is {received}, want {bytes} within 5%"
+                ));
+            }
+            let origins = meters["net"]["by_origin"]
+                .as_array()
+                .ok_or("net.by_origin is not a list")?;
+            let summed: u64 = origins
+                .iter()
+                .filter_map(|origin| origin["bytes_in"].as_u64())
+                .sum();
+            if summed != received {
+                return Err(format!("by_origin sums {summed} bytes, net has {received}"));
+            }
+        }
+        Some("http") => {
+            let want = |part: Option<&str>| {
+                part.and_then(|text| text.parse::<u64>().ok())
+                    .ok_or_else(|| format!("meters={spec} is not http:REQUESTS:BYTES_MIN"))
+            };
+            let requests = want(parts.next())?;
+            let minimum = want(parts.next())?;
+            let seen = number(meters, &["http_step", "requests"])?;
+            if seen != requests {
+                return Err(format!("http_step.requests is {seen}, want {requests}"));
+            }
+            let received = number(meters, &["http_step", "bytes_in"])?;
+            if received < minimum || received > minimum + minimum / 20 {
+                return Err(format!(
+                    "http_step.bytes_in is {received}, want {minimum} to +5%"
+                ));
+            }
+        }
+        _ => return Err(format!("meters={spec} is not net, http or light")),
+    }
+    Ok(())
+}
+
 fn check_serves(record: &Value, count: usize) -> Result<(), String> {
     let serves = record
         .get("serves")
@@ -4106,9 +4274,18 @@ fn session_case(
     let mut durations: Vec<Option<i64>> = Vec::new();
     let mut summary_exit: Option<i64> = None;
     let mut step_nodes: Vec<String> = Vec::new();
+    let mut ready_meters: Option<Value> = None;
+    let mut result_meters: Vec<Value> = Vec::new();
+    let mut summary_meters: Option<Value> = None;
     for line in stdout.lines() {
         let value: Value = serde_json::from_str(line)
             .map_err(|e| format!("the wire line {line:?} is not JSON: {e}"))?;
+        match value.get("type").and_then(Value::as_str) {
+            Some("ready") => ready_meters = value.get("meters").cloned(),
+            Some("result") => result_meters.extend(value.get("meters").cloned()),
+            Some("summary") => summary_meters = value.get("meters").cloned(),
+            _ => {}
+        }
         let kind = value
             .get("type")
             .and_then(Value::as_str)
@@ -4162,6 +4339,14 @@ fn session_case(
         return Err(format!("step events {step_nodes:?}, want {want:?}"));
     }
     stdout_tokens(case, &stdout)?;
+    if case.meters.as_deref() == Some("partition") {
+        check_partition(
+            ready_meters.as_ref(),
+            &result_meters,
+            summary_meters.as_ref(),
+            statuses.len(),
+        )?;
+    }
     // The interrupted result answered within the bound the row names:
     // promptness against the cancelled wait's own, much longer timeout.
     if let Some(bound) = case.prompt_ms {

@@ -902,3 +902,7 @@ session-capture-artifacts-light mode=session doc=capture-artifacts exit=0 events
 session-capture-artifacts-saved-light mode=session doc=capture-artifacts exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="rel":"captures/
 session-capture-artifacts-inline-light mode=session doc=capture-artifacts exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="inline":"Exec fixture"
 session-capture-artifacts-full mode=session doc=capture-artifacts class=full exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="rel":"captures/
+exec-meters-net-full             mode=exec doc=meters-net class=full exit=0 serves=1 meters=net:2:100244
+exec-meters-http-full            mode=exec doc=meters-http class=full exit=0 serves=1 meters=http:1:100000
+exec-meters-light                mode=exec doc=meters-light class=light exit=0 serves=1 meters=light
+session-meters-partition-light mode=session doc=meters-partition exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass,pass meters=partition

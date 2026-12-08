@@ -21,18 +21,24 @@ const LIGHT_VERSION: &str = "1.0.4";
 /// launcher clears the child's environment.
 pub fn main(mode: &str, args: &[String]) -> ExitCode {
     let mut trace: Option<std::path::PathBuf> = None;
+    let mut net: Option<String> = None;
     let args: Vec<String> = args
         .iter()
-        .filter(|arg| match arg.strip_prefix("--webprobe-fixture-trace=") {
-            Some(path) => {
+        .filter(|arg| {
+            if let Some(path) = arg.strip_prefix("--webprobe-fixture-trace=") {
                 trace = Some(std::path::PathBuf::from(path));
-                false
+                return false;
             }
-            None => true,
+            if let Some(mode) = arg.strip_prefix("--webprobe-fixture-net=") {
+                net = Some(mode.to_owned());
+                return false;
+            }
+            true
         })
         .cloned()
         .collect();
     let trace = trace;
+    let net = net;
     if let Err(why) = scoped() {
         eprintln!("{why}");
         return ExitCode::from(9);
@@ -66,9 +72,9 @@ pub fn main(mode: &str, args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let result = if chromium {
-        chromium_serve(&args, trace.as_deref())
+        chromium_serve(&args, trace.as_deref(), net.as_deref())
     } else {
-        light_serve(&args, trace.as_deref())
+        light_serve(&args, trace.as_deref(), net.as_deref())
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -98,7 +104,7 @@ fn scoped() -> Result<(), String> {
 /// Chromium: bind an ephemeral loopback port, name it in the
 /// user-data-dir's `DevToolsActivePort`, and serve one websocket
 /// client.
-fn chromium_serve(args: &[String], trace: Option<&Path>) -> Result<(), String> {
+fn chromium_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> Result<(), String> {
     let dir = args
         .iter()
         .find_map(|arg| arg.strip_prefix("--user-data-dir="))
@@ -120,12 +126,12 @@ fn chromium_serve(args: &[String], trace: Option<&Path>) -> Result<(), String> {
     )
     .map_err(|e| format!("{}: {e}", temp.display()))?;
     std::fs::rename(&temp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
-    answer(&listener, trace)
+    answer(&listener, trace, net)
 }
 
 /// Lightpanda: serve the given port, one websocket client at a time,
 /// until the process is stopped.
-fn light_serve(args: &[String], trace: Option<&Path>) -> Result<(), String> {
+fn light_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> Result<(), String> {
     let mut port = None;
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -143,7 +149,7 @@ fn light_serve(args: &[String], trace: Option<&Path>) -> Result<(), String> {
     let port = port.ok_or_else(|| "no --port".to_owned())?;
     let listener = bind((Ipv4Addr::LOCALHOST, port))?;
     loop {
-        answer(&listener, trace)?;
+        answer(&listener, trace, net)?;
     }
 }
 
@@ -156,7 +162,7 @@ fn bind(address: (Ipv4Addr, u16)) -> Result<TcpListener, String> {
 /// with an empty result, and `Browser.close` by exiting once answered.
 /// Each method received is appended to the trace file, when one was
 /// given.
-fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
+fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Result<(), String> {
     let (stream, _) = listener.accept().map_err(|e| format!("accept: {e}"))?;
     stream
         .set_nonblocking(false)
@@ -172,6 +178,7 @@ fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
     if let Some(Err(why)) = &trace_file {
         return Err(why.clone());
     }
+    let mut traffic_sent = false;
     loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -205,6 +212,25 @@ fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
                 socket
                     .send(Message::text(reply.to_string()))
                     .map_err(|e| format!("the reply: {e}"))?;
+                // Synthetic page traffic, sent once, right behind the
+                // first `Network.enable` answer: every later answer
+                // reaches the client after it.
+                if method == "Network.enable"
+                    && !traffic_sent
+                    && let Some(mode) = net
+                {
+                    traffic_sent = true;
+                    let session = parsed
+                        .as_ref()
+                        .and_then(|value| value.get("sessionId").and_then(Value::as_str))
+                        .unwrap_or("fixture-session-1")
+                        .to_owned();
+                    for event in traffic(mode, &session) {
+                        socket
+                            .send(Message::text(event.to_string()))
+                            .map_err(|e| format!("the traffic: {e}"))?;
+                    }
+                }
                 // A browser told to close exits once it has answered, as
                 // chromium does; the driver waits for that exit before it
                 // signals, so a stand-in that stayed up held every
@@ -231,5 +257,69 @@ fn answer(listener: &TcpListener, trace: Option<&Path>) -> Result<(), String> {
             }
             Err(error) => return Err(format!("the stream: {error}")),
         }
+    }
+}
+
+/// The CDP network events a `net=` case feeds the counter, as a page
+/// would raise them in `session`.
+fn traffic(mode: &str, session: &str) -> Vec<Value> {
+    let event = |method: &str, params: Value| json!({ "method": method, "params": params, "sessionId": session });
+    let sent = |id: &str, method: &str, url: &str, post: Option<&str>| {
+        let mut request = json!({ "url": url, "method": method, "headers": { "Accept": "*/*" } });
+        if let Some(post) = post {
+            request["postData"] = json!(post);
+        }
+        event(
+            "Network.requestWillBeSent",
+            json!({ "requestId": id, "request": request }),
+        )
+    };
+    let finished = |id: &str, bytes: u64| {
+        event(
+            "Network.loadingFinished",
+            json!({ "requestId": id, "encodedDataLength": bytes }),
+        )
+    };
+    match mode {
+        // Five counted requests, one failed, 3300 bytes in: a data URL
+        // ignored, userinfo and query dropped from an origin, a
+        // redirect hop counted, a default port dropped, an IPv6 host
+        // bracketed.
+        "mixed" => vec![
+            sent("r1", "GET", "https://cdn.example.test/a.js", None),
+            finished("r1", 1000),
+            sent(
+                "r2",
+                "POST",
+                &format!(
+                    "https://{}:{}@shop.example.test:8443/cart?token=abc",
+                    "user", "secret"
+                ),
+                Some("abc"),
+            ),
+            sent("r2", "GET", "https://shop.example.test:8443/done", None),
+            finished("r2", 2000),
+            sent("r3", "GET", "http://SHOP.example.test:80/", None),
+            event(
+                "Network.loadingFailed",
+                json!({ "requestId": "r3", "errorText": "net::ERR_FAILED" }),
+            ),
+            sent("r4", "GET", "data:text/plain,hello", None),
+            finished("r4", 5),
+            sent("r5", "GET", "http://[::1]:8080/", None),
+            finished("r5", 300),
+        ],
+        // Twenty origins of 10, 20, ... 200 bytes in: the cap keeps the
+        // sixteen largest and sums the four smallest into `other`.
+        "origins" => (1..=20u64)
+            .flat_map(|n| {
+                let id = format!("o{n}");
+                [
+                    sent(&id, "GET", &format!("https://o{n}.example.test/"), None),
+                    finished(&id, n * 10),
+                ]
+            })
+            .collect(),
+        _ => Vec::new(),
     }
 }

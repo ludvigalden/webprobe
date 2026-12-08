@@ -56,10 +56,17 @@ The options are:
   absent, and that `run.json` must list under `unpersisted`.
 - `run-json=` gives text `run.json` must contain; `run-json-also=` is
   a second such text.
-- `run-field=NAME=VALUE` pins one top-level `run.json` field by its
-  JSON spelling (`null`, `true`, `7`), or `~PREFIX` for a string that
-  starts with PREFIX (`cache_key=~sha256:`); `run-field-also=` is a
-  second one.
+- `run-field=PATH=VALUE` pins one `run.json` field, PATH dotted
+  (`meters.net.requests`), by its JSON spelling (`null`, `true`, `7`),
+  `~PREFIX` for a string that starts with PREFIX (`cache_key=~sha256:`),
+  or `%PCT:N` for a number within PCT percent of N; `run-field-also=`,
+  `run-field-more=` and `run-field-last=` are further ones.
+- `run-product=A=B*C` pins the `run.json` number at dotted path A to the
+  exact product of the numbers at B and C.
+- `net=mixed|origins` makes the CDP stand-in raise synthetic network
+  events right after its first `Network.enable` answer: `mixed` is five
+  counted requests (one failed, 3300 bytes in) beside an ignored data
+  URL; `origins` is twenty origins of 10 to 200 bytes in.
 - `witness=<pair>` or `witness=<code>` marks the vet case that
   constructs a precedence pair or reaches an exit row; the ledger must
   list it as `binary` with this case.

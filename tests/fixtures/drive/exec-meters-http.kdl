@@ -1,0 +1,11 @@
+// An `http` step is counted in webprobe's own client, not in the
+// browser's counter: one request, with bytes in of at least the body.
+probe "exec-meters-http" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        http GET "${site}/meters-payload.js" as=payload
+        expect "${payload.status}" eq 200
+    }
+}

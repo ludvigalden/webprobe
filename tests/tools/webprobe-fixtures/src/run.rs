@@ -763,31 +763,56 @@ fn run_record(
             "run.json lists unpersisted {listed:?} (expected {unpersisted:?})"
         ));
     }
-    // `run-field=NAME=VALUE` pins one top-level field of `run.json`:
-    // VALUE is the field's JSON spelling (`null`, `true`, `7`), or
-    // `~PREFIX` for a string that starts with PREFIX.
-    for key in ["run-field", "run-field-also"] {
+    // `run-field=PATH=VALUE` pins one field of `run.json`; PATH is dotted
+    // (`meters.net.requests`). VALUE is the field's JSON spelling
+    // (`null`, `true`, `7`), `~PREFIX` for a string that starts with
+    // PREFIX, or `%PCT:N` for a number within PCT percent of N.
+    for key in [
+        "run-field",
+        "run-field-also",
+        "run-field-more",
+        "run-field-last",
+    ] {
         let Some(spec) = case.option(key) else {
             continue;
         };
         let Some((name, want)) = spec.split_once('=') else {
-            problems.push(format!("{key} {spec:?} is not NAME=VALUE"));
+            problems.push(format!("{key} {spec:?} is not PATH=VALUE"));
             continue;
         };
-        let field = record.get(name);
-        let holds = match (want.strip_prefix('~'), field) {
-            (Some(prefix), Some(serde_json::Value::String(text))) => text.starts_with(prefix),
-            (Some(_), _) => false,
-            (None, Some(value)) => {
+        let field = dotted(&record, name);
+        let holds = match (want.strip_prefix('~'), want.strip_prefix('%'), field) {
+            (Some(prefix), _, Some(serde_json::Value::String(text))) => text.starts_with(prefix),
+            (Some(_), _, _) => false,
+            (None, Some(tolerance), Some(value)) => within(tolerance, value),
+            (None, Some(_), None) => false,
+            (None, None, Some(value)) => {
                 serde_json::from_str::<serde_json::Value>(want).is_ok_and(|want| want == *value)
             }
-            (None, None) => false,
+            (None, None, None) => false,
         };
         if !holds {
             problems.push(format!(
                 "run.json {name} is {} (expected {want})",
                 field.map_or("absent".to_owned(), ToString::to_string)
             ));
+        }
+    }
+    // `run-product=A=B*C` pins a number to the exact product of two
+    // others, all by dotted path: the charge is the reservation times
+    // the wall time.
+    if let Some(spec) = case.option("run-product") {
+        let numbers = spec.split_once('=').and_then(|(sum, product)| {
+            let (left, right) = product.split_once('*')?;
+            let number = |path: &str| dotted(&record, path).and_then(serde_json::Value::as_u64);
+            Some((number(sum)?, number(left)?.checked_mul(number(right)?)?))
+        });
+        match numbers {
+            Some((sum, product)) if sum == product => {}
+            Some((sum, product)) => {
+                problems.push(format!("run.json {spec}: {sum} is not {product}"));
+            }
+            None => problems.push(format!("run-product {spec:?} names a missing number")),
         }
     }
     for key in ["run-json", "run-json-also"] {
@@ -869,4 +894,27 @@ fn leftovers(suite: &Path, tmp: &Path, problems: &mut Vec<String>) -> Result<(),
         ));
     }
     Ok(())
+}
+
+/// The value at a dotted path of a JSON document.
+fn dotted<'a>(root: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    path.split('.').try_fold(root, |at, key| match at {
+        serde_json::Value::Array(items) => key.parse::<usize>().ok().and_then(|n| items.get(n)),
+        _ => at.get(key),
+    })
+}
+
+/// Whether `value` is within `PCT:N`'s percent of N.
+fn within(spec: &str, value: &serde_json::Value) -> bool {
+    let Some((percent, centre)) = spec.split_once(':') else {
+        return false;
+    };
+    let (Ok(percent), Ok(centre), Some(value)) = (
+        percent.parse::<f64>(),
+        centre.parse::<f64>(),
+        value.as_f64(),
+    ) else {
+        return false;
+    };
+    (value - centre).abs() <= centre * percent / 100.0
 }
