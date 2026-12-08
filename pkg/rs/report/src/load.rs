@@ -9,9 +9,9 @@ use std::path::Path;
 
 use serde_json::Value as Json;
 
+use crate::SCHEMA_VERSION;
 use crate::outcome::Status;
 use crate::record::Expected;
-use crate::tree::SCHEMA_VERSION;
 
 /// The largest record file read; a real record is a few MiB at most.
 const RECORD_MAX_BYTES: u64 = 64 << 20;

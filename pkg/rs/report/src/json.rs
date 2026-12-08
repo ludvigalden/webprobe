@@ -4,8 +4,8 @@
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
+use crate::SCHEMA_VERSION;
 use crate::event::{Event, Value};
-use crate::tree::SCHEMA_VERSION;
 
 /// One event as a versioned ndjson line, with its newline. Every line
 /// carries the version itself: a truncated stream still identifies
