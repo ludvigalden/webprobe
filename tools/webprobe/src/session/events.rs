@@ -23,11 +23,6 @@ impl Wire {
         }
     }
 
-    /// The sequence number of the event written last.
-    pub(super) fn last_seq(&self) -> u64 {
-        self.seq
-    }
-
     /// Why the wire stopped, once it has.
     pub(super) fn broken(&self) -> Option<&str> {
         self.broken.as_deref()
@@ -79,22 +74,31 @@ impl Wire {
 
     /// One step record, verbatim as the report encodes it, its path
     /// prefixed with the command that ran it.
-    pub(super) fn step(&mut self, id: &str, step: &webprobe_report::Step, vault: &SecretVault) {
+    /// The wire number the event was written under, `None` when nothing
+    /// was written (a failed scrub, an unreadable record, a broken wire).
+    pub(super) fn step(
+        &mut self,
+        id: &str,
+        step: &webprobe_report::Step,
+        vault: &SecretVault,
+    ) -> Option<u64> {
         let mut event = Event::step(step.clone());
         if vault.scrub(&mut event).is_err() {
             // A failed scrub never reaches the wire; the run tree's
             // own record says what happened.
-            return;
+            return None;
         }
         let bare = webprobe_report::bare_object(&event);
         let Ok(mut value) = serde_json::from_str::<Value>(&bare) else {
-            return;
+            return None;
         };
         if let Some(path) = value.get("path").and_then(Value::as_str) {
             let prefixed = format!("cmd:{id}/{path}");
             value["path"] = json!(prefixed);
         }
-        let _ = self.event("step", Some(id), value, vault);
+        self.event("step", Some(id), value, vault)
+            .ok()
+            .map(|()| self.seq)
     }
 
     /// One of the note kinds the wire carries: queue, lease, class and

@@ -545,7 +545,12 @@ impl Runner<'_> {
         let elapsed = elapsed_ms(started);
         match walked {
             Ok(vetted) => {
-                let status = self.stream(id, &vetted);
+                let status = match self.stream(id, &vetted) {
+                    Ok(status) => status,
+                    // Entries a scrub could not clean are never emitted:
+                    // the command ends as infrastructure, by name.
+                    Err(failure) => return self.infra(id, failure, started),
+                };
                 let withheld = self.withhold_files();
                 let mut body = self.result_body(&vetted);
                 // The files this command's read-back withheld, whichever
@@ -562,6 +567,9 @@ impl Runner<'_> {
                 status
             }
             Err(failure) => {
+                // A read-back that withheld files before the failure still
+                // applies to the session's own records.
+                let _ = self.withhold_files();
                 let status = match Failure::session_abort(&failure) {
                     crate::SessionAbort::Cancelled | crate::SessionAbort::Deadline => {
                         Status::Interrupted
@@ -575,7 +583,7 @@ impl Runner<'_> {
                     message.clone(),
                     json!({
                         "precedence_reason": message,
-                        "retryable": failure.retryable(status == Status::Interrupted || status == Status::Infra),
+                        "retryable": failure.retryable(failure.exit.retryable_default()),
                     }),
                     elapsed,
                 );
@@ -617,9 +625,9 @@ impl Runner<'_> {
     /// Stream a walked segment's events, then decide its status from
     /// the exit function over its records: a segment that ran steps
     /// but no checks is a pass, not a vacuity.
-    fn stream(&mut self, id: &str, vetted: &Vetted) -> Status {
+    fn stream(&mut self, id: &str, vetted: &Vetted) -> Result<Status, Failure> {
         let vault = self.vault();
-        let mut made = Self::command_captures(id, vetted, &vault);
+        let mut made = Self::command_captures(id, vetted, &vault)?;
         // A step the level keeps off the wire has no wire number: its
         // element carries no `seq`, never a segment-local one.
         for entry in &mut made {
@@ -629,13 +637,14 @@ impl Runner<'_> {
             match event {
                 Event::Step(step) => {
                     if self.level.admits(event.grade()) {
-                        self.wire.step(id, step, &vault);
                         // The manifest element of a step on the wire
-                        // carries the wire's own number for that event.
-                        let path = format!("cmd:{id}/{}", step.detail().path);
-                        let wire_seq = self.wire.last_seq();
-                        if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
-                            entry.seq = Some(wire_seq);
+                        // carries the number the event was written under,
+                        // and none when nothing was written.
+                        if let Some(wire_seq) = self.wire.step(id, step, &vault) {
+                            let path = format!("cmd:{id}/{}", step.detail().path);
+                            if let Some(entry) = made.iter_mut().find(|entry| entry.step == path) {
+                                entry.seq = Some(wire_seq);
+                            }
                         }
                     }
                     {
@@ -666,7 +675,7 @@ impl Runner<'_> {
         self.command_captures.clone_from(&made);
         self.capture_manifest.extend(made);
         let verdict = &vetted.verdict;
-        match verdict.exit() {
+        Ok(match verdict.exit() {
             Exit::Pass => Status::Pass,
             Exit::Fail => Status::Fail,
             Exit::Error => Status::Error,
@@ -683,7 +692,7 @@ impl Runner<'_> {
                 }
             }
             _ => Status::Infra,
-        }
+        })
     }
 
     /// The capture manifest elements one command made, its id on each
@@ -694,7 +703,7 @@ impl Runner<'_> {
         id: &str,
         vetted: &Vetted,
         vault: &SecretVault,
-    ) -> Vec<webprobe_report::CaptureEntry> {
+    ) -> Result<Vec<webprobe_report::CaptureEntry>, Failure> {
         let mut entries: Vec<webprobe_report::CaptureEntry> =
             vetted.verdict.summary().map_or_else(Vec::new, |summary| {
                 summary
@@ -707,15 +716,13 @@ impl Runner<'_> {
                     })
                     .collect()
             });
-        if vault.scrub_captures(&mut entries).is_err() {
-            // Nothing a scrub could not clean may go out.
-            for entry in &mut entries {
-                entry.inline = None;
-                entry.rel = None;
-                entry.sha256 = None;
-            }
-        }
-        entries
+        vault.scrub_captures(&mut entries).map_err(|_| {
+            Failure::coded(
+                webprobe_report::Code::RedactionFailed,
+                "secret bytes survived redaction in the capture manifest".to_owned(),
+            )
+        })?;
+        Ok(entries)
     }
 
     /// The `result` payload of a walked segment: its own counts,
@@ -878,11 +885,9 @@ impl Runner<'_> {
         // The session's manifest is every command's own elements, in
         // wire order, not the accumulated report's re-numbered ones.
         summary.captures.clone_from(&self.capture_manifest);
-        if vault.scrub_captures(&mut summary.captures).is_err() {
-            for entry in &mut summary.captures {
-                entry.inline = None;
-            }
-        }
+        vault
+            .scrub_captures(&mut summary.captures)
+            .map_err(|_| "secret bytes survived redaction in the capture manifest".to_owned())?;
         let mut body: Value = serde_json::from_str(&webprobe_report::summary_object(&summary))
             .map_err(|error| error.to_string())?;
         body["exit_code"] = json!(exit.code());

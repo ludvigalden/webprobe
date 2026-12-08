@@ -723,8 +723,9 @@ pub(crate) fn execute(
     let walked = interp.body(&program.body);
     if walked.is_err() {
         // The run ends without a verdict, but the files it wrote are
-        // still read back: a secret never stays on disk behind a failure.
-        let _ = interp.scan_capture_files();
+        // still read back: a secret never stays on disk behind a failure,
+        // and a read-back that fails is the failure.
+        interp.scan_capture_files()?;
     }
     walked?;
     interp.finish(None)
@@ -881,7 +882,9 @@ pub(crate) fn execute_segment(
     interp.harvest(scope);
     scope.capture_seq = interp.capture_next;
     if walked.is_err() {
-        let _ = interp.scan_capture_files();
+        // The withheld files are the session's to apply, whichever way
+        // the command ended; a read-back that fails is the failure.
+        scope.withheld = interp.scan_capture_files()?;
     }
     walked?;
     let mut withheld = Vec::new();
