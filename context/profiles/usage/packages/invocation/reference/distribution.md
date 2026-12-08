@@ -58,6 +58,59 @@ browsers webprobe installs are glibc builds. No Homebrew tap exists;
 until the owner creates one, installation is from source or from an
 archive.
 
+## Footprint for hosts
+
+What a host that embeds webprobe (a sandbox that offers a `browser`
+tool) needs to know, in one place. Read it from the host with
+`webprobe capabilities --format json` (`cli_invocation.md`).
+
+- **Linux only for the lease.** A lease needs Linux cgroups. macOS has
+  no darwin release, and its lease side refuses by design, so
+  `capabilities.lease.supported` is false there.
+- **cgroup delegation is required.** The lease puts each browser in a
+  cgroup with the budget's memory and CPU limits, so webprobe must run
+  inside a cgroup with `cpu` and `memory` delegated, for example
+  `systemd-run --user --scope webprobe …`. Without it a run is refused
+  `cgroup-delegation-missing`, whose message carries that remedy.
+  `capabilities` then reports `lease.supported: false` with the same
+  text under `lease.remedy`, and a host must not advertise `browser`.
+  The host probe also reads `/proc/pressure/memory`; a kernel without
+  it is unsupported for the same reason. cgroup v1 hosts work.
+- **Release archives are glibc, x86_64 and aarch64 only**
+  (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`). No musl
+  archive exists and the pinned browsers are glibc builds, so a musl
+  or darwin sandbox cannot host webprobe, whatever `platform` it
+  reports.
+- **Browsers are not in the archive.** A class is available once
+  relmap serves its build or `webprobe browsers install` has recorded
+  it; `webprobe warm` does either ahead of time. The pins are about
+  77 MB (lightpanda) and 201 MB (chrome for testing) on x86_64 linux.
+- **Advertising to a user.** `browser class=light` needs
+  `lease.supported` and `classes.light.available`; `class=full` needs
+  `lease.supported` and `classes.full.available`. A class that is
+  `installable` is not yet available: `warm` it first, or accept the
+  first-run download. firefox and webkit are separate engines
+  (`--engine`), reported under `classes.full.other_engines` and as
+  `current:*` checks in `doctor`, and are not offered by default.
+
+### Cold start
+
+A first run on a cold host pays, in order: the download of the build
+(into relmap's store, or the install root), lease admission (the
+queue), and the launch. Medians of 30 to 40 runs of a release build
+(linux x86_64, this repository's own host, relmap on `PATH`, no
+browser installed):
+
+| Step | p50 |
+| ---- | --- |
+| `webprobe vet` of the `minimal` fixture | 35 ms |
+| `webprobe capabilities`, no relmap on `PATH` | 3 ms |
+| `webprobe capabilities`, relmap on `PATH` (two `--no-install` questions) | 60 ms |
+| `webprobe warm`, build cached | not measured in this environment (no browser is installed or served here) |
+| a light run | not measured in this environment |
+| a full run | not measured in this environment |
+| first download | not measured; bounded by the sizes above and the host's link |
+
 ## Host-local registration
 
 On hosts that keep a central build cache for registered checkouts

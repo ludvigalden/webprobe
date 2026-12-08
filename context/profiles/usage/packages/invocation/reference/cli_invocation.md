@@ -18,6 +18,8 @@ written, is an infrastructure failure (exit 4), never a run.
 | `webprobe status`                                   | report, read-only, the ledger, grants, queue, budget and learn files a run would use; the answer prints before any non-zero exit | no              |
 | `webprobe probe`                                    | probe each grant's liveness three ways (alive, stale, gone); an unprobable entry is omitted and named, never read as free        | no              |
 | `webprobe doctor`                                   | read-only report on the managed installs, overrides, relmap's served builds, policy state, the ledger and the runs root; any failing check exits 4 | no              |
+| `webprobe capabilities`                             | print, read-only, which browser classes this host can offer, as one stable object (`--format json`); takes no ledger, starts no browser, contacts no network | no              |
+| `webprobe warm`                                     | have relmap install or serve the pinned build of a class and verify it, so a later run finds it in place; no lease, no launch; exit 0 ready, 4 unavailable | no              |
 | `webprobe browsers install`                         | install webprobe's own checksum-pinned chromium or lightpanda build, downloading it or adopting a pre-downloaded `--artifact`    | no              |
 | `webprobe browsers list`, `webprobe browsers prune` | list or remove managed browser builds                                                                                            | no              |
 | `webprobe prune`                                    | remove old run directories; a dry run unless `--apply` is given                                                                  | no              |
@@ -322,6 +324,102 @@ policy: a `client-cert` or `force-extension` on one is refused with
 `policy-write-refused`, as on an override. The macOS chromium builds
 are not in the carried library (relmap cannot name the app bundle's
 executable), so on macOS class full uses the managed install.
+
+### Capabilities
+
+`webprobe capabilities [--format json]` tells a host what it can offer
+without parsing `doctor`'s text. It takes no ledger lock, creates and
+writes nothing, starts no browser and downloads nothing: relmap, when
+found, is asked with `--no-install` (as `doctor` asks it), and a managed
+install is judged by its record and its binary's presence, not
+re-hashed. It exits 0 whenever it could compute the object, whether or
+not anything is available: availability is data, and `doctor` keeps
+the fail-closed verdict. `--format json` prints the verdict document,
+with the object under `verdict.capabilities`; `doctor --format json`
+carries the same object, computed by the same function.
+
+```json
+"capabilities": {
+  "schema": 1,
+  "webprobe": "0.2.0",
+  "schema_digest": "<the digest `session`'s hello event carries>",
+  "platform": "linux-x86_64",
+  "lease": {"supported": true, "cgroup": "v2", "budget": {"mem_mib": 2735, "millicores": 1600}, "remedy": null},
+  "classes": {
+    "light": {"available": true, "source": "served", "engine": "lightpanda", "version": "1.0.4",
+              "variant": null, "download_bytes": null, "cause": null},
+    "full": {"available": false, "source": "installable", "engine": "chromium", "version": "156.0.8078.73",
+             "variant": "full", "download_bytes": 201336602, "cause": null, "other_engines": []}
+  },
+  "features": []
+}
+```
+
+- `schema` is the object's own version. Fields are only ever added
+  within one; a consumer ignores a field it does not know.
+- `lease.supported` is false when the host cannot hold a lease, with
+  `remedy` naming what is missing and `budget` null; a host that
+  reports it must not offer `browser` at all. `cgroup` is `v2`, `v1`
+  or null (not Linux). The check reads the cgroup tree and the host
+  probe; it creates no slice.
+- Each class reports exactly the tokens a build is identified by:
+  `engine`, `version` and `variant`, plus where it comes from.
+  `source` is `override` (`WEBPROBE_BROWSER_PATH` or
+  `WEBPROBE_LIGHT_BINARY` names a usable binary; its `version` and
+  `variant` are null), `served` (relmap serves the pinned build now),
+  `managed` (a recorded install under the install root is current),
+  `installable` (relmap would download the pin on first use) or
+  `missing`, with `cause` saying why and what to do.
+- `available` is true for `override`, `served` and `managed`, which a
+  run can use as they stand, and false for `installable`, which first
+  downloads. An installable class reports `download_bytes`, the size
+  of the pinned download in the manifest (null where nothing is
+  downloaded). The order of preference is the order a run takes:
+  override, then relmap, then the managed install; a relmap that
+  refuses is `missing` with its cause, never the managed install.
+- `classes.full.other_engines` lists firefox and webkit builds
+  installed under the install root, as `{engine, version, source,
+  available}`; it is empty when there are none. They are not
+  advertised by default: they are selected only with `--engine`, and
+  `doctor` reports each as its own `current:*` check. Builds relmap
+  would serve for them are not asked about here.
+- `features` names what this build has, as dotted names that only ever
+  grow (`[]` today); a consumer treats a name it does not know as a
+  feature it does not use.
+
+What a host maps this to is in [Footprint for hosts](distribution.md#footprint-for-hosts).
+
+The cost is the relmap question: `capabilities` itself answers in a few
+milliseconds, and each ask of relmap is a process start of its own
+(about 55 to 100 ms on a warm host, longer from inside a repository
+with a `map/`, which relmap reads). A host that needs the answer
+in less asks without relmap on its `PATH`, which reports every class
+`managed` or `missing`.
+
+### Warm
+
+`webprobe warm [--class light|full]` makes the pinned build ready
+before a run needs it, so a host can do it in the background while
+other work continues. Without `--class` both classes are warmed. It asks
+relmap for the build, with the download this once allowed, and
+verifies it as a run does before launching: the answer must be the
+manifest's pin for this platform, and its binary must hash as relmap
+recorded. With no relmap it verifies the managed install the same way.
+It takes no lease and launches no browser. An override given by
+environment is checked and reported as the source.
+
+Exit 0 means every class asked is ready; exit 4 means one is not,
+naming the cause (and its code, such as `lightpanda-missing`,
+`browser-install-missing` or `browser-served-refused`) on stderr and
+in the verdict; with no relmap and no managed install the cause names
+both and the remedy. `--format json` carries `warm`, a list with one
+`{class, ready, source, engine, version, cause}` object per class asked
+(`cause` only when not ready; `source` and `version` null then).
+
+The first run on a cold host downloads the build into relmap's store
+(or `browsers install` into the install root), then queues for lease
+admission, then launches. `warm` takes the download off the first run.
+Measured medians are in [Footprint for hosts](distribution.md#footprint-for-hosts).
 
 ### Pruning
 
