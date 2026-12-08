@@ -181,20 +181,21 @@ Semantics, all fail-closed:
 
 ### W4a. HTML capture of the whole document or parts of it (M)
 
-**Problem.** loam's transformers take HTML text as input (readability, HTML to document, custom extractors), so a probe must be able to hand over the page as HTML, not only values read out of it. Today `html` requires a target and returns one element's `outerHTML` as a string inside one event; there is no way to capture the whole document, every match, an element's inner HTML, or the document as the server sent it.
+**Problem.** loam's transformers take HTML text as input (readability, HTML to document, custom extractors), so a probe must be able to hand over the page as HTML, not only values read out of it. Today `html` requires a target and returns one element's inner HTML as a string inside one event (the documented rule; the light path returned `outerHTML`, a divergence W4a fixes); there is no way to capture the whole document, every match, an element's outer HTML, or the document as the server sent it.
 
 **Design.** Extend the existing `html` read (schema `reads.kdl`, node `html`, type `ElementRead`) without breaking today's form:
 
 ```kdl
 html as=page save=#true                       // no target: the whole document
-html "css=article" as=article save=#true      // one element (today's form), outerHTML
-html "css=article" inner=#true as=body        // its innerHTML
+html "css=article" as=article save=#true      // one element (today's form), innerHTML
+html "css=article" outer=#true as=element    // its outerHTML
+html "css=article" inner=#true as=body        // innerHTML, spelled explicitly
 html "css=.comment" all=#true as=comments save=#true   // every match, NDJSON of {index, html}
 html source=#true as=raw save=#true           // the main document as received, before scripts
 ```
 
 1. **No target** captures the rendered document: the doctype plus `document.documentElement.outerHTML`, after the page's scripts ran, at the moment the step executes (so a preceding `wait` decides what is in it). A target of `document` is accepted as a spelling of the same.
-2. **`inner=#true`** returns `innerHTML` instead of `outerHTML`.
+2. **An element read returns `innerHTML`**, as `html` always has been documented to; `inner=#true` spells that explicitly and `outer=#true` returns `outerHTML` (both together are refused). `all=#true` items follow the same rule.
 3. **`all=#true`** captures every match, in document order, as NDJSON records `{index, html}` when saved, or a JSON array inline. Zero matches is a value (as `list`), and `min=N` applies (W1).
 4. **`source=#true`** captures the main document's response body as the network delivered it (CDP `Network.getResponseBody` for the main frame's navigation request), with its `Content-Type` charset recorded. It takes no target. It is refused where the engine does not declare the capability (`engine-lacks-capability`), and the light class verifies it before declaring.
 5. **`shadow=#true`** (optional, full class only) serialises open shadow roots through `getHTML({serializableShadowRoots: true})`. Closed shadow roots are never reached and the record says so.
@@ -205,7 +206,7 @@ html source=#true as=raw save=#true           // the main document as received, 
 **Acceptance.** Fixtures against the local fixture server:
 - `html as=page save=#true` on a page that inserts an element by script contains that element and starts with `<!DOCTYPE html>`;
 - `html source=#true` on the same page does not contain it;
-- `inner=#true` and `all=#true` on a known page match golden files;
+- the default, `outer=#true` and `all=#true` on a known page match golden files;
 - `all=#true min=1` over zero matches exits 3 with `capture-below-min`;
 - a 5 MiB document saved yields a correct sha256, and `result.json` stays below 64 KiB;
 - `source=#true` under an engine without the capability is refused at vet.
