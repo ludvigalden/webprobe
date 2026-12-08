@@ -201,7 +201,8 @@ pub struct VetRequest<'a> {
     pub fs: &'a dyn HostFs,
     /// The host's budget for `reserve`; `None` judges no budget.
     pub budget: Option<&'a dyn BudgetSource>,
-    /// The host's provider judgement; `None` judges no provider step.
+    /// The host's provider judgement. `None` declares no provider: every
+    /// `provider` step is refused as `provider-undeclared`.
     pub providers: Option<&'a dyn ProviderCheck>,
 }
 
@@ -338,12 +339,26 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         return Ok(report);
     }
     let mut refusals = reservation(&plan, request.budget, &place)?;
-    if let Some(check) = request.providers {
-        let calls: Vec<(String, Site)> = crate::provider_calls(&plan.program().body)
-            .into_iter()
-            .map(|(name, site)| (name, place.site(&site)))
-            .collect();
-        refusals.extend(check.check(&calls).ok_or(Fault::Host)?);
+    let calls: Vec<(String, Site)> = crate::provider_calls(&plan.program().body)
+        .into_iter()
+        .map(|(name, site)| (name, place.site(&site)))
+        .collect();
+    match request.providers {
+        Some(check) => refusals.extend(check.check(&calls).ok_or(Fault::Host)?),
+        // No check declares no provider: every call is undeclared, as
+        // the binary refuses it when no manifest is found.
+        None => refusals.extend(calls.iter().map(|(name, site)| {
+            Refusal::new(
+                site.path.clone(),
+                site.line,
+                site.column,
+                Code::ProviderUndeclared.spelling(),
+                format!(
+                    "`provider {name}` names a provider the vetting host declares none of: it \
+                     checks no provider"
+                ),
+            )
+        })),
     }
     // Every host read is resolved and read here, before the lease: what
     // it cannot read refuses the document.

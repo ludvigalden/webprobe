@@ -15,3 +15,4 @@ policy-eval.kdl             2   policy-denied       deny=eval names=eval
 policy-har.kdl              2   policy-denied       deny=har names=har
 policy-reserve.kdl          2   policy-denied       max-reserve=1024:1500 names=reserve
 policy-allow-all.kdl        0   -
+providers-unchecked.kdl     2   provider-undeclared  sites=<stdin>:6:9
