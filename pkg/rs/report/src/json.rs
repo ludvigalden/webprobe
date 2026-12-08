@@ -68,6 +68,12 @@ pub fn summary_object(summary: &crate::summary::Summary) -> String {
     encode_value(&summary_value(summary))
 }
 
+/// One scope's meters as a JSON object, for a wire that frames its own
+/// record, like [`summary_object`].
+pub fn meters_object(meters: &crate::meters::Meters) -> String {
+    encode_value(&meters.value())
+}
+
 /// One event as an ndjson object line, without the newline. Queue and
 /// lease events are inlined here; the json document drops them.
 pub(crate) fn event_object(event: &Event) -> String {
@@ -557,6 +563,13 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
         (
             "captures".to_owned(),
             Value::List(summary.captures.iter().map(capture_value).collect()),
+        ),
+        (
+            "meters".to_owned(),
+            summary
+                .meters
+                .as_ref()
+                .map_or(Value::Null, crate::meters::Meters::value),
         ),
         (
             "cache_key".to_owned(),

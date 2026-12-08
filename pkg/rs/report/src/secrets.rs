@@ -130,6 +130,12 @@ impl SecretVault {
         self.lock().is_empty()
     }
 
+    /// Whether `text` overlaps any bound secret's form: see
+    /// [`Secrets::overlaps`].
+    pub fn overlaps(&self, text: &str) -> bool {
+        self.lock().overlaps(text)
+    }
+
     /// Redact one event's every free-text surface against the registry
     /// as it stands.
     pub fn scrub(&self, event: &mut Event) -> Result<(), RedactionFailed> {
@@ -239,6 +245,17 @@ impl Secrets {
         self.forms
             .iter()
             .any(|form| contains(bytes, form.text.as_bytes()))
+    }
+
+    /// Whether `text` contains a bound secret's form, or is contained
+    /// in one: a text that cannot be written beside the secret without
+    /// giving it away, as an origin of a secret host is.
+    pub fn overlaps(&self, text: &str) -> bool {
+        !text.is_empty()
+            && self
+                .forms
+                .iter()
+                .any(|form| text.contains(&form.text) || form.text.contains(text))
     }
 
     /// Redact one free-text surface in place. A field whose whole value

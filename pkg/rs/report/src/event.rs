@@ -607,6 +607,14 @@ impl VerdictRecord {
         self.summary.as_deref()
     }
 
+    /// Sets the summary's `meters`, once the grant is released; a
+    /// verdict without a summary has none.
+    pub fn set_meters(&mut self, meters: Option<crate::meters::Meters>) {
+        if let Some(summary) = self.summary.as_deref_mut() {
+            summary.meters = meters;
+        }
+    }
+
     /// Sets the summary's `cache_key`, once the run is decided; a
     /// verdict without a summary has none.
     pub fn set_cache_key(&mut self, key: Option<String>) {

@@ -12,6 +12,7 @@ mod event;
 mod exit;
 mod json;
 mod load;
+mod meters;
 mod outcome;
 mod progress;
 mod record;
@@ -25,8 +26,12 @@ pub use code::Code;
 pub use emitter::{Emitter, Recorded};
 pub use event::{Event, Format, Grade, Kind, Level, NoteKind, Refusal, Value, VerdictRecord};
 pub use exit::{Exit, HELP_AND_VERSION, PRECEDENCE, Row, SUBSETS, Subset, TABLE};
-pub use json::{bare_object, captures_array, summary_object};
+pub use json::{bare_object, captures_array, meters_object, summary_object};
 pub use load::{Captured, CapturedCounts, CapturedElisions, CapturedStep, LoadError, capture};
+pub use meters::{
+    BY_ORIGIN_CAP, HttpMeters, METERS_SCHEMA, MeterPeak, MeterReservation, Meters, NetCounted,
+    NetMeters, OTHER_ORIGIN, OriginMeters, REDACTED_ORIGIN, ReservationOrigin,
+};
 pub use outcome::{
     Cause, Check, Condition, Counts, Purpose, Run, Status, Step, Unclassifiable, Verdict,
 };

@@ -170,6 +170,9 @@ pub struct Summary {
     pub jar_fingerprint: Option<Vec<String>>,
     /// The capture manifest, ascending by event number.
     pub captures: Vec<CaptureEntry>,
+    /// The run's resource meters; filled where the run is decided,
+    /// once the grant is released (`VerdictRecord::set_meters`).
+    pub meters: Option<crate::meters::Meters>,
     /// The memoisation key, `null` where no sound key exists; filled
     /// where the run is decided (`VerdictRecord::set_cache_key`).
     pub cache_key: Option<String>,
@@ -331,6 +334,7 @@ impl Run {
             secrets_bound: meta.secrets_bound,
             jar_fingerprint: meta.jar_fingerprint,
             captures: manifest,
+            meters: None,
             cache_key: None,
         };
         Ok((verdict, summary))
