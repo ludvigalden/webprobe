@@ -12,9 +12,9 @@ use crate::Error;
 use crate::page::{CdpPage, HtmlOptions, PageError, SourceBody};
 use crate::transport::Event;
 
-/// How many document responses the watch keeps: the newest of any
-/// frame, enough to hold every frame's current load.
-const KEEP: usize = 32;
+/// How many frames the watch keeps a document response for: one per
+/// frame, the newest, so a frame's reloads overwrite each other.
+const KEEP: usize = 64;
 
 /// One main-resource response a navigation received.
 struct Reply {
@@ -67,8 +67,10 @@ impl SourceWatch {
                 })
                 .map(|value| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
+            let frame_id = text("frameId");
+            self.replies.retain(|reply| reply.frame_id != frame_id);
             self.replies.push(Reply {
-                frame_id: text("frameId"),
+                frame_id,
                 loader_id: text("loaderId"),
                 request_id: text("requestId"),
                 content_type,
@@ -179,6 +181,14 @@ impl CdpPage {
             })
     }
 
+    /// Fold the responses received since the last navigation into the
+    /// watch, so its inbox never holds more than one load's burst.
+    pub(crate) fn pump_source(&mut self) {
+        if let Some(watch) = self.source.as_mut() {
+            watch.pump();
+        }
+    }
+
     /// Subscribe to the document responses of the browser, so a later
     /// `source=#true` read finds its `Content-Type`. Idempotent.
     pub(crate) fn arm_source_impl(&mut self) -> Result<(), PageError> {
@@ -230,10 +240,11 @@ impl CdpPage {
                 json!({ "requestId": request_id }),
             )
             .map_err(|error| PageError::SourceUnavailable(error.to_string()))?;
-        let body = answer
-            .get("body")
-            .and_then(Json::as_str)
-            .unwrap_or_default();
+        let Some(body) = answer.get("body").and_then(Json::as_str) else {
+            return Err(PageError::SourceUnavailable(
+                "the browser answered no body for the document".to_owned(),
+            ));
+        };
         let bytes = if answer.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
             use base64::Engine as _;
             base64::engine::general_purpose::STANDARD

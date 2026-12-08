@@ -1356,6 +1356,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
+        self.pump_source();
         let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");
         // The step's own deadline governs the navigation: a browser
