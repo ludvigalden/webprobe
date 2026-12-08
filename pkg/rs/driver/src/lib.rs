@@ -16,6 +16,7 @@ mod har;
 pub mod hostmap;
 mod interact;
 pub mod launch;
+pub mod netcount;
 pub mod page;
 mod popup;
 mod source;
@@ -41,6 +42,7 @@ pub use error::Error;
 pub use geometry::Shot;
 pub use hostmap::HostRule;
 pub use launch::{Driver, LaunchConfig, Teardown, VersionProbe};
+pub use netcount::{NetCounts, OriginCounts};
 pub use page::{
     AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo, HtmlOptions,
     ListField, PageError, Scroll, SourceBody,

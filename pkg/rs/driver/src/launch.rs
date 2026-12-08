@@ -323,6 +323,17 @@ impl Driver {
         self.identity.declaration(self.class)
     }
 
+    /// The network counter's reading, where the declared capability
+    /// set says counting stands for this binary; `None` otherwise, so
+    /// an engine that reports no network events never reads as zero.
+    pub fn net_counts(&self) -> Option<crate::netcount::NetCounts> {
+        (self
+            .capabilities()
+            .support(webprobe_plan::Capability::NetworkCounters)
+            == webprobe_plan::Support::Yes)
+            .then(|| self.transport.net_counts())
+    }
+
     /// Attach a new target inside `context` (a browser context id) and
     /// enable its domains.
     pub fn attach(&mut self, url: &str, context: Option<&str>) -> Result<Session, Error> {

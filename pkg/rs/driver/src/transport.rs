@@ -84,6 +84,8 @@ struct Shared {
     /// Why the transport ended, once it has.
     dead: Mutex<Option<String>>,
     write_tx: Sender<Write>,
+    /// The network counter every event passes before it fans out.
+    net: crate::netcount::NetCounter,
 }
 
 /// A handle to the one websocket client. Cheap to clone; every clone
@@ -147,6 +149,7 @@ impl Transport {
             next_id: AtomicU64::new(0),
             dead: Mutex::new(None),
             write_tx,
+            net: crate::netcount::NetCounter::default(),
         });
         let watched = Arc::clone(&shared);
         // Joined on every normal close before the grant can be
@@ -269,6 +272,12 @@ impl Transport {
             let _ = reader.join();
         }
         report
+    }
+
+    /// The network counter's cumulative reading: every request any
+    /// session of this connection reported since it opened.
+    pub fn net_counts(&self) -> crate::netcount::NetCounts {
+        self.shared.net.snapshot()
     }
 
     /// Why the transport ended, once it has.
@@ -473,6 +482,9 @@ fn dispatch(shared: &Shared, text: &str) {
             .map(str::to_owned),
         params: value.get("params").cloned().unwrap_or(Value::Null),
     };
+    shared
+        .net
+        .observe(&event.method, event.session_id.as_deref(), &event.params);
     for (filter, events) in shared.subscribers.lock().unwrap().iter() {
         if filter.as_str() == event.method {
             let _ = events.send(event.clone());

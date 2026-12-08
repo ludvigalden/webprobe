@@ -30,6 +30,7 @@ capabilities! {
     Js => "js",
     ConsoleEvents => "console-events",
     NetworkEvents => "network-events",
+    NetworkCounters => "network-counters",
     FetchRouting => "fetch-routing",
     CookieJar => "cookie-jar",
     InputElement => "input-element",
