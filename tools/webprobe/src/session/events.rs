@@ -2,7 +2,10 @@
 //! the protocol version, a per-session sequence number and the command
 //! id the event belongs to.
 
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use webprobe_report::{Event, SecretVault};
@@ -13,6 +16,60 @@ use webprobe_report::{Event, SecretVault};
 pub(super) struct Wire {
     seq: u64,
     broken: Option<String>,
+    tee: Tee,
+}
+
+/// The transcript: every line the wire wrote, redacted against the
+/// vault as it stood when the line was written, appended and flushed
+/// per line to `session/wire.ndjson` in the run tree. It is the record
+/// of what left the process, and what a later-bound secret is counted
+/// against.
+#[derive(Default)]
+struct Tee {
+    path: Option<PathBuf>,
+    file: Option<File>,
+    /// Lines written before the run tree existed.
+    pending: Vec<String>,
+    /// Why the transcript could not be kept, by code: the command in
+    /// hand ends as infrastructure.
+    failed: Option<String>,
+}
+
+/// Redact every string leaf of `value` in place; whether any changed.
+fn redact_json(vault: &SecretVault, value: &mut Value) -> Result<bool, ()> {
+    match value {
+        Value::String(text) => {
+            let before = text.clone();
+            vault.redact(text).map_err(|_| ())?;
+            Ok(*text != before)
+        }
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items {
+                changed |= redact_json(vault, item)?;
+            }
+            Ok(changed)
+        }
+        Value::Object(map) => {
+            let mut changed = false;
+            for (_, item) in map.iter_mut() {
+                changed |= redact_json(vault, item)?;
+            }
+            Ok(changed)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// A private file at `path`, opened for appending; a symlink there is
+/// refused.
+fn open_append(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .mode(0o600)
+        .open(path)
 }
 
 impl Wire {
@@ -20,6 +77,126 @@ impl Wire {
         Self {
             seq: 0,
             broken: None,
+            tee: Tee::default(),
+        }
+    }
+
+    /// Start keeping the transcript at `path`, the lines written so far
+    /// first.
+    pub(super) fn attach(&mut self, path: PathBuf) -> io::Result<()> {
+        if let Some(dir) = path.parent() {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
+        }
+        let mut file = open_append(&path)?;
+        for line in std::mem::take(&mut self.tee.pending) {
+            file.write_all(line.as_bytes())?;
+        }
+        file.flush()?;
+        self.tee.path = Some(path);
+        self.tee.file = Some(file);
+        Ok(())
+    }
+
+    /// Why the transcript failed since the last call, as
+    /// `<code>: <detail>`.
+    pub(super) fn take_failure(&mut self) -> Option<String> {
+        self.tee.failed.take()
+    }
+
+    /// Count the transcript lines that hold a form of a secret bound
+    /// since they were written, and rewrite the transcript with those
+    /// forms redacted (a temp file renamed over it), so no line is
+    /// counted twice. The transcript streams line by line. `verify`
+    /// also reads every rewritten line back for secret bytes.
+    pub(super) fn rescrub(&mut self, vault: &SecretVault, verify: bool) -> Result<u32, String> {
+        let Some(path) = self.tee.path.clone() else {
+            return Ok(0);
+        };
+        let io = |error: io::Error| format!("persistence-failed: {}: {error}", path.display());
+        let temp = path.with_extension("ndjson.tmp");
+        let _ = fs::remove_file(&temp);
+        let reader = BufReader::new(File::open(&path).map_err(io)?);
+        let mut out = BufWriter::new(
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+                .mode(0o600)
+                .open(&temp)
+                .map_err(io)?,
+        );
+        let mut hits = 0;
+        for line in reader.lines() {
+            let line = line.map_err(io)?;
+            let (text, changed) = match serde_json::from_str::<Value>(&line) {
+                Ok(mut value) => {
+                    let changed = redact_json(vault, &mut value).map_err(|()| {
+                        "redaction-failed: secret bytes survived redaction in the wire transcript"
+                            .to_owned()
+                    })?;
+                    if changed {
+                        (value.to_string(), true)
+                    } else {
+                        (line, false)
+                    }
+                }
+                Err(_) => {
+                    let mut text = line.clone();
+                    vault.redact(&mut text).map_err(|_| {
+                        "redaction-failed: secret bytes survived redaction in the wire transcript"
+                            .to_owned()
+                    })?;
+                    let changed = text != line;
+                    (text, changed)
+                }
+            };
+            if verify && vault.found_in(text.as_bytes()) {
+                return Err(
+                    "redaction-failed: secret bytes survived redaction in the wire transcript"
+                        .to_owned(),
+                );
+            }
+            hits += u32::from(changed);
+            out.write_all(text.as_bytes()).map_err(io)?;
+            out.write_all(b"\n").map_err(io)?;
+        }
+        out.flush().map_err(io)?;
+        out.get_ref().sync_all().map_err(io)?;
+        drop(out);
+        self.tee.file = None;
+        fs::rename(&temp, &path).map_err(io)?;
+        self.tee.file = Some(open_append(&path).map_err(io)?);
+        Ok(hits)
+    }
+
+    /// The transcript's copy of a line: redacted as of now.
+    fn tee_prepare(&mut self, framed: &Value, vault: &SecretVault) -> Result<String, ()> {
+        let mut copy = framed.clone();
+        if redact_json(vault, &mut copy).is_err() {
+            self.tee.failed = Some(
+                "redaction-failed: secret bytes survived redaction in the wire transcript"
+                    .to_owned(),
+            );
+            return Err(());
+        }
+        let mut line = copy.to_string();
+        line.push('\n');
+        Ok(line)
+    }
+
+    /// Append a line the wire wrote to the transcript.
+    fn tee_write(&mut self, line: String) {
+        match self.tee.file.as_mut() {
+            Some(file) => {
+                if let Err(error) = file.write_all(line.as_bytes()).and_then(|()| file.flush()) {
+                    self.tee.failed = Some(format!("persistence-failed: wire transcript: {error}"));
+                }
+            }
+            None => self.tee.pending.push(line),
         }
     }
 
@@ -37,7 +214,7 @@ impl Wire {
         kind: &str,
         id: Option<&str>,
         body: Value,
-        _vault: &SecretVault,
+        vault: &SecretVault,
     ) -> io::Result<()> {
         if self.broken.is_some() {
             return Err(io::Error::other("the wire is already broken"));
@@ -56,6 +233,11 @@ impl Wire {
                 }
             }
         }
+        // The transcript's copy is redacted before anything is written;
+        // a form that survives stops the line.
+        let kept = self
+            .tee_prepare(&framed, vault)
+            .map_err(|()| io::Error::other("secret bytes survived redaction on the wire"))?;
         let mut line = serde_json::to_string(&framed)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         line.push('\n');
@@ -69,6 +251,7 @@ impl Wire {
             self.broken = Some(said.clone());
             return Err(io::Error::other(said));
         }
+        self.tee_write(kept);
         Ok(())
     }
 

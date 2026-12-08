@@ -369,6 +369,16 @@ fn run_session(
         Ok(tree) => tree,
         Err(failure) => return infra(shared, &failure),
     };
+    // The wire's transcript starts with the lines already written.
+    if let Err(error) = wire.attach(tree.path().join("session").join("wire.ndjson")) {
+        return infra(
+            shared,
+            &Failure::coded(
+                Code::PersistenceFailed,
+                format!("session/wire.ndjson: {error}"),
+            ),
+        );
+    }
     {
         let mut run = interrupt::lock(shared);
         run.tree = Some(tree.clone());
@@ -562,7 +572,7 @@ fn run_session(
         manifest_tried: false,
         subprocess: None,
         provider_seq: 0,
-        sent_calls: Vec::new(),
+        vault_mark: 0,
         scrub_failed: false,
         meter_cursor: None,
         command_started: None,
@@ -629,7 +639,9 @@ fn run_session(
                     }
                 }
                 In::Vars { id, names } => {
-                    runner.vars(&id, &names);
+                    if runner.vars(&id, &names) == Status::Infra {
+                        break;
+                    }
                 }
                 In::Cancel { id, target } => {
                     // The reader applied the cancel against the running
@@ -747,12 +759,40 @@ fn finish(
         Some(runner.tree.path().to_path_buf()),
     );
     let whole = crate::meters::of_run(&interrupt::lock(shared));
-    match runner.summary_body(exit, &reason, meta, whole) {
-        Ok(body) => {
-            let _ = runner.wire.event("summary", None, body, &vault);
-        }
-        Err(why) => eprintln!("webprobe: {why}"),
+    // The transcript stays in the run tree as the session's wire record:
+    // read back against the final vault before it is trusted.
+    let sealed = runner.wire.rescrub(&vault, true);
+    let mut ended = sealed.err();
+    if ended.is_none() {
+        ended = runner.wire.take_failure();
     }
+    if ended.is_none() {
+        match runner.summary_body(exit, &reason, meta, whole) {
+            Ok(body) => {
+                let _ = runner.wire.event("summary", None, body, &vault);
+            }
+            Err(why) => ended = Some(why),
+        }
+    }
+    // A summary or transcript that cannot be trusted ends the session as
+    // infrastructure, never as stderr alone.
+    let (exit, reason, code) = match ended {
+        Some(why) => {
+            eprintln!("webprobe: {why}");
+            let named = if why.starts_with("persistence-failed") {
+                Code::PersistenceFailed
+            } else {
+                Code::RedactionFailed
+            };
+            let worse = crate::worse(exit, Exit::Infra);
+            if worse == exit {
+                (exit, format!("{reason}; also {why}"), code)
+            } else {
+                (worse, why, Some(named))
+            }
+        }
+        None => (exit, reason, code),
+    };
     let exit = match stopped {
         Ok(()) => exit,
         Err(failure) => {
@@ -1001,7 +1041,12 @@ fn refused(shared: &Shared, wire: &mut Wire, id: &str, reason: &str) -> Exit {
     let _ = wire.event(
         "result",
         Some(id),
-        json!({ "status": "invalid", "code": 2, "reason": reason }),
+        json!({
+            "status": "invalid",
+            "code": 2,
+            "reason": reason,
+            "leaked_earlier": 0,
+        }),
         &vault,
     );
     decide(shared, Exit::Invalid, reason, None, None)
@@ -1049,6 +1094,9 @@ fn decide(
     }
     verdict.set_meters(meters);
     said.extend(crate::persist(&mut run, &mut verdict));
+    // The exit is the verdict's after persistence: a session whose
+    // records failed redaction or landing never exits below infra.
+    let exit = verdict.exit();
     run.verdict = Some(verdict);
     for message in said {
         eprintln!("webprobe: {message}");
