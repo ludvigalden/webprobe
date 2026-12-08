@@ -15,7 +15,7 @@ use webprobe_report::{
     INLINE_TOTAL_MAX_BYTES, Status, Step as Record, Value,
 };
 
-use super::{Info, Interp, Row, Scalar, Val, write_private};
+use super::{Info, Interp, Row, Scalar, Val, write_new_private};
 use crate::Failure;
 
 /// What a saveable read's value is, for its canonical encoding.
@@ -221,7 +221,11 @@ impl Interp<'_, '_> {
                 }
                 Err(_) => {
                     // Not text: the bytes are saved as they came, whatever
-                    // their size, and no secret scan can read them.
+                    // their size, and no leaf redaction can reach them,
+                    // so a bound secret's bytes in them refuse the write.
+                    if self.vault.found_in(&body.bytes) {
+                        return Err(redaction_failed());
+                    }
                     always_save = true;
                     (
                         body.bytes.clone(),
@@ -281,8 +285,8 @@ impl Interp<'_, '_> {
             return Ok(());
         }
         let artifact = self.write_capture(into, &encoded)?;
-        let preview = preview_of(&encoded.bytes);
-        detail.observed_truncated = (preview.len() as u64) < bytes;
+        let (preview, truncated) = preview_of(&encoded.bytes);
+        detail.observed_truncated = truncated;
         detail.observed = Some(preview);
         detail.artifacts.push(artifact);
         detail.capture = Some(Capture::new(into, info.name.clone(), false).described(
@@ -300,7 +304,7 @@ impl Interp<'_, '_> {
 
     /// The next capture file number: one past the largest the tree
     /// holds, so a session's counter spans its commands.
-    fn next_capture_seq(&self) -> u64 {
+    fn next_capture_seq(&mut self) -> u64 {
         let top = std::fs::read_dir(self.captures_dir())
             .map(|entries| {
                 entries
@@ -313,7 +317,11 @@ impl Interp<'_, '_> {
                     .unwrap_or(0)
             })
             .unwrap_or(0);
-        top + 1
+        // The counter never steps back: a number whose file the
+        // read-back deleted is not handed out again.
+        let next = top.max(self.capture_next) + 1;
+        self.capture_next = next;
+        next
     }
 
     /// Write the encoded bytes to `captures/NNNN-<name>.<ext>`, mode
@@ -332,8 +340,18 @@ impl Interp<'_, '_> {
         let name = format!("{seq:04}-{into}.{}", encoded.ext);
         let path = dir.join(&name);
         let partial = dir.join(format!("{name}.partial"));
-        write_private(&partial, &encoded.bytes).map_err(|error| failed(&partial, error))?;
-        std::fs::rename(&partial, &path).map_err(|error| failed(&path, error))?;
+        // A stale partial of an earlier failure goes first; the new one
+        // is created exclusively, so a planted symlink is never followed.
+        match std::fs::remove_file(&partial) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(failed(&partial, error)),
+        }
+        write_new_private(&partial, &encoded.bytes).map_err(|error| failed(&partial, error))?;
+        if let Err(error) = std::fs::rename(&partial, &path) {
+            let _ = std::fs::remove_file(&partial);
+            return Err(failed(&path, error));
+        }
         let sha256 = crate::input::sha256(&encoded.bytes);
         Ok(Artifact::new(
             ArtifactKind::Capture,
@@ -381,7 +399,19 @@ impl Interp<'_, '_> {
                     )
                 }
                 None => {
+                    // The inline value is what the manifest and the wire
+                    // carry, so it is the redacted text, and its length
+                    // the redacted bytes'.
                     let text = detail.observed.clone().unwrap_or_default();
+                    let Ok(text) = self.leaf(&text) else {
+                        detail.capture = None;
+                        detail.observed = Some("secret bytes survived redaction".to_owned());
+                        detail.observed_truncated = false;
+                        self.forced_abort = true;
+                        return Record::new(Status::Error, None)
+                            .with_detail(detail)
+                            .with_code(Code::RedactionFailed);
+                    };
                     capture.described(
                         text.len() as u64,
                         Some(TEXT.to_owned()),
@@ -425,38 +455,44 @@ impl Interp<'_, '_> {
         record.with_detail(detail)
     }
 
-    /// The end-of-run read-back: every `captures/` file is read once
-    /// more against the vault, so a secret bound after a file was
-    /// written is caught. A hit deletes the file and withholds it from
-    /// the records; returns how many files were withheld.
-    pub(super) fn scan_capture_files(&mut self) -> Result<u32, Failure> {
+    /// The end-of-run read-back: every `captures/` file, partials
+    /// included, is read once more against the vault, so a secret bound
+    /// after a file was written is caught. A hit deletes the file and
+    /// withholds it from the records; returns the withheld `rel`s. It
+    /// fails closed: a directory, an entry or a file it cannot read, or
+    /// a hit it cannot delete, is a failure by name, never a skip.
+    pub(super) fn scan_capture_files(&mut self) -> Result<Vec<String>, Failure> {
         if self.vault.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
-        let dir = self.captures_dir();
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            return Ok(0);
+        let failed = |path: &std::path::Path, error: std::io::Error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {error}", path.display()),
+            )
         };
-        let mut hits = 0;
-        let mut names: Vec<_> = entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| !name.ends_with(".partial"))
-            .collect();
+        let dir = self.captures_dir();
+        let entries = match std::fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Vec::new());
+            }
+            Err(error) => return Err(failed(&dir, error)),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| failed(&dir, error))?;
+            names.push(entry.file_name().to_string_lossy().into_owned());
+        }
         names.sort();
+        let mut withheld = Vec::new();
         for name in names {
             let path = dir.join(&name);
-            let bytes = std::fs::read(&path).map_err(|error| {
-                Failure::coded(
-                    Code::PersistenceFailed,
-                    format!("{}: {error}", path.display()),
-                )
-            })?;
+            let bytes = std::fs::read(&path).map_err(|error| failed(&path, error))?;
             if !self.vault.found_in(&bytes) {
                 continue;
             }
-            hits += 1;
-            let _ = std::fs::remove_file(&path);
+            std::fs::remove_file(&path).map_err(|error| failed(&path, error))?;
             let rel = format!("captures/{name}");
             self.report.withhold(&rel);
             for event in &mut self.events {
@@ -464,22 +500,28 @@ impl Interp<'_, '_> {
                     step.withhold(&rel);
                 }
             }
+            withheld.push(rel);
         }
-        Ok(hits)
+        Ok(withheld)
     }
 }
 
 /// The first `CAPTURE_PREVIEW_BYTES` bytes of the encoding, cut back to
-/// a character boundary.
-fn preview_of(bytes: &[u8]) -> String {
+/// a character boundary, and whether the cut dropped any of it: judged
+/// by the cut point against the encoding's length, never by the
+/// preview's own length (a lossy decoding changes that).
+fn preview_of(bytes: &[u8]) -> (String, bool) {
     if bytes.len() <= CAPTURE_PREVIEW_BYTES {
-        return String::from_utf8_lossy(bytes).into_owned();
+        return (String::from_utf8_lossy(bytes).into_owned(), false);
     }
     let mut cut = CAPTURE_PREVIEW_BYTES;
     while cut > 0 && (bytes[cut] & 0xC0) == 0x80 {
         cut -= 1;
     }
-    String::from_utf8_lossy(&bytes[..cut]).into_owned()
+    (
+        String::from_utf8_lossy(&bytes[..cut]).into_owned(),
+        cut < bytes.len(),
+    )
 }
 
 fn json_to_value(value: &serde_json::Value) -> Value {
@@ -488,7 +530,7 @@ fn json_to_value(value: &serde_json::Value) -> Value {
         serde_json::Value::Bool(flag) => Value::Bool(*flag),
         serde_json::Value::Number(number) => number
             .as_i64()
-            .map_or_else(|| Value::Str(number.to_string()), Value::Int),
+            .map_or_else(|| Value::Number(number.to_string()), Value::Int),
         serde_json::Value::String(text) => Value::Str(text.clone()),
         serde_json::Value::Array(items) => Value::List(items.iter().map(json_to_value).collect()),
         serde_json::Value::Object(fields) => Value::Map(

@@ -507,6 +507,11 @@ pub(crate) struct SessionScope {
     /// page persists past its segments, so the targets an earlier
     /// segment navigated to stay internal to the later ones.
     allowed: BTreeSet<String>,
+    /// The last capture file number the session handed out, so a number
+    /// whose file was deleted is never reused across commands.
+    capture_seq: u64,
+    /// The capture files the latest segment's read-back withheld.
+    pub(crate) withheld: Vec<String>,
 }
 
 impl SessionScope {
@@ -616,6 +621,7 @@ pub(crate) fn execute(
         capture_storage: *capture_storage,
         inline_total: 0,
         forced_abort: false,
+        capture_next: 0,
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -672,8 +678,14 @@ pub(crate) fn execute(
             None => backend_failure(error),
         });
     }
-    interp.body(&program.body)?;
-    interp.finish()
+    let walked = interp.body(&program.body);
+    if walked.is_err() {
+        // The run ends without a verdict, but the files it wrote are
+        // still read back: a secret never stays on disk behind a failure.
+        let _ = interp.scan_capture_files();
+    }
+    walked?;
+    interp.finish(None)
 }
 
 /// Execute one session segment over the session's live driver, seeded
@@ -784,6 +796,7 @@ pub(crate) fn execute_segment(
         capture_storage: *capture_storage,
         inline_total: 0,
         forced_abort: false,
+        capture_next: scope.capture_seq,
     };
     interp.report.set_purpose(*purpose);
     for limit in limits {
@@ -812,11 +825,27 @@ pub(crate) fn execute_segment(
     }
     // A session arms the document watch wherever the class declares it,
     // so a later segment's `source=#true` finds the navigation it follows.
-    let _ = interp.driver.arm_source();
+    // A class that declares no `source-body` refuses the watch, which
+    // is no failure; any other refusal ends the command by name.
+    if let Err(error) = interp.driver.arm_source()
+        && !matches!(error, PageError::CapabilityRefused(_))
+    {
+        return Err(match step_error(&error) {
+            Some((code, message)) => Failure::coded(code, message),
+            None => backend_failure(error),
+        });
+    }
     let walked = interp.body(&program.body);
     interp.harvest(scope);
+    scope.capture_seq = interp.capture_next;
+    if walked.is_err() {
+        let _ = interp.scan_capture_files();
+    }
     walked?;
-    interp.finish()
+    let mut withheld = Vec::new();
+    let vetted = interp.finish(Some(&mut withheld));
+    scope.withheld = withheld;
+    vetted
 }
 
 /// What a session segment runs under: the interpreter keeps the
@@ -915,6 +944,8 @@ struct Interp<'a, 'p> {
     /// A capture breached its inline ceiling: the step recorded its
     /// error, and the sequence aborts after it.
     forced_abort: bool,
+    /// The last capture file number handed out; it only grows.
+    capture_next: u64,
 }
 
 impl Interp<'_, '_> {
@@ -1271,7 +1302,7 @@ impl Interp<'_, '_> {
     /// Write one `http` answer's body to `net/http-NNNN.body` through the
     /// secret funnel. A body that cannot be redacted or written fails the
     /// run by name: an opt-in save never ends as silence.
-    fn write_body(&mut self, body: &str) -> Result<Artifact, Failure> {
+    fn write_body(&mut self, body: &str, media_type: Option<String>) -> Result<Artifact, Failure> {
         let mut text = body.to_owned();
         self.vault.redact(&mut text).map_err(|_| {
             Failure::coded(
@@ -1301,7 +1332,8 @@ impl Interp<'_, '_> {
             format!("net/{name}"),
             sha256,
             text.len() as u64,
-        ))
+        )
+        .with_media_type(media_type))
     }
 
     /// Write the cookies a `cookies save=` read returned to its jar file
@@ -2280,7 +2312,22 @@ impl Interp<'_, '_> {
                     };
                     return self.error_flow(detail, &info, Code::CaptureBelowMin, message);
                 }
-                detail.observed = Some(value.render());
+                let rendered = value.render();
+                // An `html` read bound to nothing still prints its value:
+                // the inline ceiling bounds that line too.
+                if matches!(step, Step::HtmlRead { .. })
+                    && info.capture.is_none()
+                    && rendered.len() as u64 > webprobe_report::INLINE_CAPTURE_MAX_BYTES
+                {
+                    let message = format!(
+                        "the `html` read holds {} bytes, past the {}-byte ceiling; bind it with \
+                         `as=` and `save=#true`",
+                        rendered.len(),
+                        webprobe_report::INLINE_CAPTURE_MAX_BYTES
+                    );
+                    return self.error_flow(detail, &info, Code::CaptureTooLargeInline, message);
+                }
+                detail.observed = Some(rendered);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -2684,7 +2731,13 @@ impl Interp<'_, '_> {
             observed.push_str(&format!(" (+{} cookie(s))", answer.set_cookies.len()));
         }
         if *save_body {
-            let artifact = self.write_body(&answer.body)?;
+            let media_type = answer
+                .headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+                .map(|(_, value)| value.trim().to_owned())
+                .filter(|value| !value.is_empty());
+            let artifact = self.write_body(&answer.body, media_type)?;
             detail.artifacts.push(artifact);
         }
         // A body that parses as JSON is also field-addressable as
@@ -5319,7 +5372,7 @@ impl Interp<'_, '_> {
 
     /// The run's verdict from its records, the leak scan over its
     /// events deciding beside them.
-    fn finish(mut self) -> Result<Vetted, Failure> {
+    fn finish(mut self, withheld_out: Option<&mut Vec<String>>) -> Result<Vetted, Failure> {
         // The last guard observations before the verdict is decided.
         self.fire_guards()?;
         // The `har` header's declared artifact lands before the verdict,
@@ -5332,7 +5385,11 @@ impl Interp<'_, '_> {
                 "secret bytes survived redaction".to_owned(),
             )
         })?;
-        hits += self.scan_capture_files()?;
+        let withheld = self.scan_capture_files()?;
+        hits += withheld.len() as u32;
+        if let Some(out) = withheld_out {
+            out.clone_from(&withheld);
+        }
         self.report.leak_hits(hits);
         let mut meta = RunMeta::default();
         meta.runid = self.runid.clone();
@@ -6652,12 +6709,30 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     use std::os::unix::fs::PermissionsExt as _;
+    // A symlink at the path is refused, never followed.
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
+        .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
         .open(path)?;
     file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    file.write_all(bytes)
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// A new private file: created exclusively, so nothing at the path is
+/// followed or overwritten, synced before it is renamed into place.
+fn write_new_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
 }
