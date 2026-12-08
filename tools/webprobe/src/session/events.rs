@@ -16,6 +16,10 @@ use webprobe_report::{Event, SecretVault};
 pub(super) struct Wire {
     seq: u64,
     broken: Option<String>,
+    /// A line kept secret bytes after redaction and was not written: the
+    /// wire is broken from then on and the session ends as infra, since
+    /// a client waiting on that line would otherwise wait for ever.
+    redaction_failed: bool,
     tee: Tee,
 }
 
@@ -159,6 +163,7 @@ impl Wire {
         Self {
             seq: 0,
             broken: None,
+            redaction_failed: false,
             tee: Tee::default(),
         }
     }
@@ -368,6 +373,11 @@ impl Wire {
         self.broken.as_deref()
     }
 
+    /// Whether the wire broke because a line could not be redacted.
+    pub(super) fn redaction_failed(&self) -> bool {
+        self.redaction_failed
+    }
+
     /// One event: `kind` names its type, `id` the command it belongs
     /// to (`None` for the session's own events), `body` the payload
     /// fields. Every object key, string and whole-literal number passes
@@ -401,9 +411,12 @@ impl Wire {
                 }
             }
         }
-        let kept = self
-            .redacted(&framed, vault)
-            .map_err(|()| io::Error::other("secret bytes survived redaction on the wire"))?;
+        let Ok(kept) = self.redacted(&framed, vault) else {
+            let said = "secret bytes survived redaction on the wire".to_owned();
+            self.redaction_failed = true;
+            self.broken = Some(said.clone());
+            return Err(io::Error::other(said));
+        };
         let line = if kind == "provider_call" {
             let mut clear = serde_json::to_string(&framed)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;

@@ -608,7 +608,11 @@ fn run_session(
             interrupt::yield_to_watcher();
         }
         if runner.wire.broken().is_some() {
-            abort = Abort::SignalLike;
+            abort = if runner.wire.redaction_failed() {
+                Abort::Redaction
+            } else {
+                Abort::SignalLike
+            };
             break;
         }
         if interrupt::lock(shared).session_deadline {

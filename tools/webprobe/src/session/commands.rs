@@ -994,6 +994,8 @@ pub(super) enum Abort {
     InputTooLarge,
     SignalLike,
     Deadline,
+    /// A wire line could not be redacted and was withheld.
+    Redaction,
 }
 
 /// The session's provider transport: a claimed name goes to the client
@@ -1118,6 +1120,10 @@ pub(super) fn session_exit(
         Abort::Deadline => raised.push((
             Exit::Error,
             webprobe_report::Code::SessionTimeout.spelling().to_owned(),
+        )),
+        Abort::Redaction => raised.push((
+            Exit::Infra,
+            "redaction-failed: a wire line kept secret bytes and was withheld".to_owned(),
         )),
     }
     for record in records {
