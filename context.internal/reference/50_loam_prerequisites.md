@@ -95,6 +95,8 @@ Semantics, all fail-closed:
 4. `purpose` is document-only (no `--purpose` flag, consistent with `10_decisions.md`, "HAR is a document opt-in"). Repeated header: existing `header-repeated`. `purpose` with unknown value: schema error. Value `check` is the explicit default. The summary and `run.json` gain `purpose` and `captures_executed`; session init gains `"purpose": "extract"`, which makes a session's whole-session vacuity rule count captures instead of checks.
 5. `forbid` stays orthogonal. Record the re-decision in `context.internal/reference/10_decisions.md` ("Every document needs a check" becomes "needs a check or a declared extract purpose with a required capture").
 
+**Settled in review.** Only a required capture satisfies an extract run: an executed check does not, in a single run or a session. Capture sites are content reads (`text`, `html`, `value`, `natural`, `attr`, `list`, `count`, `title`, `url`), `download`, `screenshot as=` and `http save-body=#true`; environmental reads (`console`, `stability`, `cookies`, `storage`) never count, and an `http` capture counts only on a 2xx response. `purpose extract` requires `reason=` (refusal `extract-without-reason`). A `capture-below-min` message never carries the count of a `secret=#true` read.
+
 **Schema.** `schema/header.kdl`: object `Purpose {field purpose PurposeKind; field reason optional<String>}`, enum `PurposeKind {check, extract}`, `node purpose` under `probe`. `schema/reads.kdl`: `min` on `ListRead`/`Count`. Regenerate `pkg/rs/webprobe-kdl`.
 
 **Refusal codes.** `extract-no-capture` (vet), `capture-below-min` (run, exit 3), `purpose-extract-not-needed` is deliberately absent (no nagging).
