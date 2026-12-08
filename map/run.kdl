@@ -50,6 +50,26 @@ repo webprobe {
         }
         needs rust.build
     }
+    // The vet library builds for WASI, so a host can embed it there:
+    // webprobe-vet and everything it is built from, for wasm32-wasip1.
+    // The action fixes the target, and the cargo recipe adds its
+    // standard library to the toolchain it provisions.
+    action vet-wasi kind=typecheck tool=rust.cargo {
+        about "Builds webprobe-vet for wasm32-wasip1"
+        on repo
+        timeout "30m"
+        exclusive "cargo-build-dir"
+        attach "pkg/rs/vet"
+        inputs "Cargo.lock" "Cargo.toml" "**/Cargo.toml" "pkg/rs/**/*.rs" "schema/**"
+        option target fixed="wasm32-wasip1"
+        check "cargo" "build" "--locked" "-p" "webprobe-vet" "--target" \
+                "{option.target}" "--message-format=json" {
+            ok 0
+            findings 101
+            parse rust.diagnostics
+            parse rust.cargo stream=stderr rule="cargo" severity=error
+        }
+    }
     // ---- fixture suites ----------------------------------------------------------
 
     // The suites print one verdict line per case: `pass  NAME`,
