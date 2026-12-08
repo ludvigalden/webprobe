@@ -20,3 +20,4 @@ policy-reserve-class.kdl    2   policy-denied       max-reserve=512:1000 names=c
 policy-reserve-memory.kdl   2   policy-denied       max-reserve=1024:1000 names=reserve sites=<stdin>:4:5
 policy-reserve-within.kdl   0   -                   max-reserve=1024:1250
 import-nofs.kdl             2   policy-denied       fs=none names=import sites=<stdin>:5:5
+policy-serve-unprobed.kdl   2   policy-denied       deny=serve names=serve sites=<stdin>:4:5

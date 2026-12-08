@@ -152,8 +152,9 @@ pub trait ProviderCheck {
 }
 
 /// What a vetting host lets an embedded document do. Each item the
-/// policy does not allow is refused as `policy-denied`, naming it, and a
-/// denied document reads no host file. The default allows everything,
+/// policy does not allow is refused as `policy-denied`, naming it. A
+/// denied document is refused before it is lowered: vet probes no path
+/// it names and reads no host file. The default allows everything,
 /// as the `webprobe` binary does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VetPolicy {
@@ -352,8 +353,17 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         LowerError::Inconsistent(why) => Fault::Infra(format!("vet: {why}")),
         _ => Fault::Infra("vet: lowering failed".to_owned()),
     };
-    let mut denied =
-        webprobe_plan::denied(&reading, request.policy.deny(request.fs)).map_err(infra)?;
+    // A document the policy denies is refused for that alone, before
+    // lowering: no path it names is probed, no host file read and the
+    // host asked for nothing more.
+    let denied = webprobe_plan::denied(&reading, request.policy.deny(request.fs)).map_err(infra)?;
+    if !denied.is_empty() {
+        report.refusals = denied
+            .iter()
+            .map(|refusal| place.refusal(&refusal.site, refusal.code, &refusal.message))
+            .collect();
+        return Ok(report);
+    }
     let plan = match webprobe_plan::lower(
         &reading,
         request.root,
@@ -363,10 +373,7 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         request.engine.declaration(),
     ) {
         Ok(plan) => plan,
-        Err(LowerError::Refused(mut refusals)) => {
-            refusals.append(&mut denied);
-            refusals.sort();
-            refusals.dedup();
+        Err(LowerError::Refused(refusals)) => {
             for refusal in &refusals {
                 report
                     .refusals
@@ -377,15 +384,10 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         Err(error) => return Err(infra(error)),
     };
     report.facts = Some(facts(&plan, &place));
-    // A document the policy denies reads nothing and asks the host for
-    // nothing more.
-    let mut denials: Vec<Refusal> = denied
-        .iter()
-        .map(|refusal| place.refusal(&refusal.site, refusal.code, &refusal.message))
-        .collect();
-    denials.extend(capped(&plan, request.policy.max_reserve, &place)?);
-    if !denials.is_empty() {
-        report.refusals = denials;
+    // A reservation above the policy's cap asks the host for nothing
+    // more either.
+    if let Some(refusal) = capped(&plan, request.policy.max_reserve, &place)? {
+        report.refusals = vec![refusal];
         return Ok(report);
     }
     let mut refusals = reservation(&plan, request.budget, &place)?;
