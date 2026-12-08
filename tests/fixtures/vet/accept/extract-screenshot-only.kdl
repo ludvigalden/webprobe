@@ -1,0 +1,9 @@
+// A screenshot with `as=` is a required capture site on its own.
+probe "extract-screenshot-only" {
+    class full reason="screenshots need a rendering browser"
+    purpose extract reason="fixture: a screenshot is the capture"
+    page {
+        goto "https://a.test/"
+        screenshot as=view show=path scope=viewport
+    }
+}

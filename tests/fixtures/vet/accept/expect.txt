@@ -5,6 +5,9 @@ extract-only.kdl                0    -      stdout="class light (declared)"
 extract-capture-in-branch.kdl   0    -
 extract-capture-via-include.kdl 0    -      stdout="1 imports"
 extract-with-check.kdl          0    -      stdout="1 check sites"
+extract-download-only.kdl       0    -
+extract-screenshot-only.kdl     0    -
+extract-http-save-body-only.kdl 0   -
 purpose-check-explicit.kdl      0    -
 archive-screenshots.kdl         0    -
 audit/battery.kdl               0    -

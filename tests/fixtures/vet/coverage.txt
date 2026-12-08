@@ -81,3 +81,4 @@ provider-undeclared             providers/provider-undeclared.kdl
 provider-manifest-invalid       providers/provider-manifest-escape.kdl
 static-vacuous                 refusals/static-vacuous.kdl
 extract-no-capture             refusals/extract-no-capture.kdl
+extract-without-reason         refusals/extract-without-reason.kdl

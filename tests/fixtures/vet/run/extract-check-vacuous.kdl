@@ -1,0 +1,13 @@
+// `purpose extract`: a check executes, but the only required capture
+// sits in a branch the run does not take. A check does not stand in for
+// a capture, so the run is vacuous (5).
+probe "extract-check-vacuous" {
+    class light
+    purpose extract reason="fixture: a check ran, no capture did"
+    page {
+        expect "1" eq 1
+        if "no" eq "yes" {
+            text "css=h1" as=heading
+        }
+    }
+}

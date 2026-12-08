@@ -1,0 +1,11 @@
+// a `response as=` is not a capture site
+probe "extract-response-as-only" {
+    class light
+    purpose extract reason="fixture: a `response as=` is not a capture site"
+    page {
+        goto "https://a.test/"
+        response "**/api" as=req {
+            click "css=a"
+        }
+    }
+}

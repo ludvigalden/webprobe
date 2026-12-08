@@ -1,0 +1,11 @@
+// A download is a required capture site on its own.
+probe "extract-download-only" {
+    class light
+    purpose extract reason="fixture: a download is the capture"
+    page {
+        goto "https://a.test/"
+        download as=f {
+            click "css=a"
+        }
+    }
+}

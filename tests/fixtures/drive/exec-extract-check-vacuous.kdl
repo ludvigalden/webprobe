@@ -1,0 +1,15 @@
+// A check executes beside an extract document whose only required
+// capture sits in an untaken branch: the check does not stand in for a
+// capture, so the run is vacuous (5).
+probe "exec-extract-check-vacuous" {
+    class {{CLASS}}
+    purpose extract reason="fixture: a check ran, no capture did"
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq 1 label="the check runs"
+        if "no" eq "yes" {
+            text "css=h1" as=heading
+        }
+    }
+}

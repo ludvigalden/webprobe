@@ -1,0 +1,9 @@
+// A declared `purpose extract` names its reason; `check` needs none.
+probe "extract-without-reason" {
+    class light
+    purpose extract
+    page {
+        goto "https://a.test/"
+        text "css=h1" as=heading
+    }
+}

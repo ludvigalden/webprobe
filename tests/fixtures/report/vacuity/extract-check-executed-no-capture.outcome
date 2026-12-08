@@ -1,0 +1,4 @@
+# purpose extract: an executed check does not stand in for a capture
+purpose extract
+step ok expect
+step not-run -

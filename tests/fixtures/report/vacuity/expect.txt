@@ -24,3 +24,5 @@ extract-captured.outcome          0    -                stdout="purpose extract 
 extract-no-capture-executed.outcome 5  dynamic-vacuous  stdout="purpose extract captures-executed=0"
 check-ignores-captures.outcome    5    dynamic-vacuous  stdout="purpose check captures-executed=1"
 extract-captured-beside-failed-check.outcome 1 -        stdout="purpose extract captures-executed=1"
+extract-check-executed-no-capture.outcome 5 dynamic-vacuous stdout="purpose extract captures-executed=0"
+extract-optional-executed-only.outcome 5 dynamic-vacuous stdout="purpose extract captures-executed=0"

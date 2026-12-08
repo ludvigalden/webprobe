@@ -1,0 +1,8 @@
+// An http with `save-body=#true` is a required capture site on its own.
+probe "extract-http-save-body-only" {
+    class light
+    purpose extract reason="fixture: the saved body is the capture"
+    page {
+        http GET "https://a.test/account.json" as=account save-body=#true
+    }
+}
