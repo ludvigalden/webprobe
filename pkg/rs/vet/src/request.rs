@@ -242,6 +242,10 @@ pub enum Fault {
 
 /// What vet found: the refusals, or an accepted plan with the facts the
 /// verdict reports.
+///
+/// `accepted.is_some()` is the only signal that the document is
+/// accepted. An empty `refusals` alone is not one, and `facts` is
+/// present for some refused documents too.
 #[derive(Debug)]
 pub struct VetReport {
     /// Every refusal, placed in the file; empty when the document is
@@ -321,6 +325,13 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         schema: crate::schema::digest(),
     };
     if reading.failed() {
+        // A failed reading that says nothing is the reader's fault, not
+        // a verdict: an empty refusal list must never pass for one.
+        if reading.diagnostics().is_empty() {
+            return Err(Fault::Infra(
+                "vet: the reading failed and reported no diagnostic".to_owned(),
+            ));
+        }
         for diagnostic in reading.diagnostics() {
             let (line, column) = place.at(
                 diagnostic.source_path.as_deref(),
