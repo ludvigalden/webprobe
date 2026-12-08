@@ -43,6 +43,12 @@ schema webprobe version="0" {
             pattern #"^((css|testid|role|label|label~|text|text~)=.+|\$\{[a-z][a-z0-9.-]*\}|focused|focused within .+)$"#
         }
 
+        // An `html` read's target: any locator, or `document`, the same
+        // as no target at all.
+        string HtmlTarget {
+            pattern #"^(document|(css|testid|role|label|label~|text|text~)=.+|\$\{[a-z][a-z0-9.-]*\}|focused|focused within .+)$"#
+        }
+
         // Relative to the document root. A leading `/` and any `.` or `..`
         // segment are refused at bind; realpath containment is checked by
         // the plan before any lease.

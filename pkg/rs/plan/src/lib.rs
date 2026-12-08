@@ -20,8 +20,9 @@ pub use class::{Class, ClassSource};
 pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{LowerError, Plan, Purpose, ReserveDecl, lower, lower_segment};
 pub use program::{
-    Axis, ClientCertRecord, Cond, ElementKind, ExtensionMode, Field, ForcedExtensionRecord, Guards,
-    History, Param, ProcessOptions, Program, Row, Step, TargetVerb,
+    Axis, CaptureStorage, ClientCertRecord, Cond, DOCUMENT_TARGET, ElementKind, ExtensionMode,
+    Field, ForcedExtensionRecord, Guards, History, Param, ProcessOptions, Program, Row, Step,
+    TargetVerb,
 };
 pub use refusal::{Code, Refusal, Site};
 pub use segment::{FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, lower_op, quoted, wrap};

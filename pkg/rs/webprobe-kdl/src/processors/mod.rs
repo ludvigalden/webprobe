@@ -22,16 +22,16 @@ mod waits_kdl;
 use kdlith_engine::item_type;
 
 use crate::types::{
-    AttrRead, Axe, Base, Blur, BoxRead, ClassDecl, ClearCookies, Click, ClientCert, ClosePage,
-    ClsRead, Comparison, ConsoleRead, ConstFrom, CookiesRead, Count, ElementRead, Emulate, EnvRead,
-    Eval, ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet, ExtraHeaders, Fill, Flag,
-    Forbid, ForcedExtension, FragmentDef, Glob, Goto, Guard, Har, HistoryNav, HitTest, Http,
-    Include, InitScript, Let, Lighthouse, ListRead, LoadCookies, MousePath, OverflowRead, PageRead,
-    Param, PathOpt, Pixels, Press, Print, ProviderCall, ProviderDecl, Purpose, ReadFile,
-    RemoveAttr, Reserve, Root, Route, Screenshot, Scroll, Select, Serve, SetAttr, SetCookie,
-    StabilityArm, StabilityRead, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts,
-    Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad,
-    WaitNetworkIdle, WaitUrl, Wheel,
+    AttrRead, Axe, Base, Blur, BoxRead, CaptureStorage, ClassDecl, ClearCookies, Click, ClientCert,
+    ClosePage, ClsRead, Comparison, ConsoleRead, ConstFrom, CookiesRead, Count, ElementRead,
+    Emulate, EnvRead, Eval, ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet,
+    ExtraHeaders, Fill, Flag, Forbid, ForcedExtension, FragmentDef, Glob, Goto, Guard, Har,
+    HistoryNav, HitTest, HtmlRead, Http, Include, InitScript, Let, Lighthouse, ListRead,
+    LoadCookies, MousePath, OverflowRead, PageRead, Param, PathOpt, Pixels, Press, Print,
+    ProviderCall, ProviderDecl, Purpose, ReadFile, RemoveAttr, Reserve, Root, Route, Screenshot,
+    Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm, StabilityRead, StorageRead, StyleRead,
+    SwPolicy, Target, Targets, Timeouts, Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap,
+    WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -41,6 +41,7 @@ item_type! {
     pub enum Item {
         ClassDecl => ClassDecl,
         Purpose => Purpose,
+        CaptureStorage => CaptureStorage,
         WaitCap => WaitCap,
         Base => Base,
         Root => Root,
@@ -96,7 +97,8 @@ item_type! {
         WaitUrl => WaitUrl,
         WaitAtLeast => WaitAtLeast,
         PageRead => Url | Title,
-        ElementRead => Text | Html | Value | Natural,
+        ElementRead => Text | Value | Natural,
+        HtmlRead => HtmlRead,
         AttrRead => AttrRead,
         ListRead => ListRead,
         Count => Count,

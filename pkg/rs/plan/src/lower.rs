@@ -383,6 +383,7 @@ fn lower_document(
         header.guards,
         header.har,
         header.step_timeout_ms,
+        header.capture_storage,
     );
     Ok(Plan {
         class: header.class,
@@ -432,6 +433,8 @@ pub(crate) struct Header {
     pub(crate) guards: Guards,
     /// The `har` header's opt-in capture.
     pub(crate) har: bool,
+    /// The `capture-storage` header, `inline` unless written.
+    pub(crate) capture_storage: crate::program::CaptureStorage,
     pub(crate) forbid_eval: bool,
     pub(crate) forbid_duration_waits: bool,
     pub(crate) forbid_optional: bool,
@@ -449,7 +452,16 @@ pub(crate) struct Lowering<'f, 'r> {
 
 /// Header items a probe may write at most once.
 const SINGLE_HEADERS: &[&str] = &[
-    "class", "purpose", "wait-cap", "base", "root", "guard", "timeout", "reserve", "har",
+    "class",
+    "purpose",
+    "capture-storage",
+    "wait-cap",
+    "base",
+    "root",
+    "guard",
+    "timeout",
+    "reserve",
+    "har",
 ];
 
 impl<'r> Lowering<'_, 'r> {
@@ -487,6 +499,7 @@ impl<'r> Lowering<'_, 'r> {
             base: None,
             guards: Guards::default(),
             har: false,
+            capture_storage: crate::program::CaptureStorage::default(),
             forbid_eval: false,
             forbid_duration_waits: false,
             forbid_optional: false,
@@ -537,6 +550,29 @@ impl<'r> Lowering<'_, 'r> {
                              captures instead of checking"
                                 .to_owned(),
                         );
+                    }
+                }
+                Some(Item::CaptureStorage(decl)) => {
+                    let min_bytes = decl
+                        .min_bytes
+                        .unwrap_or(crate::policy::CAPTURE_MIN_BYTES_DEFAULT);
+                    if min_bytes > crate::policy::CAPTURE_MIN_BYTES_MAX {
+                        self.refuse(
+                            Code::CaptureStorageMinBytes,
+                            at,
+                            format!(
+                                "`capture-storage min-bytes={min_bytes}` is outside 0..={}",
+                                crate::policy::CAPTURE_MIN_BYTES_MAX
+                            ),
+                        );
+                    } else {
+                        header.capture_storage = crate::program::CaptureStorage {
+                            artifacts: matches!(
+                                decl.mode,
+                                webprobe_kdl::types::CaptureStorageMode::Artifacts
+                            ),
+                            min_bytes,
+                        };
                     }
                 }
                 Some(Item::WaitCap(cap)) => {

@@ -9,6 +9,10 @@ schema webprobe version="0" {
             }
             field timeout-ms "optional<U64>"
             field as "optional<VarName>"
+            // `save=#true` writes the value to the run tree as a file with a
+            // digest, `save=#false` keeps it inline, and absent follows the
+            // document's `capture-storage`.
+            field save "optional<Bool>"
             field secret Bool {
                 fallback #false
             }
@@ -24,6 +28,10 @@ schema webprobe version="0" {
             }
             field timeout-ms "optional<U64>"
             field as "optional<VarName>"
+            // `save=#true` writes the value to the run tree as a file with a
+            // digest, `save=#false` keeps it inline, and absent follows the
+            // document's `capture-storage`.
+            field save "optional<Bool>"
             field secret Bool {
                 fallback #false
             }
@@ -33,6 +41,40 @@ schema webprobe version="0" {
             field target Locator
         }
 
+        // `html`: the rendered document with no target, one element's
+        // outerHTML (`inner=#true`: its innerHTML), every match with
+        // `all=#true`, or the document as the server sent it with
+        // `source=#true`. The combinations are the plan's to refuse.
+        object HtmlRead {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field save "optional<Bool>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field target "optional<HtmlTarget>"
+            field inner Bool {
+                fallback #false
+            }
+            field all Bool {
+                fallback #false
+            }
+            field source Bool {
+                fallback #false
+            }
+            field shadow Bool {
+                fallback #false
+            }
+            field min "optional<U64>"
+        }
+
         object AttrRead {
             field label "optional<Label>"
             field optional Bool {
@@ -40,6 +82,10 @@ schema webprobe version="0" {
             }
             field timeout-ms "optional<U64>"
             field as "optional<VarName>"
+            // `save=#true` writes the value to the run tree as a file with a
+            // digest, `save=#false` keeps it inline, and absent follows the
+            // document's `capture-storage`.
+            field save "optional<Bool>"
             field secret Bool {
                 fallback #false
             }
@@ -75,6 +121,10 @@ schema webprobe version="0" {
             }
             field timeout-ms "optional<U64>"
             field as "optional<VarName>"
+            // `save=#true` writes the value to the run tree as a file with a
+            // digest, `save=#false` keeps it inline, and absent follows the
+            // document's `capture-storage`.
+            field save "optional<Bool>"
             field secret Bool {
                 fallback #false
             }
@@ -292,6 +342,7 @@ schema webprobe version="0" {
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
     }
@@ -302,6 +353,7 @@ schema webprobe version="0" {
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
     }
@@ -315,20 +367,27 @@ schema webprobe version="0" {
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
         field target arg=0
     }
 
-    node html role=record type=ElementRead {
+    node html role=record type=HtmlRead {
         parents page group if else each repeat retry-until fragment in-frame matrix
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
         field target arg=0
+        field inner property=inner
+        field all property=all
+        field source property=source
+        field shadow property=shadow
+        field min property=min
     }
 
     node value role=record type=ElementRead {
@@ -337,6 +396,7 @@ schema webprobe version="0" {
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
         field target arg=0
@@ -348,6 +408,7 @@ schema webprobe version="0" {
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
         field target arg=0
@@ -360,6 +421,7 @@ schema webprobe version="0" {
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
         field target arg=0

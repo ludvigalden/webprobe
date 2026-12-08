@@ -4,8 +4,8 @@
 
 use super::Item;
 use crate::types::{
-    AttrRead, BoxRead, ClsRead, ConsoleRead, CookiesRead, Count, ElementRead, HitTest, ListRead,
-    OverflowRead, PageRead, StabilityArm, StabilityRead, StorageRead, StyleRead,
+    AttrRead, BoxRead, ClsRead, ConsoleRead, CookiesRead, Count, ElementRead, HitTest, HtmlRead,
+    ListRead, OverflowRead, PageRead, StabilityArm, StabilityRead, StorageRead, StyleRead,
 };
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
@@ -21,10 +21,7 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
         ::kdlith_engine::read_fields(fields).map(Item::Text)
     })
     .node("text"),
-    ::kdlith_engine::Handler::record_with::<ElementRead>(|fields| {
-        ::kdlith_engine::read_fields(fields).map(Item::Html)
-    })
-    .node("html"),
+    ::kdlith_engine::Handler::record::<HtmlRead>(),
     ::kdlith_engine::Handler::record_with::<ElementRead>(|fields| {
         ::kdlith_engine::read_fields(fields).map(Item::Value)
     })

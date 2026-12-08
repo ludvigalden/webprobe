@@ -40,6 +40,8 @@ capabilities! {
     SwBlock => "sw-block",
     SwRegister => "sw-register",
     Downloads => "downloads",
+    SourceBody => "source-body",
+    ShadowSerialize => "shadow-serialize",
     AxTree => "ax-tree",
     CspEvents => "csp-events",
     Layout => "layout",
@@ -61,17 +63,17 @@ capabilities! {
 
 const COUNT: usize = Capability::ALL.len();
 
-const _: () = assert!(COUNT <= 32, "a capability set is one u32");
+const _: () = assert!(COUNT <= 64, "a capability set is one u64");
 
 impl Capability {
-    const fn bit(self) -> u32 {
+    const fn bit(self) -> u64 {
         1 << self as u32
     }
 }
 
 /// A set of capabilities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct Capabilities(u32);
+pub struct Capabilities(u64);
 
 impl Capabilities {
     pub const EMPTY: Capabilities = Capabilities(0);

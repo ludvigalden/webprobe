@@ -13,6 +13,10 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(&["probe"])
         .record()
         .ty("Purpose"),
+    NodeShape::new("capture-storage")
+        .under(&["probe"])
+        .record()
+        .ty("CaptureStorage"),
     NodeShape::new("wait-cap")
         .under(&["probe"])
         .record()

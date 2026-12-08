@@ -68,6 +68,8 @@ const FETCH_ROUTING: Capabilities = one(Capability::FetchRouting);
 const CERT_IGNORE: Capabilities = one(Capability::CertIgnore);
 const CONSOLE_EVENTS: Capabilities = one(Capability::ConsoleEvents);
 const DOWNLOADS: Capabilities = one(Capability::Downloads);
+const SOURCE_BODY: Capabilities = one(Capability::SourceBody);
+const SHADOW_SERIALIZE: Capabilities = one(Capability::ShadowSerialize);
 const HOVER_ELEMENT: Capabilities = one(Capability::HoverElement);
 const POINTER_COORDINATE: Capabilities = one(Capability::PointerCoordinate);
 const CLIENT_CERT: Capabilities = one(Capability::ClientCert);
@@ -84,6 +86,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("probe", Need::None),
     ("class", Need::None),
     ("purpose", Need::None),
+    ("capture-storage", Need::None),
     ("wait-cap", Need::None),
     ("base", Need::None),
     ("root", Need::None),
@@ -175,7 +178,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("url", Need::Flags(DOM)),
     ("title", Need::Flags(DOM)),
     ("text", Need::Flags(DOM)),
-    ("html", Need::Flags(DOM)),
+    ("html", Need::Form),
     ("value", Need::Flags(DOM)),
     ("attr", Need::Flags(DOM)),
     ("list", Need::Form),
@@ -343,6 +346,11 @@ fn form(item: Option<&Item>) -> Capabilities {
                     .iter()
                     .any(|field| matches!(field.kind, FieldKind::Style))
             }),
+        ),
+        Some(Item::HtmlRead(read)) => plus(
+            plus(DOM, SOURCE_BODY, read.source),
+            SHADOW_SERIALIZE,
+            read.shadow,
         ),
         Some(Item::Emulate(emulate)) => {
             let media = plus(

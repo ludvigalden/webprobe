@@ -8,6 +8,7 @@ schema webprobe version="0" {
             }
             field timeout-ms "optional<U64>"
             field as "optional<VarName>"
+            field save "optional<Bool>"
             field secret Bool {
                 fallback #false
             }
@@ -36,6 +37,7 @@ schema webprobe version="0" {
         field optional property=optional
         field timeout-ms property=timeout-ms
         field as property=as
+        field save property=save
         field secret property=secret
         field show property=show
         field script arg=0

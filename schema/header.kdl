@@ -38,6 +38,19 @@ schema webprobe version="0" {
             }
         }
 
+        // `capture-storage artifacts min-bytes=N` saves every saveable
+        // capture of at least N bytes (default 4096) as a file in the run
+        // tree; `inline` (the default) saves only what says `save=#true`.
+        enum CaptureStorageMode {
+            member inline description="only a capture with save=#true is a file"
+            member artifacts description="a capture of min-bytes or more is a file"
+        }
+
+        object CaptureStorage {
+            field mode CaptureStorageMode
+            field min-bytes "optional<U64>"
+        }
+
         object Base {
             field url Template
         }
@@ -135,6 +148,12 @@ schema webprobe version="0" {
         parents probe
         field purpose arg=0
         field reason property=reason
+    }
+
+    node capture-storage role=record type=CaptureStorage {
+        parents probe
+        field mode arg=0
+        field min-bytes property=min-bytes
     }
 
     node wait-cap role=record type=WaitCap {
