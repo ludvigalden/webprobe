@@ -237,9 +237,9 @@ codes! {
         "redaction or the secret leak scan failed internally";
     CaptureBelowMin => "capture-below-min", Error, final,
         "a `list` or `count` read produced fewer items than its `min=` requires";
-    CaptureTooLargeInline => "capture-too-large-inline", Error,
+    CaptureTooLargeInline => "capture-too-large-inline", Error, final,
         "an inline capture, or the inline captures together, exceeded the ceiling; save the capture instead";
-    SourceUnavailable => "source-unavailable", Error,
+    SourceUnavailable => "source-unavailable", Error, final,
         "the main document's response body could not be read from the browser";
 }
 
