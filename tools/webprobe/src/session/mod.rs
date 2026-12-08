@@ -563,6 +563,21 @@ fn run_session(
         meter_cursor: None,
         command_started: None,
         command_wall_ms: 0,
+        cache_browser: resolved.pin().map(|(engine, version, variant)| {
+            (
+                lease_class.spelling().to_owned(),
+                engine.to_owned(),
+                version.to_owned(),
+                variant.map(str::to_owned),
+            )
+        }),
+        browser_overridden: resolved.source == crate::browsers::resolve::Source::Override,
+        served: !serves.is_empty(),
+        clean: true,
+        command_secret: false,
+        command_sets: Vec::new(),
+        command_key: None,
+        is_run: false,
     };
     // Each serve's origin is a persisted session name: a segment
     // reaches it as `${name}`, and `vars` reads it back.

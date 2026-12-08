@@ -136,6 +136,20 @@ pub(super) struct Runner<'a> {
     pub(super) command_started: Option<Instant>,
     /// What the commands spent between `accepted` and `result`, summed.
     pub(super) command_wall_ms: u64,
+    /// The browser the session launched, for a command's `cache_key`:
+    /// class, engine, version, variant; `None` where unknown.
+    pub(super) cache_browser: Option<(String, String, String, Option<String>)>,
+    pub(super) browser_overridden: bool,
+    /// The session serves directories.
+    pub(super) served: bool,
+    /// No command has ended yet: the browser is in clean state.
+    pub(super) clean: bool,
+    /// The command in hand: its secret `set`, its plain `set`
+    /// pairs, and the key its segment derived.
+    pub(super) command_secret: bool,
+    pub(super) command_sets: Vec<(String, String)>,
+    pub(super) command_key: Option<String>,
+    pub(super) is_run: bool,
 }
 
 impl Runner<'_> {
@@ -161,6 +175,14 @@ impl Runner<'_> {
     /// pipeline.
     pub(super) fn run(&mut self, id: &str, kdl: &str, set: &[(String, String, bool)]) -> Status {
         self.command_started = Some(Instant::now());
+        self.is_run = true;
+        self.command_key = None;
+        self.command_secret = set.iter().any(|(_, _, secret)| *secret);
+        self.command_sets = set
+            .iter()
+            .filter(|(_, _, secret)| !secret)
+            .map(|(name, value, _)| (name.clone(), value.clone()))
+            .collect();
         // A wire `set` binds like a document `set`: it persists, and it
         // may replace a name an earlier command persisted. The scope as
         // it stood comes back if the segment never ran.
@@ -205,6 +227,8 @@ impl Runner<'_> {
         children: &[Value],
     ) -> Status {
         self.command_started = Some(Instant::now());
+        self.is_run = false;
+        self.command_key = None;
         match lower::op(&self.table, op, args, children) {
             Ok(text) => self.segment(id, &text),
             Err(error) => self.invalid(id, &[format!("op {op:?}: {error}")]),
@@ -214,6 +238,8 @@ impl Runner<'_> {
     /// One `vars` command: read bindings back, their secrets redacted.
     pub(super) fn vars(&mut self, id: &str, names: &[String]) -> Status {
         self.command_started = Some(Instant::now());
+        self.is_run = false;
+        self.command_key = None;
         let vault = self.vault();
         let mut values = serde_json::Map::new();
         for name in names {
@@ -376,6 +402,19 @@ impl Runner<'_> {
                 return self.invalid(id, &said);
             }
         };
+        if self.is_run {
+            self.command_key = crate::cache_key::for_command(&crate::cache_key::CommandFacts {
+                program: &program,
+                digest: &crate::input::sha256(text.as_bytes()),
+                hosts: &hosts,
+                sets: &self.command_sets,
+                secret_set: self.command_secret,
+                browser: self.cache_browser.as_ref(),
+                browser_overridden: self.browser_overridden,
+                served: self.served,
+                not_clean: !self.clean,
+            });
+        }
         let shown = copy.to_string_lossy().into_owned();
         let files = crate::host_files(&hosts, &|path: &str| {
             if path == shown {
@@ -663,7 +702,18 @@ impl Runner<'_> {
     /// record it for the session's own exit.
     fn result(&mut self, id: &str, status: Status, reason: String, extra: Value, duration_ms: u64) {
         let meters = self.close_command_scope();
+        // The command's `cache_key`: a `run` command's, when its
+        // segment reached the key, else `null`. Any command ends clean
+        // state.
+        let cache_key = if self.is_run {
+            self.command_key.take()
+        } else {
+            None
+        };
+        self.clean = false;
+        self.is_run = false;
         let mut body = json!({
+            "cache_key": cache_key,
             "status": status.spelling(),
             "code": status.code(),
             "duration_ms": duration_ms,

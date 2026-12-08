@@ -4277,12 +4277,16 @@ fn session_case(
     let mut ready_meters: Option<Value> = None;
     let mut result_meters: Vec<Value> = Vec::new();
     let mut summary_meters: Option<Value> = None;
+    let mut result_keys: Vec<Value> = Vec::new();
     for line in stdout.lines() {
         let value: Value = serde_json::from_str(line)
             .map_err(|e| format!("the wire line {line:?} is not JSON: {e}"))?;
         match value.get("type").and_then(Value::as_str) {
             Some("ready") => ready_meters = value.get("meters").cloned(),
-            Some("result") => result_meters.extend(value.get("meters").cloned()),
+            Some("result") => {
+                result_meters.extend(value.get("meters").cloned());
+                result_keys.push(value.get("cache_key").cloned().unwrap_or(Value::Null));
+            }
             Some("summary") => summary_meters = value.get("meters").cloned(),
             _ => {}
         }
@@ -4346,6 +4350,14 @@ fn session_case(
             summary_meters.as_ref(),
             statuses.len(),
         )?;
+        // The first command starts from clean state: a managed browser
+        // gives its `run` a key; the later `run` and the `vars` none.
+        let keyed: Vec<bool> = result_keys.iter().map(Value::is_string).collect();
+        if keyed != [true, false, false] {
+            return Err(format!(
+                "result cache_keys {result_keys:?}, want a key on the first alone"
+            ));
+        }
     }
     // The interrupted result answered within the bound the row names:
     // promptness against the cancelled wait's own, much longer timeout.

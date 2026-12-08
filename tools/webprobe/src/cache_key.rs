@@ -52,6 +52,55 @@ pub(crate) fn for_run(
     })
 }
 
+/// What a session `run` command's key is derived from.
+pub(crate) struct CommandFacts<'a> {
+    pub(crate) program: &'a webprobe_plan::Program,
+    pub(crate) digest: &'a str,
+    pub(crate) hosts: &'a crate::exec::host::HostReads,
+    /// The command's own non-secret `set` pairs.
+    pub(crate) sets: &'a [(String, String)],
+    pub(crate) secret_set: bool,
+    /// The browser's class, engine, version and variant, where known.
+    pub(crate) browser: Option<&'a (String, String, String, Option<String>)>,
+    pub(crate) browser_overridden: bool,
+    /// The session serves directories: their origins carry ports no
+    /// other session shares.
+    pub(crate) served: bool,
+    /// An `op`, or a command past the first: not clean state.
+    pub(crate) not_clean: bool,
+}
+
+/// The key of one session `run` command, or `None` where none exists.
+pub(crate) fn for_command(facts: &CommandFacts<'_>) -> Option<String> {
+    let host_files: Vec<(String, String)> = facts
+        .hosts
+        .reads()
+        .flat_map(|read| &read.files)
+        .map(|file| (file.path.clone(), file.sha256.clone()))
+        .collect();
+    webprobe_report::cache_key(&CacheKeyInput {
+        webprobe_version: crate::PRESENTED_VERSION,
+        document_sha256: facts.digest,
+        schema: &crate::session::schema_digest(),
+        browser: facts
+            .browser
+            .map(|(class, engine, version, variant)| BrowserPin {
+                class,
+                engine,
+                version,
+                variant: variant.as_deref(),
+            }),
+        sets: facts.sets,
+        host_files: &host_files,
+        secret_set: facts.secret_set,
+        env_or_provider: reads_env_or_provider(&facts.program.body),
+        browser_overridden: facts.browser_overridden,
+        host_mapped: facts.served,
+        profile_reused: facts.program.process.persistent_profile.is_some(),
+        not_clean: facts.not_clean,
+    })
+}
+
 /// Whether any step reads an environment variable or calls a provider:
 /// an input that is secret or not in the key's preimage.
 pub(crate) fn reads_env_or_provider(steps: &[Step]) -> bool {
