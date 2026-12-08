@@ -607,6 +607,14 @@ impl VerdictRecord {
         self.summary.as_deref()
     }
 
+    /// Sets the summary's `cache_key`, once the run is decided; a
+    /// verdict without a summary has none.
+    pub fn set_cache_key(&mut self, key: Option<String>) {
+        if let Some(summary) = self.summary.as_deref_mut() {
+            summary.cache_key = key;
+        }
+    }
+
     /// The run summary, mutably, for the redaction funnel.
     pub(crate) fn summary_mut(&mut self) -> Option<&mut Summary> {
         self.summary.as_deref_mut()

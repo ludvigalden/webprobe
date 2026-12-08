@@ -159,6 +159,7 @@ impl Provenance {
                 "class_source": null,
                 "purpose": null,
                 "captures_executed": 0,
+                "cache_key": null,
                 "grant": null,
                 "queued_ms": 0,
                 "queue_outcome": null,
@@ -254,6 +255,16 @@ impl Provenance {
     /// What the document declared it is for: `check` or `extract`.
     pub(crate) fn set_purpose(&mut self, purpose: &str) {
         self.value["purpose"] = json!(purpose);
+    }
+
+    /// The run's memoisation key, `null` where none exists.
+    pub(crate) fn set_cache_key(&mut self, key: Option<&str>) {
+        self.value["cache_key"] = json!(key);
+    }
+
+    /// The key as recorded.
+    pub(crate) fn cache_key(&self) -> Option<&str> {
+        self.value["cache_key"].as_str()
     }
 
     /// How many required captures the run executed.

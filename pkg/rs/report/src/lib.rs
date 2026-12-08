@@ -4,6 +4,7 @@
 //! records and the run summary never feed the exit code.
 
 mod agent;
+mod cache_key;
 mod code;
 mod consistency;
 mod emitter;
@@ -19,6 +20,7 @@ mod summary;
 mod text;
 mod tree;
 
+pub use cache_key::{BrowserPin, CacheKeyInput, cache_key};
 pub use code::Code;
 pub use emitter::{Emitter, Recorded};
 pub use event::{Event, Format, Grade, Kind, Level, NoteKind, Refusal, Value, VerdictRecord};

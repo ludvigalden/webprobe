@@ -174,3 +174,16 @@ tls-host-unmapped      6     -      doc=light.kdl args="run --tls-host app.examp
 tls-host-no-port       6     -      doc=light.kdl args="run --map-host app.example.test=127.0.0.1 --tls-host app.example.test" runs=0 stderr="names no port"
 tls-host-twice         6     -      doc=light.kdl args="run --map-host app.example.test=127.0.0.1:8080 --tls-host app.example.test --tls-host app.example.test" runs=0 stderr="named more than once"
 tls-host-light         6     -      doc=light.kdl verb=run args="run --map-host app.example.test=127.0.0.1:8080 --tls-host app.example.test" granted=no outcome=none stderr="runs on class light"
+# verdict.retryable and cache_key in run.json. A launched run whose browser
+# is a managed install has a key (a hex digest over the run's inputs, the
+# webprobe version among them); one that reads env, calls a provider,
+# binds a secret, names its own binary or maps a host has `null`.
+retryable-infra         4     -      doc=full.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" run-field=retryable=true
+retryable-vacuous       5     -      doc=extract-vacuous.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none run-field=retryable=false
+cache-key-override-null 5     -      doc=extract-vacuous.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none run-field=cache_key=null
+cache-key-managed-light 5     -      doc=extract-vacuous.kdl verb=run install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=~sha256:
+cache-key-managed-full  5     -      doc=extract-vacuous-full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=~sha256:
+cache-key-provider-null 4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable" run-field=cache_key=null
+cache-key-map-host-null 5     -      doc=extract-vacuous-full.kdl verb=run args="run --map-host app.example.test=127.0.0.1:8080" install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=null
+cache-key-set-plain     5     -      doc=extract-vacuous-param.kdl verb=run args="run --set label=abc" install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=~sha256:
+cache-key-set-secret-null 5   -      doc=extract-vacuous-secret.kdl verb=run args="run --set token=0123456789abcdef" install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=null

@@ -38,6 +38,9 @@ pub(crate) struct Script {
     pub(crate) artifacts: Vec<(String, String)>,
     /// The `queued` line: milliseconds queued and how the queue ended.
     pub(crate) queued: Option<(u64, QueueOutcome)>,
+    /// The `cache-key` line's result: `Some(None)` where the inputs
+    /// withhold the key.
+    pub(crate) cache_key: Option<Option<String>>,
 }
 
 impl Script {
@@ -118,6 +121,7 @@ struct State {
     secrets: Secrets,
     artifacts: Vec<(String, String)>,
     queued: Option<(u64, QueueOutcome)>,
+    cache_key: Option<Option<String>>,
 }
 
 impl State {
@@ -129,6 +133,7 @@ impl State {
             secrets: self.secrets,
             artifacts: self.artifacts,
             queued: self.queued,
+            cache_key: self.cache_key,
         }
     }
 
@@ -215,6 +220,12 @@ impl State {
             ["purpose", word] => self.run.set_purpose(
                 Purpose::from_spelling(word).ok_or_else(|| format!("unknown purpose {word:?}"))?,
             ),
+            ["cache-key", options @ ..] => {
+                if self.cache_key.is_some() {
+                    return Err("a script has at most one cache-key line".to_owned());
+                }
+                self.cache_key = Some(cache_key_of(options)?);
+            }
             ["captured", count] => self.run.captures_executed_add(number(count)? as usize),
             ["usage"] => self.run.raise(Condition::Usage),
             ["refused"] => self.run.raise(Condition::Refused),
@@ -482,4 +493,88 @@ fn code_of(word: &str) -> Result<Code, String> {
         .copied()
         .find(|code| code.spelling() == word)
         .ok_or_else(|| format!("unknown code {word:?}"))
+}
+
+/// The `cache-key` line: `version=`, `document=`, `schema=`,
+/// `browser=<class>/<engine>/<version>/<variant or ->` (or `none`),
+/// `set=NAME=VALUE`, `host-file=PATH:SHA256` and `withhold=<fact>`,
+/// each given as often as it applies.
+fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
+    let mut version = None;
+    let mut document = None;
+    let mut schema = None;
+    let mut browser: Option<Option<Vec<&str>>> = None;
+    let mut sets: Vec<(String, String)> = Vec::new();
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut input = webprobe_report::CacheKeyInput {
+        webprobe_version: "",
+        document_sha256: "",
+        schema: "",
+        browser: None,
+        sets: &[],
+        host_files: &[],
+        secret_set: false,
+        env_or_provider: false,
+        browser_overridden: false,
+        host_mapped: false,
+        profile_reused: false,
+        not_clean: false,
+    };
+    for option in options {
+        let (key, value) = option
+            .split_once('=')
+            .ok_or_else(|| format!("cache-key option {option:?} is not key=value"))?;
+        match key {
+            "version" => version = Some(value),
+            "document" => document = Some(value),
+            "schema" => schema = Some(value),
+            "browser" if value == "none" => browser = Some(None),
+            "browser" => {
+                let parts: Vec<&str> = value.split('/').collect();
+                if parts.len() != 4 {
+                    return Err(format!(
+                        "browser {value:?} is not class/engine/version/variant"
+                    ));
+                }
+                browser = Some(Some(parts));
+            }
+            "set" => {
+                let (name, text) = value
+                    .split_once('=')
+                    .ok_or_else(|| format!("set {value:?} is not NAME=VALUE"))?;
+                sets.push((name.to_owned(), text.to_owned()));
+            }
+            "host-file" => {
+                let (path, digest) = value
+                    .rsplit_once(':')
+                    .ok_or_else(|| format!("host-file {value:?} is not PATH:SHA256"))?;
+                files.push((path.to_owned(), digest.to_owned()));
+            }
+            "withhold" => match value {
+                "secret-set" => input.secret_set = true,
+                "env-or-provider" => input.env_or_provider = true,
+                "browser-override" => input.browser_overridden = true,
+                "host-map" => input.host_mapped = true,
+                "profile-reuse" => input.profile_reused = true,
+                "not-clean" => input.not_clean = true,
+                other => return Err(format!("unknown withheld fact {other:?}")),
+            },
+            other => return Err(format!("unknown cache-key option {other:?}")),
+        }
+    }
+    input.webprobe_version = version.ok_or("cache-key needs version=")?;
+    input.document_sha256 = document.ok_or("cache-key needs document=")?;
+    input.schema = schema.ok_or("cache-key needs schema=")?;
+    input.browser =
+        browser
+            .ok_or("cache-key needs browser=")?
+            .map(|parts| webprobe_report::BrowserPin {
+                class: parts[0],
+                engine: parts[1],
+                version: parts[2],
+                variant: (parts[3] != "-").then_some(parts[3]),
+            });
+    input.sets = &sets;
+    input.host_files = &files;
+    Ok(webprobe_report::cache_key(&input))
 }

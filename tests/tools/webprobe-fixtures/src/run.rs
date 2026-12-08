@@ -763,6 +763,33 @@ fn run_record(
             "run.json lists unpersisted {listed:?} (expected {unpersisted:?})"
         ));
     }
+    // `run-field=NAME=VALUE` pins one top-level field of `run.json`:
+    // VALUE is the field's JSON spelling (`null`, `true`, `7`), or
+    // `~PREFIX` for a string that starts with PREFIX.
+    for key in ["run-field", "run-field-also"] {
+        let Some(spec) = case.option(key) else {
+            continue;
+        };
+        let Some((name, want)) = spec.split_once('=') else {
+            problems.push(format!("{key} {spec:?} is not NAME=VALUE"));
+            continue;
+        };
+        let field = record.get(name);
+        let holds = match (want.strip_prefix('~'), field) {
+            (Some(prefix), Some(serde_json::Value::String(text))) => text.starts_with(prefix),
+            (Some(_), _) => false,
+            (None, Some(value)) => {
+                serde_json::from_str::<serde_json::Value>(want).is_ok_and(|want| want == *value)
+            }
+            (None, None) => false,
+        };
+        if !holds {
+            problems.push(format!(
+                "run.json {name} is {} (expected {want})",
+                field.map_or("absent".to_owned(), ToString::to_string)
+            ));
+        }
+    }
     for key in ["run-json", "run-json-also"] {
         if let Some(needle) = case.option(key)
             && !String::from_utf8_lossy(bytes).contains(needle)

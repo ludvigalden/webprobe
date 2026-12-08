@@ -21,6 +21,7 @@ const ROWS: [&str; 9] = ["0", "1", "2", "3", "4", "5", "6", "130", "143"];
 /// The fixture sets the suite must hold, each non-empty.
 const SETS: [&str; 13] = [
     "retryable",
+    "cache-key",
     "precedence",
     "absent-target",
     "example-c",
@@ -221,6 +222,15 @@ fn one(
             .unwrap_or("");
         if got != want {
             problems.push(format!("retryable {got:?} (expected {want:?})"));
+        }
+    }
+    if let Some(want) = case.option("cache_key") {
+        let got = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("cache_key "))
+            .unwrap_or("");
+        if got != want {
+            problems.push(format!("cache_key {got:?} (expected {want:?})"));
         }
     }
     if let Some(needle) = case.option("stdout")

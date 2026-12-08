@@ -57,6 +57,9 @@ Script lines (`#` starts a comment):
   queued <ms> granted|refused|timeout           (the summary's queue time and outcome)
   purpose check|extract                         (what the document declared it is for)
   captured <n>                                  (required captures that executed)
+  cache-key version=V document=H schema=S browser=CLASS/ENGINE/VERSION/VARIANT|none
+      [set=NAME=VALUE] [host-file=PATH:SHA256] [withhold=FACT]   (prints `cache_key <key|null>`;
+      FACT: secret-set env-or-provider browser-override host-map profile-reuse not-clean)
   usage | refused | infra <code> | interrupted <code> | leak <hits>
   secret <name> <source> <value>                (capture param let provider env)
   taint <name> <derived>                        (a value interpolated from <name>)
@@ -166,7 +169,10 @@ fn replay(path: &Path, output: Option<(Format, Level)>) -> Result<u8, String> {
         .run
         .summary(meta)
         .map_err(|error| error.to_string())?;
-    let record = render(&verdict, &summary, scan_result.count());
+    let mut record = render(&verdict, &summary, scan_result.count());
+    if let Some(key) = &script.cache_key {
+        record.push_str(&format!("cache_key {}\n", key.as_deref().unwrap_or("null")));
+    }
     record_files(&tree, &script, &secrets, &verdict, &summary)?;
     // The funnel's own record is scanned before anything is printed: a
     // secret in it means the funnel failed, which is infra, never a

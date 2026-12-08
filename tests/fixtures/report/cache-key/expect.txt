@@ -1,0 +1,17 @@
+# cache_key: golden preimages computed by hand from the contract (section 6), and
+# every fact that withholds the key.
+# case                                  exit  cause  options
+golden-full.outcome                      0  -      cache_key=sha256:12c7004971323327528eab1d6da41731b2dc8396e2fc5a04df22f5e7329d8696
+golden-light-no-variant.outcome          0  -      cache_key=sha256:cb95588871cf487003e1171976747f1c2f2104e678d74fa115441ee335db956c
+set-order-and-last-wins.outcome          0  -      cache_key=sha256:12c7004971323327528eab1d6da41731b2dc8396e2fc5a04df22f5e7329d8696
+host-files-sorted.outcome                0  -      cache_key=sha256:a1138f9bf1ec943d53ea89df01714bfb276cf408ecf27f9536431f6d5ada9443
+version-is-part-of-key.outcome           0  -      cache_key=sha256:907aeffb0e10fc4be047f5e6cc9c3f7dd5117bf8aeecb658c566e414367fc68b
+empty-set-value.outcome                  0  -      cache_key=sha256:9b23afbc6c45b845accd9bedc0d7cff88f8fb4c2191553fb4d6d614231b33b7b
+null-secret-set.outcome                  0  -      cache_key=null
+null-env-or-provider.outcome             0  -      cache_key=null
+null-browser-override.outcome            0  -      cache_key=null
+null-host-map.outcome                    0  -      cache_key=null
+null-profile-reuse.outcome               0  -      cache_key=null
+null-not-clean.outcome                   0  -      cache_key=null
+null-browser-version-unknown.outcome     0  -      cache_key=null
+null-secret-set-with-sets.outcome        0  -      cache_key=null

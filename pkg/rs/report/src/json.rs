@@ -558,6 +558,10 @@ fn summary_value(summary: &crate::summary::Summary) -> Value {
             "captures".to_owned(),
             Value::List(summary.captures.iter().map(capture_value).collect()),
         ),
+        (
+            "cache_key".to_owned(),
+            Value::opt_str(summary.cache_key.as_deref()),
+        ),
     ])
 }
 

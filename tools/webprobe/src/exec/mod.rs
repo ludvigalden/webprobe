@@ -5486,7 +5486,7 @@ pub(crate) fn lighthouse_sites(steps: &[Step]) -> Vec<Site> {
     found
 }
 
-fn children_of(step: &Step) -> Option<&[Step]> {
+pub(crate) fn children_of(step: &Step) -> Option<&[Step]> {
     match step {
         Step::Context { children, .. }
         | Step::Page { children, .. }

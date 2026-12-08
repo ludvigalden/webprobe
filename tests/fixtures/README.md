@@ -56,6 +56,10 @@ The options are:
   absent, and that `run.json` must list under `unpersisted`.
 - `run-json=` gives text `run.json` must contain; `run-json-also=` is
   a second such text.
+- `run-field=NAME=VALUE` pins one top-level `run.json` field by its
+  JSON spelling (`null`, `true`, `7`), or `~PREFIX` for a string that
+  starts with PREFIX (`cache_key=~sha256:`); `run-field-also=` is a
+  second one.
 - `witness=<pair>` or `witness=<code>` marks the vet case that
   constructs a precedence pair or reaches an exit row; the ledger must
   list it as `binary` with this case.
@@ -325,7 +329,17 @@ secret <name> <source> <value>          # capture param let provider env
 taint <name> <derived>                  # a value interpolated from <name>
 artifact <name> <text...>               # a text artifact in the run directory
 artifact-bytes <name> <count>           # a text artifact of <count> filler bytes
+cache-key version=V document=H schema=S browser=CLASS/ENGINE/VERSION/VARIANT|none
+    [set=NAME=VALUE] [host-file=PATH:SHA256] [withhold=FACT]
 ```
+
+`cache-key` derives the memoisation key through the report crate and
+the replay prints `cache_key <key|null>`; a case's `cache_key=` option
+pins it (`null` where a `withhold=` fact, or an unknown browser,
+withholds it). A case's `retryable=true|false` option pins the
+`retryable` line every replay prints, the verdict's flag.
+`FACT` is `secret-set`, `env-or-provider`, `browser-override`,
+`host-map`, `profile-reuse` or `not-clean`.
 
 Step options `node=`, `label=`, `value=`, `expected=OP:VALUE[:TOL]`,
 `show=` and `report=yes` set the record's presentation fields; they

@@ -394,8 +394,10 @@ fn launched(
         }
         Err(failure) => return Err(failure),
     };
+    let key = crate::cache_key::for_run(accepted, policy, &resolved);
     record(shared, |provenance| {
         provenance.set_browser(resolved.record());
+        provenance.set_cache_key(key.as_deref());
     })?;
     // Before the queue, like resolution: a run that cannot get its
     // policy holds no grant. Root callers get the rung-1 realization

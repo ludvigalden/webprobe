@@ -1,6 +1,7 @@
 //! The webprobe command line: argument parsing and verb dispatch.
 
 mod browsers;
+mod cache_key;
 mod capabilities;
 mod cores;
 mod diff;
@@ -168,7 +169,7 @@ impl Failure {
 
 /// The version this build presents: relmap's for the webprobe binary
 /// when the build could ask relmap, else the Cargo version.
-const PRESENTED_VERSION: &str = match option_env!("WEBPROBE_PRESENTED_VERSION") {
+pub(crate) const PRESENTED_VERSION: &str = match option_env!("WEBPROBE_PRESENTED_VERSION") {
     Some(version) => version,
     None => env!("CARGO_PKG_VERSION"),
 };
@@ -695,6 +696,11 @@ pub(crate) fn decide(
             let _ = recorder.emit(event.clone());
         }
     }
+    let key = run
+        .provenance
+        .as_ref()
+        .and_then(|provenance| provenance.cache_key().map(str::to_owned));
+    verdict.set_cache_key(key);
     said.extend(persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
     (events, said)
