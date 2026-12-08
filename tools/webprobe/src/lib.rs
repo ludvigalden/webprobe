@@ -746,12 +746,16 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
     else {
         return Vec::new();
     };
+    // Set when the records could not be rendered clean: the one failure
+    // kind that is a redaction failure, decided here and not from text.
+    let redaction = std::cell::Cell::new(false);
     let mut write_all = |verdict: &VerdictRecord, keep_going: bool| -> Result<(), String> {
         let rendered = match recorder.records(Event::verdict(verdict.clone())) {
             Ok(rendered) => rendered,
             Err(error) => {
                 // The records could not be rendered cleanly: none lands,
                 // and `run.json` still says why, with no record list.
+                redaction.set(true);
                 let reason = format!("redaction-failed: {error}");
                 let record = provenance.final_record(
                     worse(verdict.exit(), Exit::Infra),
@@ -803,7 +807,7 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
     let Err(detail) = write_all(verdict, false) else {
         return Vec::new();
     };
-    if detail.starts_with("redaction-failed") {
+    if redaction.get() {
         // The records cannot render: `run.json` already says so, and the
         // verdict is amended to the same infrastructure condition, so
         // the process never exits below it.

@@ -132,9 +132,9 @@ pub(super) struct Runner<'a> {
     pub(super) subprocess: Option<webprobe_provider::subprocess::Subprocess<'a>>,
     /// The provider call ids minted so far, `p1`, `p2`, ….
     pub(super) provider_seq: u64,
-    /// How many secrets the vault held when the command in hand began:
+    /// The vault's generation when the command in hand began:
     /// the wire transcript is scanned at its end only if more are held.
-    pub(super) vault_mark: usize,
+    pub(super) vault_mark: u64,
     /// A recorded event the vault could not clean: the command ends as
     /// infrastructure, by name, instead of storing it.
     pub(super) scrub_failed: bool,
@@ -198,7 +198,7 @@ impl Runner<'_> {
     /// pipeline.
     pub(super) fn run(&mut self, id: &str, kdl: &str, set: &[(String, String, bool)]) -> Status {
         self.command_started = Some(Instant::now());
-        self.vault_mark = self.vault().len();
+        self.vault_mark = self.vault().generation();
         self.is_run = true;
         self.command_key = None;
         self.command_secret = set.iter().any(|(_, _, secret)| *secret);
@@ -251,7 +251,7 @@ impl Runner<'_> {
         children: &[Value],
     ) -> Status {
         self.command_started = Some(Instant::now());
-        self.vault_mark = self.vault().len();
+        self.vault_mark = self.vault().generation();
         self.is_run = false;
         self.command_key = None;
         match lower::op(&self.table, op, args, children) {
@@ -263,7 +263,7 @@ impl Runner<'_> {
     /// One `vars` command: read bindings back, their secrets redacted.
     pub(super) fn vars(&mut self, id: &str, names: &[String]) -> Status {
         self.command_started = Some(Instant::now());
-        self.vault_mark = self.vault().len();
+        self.vault_mark = self.vault().generation();
         self.is_run = false;
         self.command_key = None;
         let vault = self.vault();
@@ -882,10 +882,10 @@ impl Runner<'_> {
             return (0, Status::Infra, why.clone(), Some(why));
         }
         let vault = self.vault();
-        if vault.len() <= self.vault_mark {
+        if vault.generation() == self.vault_mark {
             return (0, status, reason, None);
         }
-        self.vault_mark = vault.len();
+        self.vault_mark = vault.generation();
         match self.wire.rescrub(&vault, false) {
             Ok(0) => (0, status, reason, None),
             Ok(leaked) if matches!(status, Status::Pass | Status::Vacuous) => (

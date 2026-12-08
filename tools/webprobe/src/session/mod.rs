@@ -760,39 +760,40 @@ fn finish(
     );
     let whole = crate::meters::of_run(&interrupt::lock(shared));
     // The transcript stays in the run tree as the session's wire record:
-    // read back against the final vault before it is trusted.
-    let sealed = runner.wire.rescrub(&vault, true);
-    let mut ended = sealed.err();
-    if ended.is_none() {
-        ended = runner.wire.take_failure();
-    }
-    if ended.is_none() {
-        match runner.summary_body(exit, &reason, meta, whole) {
-            Ok(body) => {
-                let _ = runner.wire.event("summary", None, body, &vault);
-            }
-            Err(why) => ended = Some(why),
+    // read back against the final vault before it is trusted. A
+    // transcript or summary that cannot be trusted ends the session as
+    // infrastructure, never as stderr alone, and the summary still says
+    // so.
+    let amend = |(exit, reason, code): (Exit, String, Option<Code>), why: String| {
+        eprintln!("webprobe: {why}");
+        let named = if why.starts_with("persistence-failed") {
+            Code::PersistenceFailed
+        } else {
+            Code::RedactionFailed
+        };
+        let worse = crate::worse(exit, Exit::Infra);
+        if worse == exit {
+            (exit, format!("{reason}; also {why}"), code)
+        } else {
+            (worse, why, Some(named))
         }
-    }
-    // A summary or transcript that cannot be trusted ends the session as
-    // infrastructure, never as stderr alone.
-    let (exit, reason, code) = match ended {
-        Some(why) => {
-            eprintln!("webprobe: {why}");
-            let named = if why.starts_with("persistence-failed") {
-                Code::PersistenceFailed
-            } else {
-                Code::RedactionFailed
-            };
-            let worse = crate::worse(exit, Exit::Infra);
-            if worse == exit {
-                (exit, format!("{reason}; also {why}"), code)
-            } else {
-                (worse, why, Some(named))
-            }
-        }
-        None => (exit, reason, code),
     };
+    let mut ended = (exit, reason, code);
+    let sealed = runner
+        .wire
+        .seal(&vault)
+        .err()
+        .or_else(|| runner.wire.take_failure());
+    if let Some(why) = sealed {
+        ended = amend(ended, why);
+    }
+    match runner.summary_body(ended.0, &ended.1, meta, whole) {
+        Ok(body) => {
+            let _ = runner.wire.event("summary", None, body, &vault);
+        }
+        Err(why) => ended = amend(ended, why),
+    }
+    let (exit, reason, code) = ended;
     let exit = match stopped {
         Ok(()) => exit,
         Err(failure) => {
