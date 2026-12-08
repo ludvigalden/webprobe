@@ -27,7 +27,13 @@ stdin (one KDL document)
 
 `webprobe session` holds one lease for its whole life and drives the
 driver and report stages from NDJSON commands on stdin; one-shot `run`
-stays beside it. The TypeScript packages sit on top of both.
+stays beside it. The TypeScript packages sit on top of both. A host
+that wants concurrency runs several sessions as several processes; one
+session never multiplexes (`10_decisions.md`). The session's wire
+(`session/protocol.rs` parses, `session/mod.rs` owns the loop and its
+ends, `session/commands.rs` the per-command results and `reset`,
+`session/events.rs` the framing and the wire's redaction) is named
+`webprobe-session/1` in `hello`.
 
 ## Crates
 

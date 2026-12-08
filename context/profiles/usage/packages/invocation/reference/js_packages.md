@@ -72,18 +72,22 @@ host program, polling an inbox.
 The wire is NDJSON: commands on stdin, events on stdout, human
 diagnostics on stderr.
 
-1. webprobe writes `hello` with its protocol versions and capabilities.
+1. webprobe writes `hello` with the protocol it speaks
+   (`"protocol": "webprobe-session/1"`), its versions, its capabilities
+   and its limits (see "A long-lived host" below), before it reads
+   stdin.
 2. The client's first command is `init`: the protocol version, the class
    (default `full`), an optional reservation raise, the document root, a
    label, the provider names it will serve, the level, a session
-   timeout, `ignore_https_errors`, `guard`, `serve` and `purpose`
+   timeout (`timeout_ms`), an idle bound (`idle_timeout_ms`),
+   `ignore_https_errors`, `guard`, `serve` and `purpose`
    (`"check"` by default, or `"extract"`). webprobe queues,
-   then writes `ready` once the lease is held. No browser exists before
-   `ready`.
+   then writes `ready` once the lease is held and the browser is up.
+   No browser exists before `ready`.
 3. The client sends `run` commands (a KDL segment, the body of an
    implicit `probe`) or `op` commands (one step as JSON, lowered to the
-   same KDL node). It can also send `vars`, `provide`, `cancel` and
-   `close`.
+   same KDL node). It can also send `vars`, `reset`, `provide`,
+   `cancel` and `close`.
 4. For each command webprobe streams `step` events (the same step
    record as a one-shot run) and ends with one `result` carrying that
    command's own outcome and exit code. The `init` level filters those
@@ -93,9 +97,9 @@ diagnostics on stderr.
    `level: "trace"` to stream every step, including what each action
    observed. The session's run directory records `trace` whatever the
    level.
-5. On `close`, or when stdin reaches end of file, webprobe finishes or
-   cancels the running command, writes a `summary`, releases the lease
-   and exits.
+5. On `close`, or when stdin reaches end of file, webprobe finishes the
+   running command, writes a `summary`, releases the lease and exits.
+   Commands read after `close` are not answered.
 
 `ignore_https_errors: true` sets the certificate stance of the
 session's default context, so a bare segment reaches a self-signed
@@ -176,6 +180,123 @@ the options answer provider calls over the session callback (see
 `off`; `external` `block`, `record` or `allow`) with the same spellings
 and defaults as the wire's `ignore_https_errors` and `guard`, sent only
 when set.
+
+### A long-lived host
+
+A host that drives many unrelated fetches keeps one session per
+concurrent fetch: N fetches at once are N `webprobe session`
+processes, each with its own lease, which the queue admits against the
+host budget like any other run. One session never runs two commands at
+once, and webprobe has no pooling flag and no daemon. Between
+unrelated fetches the host sends `reset`.
+
+`hello`, written before stdin is read, carries what a host checks
+before it sends `init`, and a host that does not speak the protocol
+refuses there:
+
+| Field | Value |
+|---|---|
+| `protocol` | `"webprobe-session/1"`: the wire's name and major version |
+| `versions` | `[1]`, the `v` and `init.version` webprobe accepts |
+| `capabilities` | what this build's wire offers: `kdl`, `ops`, `providers.callback`, `meters`, `captures.artifacts`, `reset`, `purpose.extract`, `net.counters`, `cancel.queued`, `deadline`, `idle_timeout`, `cookies.inline` |
+| `max_line_bytes` | 16 777 216: one command line past it ends the session `input-too-large` (exit 4) |
+| `max_document_bytes` | 1 048 576: a `run` segment past it is refused as `invalid` (`input-too-large`), as stdin past it is for `webprobe run` |
+| `max_session_ms` | 86 400 000: the most `init.timeout_ms`, `init.idle_timeout_ms` or a `deadline_ms` may be |
+| `default_session_ms` | 1 800 000: the session timeout when `init` sets none |
+| `max_inline_capture_bytes` | 1 048 576 |
+
+`net.counters` names the build's network counter; whether the launched
+engine has it is `ready.browser.net_counters` (chromium yes, light
+no, in which case every `meters.net` is `null`).
+
+`ready` reports what the session holds:
+
+- `browser`: `class`, `engine` (`chromium` or `lightpanda`, or the
+  managed engine), `version`, `variant` (`full`, `headless-shell` or
+  `null`), `source` (`served`, `managed` or `override`), `verified`
+  (whether that version is one the capability declarations were
+  recorded against) and `net_counters`.
+- `reservation`: `mem_mib`, `millicores`, and where each came from,
+  `origin` and `cpu_origin` (`default`, `learned` or `declared`).
+- `grant`, `timeout_ms` and `idle_timeout_ms` as in force, `artifacts`
+  (the run directory) and `meters` for the launch.
+
+Every `result` is the one terminal line of its command and carries
+`status`, `code` (the command's exit code), `exit_name` (the exit
+table's name for it), `cancelled`, `retryable`, `meters` and
+`cache_key`; a timeout's names its `cause` (`command-timeout`,
+`session-timeout`). `close` is the only command without a result: the
+`summary` follows it. The `summary` names how the session ended in
+`end`: `close`, `idle-timeout`, `end-of-input`, `session-timeout`,
+`protocol-error`, `input-too-large`, `broken-pipe` or `infra`.
+
+`reset` (`{"v":1,"id":"r1","type":"reset"}`) closes every page and
+context the session holds, so the cookie jar, storage, routes, extra
+headers and init scripts go with them, and drops every session
+variable except the init `serve` origins. The browser, the lease, the
+providers, the guards and the secret registry (values once bound stay
+redacted) stay, as does what belongs to the run tree: the wire
+transcript and the capture file numbering. Its result is a pass with `captures: []` and the meters
+of its own scope, and the next command starts from clean state again,
+so a `run` after it carries a `cache_key`. `"keep_jar": true` is
+refused as `invalid`: cookies cross a fetch boundary only on purpose,
+with `set-cookie` or `load_cookies_json`. The browser process keeps the
+certificate stance it froze at its first context. A reset the browser
+fails is infrastructure and ends the session (exit 4), since its state
+can no longer be trusted.
+
+`cancel` (`{"v":1,"id":"k1","type":"cancel","target":"c7"}`) names a
+command the session has read:
+
+- the running command stops at its next step boundary or inside the
+  wait it is in; its result is `interrupted` (code 130) with
+  `cancelled: true` and `retryable: true`;
+- a command still queued behind another never runs; its result is the
+  same, with `duration_ms` 0;
+- a command already finished is past cancelling.
+
+The cancel then gets its own result, a `pass` naming the `target` and
+whether it `applied`. A cancel naming an id the session never read is
+a protocol violation (exit 6). A cancelled command weighs nothing in
+the session's exit.
+
+`deadline_ms` on `run` and `op` bounds that command from its arrival.
+Past it the command stops at its next step boundary or inside its wait
+and fails `error` (code 3) with `cause: "command-timeout"`, which is
+retryable and weighs in the session's exit as an error, like any other
+timeout. A provider call the command is blocked on is bounded by its
+own timeout instead. After a cancel or a deadline the session is
+usable: the page is left as the stopped step left it, so send `reset`
+before an unrelated fetch.
+
+`init.idle_timeout_ms` bounds the wait between commands (from `ready`
+or the last `result`): when no command arrives in time, the session
+ends itself as `close` would, judged over its commands, and its
+summary says `"end": "idle-timeout"`; the lease is released.
+`timeout_ms` still bounds the whole session (`session-timeout`). Each
+of the three bounds is a whole number from 1 to `max_session_ms`;
+anything else is a protocol violation, never a default.
+
+Closing stdin is a release path, not an error in the commands: the
+summary says `"end": "end-of-input"`, the lease is released and the
+session exits 130 (interrupted), as a signal would end it. A host that
+wants the exit judged over its commands sends `close` first.
+
+`{"v":1,"id":"j1","type":"op","op":"load_cookies_json","args":{"jar":{…}}}`
+loads a `webprobe-cookie-jar/1` object (the format `cookies save=`
+writes and `load-cookies` reads) into the current context's jar, so a
+persona's cookies never touch disk. Every non-empty value is bound as
+a secret before anything runs and is redacted from every event and
+record; the segment the run directory keeps is
+`load-cookies "(inline jar)"`, no file is recorded in `host_files`,
+and the command line itself is never written anywhere. A value shorter
+than 4 bytes cannot be redacted safely and refuses the command, as does
+a jar of another format.
+
+The values are bound like any other secret, so the wire's redaction
+and its `leaked_earlier` count cover them (see the session transcript
+in output_and_verbosity.md): a value an earlier line already carried
+fails the command.
 
 ### Meters, retryable and cache keys on the wire
 
