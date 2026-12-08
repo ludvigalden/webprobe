@@ -72,8 +72,9 @@ tool) needs to know, in one place. Read it from the host with
   inside a cgroup with `cpu` and `memory` delegated, for example
   `systemd-run --user --scope webprobe …`. Without it a run is refused
   `cgroup-delegation-missing`, whose message carries that remedy.
-  `capabilities` then reports `lease.supported: false` with the same
-  text under `lease.remedy`, and a host must not advertise `browser`.
+  `capabilities` then reports `lease.supported: false` with the cause
+  under `lease.cause` and that remedy under `lease.remedy`, and a host
+  must not advertise `browser`.
   The host probe also reads `/proc/pressure/memory`; a kernel without
   it is unsupported for the same reason. cgroup v1 hosts work.
 - **Release archives are glibc, x86_64 and aarch64 only**
@@ -104,8 +105,8 @@ browser installed):
 | Step | p50 |
 | ---- | --- |
 | `webprobe vet` of the `minimal` fixture | 35 ms |
-| `webprobe capabilities`, no relmap on `PATH` | 3 ms |
-| `webprobe capabilities`, relmap on `PATH` (two `--no-install` questions) | 60 ms |
+| `webprobe capabilities`, no relmap on `PATH` | 2 ms |
+| `webprobe capabilities`, relmap on `PATH` (one `--no-install` question) | 52 ms |
 | `webprobe warm`, build cached | not measured in this environment (no browser is installed or served here) |
 | a light run | not measured in this environment |
 | a full run | not measured in this environment |

@@ -328,23 +328,33 @@ executable), so on macOS class full uses the managed install.
 ### Capabilities
 
 `webprobe capabilities [--format json]` tells a host what it can offer
-without parsing `doctor`'s text. It takes no ledger lock, creates and
-writes nothing, starts no browser and downloads nothing: relmap, when
-found, is asked with `--no-install` (as `doctor` asks it), and a managed
-install is judged by its record and its binary's presence, not
-re-hashed. It exits 0 whenever it could compute the object, whether or
+without parsing `doctor`'s text. webprobe itself takes no ledger lock,
+starts no browser, contacts no network and writes nothing. relmap,
+when found, is asked once for both classes with `--no-install`, and it
+may create its own hold file and record the choice in the lock of a
+map root it is run in (it runs from the caller's directory, as a run
+runs it). It exits 0 whenever it could compute the object, whether or
 not anything is available: availability is data, and `doctor` keeps
 the fail-closed verdict. `--format json` prints the verdict document,
 with the object under `verdict.capabilities`; `doctor --format json`
-carries the same object, computed by the same function.
+carries the same object, computed by the same function, and reflects
+`doctor`'s own `--browser-path` and `--light-binary` flags where
+`capabilities` reads their environment variables only.
+
+The object describes what a run would resolve: it reads
+`WEBPROBE_VARIANT` and `WEBPROBE_ENGINE` as `run` does (an unusable
+value is usage, exit 6), so with `WEBPROBE_VARIANT=headless-shell` class
+`full` reports the headless shell, and with `WEBPROBE_ENGINE=firefox`
+it reports firefox.
 
 ```json
 "capabilities": {
   "schema": 1,
   "webprobe": "0.2.0",
   "schema_digest": "<the digest `session`'s hello event carries>",
-  "platform": "linux-x86_64",
-  "lease": {"supported": true, "cgroup": "v2", "budget": {"mem_mib": 2735, "millicores": 1600}, "remedy": null},
+  "platform": "linux-x64",
+  "lease": {"supported": true, "cgroup": "v2", "budget": {"mem_mib": 2735, "millicores": 1600},
+            "cause": null, "remedy": null},
   "classes": {
     "light": {"available": true, "source": "served", "engine": "lightpanda", "version": "1.0.4",
               "variant": null, "download_bytes": null, "cause": null},
@@ -357,11 +367,15 @@ carries the same object, computed by the same function.
 
 - `schema` is the object's own version. Fields are only ever added
   within one; a consumer ignores a field it does not know.
+- `platform` is `<os>-<arch>` in the manifest's spellings
+  (`linux-x64`, `linux-arm64`).
 - `lease.supported` is false when the host cannot hold a lease, with
-  `remedy` naming what is missing and `budget` null; a host that
+  `budget` null, `cause` the error text and `remedy` a concrete fix
+  where one is known (for a missing cgroup delegation, the
+  `systemd-run --user --scope` one; otherwise null); a host that
   reports it must not offer `browser` at all. `cgroup` is `v2`, `v1`
-  or null (not Linux). The check reads the cgroup tree and the host
-  probe; it creates no slice.
+  or null (no cgroup filesystem mounted, or not Linux). The check
+  reads the cgroup tree and the host probe; it creates no slice.
 - Each class reports exactly the tokens a build is identified by:
   `engine`, `version` and `variant`, plus where it comes from.
   `source` is `override` (`WEBPROBE_BROWSER_PATH` or
@@ -377,9 +391,10 @@ carries the same object, computed by the same function.
   downloaded). The order of preference is the order a run takes:
   override, then relmap, then the managed install; a relmap that
   refuses is `missing` with its cause, never the managed install.
-- `classes.full.other_engines` lists firefox and webkit builds
-  installed under the install root, as `{engine, version, source,
-  available}`; it is empty when there are none. They are not
+- `classes.full.other_engines` lists the other engines installed under
+  the install root (firefox, webkit), each in the shape of a class
+  object; an install that is broken is listed unavailable with its
+  `cause`, and the list is empty when there are none. They are not
   advertised by default: they are selected only with `--engine`, and
   `doctor` reports each as its own `current:*` check. Builds relmap
   would serve for them are not asked about here.
@@ -389,12 +404,25 @@ carries the same object, computed by the same function.
 
 What a host maps this to is in [Footprint for hosts](distribution.md#footprint-for-hosts).
 
-The cost is the relmap question: `capabilities` itself answers in a few
-milliseconds, and each ask of relmap is a process start of its own
-(about 55 to 100 ms on a warm host, longer from inside a repository
-with a `map/`, which relmap reads). A host that needs the answer
-in less asks without relmap on its `PATH`, which reports every class
-`managed` or `missing`.
+`capabilities` does not re-hash a binary: an installed build is judged
+by its record (the pin it names, the manifest's size and digest) and its
+binary being an executable, and the in-use lock a run takes read-write
+being takeable, so an install root on a read-only filesystem is
+`missing` with the cause. A run's own refusal is authoritative, and
+`doctor` and `warm` verify the hash. It can be stricter than a run for
+installs from a local mirror (an install the embedded manifest does not
+pin is reported `missing`), a false negative that fails closed. An
+install root that cannot be had at all (no `HOME`) is the managed
+install's cause only: an override or a served build is reported as
+usual.
+
+The cost is the relmap question: `capabilities` itself answers in
+about 2 ms, and the one ask of relmap is a process start of its own,
+so with relmap on `PATH` the median is about 52 ms (release build,
+cwd outside any `map/`; relmap reads the map of a repository it is run
+in, which takes longer). A host that needs the answer faster asks
+without relmap on its `PATH`, which reports every class `managed` or
+`missing`.
 
 ### Warm
 
