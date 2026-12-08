@@ -20,12 +20,12 @@ use crate::host::{self, HostNeed, HostReads};
 /// site inside it is reported relative to that file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteOrigin {
-    pub label: String,
+    label: String,
     /// The 1-based line of the file the text's first line is.
-    pub line: u32,
+    line: u32,
     /// The 1-based column of the file the text's first column is, on
     /// that first line; later lines keep their own columns.
-    pub column: u32,
+    column: u32,
 }
 
 impl SiteOrigin {
@@ -34,13 +34,30 @@ impl SiteOrigin {
         Self::embedded(label, 1, 1)
     }
 
-    /// A subtree of the file `label`, starting at `line`:`column`.
+    /// A subtree of the file `label`, starting at `line`:`column`, each
+    /// 1-based; 0 is taken as 1.
     pub fn embedded(label: impl Into<String>, line: u32, column: u32) -> Self {
         Self {
             label: label.into(),
             line: line.max(1),
             column: column.max(1),
         }
+    }
+
+    /// The label sites name instead of the reading's entry path.
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    /// The 1-based line of the file the text starts at.
+    pub fn line(&self) -> u32 {
+        self.line
+    }
+
+    /// The 1-based column of the file the text starts at, on its first
+    /// line.
+    pub fn column(&self) -> u32 {
+        self.column
     }
 
     /// A position of the text as a position of the file. Line 0 is no
@@ -50,11 +67,11 @@ impl SiteOrigin {
             return (0, column);
         }
         let column = if line == 1 && column > 0 {
-            column.saturating_add(self.column - 1)
+            column.saturating_add(self.column.saturating_sub(1))
         } else {
             column
         };
-        (line.saturating_add(self.line - 1), column)
+        (line.saturating_add(self.line.saturating_sub(1)), column)
     }
 }
 
