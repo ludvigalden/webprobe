@@ -747,9 +747,30 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
         return Vec::new();
     };
     let mut write_all = |verdict: &VerdictRecord, keep_going: bool| -> Result<(), String> {
-        let rendered = recorder
-            .records(Event::verdict(verdict.clone()))
-            .map_err(|error| error.to_string())?;
+        let rendered = match recorder.records(Event::verdict(verdict.clone())) {
+            Ok(rendered) => rendered,
+            Err(error) => {
+                // The records could not be rendered cleanly: none lands,
+                // and `run.json` still says why, with no record list.
+                let reason = format!("redaction-failed: {error}");
+                let record = provenance.final_record(
+                    Exit::Infra,
+                    false,
+                    &reason,
+                    limits,
+                    &RUN_RECORDS[..3]
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect::<Vec<_>>(),
+                    None,
+                );
+                if let Ok(mut bytes) = serde_json::to_vec_pretty(&record) {
+                    bytes.push(b'\n');
+                    let _ = tree.write("run.json", &bytes);
+                }
+                return Err(reason);
+            }
+        };
         let mut first = None;
         for (name, bytes) in [
             ("events.ndjson", &rendered.events),
