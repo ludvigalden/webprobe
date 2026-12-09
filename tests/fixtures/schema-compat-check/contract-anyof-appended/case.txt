@@ -1,0 +1,8 @@
+# A branch appended to an anyOf, the existing branches unchanged: a
+# document valid before matched one of them and still does, so the
+# contract only widens. Additive.
+update pass
+apply after
+check pass
+update pass
+check pass

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.test/contracts/webprobe-shapes-1.schema.json",
+  "title": "webprobe-shapes/1",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/e"
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "const": "b"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "const": "c"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "e": {
+      "$ref": "#/$defs/A"
+    },
+    "A": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "const": "a"
+        }
+      }
+    }
+  }
+}

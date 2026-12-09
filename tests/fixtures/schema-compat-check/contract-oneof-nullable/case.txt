@@ -1,0 +1,7 @@
+# A oneOf append whose old branch admits null as well as objects: the
+# discriminator does not hold for null. Breaking.
+update pass
+apply after
+check fail
+finding #/oneOf: went from 2 to 3 branches, but no property tells every branch apart
+update refuse

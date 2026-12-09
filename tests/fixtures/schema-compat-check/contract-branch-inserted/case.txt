@@ -1,0 +1,9 @@
+# A branch inserted before the last one, in an anyOf and in a oneOf
+# with distinct discriminators: only an append is additive, and the
+# branches are compared by position, so the shifted one is found.
+update pass
+apply after
+check fail
+finding #/properties/value/anyOf/1/type: changed from [integer] to [null]
+finding #/properties/out/oneOf/1/$ref: added as
+update refuse

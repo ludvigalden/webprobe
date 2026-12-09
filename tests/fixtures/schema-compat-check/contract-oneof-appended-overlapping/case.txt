@@ -1,0 +1,8 @@
+# A branch appended to a oneOf that pins `type` to `stop`, a value an
+# old branch holds: a stop event with a reason, valid before, would now
+# match two branches and be refused. Breaking.
+update pass
+apply after
+check fail
+finding #/properties/out/oneOf: went from 2 to 3 branches, but no property tells every branch apart
+update refuse

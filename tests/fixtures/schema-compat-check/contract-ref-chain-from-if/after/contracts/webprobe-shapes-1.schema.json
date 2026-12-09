@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.test/contracts/webprobe-shapes-1.schema.json",
+  "title": "webprobe-shapes/1",
+  "if": {
+    "$ref": "#/$defs/e"
+  },
+  "then": {
+    "type": "string"
+  },
+  "$defs": {
+    "e": {
+      "$ref": "#/$defs/d"
+    },
+    "d": {
+      "anyOf": [
+        {
+          "const": 1
+        },
+        {
+          "const": 2
+        }
+      ]
+    }
+  }
+}

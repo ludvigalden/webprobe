@@ -1,0 +1,9 @@
+# A discriminated oneOf gains `c` inside a branch of an outer oneOf whose
+# other branch pins `c`: a document {"kind": "c"}, valid before, now
+# matches both outer branches. The outer oneOf has no discriminator, so
+# the inner append is breaking.
+update pass
+apply after
+check fail
+finding #/oneOf/0/oneOf: went from 2 to 3 branches in a branch of the `oneOf` at #/oneOf
+update refuse

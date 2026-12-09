@@ -1,0 +1,8 @@
+# A oneOf append whose old branch pins `kind` but does not require it:
+# {} matched that branch alone before and now matches the new one too.
+# Breaking.
+update pass
+apply after
+check fail
+finding #/oneOf: went from 2 to 3 branches, but no property tells every branch apart
+update refuse

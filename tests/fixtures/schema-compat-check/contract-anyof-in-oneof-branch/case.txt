@@ -1,0 +1,8 @@
+# An anyOf widened inside a branch of a oneOf no discriminator tells
+# apart: {"kind": "a"} matched only the first branch, and now matches
+# the widened one too, so it is refused. Breaking.
+update pass
+apply after
+check fail
+finding #/oneOf/1/anyOf: went from 1 to 2 branches in a branch of the `oneOf` at #/oneOf
+update refuse

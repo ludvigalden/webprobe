@@ -98,7 +98,14 @@ What a consumer may rely on, for a schema `version="N"`:
   name, `-K.schema.json`. A breaking change publishes `-(K+1)` beside
   the old file, with a note. A new property is additive only in an
   open object, one that allows unknown keys; a reader ignores keys it
-  does not know.
+  does not know. A contract may gain branches at the end of an `anyOf`,
+  and at the end of a `oneOf` whose branches each require one property
+  in an object schema and pin it with a distinct `const` string (an
+  event's `type`), so a reader treats a value of that property it does
+  not know as other. Removing or reordering branches is breaking, and
+  so is any widening under `not` or `if`, in a `contains` bounded by
+  `maxContains`, or in a branch of a `oneOf` no such property tells
+  apart.
 
 The promise is checked as far as the compatibility corpus and the
 code lists reach. A lock,

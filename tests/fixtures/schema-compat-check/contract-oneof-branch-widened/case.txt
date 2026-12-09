@@ -1,0 +1,8 @@
+# A discriminated oneOf gains a branch while an old branch's definition
+# gains an enum member: every branch still pins its own `kind`, so a
+# document valid before still matches exactly one. Additive.
+update pass
+apply after
+check pass
+update pass
+check pass

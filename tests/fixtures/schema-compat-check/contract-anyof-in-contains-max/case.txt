@@ -1,0 +1,7 @@
+# An anyOf widened under contains, beside maxContains: [1, 2] held one
+# matching item and now holds two, so it is refused. Breaking.
+update pass
+apply after
+check fail
+finding #/contains/anyOf: went from 1 to 2 branches under `contains`
+update refuse

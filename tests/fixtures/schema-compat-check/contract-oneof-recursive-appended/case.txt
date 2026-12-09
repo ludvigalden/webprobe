@@ -1,0 +1,7 @@
+# The recursive oneOf gains a branch no discriminator tells apart from
+# the others: an array, valid before, matches two branches. Breaking.
+update pass
+apply after
+check fail
+finding #/$defs/n/oneOf: went from 2 to 3 branches
+update refuse

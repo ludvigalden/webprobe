@@ -1,0 +1,7 @@
+# A branch appended to an anyOf under `not`: the anyOf widens, so the
+# label refuses a value it accepted. Breaking.
+update pass
+apply after
+check fail
+finding #/properties/label/not/anyOf: went from 2 to 3 branches under `not` (#/properties/label/not is its subschema
+update refuse

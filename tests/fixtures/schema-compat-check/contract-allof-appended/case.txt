@@ -1,0 +1,7 @@
+# An entry appended to an allOf narrows what the contract accepts.
+# Breaking.
+update pass
+apply after
+check fail
+finding #/properties/parts/allOf: went from 2 to 3 entries; only an `anyOf`, or a `oneOf` told apart by a discriminator, may grow at its end
+update refuse
