@@ -1,0 +1,14 @@
+// `append-limit=` stops at the loop ceiling, 10000.
+probe "append-limit-over-ceiling" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 5 {
+            list "css=li.item" append-to=all append-limit=10001 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

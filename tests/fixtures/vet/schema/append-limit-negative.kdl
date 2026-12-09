@@ -1,0 +1,14 @@
+// `append-limit=` is an unsigned integer.
+probe "append-limit-negative" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" append-to=all append-limit=-1 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

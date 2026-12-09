@@ -1,0 +1,11 @@
+fragment next-page {
+    count "${next}" as=more
+    if "${more}" gt 0 {
+        url as=before
+        click "${next}"
+        retry-until every-ms=100 max=50 {
+            url as=after
+            until "${after}" ne "${before}" label="the next page loaded"
+        }
+    }
+}

@@ -9,8 +9,11 @@
 //! A case names its list as the document (or `doc=`), and `check=`
 //! names the table it is compared with: `plan-codes` (the plan's
 //! `Code::ALL` spellings), `report-codes` (each runtime code with its
-//! exit code and whether a retry may differ) or `exit-codes` (the exit
-//! table). `mutate=rename|remove|reorder|insert|truncate` runs the same
+//! exit code and whether a retry may differ), `exit-codes` (the exit
+//! table) or `fragment-copy` (the `fragment next-page` the extraction
+//! profile ships, which the run fixtures keep a copy of: the doc is that
+//! copy and its fragment body must equal the shipped one, line for
+//! line). `mutate=rename|remove|reorder|insert|truncate` runs the same
 //! comparison against the list so changed, and passes only when the
 //! comparison finds the change: the check can fail.
 
@@ -25,7 +28,7 @@ use crate::manifest::Case;
 pub(crate) const CATEGORY: &str = "contract";
 
 /// Run one contract case.
-pub(crate) fn one(suite: &Path, case: &Case) -> Result<String, String> {
+pub(crate) fn one(suite: &Path, schema: &Path, case: &Case) -> Result<String, String> {
     let doc = suite
         .join(&case.category)
         .join(case.option("doc").unwrap_or(&case.id));
@@ -52,6 +55,28 @@ pub(crate) fn one(suite: &Path, case: &Case) -> Result<String, String> {
                 )
             })
             .collect(),
+        Some("fragment-copy") => {
+            // The repository root is the schema directory's parent: the
+            // suite itself runs from a scratch copy.
+            let root = schema
+                .parent()
+                .ok_or("the schema directory has no parent")?;
+            let shipped =
+                root.join("context/profiles/extraction/packages/scraping/link_follow_patterns.kdl");
+            let shipped = fs::read_to_string(&shipped)
+                .map_err(|error| format!("{}: {error}", shipped.display()))?;
+            let body = fragment_body(&shipped, "next-page")
+                .ok_or("the shipped patterns hold no `fragment next-page`")?;
+            // The copy is compared whole: only its fragment, as the
+            // shipped file's comment is the shipped file's own.
+            let copy = fragment_body(&text, "next-page")
+                .ok_or("the copy holds no `fragment next-page`")?;
+            return if copy == body {
+                Ok(format!("  {} lines", body.len()))
+            } else {
+                Err("the run fixtures' next-page copy differs from the shipped fragment".to_owned())
+            };
+        }
         Some("exit-codes") => TABLE
             .iter()
             .map(|row| format!("{} {}", row.code(), row.name()))
@@ -77,6 +102,21 @@ pub(crate) fn one(suite: &Path, case: &Case) -> Result<String, String> {
             }
         }
     }
+}
+
+/// The trimmed lines of the top-level `fragment NAME { ... }` block.
+fn fragment_body(text: &str, name: &str) -> Option<Vec<String>> {
+    let head = format!("fragment {name} {{");
+    let mut lines = text.lines();
+    lines.find(|line| line.trim_end() == head)?;
+    let mut body = vec![head];
+    for line in lines {
+        body.push(line.trim_end().to_owned());
+        if line == "}" {
+            return Some(body);
+        }
+    }
+    None
 }
 
 /// The process exit code of an exit class.

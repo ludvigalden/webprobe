@@ -1,0 +1,22 @@
+// The shipped `next-page` fragment pages through the catalog: it
+// counts the next links, clicks one and waits for the url to change.
+probe "append-next-page" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    purpose extract reason="fixture: the shipped fragment pages a catalog"
+    import "context/profiles/extraction/packages/scraping/link_follow_patterns.kdl" as=links
+    page {
+        goto "catalog-1.html"
+        repeat 6 {
+            list "css=li.item" append-to=all append-limit=12 {
+                field "sku" attr "data-sku"
+            }
+            include links.next-page as=step {
+                input next "css=a.next"
+            }
+            until "${step.more}" lt 1
+        }
+        expect "${all}" count-eq 12 label="twelve rows over three pages"
+    }
+}

@@ -12,3 +12,29 @@ fragment list-to-detail {
         expect "${heading}" ne "" label="detail page has a heading"
     }
 }
+
+// Pattern fragment: one step to the next page of a paginated list. Put
+// it last in the body of a bounded `repeat`, after a `list` that
+// accumulates the page's rows with `append-to=` (the bound,
+// `append-limit=`, is required, and `append-overflow=` says whether
+// more rows than the bound fail the step, the default, or are elided
+// and declared). Supply `next`, the locator of the next-page link. It
+// reads how many such links the page holds (`more`, 0 on the last page,
+// where no click is made), clicks the link, and waits until the page's
+// url has changed, so the next iteration reads the new page and never
+// the old one. End the loop with `until "${step.more}" lt 1`, where
+// `step` is the `as=` name of the include. The `repeat` count is the
+// page bound: a loop that reaches it before the last page fails
+// loudly, never with a shorter list. A page that changes content in
+// place without changing its url needs its own wait instead.
+fragment next-page {
+    count "${next}" as=more
+    if "${more}" gt 0 {
+        url as=before
+        click "${next}"
+        retry-until every-ms=100 max=50 {
+            url as=after
+            until "${after}" ne "${before}" label="the next page loaded"
+        }
+    }
+}

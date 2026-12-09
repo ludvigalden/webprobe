@@ -1,0 +1,26 @@
+// The bound of ten is crossed under elide: two rows are declared dropped and the run passes.
+probe "append-elide" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    purpose extract reason="fixture: accumulate a paginated catalog"
+    page {
+        goto "catalog-1.html"
+        repeat 6 {
+            list "css=li.item" append-to=all append-limit=10 append-overflow=elide {
+                field "sku" attr "data-sku"
+            }
+            count "css=a.next" as=more
+            if "${more}" gt 0 {
+                url as=before
+                click "css=a.next"
+                retry-until every-ms=100 max=50 {
+                    url as=after
+                    until "${after}" ne "${before}" label="the next page loaded"
+                }
+            }
+            until "${more}" lt 1
+        }
+        expect "${all}" count-eq 10 label="the accumulation stopped at its bound"
+    }
+}

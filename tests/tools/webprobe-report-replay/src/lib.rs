@@ -48,7 +48,7 @@ Script lines (`#` starts a comment):
   elision duration-wait <ms> reason=R | elision optional-miss <code>
     | elision eval [init-script] reason=R      (declared on the step above)
   cell run|bail|infra <key=value>...           (cells are numbered from 0)
-  limit <limitation> | limit each-truncated <items>
+  limit <limitation> | limit each-truncated <items> | limit append-truncated <items>
   note <kind> <text...>                         (flow queue lease class net locator console cdp driver)
   progress queue position <n> [ahead=L/P/C,...] [budget=B]   (structured progress;
     | progress queue backfilled <by> <count>                 `_` in B is a space)

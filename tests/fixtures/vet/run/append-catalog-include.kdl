@@ -1,0 +1,23 @@
+// The `next-page` pattern fragment (a copy of the one the extraction
+// profile ships, in frags/) steps the loop: it counts the next links,
+// clicks the link when there is one and waits for the url to change.
+probe "append-catalog-include" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the fragment pages through the catalog"
+    import "frags/next-page.kdl" as=links
+    page {
+        goto "/catalog"
+        repeat 6 {
+            list "css=li.item" append-to=all append-limit=12 {
+                field "name" text
+                field "sku" attr "data-sku"
+            }
+            include links.next-page as=step {
+                input next "css=a.next"
+            }
+            until "${step.more}" lt 1
+        }
+        expect "${all}" count-eq 12 label="three pages of four, the shared item twice"
+    }
+}

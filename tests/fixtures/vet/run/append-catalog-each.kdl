@@ -1,0 +1,20 @@
+// An `each` owns the accumulation too: four iterations that each read
+// the first page add sixteen rows to one list.
+probe "append-catalog-each" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: each accumulates across its items"
+    page {
+        goto "/catalog"
+        list "css=li.item" as=items {
+            field "name" text
+        }
+        each "${items}" as=item limit=4 {
+            goto "/catalog"
+            list "css=li.item" append-to=all append-limit=16 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 16 label="four iterations of four rows"
+    }
+}

@@ -1,0 +1,14 @@
+// `append-limit=` and `append-overflow=` mean nothing without `append-to=`.
+probe "append-option-orphan" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" as=page append-limit=10 append-overflow=elide {
+                field "name" text
+            }
+        }
+        expect "1" eq 1
+    }
+}

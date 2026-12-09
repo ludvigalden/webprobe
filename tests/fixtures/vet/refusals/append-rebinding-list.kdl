@@ -1,0 +1,17 @@
+// A `list as=` binding is not an accumulation.
+probe "append-rebinding-list" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        list "css=li.item" as=all {
+            field "name" text
+        }
+        repeat 3 {
+            list "css=li.more" append-to=all append-limit=10 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

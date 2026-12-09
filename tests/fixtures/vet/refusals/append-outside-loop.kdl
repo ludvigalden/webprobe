@@ -1,0 +1,13 @@
+// `append-to=` accumulates across iterations: with no loop around it
+// there is nothing to accumulate across.
+probe "append-outside-loop" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        list "css=li.item" append-to=all append-limit=10 {
+            field "name" text
+        }
+        expect "1" eq 1
+    }
+}

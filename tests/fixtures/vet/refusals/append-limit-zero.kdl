@@ -1,0 +1,14 @@
+// `append-limit=0` would accept no row at all.
+probe "append-limit-zero" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 5 {
+            list "css=li.item" append-to=all append-limit=0 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

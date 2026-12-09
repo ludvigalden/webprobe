@@ -36,3 +36,5 @@ serve-csp-with-command.kdl          2    KDLITH-BND011
 show-bad.kdl                         2    KDLITH-BND008
 unit-prop.kdl                        2    KDLITH-BND005
 wait-no-reason.kdl                   2    KDLITH-BND004
+append-limit-negative.kdl            2    KDLITH-BND003
+append-overflow-unknown.kdl          2    KDLITH-BND008

@@ -1,0 +1,9 @@
+# Accepted documents that accumulate a list across loop iterations with
+# `list … append-to=NAME append-limit=N`. `append-overflow=` is optional
+# (default `fail`, as for `each overflow=`), so there is no refusal for
+# a missing policy.
+# case                    exit  codes  options
+paginated.kdl              0    -      stdout="accepted: 3 check sites"
+extract-append-only.kdl    0    -
+each-append.kdl            0    -
+fragment-append.kdl        0    -

@@ -1,0 +1,29 @@
+// Accepted: a paginated scrape. `append-to=all` accumulates each page's
+// rows across the `repeat`, bounded by the required `append-limit=`;
+// the name is visible after the loop as a list, here compared under
+// `count-eq` and read by `each`. `as=` still binds this page's own list
+// beside it, and `min=` judges that page's rows, never the total.
+probe "append-paginated" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: one list over every page"
+    page {
+        goto "/catalog"
+        repeat 10 {
+            list "css=li.item" as=this-page append-to=all append-limit=200 append-overflow=fail min=1 {
+                field "name" text
+                field "sku" attr "data-sku"
+            }
+            count "css=a.next" as=more
+            if "${more}" gt 0 {
+                click "css=a.next"
+            }
+            until "${more}" lt 1
+        }
+        expect "${all}" count-eq 12
+        expect "${all.count}" le 200
+        each "${all}" as=item limit=200 overflow=elide {
+            print "${item.name}"
+        }
+    }
+}

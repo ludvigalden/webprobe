@@ -1,0 +1,4 @@
+# list append-overflow=elide: a declared limitation, not an elision
+step ok -
+step ok expect
+limit append-truncated 4

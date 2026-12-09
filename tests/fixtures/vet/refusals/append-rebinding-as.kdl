@@ -1,0 +1,14 @@
+// `as=` and `append-to=` on one read bind one name twice.
+probe "append-rebinding-as" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" as=all append-to=all append-limit=10 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

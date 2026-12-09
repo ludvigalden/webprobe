@@ -17,3 +17,4 @@ plan-codes-truncate              0    -      doc=plan-codes.txt check=plan-codes
 report-codes-rename              0    -      doc=report-codes.txt check=report-codes mutate=rename
 report-codes-truncate            0    -      doc=report-codes.txt check=report-codes mutate=truncate
 exit-codes-rename                0    -      doc=exit-codes.txt check=exit-codes mutate=rename
+next-page-copy                   0    -      doc=../run/frags/next-page.kdl check=fragment-copy

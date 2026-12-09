@@ -22,6 +22,7 @@ const LIGHT_VERSION: &str = "1.0.7";
 pub fn main(mode: &str, args: &[String]) -> ExitCode {
     let mut trace: Option<std::path::PathBuf> = None;
     let mut net: Option<String> = None;
+    let mut pages: Option<String> = None;
     let args: Vec<String> = args
         .iter()
         .filter(|arg| {
@@ -33,12 +34,22 @@ pub fn main(mode: &str, args: &[String]) -> ExitCode {
                 net = Some(mode.to_owned());
                 return false;
             }
+            if let Some(site) = arg.strip_prefix("--webprobe-fixture-pages=") {
+                pages = Some(site.to_owned());
+                return false;
+            }
             true
         })
         .cloned()
         .collect();
     let trace = trace;
     let net = net;
+    if let Some(site) = pages.as_deref()
+        && site != "catalog"
+    {
+        eprintln!("__cdpstub: unknown page set {site:?}");
+        return ExitCode::from(2);
+    }
     if let Err(why) = scoped() {
         eprintln!("{why}");
         return ExitCode::from(9);
@@ -72,9 +83,9 @@ pub fn main(mode: &str, args: &[String]) -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let result = if chromium {
-        chromium_serve(&args, trace.as_deref(), net.as_deref())
+        chromium_serve(&args, trace.as_deref(), net.as_deref(), pages.as_deref())
     } else {
-        light_serve(&args, trace.as_deref(), net.as_deref())
+        light_serve(&args, trace.as_deref(), net.as_deref(), pages.as_deref())
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -104,7 +115,12 @@ fn scoped() -> Result<(), String> {
 /// Chromium: bind an ephemeral loopback port, name it in the
 /// user-data-dir's `DevToolsActivePort`, and serve one websocket
 /// client.
-fn chromium_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> Result<(), String> {
+fn chromium_serve(
+    args: &[String],
+    trace: Option<&Path>,
+    net: Option<&str>,
+    pages: Option<&str>,
+) -> Result<(), String> {
     let dir = args
         .iter()
         .find_map(|arg| arg.strip_prefix("--user-data-dir="))
@@ -126,12 +142,17 @@ fn chromium_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> R
     )
     .map_err(|e| format!("{}: {e}", temp.display()))?;
     std::fs::rename(&temp, &file).map_err(|e| format!("{}: {e}", file.display()))?;
-    answer(&listener, trace, net)
+    answer(&listener, trace, net, pages)
 }
 
 /// Lightpanda: serve the given port, one websocket client at a time,
 /// until the process is stopped.
-fn light_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> Result<(), String> {
+fn light_serve(
+    args: &[String],
+    trace: Option<&Path>,
+    net: Option<&str>,
+    pages: Option<&str>,
+) -> Result<(), String> {
     let mut port = None;
     let mut words = args.iter();
     while let Some(word) = words.next() {
@@ -150,7 +171,7 @@ fn light_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> Resu
     let port = port.ok_or_else(|| "no --port".to_owned())?;
     let listener = bind((Ipv4Addr::LOCALHOST, port))?;
     loop {
-        answer(&listener, trace, net)?;
+        answer(&listener, trace, net, pages)?;
     }
 }
 
@@ -278,7 +299,12 @@ impl Model {
 /// commands from the [`Model`], everything else with an empty result,
 /// and `Browser.close` by exiting once answered. Each method received
 /// is appended to the trace file, when one was given.
-fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Result<(), String> {
+fn answer(
+    listener: &TcpListener,
+    trace: Option<&Path>,
+    net: Option<&str>,
+    pages: Option<&str>,
+) -> Result<(), String> {
     let (stream, _) = listener.accept().map_err(|e| format!("accept: {e}"))?;
     stream
         .set_nonblocking(false)
@@ -296,6 +322,7 @@ fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Re
     }
     let mut traffic_sent = false;
     let mut model = Model::default();
+    let mut catalog = pages.map(|_| Catalog::default());
     loop {
         match socket.read() {
             Ok(Message::Text(text)) => {
@@ -340,7 +367,18 @@ fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Re
                 let modelled = parsed
                     .as_ref()
                     .and_then(|request| model.answer(&method, request));
-                let result = match (method.as_str(), modelled) {
+                // The paginated catalog, when the case serves one: its
+                // answers come first, and the events a navigation raises
+                // follow the reply.
+                let paged = match (catalog.as_mut(), parsed.as_ref()) {
+                    (Some(catalog), Some(request)) => catalog.answer(&method, request),
+                    _ => None,
+                };
+                let (paged, events) = match paged {
+                    Some((answer, events)) => (Some(answer), events),
+                    None => (None, Vec::new()),
+                };
+                let result = match (method.as_str(), paged.or(modelled)) {
                     (_, Some(answer)) => answer,
                     ("Browser.getVersion", None) => json!({
                         "protocolVersion": "1.3",
@@ -354,6 +392,11 @@ fn answer(listener: &TcpListener, trace: Option<&Path>, net: Option<&str>) -> Re
                 socket
                     .send(Message::text(reply.to_string()))
                     .map_err(|e| format!("the reply: {e}"))?;
+                for event in events {
+                    socket
+                        .send(Message::text(event.to_string()))
+                        .map_err(|e| format!("the page event: {e}"))?;
+                }
                 // Synthetic page traffic, sent once, right behind the
                 // first `Network.enable` answer: every later answer
                 // reaches the client after it.
@@ -464,4 +507,184 @@ fn traffic(mode: &str, session: &str) -> Vec<Value> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// The pages of the paginated catalog the `--webprobe-fixture-pages=catalog`
+/// stand-in serves: three pages of four items, a `next` link on the
+/// first two only, and one item (`Widget D`) listed on two pages. The
+/// stand-in has no DOM: it answers the exact script shapes the driver's
+/// css floor sends (a count, a list read, an attribute read, a state
+/// probe, a single-match check) from this model, a navigation lands on
+/// page 1 and a node click on the `next` link turns the page, as the
+/// browser's own navigation would.
+#[derive(Default)]
+struct Catalog {
+    /// The page shown, 0-based.
+    at: usize,
+    navigations: u64,
+}
+
+/// Each page's items: the name and the `data-sku` of an `li.item`.
+const CATALOG: [[(&str, &str); 4]; 3] = [
+    [
+        ("Widget A", "w-a"),
+        ("Widget B", "w-b"),
+        ("Widget C", "w-c"),
+        ("Widget D", "w-d"),
+    ],
+    [
+        ("Widget D", "w-d"),
+        ("Widget E", "w-e"),
+        ("Widget F", "w-f"),
+        ("Widget G", "w-g"),
+    ],
+    [
+        ("Widget H", "w-h"),
+        ("Widget I", "w-i"),
+        ("Widget J", "w-j"),
+        ("Widget K", "w-k"),
+    ],
+];
+
+impl Catalog {
+    /// How many elements the selector matches on the page shown.
+    fn matches(&self, selector: &str) -> usize {
+        match selector {
+            "li.item" => CATALOG[self.at].len(),
+            "a.next" => usize::from(self.at + 1 < CATALOG.len()),
+            other if other == format!("#page-{}", self.at + 1) => 1,
+            _ => 0,
+        }
+    }
+
+    /// The answer to a method this model serves, with the events that
+    /// follow the reply, or `None` for every other method.
+    fn answer(&mut self, method: &str, request: &Value) -> Option<(Value, Vec<Value>)> {
+        let params = request.get("params").cloned().unwrap_or(Value::Null);
+        let session = request.get("sessionId").cloned();
+        Some(match method {
+            "Page.navigate" => {
+                self.at = 0;
+                self.navigations += 1;
+                let mut loaded = json!({
+                    "method": "Page.loadEventFired",
+                    "params": { "timestamp": 1.0 }
+                });
+                if let Some(session) = session {
+                    loaded["sessionId"] = session;
+                }
+                (
+                    json!({
+                        "frameId": "fixture-frame",
+                        "loaderId": format!("fixture-loader-{}", self.navigations)
+                    }),
+                    vec![loaded],
+                )
+            }
+            "DOM.getDocument" => (json!({ "root": { "nodeId": 1 } }), Vec::new()),
+            "DOM.querySelector" => {
+                let selector = params
+                    .get("selector")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let node = if self.matches(selector) > 0 { 10 } else { 0 };
+                (json!({ "nodeId": node }), Vec::new())
+            }
+            "LP.clickNode" => {
+                // The one node a click reaches here is the `next` link.
+                if self.matches("a.next") > 0 {
+                    self.at += 1;
+                }
+                (json!({}), Vec::new())
+            }
+            "Runtime.evaluate" => {
+                let expression = params
+                    .get("expression")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let value = self.evaluate(expression)?;
+                (
+                    json!({ "result": { "type": "string", "value": value } }),
+                    Vec::new(),
+                )
+            }
+            _ => return None,
+        })
+    }
+
+    /// One script's string answer, `None` for a shape the model does
+    /// not serve.
+    fn evaluate(&self, expression: &str) -> Option<String> {
+        if expression.contains("fetch(location.href") {
+            return Some("200".to_owned());
+        }
+        if expression.contains("document.readyState") {
+            return Some("complete".to_owned());
+        }
+        if expression == "location.href" {
+            return Some(format!("https://shop.example/catalog?page={}", self.at + 1));
+        }
+        let selector = selector_of(expression)?;
+        let count = self.matches(&selector);
+        let page = &CATALOG[self.at];
+        // A list read: one row of cells per match, a cell per field in
+        // the order the document wrote them.
+        if expression.contains("out.push(row)") {
+            let cells: Vec<&str> = expression.split("row.push(").skip(1).collect();
+            let rows: Vec<Value> = page
+                .iter()
+                .take(count)
+                .map(|(name, sku)| {
+                    Value::Array(
+                        cells
+                            .iter()
+                            .map(|cell| {
+                                if cell.contains("getAttribute(\"data-sku\")") {
+                                    json!(sku)
+                                } else {
+                                    json!(name)
+                                }
+                            })
+                            .collect(),
+                    )
+                })
+                .collect();
+            return Some(Value::Array(rows).to_string());
+        }
+        // The wait's state probe: the element shown, attached and visible.
+        if expression.contains("amb:1") {
+            return Some(
+                if count == 0 {
+                    json!({ "z": 1 })
+                } else {
+                    json!({ "a": 1, "v": 1, "en": 1, "f": 0 })
+                }
+                .to_string(),
+            );
+        }
+        if expression.contains("JSON.stringify({n:l.length})") {
+            return Some(json!({ "n": count }).to_string());
+        }
+        // An action on the one match: the markers for none, then the body.
+        if expression.contains("const n=l.length;") {
+            if count == 0 {
+                return Some(json!({ "z": 1, "n": 0 }).to_string());
+            }
+            if expression.contains("getAttribute(\"data-to\")") {
+                return Some(json!({ "v": (self.at + 2).to_string() }).to_string());
+            }
+            if expression.contains("return JSON.stringify({n:n});") {
+                return Some(json!({ "n": count }).to_string());
+            }
+        }
+        None
+    }
+}
+
+/// The first selector a script passes to `querySelectorAll`, the JSON
+/// string the driver quoted it as.
+fn selector_of(expression: &str) -> Option<String> {
+    let at = expression.find("querySelectorAll(")? + "querySelectorAll(".len();
+    let mut stream = serde_json::Deserializer::from_str(&expression[at..]).into_iter::<String>();
+    stream.next()?.ok()
 }

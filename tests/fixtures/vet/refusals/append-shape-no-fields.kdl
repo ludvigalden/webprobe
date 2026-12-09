@@ -1,0 +1,13 @@
+// A `list` with no `field` rows binds live element handles, which an
+// accumulation across pages cannot keep.
+probe "append-shape-no-fields" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" append-to=all append-limit=10
+        }
+        expect "${all}" count-eq 3
+    }
+}

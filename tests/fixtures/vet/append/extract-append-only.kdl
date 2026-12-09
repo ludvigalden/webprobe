@@ -1,0 +1,16 @@
+// Accepted: under `purpose extract` an `append-to` list is a required
+// capture site on its own, with no `as=` anywhere.
+probe "extract-append-only" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the accumulation is the only capture"
+    page {
+        goto "/catalog"
+        repeat 5 {
+            list "css=li.item" append-to=rows append-limit=50 append-overflow=elide {
+                field "name" text
+            }
+            click "css=a.next"
+        }
+    }
+}

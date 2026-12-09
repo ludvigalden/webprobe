@@ -1,0 +1,26 @@
+// Accepted: `each` is a loop too, and two reads of one name in loops
+// nested in one outermost loop accumulate into one list when they agree
+// on fields, bound, policy, `secret=` and `save=` (the field order may
+// differ). The outermost loop owns the accumulation.
+probe "append-each" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        list "css=a.section" as=sections { field "href" attr "href" }
+        each "${sections}" as=section limit=5 {
+            goto "${section.href}"
+            list "css=li.item" append-to=all append-limit=500 {
+                field "name" text
+                field "sku" attr "data-sku"
+            }
+            repeat 2 {
+                list "css=li.more" append-to=all append-limit=500 {
+                    field "sku" attr "data-sku"
+                    field "name" text
+                }
+            }
+        }
+        expect "${all}" count-eq 0 label="read after the loops"
+    }
+}

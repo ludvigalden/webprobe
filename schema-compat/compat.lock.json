@@ -96,7 +96,14 @@
       "identity-invalid",
       "proxy-invalid",
       "proxy-credentials-literal",
-      "identity-impersonation-under-light"
+      "identity-impersonation-under-light",
+      "append-limit-missing",
+      "append-limit-range",
+      "append-outside-loop",
+      "append-shape",
+      "append-bound-mismatch",
+      "append-option-orphan",
+      "append-owner-split"
     ],
     "report-codes": [
       "locator-zero 3 final",
@@ -189,7 +196,8 @@
       "redaction-failed 4 final",
       "capture-below-min 3 final",
       "capture-too-large-inline 3 final",
-      "source-unavailable 3 final"
+      "source-unavailable 3 final",
+      "append-overflow 3 final"
     ]
   },
   "contracts": {
@@ -274,6 +282,7 @@
     }
   },
   "corpus": {
+    "append-pages.kdl": "sha256:c5ddc1ebcb07d739b3bab78c7d1704f615fc68e0d45ee8fbf9202d55e9dcef2f",
     "archive-scrape.kdl": "sha256:9f8dc385846a9e8dff00143eb30eb2bfbd6e63a51fdb7ecee02da61eecc5c118",
     "archive-screenshots.kdl": "sha256:0574713d3b07b393be722dd621fc2bbc8baa4f925cb03532e7d42fad9fef1c49",
     "assets/cells/large.txt": "sha256:9bfce334a37bd1bc1d36b0370195b31fe9a9389dd43d0873891a3544ef1140a1",
@@ -379,6 +388,7 @@
   },
   "expect": [
     "archive-scrape.kdl 0 - stdout=\"class light (declared)\"",
+    "append-pages.kdl 0 -",
     "extract-only.kdl 0 - stdout=\"class light (declared)\"",
     "extract-capture-in-branch.kdl 0 -",
     "extract-capture-via-include.kdl 0 - stdout=\"1 imports\"",

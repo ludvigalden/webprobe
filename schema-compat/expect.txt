@@ -1,6 +1,7 @@
 # Documents vet accepts: exit 0, no diagnostic.
 # case                         exit  codes  options
 archive-scrape.kdl              0    -      stdout="class light (declared)"
+append-pages.kdl                0    -
 extract-only.kdl                0    -      stdout="class light (declared)"
 extract-capture-in-branch.kdl   0    -
 extract-capture-via-include.kdl 0    -      stdout="1 imports"

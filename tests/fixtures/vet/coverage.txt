@@ -91,3 +91,10 @@ identity-invalid               refusals/identity-empty.kdl
 proxy-invalid                  refusals/proxy-socks.kdl
 proxy-credentials-literal      refusals/proxy-credentials-literal.kdl
 identity-impersonation-under-light refusals/identity-mozilla-under-light.kdl
+append-limit-missing           refusals/append-limit-missing.kdl
+append-limit-range             refusals/append-limit-zero.kdl
+append-outside-loop            refusals/append-outside-loop.kdl
+append-shape                   refusals/append-shape-fields.kdl
+append-bound-mismatch          refusals/append-bound-mismatch.kdl
+append-option-orphan           refusals/append-option-orphan.kdl
+append-owner-split             refusals/append-owner-split.kdl

@@ -126,6 +126,10 @@ The same totals keep `result.json`, which carries each inline value twice (once 
 
 ---
 
+### 2.1 List accumulation (W9)
+
+A `list … append-to=NAME` loop adds no field to the result. The accumulation belongs to the outermost `repeat` or `each` that contains every read appending to NAME (plan code `append-owner-split` refuses reads in different loops), so the record below is written once per accumulation, never per loop. The accumulation is a `list` capture like any other: when the loop that owns it ends, the whole binding is recorded once, settled by the same funnel (§1.5, saved or inline per `capture-storage` and `save=`, redacted, ceilings of §2 applied to the accumulated bytes, so a long accumulation can fail with `capture-too-large-inline`). The per-iteration reads record their own page rows as before; the binding's single record carries the total, and an `append-limit=` crossed under `append-overflow=elide` is declared as the summary limitation `append truncated: N rows past limit` (kind `append-truncated`, `N` the dropped rows, never zero). Under `fail`, the step that would cross the bound fails with the new runtime `Code` `append-overflow` (class `Error`, exit 3, not retryable); a secret read's message names the bound and no counts. An aborted loop records no partial binding and leaves none bound. The reads of one name agree on `secret=` and `save=`, so the one record is secret or clear, saved or inline, as a whole. A secret list stays a secret capture (never saved, marker inline). Both additions are additive (R1).
+
 ## 3. The capture manifest (W4.3)
 
 ### 3.1 Element shape

@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type};
 
-use super::{HostPath, HtmlTarget, Label, Locator, Show, Template, VarName};
+use super::{HostPath, HtmlTarget, Label, Locator, Overflow, Show, Template, VarName};
 
 object_type! {
     exhaustive;
@@ -103,6 +103,9 @@ object_type! {
         "fields" => fields: ::core::option::Option<::std::vec::Vec<ListField>>,
         "limit" => limit: ::core::option::Option<u64>,
         "min" => min: ::core::option::Option<u64>,
+        "append-to" => append_to: ::core::option::Option<VarName>,
+        "append-limit" => append_limit: ::core::option::Option<u64>,
+        "append-overflow" => append_overflow: ::core::option::Option<Overflow>,
     }
 }
 

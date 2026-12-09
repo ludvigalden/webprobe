@@ -1,0 +1,24 @@
+// `list … append-to=` accumulates the rows of every page of a `repeat`
+// into one list, bounded by the required `append-limit=`; the policy
+// past it, `append-overflow=`, is `fail` unless it says `elide`. The
+// accumulation is a capture, so a document with no other one is a
+// valid extraction.
+probe "append-pages" {
+    class light
+    purpose extract reason="the accumulation is the capture"
+    page {
+        goto "https://a.test/catalog"
+        repeat 5 {
+            list "css=.item" append-to=all append-limit=500 append-overflow=elide {
+                field name text
+                field sku attr "data-sku"
+            }
+            count "css=a.next" as=more
+            if "${more}" gt 0 {
+                click "css=a.next"
+            }
+            until "${more}" lt 1
+        }
+        expect "${all}" count-eq 0 label="the pages' rows are read after the loop"
+    }
+}

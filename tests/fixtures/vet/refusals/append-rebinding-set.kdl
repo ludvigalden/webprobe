@@ -1,0 +1,15 @@
+// A name something else binds cannot be appended to.
+probe "append-rebinding-set" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        set all "x"
+        repeat 3 {
+            list "css=li.item" append-to=all append-limit=10 {
+                field "name" text
+            }
+        }
+        expect "${all}" ne ""
+    }
+}

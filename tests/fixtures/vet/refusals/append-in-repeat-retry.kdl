@@ -1,0 +1,22 @@
+// A `retry-until` between the read and the loop that would own the
+// accumulation re-runs the read on every poll, so the same rows would
+// be appended again: the `repeat` around the poll does not make the
+// poll an iteration. (The schema allows no loop inside a `retry-until`,
+// so the poll is always the read's nearest loop.)
+probe "append-in-repeat-retry" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: a poll stands between the read and the owning loop"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            retry-until every-ms=100 max=5 {
+                list "css=li.item" append-to=all append-limit=10 {
+                    field "name" text
+                }
+                count "css=li.item" as=n
+                until "${n}" ge 3
+            }
+        }
+    }
+}

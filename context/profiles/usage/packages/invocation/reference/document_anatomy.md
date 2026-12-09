@@ -539,6 +539,34 @@ the `list` or `count` of every extraction (an empty list is otherwise a
 quiet value), and note that a capture inside a loop counts once per
 iteration in `captures_executed`.
 
+A paginated list accumulates with `list "<locator>" append-to=<name>
+append-limit=<n> [append-overflow=fail|elide] { field ... }` inside a
+`repeat` or `each` body: each execution adds its rows to the list
+`<name>`, which is visible after the loop and reads like any list
+(`${name.count}`, `count-eq`, the list checks). `append-limit` is
+required, from 1 to 10,000, and bounds the whole accumulation. Past
+it, `fail` (the default) is the step error `append-overflow` (exit 3);
+`elide` keeps the first `n` rows and declares the rest as the
+limitation `append truncated: N rows past limit`. The reads that append
+to one name must carry the same `field` rows (`append-shape`), the same
+`append-limit`, `append-overflow`, `secret=` and `save=`
+(`append-bound-mismatch`: one accumulation is one capture, secret or
+not, saved or not), and stand in the same outermost loop
+(`append-owner-split`), and the name must not be bound elsewhere
+(`rebinding`). The accumulation belongs to the outermost `repeat` or
+`each` that contains its reads: in nested loops it carries across the
+outer iterations, and it is recorded once, when that outermost loop
+ends. A `list` in a `retry-until`, a poll of one state and no
+iteration, is refused `append-outside-loop`. A fragment is a scope of
+its own: its `append-to` name is its own list, read as `${got.NAME}`
+beyond an `include ... as=got`. `append-to` is refused outside a loop and in a
+`retry-until`, whose body repeats a wait, not a page. `min=` applies to
+each execution's own rows, not to the total: check the total with
+`expect "${name}" count-eq` or a count comparison after the loop. The
+accumulation is an extract capture, so a document whose only capture
+is an append list passes `extract-no-capture`. The `next-page`
+fragment of the extraction profile steps such a loop.
+
 To compare one list with another, use the list checks rather than
 `expect`: `expect-same-set "${a}" "${b}"` holds when both lists carry
 the same items in any order, counting repeats, and `expect-ordered

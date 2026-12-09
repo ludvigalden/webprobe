@@ -1,0 +1,18 @@
+// The reads appending to one name agree on `save=` as well: the
+// accumulation is saved or inline as a whole.
+probe "append-bound-save" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the save flag differs between appenders"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" append-to=all append-limit=10 save=#true {
+                field "name" text
+            }
+            list "css=li.more" append-to=all append-limit=10 {
+                field "name" text
+            }
+        }
+    }
+}

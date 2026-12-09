@@ -1,0 +1,17 @@
+// Reads appending to one name share one bound and one overflow policy.
+probe "append-bound-mismatch" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" append-to=all append-limit=10 {
+                field "name" text
+            }
+            list "css=li.more" append-to=all append-limit=20 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

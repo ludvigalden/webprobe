@@ -28,6 +28,19 @@ enum Held {
     /// A list of rows, whatever the page answers, from the read at
     /// this site.
     List(At),
+    /// A list accumulated across the iterations of a loop by `list …
+    /// append-to=`: the read that first wrote it, and the loop that
+    /// owns it (the outermost `repeat` or `each` around that read).
+    Appended(At, At),
+}
+
+/// A loop the walk is inside.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loop {
+    /// `repeat` or `each`: an iteration.
+    Iteration,
+    /// `retry-until`: a poll of one state, not an iteration.
+    Poll,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -48,6 +61,9 @@ struct Frame {
 struct Walker<'l, 'f, 'r> {
     lowering: &'l mut Lowering<'f, 'r>,
     frames: Vec<Frame>,
+    /// The loops around the node being walked, outermost first, each
+    /// with the index of the frame it stands in and its own site.
+    loops: Vec<(Loop, usize, At)>,
     inputs: HashMap<At, BTreeSet<String>>,
     pending: Vec<At>,
 }
@@ -56,6 +72,7 @@ pub(super) fn check(lowering: &mut Lowering<'_, '_>) -> Result<(), LowerError> {
     let mut walker = Walker {
         lowering,
         frames: Vec::new(),
+        loops: Vec::new(),
         inputs: HashMap::new(),
         pending: Vec::new(),
     };
@@ -90,6 +107,7 @@ impl Walker<'_, '_, '_> {
         }
         self.pending.push(fragment);
         let saved = std::mem::take(&mut self.frames);
+        let saved_loops = std::mem::take(&mut self.loops);
         self.frames.push(Frame {
             fragment: true,
             ..Frame::default()
@@ -98,6 +116,7 @@ impl Walker<'_, '_, '_> {
         self.body(fragment.doc, &children)?;
         let frame = self.frames.pop().unwrap_or_default();
         self.frames = saved;
+        self.loops = saved_loops;
         self.pending.pop();
         self.inputs.insert(fragment, frame.inputs.clone());
         Ok(frame.inputs)
@@ -173,9 +192,11 @@ impl Walker<'_, '_, '_> {
             }
             "retry-until" => {
                 self.uses(at);
+                self.enter(Loop::Poll, at);
                 self.frames.push(Frame::default());
                 self.body(at.doc, &children)?;
                 let frame = self.frames.pop().unwrap_or_default();
+                self.loops.pop();
                 // The poll whose `until` held ran its whole body, so what
                 // it bound is bound after the loop; an exhausted bound is
                 // a step error, so nothing after it runs.
@@ -184,6 +205,7 @@ impl Walker<'_, '_, '_> {
             "each" => {
                 self.uses(at);
                 self.each_source(at);
+                self.enter(Loop::Iteration, at);
                 self.frames.push(Frame::default());
                 if let Some(item) = node.prop("as").and_then(Scalar::text).map(str::to_owned) {
                     self.bind(at, &item, Held::LoopItem);
@@ -193,9 +215,11 @@ impl Walker<'_, '_, '_> {
                 }
                 self.body(at.doc, &children)?;
                 self.frames.pop();
+                self.loops.pop();
             }
             "repeat" => {
                 self.uses(at);
+                self.enter(Loop::Iteration, at);
                 self.frames.push(Frame::default());
                 let index = node.prop("index").and_then(Scalar::text).map(str::to_owned);
                 if let Some(index) = &index {
@@ -206,6 +230,7 @@ impl Walker<'_, '_, '_> {
                     .any(|child| self.lowering.forest.docs[at.doc].nodes[*child].name == "until");
                 self.body(at.doc, &children)?;
                 let frame = self.frames.pop().unwrap_or_default();
+                self.loops.pop();
                 // With an `until`, the pass it held after is the loop's
                 // result, as for `retry-until`; the index stays the
                 // loop's own. Without one no pass is distinguished, and
@@ -248,10 +273,185 @@ impl Walker<'_, '_, '_> {
                 // Children (page, group, in-frame, response, download, and
                 // the sub-nodes of a record) share the enclosing scope.
                 self.body(at.doc, &children)?;
+                self.appends(at);
                 self.binds(at);
             }
         }
         Ok(())
+    }
+
+    /// Note a loop about to open: its body's frame will stand one above
+    /// the frame it is entered from.
+    fn enter(&mut self, kind: Loop, site: At) {
+        let at = self.frames.len().saturating_sub(1);
+        self.loops.push((kind, at, site));
+    }
+
+    /// `list … append-to=NAME`: the read stands in a `repeat` or an
+    /// `each`, binds NAME once, in the scope around the outermost loop
+    /// it is in (so the accumulation outlives every loop frame and is
+    /// visible after the loop), and shares its fields and its bound
+    /// with every other read appending to NAME. Anything else bound
+    /// under NAME is a rebinding.
+    fn appends(&mut self, at: At) {
+        let node = self.lowering.forest.node(at);
+        if node.name != "list" {
+            return;
+        }
+        let Some(name) = node
+            .prop("append-to")
+            .and_then(Scalar::text)
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if matches!(node.item, Some(Item::ListRead(list)) if list.fields.is_none()) {
+            self.lowering.refuse(
+                Code::AppendShape,
+                at,
+                format!(
+                    "`list … append-to={name}` has no `field` rows: an accumulation holds records, not live element handles"
+                ),
+            );
+        }
+        // The accumulation belongs to the outermost `repeat` or `each`
+        // around the read: it outlives every iteration of that loop and
+        // is recorded once, when that loop ends. A `retry-until` between
+        // the read and that loop would re-run the read on every poll of
+        // one state, so the rows would be appended again and again.
+        let outermost = self
+            .loops
+            .iter()
+            .position(|(kind, _, _)| *kind == Loop::Iteration);
+        let Some(owner) = outermost else {
+            self.lowering.refuse(
+                Code::AppendOutsideLoop,
+                at,
+                format!(
+                    "`list … append-to={name}` accumulates across iterations, but it stands in no `repeat` or `each`"
+                ),
+            );
+            return;
+        };
+        if self.loops[owner + 1..]
+            .iter()
+            .any(|(kind, _, _)| *kind == Loop::Poll)
+        {
+            self.lowering.refuse(
+                Code::AppendOutsideLoop,
+                at,
+                format!(
+                    "`list … append-to={name}` stands in a `retry-until` inside the loop that would own the accumulation, and a `retry-until` polls one state and does not iterate"
+                ),
+            );
+            return;
+        }
+        let (_, frame, owner) = self.loops[owner];
+        match self.lookup(&name).map(|binding| binding.held) {
+            None => {
+                let frame = frame.min(self.frames.len().saturating_sub(1));
+                self.frames[frame].names.insert(
+                    name,
+                    Binding {
+                        definite: true,
+                        held: Held::Appended(at, owner),
+                    },
+                );
+            }
+            Some(Held::Appended(first, first_owner)) => {
+                if first_owner == owner {
+                    self.same_accumulation(at, first, &name);
+                } else {
+                    self.lowering.refuse(
+                        Code::AppendOwnerSplit,
+                        at,
+                        format!(
+                            "`append-to={name}` is also appended by the read at line {}, which stands in another loop: every read appending to one name must stand in the same outermost `repeat` or `each`, so the accumulation is recorded once",
+                            self.lowering.forest.node(first).site.line
+                        ),
+                    );
+                }
+            }
+            Some(_) => self.lowering.refuse(
+                Code::Rebinding,
+                at,
+                format!("`append-to={name}` names a binding that is already bound in this scope or an enclosing one, and is not an accumulation"),
+            ),
+        }
+    }
+
+    /// The reads appending to one name yield one shape under one bound.
+    fn same_accumulation(&mut self, at: At, first: At, name: &str) {
+        if at == first {
+            return;
+        }
+        let fields = |walker: &Self, at: At| -> BTreeSet<String> {
+            let forest = walker.lowering.forest;
+            forest
+                .node(at)
+                .children
+                .iter()
+                .map(|child| &forest.docs[at.doc].nodes[*child])
+                .filter(|child| child.name == "field")
+                .filter_map(|child| child.arg(0).and_then(Scalar::text).map(str::to_owned))
+                .collect()
+        };
+        let (mine, theirs) = (fields(self, at), fields(self, first));
+        if mine != theirs {
+            let spell = |set: &BTreeSet<String>| set.iter().cloned().collect::<Vec<_>>().join(", ");
+            self.lowering.refuse(
+                Code::AppendShape,
+                at,
+                format!(
+                    "`append-to={name}` rows have the fields ({}), but the read at line {} \
+                     appends the fields ({}) to the same name",
+                    spell(&mine),
+                    self.lowering.forest.node(first).site.line,
+                    spell(&theirs)
+                ),
+            );
+        }
+        let bound = |walker: &Self, at: At| {
+            let node = walker.lowering.forest.node(at);
+            (
+                node.prop("append-limit").and_then(Scalar::number),
+                node.prop("append-overflow")
+                    .and_then(Scalar::text)
+                    .unwrap_or("fail")
+                    .to_owned(),
+            )
+        };
+        let secrecy = |walker: &Self, at: At| {
+            let node = walker.lowering.forest.node(at);
+            (
+                matches!(node.prop("secret"), Some(Scalar::Bool(true))),
+                match node.prop("save") {
+                    Some(Scalar::Bool(save)) => Some(*save),
+                    _ => None,
+                },
+            )
+        };
+        if secrecy(self, at) != secrecy(self, first) {
+            self.lowering.refuse(
+                Code::AppendBoundMismatch,
+                at,
+                format!(
+                    "`append-to={name}` declares a different `secret=` or `save=` than the read at line {}: one accumulation is one capture, secret or not and saved or not",
+                    self.lowering.forest.node(first).site.line
+                ),
+            );
+        }
+        if bound(self, at) != bound(self, first) {
+            self.lowering.refuse(
+                Code::AppendBoundMismatch,
+                at,
+                format!(
+                    "`append-to={name}` declares a different `append-limit=` or \
+                     `append-overflow=` than the read at line {}",
+                    self.lowering.forest.node(first).site.line
+                ),
+            );
+        }
     }
 
     /// `if`/`else` share the enclosing scope; a name bound in only one
@@ -495,9 +695,11 @@ impl Walker<'_, '_, '_> {
                          or the whole record under `expect-fields`"
                     )
                 }
-                Some(held @ (Held::List(_) | Held::Handles)) => {
+                Some(held @ (Held::List(_) | Held::Handles | Held::Appended(..))) => {
                     let verb = match held {
-                        Held::List(read) => self.lowering.forest.node(read).name.clone(),
+                        Held::List(read) | Held::Appended(read, _) => {
+                            self.lowering.forest.node(read).name.clone()
+                        }
                         _ => "list".to_owned(),
                     };
                     format!(
