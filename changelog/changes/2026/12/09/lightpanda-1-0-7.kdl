@@ -1,0 +1,9 @@
+change lightpanda-1-0-7 {
+    summary "Pin lightpanda 1.0.7 for the light class, each capability re-verified"
+    category changed
+    impact public
+    touches "context" "context.internal" "pkg/rs/plan" \
+            "tests/tools/webprobe-cdp-spike" "tests/tools/webprobe-fixtures" \
+            "tools/webprobe"
+    commit "f1e9a9dc14b259ceb3ec9ef9deed72117e99ea9f"
+}
