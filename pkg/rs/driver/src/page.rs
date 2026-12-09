@@ -836,20 +836,27 @@ impl CdpPage {
     /// Light's half of the one goto contract: an error status fails
     /// the navigation, as chromium's errorText does. The page's own
     /// same-origin re-fetch of its settled URL observes it; an
-    /// unobservable status is the failure, never a pass.
+    /// unobservable status is the failure, never a pass. The re-fetch
+    /// is the driver's, not the page's: it carries a token the network
+    /// counter leaves out, so the `net` meter counts what full counts.
     fn fail_on_error_status(&mut self) -> Result<(), PageError> {
         let page = self.page_mut()?.clone();
+        let token = crate::netcount::own_token();
+        let header = crate::netcount::OWN_REQUEST_HEADER;
         let params = EvaluateParams {
-            expression: "fetch(location.href).then(r=>String(r.status))\
-                         .catch(()=>'')"
-                .to_owned(),
+            expression: format!(
+                "fetch(location.href,{{headers:{{'{header}':'{token}'}}}})\
+                 .then(r=>String(r.status)).catch(()=>'')"
+            ),
             return_by_value: Some(true),
             await_promise: Some(true),
             ..EvaluateParams::default()
         };
-        let answer = page
-            .command(&params)
-            .map_err(|error| deadline(error, "the status read", CALL_TIMEOUT))?;
+        let net = page.transport().net();
+        net.exempt(&token);
+        let answer = page.command(&params);
+        net.retire(&token);
+        let answer = answer.map_err(|error| deadline(error, "the status read", CALL_TIMEOUT))?;
         let observed = answer
             .pointer("/result/value")
             .and_then(Json::as_str)

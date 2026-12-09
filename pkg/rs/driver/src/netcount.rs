@@ -7,8 +7,9 @@
 //! session the event belongs to, which the driver sends for every page
 //! target it attaches.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::Value;
 
@@ -24,6 +25,26 @@ pub const OTHER: &str = "other";
 /// How many requests may be in flight, between their request event and
 /// their finish or failure, before the oldest is forgotten.
 const IN_FLIGHT_LIMIT: usize = 65_536;
+
+/// The request header the driver's own page-side requests carry (the
+/// light class's status re-fetch of a landed document), its value a
+/// token the counter was armed with: such a request is the driver's,
+/// not the page's, and is never counted. A token the counter was not
+/// armed with counts as any other header.
+pub(crate) const OWN_REQUEST_HEADER: &str = "X-Webprobe-Own-Request";
+
+/// A fresh token for [`OWN_REQUEST_HEADER`], unique within the process.
+pub(crate) fn own_token() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    format!(
+        "{}-{}-{nanos}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    )
+}
 
 /// What one origin cost.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +119,8 @@ struct State {
     /// The origin each live request was last seen under, by session and
     /// request id.
     inflight: HashMap<(String, String), String>,
+    /// The tokens of the driver's own requests in progress.
+    own: HashSet<String>,
 }
 
 /// The counter one transport owns.
@@ -115,6 +138,17 @@ impl NetCounter {
             "Network.loadingFailed" => self.settled(session, params, false),
             _ => {}
         }
+    }
+
+    /// Leave out, until [`NetCounter::retire`], every request that
+    /// carries [`OWN_REQUEST_HEADER`] with this token.
+    pub(crate) fn exempt(&self, token: &str) {
+        self.lock().own.insert(token.to_owned());
+    }
+
+    /// Count requests carrying this token again.
+    pub(crate) fn retire(&self, token: &str) {
+        self.lock().own.remove(token);
     }
 
     /// The counter as it stands.
@@ -142,12 +176,24 @@ impl NetCounter {
         let Some(id) = params.get("requestId").and_then(Value::as_str) else {
             return;
         };
+        let headers = request.get("headers").and_then(Value::as_object);
+        let own = headers.and_then(|headers| {
+            headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(OWN_REQUEST_HEADER))
+                .and_then(|(_, value)| value.as_str())
+        });
+        if let Some(token) = own
+            && self.lock().own.contains(token)
+        {
+            return;
+        }
         let mut out = request
             .get("method")
             .and_then(Value::as_str)
             .map_or(0, str::len)
             + url.len();
-        if let Some(headers) = request.get("headers").and_then(Value::as_object) {
+        if let Some(headers) = headers {
             for (name, value) in headers {
                 out += name.len() + value.as_str().map_or(0, str::len) + 4;
             }
