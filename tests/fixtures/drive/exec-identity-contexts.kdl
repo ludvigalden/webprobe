@@ -1,0 +1,57 @@
+// Identities per context, in sequence: the first context's identity,
+// then a context that declares none and gets the browser's own agent
+// back, then a language-only identity, which sends the browser's own
+// agent beside the declared language (on light, the agent its page
+// reads, never the chromium one its version proof names: the driver's
+// read-back fails a page whose agent is not the one sent).
+// Lightpanda's override outlives the page that set it within its
+// context, so this row decides that it never outlives the context.
+probe "identity-contexts" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        identity user-agent="WebprobeDriveFirst/1.0" accept-language="fr-FR"
+        page {
+            goto "identity-page.html"
+            retry-until every-ms=100 max=50 {
+                text "css=#page-ua" as=first-ua-seen
+                until "${first-ua-seen}" ne "none"
+            }
+            text "css=#page-ua" as=first-ua
+            text "css=#page-lang" as=first-lang
+            expect "${first-ua}" eq "WebprobeDriveFirst/1.0" label="the first context sent its user agent"
+            expect "${first-lang}" eq "fr-FR" label="the first context sent its language"
+        }
+    }
+    context {
+        page {
+            goto "identity-page.html"
+            retry-until every-ms=100 max=50 {
+                text "css=#page-ua" as=own-ua-seen
+                until "${own-ua-seen}" ne "none"
+            }
+            text "css=#page-ua" as=own-ua
+            text "css=#page-lang" as=own-lang
+            expect "${own-ua}" ne "WebprobeDriveFirst/1.0" label="the second context sent the browser's own agent"
+            expect "${own-ua}" ne "absent" label="the second context sent an agent"
+            expect "${own-lang}" ne "fr-FR" label="the second context sent the browser's own language"
+        }
+    }
+    context {
+        identity accept-language="nb-NO"
+        page {
+            goto "identity-page.html"
+            retry-until every-ms=100 max=50 {
+                text "css=#page-ua" as=third-ua-seen
+                until "${third-ua-seen}" ne "none"
+            }
+            text "css=#page-ua" as=third-ua
+            text "css=#page-lang" as=third-lang
+            expect "${third-lang}" eq "nb-NO" label="the language-only context sent its language"
+            expect "${third-ua}" ne "WebprobeDriveFirst/1.0" label="the language-only context kept no earlier agent"
+            expect "${third-ua}" ne "" label="the language-only context sent a user agent, not an empty one"
+            expect "${third-ua}" ne "absent" label="the language-only context sent the browser's own agent"
+        }
+    }
+}

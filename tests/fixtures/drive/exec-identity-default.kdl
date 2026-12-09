@@ -6,13 +6,14 @@ probe "identity-default" {
     base "${site}"
     context {
         page {
-            goto "identity.html"
+            goto "identity-page.html"
             retry-until every-ms=100 max=50 {
-                text "css=#page-ua" as=page_ua
-                until "${page_ua}" ne "none"
+                text "css=#page-ua" as=page-ua-seen
+                until "${page-ua-seen}" ne "none"
             }
-            expect "${page_ua}" ne "WebprobeDriveIdentity/1.0" label="the browser's own user agent stays"
-            expect "${page_ua}" ne "absent" label="the browser sent one"
+            text "css=#page-ua" as=page-ua
+            expect "${page-ua}" ne "WebprobeDriveIdentity/1.0" label="the browser's own user agent stays"
+            expect "${page-ua}" ne "absent" label="the browser sent one"
         }
     }
 }

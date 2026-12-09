@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>identity page</title>
+  </head>
+  <body>
+    <h1>Identity page</h1>
+    <p id="page-ua">none</p>
+    <p id="page-lang">none</p>
+    <p id="nav-ua"></p>
+    <p id="nav-lang"></p>
+    <!-- What the page's own request carried, by the echo, and what its
+         navigator reports: the parts an identity covers on both classes. -->
+    <script>
+      document.getElementById("nav-ua").textContent = navigator.userAgent;
+      document.getElementById("nav-lang").textContent = navigator.language;
+      fetch("/_webprobe/echo")
+        .then(function (answer) {
+          return answer.json();
+        })
+        .then(function (seen) {
+          document.getElementById("page-ua").textContent =
+            seen.headers["user-agent"] || "absent";
+          document.getElementById("page-lang").textContent =
+            seen.headers["accept-language"] || "absent";
+        });
+    </script>
+  </body>
+</html>
