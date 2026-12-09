@@ -1,0 +1,11 @@
+change session-quiet-level-hang {
+    summary "Stop a session hanging on an event its level keeps off the wire"
+    category fixed
+    impact public
+    touches "tools/webprobe"
+    commit "e11defa707b3fa7531380b6d301cb95e54fbcfe7"
+    detail """
+        A command whose walk produced an event the init level does not emit, such as a \
+        flow event under `quiet`, waited for ever on the session's own lock.
+        """
+}

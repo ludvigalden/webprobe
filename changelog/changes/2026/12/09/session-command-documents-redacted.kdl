@@ -1,0 +1,14 @@
+change session-command-documents-redacted {
+    summary "Redact a session's saved command documents against every secret"
+    category fixed
+    impact public
+    touches "context" "context.internal" "tools/webprobe"
+    commit "36ba8c34c3db740cf73b5cadac2d2e8af95ecaa0"
+    detail """
+        A session kept each command's document as `session/NNNN-<id>.kdl` exactly as \
+        sent, so a secret already bound, or bound by a later command, stayed on disk \
+        in the run tree. Each document is now written redacted and rewritten when a \
+        later command binds a secret it holds; one that cannot be redacted is removed \
+        and the session ends `redaction-failed`, naming it.
+        """
+}
