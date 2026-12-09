@@ -1,0 +1,8 @@
+// An operator one letter off a member of Op: the refusal carries the
+// reader's near-miss note beside its message.
+probe "op-near-miss" {
+    page "p" {
+        goto "http://127.0.0.1:1/"
+        wait-url "contain" "x"
+    }
+}

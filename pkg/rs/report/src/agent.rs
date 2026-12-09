@@ -193,13 +193,18 @@ fn expected_value(expected: &Expected) -> crate::event::Value {
 fn refusal_value(refusal: &Refusal) -> crate::event::Value {
     use crate::event::Value;
 
-    Value::Map(vec![
+    let mut fields = vec![
         ("source".to_owned(), Value::str(refusal.source.clone())),
         ("line".to_owned(), Value::int(i64::from(refusal.line))),
         ("column".to_owned(), Value::int(i64::from(refusal.column))),
         ("code".to_owned(), Value::str(refusal.code.clone())),
         ("message".to_owned(), Value::str(refusal.message.clone())),
-    ])
+    ];
+    if !refusal.notes.is_empty() {
+        let notes = refusal.notes.iter().cloned().map(Value::str).collect();
+        fields.push(("notes".to_owned(), Value::List(notes)));
+    }
+    Value::Map(fields)
 }
 
 /// One step as one compact line: path, label, verdict, duration; a
@@ -246,7 +251,16 @@ fn step_line(step: &crate::outcome::Step) -> String {
 
 fn refusal_line(refusal: &Refusal) -> String {
     format!(
-        "refusal {}:{}:{} {} {}",
-        refusal.source, refusal.line, refusal.column, refusal.code, refusal.message
+        "refusal {}:{}:{} {} {}{}",
+        refusal.source,
+        refusal.line,
+        refusal.column,
+        refusal.code,
+        refusal.message,
+        refusal
+            .notes
+            .iter()
+            .map(|note| format!(" (note: {note})"))
+            .collect::<String>()
     )
 }

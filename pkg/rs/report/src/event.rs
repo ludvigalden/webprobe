@@ -408,6 +408,9 @@ pub struct Refusal {
     pub column: u32,
     pub code: String,
     pub message: String,
+    /// The reader's notes on the refusal, such as a near-miss
+    /// suggestion; empty for most.
+    pub notes: Vec<String>,
 }
 
 impl Refusal {
@@ -424,7 +427,15 @@ impl Refusal {
             column,
             code: code.into(),
             message: message.into(),
+            notes: Vec::new(),
         }
+    }
+
+    /// The refusal with the reader's notes beside its message.
+    #[must_use]
+    pub fn with_notes(mut self, notes: impl IntoIterator<Item = String>) -> Self {
+        self.notes.extend(notes);
+        self
     }
 }
 

@@ -28,7 +28,13 @@ export interface StepRecord {
 	}[];
 	readonly durationMs: number | null;
 	/** Refusal-shaped records (vet refusals) carry these instead. */
-	readonly refusal: { code: string; source: string; message: string } | null;
+	readonly refusal: {
+		code: string;
+		source: string;
+		message: string;
+		/** The reader's notes, such as a near-miss suggestion; often empty. */
+		notes: string[];
+	} | null;
 }
 
 /** A note event (class, flow and their peers) riding the document. */
@@ -174,6 +180,12 @@ export function stepOf(value: unknown): StepRecord {
 				code: stringOf(object, "code", "a refusal record"),
 				source: refusalObject,
 				message: stringOf(object, "message", "a refusal record"),
+				notes:
+					object["notes"] === undefined
+						? []
+						: arrayOf(object["notes"], "a refusal's notes").map((note) =>
+								requireString(note, "notes"),
+							),
 			},
 		};
 	}

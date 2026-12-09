@@ -41,10 +41,15 @@ fn verdict(record: &VerdictRecord) -> String {
 
 /// A refusal is a document diagnostic: the compiler-style line.
 fn refusal_line(refusal: &Refusal) -> String {
-    format!(
+    let mut line = format!(
         "{}:{}:{}: {} {}",
         refusal.source, refusal.line, refusal.column, refusal.code, refusal.message
-    )
+    );
+    for note in &refusal.notes {
+        line.push_str("\n  note: ");
+        line.push_str(note);
+    }
+    line
 }
 
 /// One step at text width. The column is six wide; the closing

@@ -225,6 +225,10 @@ pub(crate) fn event_object(event: &Event) -> String {
             object.number_field("line", i64::from(refusal.line));
             object.number_field("column", i64::from(refusal.column));
             object.field("message", Value::str(refusal.message.clone()));
+            if !refusal.notes.is_empty() {
+                let notes = refusal.notes.iter().cloned().map(Value::str).collect();
+                object.field("notes", Value::List(notes));
+            }
         }
         Event::Note(note) => {
             object.raw_field("type", &quoted(note.kind.spelling()));

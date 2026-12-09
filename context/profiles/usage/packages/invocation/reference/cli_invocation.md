@@ -33,6 +33,11 @@ line; `hello` reports both (`max_document_bytes`, `max_line_bytes`).
 Run `webprobe vet` before handing a document to `run`. An invalid
 document is refused before any browser is requested, and `vet` exits
 with 0 (valid), 2 (refused), 4 (infrastructure) or 6 (usage) only.
+Each refusal names its source, line, column, code and message. Where the
+reader has more to say, such as a near miss (`did you mean contains?`),
+the text encoding prints it on an indented `note:` line beneath, and the
+structured encodings carry a `notes` list on the refusal record. The
+list is absent when there is nothing to say.
 
 `vet` takes `--root`, `--engine`, `--format`, `--level` and
 `--providers FILE` with the same meaning as on `run`. A manifest named

@@ -406,7 +406,11 @@ pub(crate) fn redact_event(event: &mut Event, secrets: &Secrets) -> Result<(), R
         Event::Step(step) => redact_step(step, secrets),
         Event::Refusal(refusal) => {
             secrets.redact_text(&mut refusal.source)?;
-            secrets.redact_text(&mut refusal.message)
+            secrets.redact_text(&mut refusal.message)?;
+            refusal
+                .notes
+                .iter_mut()
+                .try_for_each(|note| secrets.redact_text(note))
         }
         Event::Note(note) => secrets.redact_text(&mut note.text),
         Event::Progress(progress) => progress
