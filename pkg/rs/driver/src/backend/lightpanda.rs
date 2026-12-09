@@ -5,6 +5,7 @@ use std::fs;
 use std::net::{Ipv4Addr, TcpListener};
 
 use crate::Error;
+use crate::launch::ProxyLaunch;
 
 /// Where the kernel's ephemeral port window is named.
 const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
@@ -14,16 +15,49 @@ const FLOOR: u16 = 1024;
 /// How many probe candidates one pick may try.
 const TRIES: u64 = 64;
 
-/// The serve arguments for a port the picker chose; the binary itself
-/// is the program, not an argument.
-pub(crate) fn argv(port: u16) -> Vec<String> {
-    vec![
+/// The serve arguments for a port the picker chose, and the run's
+/// proxy when the document declared one; the binary itself is the
+/// program, not an argument. The proxy is the bare `http://host:port`:
+/// a credential is never here (an argv is readable by every process of
+/// the host), neither as userinfo nor as `--proxy-bearer-token`; it
+/// answers the proxy's challenge over the debug connection. The proxy
+/// is process-wide, which is the light class's whole scope: one browser
+/// context at a time, one browser per run.
+pub(crate) fn argv(port: u16, proxy: Option<ProxyLaunch<'_>>) -> Result<Vec<String>, Error> {
+    let mut argv = vec![
         "serve".to_owned(),
         "--host".to_owned(),
         "127.0.0.1".to_owned(),
         "--port".to_owned(),
         port.to_string(),
-    ]
+    ];
+    if let Some(proxy) = proxy {
+        // Vet refuses these under `class light`; a launch reached
+        // another way still never hands the browser a proxy it would
+        // not apply, nor a credential on its command line.
+        if !proxy.url.starts_with("http://") {
+            return Err(Error::Protocol(format!(
+                "the light engine reaches an http proxy alone, not {:?}",
+                proxy.url
+            )));
+        }
+        let authority = &proxy.url["http://".len()..];
+        if authority.contains('@') {
+            return Err(Error::Protocol(
+                "the proxy url carries userinfo, which never goes on a command line".to_owned(),
+            ));
+        }
+        argv.push("--http-proxy".to_owned());
+        argv.push(proxy.url.to_owned());
+    }
+    Ok(argv)
+}
+
+/// The `NO_PROXY` value of a light launch with a proxy: the declared
+/// bypass in libcurl's form, then loopback by name and address. An
+/// entry curl cannot honour is refused, never dropped.
+pub(crate) fn no_proxy(proxy: ProxyLaunch<'_>) -> Result<String, Error> {
+    webprobe_plan::light_no_proxy(proxy.bypass).map_err(Error::Protocol)
 }
 
 /// The endpoint for a picked port: lightpanda's debug websocket sits at

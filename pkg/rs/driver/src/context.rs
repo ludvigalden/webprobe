@@ -386,10 +386,22 @@ impl CdpPage {
     /// before its first step, then made the current page's state.
     pub(crate) fn setup_current_page(&mut self) -> Result<(), PageError> {
         let session = self.page_mut()?.clone();
+        let light = self.driver.class() == webprobe_lease::Class::Light;
+        let identity = self
+            .context()
+            .is_some_and(|context| context.policy.identity.is_some());
+        if light && identity && self.own_agent.is_none() {
+            // Read before any override of this browser: lightpanda's
+            // override outlives the page that set it, within its context.
+            self.own_agent = Some(page_agent(&session)?.0);
+        }
         let setup = self.page_setup();
         self.watch_popups()?;
         let prepared = prepare(&session, &setup)?;
         self.install_prepared(prepared);
+        if light && let Some(sent) = &setup.identity {
+            verify_identity(&session, sent)?;
+        }
         self.apply_text_zoom()
     }
 
@@ -409,10 +421,15 @@ impl CdpPage {
                 viewport: context.viewport.clone(),
                 policy: context.policy.clone(),
                 identity: context.policy.identity.as_ref().map(|identity| {
-                    identity_param(
-                        identity,
-                        self.driver.proof.get("userAgent").and_then(Json::as_str),
-                    )
+                    // Lightpanda's version proof names a chromium agent
+                    // it never sends (and would refuse as one naming
+                    // Mozilla), so light sends the agent its page reads.
+                    let own = if self.driver.class() == webprobe_lease::Class::Light {
+                        self.own_agent.as_deref()
+                    } else {
+                        self.driver.proof.get("userAgent").and_then(Json::as_str)
+                    };
+                    identity_param(identity, own)
                 }),
                 proxy_auth: self.proxy_auth.clone(),
             },
@@ -1483,6 +1500,58 @@ fn identity_param(identity: &webprobe_plan::IdentityRecord, own: Option<&str>) -
         params["acceptLanguage"] = json!(language);
     }
     params
+}
+
+/// The user agent and language the page's own navigator reports.
+fn page_agent(session: &Session) -> Result<(String, String), PageError> {
+    let read = session
+        .evaluate("[navigator.userAgent, navigator.language]")
+        .map_err(backend)?;
+    match (
+        read.get(0).and_then(Json::as_str),
+        read.get(1).and_then(Json::as_str),
+    ) {
+        (Some(agent), Some(language)) => Ok((agent.to_owned(), language.to_owned())),
+        _ => Err(backend(Error::Protocol(format!(
+            "the page's navigator answered {read}, not a user agent and a language"
+        )))),
+    }
+}
+
+/// Read the identity back from the page after the override: the light
+/// engine answers an override it ignores (an agent naming "Mozilla")
+/// as if it had applied it, so an accepted reply is no evidence. The
+/// navigator's agent must be the one sent, and its language the first
+/// tag of the declared `Accept-Language`; anything else fails the page
+/// before its first document, never a run under the browser's own
+/// identity.
+fn verify_identity(session: &Session, sent: &Json) -> Result<(), PageError> {
+    let (agent, language) = page_agent(session)?;
+    let want_agent = sent
+        .get("userAgent")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    if agent != want_agent {
+        return Err(backend(Error::Protocol(format!(
+            "the browser did not apply the declared identity: the page's user agent is \
+             {agent:?}, not the {want_agent:?} the override sent"
+        ))));
+    }
+    if let Some(declared) = sent.get("acceptLanguage").and_then(Json::as_str) {
+        let first = declared
+            .split(',')
+            .next()
+            .and_then(|tag| tag.split(';').next())
+            .unwrap_or_default()
+            .trim();
+        if !language.eq_ignore_ascii_case(first) {
+            return Err(backend(Error::Protocol(format!(
+                "the browser did not apply the declared identity: the page's language is \
+                 {language:?}, not the {first:?} the declared accept-language leads with"
+            ))));
+        }
+    }
+    Ok(())
 }
 
 /// Auto-attach to the workers a page starts, each paused at its start

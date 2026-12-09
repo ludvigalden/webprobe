@@ -55,7 +55,7 @@ pub struct LaunchConfig<'a> {
     pub host_map: &'a [HostRule],
     pub tls: Option<&'a TlsFront>,
     /// The browser process's proxy, when the document declared one.
-    /// Chromium alone takes it; any other backend refuses the launch.
+    /// Chromium and lightpanda take it; the engines refuse the launch.
     pub proxy: Option<ProxyLaunch<'a>>,
     /// The file the browser's standard output and error both land in,
     /// written by the child directly; `None` discards them. The caller
@@ -63,7 +63,7 @@ pub struct LaunchConfig<'a> {
     pub output: Option<&'a std::fs::File>,
 }
 
-/// The proxy a chromium launch is given: its `scheme://host:port`
+/// The proxy a chromium or lightpanda launch is given: its `scheme://host:port`
 /// without userinfo, and the hosts that go direct. A credential is
 /// never part of it: it reaches the browser over the debug connection,
 /// never on the command line.
@@ -98,12 +98,6 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                         .to_owned(),
                 ));
             }
-            if cfg.proxy.is_some() {
-                return Err(Error::Protocol(
-                    "the light class takes no proxy, so a launch naming one cannot be a light one"
-                        .to_owned(),
-                ));
-            }
             if !cfg.host_map.is_empty() || cfg.tls.is_some() {
                 return Err(Error::Protocol(
                     "the light class takes no resolver rules and no pinned certificate, so a \
@@ -112,7 +106,11 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                 ));
             }
             let port = lightpanda::pick_port(&grant.id().to_string())?;
-            (lightpanda::argv(port), None, Readiness::FixedPort(port))
+            (
+                lightpanda::argv(port, cfg.proxy)?,
+                None,
+                Readiness::FixedPort(port),
+            )
         }
         _ => {
             crate::hostmap::distinct(cfg.host_map).map_err(Error::Protocol)?;
@@ -151,6 +149,13 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
         // Lightpanda reports usage to its vendor unless told not to: a
         // request no document asked for, sent from the test host.
         launched = launched.env("LIGHTPANDA_DISABLE_TELEMETRY", "true");
+        // The proxy's bypass rides libcurl's NO_PROXY: the declared
+        // entries in curl's form and loopback, which is always direct.
+        // The program's environment is otherwise cleared, so no proxy of
+        // the host's own reaches the browser.
+        if let Some(proxy) = cfg.proxy {
+            launched = launched.env("NO_PROXY", lightpanda::no_proxy(proxy)?);
+        }
     }
     let child = webprobe_lease::launch(grant, launched)
         .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
