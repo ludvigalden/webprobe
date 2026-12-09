@@ -1039,6 +1039,7 @@ fn launch(
         host_map: &[],
         tls: None,
         proxy: None,
+        output: None,
     };
     let outcome = launch_within(resolved, &cfg, shared);
     // The staged tree goes on every way out.

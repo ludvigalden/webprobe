@@ -237,6 +237,12 @@ print redacted operands. There is no flag that reveals them. A secret
 shorter than 4 bytes is refused rather than redacted (see
 `document_anatomy.md`), since scrubbing it would shred every line.
 
+The browser's own output (`logs/browser.log`, see `cli_invocation.md`)
+passes the same redaction before it lands: a secret the browser itself
+printed (a url it logged, a page error naming a query) reads
+`«redacted»` there, and a log in which a form survives is never
+written.
+
 After a run that bound a secret, every text artifact is scanned again
 for the secret's literal and encoded forms. A hit fails the run with
 exit 1, and the artifact is withheld. Screenshots and downloads cannot

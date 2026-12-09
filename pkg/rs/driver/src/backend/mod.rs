@@ -44,8 +44,16 @@ pub struct Spawned {
 }
 
 /// The child program a backend runs: an empty environment, a minimal
-/// PATH, the staged HOME, and no output.
-pub(crate) fn program(binary: &Path, home: &Path, argv: &[String]) -> Program {
+/// PATH, the staged HOME, and its standard output and error both onto
+/// `output` when the caller keeps the browser's log (one file, written
+/// by the child directly, so no pipe can fill and stall it), else
+/// nowhere.
+pub(crate) fn program(
+    binary: &Path,
+    home: &Path,
+    argv: &[String],
+    output: Option<&std::fs::File>,
+) -> Program {
     let mut program = Program::new(binary)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -53,6 +61,9 @@ pub(crate) fn program(binary: &Path, home: &Path, argv: &[String]) -> Program {
         .stdin(Stream::Null)
         .stdout(Stream::Null)
         .stderr(Stream::Null);
+    if let Some(file) = output {
+        program = program.stdout_file(file).stderr_file(file);
+    }
     for arg in argv {
         program = program.arg(arg.as_str());
     }

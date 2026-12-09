@@ -294,8 +294,38 @@ runs/<runid>/
 │                    `save-body=#true`
 ├── audits/          each axe step's violation records, created by the first
 │                    audit
-└── logs/            browser, console and provider logs
+└── logs/            the browser's own output (`browser.log`) and each
+                     provider's standard error (`provider-<name>.log`)
 ```
+
+`logs/browser.log` is the browser's standard output and standard error,
+interleaved in one file as the browser wrote them, for a one-shot `run`
+of either class and every engine. The browser writes into a private
+file outside the run tree while it runs (no pipe it could stall on);
+once it is gone, the last 256 KiB at most of what it wrote, cut forward
+to the first whole line, is redacted against every secret the run bound
+and lands in `logs/`. A browser killed mid-run leaves its last words
+there. `run.json` declares it under `browser_log`:
+
+```json
+"browser_log": {
+  "path": "logs/browser.log",
+  "sha256": "…",
+  "bytes": 333,
+  "written_bytes": 361,
+  "truncated": false
+}
+```
+
+`bytes` and `sha256` describe the file as it landed, after redaction;
+`written_bytes` is what the browser wrote; `truncated` is true when that
+was past the cap and the oldest output went. A run that ends
+`backend-crashed` or `backend-launch-failed` quotes the log's last three
+lines in its reason, so the cause shows without opening the file. A log
+that cannot be read, redacted or written fails a run that would
+otherwise stand (`persistence-failed`, `redaction-failed`); a run that
+already failed keeps its own reason. A run interrupted by a signal, and
+a `webprobe session`, keep no browser log.
 
 `webprobe run < <runid>/input.kdl`, from the same document root,
 reproduces a run. `events.ndjson` and `result.json` are written whatever

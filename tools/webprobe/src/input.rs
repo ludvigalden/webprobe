@@ -372,6 +372,13 @@ impl Provenance {
         self.value["har"] = json!({ "path": "net/har.har", "sha256": sha256 });
     }
 
+    /// The browser's own output as it landed in the run tree: its path,
+    /// digest and length, how many bytes the browser wrote, and whether
+    /// the cap cut the oldest of them.
+    pub(crate) fn set_browser_log(&mut self, log: serde_json::Value) {
+        self.value["browser_log"] = log;
+    }
+
     /// The record as it stands, for the interim write of a stage.
     pub(crate) fn record(&self) -> &serde_json::Value {
         &self.value
