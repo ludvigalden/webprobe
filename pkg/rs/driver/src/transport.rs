@@ -302,6 +302,12 @@ impl Transport {
         self.shared.net.snapshot()
     }
 
+    /// The network counter itself, for the driver to leave its own
+    /// page-side requests out of it.
+    pub(crate) fn net(&self) -> &crate::netcount::NetCounter {
+        &self.shared.net
+    }
+
     /// Why the transport ended, once it has.
     pub fn dead(&self) -> Option<String> {
         shared_dead(&self.shared)

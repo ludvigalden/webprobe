@@ -1,0 +1,16 @@
+// Open shadow roots serialized on either class: a declarative
+// serializable root, a scripted one with a nested root inside it, and
+// the whole document; a closed root stays unreached on both.
+probe "html-shadow" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "markup.html"
+        html "css=#decl" shadow=#true as=decl save=#true
+        html "css=#imp" shadow=#true outer=#true as=imp save=#true
+        html shadow=#true as=page save=#true
+        expect "${imp}" contains "nested-shadow" label="a nested open root is serialized"
+        expect "${page}" contains "<aside id=\"inserted\"></aside>" label="a closed root is not"
+    }
+}

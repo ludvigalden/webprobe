@@ -515,6 +515,22 @@ exec-capture-html-forms-full     mode=exec doc=capture-html-forms class=full exi
 # The light class's element `html` is innerHTML, as the full class's;
 # `outer=#true` is the element's own markup.
 exec-capture-html-light          mode=exec doc=capture-html-light exit=0 serves=1 capture-files=captures/0001-inner.html,captures/0002-outer.html capture-starts=captures/0002-outer.html~<ul%20id="list"> capture-golden=captures/0001-inner.html~capture-inner.html,captures/0002-outer.html~capture-outer.html
+# The main document as received reads the same on either class: the
+# served file byte for byte, and after a second navigation the new
+# document's. The light class reads only a document it decoded as UTF-8:
+# a declared or `<meta>` charset other than UTF-8 is refused by name.
+exec-html-source-light           mode=exec doc=html-source exit=0 serves=1 capture-files=captures/0001-raw.html,captures/0002-again.html capture-golden=captures/0001-raw.html~markup.html,captures/0002-again.html~capture.html
+exec-html-source-full            mode=exec doc=html-source class=full exit=0 serves=1 capture-files=captures/0001-raw.html,captures/0002-again.html capture-golden=captures/0001-raw.html~markup.html,captures/0002-again.html~capture.html
+exec-html-source-bom-light       mode=exec doc=html-source-bom exit=0 serves=1 capture-files=captures/0001-raw.html capture-golden=captures/0001-raw.html~bom.html
+exec-html-source-bom-full        mode=exec doc=html-source-bom class=full exit=0 serves=1 capture-files=captures/0001-raw.html capture-golden=captures/0001-raw.html~bom.html
+exec-html-source-charset-light   mode=exec doc=html-source-charset exit=3 serves=1 codes=source-unavailable
+exec-html-source-charset-full    mode=exec doc=html-source-charset class=full exit=0 serves=1
+exec-html-source-meta-charset-light mode=exec doc=html-source-meta-charset exit=3 serves=1 codes=source-unavailable
+exec-html-source-meta-charset-full  mode=exec doc=html-source-meta-charset class=full exit=0 serves=1
+# Open shadow roots serialize the same on either class: declarative and
+# scripted, nested, and the whole document; a closed root on neither.
+exec-html-shadow-light           mode=exec doc=html-shadow exit=0 serves=1 capture-files=captures/0001-decl.html,captures/0002-imp.html,captures/0003-page.html capture-golden=captures/0001-decl.html~shadow-decl.html,captures/0002-imp.html~shadow-imp.html,captures/0003-page.html~shadow-page.html
+exec-html-shadow-full            mode=exec doc=html-shadow class=full exit=0 serves=1 capture-files=captures/0001-decl.html,captures/0002-imp.html,captures/0003-page.html capture-golden=captures/0001-decl.html~shadow-decl.html,captures/0002-imp.html~shadow-imp.html,captures/0003-page.html~shadow-page.html
 exec-capture-html-all-min-zero-light mode=exec doc=capture-html-all-min-zero exit=3 serves=1 codes=capture-below-min
 exec-capture-html-all-min-zero-full  mode=exec doc=capture-html-all-min-zero class=full exit=3 serves=1 codes=capture-below-min
 exec-capture-save-false-light    mode=exec doc=capture-save-false exit=0 serves=1 capture-files=captures/0001-filed.html capture-manifest=kept:inline,filed:saved
@@ -932,8 +948,8 @@ session-capture-artifacts-saved-light mode=session doc=capture-artifacts exit=0 
 session-capture-artifacts-inline-light mode=session doc=capture-artifacts exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="inline":"Exec fixture"
 session-capture-artifacts-full mode=session doc=capture-artifacts class=full exit=0 events=hello,ready,accepted,result,summary statuses=pass,pass stdout="rel":"captures/
 exec-meters-net-full             mode=exec doc=meters-net class=full exit=0 serves=1 meters=net:2:100244
+exec-meters-net-light            mode=exec doc=meters-net exit=0 serves=1 meters=net:2:100244
 exec-meters-http-full            mode=exec doc=meters-http class=full exit=0 serves=1 meters=http:1:100000
-exec-meters-light                mode=exec doc=meters-light class=light exit=0 serves=1 meters=light
 session-meters-partition-light mode=session doc=meters-partition exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass,pass meters=partition
 # A secret bound for a command never reaches the wire through a capture:
 # the URL a `goto as=` and the answer an `http as=` captured inline are

@@ -1,0 +1,16 @@
+// The main document as received, on either class: byte for byte the
+// served file, with neither the script's shadow roots nor its inserted
+// element, and after a second navigation the new document's own body.
+probe "html-source" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "markup.html"
+        html source=#true as=raw save=#true
+        expect "${raw}" contains "<div id=\"imp\"></div>" label="the source holds the host as served, empty"
+        goto "capture.html"
+        html source=#true as=again save=#true
+        expect "${again}" not-contains "id=\"inserted\"" label="the second document's source, as served"
+    }
+}

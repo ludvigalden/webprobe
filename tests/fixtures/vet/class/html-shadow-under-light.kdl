@@ -1,4 +1,5 @@
-// Shadow serialisation is full-class only.
+// The light class declares `shadow-serialize`: an open shadow root
+// serializes under light as under full.
 probe "html-shadow-under-light" {
     class light
     page {

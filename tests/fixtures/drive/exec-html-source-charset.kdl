@@ -1,0 +1,16 @@
+// A document the response declares windows-1252: the full class reads
+// its source transcoded to UTF-8, the light class refuses it by name
+// (`source-unavailable`), since lightpanda answers the raw bytes.
+probe "html-source-charset" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context routed {
+        route "**/latin.html" fulfill status=200 content-type="text/html; charset=windows-1252" body-file="tests/fixtures/drive/data/latin-doc.html"
+        page {
+            goto "latin.html"
+            html source=#true as=raw
+            expect "${raw}" contains "café" label="the source, transcoded to UTF-8"
+        }
+    }
+}

@@ -89,12 +89,16 @@ pub const LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    // Lightpanda emits the network events the idle accounting reads, but
-    // no recording shows a `loadingFinished.encodedDataLength` it can
-    // be billed by (the 1.0.4 probes predate the counter): declared No
-    // until a probe records them, so a light run's `net` meter is
-    // `null`, never a zero.
-    (NetworkCounters, No),
+    // The counter's events mean what they mean on full (recorded probe,
+    // 2026-12-09, lightpanda 1.0.4 and 1.0.7 against chromium
+    // 156.0.8078.73, one page with a script, fetches answering 200, 404,
+    // gzip and a 302, and a refused port): requestWillBeSent once per
+    // request plus once per redirect hop, loadingFailed for the refused
+    // one, and loadingFinished.encodedDataLength equal on both classes
+    // and to the bytes the server wrote, headers included and the gzip
+    // body at its encoded size. The light goto's own status re-fetch is
+    // the driver's request and is left out of the count.
+    (NetworkCounters, Yes),
     // The driver's router shape (Fetch.enable patterns, requestPaused
     // answered by fail/fulfill/continue) holds at 1.0.4 with exact
     // full-class fidelity, 5/5 per mode (recorded probe, 2026-11-15),
@@ -124,11 +128,22 @@ pub const LIGHT: Declaration = declare(&[
     // the link's `download` attribute (which full honours; without the
     // header the attribute names the file on both classes).
     (Downloads, Yes),
-    // Not verified on 1.0.4: whether Network.getResponseBody answers the
-    // main frame's navigation request, and whether getHTML takes
-    // serializableShadowRoots, are unrecorded, so neither is declared.
-    (SourceBody, No),
-    (ShadowSerialize, No),
+    // Network.getResponseBody answers the main frame's navigation
+    // request, found by the loader Page.getFrameTree names, with the
+    // body full answers for a UTF-8 document, plain and gzip-encoded
+    // (recorded probe, 2026-12-09, lightpanda 1.0.4 and 1.0.7 against
+    // chromium 156.0.8078.73). Declared with a limitation the light path
+    // enforces: 1.0.4 answers a document of another encoding with its
+    // raw bytes where full transcodes them to UTF-8 (1.0.7 transcodes as
+    // full does), so on light a declared non-UTF-8 charset, a base64
+    // answer or a non-UTF-8 `characterSet` refuses the read by name.
+    (SourceBody, Yes),
+    // getHTML takes serializableShadowRoots and shadowRoots, and the
+    // driver's markup read answers byte for byte what full answers for
+    // declarative, scripted and nested open roots and the whole
+    // document, a closed root unreached on both (recorded probe,
+    // 2026-12-09, lightpanda 1.0.4 and 1.0.7).
+    (ShadowSerialize, Yes),
     // queryAXTree answers by node id and marks display:none subtrees
     // ignored, and the cross-class locator comparison passed with zero
     // differences on 2026-11-06 and again on 1.0.4: role and label
@@ -189,8 +204,9 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    // The verified light revision declares No.
-    (NetworkCounters, No),
+    // 1.0.4, the only verified light revision, counts network events
+    // as full does, so the worst case across verified revisions is Yes.
+    (NetworkCounters, Yes),
     // 1.0.4, the only verified light revision, routes fetches in the
     // driver's router shape, so the worst case across verified
     // revisions is Yes.
@@ -207,8 +223,12 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     // polling (no completion events), so the worst case across verified
     // revisions is Yes.
     (Downloads, Yes),
-    (SourceBody, No),
-    (ShadowSerialize, No),
+    // 1.0.4, the only verified light revision, reads the source of a
+    // UTF-8 document (the light path refuses any other) and serializes
+    // open shadow roots as full does, so the worst case across verified
+    // revisions is Yes.
+    (SourceBody, Yes),
+    (ShadowSerialize, Yes),
     // 1.0.4, the only verified light revision, declares AxTree Yes, so
     // the worst case across verified revisions is Yes: an unverified
     // override runs role and label locators too.

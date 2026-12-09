@@ -291,7 +291,11 @@ impl CdpPage {
                 "the browser answered no body for the document".to_owned(),
             ));
         };
-        let bytes = if answer.get("base64Encoded").and_then(Json::as_bool) == Some(true) {
+        let base64 = answer.get("base64Encoded").and_then(Json::as_bool) == Some(true);
+        if self.light() {
+            light_fidelity(&session, content_type.as_deref(), base64)?;
+        }
+        let bytes = if base64 {
             use base64::Engine as _;
             base64::engine::general_purpose::STANDARD
                 .decode(body.as_bytes())
@@ -301,11 +305,77 @@ impl CdpPage {
         } else {
             body.as_bytes().to_vec()
         };
+        // Chromium answers a UTF-8 document without its byte order mark,
+        // having decoded it; lightpanda answers the bytes as served, mark
+        // included (recorded 2026-12-09, lightpanda 1.0.4 against
+        // chromium 156.0.8078.73). The light read drops it so both
+        // classes give the same source.
+        let bytes = match bytes.strip_prefix(b"\xEF\xBB\xBF") {
+            Some(rest) if self.light() => rest.to_vec(),
+            _ => bytes,
+        };
         Ok(SourceBody {
             bytes,
             content_type,
         })
     }
+}
+
+/// The light class's source is the full class's only for a document
+/// the engine read as UTF-8: lightpanda 1.0.4 answers a document of
+/// any other encoding with its raw bytes (base64) where chromium
+/// answers them transcoded to UTF-8, and a `<meta charset>` document
+/// whose bytes happen to be valid UTF-8 as text chromium would have
+/// transcoded (recorded probe, 2026-12-09). Such a document is
+/// refused by name, never read in a form the full class would not
+/// give: a declared charset other than UTF-8, a base64 answer, or a
+/// document whose own `characterSet` is not UTF-8.
+fn light_fidelity(
+    session: &crate::session::Session,
+    content_type: Option<&str>,
+    base64: bool,
+) -> Result<(), PageError> {
+    const REFUSED: &str = "the light class reads the source of a UTF-8 document only";
+    if let Some(charset) = content_type.and_then(charset_of)
+        && !is_utf8(&charset)
+    {
+        return Err(PageError::SourceUnavailable(format!(
+            "{REFUSED}; the response declares charset {charset}"
+        )));
+    }
+    if base64 {
+        return Err(PageError::SourceUnavailable(format!(
+            "{REFUSED}; the body is not UTF-8 text"
+        )));
+    }
+    let read = session
+        .evaluate(
+            "Object.getOwnPropertyDescriptor(Document.prototype,'characterSet').get.call(document)",
+        )
+        .map_err(|error| PageError::SourceUnavailable(format!("{SOURCE_CALL_FAILED}: {error}")))?;
+    match read.as_str() {
+        Some(charset) if is_utf8(charset) => Ok(()),
+        Some(charset) => Err(PageError::SourceUnavailable(format!(
+            "{REFUSED}; the document was decoded as {charset}"
+        ))),
+        None => Err(PageError::SourceUnavailable(format!(
+            "{REFUSED}; the document's encoding answered no name"
+        ))),
+    }
+}
+
+/// The `charset` parameter of a `Content-Type` value, unquoted.
+fn charset_of(content_type: &str) -> Option<String> {
+    content_type.split(';').skip(1).find_map(|param| {
+        let (name, value) = param.split_once('=')?;
+        name.trim()
+            .eq_ignore_ascii_case("charset")
+            .then(|| value.trim().trim_matches('"').to_owned())
+    })
+}
+
+fn is_utf8(charset: &str) -> bool {
+    charset.eq_ignore_ascii_case("utf-8") || charset.eq_ignore_ascii_case("utf8")
 }
 
 fn string_of(read: &Json) -> Result<String, PageError> {

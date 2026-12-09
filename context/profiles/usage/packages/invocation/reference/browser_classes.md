@@ -2,7 +2,7 @@
 
 | Class   | Engine                                             | Use it for                                                                                                                                                                            |
 | ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once |
+| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once, the document as received (`html source=#true`), open shadow roots (`html shadow=#true`), the `net` meter |
 | `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input                                     |
 
 Light is cheaper to reserve, so it queues faster. Choose it on purpose
@@ -72,6 +72,15 @@ check on light would pass or fail on made-up numbers. So:
   server sends a `Content-Disposition` filename it wins over the
   link's `download` attribute (full lets the attribute win); with no
   Content-Disposition the attribute names the file on both classes.
+- `html source=#true` reads the main document as received on light
+  as on full, for a document the light engine decoded as UTF-8. The
+  light engine answers a document of any other encoding with its raw
+  bytes where full transcodes them to UTF-8, so on light a response
+  that declares another charset, a body that is not UTF-8 text, or a
+  `<meta charset>` naming another encoding fails the step
+  `source-unavailable` instead of answering bytes full would not give.
+  A UTF-8 byte order mark that opens the document is dropped on both
+  classes, as full decodes it.
 
 What light does run: clicks, fills, checks and focus are dispatched to
 the DOM element, not to screen coordinates; keys go to the focused
