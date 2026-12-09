@@ -163,8 +163,6 @@ html-min-without-all.kdl             2    html-form
 html-source-shadow.kdl               2    html-form
 html-all-optional.kdl                2    optional-not-applicable
 html-source-optional.kdl             2    optional-not-applicable
-html-source-under-light.kdl          2    full-only-under-light
-html-shadow-under-light.kdl          2    full-only-under-light
 # The W8 pass-through opt-ins: a declared identity and proxy are judged
 # for their form and for the engine that must carry them; none is
 # judged for its content.

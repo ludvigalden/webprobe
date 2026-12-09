@@ -1,0 +1,11 @@
+// The light class declares `source-body`: reading the main document
+// as received is valid under light (a document it did not decode as
+// UTF-8 is refused at run time, never at vet).
+probe "html-source-under-light" {
+    class light
+    page {
+        goto "https://a.test/"
+        html source=#true as=raw
+        expect "1" eq 1
+    }
+}
