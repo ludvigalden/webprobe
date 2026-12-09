@@ -1,0 +1,7 @@
+change worker-identity-release {
+    summary "Give a paused worker its page identity before its first request"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "2199df9f118a7052e507d755d7ae5bd4931fa48e"
+}

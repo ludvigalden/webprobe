@@ -1,0 +1,9 @@
+change light-identity-proxy {
+    summary "Apply a declared page identity and an http proxy on the light class"
+    category added
+    impact public
+    touches "pkg/rs/driver" "pkg/rs/plan"
+    commit "1f9bbcb928a5c2b8775b12ccea0826c0ea8a943e"
+    commit "eb976297ad36cdff49c078ce39646714c33f0bda"
+    commit "e1a2730c0c51fce0c91180961dfb75543635122a"
+}
