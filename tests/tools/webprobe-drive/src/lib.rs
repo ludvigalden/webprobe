@@ -49,14 +49,28 @@ const COMMIT_DELAY: Duration = Duration::from_millis(250);
 struct Report {
     failures: Vec<String>,
     passed: usize,
+    elided: Vec<String>,
+}
+
+/// How a case that did not fail ended: it passed, or this host cannot
+/// exercise it (the reason), which the report lists as `ELIDED`, never
+/// `ok` and never `FAIL`. Only a case that returns `Elided` is elided;
+/// no error text, whatever it says, can become one.
+enum Verdict {
+    Pass,
+    Elided(String),
 }
 
 impl Report {
-    fn check(&mut self, name: &str, result: Result<(), String>) {
+    fn check(&mut self, name: &str, result: Result<Verdict, String>) {
         match result {
-            Ok(()) => {
+            Ok(Verdict::Pass) => {
                 self.passed += 1;
                 println!("case {name} ok");
+            }
+            Ok(Verdict::Elided(why)) => {
+                self.elided.push(format!("{name}: {why}"));
+                println!("case {name} ELIDED: {why}");
             }
             Err(why) => {
                 self.failures.push(format!("{name}: {why}"));
@@ -67,9 +81,10 @@ impl Report {
 
     fn finish(self) -> ExitCode {
         println!(
-            "drive fixtures: {} passed, {} failed",
+            "drive fixtures: {} passed, {} failed, {} elided",
             self.passed,
-            self.failures.len()
+            self.failures.len(),
+            self.elided.len()
         );
         for failure in &self.failures {
             eprintln!("webprobe-drive: {failure}");
@@ -499,13 +514,15 @@ pub fn run() -> ExitCode {
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
     }
-    report.check("reachability witnesses", {
+    report.check(
+        "reachability witnesses",
         if only.is_empty() {
             witness_ledger(&fixtures, &witnesses)
         } else {
             Ok(())
         }
-    });
+        .map(|()| Verdict::Pass),
+    );
     report.finish()
 }
 
@@ -777,14 +794,18 @@ fn drive(
     light: &str,
     binary: &str,
     fixtures: &Path,
-) -> Result<(), String> {
+) -> Result<Verdict, String> {
     let tag = match case.class {
         true => format!("{}-full", case.mode),
         false => case.mode.clone(),
     };
     let dir = scratch(&tag)?;
+    if case.mode == "unknown-light" {
+        let verdict = unknown_light(binary, fixtures, &dir, &case.stderr_has);
+        let _ = fs::remove_dir_all(&dir);
+        return verdict;
+    }
     let result = match case.mode.as_str() {
-        "unknown-light" => unknown_light(binary, fixtures, &dir, &case.stderr_has),
         "exec" => exec_case(binary, light, fixtures, &dir, case, name),
         "diff" => diff_case(binary, light, fixtures, &dir, case, name),
         "exec-signal" => exec_signal(binary, light, fixtures, &dir, case, name),
@@ -807,7 +828,7 @@ fn drive(
         }
     };
     let _ = fs::remove_dir_all(&dir);
-    result
+    result.map(|()| Verdict::Pass)
 }
 
 /// The browser a case drives: the managed install for the full class
@@ -1897,16 +1918,17 @@ fn unknown_light(
     fixtures: &Path,
     dir: &Path,
     stderr_word: &str,
-) -> Result<(), String> {
+) -> Result<Verdict, String> {
     if binary.is_empty() {
         return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
     }
     let override_path = PathBuf::from(NIGHTLY);
     if !override_path.is_file() {
-        return Err(format!(
-            "{} is not a file; the unknown-override case runs the retired nightly",
+        return Ok(Verdict::Elided(format!(
+            "{} is not a file; the unknown-override case runs the retired nightly, \
+             which this host does not carry",
             override_path.display()
-        ));
+        )));
     }
     // The override's own version line is the oracle the run's identity
     // must name, verbatim and unverified.
@@ -1999,7 +2021,7 @@ fn unknown_light(
         return Err(format!("limitations {limits:?} lack the identity note"));
     }
     println!("  unknown-light: {version} override conservative, noted, exit 3 at navigation");
-    Ok(())
+    Ok(Verdict::Pass)
 }
 
 /// The one run.json under a run root, walked; more than one is a
