@@ -52,7 +52,13 @@ check on light would pass or fail on made-up numbers. So:
   `in-frame-unsupported-under-light`), and `popup` (the light engine
   announces no target for a page its opener creates, so no popup can be
   bound; popups are full-only and the refusal names the step:
-  `popups-unsupported-under-light`);
+  `popups-unsupported-under-light`), `service-workers allow` and
+  `service-workers block` (the light engine has no service workers:
+  `navigator.serviceWorker` is absent, so there is nothing to allow or
+  block), and `guard csp-violation=fail` (the light engine reports no
+  CSP violations; the default `warn` runs and is printed in the verdict
+  as a limit that could not be observed). The service-worker options and the failing CSP guard refuse as
+  `full-only-under-light`;
 - `init-script` runs arbitrary page script whose effects webprobe
   cannot see, and is refused under `class light`. `eval` runs under
   light inside the layout-API tripwire described below, so a layout

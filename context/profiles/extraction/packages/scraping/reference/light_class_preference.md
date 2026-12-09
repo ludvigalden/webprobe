@@ -16,7 +16,7 @@ Light is never chosen for you. A document without a `class` header runs
 on full, and there is no automatic mode. Declaring light is the
 author's statement that the document needs no layout or paint.
 
-## Escalate to full for layout or pixels
+## Escalate to full
 
 Change the declaration to `class full`, or drop it, when the document
 needs:
@@ -25,6 +25,11 @@ needs:
 - computed style, element boxes, overflow, natural image size or layout
   shift, including a `list` field of kind `style`;
 - hover, touch, wheel or coordinate input;
+- popups (`popup` blocks), frame-scoped locators (`in-frame`) or
+  service-worker policy (`service-workers`), none of which the light
+  engine supports;
+- a failing CSP guard (`guard csp-violation=fail`): light reports no
+  CSP violations;
 - `init-script`, which runs page script whose effects webprobe cannot
   see (`eval` runs under light inside the layout tripwire, but a
   layout read inside it refuses the step);
