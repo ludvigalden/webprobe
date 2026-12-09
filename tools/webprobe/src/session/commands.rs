@@ -1087,9 +1087,13 @@ impl Runner<'_> {
                     self.record(other);
                 }
                 other => {
-                    let mut run = interrupt::lock(self.shared);
-                    if let Some(recorder) = run.recorder.as_mut() {
-                        let _ = recorder.emit(other.clone());
+                    // The run lock is released before `keep`, which
+                    // takes it again to read the vault.
+                    {
+                        let mut run = interrupt::lock(self.shared);
+                        if let Some(recorder) = run.recorder.as_mut() {
+                            let _ = recorder.emit(other.clone());
+                        }
                     }
                     self.keep(other);
                 }
