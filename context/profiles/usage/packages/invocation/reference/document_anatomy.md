@@ -303,7 +303,11 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 
 `goto` returns when the page's `load` event fires and fails on an error
 status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
-so no later read ever answers an error page's content.
+so no later read ever answers an error page's content. That holds for
+an error page with a body of its own, such as a site's styled 404 or a
+proxy's block page, as much as for an empty answer: the status of the
+document the navigation landed on is read after the load, and an
+http(s) document whose status cannot be observed fails the same way.
 
 `scroll` moves its target, or the window when it names none. With
 `to=top` or `to=bottom` it moves the target's own content to that end;
