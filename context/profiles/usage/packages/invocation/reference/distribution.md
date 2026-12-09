@@ -25,7 +25,12 @@ install -m 0755 target/release/webprobe "${HOME}/.local/bin/webprobe"
 The version the binary answers is the repository's own version:
 `webprobe --version` prints the version relmap reports for the
 webprobe component when the build could ask a relmap, else the Cargo
-version.
+version, followed by the git commit it was built from as build metadata
+(`+g<12 hex>`, or `.g<12 hex>` after metadata the version already has).
+The commit is the HEAD of the source tree's own repository and does not
+reflect uncommitted changes; a build outside a git work tree prints the
+version alone. `webprobe --version --json`, the cache key and the other
+records carry the version without the commit.
 
 ## Releases and channels
 
@@ -53,7 +58,7 @@ Each archive holds `webprobe` at its top level and nothing else; it is
 built on a hosted runner of its own architecture, on the oldest Ubuntu
 image, so the binary asks for no newer glibc than that image has, and
 it is kept only when the binary unpacked from it answers `webprobe
---version` with the release's version. No musl archive is built: the
+--version` with the release's version and the commit it was built from. No musl archive is built: the
 browsers webprobe installs are glibc builds. No Homebrew tap exists;
 until the owner creates one, installation is from source or from an
 archive.

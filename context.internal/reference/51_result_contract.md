@@ -306,7 +306,7 @@ Preimage: UTF-8 bytes, each line ending in `\n`, in this order.
 
 ```
 webprobe-cache-key/1
-webprobe <webprobe version, as `webprobe --version` prints it>
+webprobe <webprobe version, as `webprobe --version --json` prints it: the presented version, without the commit `webprobe --version` appends>
 document <sha256 hex of the document bytes: stdin for `run`, the `kdl` string for a session `run`>
 schema <hello.schema, verbatim>
 browser <class> <engine> <version> <variant or ->

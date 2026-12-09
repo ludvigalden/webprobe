@@ -189,10 +189,18 @@ pub(crate) const PRESENTED_VERSION: &str = match option_env!("WEBPROBE_PRESENTED
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// What `--version` prints: the presented version, and when the build
+/// could name the commit it was made from, that commit as build metadata.
+/// Cache keys and the JSON forms use the presented version alone.
+pub(crate) const BUILD_VERSION: &str = match option_env!("WEBPROBE_BUILD_VERSION") {
+    Some(version) => version,
+    None => PRESENTED_VERSION,
+};
+
 #[derive(Parser)]
 #[command(
     name = "webprobe",
-    version = PRESENTED_VERSION,
+    version = BUILD_VERSION,
     about = "Run a KDL probe document against a leased browser"
 )]
 struct Cli {
