@@ -1,0 +1,16 @@
+change version-names-commit {
+    summary "Name the git commit a webprobe build was made from in --version"
+    category changed
+    impact public
+    touches "context" "context.internal" "tools/webprobe"
+    commit "7080c43770b2b30bb4c6ab0cea601d77dc890be0"
+    detail """
+        webprobe --version now ends in the commit the binary was built from, as SemVer \
+        build metadata: +g<12 hex>, or .g<12 hex> after metadata the version already \
+        has. The commit is HEAD of the source tree's own repository and does not \
+        reflect uncommitted changes; a build outside a git work tree prints the \
+        version unchanged. Only the --version line names the commit: --version --json \
+        and the cache key use the presented version, and the hello event and the HAR \
+        creator keep the versions they carried.
+        """
+}
