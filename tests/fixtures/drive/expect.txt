@@ -194,6 +194,11 @@ exec-retry-timeout               mode=exec doc=retry-timeout class=light exit=3 
 # ever finds exhausts the bound and names the last miss.
 exec-retry-absent-light          mode=exec doc=retry-absent class=light exit=0 page=waits.html
 exec-retry-absent-full           mode=exec doc=retry-absent class=full exit=0 page=waits.html
+# A target with no offset is scrolled into view; `to=` moves the
+# target's own content, alike under both classes.
+exec-scroll-into-view-full       mode=exec doc=scroll-into-view class=full exit=0 page=scroll.html
+exec-scroll-container-to-light   mode=exec doc=scroll-container-to exit=0 page=scroll.html
+exec-scroll-container-to-full    mode=exec doc=scroll-container-to class=full exit=0 page=scroll.html
 exec-retry-absent-never          mode=exec doc=retry-absent-never class=light exit=3 codes=bound-exhausted page=waits.html stdout=has no attribute
 # The `timeout run-ms` whole-run deadline: armed at the lease grant,
 # so the queue wait never consumes it. A budget the waits outlast ends

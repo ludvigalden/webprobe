@@ -1,0 +1,14 @@
+// A `scroll` with `to=` moves its target's own content: the scroll
+// container goes to its bottom, under both classes alike, and the
+// window stays where it was.
+probe "scroll-container-to" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        scroll "css=#box" to=bottom
+        wait "text=\"moved\"" visible
+        text "css=#far-seen" as=far
+        expect "${far}" eq "unseen" label="the window did not move"
+    }
+}

@@ -1948,6 +1948,17 @@ impl BrowserDriver for CdpPage {
         } else {
             self.gate(Capability::Dom)?;
         }
+        // A target with no offset and no end is scrolled into view, as
+        // the engine backends do: the target is the thing to bring on
+        // screen, not a scroller to move by nothing.
+        if let Some(target) = &scroll.target
+            && scroll.x.is_none()
+            && scroll.y.is_none()
+            && scroll.to.is_none()
+        {
+            self.scroll_into_view(target)?;
+            return Ok(format!("scrolled {target} into view"));
+        }
         if let Some(target) = &scroll.target
             && (self.is_ax(target) || self.is_dom(target))
         {

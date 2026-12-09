@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><title>scroll</title>
+<style>#box{height:100px;overflow:auto}#box div{height:1000px}#spacer{height:3000px}</style></head>
+<body>
+<div id="box"><div>tall content</div></div>
+<p id="box-top">0</p>
+<p id="far-seen">unseen</p>
+<div id="spacer"></div>
+<p id="far">the far paragraph</p>
+<script>
+const box = document.getElementById('box');
+box.addEventListener('scroll', () => {
+  document.getElementById('box-top').textContent = box.scrollTop > 0 ? 'moved' : '0';
+});
+window.addEventListener('scroll', () => {
+  const r = document.getElementById('far').getBoundingClientRect();
+  if (r.top < window.innerHeight && r.bottom > 0) document.getElementById('far-seen').textContent = 'seen';
+});
+</script>
+</body></html>

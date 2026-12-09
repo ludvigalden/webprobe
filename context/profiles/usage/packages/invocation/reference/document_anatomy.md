@@ -305,6 +305,32 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
 so no later read ever answers an error page's content.
 
+`scroll` moves its target, or the window when it names none. With
+`to=top` or `to=bottom` it moves the target's own content to that end;
+with `x=` and `y=` it scrolls the target by that many pixels (full
+only). A `scroll` that names a target and neither brings the target
+into view, centred where the page can scroll that far:
+
+```kdl
+scroll "testid=load-more-sentinel"      // into view
+scroll "css=.chat-log" to=bottom        // the container's own content
+scroll to=bottom                        // the window
+```
+
+An infinite list loads its next page when its sentinel comes into
+view, and the sentinel moves below the fold again once the page has
+grown, so scroll it in a `repeat` until the list says it has ended,
+with a condition wait in each pass:
+
+```kdl
+repeat 10 {
+    scroll "testid=load-more-sentinel"
+    wait-network-idle quiet-ms=400
+    count "text=\"End of list\"" as=ended
+    until "${ended}" eq 1
+}
+```
+
 A page that sets no `viewport` runs at the browser's own default
 window, which is narrow on full: the managed chromium opens at about
 780 × 437 CSS pixels, below the width where many sites switch to their
