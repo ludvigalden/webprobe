@@ -416,6 +416,12 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("cancel="))
                 .map(str::to_owned)
                 .unwrap_or_default(),
+            cancel_on: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("cancel_on="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
             prompt_ms: row
                 .options
                 .iter()
@@ -763,6 +769,11 @@ struct Case {
     /// that command, the harness writes the cancel mid-run, as a
     /// client cancelling an overlong wait would.
     cancel: String,
+    /// The wire event of the cancelled command that releases the cancel
+    /// (`cancel_on=provider_call`); empty means its `accepted` plus a
+    /// short delay. A case whose wait only starts after a real
+    /// browser's navigation cannot rely on a delay to land in it.
+    cancel_on: String,
     /// The bound, in ms, the interrupted result's duration must not
     /// exceed: promptness against the cancelled wait's own timeout.
     prompt_ms: Option<u64>,
@@ -4400,6 +4411,12 @@ fn session_case(
             .ok_or("the session's stdout is not piped")?;
         let answer = case.provide.clone();
         let cancel_target = case.cancel.clone();
+        let cancel_event = if case.cancel_on.is_empty() {
+            "accepted".to_owned()
+        } else {
+            case.cancel_on.clone()
+        };
+        let cancel_delay = if case.cancel_on.is_empty() { 500 } else { 0 };
         let writer = std::sync::Arc::clone(&shared);
         let read = thread::spawn(move || {
             let mut text = String::new();
@@ -4424,15 +4441,17 @@ fn session_case(
                             }
                         }
                         if !cancel_target.is_empty()
-                            && line.contains("\"type\":\"accepted\"")
+                            && line.contains(&format!("\"type\":\"{cancel_event}\""))
                             && let Ok(value) = serde_json::from_str::<Value>(line.trim())
                             && value.get("id").and_then(Value::as_str)
                                 == Some(cancel_target.as_str())
                         {
-                            // The delay puts the cancel past the
-                            // command's start, into its long wait —
-                            // never before the running state is set.
-                            thread::sleep(Duration::from_millis(500));
+                            // Without `cancel_on`, the delay puts the
+                            // cancel past the command's start, into
+                            // its long wait. With it, the named event
+                            // (a `provider_call`) is proof the wait
+                            // began, so no delay is needed.
+                            thread::sleep(Duration::from_millis(cancel_delay));
                             let cancel = format!(
                                 "{{\"v\":1,\"id\":\"{cancel_target}-cancel\",\
                                  \"type\":\"cancel\",\"target\":\"{cancel_target}\"}}\n"
