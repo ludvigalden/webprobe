@@ -219,8 +219,8 @@ and webkit are refused `engine-lacks-capability`.
 
 Under `class light` the proxy is lightpanda's `--http-proxy`, one per
 run (light runs one browser per run). Only `http://host:port` is
-accepted: an `https://` proxy is not built into lightpanda and is
-refused `proxy-invalid`. The bypass goes to the browser's libcurl as
+accepted: no recorded probe has lightpanda reach an `https://` proxy
+(its option is `--http-proxy`), so one is refused `proxy-invalid`. The bypass goes to the browser's libcurl as
 `NO_PROXY`, set in its environment beside `localhost`, `.localhost`,
 `127.0.0.0/8` and `::1`, which are always direct (`--map-host` is
 refused under light, so no mapped name reaches it). libcurl matches a
