@@ -311,7 +311,7 @@ fn managed(kind: &str, class: Class, label: &'static str) -> Result<Browser, Str
     })
 }
 
-/// A managed lightpanda install's browser: the verified 1.0.4 the
+/// A managed lightpanda install's browser: the verified 1.0.7 the
 /// light class resolves by default.
 fn managed_lightpanda() -> Result<Browser, String> {
     managed("lightpanda", Class::Light, "managed")

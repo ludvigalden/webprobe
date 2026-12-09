@@ -74,7 +74,8 @@ exec-locator-unparseable         mode=exec doc=locator-unparseable exit=3 codes=
 # client-side, label restricted to the labellable roles, the ordinal in
 # document order. Both classes run them: the cross-class comparison
 # passed with zero resolution differences on the journey locator set,
-# so the light class carries them verified (managed lightpanda 1.0.4).
+# so the light class carries them verified (managed lightpanda 1.0.4,
+# again at 1.0.7).
 exec-ax-locators-full            mode=exec doc=ax-locators class=full exit=0 page=ax.html
 exec-ax-locators-light           mode=exec doc=ax-locators class=light exit=0 page=ax.html
 exec-ax-zero-full                mode=exec doc=ax-zero class=full exit=3 codes=locator-zero page=ax.html
@@ -462,8 +463,8 @@ exec-guard-external-leak-full    mode=exec doc=guard-external-leak class=full ex
 # journey witnesses the emulated scheme and viewport in the page's own
 # media queries.
 exec-context-jar-full             mode=exec doc=context-jar class=full exit=0 serves=1
-# Two pages live at once in one context on the light class (1.0.4
-# grants concurrent targets with per-target event routing), the same
+# Two pages live at once in one context on the light class (1.0.4 and
+# 1.0.7 grant concurrent targets with per-target event routing), the same
 # shared-jar journey as the full row.
 exec-context-jar-light            mode=exec doc=context-jar exit=0 serves=1
 # The jar's write side on both classes: set-cookie before a navigation,
@@ -479,7 +480,7 @@ exec-fields-record-fail          mode=exec doc=fields-record-fail exit=1 serves=
 exec-light-sequential-light       mode=exec doc=light-sequential exit=0 serves=1
 exec-network-full                 mode=exec doc=network class=full exit=0 serves=1
 # The same network journey on light: the driver's router fulfils the
-# absent script there too (FetchRouting, 1.0.4), and an aborted route
+# absent script there too (FetchRouting, 1.0.4 and 1.0.7), and an aborted route
 # leaves the marker untouched.
 exec-network-light                mode=exec doc=network exit=0 serves=1
 exec-route-abort-light            mode=exec doc=route-abort-light exit=0 serves=1
@@ -573,6 +574,13 @@ exec-popup-stray-full             mode=exec doc=popup-stray class=full exit=0 se
 exec-popup-setup-full             mode=exec doc=popup-setup class=full exit=0 serves=1
 exec-popup-light-limit            mode=exec doc=popup-light exit=0 serves=1 limits=popups-unobservable-on-light
 exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves=1
+# The emulated time zone, read back through the page's own
+# Intl.DateTimeFormat().resolvedOptions().timeZone on both classes:
+# lightpanda applies it under `serve --cdp-allow-timezone-override`
+# (managed lightpanda 1.0.7), process-wide, and the driver keeps each
+# page and context to its own zone.
+exec-timezone-full                mode=exec doc=timezone class=full exit=0 serves=1
+exec-timezone-light               mode=exec doc=timezone exit=0 serves=1
 # The full-only reads, capture and eval vocabulary (the F-E1
 # counter-case included). The read journey checks computed style
 # against the browser's own reported values, the box in css pixels,

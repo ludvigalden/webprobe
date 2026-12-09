@@ -2,7 +2,7 @@ probe "b" {
     class light
     page {
         goto "https://a.test/"
-        emulate javascript=#false locale="sv-SE" timezone="Europe/Stockholm"
+        emulate javascript=#false locale="sv-SE"
         expect "1" eq 1
     }
 }

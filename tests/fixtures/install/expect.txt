@@ -168,8 +168,8 @@ trust-file-missing     4  manifest=none trust=file-missing code=browser-install-
 trust-file-no-cert     4  manifest=none trust=file-no-cert code=browser-install-missing stderr="it holds no PEM certificate" nofile=@ROOT@
 trust-dir-missing      4  manifest=none trust=dir-missing code=browser-install-missing stderr="SSL_CERT_DIR names" nofile=@ROOT@
 trust-dir-no-cert      4  manifest=none trust=dir-no-cert code=browser-install-missing stderr="SSL_CERT_DIR names no PEM certificate" nofile=@ROOT@
-trust-file-taken       4  manifest=none args="browsers install --lightpanda" trust=file-pem code=browser-install-missing stderr="GET https://github.com/lightpanda-io/browser/releases/download/" absent=lightpanda/1.0.4
-trust-dir-taken        4  manifest=none args="browsers install --lightpanda" trust=dir-pem code=browser-install-missing stderr="GET https://github.com/lightpanda-io/browser/releases/download/" absent=lightpanda/1.0.4
+trust-file-taken       4  manifest=none args="browsers install --lightpanda" trust=file-pem code=browser-install-missing stderr="GET https://github.com/lightpanda-io/browser/releases/download/" absent=lightpanda/1.0.7
+trust-dir-taken        4  manifest=none args="browsers install --lightpanda" trust=dir-pem code=browser-install-missing stderr="GET https://github.com/lightpanda-io/browser/releases/download/" absent=lightpanda/1.0.7
 trust-local-unread     0  entry=lightpanda/1.0.2/lightpanda-good args="browsers install --lightpanda" trust=file-missing installed=lightpanda/1.0.2 current=lightpanda/1.0.2
 
 # Listing.
@@ -237,7 +237,7 @@ doctor-ledger-file       4  ledger=file args="doctor" code=ledger-unusable stdou
 doctor-override-ok       0  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 pre=exe:@SCRATCH@/bin/lightpanda args="doctor --light-binary @SCRATCH@/bin/lightpanda" stdout="ok override:light: --light-binary" stdout="with sha256 "
 doctor-launch            0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:1.0.2 args="doctor --launch" stdout="ok launch:chromium/2.0.0.1: probe grant " stdout="ok launch:lightpanda/1.0.2: probe grant " stdout="Google Chrome for Testing 2.0.0.1"
 doctor-relmap-absent     0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:1.0.2 args="doctor" stdout="ok relmap: not found (RELMAP_BIN unset, no relmap on PATH); a run with no override uses the managed install" stdout="0 fail"
-doctor-served            0  relmap=served args="doctor" stdout="ok relmap: RELMAP_BIN names" stdout="ok served:full: webprobe-browsers.chrome 156.0.8078.73 is served at" stdout="ok served:light: webprobe-browsers.lightpanda 1.0.4 is served at" stdout="ok current:chromium: absent: no chromium is installed; the build relmap serves is used instead" stdout="ok current:lightpanda: absent: no lightpanda is installed; the build relmap serves is used instead" stdout="0 fail"
+doctor-served            0  relmap=served args="doctor" stdout="ok relmap: RELMAP_BIN names" stdout="ok served:full: webprobe-browsers.chrome 156.0.8078.73 is served at" stdout="ok served:light: webprobe-browsers.lightpanda 1.0.7 is served at" stdout="ok current:chromium: absent: no chromium is installed; the build relmap serves is used instead" stdout="ok current:lightpanda: absent: no lightpanda is installed; the build relmap serves is used instead" stdout="0 fail"
 doctor-served-installable 0 relmap=installable args="doctor" stdout="ok served:full: webprobe-browsers.chrome is installable (not in the store (no-install)); a run has relmap install it first" stdout="ok current:chromium: absent" stdout="0 fail"
 doctor-served-refused    4  entry=chromium/2.0.0.1/chrome-good pre=install:2.0.0.1 relmap=refused args="doctor" code=browser-served-refused stdout="fail served:full browser-served-refused" stdout="no other build is used in its place" stdout="ok install:chromium/2.0.0.1: verified"
 doctor-served-override   0  relmap=refused pre=exe:@SCRATCH@/bin/chrome pre=exe:@SCRATCH@/bin/lightpanda args="doctor --browser-path @SCRATCH@/bin/chrome --light-binary @SCRATCH@/bin/lightpanda" stdout="ok served:full: webprobe-browsers.chrome not asked: an override is given" stdout="ok served:light: webprobe-browsers.lightpanda not asked" stdout="0 fail"
@@ -311,7 +311,7 @@ warm-no-relmap            4  args="warm --class light" code=lightpanda-missing s
 warm-no-relmap-full       4  args="warm --class full" code=browser-install-missing stderr="relmap is not found" stderr="no managed chromium is installed"
 warm-both-no-relmap       4  args="warm" code=lightpanda-missing stdout="warm light unavailable" stdout="warm full unavailable"
 warm-managed              0  entry=chromium/2.0.0.1/chrome-good entry=lightpanda/1.0.2/lightpanda-good pre=install:2.0.0.1 pre=install:1.0.2 args="warm" stdout="warm light ready: lightpanda 1.0.2 from managed" stdout="warm full ready: chromium 2.0.0.1 from managed"
-warm-served               0  relmap=served-install args="warm" stdout="warm light ready: lightpanda 1.0.4 from served" stdout="warm full ready: chromium 156.0.8078.73 from served"
+warm-served               0  relmap=served-install args="warm" stdout="warm light ready: lightpanda 1.0.7 from served" stdout="warm full ready: chromium 156.0.8078.73 from served"
 warm-refused              4  relmap=refused-install args="warm --class full" code=browser-served-refused stderr="no other build is used in its place"
 warm-relmap-gone          4  relmap=bin-missing args="warm --class light" code=browser-served-refused stderr="names no executable file"
 warm-json                 4  args="warm --class light --format json" code=lightpanda-missing stdout=infra stdout=lightpanda-missing

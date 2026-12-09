@@ -606,6 +606,14 @@ pub struct CdpPage {
     /// chromium agent it never sends, so a language-only identity sends
     /// this one beside the language.
     pub(crate) own_agent: Option<String>,
+    /// The time zone the current page emulates, `None` for the
+    /// browser's own.
+    pub(crate) zone: Option<String>,
+    /// The time zone the light browser process was last set to, `None`
+    /// for its own: lightpanda's override is process-wide, so the
+    /// driver moves it to the current page's own zone whenever a page
+    /// becomes current.
+    pub(crate) light_zone: Option<String>,
     /// The browser-process stance (certificate failures ignored) frozen
     /// at the first context a session opens; a later context asking for
     /// a different one is refused by name.
@@ -741,6 +749,8 @@ impl CdpPage {
             pending_policy: ContextPolicy::default(),
             proxy_auth: None,
             own_agent: None,
+            zone: None,
+            light_zone: None,
             process_stance: None,
             responses: None,
             download: None,

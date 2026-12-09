@@ -1,0 +1,39 @@
+// The emulated time zone as the page's own Intl reads it: a page that
+// declares one reads it, and a second page of the same context and a
+// page of the next context read the browser's own again. Lightpanda's
+// override is process-wide, so on light this row decides that the
+// driver keeps each page to its own zone, as chromium's per-page
+// override does.
+probe "timezone" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        page first {
+            goto "timezone.html"
+            click "css=#read"
+            text "css=#zone" as=own
+            expect "${own}" ne "none" label="the page read the browser's own zone"
+            expect "${own}" ne "Pacific/Chatham" label="the browser's own zone is not the declared one"
+            emulate timezone="Pacific/Chatham"
+            click "css=#read"
+            text "css=#zone" as=declared
+            expect "${declared}" eq "Pacific/Chatham" label="the page reads the declared zone"
+        }
+        page second {
+            goto "timezone.html"
+            click "css=#read"
+            text "css=#zone" as=second
+            expect "${second}" eq "${own}" label="a second page reads the browser's own zone"
+        }
+    }
+    context {
+        page {
+            goto "timezone.html"
+            click "css=#read"
+            text "css=#zone" as=later
+            expect "${later}" ne "none" label="the next context's page read a zone"
+            expect "${later}" ne "Pacific/Chatham" label="the next context reads the browser's own zone"
+        }
+    }
+}

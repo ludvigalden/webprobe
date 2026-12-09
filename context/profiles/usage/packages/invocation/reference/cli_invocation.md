@@ -464,7 +464,7 @@ it reports firefox.
   "lease": {"supported": true, "cgroup": "v2", "budget": {"mem_mib": 2735, "millicores": 1600},
             "cause": null, "remedy": null},
   "classes": {
-    "light": {"available": true, "source": "served", "engine": "lightpanda", "version": "1.0.4",
+    "light": {"available": true, "source": "served", "engine": "lightpanda", "version": "1.0.7",
               "variant": null, "download_bytes": null, "cause": null},
     "full": {"available": false, "source": "installable", "engine": "chromium", "version": "156.0.8078.73",
              "variant": "full", "download_bytes": 201336602, "cause": null, "other_engines": []}
