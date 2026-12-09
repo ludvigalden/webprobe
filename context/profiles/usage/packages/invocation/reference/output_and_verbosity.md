@@ -264,5 +264,13 @@ final vault at the end). When a command binds a secret that equals text
 an earlier wire line carried, the transcript is rewritten without it,
 the command fails (exit 1 for the session) and its `result` carries
 `leaked_earlier: <n>`, the number of wire lines that carried a form of
-it. Steps the init level keeps off the wire never count. A file
-withheld for the same reason loses its preview and inline value too.
+it. Steps the init level keeps off the wire never count; a `result`
+is on the wire at every level, so an inline capture it lists does. A
+file withheld for the same reason loses its preview and inline value
+too. Each command's document, kept in the run tree as
+`session/NNNN-<id>.kdl` (the path its `accepted` names), is written
+redacted against the secrets bound at that moment and rewritten
+redacted when a later command binds a secret it holds, so no file of
+the tree keeps the value. A document that cannot be redacted is removed
+instead, and the command (or, at the end, the session) ends as
+infrastructure with `redaction-failed`, naming it as withheld.
