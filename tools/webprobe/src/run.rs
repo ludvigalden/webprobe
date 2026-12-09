@@ -472,16 +472,7 @@ fn launched(
                 "--map-host cannot reach the browser the `lighthouse` step at {}:{}:{} runs \
                  itself, so a mapped hostname would resolve outside the mapping there; nothing \
                  is launched",
-                if site
-                    .path
-                    .ends_with(&format!(".webprobe-input-{}.kdl", accepted.tree.id()))
-                {
-                    "<stdin>"
-                } else {
-                    site.path.as_str()
-                },
-                site.line,
-                site.column
+                site.path, site.line, site.column
             )));
         }
         let records = policy

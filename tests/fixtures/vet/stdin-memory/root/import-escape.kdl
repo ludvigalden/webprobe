@@ -1,0 +1,7 @@
+probe "stdin-memory-escape" {
+    class light
+    import "../outside/escaped.kdl" as=x
+    page {
+        include x.go as=g
+    }
+}

@@ -1,0 +1,14 @@
+// A stdin document under a root: it imports a fragment, reads a host
+// file and takes a `--set` parameter. All three resolve against the
+// root although the document itself is never a file there.
+probe "stdin-memory" {
+    class light
+    import "frags/check.kdl" as=c
+    param label "unset"
+    read-file "data/note.txt" as=note
+    page {
+        include c.saved as=s
+        expect "${note}" contains "host"
+        expect "${label}" eq "given"
+    }
+}

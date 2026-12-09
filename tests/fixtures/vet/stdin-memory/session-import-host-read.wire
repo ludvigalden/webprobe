@@ -1,0 +1,10 @@
+# A session segment is read in memory like a stdin document: its import
+# and its host read resolve against the session's root, the segment
+# passes, and no `.webprobe-input-*` file is written (the case's
+# `root-unchanged=` also pins every other byte of the root).
+types hello,queue,lease,ready,accepted,result,summary
+statuses pass
+result#1 id="c2"
+result#1 exit_name="pass"
+accepted#1 path=~session/
+lacks .webprobe-input

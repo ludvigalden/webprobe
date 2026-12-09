@@ -1,0 +1,7 @@
+probe "stdin-memory-site" {
+    class light
+    page {
+        expect "1" eq 1
+        goto 5
+    }
+}

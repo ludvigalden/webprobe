@@ -15,7 +15,7 @@ use crate::tree::{At, Scalar};
 /// Check every import and host path; returns the import count.
 pub(super) fn check(lowering: &mut Lowering<'_, '_>, root: &Path) -> usize {
     let Some(root) = lowering.fs.canonicalize(root) else {
-        // The caller placed the read copy in the root, so it exists; a
+        // The document is anchored in the root, so it exists; a
         // root that no longer resolves contains nothing.
         let site = Site::new(&lowering.forest.docs[0].path, 1, 1);
         lowering.refusals.push(

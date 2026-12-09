@@ -250,7 +250,7 @@ pub enum LowerError {
 }
 
 /// Lower a reading that kdlith accepted. `root` is the document root the
-/// read copy sat in; imports and host paths must stay under it, as `fs`
+/// document is anchored in; imports and host paths must stay under it, as `fs`
 /// resolves them, and `serve` forms resolve through `fs` too. `light`
 /// is the light class's capability declaration, consulted only when the
 /// effective class is light. `command_line` is the class the command

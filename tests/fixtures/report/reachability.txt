@@ -23,8 +23,8 @@ row=3              binary                    drive=exec-locator-zero
 row=4              binary                    vet=input/over-cap drive=exec-crash-light
 row=5              binary                    drive=exec-vacuous
 row=6              binary                    vet=input/unknown-flag
-row=130            binary                    vet=interrupt/read-copy-sigint drive=exec-sigint-mid-run
-row=143            binary                    vet=interrupt/read-copy-sigterm drive=exec-sigterm-mid-run
+row=130            binary                    vet=run/queued-sigint drive=exec-sigint-mid-run
+row=143            binary                    vet=run/queued-sigterm drive=exec-sigterm-mid-run
 pair=6>2           binary                    vet=input/unknown-flag
 pair=6>130/143     binary                    vet=interrupt/usage-sigint
 pair=6>4           binary                    vet=input/bad-root-broken-state

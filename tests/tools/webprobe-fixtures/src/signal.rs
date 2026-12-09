@@ -22,12 +22,7 @@ const HELD_PIPE: usize = 4096;
 
 /// Run `command` to the case's hold point, send its signal, and collect
 /// what the child left.
-pub(crate) fn run(
-    mut command: Command,
-    case: &Case,
-    stdin: &[u8],
-    root: &Path,
-) -> Result<Output, String> {
+pub(crate) fn run(mut command: Command, case: &Case, stdin: &[u8]) -> Result<Output, String> {
     let signal = match case.option("signal") {
         Some("INT") => libc::SIGINT,
         Some("TERM") => libc::SIGTERM,
@@ -41,11 +36,9 @@ pub(crate) fn run(
     let held = match at {
         "stdout" | "stderr" if after.is_some() => Some(sized_pipe()?),
         "stdout" | "stderr" => Some(full_pipe()?),
-        "stdin" | "read-copy" => None,
+        "stdin" => None,
         other => {
-            return Err(format!(
-                "at={other:?} is not stdin, read-copy, stdout or stderr"
-            ));
+            return Err(format!("at={other:?} is not stdin, stdout or stderr"));
         }
     };
     let program = std::path::PathBuf::from(command.get_program());
@@ -121,12 +114,9 @@ pub(crate) fn run(
             "stderr" => wait_for(pid, "a blocked stderr write", || {
                 blocked_on(pid, "pipe_write", 2)
             }),
-            _ => hold_on_read_copy(pid, root),
+            other => Err(format!("at={other:?} has no hold")),
         }?;
         send(pid, signal)?;
-        if at == "read-copy" {
-            send(pid, libc::SIGCONT)?;
-        }
         Ok(())
     })();
     if let Err(why) = delivered {
@@ -385,41 +375,6 @@ fn alive(pid: libc::pid_t) -> bool {
             .unwrap_or("")
             .trim_start()
             .starts_with('Z')
-    })
-}
-
-/// Stop the child once its read copy exists in `root`, and confirm the
-/// copy is still there while it is stopped.
-fn hold_on_read_copy(pid: libc::pid_t, root: &Path) -> Result<(), String> {
-    wait_for(pid, "the read copy", || Ok(read_copy(root)))?;
-    send(pid, libc::SIGSTOP)?;
-    wait_for(pid, "the stopped state", || Ok(stopped(pid)))?;
-    if read_copy(root) {
-        Ok(())
-    } else {
-        let _ = send(pid, libc::SIGCONT);
-        Err("the read copy was gone before the child stopped; the hold missed".to_owned())
-    }
-}
-
-fn read_copy(root: &Path) -> bool {
-    fs::read_dir(root).is_ok_and(|entries| {
-        entries.filter_map(Result::ok).any(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(".webprobe-input-")
-        })
-    })
-}
-
-fn stopped(pid: libc::pid_t) -> bool {
-    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-        stat.rsplit(')')
-            .next()
-            .unwrap_or("")
-            .trim_start()
-            .starts_with('T')
     })
 }
 

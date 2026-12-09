@@ -399,6 +399,7 @@ Every change in sections 1 through 7 adds a field, a key, a file or a code. None
 
 1. An inline capture over 1 MiB, or a run's inline captures summing over 8 MiB, succeeds today. After this change it exits 3 with `capture-too-large-inline`. The plan chose this ("refused, not truncated silently"). Any existing document this hits was already producing multi-megabyte event lines.
 2. `captures.ndjson` becomes a declared record file. Failing to write it is `persistence-failed` (exit 4) where today the run would pass. This is the same rule the other three record files already follow.
+3. `run.json` `read_copy` (the path and digest of the root-anchored file kdlith once read the stdin document from) is removed: the document is read in memory and no such file exists. No schema, contract or document listed the field; its digest is `input.sha256`.
 
 Byte-for-byte golden fixtures, such as `tests/fixtures/report/*` and `session/*.ndjson`, gain the new keys and must be regenerated in the same change. That is expected for additive keys and does not make the change breaking.
 

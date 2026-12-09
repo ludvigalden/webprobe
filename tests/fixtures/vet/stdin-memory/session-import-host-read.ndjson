@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"stdin-memory"}
+{"v":1,"id":"c2","type":"run","kdl":"import \"root/frags/check.kdl\" as=c\nread-file \"root/data/note.txt\" as=note\npage {\n    include c.saved as=s\n    expect \"${note}\" contains \"host\" label=\"the host file read through the root\"\n}"}
+{"v":1,"id":"c3","type":"close"}

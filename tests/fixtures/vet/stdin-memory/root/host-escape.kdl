@@ -1,0 +1,7 @@
+probe "stdin-memory-host-escape" {
+    class light
+    read-file "../outside/secret.txt" as=t
+    page {
+        expect "${t}" ne ""
+    }
+}

@@ -1,0 +1,9 @@
+# A session whose init names the root: the segment is read in memory
+# and its import and host read resolve against that root, the segment
+# passes, and no `.webprobe-input-*` file is written.
+types hello,queue,lease,ready,accepted,result,summary
+statuses pass
+result#1 id="c2"
+result#1 exit_name="pass"
+accepted#1 path=~session/
+lacks .webprobe-input
