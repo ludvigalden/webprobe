@@ -10,6 +10,10 @@
 # cannot read an execute bit, it must instead be refused as
 # `serve-command-missing`. Written by:
 #   webprobe-vet-cases --corpus tests/fixtures/vet --compat schema-compat
+append/paginated.kdl exit=0 | needs []
+append/extract-append-only.kdl exit=0 | needs []
+append/each-append.kdl exit=0 | needs []
+append/fragment-append.kdl exit=0 | needs []
 bounds/cap-at-default.kdl exit=2 | KDLITH-BND012 <stdin>:2:5 wait-cap violates bound ms min 1001 max 5000 of WaitCap: ms holds 1000, outside the bound | needs []
 bounds/cap-over-ceiling.kdl exit=2 | KDLITH-BND012 <stdin>:2:5 wait-cap violates bound ms min 1001 max 5000 of WaitCap: ms holds 5001, outside the bound | needs []
 bounds/wait-hex-over-ceiling.kdl exit=2 | KDLITH-BND012 <stdin>:3:9 wait-at-least violates bound ms max 5000 of WaitAtLeast: ms holds 0x1771, outside the bound | needs []
@@ -75,6 +79,7 @@ contract/plan-codes-truncate ELIDED not a vet row: compares the build's own code
 contract/report-codes-rename ELIDED not a vet row: compares the build's own code tables with the committed lists
 contract/report-codes-truncate ELIDED not a vet row: compares the build's own code tables with the committed lists
 contract/exit-codes-rename ELIDED not a vet row: compares the build's own code tables with the committed lists
+contract/next-page-copy ELIDED not a vet row: compares the build's own code tables with the committed lists
 fault/mint-entropy.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/mint-clock.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/probe-pressure.kdl ELIDED the binary's reservation probe failing in a private mount namespace: the library takes its budget from the host
@@ -164,18 +169,18 @@ records/refusal-unpersisted exit=2 | secret-literal <stdin>:2:5 secret `t000` ha
 refusals/axis-not-literal.kdl exit=2 | axis-not-literal <stdin>:6:9 `axis size` writes a ${…} value, so the cell set is not known before the lease | needs []
 refusals/animations-under-light.kdl exit=2 | full-only-under-light <stdin>:5:9 `wait-animations-settled` in this form needs `animations`, which the light class does not have; the document declares `class light` | needs []
 refusals/capture-only.kdl exit=2 | static-vacuous <stdin>:1:1 the document has no check site after expansion, so no run of it can pass | needs []
-refusals/extract-no-capture.kdl exit=2 | extract-no-capture <stdin>:1:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-optional-capture-only.kdl exit=2 | extract-no-capture <stdin>:1:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-include-no-capture.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-no-capture.kdl exit=2 | extract-no-capture <stdin>:1:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-optional-capture-only.kdl exit=2 | extract-no-capture <stdin>:1:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-include-no-capture.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
 refusals/extract-purpose-repeated.kdl exit=2 | header-repeated <stdin>:4:5 `purpose` is written more than once in the header | needs []
 refusals/extract-check-purpose-no-capture.kdl exit=2 | static-vacuous <stdin>:3:1 the document has no check site after expansion, so no run of it can pass | needs []
-refusals/extract-screenshot-no-as.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-http-no-save-body.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-goto-as-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-eval-as-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-response-as-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-console-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
-refusals/extract-environmental-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-screenshot-no-as.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-http-no-save-body.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-goto-as-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-eval-as-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-response-as-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-console-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
+refusals/extract-environmental-only.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | needs []
 refusals/extract-without-reason.kdl exit=2 | extract-without-reason <stdin>:4:5 `purpose extract` needs a `reason=\"…\"` saying why the document captures instead of checking | needs []
 refusals/min-with-optional.kdl exit=2 | optional-not-applicable <stdin>:7:9 `count` always yields a value, so `optional=#true` has no absence to absorb | needs []
 refusals/client-cert-light.kdl exit=2 | full-only-under-light <stdin>:4:9 `client-cert` in this form needs `client-cert`, which the light class does not have; the document declares `class light` | needs []
@@ -330,6 +335,26 @@ refusals/proxy-userinfo.kdl exit=2 | proxy-credentials-literal <stdin>:3:9 the p
 refusals/proxy-credentials-literal.kdl exit=2 | proxy-credentials-literal <stdin>:3:9 the proxy `credentials=` is not exactly `${NAME}` of a header `param` marked `secret=#true`; a credential reaches the browser only through a secret param | needs []
 refusals/proxy-credentials-plain-param.kdl exit=2 | proxy-credentials-literal <stdin>:4:9 the proxy `credentials=` is not exactly `${NAME}` of a header `param` marked `secret=#true`; a credential reaches the browser only through a secret param | needs []
 refusals/proxy-process-mismatch.kdl exit=2 | process-option-mismatch <stdin>:9:5 every context of a run shares one browser process, so `persistent-profile`, `extension`, `force-extension`, `client-cert`, `ignore-https-errors` and `proxy` must be identical in each | needs []
+refusals/append-limit-missing.kdl exit=2 | append-limit-missing <stdin>:8:13 `list … append-to=all` names no `append-limit=`: an accumulation is always bounded | needs []
+refusals/append-limit-zero.kdl exit=2 | append-limit-range <stdin>:8:13 `append-limit=0` is outside 1..=10000, the loop ceiling | needs []
+refusals/append-limit-over-ceiling.kdl exit=2 | append-limit-range <stdin>:8:13 `append-limit=10001` is outside 1..=10000, the loop ceiling | needs []
+refusals/append-outside-loop.kdl exit=2 | append-outside-loop <stdin>:8:9 `list … append-to=all` accumulates across iterations, but it stands in no `repeat` or `each` | needs []
+refusals/append-in-retry.kdl exit=2 | append-outside-loop <stdin>:9:13 `list … append-to=all` accumulates across iterations, but it stands in no `repeat` or `each` | needs []
+refusals/append-rebinding-set.kdl exit=2 | rebinding <stdin>:9:13 `append-to=all` names a binding that is already bound in this scope or an enclosing one, and is not an accumulation | needs []
+refusals/append-rebinding-list.kdl exit=2 | rebinding <stdin>:11:13 `append-to=all` names a binding that is already bound in this scope or an enclosing one, and is not an accumulation | needs []
+refusals/append-rebinding-param.kdl exit=2 | rebinding <stdin>:9:13 `append-to=all` names a binding that is already bound in this scope or an enclosing one, and is not an accumulation | needs []
+refusals/append-rebinding-as.kdl exit=2 | rebinding <stdin>:8:13 `all` is already bound in this scope or an enclosing one | needs []
+refusals/append-shape-fields.kdl exit=2 | append-shape <stdin>:12:13 `append-to=all` rows have the fields (name), but the read at line 8 appends the fields (name, sku) to the same name | needs []
+refusals/append-shape-no-fields.kdl exit=2 | append-shape <stdin>:9:13 `list … append-to=all` has no `field` rows: an accumulation holds records, not live element handles | needs []
+refusals/append-bound-mismatch.kdl exit=2 | append-bound-mismatch <stdin>:11:13 `append-to=all` declares a different `append-limit=` or `append-overflow=` than the read at line 8 | needs []
+refusals/append-option-orphan.kdl exit=2 | append-option-orphan <stdin>:8:13 `list … append-limit=` without `append-to=`: there is no accumulation to bound | append-option-orphan <stdin>:8:13 `list … append-overflow=` without `append-to=`: there is no accumulation to bound | needs []
+refusals/append-bound-secret.kdl exit=2 | append-bound-mismatch <stdin>:14:13 `append-to=all` declares a different `secret=` or `save=` than the read at line 11: one accumulation is one capture, secret or not and saved or not | needs []
+refusals/append-bound-save.kdl exit=2 | append-bound-mismatch <stdin>:13:13 `append-to=all` declares a different `secret=` or `save=` than the read at line 10: one accumulation is one capture, secret or not and saved or not | needs []
+refusals/append-in-repeat-retry.kdl exit=2 | append-outside-loop <stdin>:14:17 `list … append-to=all` stands in a `retry-until` inside the loop that would own the accumulation, and a `retry-until` polls one state and does not iterate | needs []
+refusals/append-owner-split.kdl exit=2 | append-owner-split <stdin>:16:13 `append-to=all` is also appended by the read at line 11, which stands in another loop: every read appending to one name must stand in the same outermost `repeat` or `each`, so the accumulation is recorded once | needs []
+refusals/append-fragment-top-level.kdl exit=2 | append-outside-loop frags/append-top.kdl:2:5 `list … append-to=all` accumulates across iterations, but it stands in no `repeat` or `each` | needs []
+refusals/append-save-secret.kdl exit=2 | capture-save-secret <stdin>:9:13 `list save=#true` with `secret=#true`: a secret capture is never written to a file | needs []
+refusals/extract-append-optional.kdl exit=2 | extract-no-capture <stdin>:2:1 `purpose extract` needs a required capture site after expansion (a read with `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them `optional`), so no run of it can capture anything | optional-not-applicable <stdin>:9:13 `list` always yields a value, so `optional=#true` has no absence to absorb | needs []
 run/stop-full exit=0 | needs []
 run/stop-light exit=0 | needs []
 run/refused exit=2 | opaque-under-light <stdin>:4:9 `init-script` runs opaque script, which the declared light class does not admit | needs []
@@ -444,6 +469,14 @@ run/proxy-env-malformed ELIDED a usage error: the binary's argument parser or a 
 run/proxy-env-and-set ELIDED a usage error: the binary's argument parser or a check in the binary refuses before or around vet, with no library surface
 run/proxy-env-short exit=0 | needs []
 run/proxy-missing-credential ELIDED a usage error: the binary's argument parser or a check in the binary refuses before or around vet, with no library surface
+run/append-catalog exit=0 | needs []
+run/append-catalog-include exit=0 | needs []
+run/append-catalog-fail exit=0 | needs []
+run/append-catalog-elide exit=0 | needs []
+run/append-catalog-secret exit=0 | needs []
+run/append-catalog-nested exit=0 | needs []
+run/append-catalog-each exit=0 | needs []
+run/append-catalog-fragments exit=0 | needs []
 schema/purpose-unknown.kdl exit=2 | KDLITH-BND008 <stdin>:3:13 purpose.purpose expects a member of PurposeKind, found string \"scrape\" | needs []
 schema/op-near-miss.kdl exit=2 | KDLITH-BND008 <stdin>:6:18 wait-url.op expects a member of Op, found string \"contain\" | needs []
 schema/op-unknown.kdl exit=2 | KDLITH-BND008 <stdin>:5:18 wait-url.op expects a member of Op, found string \"equals\" | needs []
@@ -480,6 +513,8 @@ schema/serve-csp-with-command.kdl exit=2 | KDLITH-BND011 <stdin>:2:5 serve viola
 schema/show-bad.kdl exit=2 | KDLITH-BND008 <stdin>:3:28 text.show expects a member of Show, found string \"path2\" | needs []
 schema/unit-prop.kdl exit=2 | KDLITH-BND005 <stdin>:3:36 property unit of expect is not bound | needs []
 schema/wait-no-reason.kdl exit=2 | KDLITH-BND004 <stdin>:3:9 wait-at-least is missing required reason | needs []
+schema/append-limit-negative.kdl exit=2 | KDLITH-BND003 <stdin>:8:46 list.append-limit expects U64, found number -1 | needs []
+schema/append-overflow-unknown.kdl exit=2 | KDLITH-BND008 <stdin>:8:62 list.append-overflow expects a member of Overflow, found string \"truncate\" | needs []
 session/hello.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/reset-isolation.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/reset-keep-jar.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
@@ -493,6 +528,9 @@ session/deadline-type.ndjson ELIDED not a document row: an NDJSON command stream
 session/cancel-unknown.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/deadline-last-step.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/deadline-provider.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/eof-before-init.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/init-csp-light.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/redacted-numbers.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 stdin-memory/vet-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/run-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/import-escape exit=2 | KDLITH-BND003 <stdin>:3:12 import.path expects HostPath, found string \"../outside/escaped.kdl\" | KDLITH-REF001 <stdin>:5:17 reference x.go in fragments held by include.fragment does not resolve | needs []
@@ -504,6 +542,7 @@ stdin-memory/link-host-read exit=2 | path-escapes-root <stdin>:3:5 \"link/secret
 stdin-memory/header-root exit=0 | needs [read-file:data/note.txt]
 stdin-memory/session-init-root.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 accept/archive-scrape.kdl exit=0 | needs []
+accept/append-pages.kdl exit=0 | needs []
 accept/extract-only.kdl exit=0 | needs []
 accept/extract-capture-in-branch.kdl exit=0 | needs []
 accept/extract-capture-via-include.kdl exit=0 | needs []
