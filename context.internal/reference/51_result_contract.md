@@ -405,6 +405,8 @@ Every change in sections 1 through 7 adds a field, a key, a file or a code. None
 2. `captures.ndjson` becomes a declared record file. Failing to write it is `persistence-failed` (exit 4) where today the run would pass. This is the same rule the other three record files already follow.
 3. `run.json` `read_copy` (the path and digest of the root-anchored file kdlith once read the stdin document from) is removed: the document is read in memory and no such file exists. No schema, contract or document listed the field; its digest is `input.sha256`.
 
+The session wire's keys are published as `contracts/webprobe-session-1.schema.json`: within `/1` it gains optional fields and event types and never sets `additionalProperties: false` on an outbound object, so a reader that validates with it ignores unknown keys. `#/$defs/out` names the event types it knows, each branch pinned by its `type` constant; a reader skips an event of a type it does not name and validates the rest. Its outbound enum-like fields (`result.status`, `result.code`, `summary.end`, `summary.exit_code`, `step.status` and the rest) are typed as plain strings or integers, with the values published so far in `#/$defs/*_known`: a new value is additive, and a reader treats one it does not know as other. Every outbound value after `hello` passes the secret redaction, so a number whose literal is a bound secret's form arrives as the string `«secret:<name>»`, which the schema admits wherever an outbound integer stands. A new session key or value is added to the schema in the same change; the fixtures lane holds every line the binary writes in its browser-free session cases to the schema.
+
 Byte-for-byte golden fixtures, such as `tests/fixtures/report/*` and `session/*.ndjson`, gain the new keys and must be regenerated in the same change. That is expected for additive keys and does not make the change breaking.
 
 ---
@@ -591,10 +593,10 @@ Here `observed` is at most 512 bytes. In a session the same object arrives frame
 ### 11.4 Session `result` with meters (a `run` command after `reset`)
 
 ```json
-{"v":1,"seq":58,"type":"result","id":"c7","status":"pass","code":0,"duration_ms":812,"retryable":false,
+{"v":1,"seq":58,"type":"result","id":"c7","status":"pass","code":0,"exit_name":"pass","cancelled":false,"leaked_earlier":0,"duration_ms":812,"retryable":false,
  "counts":{"checks":{"executed":0,"ok":0,"fail":0,"warn":0,"error":0,"not_run":0}},
  "elisions":{"duration_waits":0,"optional_misses":0,"eval_uses":0,"matrix_cells_skipped":0},
- "bindings":[],"precedence_reason":"pass",
+ "bindings":[],"precedence_reason":"pass","withheld":[],
  "captures":[{"name":"main","kind":"html","step":"cmd:c7/page:main/3","seq":5,"rel":"captures/0004-main.html","sha256":"c01d…3b","bytes":88123,"inline":null,"media_type":"text/html; charset=utf-8","secret":false}],
  "meters":{"schema":1,"queued_ms":0,"queue_bypassed":0,"browser_wall_ms":1904,"command_wall_ms":812,
   "reservation":{"mem_mib":64,"millicores":300,"origin":"learned","cpu_origin":"default"},
@@ -627,6 +629,7 @@ This is a light-class session: lightpanda counts network events as chromium does
 | `drive/exec-meters-net.kdl` (fixture server, known payload; light and full) | `requests` exact, `bytes_in` within 5 %, `mem_mib_ms == reservation.mem_mib * browser_wall_ms`, `net_counted:"cdp-network-events"` |
 | `drive/exec-meters-origins.kdl` (20 origins) | 17 `by_origin` entries, the last `"other"`, and sums equal `net` totals |
 | `session/meters-per-command.ndjson` | the partition invariant (§4.3) holds exactly. `reset` has `captures:[]` and its own meters. |
+| `session/contract.txt`, `vet/session/contract.txt`, `session-contract/` (fixtures lane, `wire/*` cases) | every session fixture line meets or breaks `contracts/webprobe-session-1.schema.json` `#/$defs/in` as its row says; the corpus covers every outbound event type and meets `#/$defs/out`, its refused lines break it, each at the instance path and keyword `out-refused.txt` names. Every line of a vet `verb=session` case meets `#/$defs/out` (`redacted-numbers` with a count written as a redaction marker), and `hello` names the schema's title and published capabilities. A row's `refused=violation` holds exactly when the stream's own case exits 6. `wire/validator/fail-closed` holds the harness validator to refusing, at load, a schema with a fault anywhere (after a refusal, after a match, in a branch no value takes, in an unreferenced definition, in a keyword's value). |
 | `session/capture-artifacts.ndjson` | `init.capture_storage` is honoured. Step events carry previews. The `result.captures` paths are prefixed. The session `captures.ndjson` spans commands. |
 | `report/retryable/` (replay suite) | one case per exit row (§5 table) and one per override code; `retryable` appears on the verdict, in `run.json` and in the agent summary |
 | `report/cache-key/` | a golden preimage gives a golden `cache_key`. A secret `--set`, an `env` read, a provider step, `--map-host`, or a non-clean session command each give `null`. |

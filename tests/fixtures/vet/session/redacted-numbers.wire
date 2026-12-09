@@ -1,0 +1,17 @@
+# A numeric secret equal to a count the session writes: the stand-in's
+# synthetic traffic is 3300 bytes in, raised behind the first page's
+# `Network.enable`, after `ready`, and the run binds 3300 as a secret
+# before its page opens. Every count whose literal is 3300 is written
+# as the string marker from then on, and every line still meets the
+# wire contract, which admits the marker wherever a count stands.
+# (`run.json` in the run tree keeps the figure as a number, so this
+# case judges stdout alone, not `secret`.)
+types hello,ready,accepted,step,result,summary
+statuses pass
+ready meters.net.bytes_in=0
+result meters.net.bytes_in="«secret:pin»"
+result leaked_earlier=0
+summary meters.net.bytes_in="«secret:pin»"
+summary meters.net.requests=5
+summary end="close"
+lacks :3300

@@ -5,6 +5,7 @@ mod browser;
 pub mod cdpstub;
 mod contract;
 mod jar;
+mod jsonschema;
 mod lease;
 mod levels;
 mod manifest;
@@ -15,6 +16,7 @@ mod redaction;
 mod report;
 mod run;
 mod signal;
+mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -33,7 +35,8 @@ use crate::manifest::{Case, Coverage};
     about = "Run the vet, report and prune fixture suites",
     long_about = "Run the vet fixture suite against a built webprobe binary and \
         the report fixture suite against the built report replay tool, then \
-        the prune and pin suite against the same webprobe binary.\n\n\
+        the prune and pin suite against the same webprobe binary, and the \
+        session wire contract over every session fixture line.\n\n\
         Every case runs its binary once as a child process, with an empty \
         environment apart from PATH, TMPDIR, HOME, XDG_STATE_HOME and \
         WEBPROBE_LEDGER, all pointing into a per-case scratch directory \
@@ -78,9 +81,29 @@ struct Cli {
     schema: PathBuf,
     /// The directory of the committed contracts, the JSON Schemas of the
     /// formats webprobe exchanges, which the jar cases hold documents
-    /// and written jars to
+    /// and written jars to and the wire cases the session's lines
     #[arg(long, value_name = "DIR", default_value = "contracts")]
     contracts: PathBuf,
+    /// The drive suite's session streams, whose every line the wire
+    /// cases hold to the session contract
+    #[arg(long, value_name = "DIR", default_value = "tests/fixtures/session")]
+    session_suite: PathBuf,
+    /// The session wire's outbound corpus, lines the contract must
+    /// accept and lines it must refuse
+    #[arg(
+        long,
+        value_name = "DIR",
+        default_value = "tests/fixtures/session-contract"
+    )]
+    session_corpus: PathBuf,
+    /// The drive suite's expectation list, whose session rows name the
+    /// exit each session stream's case takes
+    #[arg(
+        long,
+        value_name = "PATH",
+        default_value = "tests/fixtures/drive/expect.txt"
+    )]
+    session_expect: PathBuf,
     /// The report fixture suite directory
     #[arg(long, value_name = "DIR", default_value = "tests/fixtures/report")]
     report_suite: PathBuf,
@@ -147,6 +170,17 @@ impl Selection {
     }
 }
 
+/// The committed contracts directory the run reads its schemas from.
+static CONTRACTS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Every committed contract schema, read afresh.
+pub(crate) fn contracts() -> Result<jsonschema::Registry, String> {
+    let dir = CONTRACTS
+        .get()
+        .ok_or_else(|| "the contracts directory was never named".to_owned())?;
+    jsonschema::Registry::load(dir)
+}
+
 /// Parse the arguments and run the suite.
 pub fn run() -> ExitCode {
     let cli = Cli::parse();
@@ -186,6 +220,14 @@ fn list(cli: &Cli) -> Result<(), String> {
     for name in prune::names(&cli.prune_suite)? {
         records.push((name, cli.prune_suite.join("expect.txt")));
     }
+    let dirs = wire::Dirs {
+        session: cli.session_suite.clone(),
+        session_exits: cli.session_expect.clone(),
+        vet_session: cli.suite.join("session"),
+        contracts: cli.contracts.clone(),
+        corpus: cli.session_corpus.clone(),
+    };
+    records.extend(wire::names(&dirs)?);
     let hello = serde_json::json!({
         "type": "hello",
         "protocol": 1,
@@ -235,7 +277,26 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         .contracts
         .canonicalize()
         .map_err(|error| format!("{}: {error}", cli.contracts.display()))?;
-    jar::use_contracts(contracts);
+    let _ = CONTRACTS.set(contracts.clone());
+    let session_suite = cli
+        .session_suite
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.session_suite.display()))?;
+    let session_exits = cli
+        .session_expect
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.session_expect.display()))?;
+    let session_corpus = cli
+        .session_corpus
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", cli.session_corpus.display()))?;
+    let wire_dirs = wire::Dirs {
+        session: session_suite,
+        session_exits,
+        vet_session: vet_suite.join("session"),
+        contracts,
+        corpus: session_corpus,
+    };
     if let Some(kdlith) = &cli.kdlith {
         let kdlith = kdlith
             .canonicalize()
@@ -288,6 +349,7 @@ fn suite(cli: &Cli) -> Result<bool, String> {
         let mut known: BTreeSet<String> = cases.iter().map(|case| case.name.clone()).collect();
         known.extend(report::names(&report_suite)?);
         known.extend(prune::names(&prune_suite)?);
+        known.extend(wire::names(&wire_dirs)?.into_iter().map(|(name, _)| name));
         known.insert(PRUNE_GROUP.to_owned());
         if let Some(unknown) = names.iter().find(|name| !known.contains(*name)) {
             return Err(format!("no suite holds a case {unknown}"));
@@ -341,8 +403,10 @@ fn suite(cli: &Cli) -> Result<bool, String> {
     failures.extend(report.failures);
     let pruned = prune::suite(&binary, &prune_suite, &selection, &scratch, cli.keep)?;
     failures.extend(pruned.failures);
-    let total = selected.len() + report.selected + pruned.selected;
-    let passed = passed + report.passed + pruned.passed;
+    let wired = wire::suite(&wire_dirs, &selection)?;
+    failures.extend(wired.failures);
+    let total = selected.len() + report.selected + pruned.selected + wired.selected;
+    let passed = passed + report.passed + pruned.passed + wired.passed;
     if total == 0 {
         failures.push("zero cases selected; an empty run is never a pass".to_owned());
     }

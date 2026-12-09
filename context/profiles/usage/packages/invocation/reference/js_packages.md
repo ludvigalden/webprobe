@@ -75,7 +75,9 @@ reading files that need custom parsing, querying a database, running a
 host program, polling an inbox.
 
 The wire is NDJSON: commands on stdin, events on stdout, human
-diagnostics on stderr.
+diagnostics on stderr. Its contract, the JSON Schema of every line in
+and out (`contracts/webprobe-session-1.schema.json`), and the framing a
+host builds against are in `session_wire.md`.
 
 1. webprobe writes `hello` with the protocol it speaks
    (`"protocol": "webprobe-session/1"`), its versions, its capabilities
@@ -104,7 +106,9 @@ diagnostics on stderr.
    level.
 5. On `close`, or when stdin reaches end of file, webprobe finishes the
    running command, writes a `summary`, releases the lease and exits.
-   Commands read after `close` are not answered.
+   Commands read after `close` are not answered. End of file without
+   `close` exits 130 (`end-of-input`), whatever the commands did: send
+   `close` first.
 
 `ignore_https_errors: true` sets the certificate stance of the
 session's default context, so a bare segment reaches a self-signed
@@ -206,6 +210,7 @@ refuses there:
 |---|---|
 | `protocol` | `"webprobe-session/1"`: the wire's name and major version |
 | `versions` | `[1]`, the `v` and `init.version` webprobe accepts |
+| `webprobe` | the release version, such as `"0.2.0"` |
 | `schema_version` | the schema's version N: a document accepted under N stays accepted under every release of N |
 | `schema` | the schema's tree digest, `sha256:<hex>`: what `webprobe schema --digest` prints, and what the host records as the schema it vetted against |
 | `capabilities` | what this build's wire offers: `kdl`, `ops`, `providers.callback`, `meters`, `captures.artifacts`, `reset`, `purpose.extract`, `net.counters`, `cancel.queued`, `deadline`, `idle_timeout`, `cookies.inline` |
@@ -216,8 +221,9 @@ refuses there:
 | `max_inline_capture_bytes` | 1 048 576 |
 
 `net.counters` names the build's network counter; whether the launched
-engine has it is `ready.browser.net_counters` (chromium yes, light
-no, in which case every `meters.net` is `null`).
+engine has it is `ready.browser.net_counters` (both chromium and
+lightpanda declare it; for an engine that does not, every `meters.net`
+is `null`).
 
 `ready` reports what the session holds:
 
@@ -242,9 +248,13 @@ for an override binary).
 
 Every `result` is the one terminal line of its command and carries
 `status`, `code` (the command's exit code), `exit_name` (the exit
-table's name for it), `cancelled`, `retryable`, `meters` and
-`cache_key`; a timeout's names its `cause` (`command-timeout`,
-`session-timeout`). `close` is the only command without a result: the
+table's name for it), `cancelled`, `retryable`, `leaked_earlier`,
+`duration_ms`, `captures`, `meters` and `cache_key`; a timeout's names
+its `cause` (`command-timeout`, `session-timeout`). An `init` refused
+before `ready` (a reservation, a `serve` directory or a guard the
+class cannot keep) is answered by a `result` too, with only `status`
+(`invalid`), `code`, `reason` and `leaked_earlier`, and the session
+exits 2 without `ready` or `summary`. `close` is the only command without a result: the
 `summary` follows it. The `summary` names how the session ended in
 `end`: `close`, `idle-timeout`, `end-of-input`, `session-timeout`,
 `protocol-error`, `input-too-large`, `broken-pipe` or `infra`. The
@@ -360,10 +370,11 @@ fails the command.
   `command_wall_ms` is the time from `accepted` to `result`. The
   scopes sum to the summary's `meters`, which holds the whole session
   (see `output_and_verbosity.md`).
-- `cache_key` is a string only on a `run` command that is the first
-  command after `ready`, with no secret `set`, no `env` or `provider`
-  step, no override browser and no served directory; it is `null` on
-  every other result and absent from the summary.
+- `cache_key` is a string only on a `run` command from clean state
+  (the first command after `ready` or after a successful `reset`), with
+  no secret `set`, no `env` or `provider` step, no override browser and
+  no served directory; it is `null` on every other result and in the
+  summary.
 
 ## vitest
 

@@ -147,6 +147,30 @@ Beside the run's own checks, a `verb=run` case may ask for these
   auth=…`, the two calls the stand-in writes arguments for, none a
   credential), `trace-lacks=` the methods that must not.
 
+Every line a `verb=session` case's session writes is held to the
+session wire contract, `contracts/webprobe-session-1.schema.json`
+`#/$defs/out`, and its `hello` must name the schema's title as
+`protocol` and its `#/$defs/capability_known` list as `capabilities`.
+Beside the vet suite, the harness lists `wire/` cases: each stream of
+`session/` and of the drive suite's `tests/fixtures/session/` against
+the `contract.txt` beside it (`#/$defs/in`, `valid` or
+`invalid=<lines> refused=violation|invalid`), and the outbound corpus
+`tests/fixtures/session-contract/` (`out.ndjson`, which carries every
+event type the schema names, and `out-refused.ndjson`, which it must
+refuse, each line at the instance path and keyword its row of
+`out-refused.txt` names). A row's `refused=` is held to the exit the
+stream's own case expects: `violation` exactly when every case running
+the stream exits 6 (this suite's `session/expect.txt`, and the drive
+suite's `mode=session doc=<stem>` rows). `wire/validator/fail-closed`
+holds the harness's own validator to failing closed: a schema with a
+fault anywhere, even where no value would lead the judge, is refused
+when it is loaded. A contract failure names the instance path and the
+keyword, never a value. The harness reads the drive suite's streams
+from `--session-suite` (default `tests/fixtures/session`), its exits
+from `--session-expect` (default `tests/fixtures/drive/expect.txt`) and
+the corpus from `--session-corpus` (default
+`tests/fixtures/session-contract`).
+
 The `jar/` category holds jar documents the schema must accept (`saved`,
 `old` from before `saved_at`, `inline` and `loaded`, the shapes the
 usage documents and the compatibility corpus show) and refuse

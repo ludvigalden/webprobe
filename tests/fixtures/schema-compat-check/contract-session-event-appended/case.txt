@@ -1,0 +1,9 @@
+# The session wire contract as published, then a new event type
+# appended at the end of `#/$defs/out`'s oneOf, shaped as every event
+# is (an object schema that requires `type` and pins it with its own
+# `const`), and a value appended to a `*_known` list: additive.
+update pass
+apply after
+check pass
+update pass
+check pass

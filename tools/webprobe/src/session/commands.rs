@@ -900,6 +900,7 @@ impl Runner<'_> {
             run.session_running = None;
             if run.session_cancel.as_deref() == Some(id) {
                 run.session_cancel = None;
+                run.session_cancel_violation = false;
             }
             let flagged = run.session_command_deadline.as_deref() == Some(id);
             if flagged {
@@ -1523,7 +1524,11 @@ impl webprobe_provider::Host for CallbackHost<'_, '_> {
             } else if mine(&run.session_command_deadline) {
                 ended = Some("the command's deadline_ms passed");
             } else if mine(&run.session_cancel) {
-                ended = Some("the client cancelled the command");
+                ended = Some(if run.session_cancel_violation {
+                    "the session ended on a protocol violation"
+                } else {
+                    "the client cancelled the command"
+                });
             }
             if ended.is_some() {
                 break Err(std::sync::mpsc::RecvTimeoutError::Timeout);

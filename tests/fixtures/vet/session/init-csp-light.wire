@@ -1,0 +1,11 @@
+# An init refused before the lease (a failing CSP guard on the light
+# class) is answered by the init's own result, status invalid, with no
+# ready and no summary after it.
+types hello,result
+statuses invalid
+result id="c1"
+result code=2
+result leaked_earlier=0
+result reason=~init guard csp_violation fail
+lacks "type":"ready"
+lacks "type":"summary"

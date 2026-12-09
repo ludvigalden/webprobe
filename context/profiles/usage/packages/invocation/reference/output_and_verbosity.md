@@ -175,8 +175,8 @@ any of these holds:
   serves directories.
 
 It is `run.json` `cache_key`, `result.json` `verdict.summary.cache_key`,
-and the `cache_key` of a session `run` result; the session summary has
-none. A key is never derived from a secret.
+and the `cache_key` of a session `run` result; the session summary's
+is `null`. A key is never derived from a secret.
 
 ## `browser`
 

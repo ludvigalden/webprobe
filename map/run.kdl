@@ -13,6 +13,14 @@ repo webprobe {
         harness module: validates saved cookie jars against the published jar schema \
         under contracts/
         """
+    tests allow "tests/tools/webprobe-fixtures/src/jsonschema.rs" reason="""
+        harness module: the JSON Schema validator the fixtures and drive harnesses \
+        hold the published contracts under contracts/ with
+        """
+    tests allow "tests/tools/webprobe-fixtures/src/wire.rs" reason="""
+        harness module: holds every session fixture line and the outbound corpus to \
+        the published session wire schema under contracts/
+        """
     tests allow "tests/tools/webprobe-fixtures/src/publication.rs" reason="""
         harness module: runs the built schema verb and kdlith over the written-out \
         schema
@@ -252,10 +260,15 @@ repo webprobe {
         attach "tools/webprobe" "tests/tools/webprobe-fixtures" \
                 "tests/tools/webprobe-report-replay"
         // The suite reads the vet, report and prune corpora and the
-        // compatibility corpus, the vet suite's `accept` category; the
-        // other directories under tests/fixtures are the other suites'.
+        // compatibility corpus, the vet suite's `accept` category, and
+        // holds the drive suite's session streams to the wire contract
+        // (and their refusals to the exits its expect.txt records);
+        // the other directories under tests/fixtures are the other
+        // suites'.
         inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                "tests/fixtures/prune/**" "schema/**" "schema-compat/**" "contracts/**"
+                "tests/fixtures/prune/**" "tests/fixtures/session/**" "schema/**" \
+                "schema-compat/**" "contracts/**" "tests/fixtures/session-contract/**" \
+                "tests/fixtures/drive/expect.txt"
         run "{capture.build.webprobe-fixtures}" "--binary" "{capture.build.webprobe}" \
                 "--replay" "{capture.build.webprobe-report-replay}" "--kdlith" "{tool.kdlith}" \
                 "{cases}" {
@@ -276,14 +289,18 @@ repo webprobe {
     // runs its cases one after another, so the groups are handed out in
     // batches that run side by side, each in a scratch of its own.
     suite fixtures action=webprobe.fixtures {
-        about "One case per row of the vet, report and prune manifests"
+        about """
+            One case per row of the vet, report and prune manifests and per session stream
+            """
         root "tests/fixtures/vet" "tests/fixtures/report" "tests/fixtures/prune" \
-                "schema-compat"
+                "tests/fixtures/session" "tests/fixtures/session-contract" "schema-compat" \
+                "contracts"
         discover engine {
             run "{capture.build.webprobe-fixtures}" "--list"
             inputs "tests/fixtures/vet/**" "tests/fixtures/report/**" \
-                    "tests/fixtures/prune/**" "schema-compat/**" "contracts/**" \
-                    "tests/tools/webprobe-fixtures/src/**"
+                    "tests/fixtures/prune/**" "tests/fixtures/session/**" "schema-compat/**" \
+                    "contracts/**" "tests/fixtures/session-contract/**" \
+                    "tests/fixtures/drive/expect.txt" "tests/tools/webprobe-fixtures/src/**"
         }
         select group max=25
         engine "Cargo.toml" "Cargo.lock"
@@ -327,9 +344,12 @@ repo webprobe {
         timeout "3h"
         attach "tools/webprobe" "pkg/rs/driver" "tests/tools/webprobe-drive"
         // Its cases also start the serve scripts, the provider manifests
-        // and the session documents beside the drive corpus.
+        // and the session documents beside the drive corpus, and hold
+        // the session wire to the contract with the fixtures harness's
+        // validator.
         inputs "tests/fixtures/drive/**" "tests/fixtures/serve/**" \
-                "tests/fixtures/providers/**" "tests/fixtures/session/**"
+                "tests/fixtures/providers/**" "tests/fixtures/session/**" "contracts/**" \
+                "tests/tools/webprobe-fixtures/src/jsonschema.rs"
         label browser
         run "{capture.build.webprobe-drive}" "--binary" "{capture.build.webprobe}" {
             ok 0

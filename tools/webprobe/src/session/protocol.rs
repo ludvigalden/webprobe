@@ -156,6 +156,7 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
             }
             Ok(_) => {}
             Err(()) => {
+                cancel_running(shared);
                 let _ = send.send(Msg::Overflow { line: line_no });
                 return;
             }
@@ -167,21 +168,25 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
                 line: line_no,
             },
         };
-        let violation = matches!(message, Msg::Violation { .. } | Msg::Overflow { .. });
-        if violation {
-            // A desynchronised channel stops the walk: the boundary flag
-            // first, then the token, so a wait that observes the trip
-            // always finds the flag that spells the failure. A cancel
-            // trips its own target in `parse`.
-            let mut run = interrupt::lock(shared);
-            if let Some(running) = run.session_running.clone() {
-                run.session_cancel = Some(running);
-                run.cancel.trip(webprobe_driver::CancelState::Cancel);
-            }
+        if matches!(message, Msg::Violation { .. }) {
+            cancel_running(shared);
         }
         if send.send(message).is_err() {
             return;
         }
+    }
+}
+
+/// A desynchronised channel (a violation, or a line past the cap)
+/// stops the running command's walk: the boundary flag first, then the
+/// token, so a wait that observes the trip always finds the flag that
+/// spells the failure. A cancel trips its own target in `parse`.
+fn cancel_running(shared: &Shared) {
+    let mut run = interrupt::lock(shared);
+    if let Some(running) = run.session_running.clone() {
+        run.session_cancel = Some(running);
+        run.session_cancel_violation = true;
+        run.cancel.trip(webprobe_driver::CancelState::Cancel);
     }
 }
 

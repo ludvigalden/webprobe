@@ -1,0 +1,23 @@
+change session-wire-contract {
+    summary "Publish the session wire as a JSON Schema and hold fixtures to it"
+    category added
+    impact public
+    touches "context" "tests/tools/webprobe-drive" "tests/tools/webprobe-fixtures" \
+            "tools/webprobe"
+    commit "0b47b7d3dec30eed9fde2c30d658b3738be9d474"
+    commit "894da0bf71c80bb671adfa50feae4978eb2a5f5a"
+    commit "4b498d21e43d3d02fe02a639073cc7a374ae63cc"
+    detail """
+        `contracts/webprobe-session-1.schema.json` (title `webprobe-session/1`) \
+        publishes both directions of `webprobe session`: `#/$defs/in` for commands, \
+        `#/$defs/out` for events, with open outbound enums, redaction markers, and the \
+        baseline locked in `schema-compat/compat.lock.json`. Every session fixture \
+        line, an outbound corpus and every line the binary writes in the browser-free \
+        and drive session cases are validated against it. A command interrupted by a \
+        protocol violation now says so, not that the client cancelled it, and an \
+        over-long line cancels the running command as any other violation does. \
+        `#/$defs/out` names every event type it knows by a `const` pin; a reader skips \
+        a line whose `type` it does not name, so a later build can append an event \
+        type additively.
+        """
+}

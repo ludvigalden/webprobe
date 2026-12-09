@@ -14,7 +14,7 @@ line; `hello` reports both (`max_document_bytes`, `max_line_bytes`).
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | `webprobe vet`                                      | validate the document and its plan; every refusal happens here                                                                   | no              |
 | `webprobe run`                                      | validate, queue for a lease, execute, report, release                                                                            | yes             |
-| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin, releasing on close, end of input or signal (see `js_packages.md`)     | yes             |
+| `webprobe session`                                  | hold one lease and drive it from NDJSON commands on stdin, releasing on close, end of input or signal (see `js_packages.md`; the wire's schema and framing: `session_wire.md`)     | yes             |
 | `webprobe explain`                                  | print the resolved plan: steps, class, variables — not built yet                                                                 | no              |
 | `webprobe schema`                                   | print or write the document schema this build carries: `--list` (files, version, digest), `--out DIR` (the files), `--digest` (see below) | no              |
 | `webprobe status`                                   | report, read-only, the ledger, grants, queue, budget and learn files a run would use; the answer prints before any non-zero exit | no              |

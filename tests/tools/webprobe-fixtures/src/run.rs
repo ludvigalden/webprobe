@@ -1159,6 +1159,41 @@ pub(crate) fn session_check(
     if events.first().map(kind).as_deref() != Some("hello") {
         problems.push("the wire does not open with hello".to_owned());
     }
+    // Every line the session wrote meets the published wire contract,
+    // and its hello names the contract's protocol and capabilities. A
+    // refusal is named by instance path and keyword, never by a value
+    // the line may hold beside a secret.
+    match crate::contracts() {
+        Ok(registry) => {
+            let known = crate::wire::known_types(&registry).unwrap_or_else(|why| {
+                problems.push(why);
+                Vec::new()
+            });
+            for (index, event) in events.iter().enumerate() {
+                // A type the schema does not name is a later build's,
+                // which a reader skips.
+                if event
+                    .get("type")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|kind| !known.iter().any(|known| known == kind))
+                {
+                    continue;
+                }
+                if let Err(why) = registry.validate(crate::wire::SCHEMA, "/$defs/out", event) {
+                    problems.push(format!(
+                        "wire line {} ({}) breaks the session contract at {}",
+                        index + 1,
+                        kind(event),
+                        why.brief()
+                    ));
+                }
+            }
+            if let Some(hello) = events.first().filter(|event| kind(event) == "hello") {
+                problems.extend(crate::wire::hello_contract(&registry, hello));
+            }
+        }
+        Err(why) => problems.push(why),
+    }
     for line in spec.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') {
             continue;
