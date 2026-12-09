@@ -87,3 +87,4 @@ extract-without-reason
 identity-invalid
 proxy-invalid
 proxy-credentials-literal
+identity-impersonation-under-light

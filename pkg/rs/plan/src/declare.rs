@@ -188,12 +188,24 @@ pub const LIGHT: Declaration = declare(&[
     // no Target.targetCreated, and getTargets lists the opener alone
     // (recorded probe, 2026-11-13, re-recorded against 1.0.4).
     (Popups, No),
-    // `Emulation.setUserAgentOverride` has no recorded answer on the
-    // verified build, and lightpanda reads no proxy through the
-    // protocol; a capability is declared only from a recorded probe, so
-    // light declares neither and refuses a document that asks.
-    (Identity, No),
-    (Proxy, No),
+    // `Emulation.setUserAgentOverride` on the page session changes
+    // navigator.userAgent, navigator.language and the User-Agent and
+    // Accept-Language headers of navigation and fetch, and a disposed
+    // context takes the override with it (recorded probe, 2026-12-09,
+    // lightpanda 1.0.4 and 1.0.7). A user agent naming "Mozilla", in
+    // any case, is answered but silently ignored, so vet refuses one
+    // under light and the driver reads the page's agent back after every
+    // override. No worker target is announced and a dedicated worker's
+    // script is never fetched on the verified build, so the identity
+    // covers pages alone.
+    (Identity, Yes),
+    // `serve --http-proxy` routes every page request through the proxy,
+    // a 407 surfaces as `Fetch.authRequired` with source "Proxy" and
+    // `Fetch.continueWithAuth` answers it, and libcurl's NO_PROXY in the
+    // browser's environment sends the bypassed hosts direct (recorded
+    // probe, 2026-12-09, lightpanda 1.0.4 and 1.0.7). An `https://`
+    // proxy is not built in, so vet refuses one under light.
+    (Proxy, Yes),
 ]);
 
 /// The conservative light set: the 1.0.4 declaration with its pending
@@ -254,8 +266,12 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (EvalScript, Yes),
     (TextZoom, No),
     (Popups, No),
-    (Identity, No),
-    (Proxy, No),
+    // 1.0.4, the only verified light revision, applies a page identity
+    // and an http proxy with its NO_PROXY bypass (recorded probe,
+    // 2026-12-09), so the worst case across verified revisions is Yes;
+    // the driver's read-back still fails a build that ignores one.
+    (Identity, Yes),
+    (Proxy, Yes),
 ]);
 
 /// The conservative set for the full class: every verified revision to

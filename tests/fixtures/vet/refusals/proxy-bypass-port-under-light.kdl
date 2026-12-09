@@ -1,7 +1,7 @@
 probe "b" {
     class light
     context {
-        proxy "http://proxy.test:3128"
+        proxy "http://proxy.test:3128" bypass="*.internal.test;intranet.test:8080"
         page {
             goto "https://a.test/"
             expect "1" eq 1

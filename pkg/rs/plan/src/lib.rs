@@ -10,6 +10,7 @@ pub mod declare;
 pub mod fs;
 mod locator;
 mod lower;
+mod no_proxy;
 pub mod policy;
 mod program;
 mod refusal;
@@ -26,6 +27,7 @@ pub use declare::{
 pub use fs::{HostFs, NoFs};
 pub use locator::{Locator, Match, parse as parse_locator};
 pub use lower::{Deny, LowerError, Plan, Purpose, ReserveDecl, denied, lower, lower_segment};
+pub use no_proxy::{LIGHT_ALWAYS_DIRECT, light_no_proxy, light_no_proxy_entry};
 pub use program::{
     Axis, CaptureStorage, ClientCertRecord, Cond, DOCUMENT_TARGET, ElementKind, ExtensionMode,
     Field, ForcedExtensionRecord, Guards, History, IdentityRecord, Param, ProcessOptions, Program,
