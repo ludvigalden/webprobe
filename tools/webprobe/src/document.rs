@@ -34,11 +34,16 @@ pub(crate) fn read_manifest(
     if reading.failed() {
         for diagnostic in reading.diagnostics() {
             problems.push(format!(
-                "{}:{}: {}: {}",
+                "{}:{}: {}: {}{}",
                 diagnostic.line.unwrap_or(0),
                 diagnostic.col.unwrap_or(0),
                 diagnostic.code.as_str(),
-                diagnostic.message.as_deref().unwrap_or("")
+                diagnostic.message.as_deref().unwrap_or(""),
+                diagnostic
+                    .labels
+                    .iter()
+                    .map(|label| format!(" (note: {})", label.message))
+                    .collect::<String>()
             ));
         }
     }

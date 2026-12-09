@@ -454,13 +454,21 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
                 diagnostic.line.unwrap_or(0),
                 diagnostic.col.unwrap_or(0),
             );
-            report.refusals.push(Refusal::new(
-                place.path(diagnostic.source_path.as_deref()),
-                line,
-                column,
-                diagnostic.code.as_str(),
-                place.say(diagnostic.message.as_deref().unwrap_or("")),
-            ));
+            report.refusals.push(
+                Refusal::new(
+                    place.path(diagnostic.source_path.as_deref()),
+                    line,
+                    column,
+                    diagnostic.code.as_str(),
+                    place.say(diagnostic.message.as_deref().unwrap_or("")),
+                )
+                .with_notes(
+                    diagnostic
+                        .labels
+                        .iter()
+                        .map(|label| place.say(&label.message)),
+                ),
+            );
         }
         return Ok(report);
     }
