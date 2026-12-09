@@ -1,0 +1,7 @@
+change refusal-notes {
+    summary "Show the reader's notes, such as a near-miss suggestion, on a refusal"
+    category added
+    impact public
+    touches "context" "pkg/es/core" "pkg/rs/report" "pkg/rs/vet" "tools/webprobe"
+    commit "93eb14248442d4e1feb91c4c66e650127f9e263f"
+}
