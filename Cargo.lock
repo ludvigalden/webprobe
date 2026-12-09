@@ -477,7 +477,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "kdlith-diagnostic"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e#b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e"
+source = "git+https://github.com/ludvigalden/kdlith?rev=627692227f39bcec7cdb875bfc0e9f32707ad9a4#627692227f39bcec7cdb875bfc0e9f32707ad9a4"
 dependencies = [
  "serde",
  "serde_json",
@@ -486,7 +486,7 @@ dependencies = [
 [[package]]
 name = "kdlith-engine"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e#b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e"
+source = "git+https://github.com/ludvigalden/kdlith?rev=627692227f39bcec7cdb875bfc0e9f32707ad9a4#627692227f39bcec7cdb875bfc0e9f32707ad9a4"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-model",
@@ -501,7 +501,7 @@ dependencies = [
 [[package]]
 name = "kdlith-model"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e#b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e"
+source = "git+https://github.com/ludvigalden/kdlith?rev=627692227f39bcec7cdb875bfc0e9f32707ad9a4#627692227f39bcec7cdb875bfc0e9f32707ad9a4"
 dependencies = [
  "kdlith-diagnostic",
  "serde",
@@ -510,7 +510,7 @@ dependencies = [
 [[package]]
 name = "kdlith-parse"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e#b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e"
+source = "git+https://github.com/ludvigalden/kdlith?rev=627692227f39bcec7cdb875bfc0e9f32707ad9a4#627692227f39bcec7cdb875bfc0e9f32707ad9a4"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-model",
@@ -519,7 +519,7 @@ dependencies = [
 [[package]]
 name = "kdlith-runtime"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e#b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e"
+source = "git+https://github.com/ludvigalden/kdlith?rev=627692227f39bcec7cdb875bfc0e9f32707ad9a4#627692227f39bcec7cdb875bfc0e9f32707ad9a4"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-model",
@@ -531,7 +531,7 @@ dependencies = [
 [[package]]
 name = "kdlith-schema-kdl"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e#b0aa9e5ece3b989c012978ca1e55ea6f02e82f5e"
+source = "git+https://github.com/ludvigalden/kdlith?rev=627692227f39bcec7cdb875bfc0e9f32707ad9a4#627692227f39bcec7cdb875bfc0e9f32707ad9a4"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-engine",

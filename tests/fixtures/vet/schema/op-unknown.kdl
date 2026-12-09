@@ -1,0 +1,7 @@
+// An operator near no member of Op: the refusal lists Op's members.
+probe "op-unknown" {
+    page "p" {
+        goto "http://127.0.0.1:1/"
+        wait-url "equals" "x"
+    }
+}

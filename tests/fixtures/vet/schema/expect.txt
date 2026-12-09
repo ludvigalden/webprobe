@@ -2,6 +2,7 @@
 # case                              exit  codes
 purpose-unknown.kdl                  2    KDLITH-BND008
 op-near-miss.kdl                     2    KDLITH-BND008        stderr="note: did you mean contains?"
+op-unknown.kdl                       2    KDLITH-BND008        stderr="note: the members are eq, ne, lt"
 min-on-text.kdl                      2    KDLITH-BND005
 min-negative.kdl                     2    KDLITH-BND003
 min-not-a-number.kdl                 2    KDLITH-BND003
