@@ -1,0 +1,7 @@
+change loop-capture-escape {
+    summary "Bind a held until loop's captures after the loop"
+    category added
+    impact public
+    touches "context" "pkg/rs/plan" "tools/webprobe"
+    commit "b4967236b11d7a015e7b2e33f148fde3b78f25eb"
+}
