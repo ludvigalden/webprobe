@@ -309,6 +309,14 @@ proxy's block page, as much as for an empty answer: the status of the
 document the navigation landed on is read after the load, and an
 http(s) document whose status cannot be observed fails the same way.
 
+`wait-network-idle quiet-ms=<ms>` holds once no request has been in
+flight for the quiet window. A live site often keeps one connection
+open for good — a long poll, an event stream, a presence socket — and
+then never goes idle; `max-inflight=<n>` lets that many requests stay
+open through the window (`wait-network-idle quiet-ms=800
+max-inflight=2`). Prefer waiting on the element you are about to read
+where there is one.
+
 `scroll` moves its target, or the window when it names none. With
 `to=top` or `to=bottom` it moves the target's own content to that end;
 with `x=` and `y=` it scrolls the target by that many pixels (full
