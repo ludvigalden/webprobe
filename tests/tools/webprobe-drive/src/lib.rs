@@ -49,14 +49,28 @@ const COMMIT_DELAY: Duration = Duration::from_millis(250);
 struct Report {
     failures: Vec<String>,
     passed: usize,
+    elided: Vec<String>,
+}
+
+/// How a case that did not fail ended: it passed, or this host cannot
+/// exercise it (the reason), which the report lists as `ELIDED`, never
+/// `ok` and never `FAIL`. Only a case that returns `Elided` is elided;
+/// no error text, whatever it says, can become one.
+enum Verdict {
+    Pass,
+    Elided(String),
 }
 
 impl Report {
-    fn check(&mut self, name: &str, result: Result<(), String>) {
+    fn check(&mut self, name: &str, result: Result<Verdict, String>) {
         match result {
-            Ok(()) => {
+            Ok(Verdict::Pass) => {
                 self.passed += 1;
                 println!("case {name} ok");
+            }
+            Ok(Verdict::Elided(why)) => {
+                self.elided.push(format!("{name}: {why}"));
+                println!("case {name} ELIDED: {why}");
             }
             Err(why) => {
                 self.failures.push(format!("{name}: {why}"));
@@ -67,9 +81,10 @@ impl Report {
 
     fn finish(self) -> ExitCode {
         println!(
-            "drive fixtures: {} passed, {} failed",
+            "drive fixtures: {} passed, {} failed, {} elided",
             self.passed,
-            self.failures.len()
+            self.failures.len(),
+            self.elided.len()
         );
         for failure in &self.failures {
             eprintln!("webprobe-drive: {failure}");
@@ -401,6 +416,12 @@ pub fn run() -> ExitCode {
                 .find_map(|o| o.strip_prefix("cancel="))
                 .map(str::to_owned)
                 .unwrap_or_default(),
+            cancel_on: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("cancel_on="))
+                .map(str::to_owned)
+                .unwrap_or_default(),
             prompt_ms: row
                 .options
                 .iter()
@@ -499,13 +520,15 @@ pub fn run() -> ExitCode {
         let driven = drive(&row.name, &case, &light, &binary, &fixtures);
         report.check(&row.name, driven);
     }
-    report.check("reachability witnesses", {
+    report.check(
+        "reachability witnesses",
         if only.is_empty() {
             witness_ledger(&fixtures, &witnesses)
         } else {
             Ok(())
         }
-    });
+        .map(|()| Verdict::Pass),
+    );
     report.finish()
 }
 
@@ -746,6 +769,11 @@ struct Case {
     /// that command, the harness writes the cancel mid-run, as a
     /// client cancelling an overlong wait would.
     cancel: String,
+    /// The wire event of the cancelled command that releases the cancel
+    /// (`cancel_on=provider_call`); empty means its `accepted` plus a
+    /// short delay. A case whose wait only starts after a real
+    /// browser's navigation cannot rely on a delay to land in it.
+    cancel_on: String,
     /// The bound, in ms, the interrupted result's duration must not
     /// exceed: promptness against the cancelled wait's own timeout.
     prompt_ms: Option<u64>,
@@ -777,14 +805,18 @@ fn drive(
     light: &str,
     binary: &str,
     fixtures: &Path,
-) -> Result<(), String> {
+) -> Result<Verdict, String> {
     let tag = match case.class {
         true => format!("{}-full", case.mode),
         false => case.mode.clone(),
     };
     let dir = scratch(&tag)?;
+    if case.mode == "unknown-light" {
+        let verdict = unknown_light(binary, fixtures, &dir, &case.stderr_has);
+        let _ = fs::remove_dir_all(&dir);
+        return verdict;
+    }
     let result = match case.mode.as_str() {
-        "unknown-light" => unknown_light(binary, fixtures, &dir, &case.stderr_has),
         "exec" => exec_case(binary, light, fixtures, &dir, case, name),
         "diff" => diff_case(binary, light, fixtures, &dir, case, name),
         "exec-signal" => exec_signal(binary, light, fixtures, &dir, case, name),
@@ -807,7 +839,7 @@ fn drive(
         }
     };
     let _ = fs::remove_dir_all(&dir);
-    result
+    result.map(|()| Verdict::Pass)
 }
 
 /// The browser a case drives: the managed install for the full class
@@ -1897,16 +1929,17 @@ fn unknown_light(
     fixtures: &Path,
     dir: &Path,
     stderr_word: &str,
-) -> Result<(), String> {
+) -> Result<Verdict, String> {
     if binary.is_empty() {
         return Err("pass --binary <webprobe>; the case runs the real binary".to_owned());
     }
     let override_path = PathBuf::from(NIGHTLY);
     if !override_path.is_file() {
-        return Err(format!(
-            "{} is not a file; the unknown-override case runs the retired nightly",
+        return Ok(Verdict::Elided(format!(
+            "{} is not a file; the unknown-override case runs the retired nightly, \
+             which this host does not carry",
             override_path.display()
-        ));
+        )));
     }
     // The override's own version line is the oracle the run's identity
     // must name, verbatim and unverified.
@@ -1999,7 +2032,7 @@ fn unknown_light(
         return Err(format!("limitations {limits:?} lack the identity note"));
     }
     println!("  unknown-light: {version} override conservative, noted, exit 3 at navigation");
-    Ok(())
+    Ok(Verdict::Pass)
 }
 
 /// The one run.json under a run root, walked; more than one is a
@@ -4378,6 +4411,12 @@ fn session_case(
             .ok_or("the session's stdout is not piped")?;
         let answer = case.provide.clone();
         let cancel_target = case.cancel.clone();
+        let cancel_event = if case.cancel_on.is_empty() {
+            "accepted".to_owned()
+        } else {
+            case.cancel_on.clone()
+        };
+        let cancel_delay = if case.cancel_on.is_empty() { 500 } else { 0 };
         let writer = std::sync::Arc::clone(&shared);
         let read = thread::spawn(move || {
             let mut text = String::new();
@@ -4402,15 +4441,17 @@ fn session_case(
                             }
                         }
                         if !cancel_target.is_empty()
-                            && line.contains("\"type\":\"accepted\"")
+                            && line.contains(&format!("\"type\":\"{cancel_event}\""))
                             && let Ok(value) = serde_json::from_str::<Value>(line.trim())
                             && value.get("id").and_then(Value::as_str)
                                 == Some(cancel_target.as_str())
                         {
-                            // The delay puts the cancel past the
-                            // command's start, into its long wait —
-                            // never before the running state is set.
-                            thread::sleep(Duration::from_millis(500));
+                            // Without `cancel_on`, the delay puts the
+                            // cancel past the command's start, into
+                            // its long wait. With it, the named event
+                            // (a `provider_call`) is proof the wait
+                            // began, so no delay is needed.
+                            thread::sleep(Duration::from_millis(cancel_delay));
                             let cancel = format!(
                                 "{{\"v\":1,\"id\":\"{cancel_target}-cancel\",\
                                  \"type\":\"cancel\",\"target\":\"{cancel_target}\"}}\n"
