@@ -261,7 +261,7 @@ html source=#true as=raw save=#true           // the main document as received, 
    ```json
    "capabilities": {"schema":1, "webprobe":"0.2.0", "schema_digest":"sha256:…",
      "platform":"linux-x86_64", "lease":{"supported":true,"cgroup":"v2","budget":{"mem_mib":2735,"millicores":1600}},
-     "classes":{"light":{"available":true,"source":"served|managed|installable|missing","engine":"lightpanda","version":"1.0.4"},
+     "classes":{"light":{"available":true,"source":"served|managed|installable|missing","engine":"lightpanda","version":"1.0.7"},
                 "full":{"available":true,"engines":["chromium"],"source":"installable"}},
      "features":["purpose.extract","captures.artifacts","meters","session.reset"]}
    ```

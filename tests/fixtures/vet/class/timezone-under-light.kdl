@@ -1,0 +1,12 @@
+// The light class declares `emulation-timezone`: a declared time zone
+// is valid under light (lightpanda applies it under the serve flag the
+// launch of a managed or served build passes), while the locale and
+// script forms of `emulate` stay full-only.
+probe "timezone-under-light" {
+    class light
+    page {
+        goto "https://a.test/"
+        emulate timezone="Europe/Stockholm"
+        expect "1" eq 1
+    }
+}

@@ -46,7 +46,7 @@ verified on a pinned build, never probed at run time, and it follows
 the binary, never the class declared for it.
 
 - `VERIFIED` maps each pinned version to the declaration recorded
-  against it, and the name it prints as: lightpanda `1.0.4`, Chrome for Testing `156.0.8078.73`,
+  against it, and the name it prints as: lightpanda `1.0.7`, Chrome for Testing `156.0.8078.73`,
   Firefox `159.0`, WPE WebKit `2.55.0`.
 - An override binary (`--browser-path`, `--light-binary`) whose
   `--version` names no verified version runs on the conservative set
@@ -102,6 +102,23 @@ it.
   `NO_PROXY` even loopback went through the proxy, so loopback is
   always added. An `https://` proxy has no recorded probe and is
   refused.
+- The time zone is declared on light from 1.0.7: `serve
+  --cdp-allow-timezone-override` lets `Emulation.setTimezoneOverride`
+  change what the page's `Intl` and `Date` read (without the flag the
+  call is answered and ignored, and a build older than the flag refuses
+  to start on it). Only a managed or served build, whose identity is
+  named before the launch, gets the flag; an override is probed beside
+  its launch, so the driver refuses a zone on it. The zone is one per
+  process, so the driver moves it to the current page's own zone
+  whenever a page becomes current (an empty zone id restores the
+  browser's own), and `exec-timezone-light` reads it back per page and
+  per context through `Intl.DateTimeFormat().resolvedOptions()`. The
+  locale override still changes nothing and `setScriptExecutionDisabled`
+  is still refused, so `locale=` and `javascript=` stay full-only.
+- The pin moved from 1.0.4 to 1.0.7 because 1.0.4 crashed on
+  youtube.com during practice runs on real sites (2026-12) and 1.0.7
+  did not. That is a real-site observation, not a fixture: no drive row
+  reaches the network, so re-check it by hand on the next pin bump.
 - Role and label locators over `queryAXTree` resolve identically on
   both classes; the locator matching itself runs in Rust
   (`pkg/rs/plan/src/locator.rs`, `pkg/rs/driver/src/ax.rs`).

@@ -106,8 +106,16 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                 ));
             }
             let port = lightpanda::pick_port(&grant.id().to_string())?;
+            // An override's identity is probed beside the launch, not
+            // before it, so only a named identity can earn the flag.
+            let timezone = cfg.named_identity().is_some_and(|identity| {
+                identity
+                    .declaration(Class::Light)
+                    .support(webprobe_plan::Capability::EmulationTimezone)
+                    == webprobe_plan::Support::Yes
+            });
             (
-                lightpanda::argv(port, cfg.proxy)?,
+                lightpanda::argv(port, cfg.proxy, timezone)?,
                 None,
                 Readiness::FixedPort(port),
             )
@@ -344,6 +352,16 @@ impl Driver {
     /// What the identity allows this binary to declare.
     pub fn identity(&self) -> &Identity {
         &self.identity
+    }
+
+    /// Whether a light launch let CDP override the time zone: a build
+    /// launched without the flag answers the override and ignores it.
+    pub fn light_timezone(&self) -> bool {
+        self.class == Class::Light
+            && self
+                .argv
+                .iter()
+                .any(|arg| arg == crate::backend::lightpanda::TIMEZONE_FLAG)
     }
 
     /// The class the resolution launched this binary under; it picks

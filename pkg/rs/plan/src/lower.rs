@@ -990,7 +990,7 @@ impl<'r> Lowering<'_, 'r> {
             if !no.is_empty() {
                 // Downloads refuse by name, not as one capability among
                 // many: the guard stays armed for a light revision whose
-                // declaration drops downloads again — the verified 1.0.4
+                // declaration drops downloads again — the verified 1.0.7
                 // declaration carries them, so no document reaches it.
                 let (code, message) = if name == "download" {
                     (

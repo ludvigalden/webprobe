@@ -2,7 +2,7 @@
 
 | Class   | Engine                                             | Use it for                                                                                                                                                                                                                        |
 | ------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once, the document as received (`html source=#true`), open shadow roots (`html shadow=#true`), the `net` meter, a declared page identity and an http proxy |
+| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once, the document as received (`html source=#true`), open shadow roots (`html shadow=#true`), the `net` meter, a declared page identity, an http proxy and an emulated time zone (`emulate timezone=`) |
 | `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input                                                                                 |
 
 Light is cheaper to reserve, so it queues faster. Choose it on purpose
@@ -44,7 +44,9 @@ check on light would pass or fail on made-up numbers. So:
   stylesheet channel the zoom rides does not exist on the light
   engine), and `emulate color-scheme=`,
   `reduced-motion=` or `media=` (light accepts these settings without
-  applying them), and `in-frame` (the light engine exposes no `contentDocument`, so no
+  applying them), `emulate locale=` and `javascript=` (light accepts
+  the locale without applying it and refuses disabling script; its
+  `timezone=` is applied), and `in-frame` (the light engine exposes no `contentDocument`, so no
   frame-scoped locator can resolve under it; frame scoping is full-only
   and the refusal names the step:
   `in-frame-unsupported-under-light`), and `popup` (the light engine

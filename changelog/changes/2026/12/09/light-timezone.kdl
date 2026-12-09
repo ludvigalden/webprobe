@@ -1,0 +1,7 @@
+change light-timezone {
+    summary "Emulate a declared time zone on the light class"
+    category added
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" "pkg/rs/plan"
+    commit "f1e9a9dc14b259ceb3ec9ef9deed72117e99ea9f"
+}

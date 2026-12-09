@@ -7,8 +7,8 @@
     "chromium_linux_arm64": "re-verified present on 2026-10-28: the linux-arm64 artifact answers 200 and the version document lists it; the earlier premise that Chrome for Testing ships no linux-arm64 build is stale, so the rule to use Chrome for Testing wherever it exists applies to linux-arm64 too",
     "chromium_playwright_cdn": "https://cdn.playwright.dev/builds/cft/156.0.8078.73/linux-arm64/chrome-linux-arm64.zip answers 307 with the same https://storage.googleapis.com/chrome-for-testing-public object as its location; the manifest pins that object directly",
     "headless_shell_source": "Chrome for Testing headless shell 156.0.8078.73 (revision 1706539), the chrome-headless-shell-<platform>.zip build of the same release, pinned from https://storage.googleapis.com/chrome-for-testing-public beside the full build and listed in the same version document; installable only through browsers install --variant headless-shell and runnable only through an explicit variant selection",
-    "lightpanda_source": "lightpanda 1.0.4 release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/1.0.4: pinned and installable, not the light-class default",
-    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the GitHub release asset digest and size",
+    "lightpanda_source": "lightpanda 1.0.7 release assets lightpanda-<arch>-<os> from https://github.com/lightpanda-io/browser/releases/tag/1.0.7: pinned and installable, not the light-class default",
+    "lightpanda_sha256": "computed by the manifest build over each downloaded asset and cross-checked against the size GitHub serves; the 1.0.7 release API answered 403 to the pinning session, so its asset digests are not yet cross-checked",
     "firefox_source": "playwright CDN pinned Firefox build 1572 (playwright 1.65.0 browsers.json, browserVersion 159.0, confirmed by the binary's own Mozilla Firefox 159.0 version line), pinned from https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572: the firefox-<platform>.zip builds; installable only through browsers install --engine firefox and runnable only through an explicit engine selection; Firefox is MPL-2.0",
     "webkit_source": "playwright CDN pinned WebKit build 2388 (playwright 1.65.0 browsers.json, browserVersion 27.2; the binary's own headless version channel prints WPE WebKit 2.55.0, which is the recorded pin), pinned from https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388: the webkit-ubuntu-24.04.zip builds; installable only through browsers install --engine webkit; WebKit is LGPL-2.1/BSD-2-Clause family licensing and the playwright build scripts are Apache-2.0; recorded limitation (2026-11-09 campaign evidence): the pinned build never commits an https navigation to iana.org — the load event never fires, suspected WPE TLS behavior — no product-side fix; workloads needing iana.org over https must use another engine",
     "playwright_sha256": "computed by the manifest build over each downloaded engine artifact; the playwright CDN publishes no checksums, and every sha256 here is over the bytes as downloaded",
@@ -107,37 +107,37 @@
       "kind": "lightpanda",
       "os": "linux",
       "arch": "arm64",
-      "version": "1.0.4",
-      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.4/lightpanda-aarch64-linux",
-      "sha256": "f021d49a0b66d07bf2633f8e00870b9075293516f872695b0ca4aeb5848b6ea8",
-      "size": 74747976
+      "version": "1.0.7",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.7/lightpanda-aarch64-linux",
+      "sha256": "ab128c4ee3e4892781be117f0c1efe7ba00b71922fd12e507568ab4f48610511",
+      "size": 74813512
     },
     {
       "kind": "lightpanda",
       "os": "linux",
       "arch": "x64",
-      "version": "1.0.4",
-      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.4/lightpanda-x86_64-linux",
-      "sha256": "7d22651129901203abdb95c64f49069c49e88f5211f4d8c4c6828c123c4adab4",
-      "size": 77649224
+      "version": "1.0.7",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.7/lightpanda-x86_64-linux",
+      "sha256": "955491863b0eec8c92a2093697205d331a8944174965ba3f772c67492e3a4d16",
+      "size": 77473096
     },
     {
       "kind": "lightpanda",
       "os": "macos",
       "arch": "arm64",
-      "version": "1.0.4",
-      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.4/lightpanda-aarch64-macos",
-      "sha256": "83b0ba5ae31086b675fb3ba50644bda075a13bebabe46dc5f7543952bc41ae46",
-      "size": 91609208
+      "version": "1.0.7",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.7/lightpanda-aarch64-macos",
+      "sha256": "5dd68481f143d373bde21e1d7c567b39e36d962ed8acddf95f6992cfceafbbbc",
+      "size": 91824616
     },
     {
       "kind": "lightpanda",
       "os": "macos",
       "arch": "x64",
-      "version": "1.0.4",
-      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.4/lightpanda-x86_64-macos",
-      "sha256": "8c02127c6fc2a713d166349bf1b511d470c8fcd684681927c978cc8bb5952d55",
-      "size": 95723332
+      "version": "1.0.7",
+      "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.7/lightpanda-x86_64-macos",
+      "sha256": "05ba7d318741790d641da23f942c8e1ed8ddf5e4e4c29888584d39d6c2e4877c",
+      "size": 95654961
     },
     {
       "kind": "firefox",

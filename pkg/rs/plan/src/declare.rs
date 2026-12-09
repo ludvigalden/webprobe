@@ -25,6 +25,7 @@ pub const FULL: Declaration = declare(&[
     (Keyboard, Yes),
     (EmulationViewport, Yes),
     (EmulationEnvironment, Yes),
+    (EmulationTimezone, Yes),
     (CertIgnore, Yes),
     (SwBlock, Yes),
     (SwRegister, Yes),
@@ -82,7 +83,7 @@ pub const FULL: Declaration = declare(&[
 
 const _: () = assert!(FULL.all_yes(), "the full class declares every capability");
 
-/// The light class: lightpanda, as verified at 1.0.4 (the managed
+/// The light class: lightpanda, as verified at 1.0.7 (the managed
 /// default). DOM and script without layout or paint.
 pub const LIGHT: Declaration = declare(&[
     (Dom, Yes),
@@ -102,26 +103,40 @@ pub const LIGHT: Declaration = declare(&[
     // The driver's router shape (Fetch.enable patterns, requestPaused
     // answered by fail/fulfill/continue) holds at 1.0.4 with exact
     // full-class fidelity, 5/5 per mode (recorded probe, 2026-11-15),
-    // superseding the 2026-11-04 "intercepts nothing" record.
+    // superseding the 2026-11-04 "intercepts nothing" record, and again
+    // at 1.0.7 (exec-network-light, exec-route-abort-light).
     (FetchRouting, Yes),
     (CookieJar, Yes),
     (InputElement, Yes),
     (Keyboard, Yes),
     (EmulationViewport, Yes),
-    // The locale and timezone overrides are accepted but change neither
-    // navigator.language nor the time zone; setScriptExecutionDisabled
-    // is refused by name. Recorded against 1.0.4.
+    // The locale override is accepted but changes no navigator.language,
+    // and setScriptExecutionDisabled is refused by name. Recorded
+    // against 1.0.4 and not re-probed at 1.0.7, so it stays No.
     (EmulationEnvironment, No),
+    // Emulation.setTimezoneOverride changes the zone the page's Intl
+    // and Date read when the browser serves with
+    // `--cdp-allow-timezone-override`, which the launch of a managed or
+    // served build passes; without the flag it is answered and ignored,
+    // so the driver refuses the zone on a build launched without it
+    // (an override, probed beside its launch). The zone is one per
+    // process, so the driver moves it to the current page's own zone
+    // whenever a page becomes current, and an empty zone id restores
+    // the browser's own (drive rows exec-timezone-light and
+    // exec-timezone-full, lightpanda 1.0.7).
+    (EmulationTimezone, Yes),
     (CertIgnore, Yes),
     // No ServiceWorker domain exists and navigator.serviceWorker is
     // absent on the verified build: there is nothing to block. Recorded
-    // against 1.0.4 by the light capability probes.
+    // against 1.0.4 and 1.0.7 by the light capability probes.
     (SwBlock, No),
     // navigator.serviceWorker is absent; a registration cannot even be
-    // attempted. Recorded against 1.0.4 by the light capability probes.
+    // attempted. Recorded against 1.0.4 and 1.0.7 by the light
+    // capability probes.
     (SwRegister, No),
     // Browser.setDownloadBehavior lands byte-exact files (recorded
-    // probe, 2026-11-15, lightpanda 1.0.4), with a declared limitation:
+    // probe, 2026-11-15, lightpanda 1.0.4; held at 1.0.7 by
+    // exec-download-light), with a declared limitation:
     // the engine emits no CDP download events at all, so completion is
     // observed by polling the sink for the file's appearance and a
     // stable size, and a server Content-Disposition filename wins over
@@ -146,12 +161,12 @@ pub const LIGHT: Declaration = declare(&[
     (ShadowSerialize, Yes),
     // queryAXTree answers by node id and marks display:none subtrees
     // ignored, and the cross-class locator comparison passed with zero
-    // differences on 2026-11-06 and again on 1.0.4: role and label
-    // resolve on light.
+    // differences on 2026-11-06 and again on 1.0.4 and 1.0.7: role and
+    // label resolve on light.
     (AxTree, Yes),
     // No Log, console or loadingFailed event observes a content-security
     // policy violation on the verified build. Recorded against 1.0.4
-    // by the light capability probes.
+    // and 1.0.7 by the light capability probes.
     (CspEvents, No),
     (Layout, No),
     (Paint, No),
@@ -161,10 +176,12 @@ pub const LIGHT: Declaration = declare(&[
     (HoverElement, No),
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
-    // 1.0.4 grants a second concurrent target in one browser context
-    // and routes its events per target — console and frameNavigated
-    // arrive on the owning session, never crossed (recorded probe,
-    // 2026-11-15); 1.0.2 refused the second target outright.
+    // 1.0.4 and 1.0.7 grant a second concurrent target in one browser
+    // context and route its events per target — console and
+    // frameNavigated arrive on the owning session, never crossed
+    // (recorded probe, 2026-11-15, held at 1.0.7 by the capability
+    // probes and exec-context-jar-light); 1.0.2 refused the second
+    // target outright.
     (MultiPageContext, Yes),
     // Target.createBrowserContext refuses a second context ("Cannot
     // have more than one browser context at a time") on the verified
@@ -186,7 +203,8 @@ pub const LIGHT: Declaration = declare(&[
     (TextZoom, No),
     // window.open answers a window object but no target is announced:
     // no Target.targetCreated, and getTargets lists the opener alone
-    // (recorded probe, 2026-11-13, re-recorded against 1.0.4).
+    // (recorded probe, 2026-11-13, re-recorded against 1.0.4; held at
+    // 1.0.7 by exec-popup-light-limit).
     (Popups, No),
     // `Emulation.setUserAgentOverride` on the page session changes
     // navigator.userAgent, navigator.language and the User-Agent and
@@ -209,7 +227,7 @@ pub const LIGHT: Declaration = declare(&[
     (Proxy, Yes),
 ]);
 
-/// The conservative light set: the 1.0.4 declaration with its pending
+/// The conservative light set: the 1.0.7 declaration with its pending
 /// entries floored — every verified light revision's worst case in
 /// one. Recompute whenever a revision is verified or retired.
 pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
@@ -217,10 +235,10 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Js, Yes),
     (ConsoleEvents, Yes),
     (NetworkEvents, Yes),
-    // 1.0.4, the only verified light revision, counts network events
+    // 1.0.7, the only verified light revision, counts network events
     // as full does, so the worst case across verified revisions is Yes.
     (NetworkCounters, Yes),
-    // 1.0.4, the only verified light revision, routes fetches in the
+    // 1.0.7, the only verified light revision, routes fetches in the
     // driver's router shape, so the worst case across verified
     // revisions is Yes.
     (FetchRouting, Yes),
@@ -229,20 +247,24 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (Keyboard, Yes),
     (EmulationViewport, Yes),
     (EmulationEnvironment, No),
+    // Only a build whose named identity declares the time zone is
+    // launched with the flag that applies it; an unverified build never
+    // is, and would answer the override and ignore it.
+    (EmulationTimezone, No),
     (CertIgnore, Yes),
     (SwBlock, No),
     (SwRegister, No),
-    // 1.0.4, the only verified light revision, lands downloads by
+    // 1.0.7, the only verified light revision, lands downloads by
     // polling (no completion events), so the worst case across verified
     // revisions is Yes.
     (Downloads, Yes),
-    // 1.0.4, the only verified light revision, reads the source of a
+    // 1.0.7, the only verified light revision, reads the source of a
     // UTF-8 document (the light path refuses any other) and serializes
     // open shadow roots as full does, so the worst case across verified
     // revisions is Yes.
     (SourceBody, Yes),
     (ShadowSerialize, Yes),
-    // 1.0.4, the only verified light revision, declares AxTree Yes, so
+    // 1.0.7, the only verified light revision, declares AxTree Yes, so
     // the worst case across verified revisions is Yes: an unverified
     // override runs role and label locators too.
     (AxTree, Yes),
@@ -254,12 +276,13 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (HoverElement, No),
     (PointerCoordinate, No),
     (ScrollCoordinate, No),
-    // 1.0.4, the only verified light revision, grants concurrent page
+    // 1.0.7, the only verified light revision, grants concurrent page
     // targets with per-target event routing, so the worst case across
     // verified revisions is Yes.
     (MultiPageContext, Yes),
-    // 1.0.4, the only verified light revision, refuses a second browser
-    // context, so the worst case across verified revisions is No.
+    // The light declaration refuses a second browser context (recorded
+    // against 1.0.4; never asked of 1.0.7, whose declaration keeps No),
+    // so the worst case across verified revisions is No.
     (MultiBrowserContext, No),
     (PersistentProfile, No),
     (Extensions, No),
@@ -267,7 +290,7 @@ pub const CONSERVATIVE_LIGHT: Declaration = declare(&[
     (EvalScript, Yes),
     (TextZoom, No),
     (Popups, No),
-    // 1.0.4, the only verified light revision, applies a page identity
+    // 1.0.7, the only verified light revision, applies a page identity
     // and an http proxy with its NO_PROXY bypass (recorded probe,
     // 2026-12-09), so the worst case across verified revisions is Yes;
     // the driver's read-back still fails a build that ignores one.
@@ -290,6 +313,7 @@ pub const CONSERVATIVE_FULL: Declaration = declare(&[
     (Keyboard, Yes),
     (EmulationViewport, Yes),
     (EmulationEnvironment, Yes),
+    (EmulationTimezone, Yes),
     (CertIgnore, Yes),
     (SwBlock, Yes),
     (SwRegister, Yes),
@@ -347,6 +371,7 @@ pub const FIREFOX: Declaration = declare(&[
     (Keyboard, Yes),
     (EmulationViewport, Yes),
     (EmulationEnvironment, No),
+    (EmulationTimezone, No),
     (CertIgnore, No),
     (SwBlock, No),
     (SwRegister, No),
@@ -397,6 +422,7 @@ pub const WEBKIT: Declaration = declare(&[
     (Keyboard, Yes),
     (EmulationViewport, Yes),
     (EmulationEnvironment, No),
+    (EmulationTimezone, No),
     (CertIgnore, No),
     (SwBlock, No),
     (SwRegister, No),
@@ -439,7 +465,7 @@ pub const CONSERVATIVE_WEBKIT: Declaration = WEBKIT;
 /// Each row pairs the version with the name its declaration prints as.
 pub const VERIFIED: &[Verified] = &[
     Verified {
-        version: "1.0.4",
+        version: "1.0.7",
         name: "light",
         declaration: LIGHT,
     },

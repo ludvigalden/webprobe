@@ -13,7 +13,7 @@ use tungstenite::{Message, accept};
 
 /// The identity the light stand-in answers `--version` with: the one
 /// verified light version, the managed default.
-const LIGHT_VERSION: &str = "1.0.4";
+const LIGHT_VERSION: &str = "1.0.7";
 
 /// Run the stand-in; `args` are the browser argv after the mode word.
 /// A `--webprobe-fixture-trace=<path>` argument names the file every
@@ -136,7 +136,8 @@ fn light_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> Resu
     let mut words = args.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
-            "serve" => {}
+            // The 1.0.7 serve flag a verified launch passes.
+            "serve" | "--cdp-allow-timezone-override" => {}
             "--host" => {
                 let _ = words.next();
             }

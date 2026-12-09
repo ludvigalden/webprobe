@@ -14,6 +14,8 @@ const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
 const FLOOR: u16 = 1024;
 /// How many probe candidates one pick may try.
 const TRIES: u64 = 64;
+/// The serve flag that lets a CDP client override the time zone.
+pub(crate) const TIMEZONE_FLAG: &str = "--cdp-allow-timezone-override";
 
 /// The serve arguments for a port the picker chose, and the run's
 /// proxy when the document declared one; the binary itself is the
@@ -22,8 +24,15 @@ const TRIES: u64 = 64;
 /// the host), neither as userinfo nor as `--proxy-bearer-token`; it
 /// answers the proxy's challenge over the debug connection. The proxy
 /// is process-wide, which is the light class's whole scope: one browser
-/// context at a time, one browser per run.
-pub(crate) fn argv(port: u16, proxy: Option<ProxyLaunch<'_>>) -> Result<Vec<String>, Error> {
+/// context at a time, one browser per run. `timezone` passes the flag
+/// that lets `Emulation.setTimezoneOverride` apply; only a build whose
+/// named identity declares the time zone gets it, since a build that
+/// predates the flag refuses to start on it.
+pub(crate) fn argv(
+    port: u16,
+    proxy: Option<ProxyLaunch<'_>>,
+    timezone: bool,
+) -> Result<Vec<String>, Error> {
     let mut argv = vec![
         "serve".to_owned(),
         "--host".to_owned(),
@@ -31,6 +40,12 @@ pub(crate) fn argv(port: u16, proxy: Option<ProxyLaunch<'_>>) -> Result<Vec<Stri
         "--port".to_owned(),
         port.to_string(),
     ];
+    if timezone {
+        // Without it the override is answered and ignored. The zone it
+        // sets is process-wide, so the driver moves it to the current
+        // page's own whenever a page becomes current.
+        argv.push(TIMEZONE_FLAG.to_owned());
+    }
     if let Some(proxy) = proxy {
         // Vet refuses these under `class light`; a launch reached
         // another way still never hands the browser a proxy it would

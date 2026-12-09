@@ -1,0 +1,9 @@
+// The same time zone is refused under an engine that has no verified
+// emulation: the firefox engine declares `emulation-timezone` No.
+probe "timezone-engine-firefox" {
+    page {
+        goto "https://a.test/"
+        emulate timezone="Europe/Stockholm"
+        expect "1" eq 1
+    }
+}

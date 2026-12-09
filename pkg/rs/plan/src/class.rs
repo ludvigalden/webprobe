@@ -385,9 +385,12 @@ fn form(item: Option<&Item>) -> Capabilities {
             let environment = plus(
                 media,
                 one(Capability::EmulationEnvironment),
-                emulate.locale.is_some()
-                    || emulate.timezone.is_some()
-                    || emulate.javascript.is_some(),
+                emulate.locale.is_some() || emulate.javascript.is_some(),
+            );
+            let environment = plus(
+                environment,
+                one(Capability::EmulationTimezone),
+                emulate.timezone.is_some(),
             );
             plus(
                 environment,

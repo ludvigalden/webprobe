@@ -90,6 +90,8 @@ pub(crate) struct Parked {
     /// on: per-session state, so parking saves it with the rest.
     sheet: Option<String>,
     css_on: bool,
+    /// The time zone the parked page emulates.
+    zone: Option<String>,
 }
 
 /// One browser context the run or session holds: the name a session
@@ -352,6 +354,7 @@ impl CdpPage {
             // Re-entry switches the current page; it opens no target, so
             // it needs no concurrency the class may lack.
             self.restore(at);
+            self.sync_light_zone()?;
             return Ok(true);
         }
         // The session's parked default page re-enters the same way: the
@@ -364,6 +367,7 @@ impl CdpPage {
                 .position(|page| page.name.is_none())
         {
             self.restore(at);
+            self.sync_light_zone()?;
             return Ok(true);
         }
         if self.session.is_some() || !self.contexts[self.current].parked.is_empty() {
@@ -402,7 +406,27 @@ impl CdpPage {
         if light && let Some(sent) = &setup.identity {
             verify_identity(&session, sent)?;
         }
+        // A fresh page emulates no zone, whatever an earlier page of
+        // the light browser set.
+        self.zone = None;
+        self.sync_light_zone()?;
         self.apply_text_zoom()
+    }
+
+    /// Move the light browser's process-wide time zone to the current
+    /// page's own: an earlier page's or context's override never
+    /// reaches it. The empty zone id restores the browser's own zone.
+    /// The full class's override is per page and needs no move.
+    pub(crate) fn sync_light_zone(&mut self) -> Result<(), PageError> {
+        if self.driver.class() != webprobe_lease::Class::Light || self.zone == self.light_zone {
+            return Ok(());
+        }
+        let id = self.zone.clone().unwrap_or_default();
+        self.page_mut()?
+            .call("Emulation.setTimezoneOverride", json!({ "timezoneId": id }))
+            .map_err(backend)?;
+        self.light_zone = self.zone.clone();
+        Ok(())
     }
 
     /// What the current context applies to every page it opens.
@@ -471,6 +495,7 @@ impl CdpPage {
         self.net_error = page.net_error;
         self.inspector_sheet = page.sheet;
         self.css_on = page.css_on;
+        self.zone = page.zone;
     }
 
     /// Whether the current page, when one is open, is anonymous.
@@ -496,6 +521,7 @@ impl CdpPage {
                 net_error: self.net_error.take(),
                 sheet: self.inspector_sheet.take(),
                 css_on: self.css_on,
+                zone: self.zone.take(),
             });
         }
     }
@@ -959,8 +985,19 @@ impl CdpPage {
         if color_scheme.is_some() || reduced_motion.is_some() || media.is_some() {
             self.gate(Capability::MediaEmulation)?;
         }
-        if locale.is_some() || timezone.is_some() || javascript.is_some() {
+        if locale.is_some() || javascript.is_some() {
             self.gate(Capability::EmulationEnvironment)?;
+        }
+        if timezone.is_some() {
+            self.gate(Capability::EmulationTimezone)?;
+            // A light build launched without the override flag (an
+            // override binary, whose identity is probed beside the
+            // launch) would answer the zone and ignore it.
+            if self.light() && !self.driver.light_timezone() {
+                return Err(PageError::CapabilityRefused(
+                    Capability::EmulationTimezone.spelling(),
+                ));
+            }
         }
         let mut features = Vec::new();
         if let Some(scheme) = color_scheme {
@@ -1016,6 +1053,10 @@ impl CdpPage {
                     json!({ "timezoneId": timezone }),
                 )
                 .map_err(backend)?;
+            self.zone = Some(timezone.to_owned());
+            if self.driver.class() == webprobe_lease::Class::Light {
+                self.light_zone = self.zone.clone();
+            }
             observed.push(format!("timezone={timezone}"));
         }
         if let Some(pct) = text_zoom {

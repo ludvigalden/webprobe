@@ -37,6 +37,7 @@ capabilities! {
     Keyboard => "keyboard",
     EmulationViewport => "emulation-viewport",
     EmulationEnvironment => "emulation-environment",
+    EmulationTimezone => "emulation-timezone",
     CertIgnore => "cert-ignore",
     SwBlock => "sw-block",
     SwRegister => "sw-register",
