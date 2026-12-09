@@ -17,3 +17,4 @@ read-back.outcome      0    -              limits="binary-artifacts-unscanned"
 planted-leak.outcome   1    -              quarantined=1 stdout="leak scan hit(1)"
 leak-plus-error.outcome 3    locator-zero   quarantined=1 stdout="over fail (leak scan hit 1)"
 redaction-failed.outcome 4   redaction-failed
+hostile-name.outcome   0    -              limits="binary-artifacts-unscanned"

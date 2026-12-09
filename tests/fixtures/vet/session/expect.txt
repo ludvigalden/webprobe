@@ -27,4 +27,6 @@ deadline-last-step.ndjson  3     -      verb=session wire=deadline-last-step.wir
 deadline-provider.ndjson   3     -      verb=session wire=deadline-provider.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
 eof-before-init.ndjson     6     -      verb=session wire=eof-before-init.wire granted=no outcome=none runs=0
 init-csp-light.ndjson      2     -      verb=session wire=init-csp-light.wire granted=no outcome=none runs=0
-redacted-numbers.ndjson   0     -      verb=session wire=redacted-numbers.wire net=mixed full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+redacted-numbers.ndjson   0     -      verb=session wire=redacted-numbers.wire net=mixed:7368491 full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+secret-guillemets.ndjson   0     -      verb=session wire=secret-guillemets.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+secret-marker-name.ndjson  0     -      verb=session wire=secret-marker-name.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1

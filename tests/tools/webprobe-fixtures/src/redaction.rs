@@ -201,8 +201,14 @@ fn scan_tree(dir: &Path, forms: &[String]) -> Vec<String> {
         if path.is_dir() {
             problems.extend(scan_tree(&path, forms));
         } else if let Ok(bytes) = fs::read(&path) {
-            if let Some(form) = leak(&bytes, forms) {
+            if let Some(form) = forms
+                .iter()
+                .find(|form| crate::run::file_holds(&path, &bytes, form.as_bytes()))
+            {
                 problems.push(format!("{} holds secret bytes ({form:?})", path.display()));
+            }
+            if crate::run::json_malformed(&path, &bytes) {
+                problems.push(format!("{} is not well-formed JSON", path.display()));
             }
         }
     }

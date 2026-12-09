@@ -159,6 +159,9 @@ pub(crate) fn ended(dir: &Path, runid: &str, start_ms: u64) -> Result<Ended, Str
         .ok_or("run.json has no final exit code (an interim record)")?;
     let clock = |key: &str| match record.get(key) {
         None | Some(serde_json::Value::Null) => Ok(None),
+        // A number a bound secret equals is written as the redaction
+        // marker: that clock is unknown, and the other one stands.
+        Some(serde_json::Value::String(text)) if is_marker(text) => Ok(None),
         Some(value) => value
             .as_u64()
             .map(Some)
@@ -174,6 +177,12 @@ pub(crate) fn ended(dir: &Path, runid: &str, start_ms: u64) -> Result<Ended, Str
         finish_ms: finish_ms.max(start_ms),
         exit_code,
     })
+}
+
+/// Whether `text` is the marker a redacted number is written as
+/// (`«secret:<name>»`).
+fn is_marker(text: &str) -> bool {
+    text.starts_with("«secret:") && text.ends_with('»')
 }
 
 /// The age thresholds a plan judges by.

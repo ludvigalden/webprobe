@@ -248,6 +248,14 @@ printed (a url it logged, a page error naming a query) reads
 `«redacted»` there, and a log in which a form survives is never
 written.
 
+A number is redacted when its whole literal is a secret's value: a
+meter, count, size or duration that equals a bound `pin=7368491` reads
+as the string `"«secret:pin»"` where the number stood, on stdout and in
+every record of the run tree (`run.json`, `result.json`,
+`events.ndjson`, `captures.ndjson`). A number that only contains the
+digits is left alone. A reader of those fields accepts a string where
+it expects a number.
+
 After a run that bound a secret, every text artifact is scanned again
 for the secret's literal and encoded forms. A hit fails the run with
 exit 1, and the artifact is withheld. Screenshots and downloads cannot

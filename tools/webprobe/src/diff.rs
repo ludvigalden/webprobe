@@ -346,11 +346,15 @@ fn report(a: &Captured, b: &Captured) -> VerdictRecord {
 }
 
 /// The differing entries of a tally table, `name old → new`.
-fn deltas_of(entries: &[(&str, i64, i64)]) -> Vec<String> {
+/// The tallies that differ. A tally redacted in either run is unknown,
+/// and an unknown tally is no delta.
+fn deltas_of(entries: &[(&str, Option<i64>, Option<i64>)]) -> Vec<String> {
     entries
         .iter()
-        .filter(|&(_, left, right)| left != right)
-        .map(|(name, left, right)| format!("{name} {left} → {right}"))
+        .filter_map(|&(name, left, right)| match (left, right) {
+            (Some(left), Some(right)) if left != right => Some(format!("{name} {left} → {right}")),
+            _ => None,
+        })
         .collect()
 }
 
@@ -409,7 +413,10 @@ fn step_value(step: &CapturedStep) -> Value {
         ])
     });
     Value::Map(vec![
-        ("seq".to_owned(), Value::int(step.seq as i64)),
+        (
+            "seq".to_owned(),
+            step.seq.map_or(Value::Null, |seq| Value::int(seq as i64)),
+        ),
         ("status".to_owned(), Value::str(step.status.spelling())),
         ("code".to_owned(), Value::opt_str(step.code.as_deref())),
         (
@@ -424,17 +431,22 @@ fn step_value(step: &CapturedStep) -> Value {
     ])
 }
 
+/// A tally as a JSON number, `null` when it is redacted.
+fn opt(tally: Option<i64>) -> Value {
+    tally.map_or(Value::Null, Value::int)
+}
+
 fn counts_value(captured: &Captured) -> Value {
     Value::Map(vec![
-        ("sites".to_owned(), Value::int(captured.counts.sites)),
-        ("executed".to_owned(), Value::int(captured.counts.executed)),
-        ("ok".to_owned(), Value::int(captured.counts.ok)),
-        ("fail".to_owned(), Value::int(captured.counts.fail)),
-        ("warn".to_owned(), Value::int(captured.counts.warn)),
-        ("error".to_owned(), Value::int(captured.counts.error)),
-        ("not_run".to_owned(), Value::int(captured.counts.not_run)),
-        ("steps".to_owned(), Value::int(captured.counts.steps)),
-        ("captures".to_owned(), Value::int(captured.counts.captures)),
+        ("sites".to_owned(), opt(captured.counts.sites)),
+        ("executed".to_owned(), opt(captured.counts.executed)),
+        ("ok".to_owned(), opt(captured.counts.ok)),
+        ("fail".to_owned(), opt(captured.counts.fail)),
+        ("warn".to_owned(), opt(captured.counts.warn)),
+        ("error".to_owned(), opt(captured.counts.error)),
+        ("not_run".to_owned(), opt(captured.counts.not_run)),
+        ("steps".to_owned(), opt(captured.counts.steps)),
+        ("captures".to_owned(), opt(captured.counts.captures)),
     ])
 }
 
@@ -442,28 +454,25 @@ fn elisions_value(captured: &Captured) -> Value {
     Value::Map(vec![
         (
             "duration_waits".to_owned(),
-            Value::int(captured.elisions.duration_waits),
+            opt(captured.elisions.duration_waits),
         ),
         (
             "duration_wait_ms".to_owned(),
-            Value::int(captured.elisions.duration_wait_ms),
+            opt(captured.elisions.duration_wait_ms),
         ),
         (
             "optional_misses".to_owned(),
-            Value::int(captured.elisions.optional_misses),
+            opt(captured.elisions.optional_misses),
         ),
-        (
-            "eval_uses".to_owned(),
-            Value::int(captured.elisions.eval_uses),
-        ),
+        ("eval_uses".to_owned(), opt(captured.elisions.eval_uses)),
         (
             "init_scripts".to_owned(),
-            Value::int(captured.elisions.init_scripts),
+            opt(captured.elisions.init_scripts),
         ),
         (
             "cells_skipped".to_owned(),
-            Value::int(captured.elisions.cells_skipped),
+            opt(captured.elisions.cells_skipped),
         ),
-        ("cells".to_owned(), Value::int(captured.elisions.cells)),
+        ("cells".to_owned(), opt(captured.elisions.cells)),
     ])
 }

@@ -35,7 +35,9 @@ impl std::error::Error for LoadError {}
 /// One captured step record: the fields a comparison aligns and deltas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedStep {
-    pub seq: u64,
+    /// The step's number; `None` when a bound secret equals it and the
+    /// record holds the redaction marker.
+    pub seq: Option<u64>,
     /// The stable step address, such as `page:main/3.2`.
     pub path: String,
     pub node: String,
@@ -54,30 +56,31 @@ pub struct CapturedStep {
 }
 
 /// The summary's check and step tallies. A verdict without a summary —
-/// a refused document judged nothing — carries all zeroes.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// a refused document judged nothing — carries all zeroes. A tally a
+/// bound secret equals is `None`: unknown, never a reconstructed figure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapturedCounts {
-    pub sites: i64,
-    pub executed: i64,
-    pub ok: i64,
-    pub fail: i64,
-    pub warn: i64,
-    pub error: i64,
-    pub not_run: i64,
-    pub steps: i64,
-    pub captures: i64,
+    pub sites: Option<i64>,
+    pub executed: Option<i64>,
+    pub ok: Option<i64>,
+    pub fail: Option<i64>,
+    pub warn: Option<i64>,
+    pub error: Option<i64>,
+    pub not_run: Option<i64>,
+    pub steps: Option<i64>,
+    pub captures: Option<i64>,
 }
 
 /// The summary's elision tallies, per class.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapturedElisions {
-    pub duration_waits: i64,
-    pub duration_wait_ms: i64,
-    pub optional_misses: i64,
-    pub eval_uses: i64,
-    pub init_scripts: i64,
-    pub cells_skipped: i64,
-    pub cells: i64,
+    pub duration_waits: Option<i64>,
+    pub duration_wait_ms: Option<i64>,
+    pub optional_misses: Option<i64>,
+    pub eval_uses: Option<i64>,
+    pub init_scripts: Option<i64>,
+    pub cells_skipped: Option<i64>,
+    pub cells: Option<i64>,
 }
 
 /// One finished run's records, read back.
@@ -125,7 +128,7 @@ pub fn capture(dir: &Path) -> Result<Captured, LoadError> {
     let exit_name = string(verdict, "result.json verdict", "exit_name")?;
     let steps = steps(&result)?;
     let (counts, elisions) = match verdict.get("summary") {
-        None | Some(Json::Null) => (CapturedCounts::default(), CapturedElisions::default()),
+        None | Some(Json::Null) => (CapturedCounts::zero(), CapturedElisions::zero()),
         Some(summary @ Json::Object(_)) => (tallies(summary)?, elision_tallies(summary)?),
         Some(_) => return Err(bad("result.json", "summary is neither an object nor null")),
     };
@@ -202,6 +205,14 @@ fn code(value: &Json, where_: &str, key: &str) -> Result<u8, LoadError> {
         .ok_or_else(|| bad(where_, format!("{key} is not a final exit code")))
 }
 
+/// Whether `value` is the string marker a number is written as when a
+/// bound secret equals it (`«secret:<name>»`): the figure is unknown.
+fn is_marker(value: &Json) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| text.starts_with("«secret:") && text.ends_with('»'))
+}
+
 /// The step records of the result document. A refusal-encoded step (a
 /// vet refusal carries a source, never a seq) judged nothing and aligns
 /// with nothing, so it is not a step here.
@@ -219,10 +230,16 @@ fn steps(result: &Json) -> Result<Vec<CapturedStep>, LoadError> {
         if event.get("seq").is_none() {
             continue;
         }
-        let seq = event
-            .get("seq")
-            .and_then(Json::as_u64)
-            .ok_or_else(|| bad(where_, "a step's seq is not a number"))?;
+        // A redacted seq is unknown: no figure is rebuilt from the
+        // steps around it, which would be the secret itself.
+        let seq = match event.get("seq") {
+            Some(marker) if is_marker(marker) => None,
+            other => Some(
+                other
+                    .and_then(Json::as_u64)
+                    .ok_or_else(|| bad(where_, "a step's seq is not a number"))?,
+            ),
+        };
         let path = string(event, where_, "path")?;
         let status = event
             .get("status")
@@ -297,13 +314,51 @@ fn status_of(word: &str) -> Option<Status> {
         .find(|status| status.spelling() == word)
 }
 
-fn whole(summary: &Json, key: &str) -> Result<i64, LoadError> {
-    summary.get(key).and_then(Json::as_i64).ok_or_else(|| {
-        bad(
-            "result.json",
-            format!("the summary's {key} is not a number"),
-        )
-    })
+fn whole(summary: &Json, key: &str) -> Result<Option<i64>, LoadError> {
+    // A redacted tally is unknown.
+    if summary.get(key).is_some_and(is_marker) {
+        return Ok(None);
+    }
+    summary
+        .get(key)
+        .and_then(Json::as_i64)
+        .map(Some)
+        .ok_or_else(|| {
+            bad(
+                "result.json",
+                format!("the summary's {key} is not a number"),
+            )
+        })
+}
+
+impl CapturedCounts {
+    fn zero() -> Self {
+        Self {
+            sites: Some(0),
+            executed: Some(0),
+            ok: Some(0),
+            fail: Some(0),
+            warn: Some(0),
+            error: Some(0),
+            not_run: Some(0),
+            steps: Some(0),
+            captures: Some(0),
+        }
+    }
+}
+
+impl CapturedElisions {
+    fn zero() -> Self {
+        Self {
+            duration_waits: Some(0),
+            duration_wait_ms: Some(0),
+            optional_misses: Some(0),
+            eval_uses: Some(0),
+            init_scripts: Some(0),
+            cells_skipped: Some(0),
+            cells: Some(0),
+        }
+    }
 }
 
 fn tallies(summary: &Json) -> Result<CapturedCounts, LoadError> {

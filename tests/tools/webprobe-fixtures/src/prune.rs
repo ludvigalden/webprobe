@@ -348,6 +348,15 @@ fn seed(
             dead_lock(&id)?;
             id
         }
+        "marked" => {
+            // A secret equal to the wall-clock finish redacted it to
+            // its marker: the age is start plus duration.
+            let mut r = record(&id);
+            r["finished_at_ms"] = serde_json::json!("«secret:pin»");
+            run_dir(&runs.join(&id), &r)?;
+            dead_lock(&id)?;
+            id
+        }
         "noclock" => {
             let mut r = record(&id);
             if let Some(o) = r.as_object_mut() {

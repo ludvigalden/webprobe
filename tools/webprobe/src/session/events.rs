@@ -7,7 +7,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use webprobe_report::{Event, SecretVault};
 
 /// The session's stdout wire. Every line is flushed when written: the
@@ -45,116 +45,33 @@ struct Tee {
 const FAILED_REDACTION: &str =
     "redaction-failed: secret bytes survived redaction in the wire transcript";
 
-/// Whether `text` holds a redaction marker (`«…»`).
-fn split_markers(text: &str) -> Vec<(bool, &str)> {
-    let mut parts = Vec::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('«') {
-        let Some(close) = rest[open..].find('»') else {
-            break;
-        };
-        let end = open + close + '»'.len_utf8();
-        if open > 0 {
-            parts.push((false, &rest[..open]));
-        }
-        parts.push((true, &rest[open..end]));
-        rest = &rest[end..];
-    }
-    if !rest.is_empty() {
-        parts.push((false, rest));
-    }
-    parts
-}
-
-/// Redact one string, leaving existing redaction markers alone, so a
-/// secret that is a substring of a marker never changes a redacted
-/// line. Whether it changed.
+/// Redact one string, leaving existing redaction markers alone. Whether
+/// it changed.
 fn redact_str(vault: &SecretVault, text: &mut String) -> Result<bool, ()> {
-    let before = text.clone();
-    if !text.contains('«') {
-        vault.redact(text).map_err(|_| ())?;
-        return Ok(*text != before);
-    }
-    let mut out = String::with_capacity(text.len());
-    for (marker, part) in split_markers(&before) {
-        if marker {
-            out.push_str(part);
-        } else {
-            let mut piece = part.to_owned();
-            vault.redact(&mut piece).map_err(|_| ())?;
-            out.push_str(&piece);
-        }
-    }
-    *text = out;
-    Ok(*text != before)
+    vault.redact_marked(text).map_err(|_| ())
 }
 
 /// Redact every object key and string leaf of `value` in place, and a
-/// number whose whole literal is a secret form (never a substring: a
-/// `seq` is not a secret because its digits occur in one). Whether any
-/// changed.
+/// number whose whole literal is a secret form: the run tree's records
+/// follow the same rule (`SecretVault::redact_json`). Whether any changed.
 fn redact_json(vault: &SecretVault, value: &mut Value) -> Result<bool, ()> {
-    match value {
-        Value::String(text) => redact_str(vault, text),
-        Value::Number(number) => {
-            let literal = number.to_string();
-            if vault.is_form(&literal) {
-                let mut text = literal;
-                vault.redact(&mut text).map_err(|_| ())?;
-                *value = Value::String(text);
-                return Ok(true);
-            }
-            Ok(false)
-        }
-        Value::Array(items) => {
-            let mut changed = false;
-            for item in items {
-                changed |= redact_json(vault, item)?;
-            }
-            Ok(changed)
-        }
-        Value::Object(map) => {
-            let mut changed = false;
-            let mut rebuilt = Map::new();
-            for (mut key, mut item) in std::mem::take(map) {
-                changed |= redact_str(vault, &mut key)?;
-                changed |= redact_json(vault, &mut item)?;
-                rebuilt.insert(key, item);
-            }
-            *map = rebuilt;
-            Ok(changed)
-        }
-        _ => Ok(false),
-    }
+    vault.redact_json(value).map_err(|_| ())
 }
 
-/// The read-back over a structured line: object keys and string leaves
-/// by substring (outside markers), numbers by whole literal.
+/// The read-back over a structured line.
 fn leaks_in(vault: &SecretVault, value: &Value) -> bool {
-    let text = |text: &str| {
-        split_markers(text)
-            .into_iter()
-            .any(|(marker, part)| !marker && vault.found_in_text(part))
-    };
-    match value {
-        Value::String(leaf) => text(leaf),
-        Value::Number(number) => vault.is_form(&number.to_string()),
-        Value::Array(items) => items.iter().any(|item| leaks_in(vault, item)),
-        Value::Object(map) => map
-            .iter()
-            .any(|(key, item)| text(key) || leaks_in(vault, item)),
-        _ => false,
-    }
+    vault.leaks_in_json(value)
 }
 
 /// A command document's text redacted against the vault as it stands,
 /// markers left alone, and read back: `Err` when a form survives.
 pub(super) fn redact_document(vault: &SecretVault, text: &mut String) -> Result<(), ()> {
     redact_str(vault, text)?;
-    let kept = split_markers(text)
-        .into_iter()
-        .any(|(marker, part)| !marker && vault.found_in_text(part));
-    if kept { Err(()) } else { Ok(()) }
+    if vault.leaks_in_text(text) {
+        Err(())
+    } else {
+        Ok(())
+    }
 }
 
 /// Read a persisted command document (`session/NNNN-id.kdl`) back

@@ -14,7 +14,8 @@
 #     record, no grant lock), vetlive (a run.lock the harness holds for
 #     the whole run, as a live vet does), vetinterim (a free run.lock
 #     but no verdict), duration (no finished_at_ms; start plus
-#     duration_ms), noclock (neither clock), interim (no final exit
+#     duration_ms), marked (finished_at_ms redacted to a secret's marker,
+#     so start plus duration_ms), noclock (neither clock), interim (no final exit
 #     code), legacy (a vet-<millis>-<pid> directory), escape (a symlink
 #     to a run-shaped directory outside the root), linkout (a dead run
 #     holding a symlink that points outside it), immutable (a dead run
@@ -138,3 +139,4 @@ state-unnamed-rm        0  runs-at=alt state=unnamed seed=a/dead/48h seed=b/dead
 state-unnamed-prune     0  runs-at=alt state=unnamed seed=old/dead/10d seed=live/live args="--runs-dir @runs prune --apply --older-than 2d" gone=old log=yes entries=2
 state-unnamed-pin       4  runs-at=alt state=unnamed seed=a/dead/48h args="--runs-dir @runs runs pin @a" stderr="needs the state directory" not-pinned=a
 state-unnamed-default   4  state=unnamed seed=old/dead/10d args="prune" stderr="state directory"
+prune-marked-clock      0  seed=marked/marked/10d seed=fresh/marked/2h args="prune" tier=marked:reclaimable tier=fresh:fresh entries=2 advisory=no stdout="no selector"

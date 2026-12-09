@@ -1323,7 +1323,10 @@ fn secret_absent(
             let path = entry.path();
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => stack.push(path),
-                Ok(kind) if kind.is_file() && fs::read(&path).is_ok_and(|bytes| holds(&bytes)) => {
+                Ok(kind)
+                    if kind.is_file()
+                        && fs::read(&path).is_ok_and(|bytes| file_holds(&path, &bytes, needle)) =>
+                {
                     problems.push(format!(
                         "the secret {secret:?} was written to {}",
                         path.strip_prefix(state).unwrap_or(&path).display()
@@ -1440,5 +1443,91 @@ pub(crate) fn session_status_after(
             output.status.code(),
             verdict.map_or_else(String::new, |verdict| verdict["reason"].to_string())
         ));
+    }
+}
+
+// The leak scan over a file of the run tree. A JSON record (`.json`,
+// `.ndjson`) is read as JSON, so a secret is looked for the way the
+// records redact it: inside a key or a string by substring, and in a
+// number only when the number's whole literal is the secret. A figure
+// that merely contains the secret's digits is no leak. Any other file,
+// and a JSON record that does not parse, is scanned for the bytes.
+
+/// Every JSON value `bytes` holds, when `path` names a JSON record and
+/// the whole file parses: one document for `.json`, one per line for
+/// `.ndjson`.
+fn json_values(path: &Path, bytes: &[u8]) -> Option<Vec<serde_json::Value>> {
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some("json") => serde_json::from_slice(bytes).ok().map(|value| vec![value]),
+        Some("ndjson") => bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| serde_json::from_slice(line).ok())
+            .collect(),
+        _ => None,
+    }
+}
+
+fn json_token_hit(value: &serde_json::Value, needle: &str) -> bool {
+    match value {
+        serde_json::Value::String(text) => text.contains(needle),
+        serde_json::Value::Number(number) => number.to_string() == needle,
+        serde_json::Value::Array(items) => items.iter().any(|item| json_token_hit(item, needle)),
+        serde_json::Value::Object(map) => map
+            .iter()
+            .any(|(key, item)| key.contains(needle) || json_token_hit(item, needle)),
+        _ => false,
+    }
+}
+
+/// Whether the file's bytes hold `needle`, by token for a JSON record.
+pub(crate) fn file_holds(path: &Path, bytes: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    match (json_values(path, bytes), std::str::from_utf8(needle)) {
+        (Some(values), Ok(needle)) => values.iter().any(|value| json_token_hit(value, needle)),
+        _ => needle.len() <= bytes.len() && bytes.windows(needle.len()).any(|w| w == needle),
+    }
+}
+
+/// How many strings of `json` stand as object keys: a string followed
+/// by a colon.
+fn key_count(json: &[u8]) -> usize {
+    let mut keys = 0;
+    let mut at = 0;
+    while at < json.len() {
+        if json[at] == b'"' {
+            at += 1;
+            while at < json.len() && json[at] != b'"' {
+                at += if json[at] == b'\\' { 2 } else { 1 };
+            }
+            at += 1;
+            let rest = json.get(at..).unwrap_or_default();
+            if rest.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b':') {
+                keys += 1;
+            }
+        } else {
+            at += 1;
+        }
+    }
+    keys
+}
+
+/// Whether `path` names a JSON record that does not parse as one, or
+/// that holds a key twice (a value that broke out of its string).
+pub(crate) fn json_malformed(path: &Path, bytes: &[u8]) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("json" | "ndjson")
+    ) && match json_values(path, bytes) {
+        None => true,
+        Some(values) => {
+            let kept: usize = values
+                .iter()
+                .map(|value| key_count(value.to_string().as_bytes()))
+                .sum();
+            kept != key_count(bytes)
+        }
     }
 }

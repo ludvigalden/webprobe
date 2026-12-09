@@ -2,7 +2,6 @@
 //! document at the end for json.
 
 use std::fmt::Write as _;
-use std::io::{self, Write};
 
 use crate::SCHEMA_VERSION;
 use crate::event::{Event, Value};
@@ -14,11 +13,6 @@ pub(crate) fn ndjson_line(event: &Event) -> Vec<u8> {
     let mut line = versioned(event_object(event));
     line.push('\n');
     line.into_bytes()
-}
-
-/// One event as a versioned ndjson line on a writer.
-pub(crate) fn write_ndjson(event: &Event, out: &mut impl Write) -> io::Result<()> {
-    out.write_all(&ndjson_line(event))
 }
 
 /// The json document: one verdict, then every retained event, under
