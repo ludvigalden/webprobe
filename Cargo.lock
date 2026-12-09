@@ -1329,6 +1329,9 @@ dependencies = [
 name = "webprobe-vet-cases"
 version = "0.2.0"
 dependencies = [
+ "kdlith-parse",
+ "webprobe-kdl",
+ "webprobe-plan",
  "webprobe-vet",
 ]
 

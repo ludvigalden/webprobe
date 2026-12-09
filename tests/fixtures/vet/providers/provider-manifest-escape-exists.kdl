@@ -1,0 +1,7 @@
+probe "provider-manifest-escape-exists" {
+    class light
+    page {
+        provider escape echo as=x
+        expect "${x}" eq "1"
+    }
+}

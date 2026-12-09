@@ -12,6 +12,8 @@
 //! committed golden holds the lines, and a run on any target must
 //! reproduce them.
 
+pub mod corpus;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -140,36 +142,40 @@ pub fn observe(
         .with_origin(origin(option("origin").as_deref())?)
         .with_policy(policy(option)?);
     Ok(match webprobe_vet::vet(&request) {
-        Ok(report) => {
-            let exit = if report.accepted.is_some() { 0 } else { 2 };
-            Observation {
-                exit,
-                refusals: report
-                    .refusals
-                    .iter()
-                    .map(|r| {
-                        (
-                            r.code.clone(),
-                            r.source.clone(),
-                            r.line,
-                            r.column,
-                            r.message.clone(),
-                        )
-                    })
-                    .collect(),
-                needs: report
-                    .host_reads
-                    .iter()
-                    .map(|need| format!("{}:{}", need.verb, need.path))
-                    .collect(),
-            }
-        }
+        Ok(report) => observation_of(&report),
         Err(_) => Observation {
             exit: 4,
             refusals: Vec::new(),
             needs: Vec::new(),
         },
     })
+}
+
+/// What a vet's report shows: the exit (0 accepted, 2 refused), each
+/// refusal and each host read.
+#[must_use]
+pub fn observation_of(report: &webprobe_vet::VetReport) -> Observation {
+    Observation {
+        exit: if report.accepted.is_some() { 0 } else { 2 },
+        refusals: report
+            .refusals
+            .iter()
+            .map(|r| {
+                (
+                    r.code.clone(),
+                    r.source.clone(),
+                    r.line,
+                    r.column,
+                    r.message.clone(),
+                )
+            })
+            .collect(),
+        needs: report
+            .host_reads
+            .iter()
+            .map(|need| format!("{}:{}", need.verb, need.path))
+            .collect(),
+    }
 }
 
 /// The native filesystem, for the harness.
