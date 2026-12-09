@@ -2440,8 +2440,12 @@ fn exec_case(
             .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
         // How this host reaches the npm registry, for the audit steps
         // whose runner resolves a package: its proxy and that proxy's CA.
+        // A case that sets a proxy variable of its own states the whole
+        // proxy environment: the host's NO_PROXY would otherwise exempt
+        // the loopback the case means to send through its proxy.
+        let own_proxy = case.envs.iter().any(|(name, _)| is_proxy(name));
         for (name, value) in std::env::vars() {
-            if reaches_registry(&name) {
+            if reaches_registry(&name) && !(own_proxy && is_proxy(&name)) {
                 command.env(name, value);
             }
         }
@@ -5473,6 +5477,13 @@ fn hold_policy_run(
         .map_err(|e| format!("{binary}: {e}"))?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     Ok((output, stderr))
+}
+
+/// Whether a variable names a proxy or the hosts that bypass one.
+fn is_proxy(name: &str) -> bool {
+    ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY"]
+        .iter()
+        .any(|known| known.eq_ignore_ascii_case(name))
 }
 
 /// Whether a variable says how this host reaches the npm registry, the
