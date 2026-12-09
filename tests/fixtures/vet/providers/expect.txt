@@ -6,9 +6,12 @@
 # that calls no provider, and the flag outranks $WEBPROBE_PROVIDERS.
 # manifests/corpus holds the two corpus manifests: the default file name
 # and a custom one, both reachable only through the flag.
+# provider-manifest-escape names a target that does not exist; the -exists
+# row names one that does, beside the root, so containment is what refuses.
 # case                            exit  codes
 provider-undeclared.kdl          2    provider-undeclared
 provider-manifest-escape.kdl     2    provider-manifest-invalid   root=manifests/escape
+provider-manifest-escape-exists.kdl 2 provider-manifest-invalid   root=manifests/escape-exists stderr="outside the document root"
 provider-manifest-absolute.kdl   2    provider-manifest-invalid   root=manifests/absolute
 provider-manifest-broken.kdl     2    provider-manifest-invalid   root=manifests/broken
 provider-optional.kdl            2    optional-not-applicable

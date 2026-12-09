@@ -11,3 +11,6 @@ workspace = true
 
 [dependencies]
 webprobe-vet = { path = "../../../pkg/rs/vet" }
+webprobe-kdl = { path = "../../../pkg/rs/webprobe-kdl" }
+webprobe-plan = { path = "../../../pkg/rs/plan" }
+kdlith-parse = { workspace = true }

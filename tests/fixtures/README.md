@@ -346,6 +346,40 @@ there), so the runner supplies a filesystem that resolves a path
 lexically; the corpus holds no symlink. A change to a case's verdict
 rewrites its line, which is reviewed like any fixture.
 
+`wasi/vet-corpus.txt` holds the same for the whole corpus: every row of
+every manifest under `vet/`, and of `schema-compat/` as `accept`, vetted
+in process as the binary would vet it (the document as `<stdin>`, the
+row's root read from the header when it names one, `--set`, `--class`
+and `--engine`, a fixed budget, and a mirror of the binary's provider
+manifest check for containment). It runs natively
+(`webprobe.vet-corpus`) and on wasm32-wasip1 under Node's WASI
+(`webprobe.vet-wasi-corpus`, links followed by the runner, which preopens
+the corpus as `/corpus` and `schema-compat` as `/compat`), and both must
+reproduce it.
+
+Only the (exit, codes) of a row is tied to the binary: it must equal
+what the row's `expect.txt` line says the binary returns, and a `run`
+row the binary got past vet (any exit but 2, and an exit 6 whose
+`stderr=` shows the document was read) must be accepted by the library.
+The messages in the golden are the library's own, and the mirror's for
+a provider manifest. The `library` category's rows are compared with the
+library manifest's own exit and codes, since no binary runs them.
+
+A row the library cannot stand in for is `NAME ELIDED reason` in the
+golden and is counted, never skipped silently: usage errors (exit 6)
+that show no vet, signals, injected faults, persistence and ledger
+failures, rows that are not documents (`contract`, `jar`, `publication`,
+`session`), a document that is not UTF-8, and a header root the binary
+refuses. 95 of the 579 rows are elided. One divergence is per target:
+`accept/serve-command` turns on an execute bit, which WASI's `std`
+cannot read, so there the library refuses `serve command=` as
+`serve-command-missing`; the golden holds the native observation and the
+WASI run must show that refusal (96 skipped rows there, 483 compared).
+`refusals/serve-command-missing` asks for the bit too but refuses on both
+targets, so it is compared as agreeing. The golden is written by running the runner without
+`--expect`; a change to a row's verdict rewrites its line, which is
+reviewed like any fixture.
+
 `accept/recipes/` mirrors the six recipe fragments the context module
 ships (`context/profiles/testing/packages/recipes/`, mirrored so the
 vet suite proves every shipped recipe still accepts), and

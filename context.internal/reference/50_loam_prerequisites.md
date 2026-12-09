@@ -164,6 +164,37 @@ Semantics, all fail-closed:
 5. Schema compile cost: with W2's relocatable schema, load the embedded schema via `load_sources`; precompile once per process. Measure: native 30-40 ms today is mostly this; under WASI the target is below 150 ms cold, amortized across all embedded probes in one `loam vet`.
 6. The binary becomes a thin user of the same library, so there is one vet implementation. Run the whole `tests/fixtures/vet` suite twice: through the binary and through a wasm harness (wasmtime with a preopened tree).
 
+**Corpus and cold-start measurement (recorded 2026-12-09).**
+
+*Corpus.* `webprobe.vet-corpus` (native) and `webprobe.vet-wasi-corpus` (`wasm32-wasip1` under Node's WASI) run every row of `tests/fixtures/vet`, and `schema-compat` as `accept`, through `webprobe-vet` against `tests/fixtures/wasi/vet-corpus.txt`. Of 579 rows, 484 are compared natively and 483 on WASI, and 95 are elided with a stated reason (usage errors that show no vet, signals, injected faults, persistence and ledger failures, rows that are not documents, a non-UTF-8 document, a header root the binary refuses); a row is never skipped silently, since each is a line in the golden. Only the (exit, codes) of a row is tied to the binary, through the row's `expect.txt` line (a `run` row the binary got past vet must be accepted); golden messages are the library's own, and the mirror's for provider manifests. The `library` rows are compared with the library manifest's own expectation, not the binary's. The runner follows symlinks itself on WASI (no `canonicalize` in `std`; an absolute link target is read as a guest path).
+
+*Known divergence on WASI.* `HostFs::is_executable` is false there (`std` on WASI cannot read an execute bit), so loam on WASI refuses `serve command=` as `serve-command-missing` where the native library accepts a marked file. One row shows it, `accept/serve-command`: the golden holds the native line and the WASI run must show that refusal (the native codes plus `serve-command-missing`). `refusals/serve-command-missing` asks for the execute bit too but refuses on both targets, so it is compared as agreeing. Also, WASI has no host probe, so loam there must supply a `Budget` (the corpus runner uses a fixed 8 GiB and 4000 millicores) for `reserve-exceeds-budget` to be judged at all.
+
+*Cold `vet`, WASI target 150 ms: not met.* Method: a fresh `node` process (v26.13.1) runs `tests/tools/webprobe-vet-cases/wasi-time.mjs DIR PROGRAM.wasm`, which reads the wasm, compiles it, instantiates it under `node:wasi` and runs the runner (`--dir /corpus --timing`) over one 155-byte document (`class/light-compatible-undeclared.kdl`, one `page`, one `expect`; DIR holds it and an `expect.txt` row `light-compatible-undeclared.kdl 0 -`): schema compile, one vet, exit. Wall time is the parent's clock around each process (a driver loop of 1 discarded warm-up run and then N timed runs); the split uses the launcher's `performance.now()` marks and the runner's `TIMING` lines. Host: 4 vCPU, Intel Xeon @ 2.30GHz, shared with other agents' builds (load average 6 to 10 throughout, `pgrep rustc` 0 to 2), so the figures are noisy and a quiet host would be somewhat faster. The native rows ran the same runner natively (`--dir DIR --timing`) and `webprobe vet --root DIR < document` from the installed release build of the base revision.
+
+Re-measured with the committed launcher, a release wasm built by the command below, and 30 timed runs after one warm-up, at a host load average of about 8.4 (so noisy; an earlier run of 15 and 30 runs with an equivalent scratch launcher, at load 6 to 10, gave a release wasm median of 293 and 325 ms, and the spread between runs on this shared host is of that order):
+
+| build | target | N | wall min / median / p90 (ms) |
+|---|---|---|---|
+| release | wasm32-wasip1, Node WASI | 30 | 429 / 500 / 567 |
+| release | native runner | 30 | 23 / 24 / 34 |
+| release | `webprobe vet` (installed build of the base revision) | 30 | 36 / 53 / 77 |
+| | `node -e 0` | 30 | 24 / 46 / 60 |
+| debug | wasm32-wasip1, Node WASI (earlier scratch launcher) | 15 | 716 / 839 / 946 |
+| debug | native runner (earlier scratch launcher) | 15 | 123 / 131 / 213 |
+
+Release wasm split (medians of the 30 runs): Node start to launcher 41 ms, read 13, module compile 28, instantiate 3, then 365 in the program, of which schema compile 296 and the vet itself 57; native: schema compile 20, vet 2. Debug wasm: compile 79, instantiate 8, schema compile 529, vet 66. The release wasm is 5.6 MB (debug 113 MB). The relmap actions build debug; `relmap tools exec cargo` alone lacks the wasm target, so the release wasm was built with the toolchain relmap provisions for its WASI actions, put first on `PATH` (run `relmap test --only webprobe.vet-wasi-cases` first so that toolchain exists; its store entry is the one under `entries/rust.cargo/*/linux-x64-gnu/*/rustup/toolchains/*` whose `lib/rustlib` holds `wasm32-wasip1`):
+
+```
+STD=$(ls -d "$HOME"/.cache/relmap/store/v1/entries/rust.cargo/*/*/*/rustup/toolchains/*/lib/rustlib/wasm32-wasip1 | head -1)
+TC=${STD%/lib/rustlib/wasm32-wasip1}
+PATH=$TC/bin:$PATH cargo build --release --target wasm32-wasip1 -p webprobe-vet-cases   # ./target, deleted afterwards
+```
+
+The native release runner is the same command without `--target`.
+
+The release median, about 500 ms in the latest run (about 300 in the earlier, lighter ones), misses the 150 ms target (the debug build, 840 ms, is what the relmap actions run); no earlier figure is recorded in this repository to compare it with. Schema compile dominates: about 60 % of the wall time in release wasm, running at roughly fifteen times the native 20 ms; Node start, module compile and instantiate are another 70 ms or so, and the vet itself is small. What would reduce it: not compiling the schema at run time (a serialised compiled definition built at build time and loaded, which also helps native); `opt-level=3`, LTO and `wasm-opt`; a host that keeps the compiled module and instance warm across probes, so the cost is paid once per `loam vet` rather than per document. None of these was tried here.
+
 **Refusal codes.** New: `policy-denied` (host policy). Everything else reuses the table.
 
 **Acceptance.** `cargo build -p webprobe-vet --target wasm32-wasip1` in CI (a relmap `check` task); the vet fixture corpus produces identical (exit, codes) from native and wasm; a fixture with `NoFs` and a `read-file` yields `host-file-missing` rather than a panic; sites reported for an embedded subtree at offset line 17 are file-relative.
@@ -326,7 +357,7 @@ Whole-plan estimate: about 6-8 engineer-weeks, W3 and W4/W5 being the long poles
 
 ## 5. Risks and open questions
 
-1. **WASI feasibility of kdlith and regex-heavy plan.** Unverified. Risk: schema compile time under wasm, or a hidden dependency on `std::fs` temp directories. Mitigation: a one-day spike building `plan` plus the schema compile to wasm32-wasip1 and timing `vet` in wasmtime before committing to W3's structure. Fallback: vet by shelling out to the native binary after the sandbox upgrade, and WASI `loam vet` validates only KDL syntax through raw subtrees.
+1. **WASI feasibility of kdlith and regex-heavy plan.** Verified for correctness and measured for cost (W3, 2026-12-09): 484 of 579 corpus rows are compared natively (483 on WASI, plus one known divergence) and 95 are elided (see W3), with identical (exit, codes) on wasm32-wasip1 under Node's WASI. A cold release `vet` takes 300 to 500 ms (host load dependent) against the 150 ms target, dominated by schema compile. Fallback if the cost cannot be brought down: vet by shelling out to the native binary after the sandbox upgrade, and WASI `loam vet` validates only KDL syntax through raw subtrees.
 2. **Behavioural drift between binary and library vet.** Mitigated by making the binary a client of the library and running the fixture corpus through both.
 3. **Policy overlap of `purpose extract` and fail-closed intent.** Ratified by the owner on 2026-12-07: "every document needs a check" becomes "a check, or a declared extract purpose with a required capture". The safety nets (required capture, `min=`, exit 5 vacuity, errors on empty matches) keep a scrape from passing on nothing. An empty `list` stays a value unless `min=` says otherwise.
 4. **Network meters are approximate.** `encodedDataLength` misses service-worker, cached, and WebSocket traffic, and light-class backends may not emit network events. We label the counting method and use `null`, never zero. loam must not treat them as a security boundary; a proxy-based counter is the exact alternative, left out.

@@ -172,6 +172,57 @@ repo webprobe {
         }
         needs-tool node.node
     }
+    // The whole vet corpus (tests/fixtures/vet and, as its `accept`
+    // category, schema-compat) through the library, one observation per
+    // row, against tests/fixtures/wasi/vet-corpus.txt. Each row's
+    // (exit, codes) must also be what its manifest says the binary
+    // returns; a row the library cannot stand in for is printed as
+    // ELIDED with its reason, and the golden holds that line too.
+    action vet-corpus kind=test {
+        about """
+            Runs the whole vet corpus natively through the library against its committed \
+            observations
+            """
+        on repo
+        attach "pkg/rs/vet" "tests/tools/webprobe-vet-cases"
+        inputs "tests/fixtures/vet/**" "schema-compat/**" "tests/fixtures/wasi/**" \
+                "schema/**"
+        run "{capture.build.webprobe-vet-cases}" "--corpus" "tests/fixtures/vet" \
+                "--compat" "schema-compat" "--expect" "tests/fixtures/wasi/vet-corpus.txt" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+        needs rust.build
+    }
+    // The same on wasm32-wasip1 under Node's WASI. The launcher
+    // preopens the vet corpus as /corpus, schema-compat as /compat and
+    // the goldens as /golden; the runner follows links itself, since
+    // std cannot canonicalise there.
+    action vet-wasi-corpus kind=test tool=rust.cargo {
+        about "Runs the whole vet corpus on wasm32-wasip1 under Node's WASI"
+        on repo
+        env CARGO_TARGET_WASM32_WASIP1_RUNNER """
+            {tool.node} --no-warnings tests/tools/webprobe-vet-cases/wasi-run.mjs --map \
+            /corpus=../../fixtures/vet --map /compat=../../../schema-compat --map \
+            /golden=../../fixtures/wasi --pwd /corpus
+            """
+        timeout "30m"
+        exclusive "cargo-build-dir"
+        attach "pkg/rs/vet" "tests/tools/webprobe-vet-cases"
+        inputs "Cargo.lock" "Cargo.toml" "**/Cargo.toml" "pkg/rs/**/*.rs" "schema/**" \
+                "tests/fixtures/vet/**" "schema-compat/**" "tests/fixtures/wasi/**" \
+                "tests/tools/webprobe-vet-cases/**"
+        option target fixed="wasm32-wasip1"
+        run "cargo" "run" "--locked" "-p" "webprobe-vet-cases" "--target" \
+                "{option.target}" "--quiet" "--" "--corpus" "/corpus" "--compat" "/compat" \
+                "--expect" "/golden/vet-corpus.txt" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+        needs-tool node.node
+    }
     // ---- fixture suites ----------------------------------------------------------
 
     // The suites print one verdict line per case: `pass  NAME`,
