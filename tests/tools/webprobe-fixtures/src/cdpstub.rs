@@ -136,7 +136,8 @@ fn light_serve(args: &[String], trace: Option<&Path>, net: Option<&str>) -> Resu
     let mut words = args.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
-            "serve" => {}
+            // The 1.0.7 serve flag a verified launch passes.
+            "serve" | "--cdp-allow-timezone-override" => {}
             "--host" => {
                 let _ = words.next();
             }
