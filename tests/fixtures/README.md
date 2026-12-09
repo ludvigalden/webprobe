@@ -860,6 +860,17 @@ byte for byte with `drive/golden/NAME`; `capture-manifest=NAME:saved|inline`
 judges how the manifest lists a capture; `result-max=N` bounds
 `result.json` and every step preview below 1 KiB; `download-meta=full|light`
 judges the `download` artifacts' sha256, bytes, url and suggested name.
+`browser-log=1` judges the browser's own output: `logs/browser.log`
+exists and `run.json` `browser_log` declares it by path, the file's
+sha256 and length, the bytes written and a `truncated` flag that agrees
+with the cap in `policy.rs`; `browser-log-has=TEXT,…` (`%20` for a
+space) names text the file must hold. On an `exec-crash` row it also
+demands the crash's reason, on stderr and in `run.json`, quote the
+log's last lines, and `secret=` checks both streams and every file of
+the run tree for the bound secret's bytes. The crash-log rows put a
+secret param in the goto of a page whose uncaught error names its
+query, so lightpanda prints the secret and the log must carry it
+redacted.
 Run it from the repository root:
 
 ```sh

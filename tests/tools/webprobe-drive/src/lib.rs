@@ -20,6 +20,7 @@ use webprobe_lease::{
     Candidates, Class, LeaseRequest, Outcome, Parent, Probes, Request, Source, StatfsProbe,
     locate_with, now_ms,
 };
+use webprobe_plan::policy::BROWSER_LOG_MAX_BYTES;
 
 /// The nightly lightpanda, the retired revision the unknown-override
 /// case runs: an explicit override whose version matches no verified
@@ -415,6 +416,18 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("har="))
                 .and_then(|count| count.parse::<i64>().ok()),
+            browser_log: row.options.iter().any(|o| o == "browser-log=1"),
+            browser_log_has: row
+                .options
+                .iter()
+                .find_map(|o| o.strip_prefix("browser-log-has="))
+                .map(|values| {
+                    values
+                        .split(',')
+                        .map(|value| value.replace("%20", " "))
+                        .collect()
+                })
+                .unwrap_or_default(),
             audits: row
                 .options
                 .iter()
@@ -583,6 +596,12 @@ struct Case {
     /// The `har` header's capture: how many entries `net/har.har` must
     /// hold, every entry a request with a url and a response status.
     har: Option<i64>,
+    /// `browser-log=1`: the run tree holds `logs/browser.log`, declared
+    /// in `run.json` with the digest and length it holds.
+    browser_log: bool,
+    /// `browser-log-has=TEXT,…` (`%20` for a space): text the landed
+    /// browser log must hold.
+    browser_log_has: Vec<String>,
     /// The `axe` record files: the violation count of each
     /// `audits/axe-NNNN.json`, in step order, every file declared as an
     /// `axe` artifact by its step with the digest it holds; empty
@@ -2733,6 +2752,9 @@ fn exec_case(
     if let Some(min) = case.har {
         check_har(&runs, &record, min)?;
     }
+    if case.browser_log {
+        check_browser_log(&runs, &record, &case.browser_log_has)?;
+    }
     if let Some(counts) = &case.audits {
         check_audits(&runs, &result, counts)?;
     }
@@ -3150,6 +3172,60 @@ fn check_secret(secret: &str, stdout: &[u8], stderr: &str, runs: &Path) -> Resul
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// The browser's own output: `logs/browser.log` in the run tree,
+/// declared in `run.json` under `browser_log` by its path, the sha256
+/// and byte length it holds, the bytes the browser wrote and whether
+/// the cap cut them; and every `has` text in it.
+fn check_browser_log(runs: &Path, record: &Value, has: &[String]) -> Result<(), String> {
+    let declared = record
+        .get("browser_log")
+        .filter(|log| log.is_object())
+        .ok_or("run.json declares no browser_log")?;
+    if declared["path"] != json!("logs/browser.log") {
+        return Err(format!("run.json browser_log path is {}", declared["path"]));
+    }
+    let path = run_text_path(runs, "browser.log")?;
+    if !path.parent().is_some_and(|dir| dir.ends_with("logs")) {
+        return Err(format!("{} is not under the run's logs/", path.display()));
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let sha256 = hex_sha256(&bytes);
+    if declared["sha256"] != json!(sha256) {
+        return Err(format!(
+            "run.json browser_log sha256 {} is not the file's {sha256}",
+            declared["sha256"]
+        ));
+    }
+    if declared["bytes"] != json!(bytes.len()) {
+        return Err(format!(
+            "run.json browser_log bytes {} is not the file's {}",
+            declared["bytes"],
+            bytes.len()
+        ));
+    }
+    let written = declared["written_bytes"]
+        .as_u64()
+        .ok_or("run.json browser_log names no written_bytes")?;
+    let truncated = declared["truncated"]
+        .as_bool()
+        .ok_or("run.json browser_log names no truncated flag")?;
+    // The cap cuts only past its bytes; redaction changes the length
+    // kept, so the bytes written are judged against the cap alone.
+    if truncated != (written > BROWSER_LOG_MAX_BYTES) {
+        return Err(format!(
+            "run.json browser_log says truncated {truncated} of {written} bytes written, \
+             against a cap of {BROWSER_LOG_MAX_BYTES}"
+        ));
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    for want in has {
+        if !text.contains(want.as_str()) {
+            return Err(format!("logs/browser.log lacks {want:?}: {text:?}"));
+        }
+    }
+    Ok(())
 }
 
 /// The `har` header's declared artifact: one HAR in `net/`, its every
@@ -4922,12 +4998,30 @@ fn exec_crash(
     if !stderr.contains("backend-crashed") && !stdout.contains("backend-crashed") {
         return Err(format!("neither stream names backend-crashed: {stderr:?}"));
     }
-    let record = run_record(&state.join("webprobe").join("runs"))?;
+    let runs = state.join("webprobe").join("runs");
+    let record = run_record(&runs)?;
     if record.get("exit_code") != Some(&json!(4)) {
         return Err(format!(
             "run.json exit_code {:?} is not 4",
             record.get("exit_code")
         ));
+    }
+    // The dead browser's last words survive it: the landed log, and
+    // the crash's reason quoting its tail, on stderr and in the record.
+    if case.browser_log {
+        check_browser_log(&runs, &record, &case.browser_log_has)?;
+        let quoted = "the browser's last output (logs/browser.log): ";
+        let verdict = record["verdict"].as_str().unwrap_or_default();
+        if !stderr.contains(quoted) || !verdict.contains(quoted) {
+            return Err(format!(
+                "the crash's reason quotes no browser output: stderr {stderr:?}, run.json \
+                 verdict {verdict:?}"
+            ));
+        }
+        println!("  {name}: verdict {verdict:?}");
+    }
+    for secret in &case.secret {
+        check_secret(secret, stdout.as_bytes(), &stderr, &runs)?;
     }
     released_clean(&record, light, case)?;
     println!(

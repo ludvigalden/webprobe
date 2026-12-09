@@ -19,8 +19,8 @@ drive-unknown-light              mode=unknown-light
 serve-journey                    mode=serve
 serve-occupied                   mode=serve-occupied
 serve-readiness                  mode=serve-readiness
-exec-pass-full                   mode=exec doc=pass class=full exit=0 witness=0
-exec-pass-light                  mode=exec doc=pass class=light exit=0
+exec-pass-full                   mode=exec doc=pass class=full exit=0 witness=0 browser-log=1 browser-log-has=DevTools%20listening
+exec-pass-light                  mode=exec doc=pass class=light exit=0 browser-log=1 browser-log-has=server%20running
 exec-serve-pass-full             mode=exec doc=serve-pass class=full exit=0 serves=1
 exec-serve-pass-light            mode=exec doc=serve-pass class=light exit=0 serves=1
 exec-serve-occupied              mode=exec doc=serve-occupied exit=4 codes=serve-port-occupied
@@ -352,7 +352,7 @@ exec-floor-wait-ambiguous-webkit         mode=exec doc=floor-wait class=full exi
 # WebDriver BiDi, webkit over the remote-inspector automation
 # protocol. The capability table each runs under is the recorded
 # declaration; a step the declaration refuses never vets.
-exec-engine-firefox-journey      mode=exec doc=engine-journey class=full args=--engine,firefox exit=0
+exec-engine-firefox-journey      mode=exec doc=engine-journey class=full args=--engine,firefox exit=0 browser-log=1
 exec-engine-webkit-journey       mode=exec doc=engine-journey class=full args=--engine,webkit exit=0
 # A dead origin under each engine: the goto must fail named, never
 # leave reads answering from the blank page the failed navigation
@@ -737,6 +737,17 @@ exec-pair-signal-vacuous         mode=exec-signal doc=pair-signal-vacuous signal
 exec-pair-crash-error            mode=exec-crash doc=pair-crash-error exit=4 codes=backend-crashed
 exec-pair-crash-fail             mode=exec-crash doc=pair-crash-fail exit=4 codes=backend-crashed
 exec-pair-crash-vacuous          mode=exec-crash doc=pair-crash-vacuous exit=4 codes=backend-crashed
+# The browser's own output: its standard output and error land in the
+# run tree as logs/browser.log, redacted against every secret the run
+# bound and declared in run.json (path, sha256, bytes, bytes written,
+# truncated). A browser killed mid-drive leaves its last words there
+# and in the crash's reason. lightpanda logs the page's uncaught error,
+# which names the secret the document put in its goto, so that secret
+# reaches the log and leaves it redacted: no stream or file holds its
+# bytes. The pass rows above declare their logs too (chromium's
+# DevTools line, lightpanda's server line).
+exec-crash-log-light             mode=exec-crash doc=crash-log exit=4 codes=backend-crashed args=--set,token=drive-log-secret-value secret=drive-log-secret-value browser-log=1 page=crash-log.html browser-log-has=uncaught%20exception,«redacted»
+exec-crash-log-full              mode=exec-crash doc=crash-log class=full exit=4 codes=backend-crashed args=--set,token=drive-log-secret-value secret=drive-log-secret-value page=crash-log.html browser-log=1 browser-log-has=DevTools%20listening
 # The `har` header: opt-in capture of the run's browser traffic as one
 # HAR in the run tree's `net/`. Both classes observe network events, so
 # both capture; the engines that cannot are refused at vet by name; and
