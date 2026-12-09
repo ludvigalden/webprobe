@@ -1923,7 +1923,11 @@ fn unknown_light(
         other => return Err(format!("exit {other:?}, want 3; stderr {stderr:?}")),
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if !stdout.contains("goto") || !stdout.contains("step-timeout") {
+    // An unknown build may time the navigation out or refuse the
+    // unresolvable host at once; either ends the run at its goto.
+    if !stdout.contains("goto")
+        || !(stdout.contains("step-timeout") || stdout.contains("navigation-failed"))
+    {
         return Err(format!(
             "stdout lacks the bounded navigation failure: {stdout:?}"
         ));
@@ -2434,6 +2438,13 @@ fn exec_case(
             .env("HOME", &home)
             .env("XDG_STATE_HOME", &state)
             .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+        // How this host reaches the npm registry, for the audit steps
+        // whose runner resolves a package: its proxy and that proxy's CA.
+        for (name, value) in std::env::vars() {
+            if reaches_registry(&name) {
+                command.env(name, value);
+            }
+        }
         for (name, value) in &case.envs {
             command.env(name, value);
         }
@@ -3229,7 +3240,11 @@ fn check_download_meta(result: &Value, class: &str) -> Result<(), String> {
     fn visit<'a>(value: &'a Value, out: &mut Vec<&'a serde_json::Map<String, Value>>) {
         match value {
             Value::Object(map) => {
-                if map.get("kind").and_then(Value::as_str) == Some("download") {
+                // An artifact carries its path; a capture record of the
+                // same kind names only its run-tree `rel`.
+                if map.get("kind").and_then(Value::as_str) == Some("download")
+                    && map.contains_key("path")
+                {
                     out.push(map);
                 }
                 map.values().for_each(|inner| visit(inner, out));
@@ -3258,15 +3273,18 @@ fn check_download_meta(result: &Value, class: &str) -> Result<(), String> {
         {
             return Err(format!("a download artifact lacks its bytes: {map:?}"));
         }
-        let url = map.get("url").and_then(Value::as_str).unwrap_or_default();
-        if !url.contains("/data/payload") {
-            return Err(format!("a download artifact names url {url:?}"));
-        }
+        // The light engine announces no download, so it names neither.
+        let url = map.get("url").and_then(Value::as_str);
         let name = map.get("suggested_name").and_then(Value::as_str);
-        match (class, name) {
-            ("full", Some(name)) if name.starts_with("payload") => {}
-            ("light", None) => {}
-            _ => return Err(format!("a {class} download suggests {name:?}")),
+        match (class, url, name) {
+            ("full", Some(url), Some(name))
+                if url.contains("/data/payload") && name.starts_with("payload") => {}
+            ("light", None, None) => {}
+            _ => {
+                return Err(format!(
+                    "a {class} download names url {url:?} and suggests {name:?}"
+                ));
+            }
         }
     }
     Ok(())
@@ -5035,8 +5053,16 @@ fn ax_cost(fixtures: &Path, dir: &Path, name: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
         load(&session, &page.url)?;
+        // A cgroup v1 memory controller spells the same two reads
+        // `memory.usage_in_bytes` and `memory.max_usage_in_bytes`.
         let memory = |word: &str| -> Result<u64, String> {
-            let text = fs::read_to_string(scope.join(word)).map_err(|e| format!("{word}: {e}"))?;
+            let legacy = match word {
+                "memory.current" => "memory.usage_in_bytes",
+                _ => "memory.max_usage_in_bytes",
+            };
+            let text = fs::read_to_string(scope.join(word))
+                .or_else(|_| fs::read_to_string(scope.join(legacy)))
+                .map_err(|e| format!("{word} (or {legacy}): {e}"))?;
             text.trim()
                 .parse::<u64>()
                 .map_err(|e| format!("{word}: {e}"))
@@ -5447,4 +5473,22 @@ fn hold_policy_run(
         .map_err(|e| format!("{binary}: {e}"))?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     Ok((output, stderr))
+}
+
+/// Whether a variable says how this host reaches the npm registry, the
+/// set the CLI hands its own node runner.
+fn reaches_registry(name: &str) -> bool {
+    const NAMES: [&str; 7] = [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "NODE_EXTRA_CA_CERTS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ];
+    NAMES.iter().any(|known| known.eq_ignore_ascii_case(name))
+        || name
+            .get(..11)
+            .is_some_and(|head| head.eq_ignore_ascii_case("npm_config_"))
 }

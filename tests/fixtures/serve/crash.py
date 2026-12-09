@@ -4,6 +4,7 @@ injected port on both loopbacks, turns healthy and answers its page,
 then exits on its own mid-run, so a run that already used it learns the
 crash at its teardown. Run without a health wait, the same early exit
 lands in the readiness gate instead."""
+import errno
 import os
 import socket
 import sys
@@ -47,10 +48,13 @@ class Server6(ThreadingHTTPServer):
     address_family = socket.AF_INET6
 
 
-servers = [
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler),
-    Server6(("::1", PORT), Handler),
-]
+servers = [ThreadingHTTPServer(("127.0.0.1", PORT), Handler)]
+try:
+    servers.append(Server6(("::1", PORT), Handler))
+except OSError as error:
+    # A host without an IPv6 loopback is served on IPv4 alone.
+    if error.errno not in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+        raise
 for server in servers[:-1]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
 servers[-1].serve_forever()

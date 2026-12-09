@@ -7,7 +7,7 @@ probe "capture-html-save" {
     base "${site}"
     page {
         goto "big.html"
-        html "css=html" as=page save=#true
+        html "css=html" outer=#true as=page save=#true
         expect "${page}" contains "big-marker" label="the full value is bound"
     }
 }

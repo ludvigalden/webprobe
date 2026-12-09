@@ -1,0 +1,12 @@
+change scroll-into-view {
+    summary "Scroll a target into view, and a container to its end, on both classes"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "4d7acf715d0f4cad6040f66e58be5ffccc8b912c"
+    detail """
+        `scroll target=…` with no offset or `to=` now brings the element into view on \
+        full instead of doing nothing, and `scroll target=… to=start|end` scrolls the \
+        element's own overflow content on full as it already did on light.
+        """
+}

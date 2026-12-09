@@ -194,6 +194,11 @@ exec-retry-timeout               mode=exec doc=retry-timeout class=light exit=3 
 # ever finds exhausts the bound and names the last miss.
 exec-retry-absent-light          mode=exec doc=retry-absent class=light exit=0 page=waits.html
 exec-retry-absent-full           mode=exec doc=retry-absent class=full exit=0 page=waits.html
+# A target with no offset is scrolled into view; `to=` moves the
+# target's own content, alike under both classes.
+exec-scroll-into-view-full       mode=exec doc=scroll-into-view class=full exit=0 page=scroll.html
+exec-scroll-container-to-light   mode=exec doc=scroll-container-to exit=0 page=scroll.html
+exec-scroll-container-to-full    mode=exec doc=scroll-container-to class=full exit=0 page=scroll.html
 exec-retry-absent-never          mode=exec doc=retry-absent-never class=light exit=3 codes=bound-exhausted page=waits.html stdout=has no attribute
 # The `timeout run-ms` whole-run deadline: armed at the lease grant,
 # so the queue wait never consumes it. A budget the waits outlast ends
@@ -422,6 +427,11 @@ exec-nav-status-ok-light         mode=exec doc=nav-status-ok exit=0 serves=1
 exec-nav-status-ok-full          mode=exec doc=nav-status-ok class=full exit=0 serves=1
 exec-nav-status-error-light      mode=exec doc=nav-status-error exit=3 codes=navigation-failed serves=1
 exec-nav-status-error-full       mode=exec doc=nav-status-error class=full exit=3 codes=navigation-failed serves=1
+# A 404 that carries a body of its own fails the same way: chromium
+# renders such a page without an errorText, so the full class reads
+# the document's own status after the load as the light class does.
+exec-nav-status-body-light       mode=exec doc=nav-status-body exit=3 codes=navigation-failed serves=1
+exec-nav-status-body-full        mode=exec doc=nav-status-body class=full exit=3 codes=navigation-failed serves=1
 # Interleaved capture paths — index then field — resolve in one pass.
 exec-path-index-light            mode=exec doc=path-index exit=0
 exec-path-index-full             mode=exec doc=path-index class=full exit=0
@@ -511,14 +521,14 @@ exec-capture-list-ndjson-full    mode=exec doc=capture-list-ndjson class=full ex
 # A secret bound before the read is redacted inside the saved file; one
 # bound after the write is found by the end-of-run read-back, which
 # deletes the file and withholds it (the leak scan fails the run).
-exec-capture-secret-in-page-light mode=exec doc=capture-secret-in-page exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~secret:
-exec-capture-secret-in-page-full mode=exec doc=capture-secret-in-page class=full exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~secret:
+exec-capture-secret-in-page-light mode=exec doc=capture-secret-in-page exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~«redacted»
+exec-capture-secret-in-page-full mode=exec doc=capture-secret-in-page class=full exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~«redacted»
 exec-capture-late-secret-light   mode=exec doc=capture-late-secret exit=1 serves=1 secret=harbor-willow-granite env=WEBPROBE_CAPTURE_SECRET:harbor-willow-granite capture-files=
 exec-capture-late-secret-full    mode=exec doc=capture-late-secret class=full exit=1 serves=1 secret=harbor-willow-granite env=WEBPROBE_CAPTURE_SECRET:harbor-willow-granite capture-files=
 # The inline ceilings: a capture over 1 MiB, and an eighth megabyte past
 # 8 MiB in total, fail the step with `capture-too-large-inline` (exit 3).
 exec-capture-too-large-inline-full mode=exec doc=capture-too-large-inline class=full root=scratch gen-page=big.html:2097152 exit=3 serves=1 codes=capture-too-large-inline
-exec-capture-inline-total-full   mode=exec doc=capture-inline-total class=full root=scratch gen-page=mid.html:921600 exit=3 serves=1 codes=capture-too-large-inline
+exec-capture-inline-total-full   mode=exec doc=capture-inline-total class=full root=scratch gen-page=mid.html:1000000 exit=3 serves=1 codes=capture-too-large-inline
 exec-download-full                mode=exec doc=download class=full exit=0 serves=1 download-meta=full
 # The light class lands the same download with no completion events:
 # the polled file is the completion. Without a Content-Disposition the

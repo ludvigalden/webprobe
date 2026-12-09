@@ -868,6 +868,30 @@ impl CdpPage {
         Ok(())
     }
 
+    /// Full's half of the one goto contract: the landed document's
+    /// own navigation entry names its status, so an error page with a
+    /// body fails as an empty one does. An http(s) document whose
+    /// status the entry does not name is the failure, never a pass;
+    /// a document of another scheme has no status to read.
+    fn fail_on_document_status(&mut self) -> Result<(), PageError> {
+        let read = self.evaluate_json(
+            "(function(){const n=performance.getEntriesByType('navigation')[0];\
+             return JSON.stringify({s:n&&typeof n.responseStatus==='number'?n.responseStatus:0,\
+             p:location.protocol});})()",
+        )?;
+        let status = read.get("s").and_then(Json::as_u64).unwrap_or(0);
+        let scheme = read.get("p").and_then(Json::as_str).unwrap_or_default();
+        if status >= 400 {
+            return Err(PageError::NavigationFailed(format!("HTTP {status}")));
+        }
+        if status == 0 && matches!(scheme, "http:" | "https:") {
+            return Err(PageError::NavigationFailed(
+                "the document answered no observable status".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// A locator's pieces: the raw selector, its JSON-quoted spelling
     /// for scripts, and the ordinal a raw ordinal carried.
     pub(crate) fn parts(&self, locator: &str) -> Result<(String, String, Option<u64>), PageError> {
@@ -1452,11 +1476,14 @@ impl BrowserDriver for CdpPage {
         // carry themselves.
         self.inspector_sheet = None;
         await_load(&loads, until, timeout, url)?;
-        // Chromium refused an error-status navigation above, as the
-        // errorText; lightpanda renders the error page as content, so
-        // the light class observes the status itself.
+        // Chromium refuses an error-status navigation as the errorText
+        // only when the answer has no body; an error page with a body
+        // renders as content, as lightpanda renders every one. Each
+        // class therefore observes the landed document's status itself.
         if self.driver.class() == Class::Light {
             self.fail_on_error_status()?;
+        } else {
+            self.fail_on_document_status()?;
         }
         self.apply_text_zoom()
     }
@@ -1947,6 +1974,17 @@ impl BrowserDriver for CdpPage {
             self.gate(Capability::ScrollCoordinate)?;
         } else {
             self.gate(Capability::Dom)?;
+        }
+        // A target with no offset and no end is scrolled into view, as
+        // the engine backends do: the target is the thing to bring on
+        // screen, not a scroller to move by nothing.
+        if let Some(target) = &scroll.target
+            && scroll.x.is_none()
+            && scroll.y.is_none()
+            && scroll.to.is_none()
+        {
+            self.scroll_into_view(target)?;
+            return Ok(format!("scrolled {target} into view"));
         }
         if let Some(target) = &scroll.target
             && (self.is_ax(target) || self.is_dom(target))

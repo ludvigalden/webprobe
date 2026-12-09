@@ -3,7 +3,7 @@
 // infrastructure failure — never a degraded or empty score read.
 probe "lighthouse-unavailable" {
     class full
-    reserve memory-mib=2048 cores=2.5
+    reserve memory-mib=2048 cores=1.5
     base "{{BASE}}"
     page {
         lighthouse "http://127.0.0.1:1/" as=scores categories="performance"

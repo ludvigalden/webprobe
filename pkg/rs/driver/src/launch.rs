@@ -142,7 +142,12 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
         argv.extend(args.iter().cloned());
         argv
     };
-    let launched = program(cfg.binary, cfg.home, &args).mounts(cfg.mounts.to_vec());
+    let mut launched = program(cfg.binary, cfg.home, &args).mounts(cfg.mounts.to_vec());
+    if cfg.class == Class::Light {
+        // Lightpanda reports usage to its vendor unless told not to: a
+        // request no document asked for, sent from the test host.
+        launched = launched.env("LIGHTPANDA_DISABLE_TELEMETRY", "true");
+    }
     let child = webprobe_lease::launch(grant, launched)
         .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     let pid = child.id();

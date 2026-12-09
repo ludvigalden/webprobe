@@ -864,14 +864,13 @@ impl BrowserDriver for EnginePage {
         }
         match (scroll.to, &scroll.target) {
             (Some(end), Some(target)) => {
-                let block = match end {
-                    ScrollTo::Top => "'start'",
-                    ScrollTo::Bottom => "'end'",
+                // The target is the scroller, as on the full class: its
+                // own content moves to the end named.
+                let action = match end {
+                    ScrollTo::Top => "e.scrollTo(0,0);",
+                    ScrollTo::Bottom => "e.scrollTo(0,e.scrollHeight);",
                 };
-                self.act_checked(
-                    target,
-                    &format!("e.scrollIntoView({{block:{block}}});return JSON.stringify({{v:1}});"),
-                )?;
+                self.act_checked(target, &format!("{action}return JSON.stringify({{v:1}});"))?;
             }
             (Some(end), None) => {
                 let script = match end {

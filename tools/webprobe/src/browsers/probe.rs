@@ -92,7 +92,7 @@ pub(crate) fn version(
             .env("HOME", &home)
             .stdin(Stream::Null)
             .stdout(Stream::Piped)
-            .stderr(Stream::Null);
+            .stderr(Stream::Piped);
         run_probe(program, shared).map(|output| (grant, output))
     });
     // Released on every path before the result is judged, so the
@@ -216,6 +216,17 @@ fn run_probe(program: Program, shared: &Shared) -> Result<String, Failure> {
         };
         webprobe_lease::launch(&holding.grant, program).map_err(lease::lease_failure)?
     };
+    // Drained beside the wait so a chatty probe never blocks on a full
+    // pipe; its last line names why a probe that failed did.
+    let stderr = child.stderr.take().map(|stderr| {
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            let mut stderr = stderr;
+            let _ = (&mut stderr).take(OUTPUT_MAX_BYTES).read_to_end(&mut kept);
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            kept
+        })
+    });
     let sampler = Sampler::start(shared)?;
     let started = Instant::now();
     let status = loop {
@@ -253,9 +264,15 @@ fn run_probe(program: Program, shared: &Shared) -> Result<String, Failure> {
             .map_err(|error| unverifiable(format!("reading the version probe: {error}")))?;
     }
     if !status.success() {
-        return Err(unverifiable(format!(
-            "the version probe exited with {status}"
-        )));
+        let said = stderr
+            .and_then(|reader| reader.join().ok())
+            .map(|kept| last_line(&kept))
+            .unwrap_or_default();
+        return Err(unverifiable(if said.is_empty() {
+            format!("the version probe exited with {status}")
+        } else {
+            format!("the version probe exited with {status}: {said}")
+        }));
     }
     if output.len() as u64 > OUTPUT_MAX_BYTES {
         return Err(unverifiable(format!(
@@ -284,4 +301,15 @@ fn flush(shared: &Shared, emitter: &mut Terminal) {
 
 fn unverifiable(why: String) -> Failure {
     Failure::coded(Code::BrowserInstallUnverifiable, why)
+}
+
+/// The last non-empty line of a probe's stderr, at most 300 characters:
+/// the loader's or the browser's own reason (a missing shared library).
+fn last_line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty())
+        .map(|line| line.chars().take(300).collect())
+        .unwrap_or_default()
 }

@@ -1,0 +1,12 @@
+change lightpanda-telemetry {
+    summary "Launch lightpanda with its usage telemetry disabled"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "d92b13100e3a712f9aa350c08c0aa0eee9893be2"
+    detail """
+        Every light run sent lightpanda's vendor a usage report \
+        (telemetry.lightpanda.io), a request no document asked for. The light browser \
+        now runs with LIGHTPANDA_DISABLE_TELEMETRY=true.
+        """
+}

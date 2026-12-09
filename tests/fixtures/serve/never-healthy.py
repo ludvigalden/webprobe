@@ -2,6 +2,7 @@
 """The never-healthy fixture serve command: binds the injected port on
 both loopbacks and answers its page, but the health path never turns
 healthy."""
+import errno
 import os
 import socket
 import sys
@@ -33,10 +34,13 @@ class Server6(ThreadingHTTPServer):
     address_family = socket.AF_INET6
 
 
-servers = [
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler),
-    Server6(("::1", PORT), Handler),
-]
+servers = [ThreadingHTTPServer(("127.0.0.1", PORT), Handler)]
+try:
+    servers.append(Server6(("::1", PORT), Handler))
+except OSError as error:
+    # A host without an IPv6 loopback is served on IPv4 alone.
+    if error.errno not in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
+        raise
 for server in servers[:-1]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
 servers[-1].serve_forever()

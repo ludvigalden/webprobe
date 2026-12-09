@@ -98,7 +98,9 @@ the managed install.
 - **light**: the `--light-binary` flag (or `WEBPROBE_LIGHT_BINARY`)
   when given, else the pinned lightpanda build relmap serves, else the
   managed `current` lightpanda build, else the run fails with
-  `lightpanda-missing`.
+  `lightpanda-missing`. Whichever build runs, it is launched with
+  `LIGHTPANDA_DISABLE_TELEMETRY=true`, so it sends the vendor no usage
+  report: the only requests a light run makes are the document's.
 
 A relmap that is found and cannot serve the build stops the run with
 `browser-served-refused`; it is never replaced by the managed install.
@@ -162,6 +164,11 @@ than running on unverified capabilities. Neither engine declares
 webkit` is refused the same way. The engine's install answers
 `browsers list` and `browsers prune --kind firefox|webkit` like any
 other install, and `webprobe doctor` checks it the same way.
+The webkit build is not self-contained: its MiniBrowser loads system
+libraries (libevent among them) that a minimal Linux host may lack.
+The install's version probe then fails `browser-install-unverifiable`,
+quoting the loader's line that names the missing library, and nothing
+is made current; install the host's packages for it and retry.
 
 ## Which classes a host can offer
 

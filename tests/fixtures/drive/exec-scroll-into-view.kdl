@@ -1,0 +1,14 @@
+// A `scroll` that names a target and no offset brings that target into
+// view: the window moves until the far paragraph is on screen.
+probe "scroll-into-view" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 800 600
+        goto "/"
+        scroll "css=#far"
+        wait "text=\"seen\"" visible
+        box "css=#far" as=far
+        expect "${far.y}" lt 600 label="the target is inside the viewport"
+    }
+}

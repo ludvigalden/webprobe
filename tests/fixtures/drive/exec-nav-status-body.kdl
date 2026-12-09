@@ -1,0 +1,16 @@
+// The goto error-status contract holds for an error page with a body:
+// a 404 that carries its own HTML fails the navigation under both
+// classes, as the empty-body 404 does, so no read answers the error
+// page's content.
+probe "nav-status-body" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        route "**/gone.html" fulfill status=404 content-type="text/html" \
+                body-file="tests/fixtures/drive/data/not-found-body.html"
+        goto "gone.html"
+        title as=never-read
+        expect "${never-read}" eq "unreachable"
+    }
+}
