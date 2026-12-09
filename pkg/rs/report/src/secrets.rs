@@ -155,6 +155,13 @@ impl SecretVault {
         self.lock().overlaps(text)
     }
 
+    /// The byte length of the longest form any bound secret takes: how
+    /// far before a cut a reader must start so that every secret the
+    /// kept text touches lies whole in what it redacts.
+    pub fn widest(&self) -> usize {
+        self.lock().widest()
+    }
+
     /// Redact one event's every free-text surface against the registry
     /// as it stands.
     pub fn scrub(&self, event: &mut Event) -> Result<(), RedactionFailed> {
@@ -277,6 +284,11 @@ impl Secrets {
         }
         self.forms
             .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
+    }
+
+    /// The byte length of the longest bound form; 0 with none bound.
+    pub fn widest(&self) -> usize {
+        self.forms.first().map_or(0, |form| form.text.len())
     }
 
     /// Whether any secret's bytes occur in `bytes`: the leak scan over

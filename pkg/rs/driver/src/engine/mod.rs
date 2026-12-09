@@ -97,7 +97,7 @@ pub fn start(
         argv.extend(args.iter().cloned());
         argv
     };
-    let launched = program(cfg.binary, cfg.home, &args);
+    let launched = program(cfg.binary, cfg.home, &args, cfg.output);
     let child = webprobe_lease::launch(grant, launched)
         .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     let identity = match cfg.named_identity() {

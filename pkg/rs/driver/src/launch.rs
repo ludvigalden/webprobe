@@ -57,6 +57,10 @@ pub struct LaunchConfig<'a> {
     /// The browser process's proxy, when the document declared one.
     /// Chromium alone takes it; any other backend refuses the launch.
     pub proxy: Option<ProxyLaunch<'a>>,
+    /// The file the browser's standard output and error both land in,
+    /// written by the child directly; `None` discards them. The caller
+    /// keeps it open through the launch and owns what becomes of it.
+    pub output: Option<&'a std::fs::File>,
 }
 
 /// The proxy a chromium launch is given: its `scheme://host:port`
@@ -142,7 +146,7 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
         argv.extend(args.iter().cloned());
         argv
     };
-    let mut launched = program(cfg.binary, cfg.home, &args).mounts(cfg.mounts.to_vec());
+    let mut launched = program(cfg.binary, cfg.home, &args, cfg.output).mounts(cfg.mounts.to_vec());
     if cfg.class == Class::Light {
         // Lightpanda reports usage to its vendor unless told not to: a
         // request no document asked for, sent from the test host.
@@ -223,7 +227,7 @@ pub fn version_probe(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Versio
         Class::Light => "version".to_owned(),
         _ => "--version".to_owned(),
     }];
-    let form = program(cfg.binary, cfg.home, &argv).stdout(Stream::Piped);
+    let form = program(cfg.binary, cfg.home, &argv, None).stdout(Stream::Piped);
     let child = webprobe_lease::launch(grant, form)
         .map_err(|error| Error::BackendLaunchFailed(error.to_string()))?;
     Ok(VersionProbe { child })

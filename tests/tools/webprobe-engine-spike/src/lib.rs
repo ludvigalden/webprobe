@@ -377,6 +377,7 @@ fn lab(engine: Engine) -> Result<Lab, String> {
         host_map: &[],
         tls: None,
         proxy: None,
+        output: None,
     };
     let driver = webprobe_driver::engine::start(&grant, &cfg, engine)
         .map_err(|e| format!("the launch: {e}"))?;

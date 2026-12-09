@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>crash log fixture</title>
+  </head>
+  <body>
+    <h1>crash log fixture</h1>
+    <script>
+      // An uncaught error naming the query: lightpanda logs it, with
+      // the page's url, on its own standard error, so the document's
+      // secret reaches the browser's log and must leave it redacted.
+      throw new Error("the query was " + location.search);
+    </script>
+  </body>
+</html>

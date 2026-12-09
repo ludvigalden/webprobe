@@ -1,0 +1,16 @@
+probe "exec-crash-log" {
+    class {{CLASS}}
+    param "token" secret=#true
+    wait-cap 5000 reason="hold past the ordinary cap for the kill window"
+    base "{{BASE}}"
+    page {
+        goto "/?token=${token}"
+        text "css=h1" as=heading
+        expect "${heading}" contains "fixture"
+        repeat 2 {
+            wait-at-least 5000 reason="a window the kill lands in mid-drive"
+        }
+        text "css=h1" as=after
+        expect "${after}" contains "fixture"
+    }
+}

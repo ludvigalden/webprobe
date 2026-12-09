@@ -40,6 +40,10 @@ pub struct Program {
     env: Option<Vec<(OsString, OsString)>>,
     /// Standard input, output and error, in descriptor order.
     streams: [Stream; 3],
+    /// An open descriptor the child's stdout is dup2'd onto, between
+    /// joining the scope and exec; the caller keeps the file open
+    /// through [`launch`]. Overrides `streams[1]`.
+    stdout_fd: Option<i32>,
     /// An open descriptor the child's stderr is dup2'd onto, between
     /// joining the scope and exec; the caller keeps the file open
     /// through [`launch`]. Overrides `streams[2]`.
@@ -59,6 +63,7 @@ impl Program {
             args: Vec::new(),
             env: None,
             streams: [Stream::Inherit; 3],
+            stdout_fd: None,
             stderr_fd: None,
             mounts: Vec::new(),
         }
@@ -99,6 +104,15 @@ impl Program {
 
     pub fn stderr(mut self, stream: Stream) -> Self {
         self.streams[2] = stream;
+        self
+    }
+
+    /// Send the child's standard output onto `file`'s descriptor, as
+    /// [`Program::stderr_file`] does standard error: a file the child
+    /// writes straight into, so no pipe can fill and stall it.
+    pub fn stdout_file(mut self, file: &std::fs::File) -> Self {
+        use std::os::fd::AsRawFd;
+        self.stdout_fd = Some(file.as_raw_fd());
         self
     }
 
@@ -146,6 +160,7 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
         command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
     }
     let mount_pairs = program.mounts.clone();
+    let stdout_fd = program.stdout_fd;
     let stderr_fd = program.stderr_fd;
     let program = program.path;
     let failed = |why: String| Error::Launch {
@@ -178,6 +193,13 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
                 for file in &procs {
                     join_scope(file)?;
                 }
+                if let Some(fd) = stdout_fd {
+                    // SAFETY: a plain descriptor number the caller kept
+                    // open for exactly this dup2.
+                    if libc::dup2(fd, libc::STDOUT_FILENO) < 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                }
                 if let Some(fd) = stderr_fd {
                     // SAFETY: a plain descriptor number the caller kept
                     // open for exactly this dup2.
@@ -200,6 +222,13 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
             ));
         }
         let _ = grant;
+        if let Some(fd) = stdout_fd {
+            use std::os::fd::FromRawFd;
+            // SAFETY: as for stderr below: the caller's descriptor,
+            // borrowed and never dropped here.
+            let borrowed = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
+            command.stdout(std::process::Stdio::from(&*borrowed));
+        }
         if let Some(fd) = stderr_fd {
             use std::os::fd::FromRawFd;
             // SAFETY: the descriptor belongs to the caller, who keeps

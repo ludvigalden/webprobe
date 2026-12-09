@@ -16,4 +16,5 @@ sha2 = { workspace = true }
 webprobe-driver = { path = "../../../pkg/rs/driver" }
 webprobe-ext = { path = "../../../pkg/rs/ext" }
 webprobe-lease = { path = "../../../pkg/rs/lease" }
+webprobe-plan = { path = "../../../pkg/rs/plan" }
 webprobe-report = { path = "../../../pkg/rs/report" }

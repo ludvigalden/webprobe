@@ -58,6 +58,9 @@ pub(crate) fn drive(
         _ => None,
     };
     let mounts = realized.map(|run| run.binds.clone()).unwrap_or_default();
+    // The browser's own output lands in a private staging file beside
+    // its home, written by the child directly.
+    let output = crate::browser_log::Staged::open(&root)?;
     // The run's TLS front, when the run names TLS hostnames: minted and
     // listening before the browser starts, stopped after it is gone.
     let front = start_front(accepted, policy, shared)?;
@@ -78,6 +81,7 @@ pub(crate) fn drive(
                     bypass: proxy.bypass.as_deref(),
                 }
             }),
+            output: Some(output.file()),
         };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
     // What the front saw, once the browser that used it is gone; the
@@ -90,12 +94,22 @@ pub(crate) fn drive(
             recorded?;
         }
     }
+    // The browser is gone: its output's tail lands, redacted, before
+    // the staging file goes with the tree. The run's own failure keeps
+    // its verdict (a crash quoting the browser's last lines); a log
+    // that cannot land fails a run that would otherwise stand.
+    let landed = output.land(&accepted.tree, shared);
     // The staged tree goes on every way out, whatever the profile it
     // holds: a reused profile is outside it and survives.
     let removed = remove_tree(&root);
     interrupt::lock(shared).staged.retain(|dir| *dir != root);
     flush(shared, emitter);
-    let outcome = driven?;
+    let outcome = match (driven, landed) {
+        (Ok(outcome), Ok(_)) => outcome,
+        (Ok(_), Err(failure)) => return Err(failure),
+        (Err(failure), Ok(landed)) => return Err(landed.explain(failure)),
+        (Err(failure), Err(_)) => return Err(failure),
+    };
     removed.map_err(|error| Failure::infra(format!("launch: {}: {error}", root.display())))?;
     Ok(outcome)
 }

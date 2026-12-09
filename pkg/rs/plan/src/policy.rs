@@ -35,3 +35,9 @@ pub const CAPTURE_MIN_BYTES_DEFAULT: u64 = 4096;
 
 /// The highest `min-bytes` a `capture-storage` header may name.
 pub const CAPTURE_MIN_BYTES_MAX: u64 = 1_048_576;
+
+/// The most bytes of the browser's own output (standard output and
+/// error, one file) a run keeps as `logs/browser.log`. Past it the
+/// oldest output goes and the tail stays, cut at a line start, since
+/// the last lines are what explain a crash; `run.json` records the cut.
+pub const BROWSER_LOG_MAX_BYTES: u64 = 256 * 1024;
