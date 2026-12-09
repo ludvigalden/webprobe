@@ -61,10 +61,13 @@ impl Staged {
     /// declared artifact; nothing unredacted is ever written.
     pub(crate) fn land(self, tree: &RunTree, shared: &Shared) -> Result<Landed, Failure> {
         let Self { path, mut file } = self;
-        let (mut text, written, truncated) = tail(&mut file, &path)?;
-        drop(file);
         let vault: SecretVault = interrupt::lock(shared).secrets.clone();
+        let (mut text, written, truncated) = tail(&mut file, &path, vault.widest())?;
+        drop(file);
         vault.redact(&mut text).map_err(|_| redaction())?;
+        if truncated {
+            text = cut(text);
+        }
         if vault.found_in(text.as_bytes()) {
             return Err(redaction());
         }
@@ -120,37 +123,47 @@ impl Landed {
     }
 }
 
-/// The staged output's last [`BROWSER_LOG_MAX_BYTES`] at most, as text:
-/// past the cap the cut moves to the next line start, so no partial
-/// line (and no partial secret) opens the kept text; a window holding
-/// no line start keeps nothing. Bytes that are not UTF-8 are replaced,
-/// which leaves every secret, itself text, whole for the redaction.
-/// Returns the text, the bytes the browser wrote, and whether a cut was
-/// made.
-fn tail(file: &mut File, path: &Path) -> Result<(String, u64, bool), Failure> {
+/// The staged output's last [`BROWSER_LOG_MAX_BYTES`] at most, as text,
+/// read from `reach` bytes earlier still: a secret that runs across
+/// where the cap falls, multi-line ones included, then lies whole in the
+/// text the redaction sees, before [`cut`] drops what precedes the kept
+/// lines. Bytes that are not UTF-8 are replaced, which leaves every
+/// secret, itself text, whole for the redaction. Returns the text, the
+/// bytes the browser wrote, and whether a cut is due.
+fn tail(file: &mut File, path: &Path, reach: usize) -> Result<(String, u64, bool), Failure> {
     let written = file
         .metadata()
         .map_err(|error| persistence(path, &error))?
         .len();
     let truncated = written > BROWSER_LOG_MAX_BYTES;
-    let start = written.saturating_sub(BROWSER_LOG_MAX_BYTES);
+    let start = written
+        .saturating_sub(BROWSER_LOG_MAX_BYTES)
+        .saturating_sub(reach as u64);
     file.seek(SeekFrom::Start(start))
         .map_err(|error| persistence(path, &error))?;
     let mut bytes = Vec::new();
-    file.take(BROWSER_LOG_MAX_BYTES)
-        .read_to_end(&mut bytes)
+    file.read_to_end(&mut bytes)
         .map_err(|error| persistence(path, &error))?;
-    if truncated {
-        bytes = match bytes.iter().position(|byte| *byte == b'\n') {
-            Some(at) => bytes.split_off(at + 1),
-            None => Vec::new(),
-        };
-    }
     Ok((
         String::from_utf8_lossy(&bytes).into_owned(),
         written,
         truncated,
     ))
+}
+
+/// The redacted text's last [`BROWSER_LOG_MAX_BYTES`] at most, moved
+/// forward to the next line start so no partial line opens it; a window
+/// holding no line start keeps nothing.
+fn cut(text: String) -> String {
+    let cap = usize::try_from(BROWSER_LOG_MAX_BYTES).unwrap_or(usize::MAX);
+    let mut from = text.len().saturating_sub(cap);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    match text[from..].find('\n') {
+        Some(at) => text[from + at + 1..].to_owned(),
+        None => String::new(),
+    }
 }
 
 /// The text's last non-blank lines, each bounded, oldest first.
