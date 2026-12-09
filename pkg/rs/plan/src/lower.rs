@@ -1049,8 +1049,8 @@ impl<'r> Lowering<'_, 'r> {
     /// What the light engine cannot carry of a declared identity or
     /// proxy, refused before the lease (recorded probe, 2026-12-09,
     /// lightpanda 1.0.4 and 1.0.7): a user agent naming "Mozilla" is
-    /// answered and silently ignored, an `https://` proxy is not built
-    /// in, and a bypass entry is honoured only in a form libcurl's
+    /// answered and silently ignored, an `https://` proxy has no recorded
+    /// probe, and a bypass entry is honoured only in a form libcurl's
     /// NO_PROXY matches. A declaration without the capability is left to
     /// the capability refusal.
     fn light_pass_through(&mut self, at: At, light: &Declaration) {
@@ -1080,8 +1080,9 @@ impl<'r> Lowering<'_, 'r> {
                         Code::ProxyInvalid,
                         at,
                         format!(
-                            "the proxy {url:?} is an https proxy, which the light engine is not \
-                             built to reach; the document declares `class light`"
+                            "the proxy {url:?} is an https proxy, which no recorded probe has the \
+                             light engine reach (it takes an http proxy); the document \
+                             declares `class light`"
                         ),
                     );
                 }

@@ -203,8 +203,9 @@ pub const LIGHT: Declaration = declare(&[
     // a 407 surfaces as `Fetch.authRequired` with source "Proxy" and
     // `Fetch.continueWithAuth` answers it, and libcurl's NO_PROXY in the
     // browser's environment sends the bypassed hosts direct (recorded
-    // probe, 2026-12-09, lightpanda 1.0.4 and 1.0.7). An `https://`
-    // proxy is not built in, so vet refuses one under light.
+    // probe, 2026-12-09, lightpanda 1.0.4 and 1.0.7). No recorded
+    // probe reached an `https://` proxy (the option is named
+    // `--http-proxy`), so vet refuses one under light.
     (Proxy, Yes),
 ]);
 
