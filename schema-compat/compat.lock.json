@@ -271,6 +271,2105 @@
       ],
       "title": "webprobe-cookie-jar/1",
       "type": "object"
+    },
+    "webprobe-session-1.schema.json": {
+      "$defs": {
+        "accepted": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/command_event"
+            }
+          ],
+          "description": "A `run` or `op` command's segment was persisted and is about to be vetted: `kdl` is the segment (an `op` lowered), `path` where the run directory keeps it.",
+          "properties": {
+            "kdl": {
+              "type": "string"
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "pattern": "^session/",
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/redacted_text"
+                }
+              ]
+            },
+            "type": {
+              "const": "accepted"
+            }
+          },
+          "required": [
+            "type",
+            "kdl",
+            "path"
+          ],
+          "title": "accepted",
+          "type": "object"
+        },
+        "browser_source_known": {
+          "description": "The `ready.browser.source` values a /1 build has published.",
+          "enum": [
+            "served",
+            "managed",
+            "override"
+          ]
+        },
+        "cancel": {
+          "description": "Cancel a command the session has read: the running one stops at its next step boundary, a queued one never runs (each answered `interrupted` with `cancelled: true`), a finished one is past cancelling. The cancel then gets its own `pass` result naming `target` and whether it `applied`. A target the session never read is a protocol violation.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "target": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "cancel"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "type",
+            "target"
+          ],
+          "title": "cancel",
+          "type": "object"
+        },
+        "capability": {
+          "description": "One capability name in `hello.capabilities`: dotted lower-case words. A later /1 build may add names; a host checks for the ones it needs and ignores the rest. The names this major version has published are `#/$defs/capability_known`.",
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$",
+          "type": "string"
+        },
+        "capability_known": {
+          "description": "The capabilities a /1 build has published, in the order `hello` lists them: `kdl` (`run` segments), `ops` (`op` commands), `providers.callback` (`provider_call` and `provide`), `meters` (per-command `meters`), `captures.artifacts` (`init.capture_storage` mode `artifacts`), `reset`, `purpose.extract` (`init.purpose`), `net.counters` (the build's network counter; whether the engine has it is `ready.browser.net_counters`), `cancel.queued` (`cancel` of a queued or finished command, with its own result), `deadline` (`deadline_ms`), `idle_timeout` (`init.idle_timeout_ms`), `cookies.inline` (`op load_cookies_json`). A new one is appended here in the change that adds it.",
+          "enum": [
+            "kdl",
+            "ops",
+            "providers.callback",
+            "meters",
+            "captures.artifacts",
+            "reset",
+            "purpose.extract",
+            "net.counters",
+            "cancel.queued",
+            "deadline",
+            "idle_timeout",
+            "cookies.inline"
+          ]
+        },
+        "capture": {
+          "description": "One capture manifest element: a step that captured a value. In a session `step` carries the `cmd:<id>/` prefix and `seq` is the wire `seq` of the step's event, or null for a step the level kept off the wire.",
+          "properties": {
+            "bytes": {
+              "$ref": "#/$defs/count_out"
+            },
+            "inline": {
+              "description": "The redacted value when not saved; null when saved or withheld."
+            },
+            "kind": {
+              "type": "string"
+            },
+            "media_type": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "rel": {
+              "description": "The run-tree path of a saved capture; null when inline or withheld.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "secret": {
+              "type": "boolean"
+            },
+            "seq": {
+              "$ref": "#/$defs/count_or_null"
+            },
+            "sha256": {
+              "description": "The hex digest of the saved file; null when inline or withheld.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "step": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "step",
+            "seq",
+            "rel",
+            "sha256",
+            "bytes",
+            "inline",
+            "media_type",
+            "secret"
+          ],
+          "type": "object"
+        },
+        "class": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/session_event"
+            }
+          ],
+          "description": "A class note.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "class"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "title": "class",
+          "type": "object"
+        },
+        "class_known": {
+          "description": "The browser classes a /1 build has published, as `init.class` takes them.",
+          "enum": [
+            "light",
+            "full"
+          ]
+        },
+        "close": {
+          "description": "End the session judged over its commands: the one command without a `result`; the `summary` follows, the lease is released and the process exits. Lines after it are not read. Send it before closing stdin.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "type": {
+              "const": "close"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "type"
+          ],
+          "title": "close",
+          "type": "object"
+        },
+        "command_event": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/frame"
+            }
+          ],
+          "description": "The frame of an event that belongs to a command: `id` is its id.",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          }
+        },
+        "count": {
+          "description": "A whole number, zero or more.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "count_or_null": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/redacted"
+            }
+          ],
+          "description": "A whole number, or null where webprobe did not or could not measure it, or `#/$defs/redacted` where its literal is a bound secret's form."
+        },
+        "count_out": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/count"
+            },
+            {
+              "$ref": "#/$defs/redacted"
+            }
+          ],
+          "description": "A `count` as the session writes it: a whole number from 0, or `#/$defs/redacted` where its literal is a bound secret's form."
+        },
+        "end_known": {
+          "description": "The `summary.end` values a /1 build has published.",
+          "enum": [
+            "close",
+            "idle-timeout",
+            "end-of-input",
+            "session-timeout",
+            "protocol-error",
+            "input-too-large",
+            "broken-pipe",
+            "infra"
+          ]
+        },
+        "exit_code_known": {
+          "description": "The `summary.exit_code` values a /1 build has published: the exit table's codes a session can end on. A signal ends the process before any `summary`, so 143 (SIGTERM) never appears here; 130 is `end-of-input`.",
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            130
+          ]
+        },
+        "exit_name_known": {
+          "description": "The `summary.exit_name` values a /1 build has published, one per exit table row the session can end on.",
+          "enum": [
+            "pass",
+            "fail",
+            "invalid",
+            "error",
+            "infra",
+            "vacuous",
+            "usage",
+            "interrupted"
+          ]
+        },
+        "flow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/session_event"
+            }
+          ],
+          "description": "A flow note from a running segment.",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "type": {
+              "const": "flow"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "title": "flow",
+          "type": "object"
+        },
+        "frame": {
+          "description": "What every outbound event carries.",
+          "properties": {
+            "id": {
+              "description": "The command the event belongs to, or null for the session's own events.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seq": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/redacted"
+                }
+              ],
+              "description": "The event's number on this session's wire, from 1, rising by one per line."
+            },
+            "type": {
+              "type": "string"
+            },
+            "v": {
+              "const": 1
+            }
+          },
+          "required": [
+            "v",
+            "seq",
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        "guard_mode": {
+          "enum": [
+            "fail",
+            "warn",
+            "off"
+          ]
+        },
+        "hello": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/session_event"
+            }
+          ],
+          "description": "The first line out, written before stdin is read and before any lease or browser: what a host checks before it sends `init`. A host that does not speak `protocol` refuses here.",
+          "properties": {
+            "capabilities": {
+              "items": {
+                "$ref": "#/$defs/capability"
+              },
+              "type": "array"
+            },
+            "default_session_ms": {
+              "$ref": "#/$defs/count",
+              "description": "The session timeout when `init` sets none."
+            },
+            "max_document_bytes": {
+              "$ref": "#/$defs/count",
+              "description": "The largest `run` segment; one past it is refused `invalid`."
+            },
+            "max_inline_capture_bytes": {
+              "$ref": "#/$defs/count"
+            },
+            "max_line_bytes": {
+              "$ref": "#/$defs/count",
+              "description": "The longest command line; one past it ends the session `input-too-large`."
+            },
+            "max_session_ms": {
+              "$ref": "#/$defs/count",
+              "description": "The most any millisecond bound on the wire may be."
+            },
+            "protocol": {
+              "const": "webprobe-session/1",
+              "description": "The wire's name and major version: this schema's title."
+            },
+            "schema": {
+              "$ref": "#/$defs/sha256",
+              "description": "The document schema's tree digest, what `webprobe schema --digest` prints."
+            },
+            "schema_version": {
+              "description": "The document schema's version: a document accepted under it stays accepted under every release of it.",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": {
+              "const": "hello"
+            },
+            "versions": {
+              "description": "The `v` and `init.version` values webprobe accepts.",
+              "items": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            "webprobe": {
+              "description": "The webprobe release.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "protocol",
+            "versions",
+            "webprobe",
+            "schema",
+            "schema_version",
+            "capabilities",
+            "max_inline_capture_bytes",
+            "max_line_bytes",
+            "max_document_bytes",
+            "max_session_ms",
+            "default_session_ms"
+          ],
+          "title": "hello",
+          "type": "object"
+        },
+        "id": {
+          "description": "A command id: a non-empty string of at most 128 bytes of UTF-8, unique among the ids the session has read (a reused id is a protocol violation). The schema's `maxLength` counts characters, so it bounds an ASCII id exactly and a non-ASCII one loosely.",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "in": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/init"
+            },
+            {
+              "$ref": "#/$defs/run"
+            },
+            {
+              "$ref": "#/$defs/op"
+            },
+            {
+              "$ref": "#/$defs/vars"
+            },
+            {
+              "$ref": "#/$defs/provide"
+            },
+            {
+              "$ref": "#/$defs/reset"
+            },
+            {
+              "$ref": "#/$defs/cancel"
+            },
+            {
+              "$ref": "#/$defs/close"
+            }
+          ],
+          "description": "One command a host writes to the session's stdin. A line the reader cannot frame (not JSON, not an object, `v` other than 1, no `type` or an unknown one, no usable `id`, a bound out of range) is a protocol violation: the session ends `protocol-error` and exits 6. A line past `hello.max_line_bytes` ends it `input-too-large` (exit 4). This schema is stricter than the reader in two ways. It refuses shapes a command's own result refuses as `invalid` whatever the session's state, such as `reset` with `keep_jar: true` or a `load_cookies_json` jar of another format. And it types fields the reader does not yet check: the reader today ignores or defaults several wrongly typed fields (`init.class`, `init.label`, `init.root`, `init.level`, `init.providers` entries, `init.reserve` figures, `vars.names` entries, `op.children`) where this schema refuses them. A host validates every line against this schema before it sends it, so a mistyped field fails at the host instead of running with a default the host did not ask for. Each command pins its own `type`, so no line matches two branches; the branches are an `anyOf` for that reason, and a later /1 build appends a command at its end.",
+          "title": "A line in"
+        },
+        "init": {
+          "description": "The first command. webprobe validates it, takes the lease, launches the browser once and answers with `ready`. A field the reader checks that has the wrong type or spelling is a protocol violation (exit 6); the reader still ignores or defaults some wrongly typed fields (see `#/$defs/in`), which this schema refuses all the same. A reservation the budget refuses, a `serve` directory outside the root and `guard.csp_violation: \"fail\"` on the light class are refused with a `result` of status `invalid` (exit 2), and no `ready` follows.",
+          "properties": {
+            "capture_storage": {
+              "additionalProperties": false,
+              "description": "Where a saveable capture lands: `inline` (the default, with `min_bytes` 4096) or `artifacts`. An unknown key, a missing mode or a bound out of range is a protocol violation.",
+              "properties": {
+                "min_bytes": {
+                  "maximum": 1048576,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "mode": {
+                  "enum": [
+                    "inline",
+                    "artifacts"
+                  ]
+                }
+              },
+              "required": [
+                "mode"
+              ],
+              "type": "object"
+            },
+            "class": {
+              "description": "The browser class; `full` when absent.",
+              "enum": [
+                "light",
+                "full"
+              ]
+            },
+            "guard": {
+              "additionalProperties": false,
+              "description": "The background tripwires every segment runs under, as a run's header `guard`. An unknown key or mode is a protocol violation.",
+              "properties": {
+                "console": {
+                  "$ref": "#/$defs/guard_mode"
+                },
+                "csp_violation": {
+                  "$ref": "#/$defs/guard_mode"
+                },
+                "external": {
+                  "enum": [
+                    "block",
+                    "record",
+                    "allow"
+                  ]
+                },
+                "page_error": {
+                  "$ref": "#/$defs/guard_mode"
+                }
+              },
+              "type": "object"
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "idle_timeout_ms": {
+              "$ref": "#/$defs/ms",
+              "description": "The longest wait for a command between commands (from `ready` or the last `result`); none when absent. Past it the session ends itself as `close` would, with `end: \"idle-timeout\"`, and releases the lease. A session-program host's `max_idle_ms` maps here."
+            },
+            "ignore_https_errors": {
+              "description": "The certificate stance of the session's default context; `false` when absent.",
+              "type": "boolean"
+            },
+            "label": {
+              "description": "A label for the queue and the records.",
+              "type": "string"
+            },
+            "level": {
+              "description": "Which step events reach the wire, as `--level` filters a run; `steps` when absent.",
+              "enum": [
+                "quiet",
+                "steps",
+                "trace",
+                "debug"
+              ]
+            },
+            "providers": {
+              "description": "The provider names the host serves over `provider_call` and `provide`.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "purpose": {
+              "description": "What the session is for: `check` (the default) judges it by the checks it executed, `extract` by the required captures.",
+              "enum": [
+                "check",
+                "extract"
+              ]
+            },
+            "reserve": {
+              "description": "A raise of the class's default reservation, within the host budget: below the default or above the budget refuses the init.",
+              "properties": {
+                "cores": {
+                  "$ref": "#/$defs/count"
+                },
+                "memory_mib": {
+                  "$ref": "#/$defs/count"
+                }
+              },
+              "type": "object"
+            },
+            "root": {
+              "description": "The document root segments and `serve` resolve under; the working directory when absent. It must name a directory.",
+              "type": "string"
+            },
+            "serve": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "Names to directories under the root, each served on loopback for the session's life and bound as a session name holding its origin.",
+              "type": "object"
+            },
+            "timeout_ms": {
+              "$ref": "#/$defs/ms",
+              "description": "The session's wall-clock bound; `hello.default_session_ms` when absent. Past it the session ends `session-timeout`."
+            },
+            "type": {
+              "const": "init"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            },
+            "version": {
+              "const": 1,
+              "description": "The protocol version the host speaks, one of `hello.versions`."
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "type",
+            "version"
+          ],
+          "title": "init",
+          "type": "object"
+        },
+        "lease": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/session_event"
+            },
+            {
+              "$ref": "#/$defs/note_or_progress"
+            }
+          ],
+          "description": "Lease progress (`event`: `granted`, `released`, `revoked`), or a lease note.",
+          "properties": {
+            "type": {
+              "const": "lease"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "lease",
+          "type": "object"
+        },
+        "meters": {
+          "description": "One scope's resource meters (meters schema 1). A value webprobe did not measure is null, never 0.",
+          "properties": {
+            "browser_wall_ms": {
+              "$ref": "#/$defs/count_or_null"
+            },
+            "command_wall_ms": {
+              "$ref": "#/$defs/count_or_null"
+            },
+            "cpu_usec": {
+              "$ref": "#/$defs/count_or_null"
+            },
+            "http_step": {
+              "properties": {
+                "bytes_in": {
+                  "$ref": "#/$defs/count_out"
+                },
+                "bytes_out": {
+                  "$ref": "#/$defs/count_out"
+                },
+                "requests": {
+                  "$ref": "#/$defs/count_out"
+                }
+              },
+              "required": [
+                "requests",
+                "bytes_in",
+                "bytes_out"
+              ],
+              "type": "object"
+            },
+            "mem_mib_ms": {
+              "$ref": "#/$defs/count_or_null"
+            },
+            "net": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/net"
+                }
+              ]
+            },
+            "net_counted": {
+              "description": "Known values in `#/$defs/net_counted_known`; a later /1 build may add one, which a reader treats as other.",
+              "type": "string"
+            },
+            "peak": {
+              "properties": {
+                "cpu_millicores_smoothed": {
+                  "$ref": "#/$defs/count_or_null"
+                },
+                "mem_bytes": {
+                  "$ref": "#/$defs/count_or_null"
+                }
+              },
+              "required": [
+                "mem_bytes",
+                "cpu_millicores_smoothed"
+              ],
+              "type": "object"
+            },
+            "queue_bypassed": {
+              "$ref": "#/$defs/count_out"
+            },
+            "queued_ms": {
+              "$ref": "#/$defs/count_out"
+            },
+            "reservation": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/reservation"
+                }
+              ]
+            },
+            "schema": {
+              "const": 1
+            }
+          },
+          "required": [
+            "schema",
+            "queued_ms",
+            "queue_bypassed",
+            "browser_wall_ms",
+            "command_wall_ms",
+            "reservation",
+            "mem_mib_ms",
+            "cpu_usec",
+            "peak",
+            "net_counted",
+            "net",
+            "http_step"
+          ],
+          "type": "object"
+        },
+        "ms": {
+          "description": "A millisecond bound: a whole number from 1 to `hello.max_session_ms` (86 400 000, 24 hours). Anything else, zero, a fraction or a string included, is a protocol violation, never a default.",
+          "maximum": 86400000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "ms_out": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ms"
+            },
+            {
+              "$ref": "#/$defs/redacted"
+            }
+          ],
+          "description": "An `ms` bound as the session writes it back, or `#/$defs/redacted` where its literal is a bound secret's form."
+        },
+        "net": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/net_counts"
+            }
+          ],
+          "description": "The browser's own account of its requests, counted from CDP network events.",
+          "properties": {
+            "by_origin": {
+              "description": "At most 16 origins, then one `other` row summing the rest.",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/net_counts"
+                  }
+                ],
+                "properties": {
+                  "origin": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "origin"
+                ]
+              },
+              "maxItems": 17,
+              "type": "array"
+            }
+          },
+          "required": [
+            "by_origin"
+          ]
+        },
+        "net_counted_known": {
+          "description": "The `meters.net_counted` values a /1 build has published.",
+          "enum": [
+            "cdp-network-events",
+            "unavailable"
+          ]
+        },
+        "net_counts": {
+          "properties": {
+            "bytes_in": {
+              "$ref": "#/$defs/count_out"
+            },
+            "bytes_out": {
+              "$ref": "#/$defs/count_out"
+            },
+            "failed": {
+              "$ref": "#/$defs/count_out"
+            },
+            "requests": {
+              "$ref": "#/$defs/count_out"
+            }
+          },
+          "required": [
+            "requests",
+            "failed",
+            "bytes_in",
+            "bytes_out"
+          ],
+          "type": "object"
+        },
+        "note_or_progress": {
+          "anyOf": [
+            {
+              "properties": {
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "message"
+              ]
+            },
+            {
+              "properties": {
+                "event": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "event"
+              ]
+            }
+          ],
+          "description": "A queue or lease event: a note (`message`) or structured progress (`event`, with that event's own fields)."
+        },
+        "op": {
+          "description": "One step as JSON, lowered to the KDL node the schema declares for `op` and run like a `run` segment. An op name the schema does not declare, or an argument it does not bind, is refused with a `result` of status `invalid`. `load_cookies_json` is the one op with its own arguments: `jar`, a `webprobe-cookie-jar/1` object, loaded inline; each non-empty cookie value is bound as a secret and needs at least 4 bytes.",
+          "else": {
+            "properties": {
+              "args": {
+                "$ref": "#/$defs/op_args"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "op": {
+                "const": "load_cookies_json"
+              }
+            }
+          },
+          "properties": {
+            "args": {
+              "description": "The node's fields by name.",
+              "type": "object"
+            },
+            "children": {
+              "description": "Nested ops, lowered inside the node's braces.",
+              "items": {
+                "$ref": "#/$defs/op_child"
+              },
+              "type": "array"
+            },
+            "deadline_ms": {
+              "$ref": "#/$defs/ms",
+              "description": "As `run.deadline_ms`."
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "op": {
+              "description": "The node name, or `load_cookies_json`.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "op"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "type",
+            "op"
+          ],
+          "then": {
+            "properties": {
+              "args": {
+                "additionalProperties": false,
+                "properties": {
+                  "jar": {
+                    "$ref": "webprobe-cookie-jar-1.schema.json"
+                  }
+                },
+                "required": [
+                  "jar"
+                ],
+                "type": "object"
+              },
+              "children": {
+                "maxItems": 0
+              }
+            },
+            "required": [
+              "args"
+            ]
+          },
+          "title": "op",
+          "type": "object"
+        },
+        "op_args": {
+          "additionalProperties": {
+            "type": [
+              "string",
+              "integer",
+              "boolean"
+            ]
+          },
+          "description": "A lowered op's fields: each a string, a whole number or a boolean.",
+          "type": "object"
+        },
+        "op_child": {
+          "description": "One nested op.",
+          "properties": {
+            "args": {
+              "$ref": "#/$defs/op_args"
+            },
+            "children": {
+              "items": {
+                "$ref": "#/$defs/op_child"
+              },
+              "type": "array"
+            },
+            "op": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "op"
+          ],
+          "type": "object"
+        },
+        "out": {
+          "description": "One event the session writes to stdout. Every event carries `v`, a per-session `seq` and `type`, and `id`: the command it belongs to, or null for the session's own events. Each branch is an object schema that requires `type` and pins it with its own `const`, so a later /1 build appends an event type as a new branch. A line whose `type` no branch pins is a later build's event: a reader skips it, and this definition, which refuses it, is applied only to the types it names. An enum-like field may carry a value its `*_known` list does not name; a reader treats it as other. Every value but `hello`'s passes the secret redaction first: a string may hold a marker, and a number whose literal is a bound secret's form is written as the string marker `#/$defs/redacted` instead (`#/$defs/count_out`, `#/$defs/count_or_null`, `#/$defs/ms_out`).",
+          "oneOf": [
+            {
+              "$ref": "#/$defs/hello"
+            },
+            {
+              "$ref": "#/$defs/ready"
+            },
+            {
+              "$ref": "#/$defs/accepted"
+            },
+            {
+              "$ref": "#/$defs/step"
+            },
+            {
+              "$ref": "#/$defs/queue"
+            },
+            {
+              "$ref": "#/$defs/lease"
+            },
+            {
+              "$ref": "#/$defs/class"
+            },
+            {
+              "$ref": "#/$defs/flow"
+            },
+            {
+              "$ref": "#/$defs/provider_call"
+            },
+            {
+              "$ref": "#/$defs/protocol_error"
+            },
+            {
+              "$ref": "#/$defs/result"
+            },
+            {
+              "$ref": "#/$defs/summary"
+            }
+          ],
+          "title": "A line out"
+        },
+        "protocol_error": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/session_event"
+            }
+          ],
+          "description": "The channel desynchronised: the session ends after it (exit 6, or exit 4 with `code: \"input-too-large\"`). Before `init` it is the last line; after `ready` the `summary` follows. `line` is the input line before `init`, 0 after.",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "line": {
+              "$ref": "#/$defs/count_out"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "type": {
+              "const": "protocol-error"
+            }
+          },
+          "required": [
+            "type",
+            "reason",
+            "line"
+          ],
+          "title": "protocol-error",
+          "type": "object"
+        },
+        "provide": {
+          "description": "The host's answer to a `provider_call`, keyed by its `call`; it has no `id` and no `result` of its own. A `provide` naming no outstanding call is a protocol violation. `ok: true` carries `value`; `ok: false` carries `error` with a non-empty `code`.",
+          "else": {
+            "required": [
+              "error"
+            ]
+          },
+          "if": {
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            }
+          },
+          "properties": {
+            "call": {
+              "description": "The `call` of the `provider_call` this answers.",
+              "minLength": 1,
+              "type": "string"
+            },
+            "error": {
+              "properties": {
+                "code": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code"
+              ],
+              "type": "object"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "secret": {
+              "description": "`true` binds the value as a secret.",
+              "type": "boolean"
+            },
+            "type": {
+              "const": "provide"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            },
+            "value": {
+              "description": "The provider's value, any JSON."
+            }
+          },
+          "required": [
+            "v",
+            "type",
+            "call",
+            "ok"
+          ],
+          "then": {
+            "required": [
+              "value"
+            ]
+          },
+          "title": "provide",
+          "type": "object"
+        },
+        "provider_call": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/frame"
+            }
+          ],
+          "description": "A claimed provider's call: the running command blocks until the host answers with `provide` naming `call`, or `deadline_ms` passes. `input` is in clear on this line (the host is the provider); the run tree keeps it redacted.",
+          "properties": {
+            "call": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "deadline_ms": {
+              "$ref": "#/$defs/count_out"
+            },
+            "input": {
+              "type": "object"
+            },
+            "op": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "type": {
+              "const": "provider_call"
+            }
+          },
+          "required": [
+            "type",
+            "call",
+            "provider",
+            "op",
+            "input",
+            "deadline_ms"
+          ],
+          "title": "provider_call",
+          "type": "object"
+        },
+        "purpose_known": {
+          "description": "The `summary.purpose` values a /1 build has published, as `init.purpose` takes them.",
+          "enum": [
+            "check",
+            "extract"
+          ]
+        },
+        "queue": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/session_event"
+            },
+            {
+              "$ref": "#/$defs/note_or_progress"
+            }
+          ],
+          "description": "Queue progress while `init` waits for its lease (`event`: `position`, `backfilled`, `granted`, `refused`, `timeout`), or a queue note.",
+          "properties": {
+            "type": {
+              "const": "queue"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "title": "queue",
+          "type": "object"
+        },
+        "ready": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/command_event"
+            }
+          ],
+          "description": "The answer to `init`, its `id` the init's: the lease is held and the browser is up. No browser exists before it. The `init`→`ready` exchange is the start handshake, not a command: no `result` follows it.",
+          "properties": {
+            "artifacts": {
+              "description": "The same path as `run_dir`, kept for older hosts.",
+              "type": "string"
+            },
+            "browser": {
+              "description": "The browser the session launched, as resolved and as it answered.",
+              "properties": {
+                "class": {
+                  "description": "Known values in `#/$defs/class_known`; a later /1 build may add one, which a reader treats as other.",
+                  "type": "string"
+                },
+                "engine": {
+                  "type": "string"
+                },
+                "net_counters": {
+                  "description": "Whether the engine declares the network counter; when false every `meters.net` is null.",
+                  "type": "boolean"
+                },
+                "source": {
+                  "description": "Known values in `#/$defs/browser_source_known`; a later /1 build may add one, which a reader treats as other.",
+                  "type": "string"
+                },
+                "variant": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "verified": {
+                  "description": "Whether the version is one the capability declarations were recorded against.",
+                  "type": "boolean"
+                },
+                "version": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "class",
+                "engine",
+                "version",
+                "variant",
+                "source",
+                "verified",
+                "net_counters"
+              ],
+              "type": "object"
+            },
+            "grant": {
+              "description": "The grant the session holds.",
+              "properties": {
+                "class": {
+                  "description": "Known values in `#/$defs/class_known`; a later /1 build may add one, which a reader treats as other.",
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reservation": {
+                  "properties": {
+                    "memory_mib": {
+                      "anyOf": [
+                        {
+                          "minimum": 0,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        {
+                          "$ref": "#/$defs/redacted"
+                        }
+                      ]
+                    },
+                    "millicores": {
+                      "anyOf": [
+                        {
+                          "minimum": 0,
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        {
+                          "$ref": "#/$defs/redacted"
+                        }
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "idle_timeout_ms": {
+              "description": "`init.idle_timeout_ms`, or null.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/ms_out"
+                }
+              ]
+            },
+            "meters": {
+              "$ref": "#/$defs/meters",
+              "description": "The launch scope, grant to ready."
+            },
+            "reservation": {
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/reservation"
+                }
+              ]
+            },
+            "run_dir": {
+              "description": "The absolute path of the session's run directory.",
+              "type": "string"
+            },
+            "timeout_ms": {
+              "$ref": "#/$defs/ms_out",
+              "description": "The session timeout in force."
+            },
+            "type": {
+              "const": "ready"
+            }
+          },
+          "required": [
+            "type",
+            "grant",
+            "browser",
+            "reservation",
+            "timeout_ms",
+            "idle_timeout_ms",
+            "run_dir"
+          ],
+          "title": "ready",
+          "type": "object"
+        },
+        "redacted": {
+          "description": "A value written as a redaction marker instead: `«secret:<name>»`, where `<name>` is the bound secret's name. The session redacts every outbound line but `hello` (written before any secret exists) against the secrets bound so far: a number whose whole literal is a secret's form (a secret is 4 bytes or more, so 1000 and up, or -100 and below) becomes this string, a string that is a secret's form becomes it whole, and a string holding one has it replaced by `«redacted»` (`#/$defs/redacted_text`). So any outbound integer may arrive as this string; a host that binds numeric secrets reads such a field as unknown. Object keys and the event `type` pass the same redaction: a secret that is a substring of a wire field name or event type mangles that key or type, which no schema can describe; a redacted `type` reads as an event type this schema does not name. A host binds no secret that occurs in the wire's own names.",
+          "pattern": "^«secret:[^«»]+»$",
+          "type": "string"
+        },
+        "redacted_text": {
+          "description": "A string holding a redaction marker: `«redacted»` where a secret occurred inside it, or `«secret:<name>»` where it was the secret whole. Admitted beside every outbound string this schema constrains further than `string`.",
+          "pattern": "«(redacted|secret:[^«»]+)»",
+          "type": "string"
+        },
+        "reservation": {
+          "description": "The memory and CPU the grant reserved, and where each figure came from.",
+          "properties": {
+            "cpu_origin": {
+              "$ref": "#/$defs/reservation_origin"
+            },
+            "mem_mib": {
+              "$ref": "#/$defs/count_out"
+            },
+            "millicores": {
+              "$ref": "#/$defs/count_out"
+            },
+            "origin": {
+              "$ref": "#/$defs/reservation_origin"
+            }
+          },
+          "required": [
+            "mem_mib",
+            "millicores",
+            "origin",
+            "cpu_origin"
+          ],
+          "type": "object"
+        },
+        "reservation_origin": {
+          "description": "Where a reservation figure came from. Known values in `#/$defs/reservation_origin_known`; a later /1 build may add one, which a reader treats as other.",
+          "type": "string"
+        },
+        "reservation_origin_known": {
+          "description": "The reservation origins a /1 build has published.",
+          "enum": [
+            "default",
+            "learned",
+            "declared"
+          ]
+        },
+        "reset": {
+          "description": "Close every page and context, so the cookie jar, storage, routes and session names (except the init `serve` origins) go with them; the browser and the lease stay. Its `result` is a `pass` with `captures: []`. `keep_jar: true` is refused with a `result` of status `invalid`: cookies cross a fetch boundary only through `set-cookie` or `load_cookies_json`.",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "keep_jar": {
+              "const": false,
+              "description": "Read so that asking for it is refused by name: only `false` is accepted."
+            },
+            "type": {
+              "const": "reset"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "type"
+          ],
+          "title": "reset",
+          "type": "object"
+        },
+        "result": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/command_event"
+            },
+            {
+              "$ref": "#/$defs/status_code"
+            }
+          ],
+          "description": "The one terminal line of a command (every command but `close`), and of an `init` refused before `ready`. A command's result carries `status`, `code`, `exit_name`, `cancelled`, `retryable`, `leaked_earlier`, `duration_ms`, `cache_key`, `captures` and, while a grant is held, `meters`; an init refusal carries only `status: \"invalid\"`, `code`, `reason` and `leaked_earlier`.",
+          "properties": {
+            "applied": {
+              "description": "Whether the cancel's target's result was the cancelled one.",
+              "type": "boolean"
+            },
+            "bindings": {
+              "description": "The session names bound after the command.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cache_key": {
+              "description": "A string only on a `run` from clean state (the first command after `ready` or a successful `reset`) that the key covers; null otherwise.",
+              "oneOf": [
+                {
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/$defs/sha256"
+                },
+                {
+                  "$ref": "#/$defs/redacted_text"
+                }
+              ]
+            },
+            "cancelled": {
+              "description": "Whether the command ended because it was cancelled: by a `cancel` naming it, or by a protocol violation (or an over-long line) read while it ran, which cancels the running command. Such a command ends `interrupted` with `precedence_reason` naming the cancel. A command that finished before the cancel reached a step boundary keeps its own status and `cancelled: false`.",
+              "type": "boolean"
+            },
+            "captures": {
+              "description": "The capture manifest elements this command made, in ascending `seq`; `[]` when none.",
+              "items": {
+                "$ref": "#/$defs/capture"
+              },
+              "type": "array"
+            },
+            "cause": {
+              "description": "The code behind a timeout: `command-timeout` or `session-timeout`.",
+              "type": "string"
+            },
+            "code": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/redacted"
+                }
+              ],
+              "description": "The command's exit code. Known values in `#/$defs/result_code_known`; a later /1 build may add one, which a reader treats as other."
+            },
+            "counts": {
+              "properties": {
+                "checks": {
+                  "properties": {
+                    "error": {
+                      "$ref": "#/$defs/count_out"
+                    },
+                    "executed": {
+                      "$ref": "#/$defs/count_out"
+                    },
+                    "fail": {
+                      "$ref": "#/$defs/count_out"
+                    },
+                    "not_run": {
+                      "$ref": "#/$defs/count_out"
+                    },
+                    "ok": {
+                      "$ref": "#/$defs/count_out"
+                    },
+                    "warn": {
+                      "$ref": "#/$defs/count_out"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "duration_ms": {
+              "$ref": "#/$defs/count_out"
+            },
+            "elisions": {
+              "additionalProperties": {
+                "$ref": "#/$defs/count_out"
+              },
+              "type": "object"
+            },
+            "exit_name": {
+              "description": "The exit table's name for `code`. Known values in `#/$defs/status_known`; a later /1 build may add one, which a reader treats as other.",
+              "type": "string"
+            },
+            "leaked_earlier": {
+              "$ref": "#/$defs/count_out",
+              "description": "How many earlier wire lines carried a form of a secret this command bound; above zero fails a passing command."
+            },
+            "meters": {
+              "$ref": "#/$defs/meters",
+              "description": "The command's scope: from the end of the previous scope (`ready` or the previous `result`) to this result, idle time included."
+            },
+            "precedence_reason": {
+              "type": "string"
+            },
+            "reason": {
+              "description": "Why an init was refused, or the infrastructure failure that ended the command.",
+              "type": "string"
+            },
+            "refusals": {
+              "description": "Why an `invalid` command was refused, one line each.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "retryable": {
+              "type": "boolean"
+            },
+            "status": {
+              "description": "Known values in `#/$defs/status_known`; a later /1 build may add one, which a reader treats as other.",
+              "type": "string"
+            },
+            "target": {
+              "description": "A `cancel`'s target.",
+              "type": "string"
+            },
+            "type": {
+              "const": "result"
+            },
+            "vars": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "description": "A `vars` command's names and values, secrets redacted.",
+              "type": "object"
+            },
+            "withheld": {
+              "description": "Run-tree files this command's read-back withheld, whichever command saved them.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "type",
+            "status",
+            "code",
+            "leaked_earlier"
+          ],
+          "title": "result",
+          "type": "object"
+        },
+        "result_code_known": {
+          "description": "The `result.code` values a /1 build has published.",
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            130
+          ]
+        },
+        "run": {
+          "description": "One KDL segment, the body of an implicit `probe`, run against the session's browser. A segment over `hello.max_document_bytes`, one that does not vet and a secret `set` value shorter than 4 bytes are refused with a `result` of status `invalid`.",
+          "properties": {
+            "deadline_ms": {
+              "$ref": "#/$defs/ms",
+              "description": "The command's own bound, from when webprobe takes it off the queue; past it the command fails `error` with `cause: \"command-timeout\"`."
+            },
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "kdl": {
+              "type": "string"
+            },
+            "set": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "$ref": "#/$defs/set_envelope"
+                  }
+                ]
+              },
+              "description": "Session names to bind before the segment runs; each persists for the session's life and replaces an earlier value. A string, number or boolean binds as text; the envelope binds a secret.",
+              "type": "object"
+            },
+            "type": {
+              "const": "run"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "type",
+            "kdl"
+          ],
+          "title": "run",
+          "type": "object"
+        },
+        "session_event": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/frame"
+            }
+          ],
+          "description": "The frame of an event that belongs to no command: `id` is null.",
+          "properties": {
+            "id": {
+              "type": "null"
+            }
+          }
+        },
+        "set_envelope": {
+          "description": "A `set` value as an object: `value` is the text, and `secret: true` binds it as a secret, redacted from every event and record. A secret needs at least 4 bytes.",
+          "properties": {
+            "secret": {
+              "type": "boolean"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "value"
+          ],
+          "type": "object"
+        },
+        "sha256": {
+          "description": "A SHA-256 digest as `sha256:<64 lower-case hex>`.",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "status_code": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/status_pass"
+            },
+            {
+              "$ref": "#/$defs/status_fail"
+            },
+            {
+              "$ref": "#/$defs/status_invalid"
+            },
+            {
+              "$ref": "#/$defs/status_error"
+            },
+            {
+              "$ref": "#/$defs/status_infra"
+            },
+            {
+              "$ref": "#/$defs/status_vacuous"
+            },
+            {
+              "$ref": "#/$defs/status_interrupted"
+            }
+          ],
+          "description": "A result's `status`, `code` and `exit_name` agree."
+        },
+        "status_error": {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "error"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 3
+              },
+              "exit_name": {
+                "const": "error"
+              }
+            }
+          }
+        },
+        "status_fail": {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "fail"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 1
+              },
+              "exit_name": {
+                "const": "fail"
+              }
+            }
+          }
+        },
+        "status_infra": {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "infra"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 4
+              },
+              "exit_name": {
+                "const": "infra"
+              }
+            }
+          }
+        },
+        "status_interrupted": {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "interrupted"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 130
+              },
+              "exit_name": {
+                "const": "interrupted"
+              }
+            }
+          }
+        },
+        "status_invalid": {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "invalid"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 2
+              },
+              "exit_name": {
+                "const": "invalid"
+              }
+            }
+          }
+        },
+        "status_known": {
+          "description": "The `result.status` and `result.exit_name` values a /1 build has published.",
+          "enum": [
+            "pass",
+            "fail",
+            "invalid",
+            "error",
+            "infra",
+            "vacuous",
+            "interrupted"
+          ]
+        },
+        "status_pass": {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "pass"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 0
+              },
+              "exit_name": {
+                "const": "pass"
+              }
+            }
+          }
+        },
+        "status_vacuous": {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "vacuous"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": 5
+              },
+              "exit_name": {
+                "const": "vacuous"
+              }
+            }
+          }
+        },
+        "step": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/command_event"
+            }
+          ],
+          "description": "One step record, the same record a one-shot run streams, its `path` prefixed `cmd:<id>/`. Which steps reach the wire is the init `level`'s choice; a failed step always does.",
+          "properties": {
+            "artifacts": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "capture": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "class": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "code": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "duration_ms": {
+              "anyOf": [
+                {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                {
+                  "$ref": "#/$defs/redacted"
+                }
+              ]
+            },
+            "elisions": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "expected": {
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "anyOf": [
+                {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                {
+                  "$ref": "#/$defs/redacted"
+                }
+              ]
+            },
+            "node": {
+              "type": "string"
+            },
+            "observed": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "observed_truncated": {
+              "type": "boolean"
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "pattern": "^cmd:",
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/redacted_text"
+                }
+              ]
+            },
+            "show": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "started_ms": {
+              "$ref": "#/$defs/count_out"
+            },
+            "status": {
+              "description": "Known values in `#/$defs/step_status_known`; a later /1 build may add one, which a reader treats as other.",
+              "type": "string"
+            },
+            "type": {
+              "const": "step"
+            }
+          },
+          "required": [
+            "type",
+            "path",
+            "node",
+            "status"
+          ],
+          "title": "step",
+          "type": "object"
+        },
+        "step_status_known": {
+          "description": "The `step.status` values a /1 build has published.",
+          "enum": [
+            "ok",
+            "FAIL",
+            "warn",
+            "error",
+            "not-run"
+          ]
+        },
+        "summary": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/session_event"
+            }
+          ],
+          "description": "The session's last line once `ready` was written: the whole session's records, the exit it takes and how it ended (`end`). It follows `close`, the idle bound, end of input, the session timeout, a protocol violation, an oversized line, a broken pipe or an infrastructure failure after `ready`. A session that ends before `ready` writes no summary: its last line is `protocol-error` or the init's `result`, or none (an infrastructure failure, said on stderr).",
+          "properties": {
+            "browser": {
+              "description": "The build the session ran, `{engine, version}`, each null where unknown.",
+              "properties": {
+                "engine": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "captures": {
+              "description": "Every command's capture manifest elements, in wire order.",
+              "items": {
+                "$ref": "#/$defs/capture"
+              },
+              "type": "array"
+            },
+            "commands": {
+              "properties": {
+                "by_status": {
+                  "additionalProperties": {
+                    "$ref": "#/$defs/count_out"
+                  },
+                  "type": "object"
+                },
+                "total": {
+                  "$ref": "#/$defs/count_out"
+                }
+              },
+              "required": [
+                "total",
+                "by_status"
+              ],
+              "type": "object"
+            },
+            "counts": {
+              "type": "object"
+            },
+            "end": {
+              "description": "How the session ended. `end-of-input` (stdin closed without `close`) exits 130, as a signal would. Known values in `#/$defs/end_known`; a later /1 build may add one, which a reader treats as other.",
+              "type": "string"
+            },
+            "exit_code": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "$ref": "#/$defs/redacted"
+                }
+              ],
+              "description": "The process exit code the session takes. Known values in `#/$defs/exit_code_known`; a later /1 build may add one, which a reader treats as other."
+            },
+            "exit_name": {
+              "description": "Known values in `#/$defs/exit_name_known`; a later /1 build may add one, which a reader treats as other.",
+              "type": "string"
+            },
+            "leak_scan": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "meters": {
+              "$ref": "#/$defs/meters",
+              "description": "The whole session, grant to release: `ready.meters`, every `result.meters` and the tail partition it."
+            },
+            "precedence_reason": {
+              "type": "string"
+            },
+            "purpose": {
+              "description": "Known values in `#/$defs/purpose_known`; a later /1 build may add one, which a reader treats as other.",
+              "type": "string"
+            },
+            "runid": {
+              "type": "string"
+            },
+            "type": {
+              "const": "summary"
+            }
+          },
+          "required": [
+            "type",
+            "end",
+            "exit_code",
+            "exit_name",
+            "precedence_reason",
+            "commands"
+          ],
+          "title": "summary",
+          "type": "object"
+        },
+        "v": {
+          "const": 1,
+          "description": "The wire version: 1. Write it as the integer literal `1`: the reader refuses a non-integer literal such as `1.0`, which this schema cannot express, since JSON Schema 2020-12 counts `1.0` as the integer 1."
+        },
+        "vars": {
+          "description": "Read persisted session names back, secrets redacted. A name the session does not hold refuses the command (`invalid`).",
+          "properties": {
+            "id": {
+              "$ref": "#/$defs/id"
+            },
+            "names": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": {
+              "const": "vars"
+            },
+            "v": {
+              "$ref": "#/$defs/v"
+            }
+          },
+          "required": [
+            "v",
+            "id",
+            "type",
+            "names"
+          ],
+          "title": "vars",
+          "type": "object"
+        }
+      },
+      "$id": "https://github.com/ludvigalden/webprobe/contracts/webprobe-session-1.schema.json",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "The `webprobe session` wire: one JSON object per line, commands on stdin and events on stdout. Validate a line by its direction, against `#/$defs/in` (a line a host writes) or `#/$defs/out` (a line webprobe writes); the root asserts nothing and is not for validating lines. Framing: `hello` is the first line out, written before stdin is read; the first line in is `init`, answered by `ready` once the lease is held and the browser is up; each later command ends with exactly one `result` (except `close`, which `summary` follows) if the session starts it: the channel is FIFO and the reader runs ahead: the command running when the session times out ends `interrupted`; a protocol violation cancels the running command (`interrupted`, `cancelled: true`), the commands read before the bad line still run with their `result`s, then come `protocol-error` and `summary`, and the commands after it get none; a command still queued when the session ends on its timeout or on infrastructure, or sent after `close`, gets no `result`; a host sends `close` before it closes stdin; end of input without `close` ends the session as `end-of-input` with exit 130, fail-closed. Additive within /1, outbound, and only so: new event types (a branch appended at the end of `#/$defs/out`'s `oneOf`, an object schema that requires `type` and pins it with a `const` no other branch holds), new values appended to a `*_known` list, and new optional properties. Anything else, a new consistency rule (an `allOf` entry) included, is a new major. The enum-like fields (`summary.end`, `summary.exit_code`, `summary.exit_name`, `summary.purpose`, `result.status`, `result.code`, `result.exit_name`, `step.status`, `ready.grant.class`, `ready.browser.class`, `ready.browser.source`, `meters.net_counted`, a reservation origin) are typed as plain strings or integers, with the values a /1 build has published in a `*_known` definition; a reader ignores unknown keys and treats an unknown value as other, never refusing the line. An event whose `type` this schema does not name is a later build's: a reader skips it (treats it as other) and does not validate it, and `#/$defs/out` refuses it, so a validator applies `#/$defs/out` only to a line whose `type` is one the `oneOf` pins. Any outbound value redaction can reach may be a redaction marker instead (`#/$defs/redacted`). Inbound, webprobe ignores a key it does not read except inside `init.guard` and `init.capture_storage`, so a host checks `hello.capabilities` before it relies on a newer field; inbound enums stay closed. A line valid here is still refused when the session's state refuses it: a reused `id`, a `cancel` naming a command the session never read, a `provide` naming no outstanding call, a first line that is not `init`, a second `init`.",
+      "title": "webprobe-session/1"
     }
   },
   "corpus": {

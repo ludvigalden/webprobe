@@ -1,0 +1,8 @@
+# The same new event, but pinning `type` to `step`, which an existing
+# branch holds: a step line valid before could match two branches.
+# Breaking.
+update pass
+apply after
+check fail
+finding #/$defs/out/oneOf: went from 12 to 13 branches, but no property tells every branch apart
+update refuse
