@@ -1,0 +1,7 @@
+# An anyOf widened in a definition that a $ref under if reaches through
+# another definition: it changes which documents take `then`. Breaking.
+update pass
+apply after
+check fail
+finding #/$defs/d/anyOf: went from 1 to 2 branches under `if` (#/$defs/d
+update refuse

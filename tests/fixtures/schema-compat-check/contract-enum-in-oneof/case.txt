@@ -1,0 +1,7 @@
+# An enum widened in place in a branch of a oneOf no discriminator tells
+# apart: "b" now matches both branches. Breaking.
+update pass
+apply after
+check fail
+finding #/oneOf/0/enum: members were added in a branch of the `oneOf` at #/oneOf
+update refuse

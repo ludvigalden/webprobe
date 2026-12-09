@@ -1,0 +1,7 @@
+# A oneOf whose branch reaches it again under not, unchanged: the walk
+# ends, and the check passes.
+update pass
+apply after
+check pass
+update pass
+check pass

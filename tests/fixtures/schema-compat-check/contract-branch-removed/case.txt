@@ -1,0 +1,8 @@
+# A branch removed from an anyOf and from a oneOf: a document that
+# matched only it is refused. Breaking.
+update pass
+apply after
+check fail
+finding #/properties/value/anyOf: went from 2 to 1 entries, so an entry was removed
+finding #/properties/out/oneOf: went from 2 to 1 entries, so an entry was removed
+update refuse

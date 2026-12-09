@@ -1,0 +1,7 @@
+# An anyOf widened in a definition that a $ref under not reaches.
+# Breaking.
+update pass
+apply after
+check fail
+finding #/$defs/d/anyOf: went from 1 to 2 branches under `not` (#/$defs/d
+update refuse

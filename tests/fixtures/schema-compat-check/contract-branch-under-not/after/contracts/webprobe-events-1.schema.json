@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.test/contracts/webprobe-events-1.schema.json",
+  "title": "webprobe-events/1",
+  "description": "A contract with branches, which the branch cases change after locking it.",
+  "type": "object",
+  "required": [
+    "out"
+  ],
+  "properties": {
+    "out": {
+      "description": "One event, told apart by its type.",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/start"
+        },
+        {
+          "type": "object",
+          "required": [
+            "type",
+            "at"
+          ],
+          "properties": {
+            "type": {
+              "const": "stop"
+            },
+            "at": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "value": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer"
+        }
+      ]
+    },
+    "parts": {
+      "allOf": [
+        {
+          "type": "object"
+        },
+        {
+          "required": [
+            "id"
+          ]
+        }
+      ]
+    },
+    "label": {
+      "type": "string",
+      "not": {
+        "anyOf": [
+          {
+            "const": ""
+          },
+          {
+            "const": " "
+          },
+          {
+            "const": "-"
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "start": {
+      "type": "object",
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "const": "start"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

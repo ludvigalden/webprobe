@@ -1,0 +1,7 @@
+# The same widening under contains with no maxContains: a document had
+# a matching item and still has. Additive.
+update pass
+apply after
+check pass
+update pass
+check pass

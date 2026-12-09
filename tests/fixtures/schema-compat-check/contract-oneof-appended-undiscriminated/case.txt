@@ -1,0 +1,8 @@
+# A branch appended to a oneOf that pins another property than `type`:
+# nothing shows that a document valid before (a start event that
+# happens to carry kind progress) matches no new branch. Breaking.
+update pass
+apply after
+check fail
+finding #/properties/out/oneOf: went from 2 to 3 branches, but no property tells every branch apart
+update refuse

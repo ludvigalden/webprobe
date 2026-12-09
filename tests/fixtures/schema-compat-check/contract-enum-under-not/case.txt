@@ -1,0 +1,6 @@
+# An enum member appended under not: "b" is now refused. Breaking.
+update pass
+apply after
+check fail
+finding #/not/enum: members were added under `not`
+update refuse

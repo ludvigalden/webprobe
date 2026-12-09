@@ -1,0 +1,7 @@
+# The same, with the widened anyOf in a definition the branch reaches
+# through $ref. Breaking.
+update pass
+apply after
+check fail
+finding #/$defs/d/anyOf: went from 1 to 2 branches in a branch of the `oneOf` at #/oneOf (#/$defs/d
+update refuse

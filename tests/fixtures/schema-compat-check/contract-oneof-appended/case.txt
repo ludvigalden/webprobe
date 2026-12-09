@@ -1,0 +1,11 @@
+# A branch appended to a oneOf whose branches all require `type` in an
+# object schema and pin it with a `const` string, the new one distinct
+# from the old ones (`progress` beside `start` and `stop`, one read
+# through its $ref), while an existing branch gains an optional
+# property. A document valid before carries an old type, so it matches
+# no new branch and still exactly one branch: additive.
+update pass
+apply after
+check pass
+update pass
+check pass

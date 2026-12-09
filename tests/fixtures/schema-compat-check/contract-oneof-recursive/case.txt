@@ -1,0 +1,7 @@
+# A oneOf that reaches itself through $ref, unchanged: the walk of its
+# non-monotone places ends, and the check passes.
+update pass
+apply after
+check pass
+update pass
+check pass

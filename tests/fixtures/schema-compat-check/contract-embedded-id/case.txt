@@ -1,0 +1,9 @@
+# A oneOf in an embedded resource ($id below the root), whose branch's
+# #/$defs/A resolves inside the resource, to a schema that pins nothing,
+# not to the root's A. A $ref is not followed in such a document, so the
+# append is not shown sound. Breaking.
+update pass
+apply after
+check fail
+finding #/properties/out/oneOf: went from 2 to 3 branches
+update refuse

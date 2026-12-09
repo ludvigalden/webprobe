@@ -1,0 +1,7 @@
+# A oneOf append whose old branch is pinned two $ref hops away, the new
+# branch pinning another string. Additive.
+update pass
+apply after
+check pass
+update pass
+check pass

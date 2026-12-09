@@ -23,17 +23,50 @@ the tree to the lock:
   what broke and how a consumer migrates. Then `--update` opens the lock
   for N+1, in the same change.
 - A contract `contracts/X-K.schema.json` is compared with the baseline
-  the lock holds for it. Additive means "an unknown key a reader
-  ignores": a new optional property (or pattern) is additive only where
-  the old schema left that key open (`additionalProperties` and
-  `unevaluatedProperties` absent or `true`, or a schema the new property
-  repeats), since a document using
-  it was valid before. Its edge: where webprobe also reads a contract
-  (the cookie jar, the session's inbound lines), a constrained property
-  added under an open object refuses a document another tool wrote that
-  happened to use that key with another type; webprobe accepts that as
-  additive, by policy. A new `$defs` entry, an enum member added at the
-  end and a changed annotation are additive too, and `--update` then
+  the lock holds for it. Additive means that every document valid
+  under the baseline stays valid, and that a reader of the old major
+  can ignore what is new. These changes are additive:
+  - a changed annotation, and a new `$defs` entry;
+  - an enum member added at the end;
+  - a new optional property (or pattern) where the old schema left that
+    key open (`additionalProperties` and `unevaluatedProperties` absent
+    or `true`, or a schema the new property repeats), since a document
+    using it was valid before. Its edge: where webprobe also reads a
+    contract (the cookie jar, the session's inbound lines), a
+    constrained property added under an open object refuses a document
+    another tool wrote that happened to use that key with another type;
+    webprobe accepts that as additive, by policy;
+  - branches appended at the end of an `anyOf`;
+  - branches appended at the end of a `oneOf` whose branches a
+    discriminator tells apart: one property that every branch, old and
+    new, in the baseline and in the new schema, requires in a schema of
+    `"type": "object"` (only) and pins with a `const` string, read from
+    the branch and the local `$ref`s it names; every string distinct,
+    and the old branches keeping theirs. A document valid before
+    carries an old branch's string, so it matches that branch and no
+    other, the new ones included. Without such a property the append is
+    breaking: a document valid before might match a new branch too, and
+    a `oneOf` refuses a document two branches match.
+
+  Each of these widens the subschema it is made in, and that widens the
+  document only in a monotone place. So each is breaking in a
+  non-monotone place: in the subschema of a `not` or an `if`, in the
+  `contains` of a schema that also has `maxContains`, in a definition a
+  `$ref` from any of those reaches (directly or through other
+  definitions), and in a branch of a `oneOf` (or a definition a `$ref`
+  from the branch reaches) unless that `oneOf` is told apart by a
+  discriminator, as above, in both the baseline and the new schema.
+  Where a `$ref` from a non-monotone place cannot be followed (not a
+  `#/…` pointer, or the document embeds a resource with an `$id` below
+  its root, against which `#/…` would resolve), every place counts as
+  non-monotone, and a `oneOf` branch's `$ref` is not read for its
+  discriminator. Branches both lists hold are compared pairwise by
+  position, so a branch inserted before another, or a reorder, is
+  found there; a branch removed, and an `allOf` or `prefixItems` entry
+  added or removed, are breaking. Keywords the comparison does not
+  descend into, `dependentSchemas` among them, are held equal as a
+  whole: any change in them is breaking, even one that only widens.
+  After an additive change `--update`
   raises the baseline. Anything else is breaking: leave `X-K` as it is
   and publish the change as `X-(K+1).schema.json`, with a note
   `notes/X-(K+1).md` whose heading names `X/K+1`. A new contract fails
