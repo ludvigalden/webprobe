@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use kdlith_parse::{Event, Parser, Value};
 use serde_json::json;
 use webprobe_plan::policy::INPUT_MAX_BYTES;
-use webprobe_report::{Code, Exit, RunTree, SCHEMA_VERSION};
+use webprobe_report::{Code, Exit, RunTree, SCHEMA_VERSION, SecretVault};
 
 use crate::Failure;
 
@@ -182,14 +182,18 @@ fn persisted(detail: &str) -> Failure {
 pub(crate) struct Provenance {
     started: Instant,
     value: serde_json::Value,
+    /// The run's secrets: no number the record holds may be one's whole
+    /// literal.
+    vault: SecretVault,
 }
 
 impl Provenance {
     /// The lease keys are present from the start, null or zero until
     /// the run leases, so every record carries them.
-    pub(crate) fn open(tree: &RunTree, verb: &str) -> Self {
+    pub(crate) fn open(tree: &RunTree, verb: &str, vault: &SecretVault) -> Self {
         Self {
             started: Instant::now(),
+            vault: vault.clone(),
             value: json!({
                 "schemaVersion": SCHEMA_VERSION,
                 "runid": tree.id(),
@@ -378,9 +382,23 @@ impl Provenance {
         self.value["browser_log"] = log;
     }
 
-    /// The record as it stands, for the interim write of a stage.
-    pub(crate) fn record(&self) -> &serde_json::Value {
-        &self.value
+    /// The interim record as `run.json` bytes, for the write of a stage.
+    pub(crate) fn interim_bytes(&self) -> Result<Vec<u8>, String> {
+        self.bytes(&self.value)
+    }
+
+    /// One record as the bytes `run.json` holds: pretty JSON in which a
+    /// number that is a bound secret's whole literal (a meter, a count,
+    /// a size, a duration) reads as the string marker the wire writes,
+    /// `"«secret:<name>»"`, so the record's bytes carry no secret.
+    pub(crate) fn bytes(&self, record: &serde_json::Value) -> Result<Vec<u8>, String> {
+        let bytes = serde_json::to_vec_pretty(record).map_err(|error| error.to_string())?;
+        let mut bytes = self
+            .vault
+            .seal_json(&bytes)
+            .map_err(|error| error.to_string())?;
+        bytes.push(b'\n');
+        Ok(bytes)
     }
 
     /// The final record: the decided exit and verdict beside everything

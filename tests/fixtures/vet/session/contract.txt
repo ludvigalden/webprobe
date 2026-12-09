@@ -33,3 +33,5 @@ reset-isolation.ndjson      valid
 reset-keep-jar.ndjson       invalid=2 refused=invalid
 # a numeric secret equal to a count the session writes
 redacted-numbers.ndjson     valid
+secret-guillemets.ndjson    valid
+secret-marker-name.ndjson   valid

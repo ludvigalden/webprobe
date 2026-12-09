@@ -417,7 +417,7 @@ fn run_session(
     {
         let mut run = interrupt::lock(shared);
         run.tree = Some(tree.clone());
-        run.provenance = Some(input::Provenance::open(&tree, "session"));
+        run.provenance = Some(input::Provenance::open(&tree, "session", &run.secrets));
         let secrets = run.secrets.clone();
         run.recorder = Some(interrupt::recorder(&secrets));
         if let Some(provenance) = run.provenance.as_mut() {

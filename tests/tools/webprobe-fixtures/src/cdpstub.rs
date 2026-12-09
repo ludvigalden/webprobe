@@ -465,6 +465,12 @@ fn traffic(mode: &str, session: &str) -> Vec<Value> {
             json!({ "requestId": id, "encodedDataLength": bytes }),
         )
     };
+    // `mixed:N` is `mixed` with N bytes in in all (N above 2300), so a
+    // case can pick a figure no other number of the run can equal.
+    let (mode, total) = match mode.split_once(':') {
+        Some((mode, total)) => (mode, total.parse::<u64>().unwrap_or(3300).max(2301)),
+        None => (mode, 3300),
+    };
     match mode {
         // Five counted requests, one failed, 3300 bytes in: a data URL
         // ignored, userinfo and query dropped from an origin, a
@@ -472,7 +478,7 @@ fn traffic(mode: &str, session: &str) -> Vec<Value> {
         // bracketed.
         "mixed" => vec![
             sent("r1", "GET", "https://cdn.example.test/a.js", None),
-            finished("r1", 1000),
+            finished("r1", total - 2300),
             sent(
                 "r2",
                 "POST",

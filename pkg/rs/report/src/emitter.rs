@@ -135,8 +135,11 @@ impl<O: Write, E: Write> Emitter<O, E> {
             return Ok(());
         }
         match self.format {
-            Format::Text => crate::text::encode(&event, &mut self.out, &mut self.err),
-            Format::Ndjson => crate::json::write_ndjson(&event, &mut self.out),
+            Format::Text => self.text(|out, err| crate::text::encode(&event, out, err)),
+            Format::Ndjson => {
+                let line = self.seal(&crate::json::ndjson_line(&event))?;
+                self.out.write_all(&line)
+            }
             Format::Json => {
                 // The json document is written once at the end; queue
                 // and lease events are live-only, never retained.
@@ -151,7 +154,7 @@ impl<O: Write, E: Write> Emitter<O, E> {
                 if crate::agent::retains(&event) {
                     self.retained.push(event.clone());
                 }
-                crate::agent::encode(&event, &mut self.out, &mut self.err)
+                self.text(|out, err| crate::agent::encode(&event, out, err))
             }
         }
     }
@@ -180,11 +183,12 @@ impl<O: Write, E: Write> Emitter<O, E> {
         let mut events: Vec<u8> = stored.iter().flat_map(crate::json::ndjson_line).collect();
         events.extend_from_slice(&crate::json::ndjson_line(&verdict));
         let result = crate::json::document_bytes(&verdict, &retained);
-        // What is about to be written is what is read back: no secret's
-        // bytes may remain in either file.
-        if self.secrets.found_in(&events) || self.secrets.found_in(&result) {
-            return Err(io::Error::other(crate::RedactionFailed));
-        }
+        // A number that is a secret's whole literal is written as its
+        // marker, as on the session wire, and what is about to be
+        // written is what is read back: no secret may remain in any
+        // of the files.
+        let events = self.seal(&events)?;
+        let result = self.seal(&result)?;
         let captures = match (&self.manifest, &verdict) {
             (Some(entries), _) => {
                 let mut entries = entries.clone();
@@ -200,11 +204,44 @@ impl<O: Write, E: Write> Emitter<O, E> {
             ),
             _ => Vec::new(),
         };
+        let captures = self.seal(&captures)?;
         Ok(Recorded {
             events,
             result,
             captures,
         })
+    }
+
+    /// Write text lines (the text and agent encodings): rendered, then
+    /// scrubbed as one string against the secrets as they stand, a
+    /// figure in a line included, and refused when a form survives.
+    fn text(
+        &mut self,
+        render: impl FnOnce(&mut Vec<u8>, &mut Vec<u8>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        render(&mut out, &mut err)?;
+        for (bytes, to) in [(out, true), (err, false)] {
+            if bytes.is_empty() {
+                continue;
+            }
+            let mut text = String::from_utf8_lossy(&bytes).into_owned();
+            self.secrets
+                .redact_marked(&mut text)
+                .map_err(io::Error::other)?;
+            if to {
+                self.out.write_all(text.as_bytes())?;
+            } else {
+                self.err.write_all(text.as_bytes())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The encoded JSON of one record with its numbers and strings
+    /// redacted and read back; an error is a redaction failure.
+    fn seal(&self, json: &[u8]) -> io::Result<Vec<u8>> {
+        self.secrets.seal_json(json).map_err(io::Error::other)
     }
 
     /// Close the stream with the held verdict. The json encoding
@@ -217,15 +254,20 @@ impl<O: Write, E: Write> Emitter<O, E> {
             )
         })?;
         if self.format == Format::Json {
-            let document = crate::json::document(&verdict, &self.retained);
-            writeln!(self.out, "{document}")?;
+            let document = crate::json::document_bytes(&verdict, &self.retained);
+            let document = self.seal(&document)?;
+            self.out.write_all(&document)?;
         } else if self.format == Format::Ndjson {
-            crate::json::write_ndjson(&verdict, &mut self.out)?;
+            let line = crate::json::ndjson_line(&verdict);
+            let line = self.seal(&line)?;
+            self.out.write_all(&line)?;
         } else if self.format == Format::Agent {
             let line = crate::agent::summary_line(&verdict, &self.retained);
-            writeln!(self.out, "{line}")?;
+            let mut line = self.seal(line.as_bytes())?;
+            line.push(b'\n');
+            self.out.write_all(&line)?;
         } else {
-            crate::text::encode(&verdict, &mut self.out, &mut self.err)?;
+            self.text(|out, err| crate::text::encode(&verdict, out, err))?;
         }
         self.out.flush()
     }

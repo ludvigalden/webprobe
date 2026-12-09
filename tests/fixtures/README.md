@@ -72,7 +72,9 @@ The options are:
 - `net=mixed|origins` makes the CDP stand-in raise synthetic network
   events right after its first `Network.enable` answer: `mixed` is five
   counted requests (one failed, 3300 bytes in) beside an ignored data
-  URL; `origins` is twenty origins of 10 to 200 bytes in.
+  URL (`mixed:N` has N bytes in in all, N above 2300, so a case can
+  pick a figure no other number of the run equals); `origins` is
+  twenty origins of 10 to 200 bytes in.
 - `pages=catalog` makes the CDP stand-in serve a paginated catalog
   (with `light=cdpstub`): three pages of four `li.item` rows, an
   `a.next` link on the first two, one item listed on two pages, and a
@@ -590,7 +592,12 @@ judges its exit and stdout needles. The cases cover the same pair (exit
 0), a verdict change with operand deltas (exit 1), missing and extra
 steps (exit 1), an elision-count delta (exit 1), a corrupted
 `result.json` and a removed `run.json` (exit 2), an operand naming no
-run (exit 2) and a single operand (usage, exit 6).
+run (exit 2) and a single operand (usage, exit 6). `mark=seq,tally`
+rewrites b's `result.json` as a run whose secret equalled those figures
+leaves it (every step's `seq`, the `steps` count and the
+`duration_wait_ms` tally become the redaction marker), and
+`format=json` asks for the json encoding: the diff reads a marked
+figure as unknown, reports no delta for it and prints `null` for it.
 
 A `step` line also takes the capture options `type=` (the capture's
 kind), `bytes=`, `media=`, `inline=` (the redacted inline value),
@@ -611,7 +618,11 @@ literal, URL-encoded and base64 forms with its own encoders and scans
 stdout, stderr and every file the run left under its scratch (the
 quarantine directory excepted) for them; any hit fails the case. A
 script must use a secret form outside its declaration, or the scan
-would prove nothing. `quarantined=N` gives how many planted artifacts
+would prove nothing. A JSON file (`.json`, `.ndjson`) is read as JSON:
+a form is looked for in keys and strings by substring and in a number
+only as its whole literal, and a file that does not parse, or holds a
+key twice, fails the case. The `secret` and `secret-absent=` checks of `run` and
+`session` cases scan the run tree the same way. `quarantined=N` gives how many planted artifacts
 the run must withhold: each must exist as `quarantined-N`, be absent
 at its own name, and be listed but not named on stdout. A case
 expecting 4 is a redaction failure: the replay prints nothing, persists

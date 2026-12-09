@@ -270,6 +270,24 @@ fn one(
     if staged != 0 {
         problems.push(format!("{staged} temporary files left behind"));
     }
+    if case.option("format") == Some("json")
+        && case.option("mark").is_some_and(|what| what.contains("seq"))
+    {
+        // b's steps were marked: each reads seq null, none a number.
+        let document: serde_json::Value = serde_json::from_str(stdout.trim())
+            .map_err(|error| format!("the json diff is not JSON: {error}"))?;
+        let seqs: Vec<&serde_json::Value> = document
+            .get("steps")
+            .or_else(|| document["verdict"].get("steps"))
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|step| step["b"].get("seq"))
+            .collect();
+        if seqs.is_empty() || seqs.iter().any(|seq| !seq.is_null()) {
+            problems.push(format!("a marked seq is not null in the diff: {seqs:?}"));
+        }
+    }
     if problems.is_empty() {
         Ok(format!("  exit {}", case.exit))
     } else {
@@ -355,6 +373,9 @@ fn diff_one(
                 if let Some(what) = case.option("corrupt") {
                     corrupt(&b, what)?;
                 }
+                if let Some(what) = case.option("mark") {
+                    mark(&b, what)?;
+                }
                 if case.option("absent") == Some("run.json")
                     && let Err(error) = fs::remove_file(b.join("run.json"))
                 {
@@ -365,7 +386,10 @@ fn diff_one(
         };
         operands.push(second);
     }
-    let args: Vec<String> = std::iter::once("diff".to_owned()).chain(operands).collect();
+    let mut args: Vec<String> = std::iter::once("diff".to_owned()).chain(operands).collect();
+    if case.option("format") == Some("json") {
+        args.extend(["--format".to_owned(), "json".to_owned()]);
+    }
     let mut command = run::command_for(binary, case, &args)?;
     let output = command
         .current_dir(scratch)
@@ -422,6 +446,36 @@ fn corrupt(b: &Path, what: &str) -> Result<(), String> {
         }
         other => Err(format!("corrupt={other} names no known record")),
     }
+}
+
+/// Write the redaction marker where a bound secret equal to the figure
+/// would have: `seq` over every step's number, `tally` over the
+/// summary's `steps` count and `duration_wait_ms` elision tally, as a
+/// run whose secret equalled them leaves them.
+fn mark(b: &Path, what: &str) -> Result<(), String> {
+    let path = b.join("result.json");
+    let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))?;
+    let marker = serde_json::json!("«secret:pin»");
+    for kind in what.split(',') {
+        match kind {
+            "seq" => {
+                for event in doc["events"].as_array_mut().into_iter().flatten() {
+                    if event.get("seq").is_some() {
+                        event["seq"] = marker.clone();
+                    }
+                }
+            }
+            "tally" => {
+                let summary = &mut doc["verdict"]["summary"];
+                summary["counts"]["steps"] = marker.clone();
+                summary["elisions"]["duration_wait_ms"] = marker.clone();
+            }
+            other => return Err(format!("mark={other} names no known figure")),
+        }
+    }
+    fs::write(&path, doc.to_string()).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// A refused run computes no verdict: the replay prints nothing to

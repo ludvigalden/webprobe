@@ -234,6 +234,14 @@ Invariant (fixture-pinned): `ready.browser_wall_ms + Σ result.browser_wall_ms +
 - A lease timeout or refusal: `meters` is an object with `queued_ms` set and the browser fields `null`, `net: null` and `net_counted: "unavailable"`.
 - Meters never affect the verdict or the exit.
 
+### 4.5 A meter that equals a secret
+
+A secret's value can equal a number's whole literal (a `--set pin=7368491` against 7368491 bytes in). One rule holds for every number the run writes, on the session wire and in every persisted record alike (`SecretVault::redact_json` for a parsed value, `SecretVault::seal_json` for encoded bytes): a number whose **whole literal** is a bound secret's form is written as the JSON string `"«secret:<name>»"` in its place, the name encoded as JSON text. A number that only contains the digits (`13300` under `pin=3300`) stays a number, and a secret form inside a string or an object key is scrubbed as before (`«redacted»`, or the marker when the whole string is the form). If the marker would itself contain a secret form (a secret named like its value), nothing is written and the run ends `redaction-failed`.
+
+`seal_json` is applied to `events.ndjson`, `result.json`, `captures.ndjson`, `run.json` (`Provenance::bytes`, interim and final writes) and the ndjson, json and agent encodings on stdout, and then reads the bytes back by token: a form inside a key or a string (outside markers), or a number whose whole literal is a form, fails the write. A form that merely occurs in the digits of another number is no leak.
+
+So a `u64` field of this contract (`meters.*`, `peaks.*`, `queued_ms`, `duration_ms`, `seq`, counts, sizes) is `u64` or string when the run bound a secret that equals it, and a consumer must accept the marker string there; the in-tree readers do (`runs prune` reads an unknown clock, `diff` and `capture` read an unknown `seq` as the step after the previous one and an unknown tally as zero). The change is additive: a run with no such secret writes the same bytes as before, no key is added or renamed, and `schemaVersion` and `meters.schema` stay `1`.
+
 `run.json` keeps `peaks` and `grant` unchanged, and gains `meters` (initialised `null` in `Provenance::open`, `input.rs:150`, and filled at release).
 
 ---

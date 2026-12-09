@@ -174,6 +174,61 @@ impl SecretVault {
         self.lock().redact_text(text)
     }
 
+    /// Redact one string, leaving redaction markers (`«…»`) alone, so a
+    /// secret that is a substring of a marker never changes a redacted
+    /// line. Whether it changed.
+    pub fn redact_marked(&self, text: &mut String) -> Result<bool, RedactionFailed> {
+        self.lock().redact_marked(text)
+    }
+
+    /// Whether `text` holds a form of a secret outside its redaction
+    /// markers.
+    pub fn leaks_in_text(&self, text: &str) -> bool {
+        self.lock().leaks_in_text(text)
+    }
+
+    /// Redact every object key and string leaf of `value` in place, and
+    /// a number whose whole literal is a secret form (never a substring:
+    /// a `seq` is not a secret because its digits occur in one). Whether
+    /// any changed. This is the one number rule: the session wire and
+    /// the run tree's records both apply it.
+    pub fn redact_json(&self, value: &mut serde_json::Value) -> Result<bool, RedactionFailed> {
+        self.lock().redact_json(value)
+    }
+
+    /// The read-back over a structured value: keys and string leaves by
+    /// substring (outside markers), numbers by whole literal.
+    pub fn leaks_in_json(&self, value: &serde_json::Value) -> bool {
+        self.lock().leaks_in_json(value)
+    }
+
+    /// Redact the encoded JSON text of one record (a line, a document,
+    /// a pretty-printed file, several lines): the rule of
+    /// [`SecretVault::redact_json`] over the bytes, so a number that is
+    /// a secret's whole literal becomes the string `"«secret:<name>»"`
+    /// and a key or string holding a form is scrubbed. Then read back
+    /// with [`SecretVault::json_leaks`]: `Err` when a form survives or
+    /// a marker itself holds one, so the caller never writes the bytes.
+    pub fn seal_json(&self, json: &[u8]) -> Result<Vec<u8>, RedactionFailed> {
+        let secrets = self.lock();
+        if secrets.is_empty() {
+            return Ok(json.to_vec());
+        }
+        let sealed = secrets.redact_json_bytes(json)?;
+        if secrets.json_leaks(&sealed) {
+            return Err(RedactionFailed);
+        }
+        Ok(sealed)
+    }
+
+    /// The JSON-aware read-back over encoded JSON text: a form inside a
+    /// key or string (outside markers) is a leak, and so is a number
+    /// whose whole literal is a form; a number that only contains the
+    /// digits is not.
+    pub fn json_leaks(&self, json: &[u8]) -> bool {
+        self.lock().json_leaks(json)
+    }
+
     /// Redact a capture manifest's free text in place, as the summary's
     /// own is.
     pub fn scrub_captures(&self, entries: &mut [CaptureEntry]) -> Result<(), RedactionFailed> {
@@ -204,7 +259,7 @@ impl SecretVault {
         for event in events {
             let mut event = event.clone();
             redact_event(&mut event, &secrets)?;
-            if secrets.found_in(&crate::json::ndjson_line(&event)) {
+            if secrets.json_leaks(&crate::json::ndjson_line(&event)) {
                 hits += 1;
             }
         }
@@ -333,12 +388,234 @@ impl Secrets {
         Ok(())
     }
 
+    /// See [`SecretVault::redact_marked`].
+    fn redact_marked(&self, text: &mut String) -> Result<bool, RedactionFailed> {
+        let before = text.clone();
+        if !text.contains('«') {
+            self.redact_text(text)?;
+            return Ok(*text != before);
+        }
+        let mut out = String::with_capacity(text.len());
+        for (marker, part) in self.split_markers(&before) {
+            if marker {
+                out.push_str(part);
+            } else {
+                let mut piece = part.to_owned();
+                self.redact_text(&mut piece)?;
+                out.push_str(&piece);
+            }
+        }
+        *text = out;
+        Ok(*text != before)
+    }
+
+    /// `text` split into the redaction markers this vault writes (flagged
+    /// `true`) and the rest. Only the exact forms count: `«redacted»` and
+    /// `«secret:<name>»` for a bound secret's own name. Any other text in
+    /// guillemets is ordinary text, so a secret between them is found.
+    fn split_markers<'a>(&self, text: &'a str) -> Vec<(bool, &'a str)> {
+        let mut markers: Vec<String> = vec![SCRUBBED.to_owned()];
+        for form in &self.forms {
+            let marker = format!("«secret:{}»", form.name);
+            // A marker whose name holds a form is never written (the
+            // redaction refuses it), so it is no marker to skip.
+            if !markers.contains(&marker)
+                && !self.forms.iter().any(|other| marker.contains(&other.text))
+            {
+                markers.push(marker);
+            }
+        }
+        let mut parts = Vec::new();
+        let (mut from, mut at) = (0, 0);
+        while let Some(open) = text[at..].find('«').map(|open| at + open) {
+            match markers
+                .iter()
+                .find(|marker| text[open..].starts_with(marker.as_str()))
+            {
+                Some(marker) => {
+                    if open > from {
+                        parts.push((false, &text[from..open]));
+                    }
+                    let end = open + marker.len();
+                    parts.push((true, &text[open..end]));
+                    from = end;
+                    at = end;
+                }
+                None => at = open + '«'.len_utf8(),
+            }
+        }
+        if from < text.len() {
+            parts.push((false, &text[from..]));
+        }
+        parts
+    }
+
+    fn leaks_in_text(&self, text: &str) -> bool {
+        self.split_markers(text)
+            .into_iter()
+            .any(|(marker, part)| !marker && self.found_in(part.as_bytes()))
+    }
+
+    /// The marker a number's literal is written as, when the whole
+    /// literal is a secret's form. `Err` when the marker would itself
+    /// hold a form (a secret named like its value).
+    fn number_marker(&self, literal: &str) -> Result<Option<String>, RedactionFailed> {
+        if !self.forms.iter().any(|form| form.text == literal) {
+            return Ok(None);
+        }
+        let mut text = literal.to_owned();
+        self.redact_text(&mut text)?;
+        Ok(Some(text))
+    }
+
+    fn redact_json(&self, value: &mut serde_json::Value) -> Result<bool, RedactionFailed> {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => self.redact_marked(text),
+            Value::Number(number) => match self.number_marker(&number.to_string())? {
+                Some(marker) => {
+                    *value = Value::String(marker);
+                    Ok(true)
+                }
+                None => Ok(false),
+            },
+            Value::Array(items) => {
+                let mut changed = false;
+                for item in items {
+                    changed |= self.redact_json(item)?;
+                }
+                Ok(changed)
+            }
+            Value::Object(map) => {
+                let mut changed = false;
+                let mut rebuilt = serde_json::Map::new();
+                for (mut key, mut item) in std::mem::take(map) {
+                    changed |= self.redact_marked(&mut key)?;
+                    changed |= self.redact_json(&mut item)?;
+                    rebuilt.insert(key, item);
+                }
+                *map = rebuilt;
+                Ok(changed)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    fn leaks_in_json(&self, value: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        match value {
+            Value::String(leaf) => self.leaks_in_text(leaf),
+            Value::Number(number) => self
+                .forms
+                .iter()
+                .any(|form| form.text == number.to_string()),
+            Value::Array(items) => items.iter().any(|item| self.leaks_in_json(item)),
+            Value::Object(map) => map
+                .iter()
+                .any(|(key, item)| self.leaks_in_text(key) || self.leaks_in_json(item)),
+            _ => false,
+        }
+    }
+
+    /// See [`SecretVault::seal_json`], without the read-back.
+    fn redact_json_bytes(&self, json: &[u8]) -> Result<Vec<u8>, RedactionFailed> {
+        let mut out = Vec::with_capacity(json.len());
+        let mut at = 0;
+        for (kind, start, end) in json_tokens(json) {
+            out.extend_from_slice(&json[at..start]);
+            at = end;
+            let token = &json[start..end];
+            let replaced = match kind {
+                Token::Number => match std::str::from_utf8(token)
+                    .ok()
+                    .map(|literal| self.number_marker(literal))
+                    .transpose()?
+                    .flatten()
+                {
+                    Some(marker) => serde_json::to_string(&marker).ok(),
+                    None => None,
+                },
+                Token::Str => match serde_json::from_slice::<String>(token) {
+                    Ok(mut text) => {
+                        if self.redact_marked(&mut text)? {
+                            serde_json::to_string(&text).ok()
+                        } else {
+                            None
+                        }
+                    }
+                    Err(_) => None,
+                },
+            };
+            match replaced {
+                Some(text) => out.extend_from_slice(text.as_bytes()),
+                None => out.extend_from_slice(token),
+            }
+        }
+        out.extend_from_slice(&json[at..]);
+        Ok(out)
+    }
+
+    fn json_leaks(&self, json: &[u8]) -> bool {
+        json_tokens(json).into_iter().any(|(kind, start, end)| {
+            let token = &json[start..end];
+            match kind {
+                Token::Number => self.forms.iter().any(|form| form.text.as_bytes() == token),
+                Token::Str => {
+                    let raw = String::from_utf8_lossy(token);
+                    self.leaks_in_text(&raw)
+                        || serde_json::from_slice::<String>(token)
+                            .is_ok_and(|text| self.leaks_in_text(&text))
+                }
+            }
+        })
+    }
+
     fn redact_opt(&self, text: &mut Option<String>) -> Result<(), RedactionFailed> {
         match text {
             Some(text) => self.redact_text(text),
             None => Ok(()),
         }
     }
+}
+
+/// What a JSON text's scan finds worth looking at.
+#[derive(Clone, Copy)]
+enum Token {
+    /// A string, quotes included: a key or a leaf.
+    Str,
+    /// A number, as written.
+    Number,
+}
+
+/// The strings and numbers of encoded JSON (any whitespace, any number
+/// of values), each with its byte range. Everything else is skipped.
+fn json_tokens(json: &[u8]) -> Vec<(Token, usize, usize)> {
+    let mut tokens = Vec::new();
+    let mut at = 0;
+    while at < json.len() {
+        match json[at] {
+            b'"' => {
+                let start = at;
+                at += 1;
+                while at < json.len() && json[at] != b'"' {
+                    at += if json[at] == b'\\' { 2 } else { 1 };
+                }
+                at = (at + 1).min(json.len());
+                tokens.push((Token::Str, start, at));
+            }
+            b'0'..=b'9' | b'-' => {
+                let start = at;
+                while at < json.len()
+                    && matches!(json[at], b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+                {
+                    at += 1;
+                }
+                tokens.push((Token::Number, start, at));
+            }
+            _ => at += 1,
+        }
+    }
+    tokens
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -489,21 +766,18 @@ fn redact_value(value: &mut Value, secrets: &Secrets) -> Result<(), RedactionFai
             secrets.redact_text(name)?;
             redact_value(value, secrets)
         }),
-        // A number whose literal holds a secret's form is not a number
-        // any more: it becomes the redacted text.
+        // A number whose whole literal is a secret's form is not a
+        // number any more: it becomes the redacted text. One that only
+        // contains the digits is left alone, as on the wire.
         Value::Int(number) => {
-            let mut text = number.to_string();
-            secrets.redact_text(&mut text)?;
-            if text != number.to_string() {
-                *value = Value::Str(text);
+            if let Some(marker) = secrets.number_marker(&number.to_string())? {
+                *value = Value::Str(marker);
             }
             Ok(())
         }
         Value::Number(literal) => {
-            let mut text = literal.clone();
-            secrets.redact_text(&mut text)?;
-            if text != *literal {
-                *value = Value::Str(text);
+            if let Some(marker) = secrets.number_marker(literal)? {
+                *value = Value::Str(marker);
             }
             Ok(())
         }

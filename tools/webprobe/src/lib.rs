@@ -858,8 +858,7 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
                         .collect::<Vec<_>>(),
                     None,
                 );
-                if let Ok(mut bytes) = serde_json::to_vec_pretty(&record) {
-                    bytes.push(b'\n');
+                if let Ok(bytes) = provenance.bytes(&record) {
                     let _ = tree.write("run.json", &bytes);
                 }
                 return Err(reason);
@@ -887,8 +886,36 @@ pub(crate) fn persist(run: &mut Run, verdict: &mut VerdictRecord) -> Vec<String>
             &absent,
             verdict.summary().map(|summary| summary.captures_executed),
         );
-        let mut bytes = serde_json::to_vec_pretty(&record).map_err(|error| error.to_string())?;
-        bytes.push(b'\n');
+        let bytes = match provenance.bytes(&record) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                // The record cannot be sealed: no record file may claim
+                // an exit, and the failure is a redaction failure.
+                redaction.set(true);
+                for name in &RUN_RECORDS[..3] {
+                    let _ = tree.remove(name);
+                }
+                let reason = format!("redaction-failed: {error}");
+                // Best effort: a run.json that names the reason, so the
+                // run is not taken for an unrecorded one. It is sealed
+                // like any record and left alone when it cannot be.
+                let minimal = provenance.final_record(
+                    worse(verdict.exit(), Exit::Infra),
+                    false,
+                    &reason,
+                    limits,
+                    &RUN_RECORDS[..3]
+                        .iter()
+                        .map(|name| (*name).to_owned())
+                        .collect::<Vec<_>>(),
+                    None,
+                );
+                if let Ok(bytes) = provenance.bytes(&minimal) {
+                    let _ = tree.write("run.json", &bytes);
+                }
+                return Err(reason);
+            }
+        };
         if let Err(error) = tree.write("run.json", &bytes) {
             first.get_or_insert(error.to_string());
         }
@@ -1023,7 +1050,7 @@ pub(crate) fn vet_document(
             let held = input::hold_run_lock(&tree).map_err(|f| observed(&mut run, f))?;
             run.run_lock = Some(held);
         }
-        run.provenance = Some(input::Provenance::open(&tree, verb));
+        run.provenance = Some(input::Provenance::open(&tree, verb, &run.secrets));
         let vault = run.secrets.clone();
         run.recorder = Some(interrupt::recorder(&vault));
         let staged = input::persist_input(&tree, &bytes).and_then(|digest| {
@@ -1243,13 +1270,9 @@ pub(crate) fn host_files(hosts: &webprobe_vet::host::HostReads) -> Vec<serde_jso
 
 /// The interim run record, written as far as the run got.
 pub(crate) fn write_record(tree: &RunTree, provenance: &input::Provenance) -> Result<(), Failure> {
-    let bytes = match serde_json::to_vec_pretty(provenance.record()) {
-        Ok(mut bytes) => {
-            bytes.push(b'\n');
-            bytes
-        }
-        Err(error) => return Err(Failure::infra(format!("run record: {error}"))),
-    };
+    let bytes = provenance
+        .interim_bytes()
+        .map_err(|error| Failure::infra(format!("run record: {error}")))?;
     tree.write("run.json", &bytes)
         .map_err(|error| Failure::coded(Code::PersistenceFailed, error.to_string()))
 }

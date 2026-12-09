@@ -31,3 +31,9 @@ network-idle-timing     0    -     a=idle-jitter-a.outcome b=idle-jitter-b.outco
 # with different digests are a change.
 capture-digest-differs  1    -     a=capture-digest-a.outcome b=capture-digest-b.outcome stdout="capture sha256 aaaa01 → bbbb02"
 capture-digest-same     0    -     a=capture-digest-a.outcome stdout="same   page:main/1 ok"
+# A figure a bound secret equals is the redaction marker in the record:
+# the diff reads it as unknown, so it is no delta, and it prints null,
+# never a number rebuilt from its neighbours.
+marked-figures-text     0    -     a=elided.outcome mark=seq,tally
+marked-figures-json     0    -     a=elided.outcome mark=seq,tally format=json
+marked-figure-real-delta 1   -     a=same.outcome b=elided.outcome mark=tally stdout="elisions duration-waits 0 → 1" stdout-lacks="duration-wait-ms"

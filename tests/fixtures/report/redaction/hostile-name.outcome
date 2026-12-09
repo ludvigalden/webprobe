@@ -1,0 +1,8 @@
+# A secret whose name is no identifier (a session inline jar names its
+# secrets by the client's own command id) and whose value is a step's
+# whole duration: the number is written as the marker, the name is
+# encoded as JSON text, so a backslash in it stays one valid string and
+# every record stays well-formed JSON.
+secret a\qb param 7368491
+step ok - path=page:main/1 node=text as=a value=x show=value ms=7368491
+step ok expect path=page:main/2 node=expect ms=1
