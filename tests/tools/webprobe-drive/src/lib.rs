@@ -5046,8 +5046,16 @@ fn ax_cost(fixtures: &Path, dir: &Path, name: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
         let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
         load(&session, &page.url)?;
+        // A cgroup v1 memory controller spells the same two reads
+        // `memory.usage_in_bytes` and `memory.max_usage_in_bytes`.
         let memory = |word: &str| -> Result<u64, String> {
-            let text = fs::read_to_string(scope.join(word)).map_err(|e| format!("{word}: {e}"))?;
+            let legacy = match word {
+                "memory.current" => "memory.usage_in_bytes",
+                _ => "memory.max_usage_in_bytes",
+            };
+            let text = fs::read_to_string(scope.join(word))
+                .or_else(|_| fs::read_to_string(scope.join(legacy)))
+                .map_err(|e| format!("{word} (or {legacy}): {e}"))?;
             text.trim()
                 .parse::<u64>()
                 .map_err(|e| format!("{word}: {e}"))
