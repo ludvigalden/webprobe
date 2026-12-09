@@ -1570,9 +1570,15 @@ fn worker_auto_attach() -> Json {
 }
 
 /// The identity thread of one page: every worker the page (or a worker
-/// of it) starts gets the identity, then is released. A worker whose
-/// override fails is left paused, so it never sends a request under the
-/// browser's own identity.
+/// of it) starts gets the identity, then is released. A worker paused
+/// at its start answers nothing until it is released (a service worker
+/// on Chromium 156 never answers its override before), yet takes the
+/// commands sent before the release in order: the override, its own
+/// auto-attach and the release go on the wire together, and are read
+/// back after. Each worker is served on a thread of its own, so a slow
+/// one never holds up another's release. A worker whose override is
+/// refused is closed, never left to send a request under the browser's
+/// own identity.
 fn watch_workers(session: &Session, identity: Json) {
     let attached = session.subscribe("Target.attachedToTarget");
     let transport = session.transport().clone();
@@ -1596,33 +1602,52 @@ fn watch_workers(session: &Session, identity: Json) {
             if !matches!(kind, Some("worker" | "service_worker" | "shared_worker")) {
                 continue;
             }
+            let target = event
+                .params
+                .pointer("/targetInfo/targetId")
+                .and_then(Json::as_str)
+                .map(str::to_owned);
             tree.insert(child.to_owned());
-            let timeout = crate::session::CALL_TIMEOUT;
-            if transport
-                .call(
-                    "Emulation.setUserAgentOverride",
-                    identity.clone(),
-                    Some(child),
-                    timeout,
-                )
-                .is_err()
-            {
-                continue;
-            }
+            let child = child.to_owned();
+            let transport = transport.clone();
+            let identity = identity.clone();
+            std::thread::spawn(move || release_worker(&transport, &child, target, identity));
+        }
+    });
+}
+
+/// Override one paused worker's identity, carry the auto-attach down to
+/// the workers it starts, and release it, all in one flight.
+fn release_worker(
+    transport: &crate::transport::Transport,
+    child: &str,
+    target: Option<String>,
+    identity: Json,
+) {
+    let timeout = crate::session::CALL_TIMEOUT;
+    let id = Some(child);
+    let Ok(overridden) = transport.send("Emulation.setUserAgentOverride", identity, id) else {
+        return;
+    };
+    let attach = transport.send("Target.setAutoAttach", worker_auto_attach(), id);
+    let released = transport.send("Runtime.runIfWaitingForDebugger", json!({}), id);
+    if overridden.wait(timeout).is_err() {
+        if let Some(target) = target {
             let _ = transport.call(
-                "Target.setAutoAttach",
-                worker_auto_attach(),
-                Some(child),
-                timeout,
-            );
-            let _ = transport.call(
-                "Runtime.runIfWaitingForDebugger",
-                json!({}),
-                Some(child),
+                "Target.closeTarget",
+                json!({ "targetId": target }),
+                None,
                 timeout,
             );
         }
-    });
+        return;
+    }
+    if let Ok(attach) = attach {
+        let _ = attach.wait(timeout);
+    }
+    if let Ok(released) = released {
+        let _ = released.wait(timeout);
+    }
 }
 
 /// One glob over URL text: `**` crosses `/`, `*` stays inside a
