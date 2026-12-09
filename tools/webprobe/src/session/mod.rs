@@ -900,6 +900,12 @@ fn finish(
         }
     };
     let mut ended = (exit, reason, code);
+    // Every persisted command document is read back against the final
+    // vault, as the transcript is: a secret bound after a document was
+    // written leaves no copy in it.
+    if let Err(why) = runner.scrub_documents() {
+        ended = amend(ended, why);
+    }
     let sealed = runner
         .wire
         .seal(&vault)

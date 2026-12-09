@@ -960,15 +960,16 @@ exec-meters-net-light            mode=exec doc=meters-net exit=0 serves=1 meters
 exec-meters-http-full            mode=exec doc=meters-http class=full exit=0 serves=1 meters=http:1:100000
 session-meters-partition-light mode=session doc=meters-partition exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass,pass meters=partition
 # A secret bound for a command never reaches the wire through a capture:
-# the URL a `goto as=` and the answer an `http as=` captured inline are
-# redacted in the result's `captures` and the summary's.
+# the URL a `goto as=` captured inline and, in the next command (the
+# binding carried over), the answer an `http as=` captured inline are
+# redacted in each result's `captures` and the summary's.
 session-capture-secret-wire-light mode=session doc=capture-secret-wire exit=0 statuses=pass,pass secret=ember-quartz-wire
 session-capture-secret-wire-full mode=session doc=capture-secret-wire class=full exit=0 statuses=pass,pass secret=ember-quartz-wire
 # A secret bound by a later command is found in an earlier command's saved
 # file by the read-back: the file goes, the later command's result names it
 # in `withheld`, and the session's manifest lists it with no path or digest.
-session-capture-late-secret-light mode=session doc=capture-late-secret page=capture-late.html exit=1 stdout="withheld":["captures/0001-page.html"]
-session-capture-late-secret-full  mode=session doc=capture-late-secret class=full page=capture-late.html exit=1 stdout="withheld":["captures/0001-page.html"]
+session-capture-late-secret-light mode=session doc=capture-late-secret page=site/capture-late.html exit=1 statuses=pass,fail stdout="withheld":["captures/0001-page.html"]
+session-capture-late-secret-full  mode=session doc=capture-late-secret class=full page=site/capture-late.html exit=1 statuses=pass,fail stdout="withheld":["captures/0001-page.html"]
 # A secret bound by a later command equals an earlier command's inline
 # capture. The wire line already sent cannot be recalled, but the run
 # tree's events.ndjson and result.json are rendered against the vault as
@@ -977,8 +978,15 @@ session-capture-late-secret-full  mode=session doc=capture-late-secret class=ful
 # the count in `leaked_earlier`.
 session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=1 statuses=pass,fail stdout="leaked_earlier":3, tree-secret=Exec%20fixture
 session-capture-late-secret-events-summary mode=session doc=capture-late-secret-events exit=1 events=hello,queue,lease,ready,accepted,result,result,summary statuses=pass,fail stdout="leak_scan":"hit(
-session-late-secret-below-level-light mode=session doc=late-secret-below-level exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=hit( tree-secret=Exec%20fixture
-session-late-secret-accepted-light mode=session doc=late-secret-accepted exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=amber-cobalt-prism
+# The level decides which lines count: under `quiet` the earlier `text`
+# step stays off the wire and only the earlier `result`, whose inline
+# capture is on the wire at every level, counts; under `steps` the step
+# event counts too. Either way the binding command fails.
+session-late-secret-below-level-light mode=session doc=late-secret-below-level exit=1 statuses=pass,fail stdout="leaked_earlier":1, stdout-lacks="type":"step" tree-secret=Exec%20fixture
+session-late-secret-at-level-light mode=session doc=late-secret-at-level exit=1 statuses=pass,fail stdout="leaked_earlier":2, tree-secret=Exec%20fixture
+# A secret already bound is redacted from a later command's document on
+# the wire and in its persisted `session/NNNN-id.kdl` alike.
+session-late-secret-accepted-light mode=session doc=late-secret-accepted exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=amber-cobalt-prism tree-secret=amber-cobalt-prism
 session-capture-read-then-run-light mode=session doc=capture-read-then-run exit=0 statuses=pass,pass stdout="leaked_earlier":0, stdout-lacks=hit(
 # The session wire for a long-lived host (W6). `reset` between unrelated
 # fetches: a cookie set before it is gone after it, and so are the

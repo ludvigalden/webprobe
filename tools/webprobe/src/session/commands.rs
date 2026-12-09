@@ -18,7 +18,7 @@ use webprobe_report::{Code, Event, Exit, Level, RunMeta, RunTree, SecretVault};
 
 use crate::exec;
 use crate::interrupt::{self, Shared};
-use crate::session::events::Wire;
+use crate::session::events::{self, Wire};
 use crate::session::lower::{self, OpTable};
 use crate::{Failure, Vetted};
 
@@ -605,9 +605,22 @@ impl Runner<'_> {
         self.ordinal += 1;
         let started = Instant::now();
         let name = format!("{:04}-{}.kdl", self.ordinal, file_word(id));
-        // The segment persists before it is vetted, whatever it holds.
+        // The segment persists before it is vetted, whatever it holds,
+        // redacted against the vault as it stands: a secret bound later
+        // is scrubbed from the file when it is bound.
         let path = self.tree.path().join("session").join(&name);
-        if let Err(error) = persist(&path, text.as_bytes()) {
+        let mut kept = text.to_owned();
+        if events::redact_document(&self.vault(), &mut kept).is_err() {
+            return self.infra(
+                id,
+                Failure::coded(
+                    Code::RedactionFailed,
+                    format!("{}: secret bytes survived redaction", path.display()),
+                ),
+                started,
+            );
+        }
+        if let Err(error) = persist(&path, kept.as_bytes()) {
             return self.infra(
                 id,
                 Failure::coded(
@@ -1074,9 +1087,13 @@ impl Runner<'_> {
                     self.record(other);
                 }
                 other => {
-                    let mut run = interrupt::lock(self.shared);
-                    if let Some(recorder) = run.recorder.as_mut() {
-                        let _ = recorder.emit(other.clone());
+                    // The run lock is released before `keep`, which
+                    // takes it again to read the vault.
+                    {
+                        let mut run = interrupt::lock(self.shared);
+                        if let Some(recorder) = run.recorder.as_mut() {
+                            let _ = recorder.emit(other.clone());
+                        }
                     }
                     self.keep(other);
                 }
@@ -1286,6 +1303,12 @@ impl Runner<'_> {
             return (0, status, reason, None);
         }
         self.vault_mark = vault.generation();
+        // The persisted command documents are read back against the
+        // grown vault first: one that cannot be redacted is withheld,
+        // and the command ends as infrastructure by name.
+        if let Err(why) = self.scrub_documents() {
+            return (0, Status::Infra, why.clone(), Some(why));
+        }
         match self.wire.rescrub(&vault, false) {
             Ok(0) => (0, status, reason, None),
             Ok(leaked) if matches!(status, Status::Pass | Status::Vacuous) => (
@@ -1296,6 +1319,62 @@ impl Runner<'_> {
             ),
             Ok(leaked) => (leaked, status, reason, None),
             Err(why) => (0, Status::Infra, why.clone(), Some(why)),
+        }
+    }
+
+    /// Read every persisted command document (`session/NNNN-id.kdl`)
+    /// back against the vault as it stands, and rewrite each that holds
+    /// a form of a secret redacted, so no file of the run tree keeps a
+    /// value a later command made secret. A document that cannot be
+    /// redacted is removed, and the error names it as withheld; one that
+    /// cannot be removed either is named as kept.
+    pub(super) fn scrub_documents(&mut self) -> Result<(), String> {
+        let vault = self.vault();
+        if vault.is_empty() {
+            return Ok(());
+        }
+        let dir = self.tree.path().join("session");
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "redaction-failed: {} could not be read back: {error}",
+                    dir.display()
+                ));
+            }
+        };
+        let mut withheld = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                format!(
+                    "redaction-failed: {} could not be read back: {error}",
+                    dir.display()
+                )
+            })?;
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("kdl") {
+                continue;
+            }
+            if let Err(why) = events::scrub_document(&path, &vault) {
+                let rel = format!("session/{}", entry.file_name().to_string_lossy());
+                if let Err(error) = fs::remove_file(&path) {
+                    return Err(format!(
+                        "redaction-failed: {rel} kept secret bytes and could not be removed \
+                         ({why}; {error})"
+                    ));
+                }
+                withheld.push(rel);
+            }
+        }
+        if withheld.is_empty() {
+            Ok(())
+        } else {
+            withheld.sort();
+            Err(format!(
+                "redaction-failed: command document(s) withheld, they could not be redacted: {}",
+                withheld.join(", ")
+            ))
         }
     }
 

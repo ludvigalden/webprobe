@@ -147,6 +147,57 @@ fn leaks_in(vault: &SecretVault, value: &Value) -> bool {
     }
 }
 
+/// A command document's text redacted against the vault as it stands,
+/// markers left alone, and read back: `Err` when a form survives.
+pub(super) fn redact_document(vault: &SecretVault, text: &mut String) -> Result<(), ()> {
+    redact_str(vault, text)?;
+    let kept = split_markers(text)
+        .into_iter()
+        .any(|(marker, part)| !marker && vault.found_in_text(part));
+    if kept { Err(()) } else { Ok(()) }
+}
+
+/// Read a persisted command document (`session/NNNN-id.kdl`) back
+/// against the vault as it stands and, when it holds a form of a
+/// secret bound since it was written, rewrite it redacted (a private
+/// temp file renamed over it). Whether it was rewritten. An `Err`
+/// leaves the document as it was: the caller withholds it.
+pub(super) fn scrub_document(path: &Path, vault: &SecretVault) -> Result<bool, String> {
+    let io = |error: io::Error| format!("{}: {error}", path.display());
+    let bytes = fs::read(path).map_err(io)?;
+    if !vault.found_in(&bytes) {
+        return Ok(false);
+    }
+    let mut text = String::from_utf8(bytes)
+        .map_err(|_| format!("{}: the document is not UTF-8", path.display()))?;
+    let before = text.clone();
+    redact_document(vault, &mut text)
+        .map_err(|()| format!("{}: secret bytes survived redaction", path.display()))?;
+    if text == before {
+        return Ok(false);
+    }
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".tmp");
+    let temp = PathBuf::from(temp);
+    let _ = fs::remove_file(&temp);
+    let written = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .mode(0o600)
+        .open(&temp)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, path));
+    if let Err(error) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(io(error));
+    }
+    Ok(true)
+}
+
 /// A private file at `path`, opened for appending; a symlink there is
 /// refused.
 fn open_append(path: &Path) -> io::Result<File> {
