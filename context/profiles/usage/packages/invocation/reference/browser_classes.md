@@ -98,7 +98,9 @@ the managed install.
 - **light**: the `--light-binary` flag (or `WEBPROBE_LIGHT_BINARY`)
   when given, else the pinned lightpanda build relmap serves, else the
   managed `current` lightpanda build, else the run fails with
-  `lightpanda-missing`.
+  `lightpanda-missing`. Whichever build runs, it is launched with
+  `LIGHTPANDA_DISABLE_TELEMETRY=true`, so it sends the vendor no usage
+  report: the only requests a light run makes are the document's.
 
 A relmap that is found and cannot serve the build stops the run with
 `browser-served-refused`; it is never replaced by the managed install.
