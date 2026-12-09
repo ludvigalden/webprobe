@@ -1,0 +1,9 @@
+change light-source-shadow-net {
+    summary "Read page source, shadow roots and the net meter on the light class"
+    category added
+    impact public
+    touches "@repo" "pkg/rs/driver" "pkg/rs/plan"
+    commit "f8e179155266b59ab248f3a2bfcbc675eca24652"
+    commit "595067c3b8b9887469df2996da199a76bf556240"
+    commit "aa43afa78b6ed41bba60d51429ea6b4b99a4b66e"
+}
