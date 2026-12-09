@@ -5244,7 +5244,8 @@ impl Interp<'_, '_> {
             return Err(Failure::command_timeout(&target));
         }
         if let Some(target) = run.session_cancel.take() {
-            return Err(Failure::session_cancelled(&target));
+            let violation = std::mem::take(&mut run.session_cancel_violation);
+            return Err(Failure::session_cancelled(&target, violation));
         }
         Ok(())
     }

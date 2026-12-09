@@ -56,6 +56,9 @@ pub(crate) struct Run {
     /// The command a session's client cancelled at the next step
     /// boundary, set by the reader thread, taken by the interpreter.
     pub(crate) session_cancel: Option<String>,
+    /// Whether `session_cancel` was set by a protocol violation the
+    /// reader refused, not by the client's `cancel`.
+    pub(crate) session_cancel_violation: bool,
     /// The command whose own `deadline_ms` passed while it ran, set by
     /// its watchdog, taken by the interpreter at its next boundary.
     pub(crate) session_command_deadline: Option<String>,
@@ -134,6 +137,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         verdict: None,
         session_running: None,
         session_cancel: None,
+        session_cancel_violation: false,
         session_command_deadline: None,
         session_precancelled: Vec::new(),
         provider_answer: None,

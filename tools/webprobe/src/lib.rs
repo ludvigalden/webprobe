@@ -139,13 +139,19 @@ impl Failure {
     }
 
     /// The session's client cancelled the running command at a step
-    /// boundary. The command's result is `interrupted`, not a session
-    /// exit; the exit here only marks the class.
-    pub(crate) fn session_cancelled(target: &str) -> Self {
+    /// boundary, or the session ended on a protocol violation while it
+    /// ran (`violation`). The command's result is `interrupted`, not a
+    /// session exit; the exit here only marks the class.
+    pub(crate) fn session_cancelled(target: &str, violation: bool) -> Self {
+        let message = if violation {
+            format!("cancelled: the session ended on a protocol violation while `{target}` ran")
+        } else {
+            format!("cancelled: the client cancelled `{target}`")
+        };
         Self {
             exit: Exit::Sigint,
             code: None,
-            message: format!("cancelled: the client cancelled `{target}`"),
+            message,
         }
     }
 
