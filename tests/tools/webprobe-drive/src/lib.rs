@@ -3233,7 +3233,11 @@ fn check_download_meta(result: &Value, class: &str) -> Result<(), String> {
     fn visit<'a>(value: &'a Value, out: &mut Vec<&'a serde_json::Map<String, Value>>) {
         match value {
             Value::Object(map) => {
-                if map.get("kind").and_then(Value::as_str) == Some("download") {
+                // An artifact carries its path; a capture record of the
+                // same kind names only its run-tree `rel`.
+                if map.get("kind").and_then(Value::as_str) == Some("download")
+                    && map.contains_key("path")
+                {
                     out.push(map);
                 }
                 map.values().for_each(|inner| visit(inner, out));
@@ -3262,15 +3266,18 @@ fn check_download_meta(result: &Value, class: &str) -> Result<(), String> {
         {
             return Err(format!("a download artifact lacks its bytes: {map:?}"));
         }
-        let url = map.get("url").and_then(Value::as_str).unwrap_or_default();
-        if !url.contains("/data/payload") {
-            return Err(format!("a download artifact names url {url:?}"));
-        }
+        // The light engine announces no download, so it names neither.
+        let url = map.get("url").and_then(Value::as_str);
         let name = map.get("suggested_name").and_then(Value::as_str);
-        match (class, name) {
-            ("full", Some(name)) if name.starts_with("payload") => {}
-            ("light", None) => {}
-            _ => return Err(format!("a {class} download suggests {name:?}")),
+        match (class, url, name) {
+            ("full", Some(url), Some(name))
+                if url.contains("/data/payload") && name.starts_with("payload") => {}
+            ("light", None, None) => {}
+            _ => {
+                return Err(format!(
+                    "a {class} download names url {url:?} and suggests {name:?}"
+                ));
+            }
         }
     }
     Ok(())

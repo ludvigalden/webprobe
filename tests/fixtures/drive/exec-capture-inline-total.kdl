@@ -1,5 +1,6 @@
-// Nine inline captures of about 900 KiB each: every one is under the
-// 1 MiB ceiling and the ninth crosses the 8 MiB total.
+// Nine inline captures of about 977 KiB each: every one is under the
+// 1 MiB ceiling, eight stay under the 8 MiB total and the ninth
+// crosses it.
 probe "capture-inline-total" {
     class {{CLASS}}
     serve "site" as=site

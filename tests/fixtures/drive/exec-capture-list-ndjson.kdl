@@ -9,6 +9,6 @@ probe "capture-list-ndjson" {
             field "name" text
             field "n" attr "data-n"
         }
-        expect "${rows}" ne "" label="rows read"
+        expect "${rows}" count-eq 2 label="rows read"
     }
 }

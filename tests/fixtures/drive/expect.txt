@@ -521,14 +521,14 @@ exec-capture-list-ndjson-full    mode=exec doc=capture-list-ndjson class=full ex
 # A secret bound before the read is redacted inside the saved file; one
 # bound after the write is found by the end-of-run read-back, which
 # deletes the file and withholds it (the leak scan fails the run).
-exec-capture-secret-in-page-light mode=exec doc=capture-secret-in-page exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~secret:
-exec-capture-secret-in-page-full mode=exec doc=capture-secret-in-page class=full exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~secret:
+exec-capture-secret-in-page-light mode=exec doc=capture-secret-in-page exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~«redacted»
+exec-capture-secret-in-page-full mode=exec doc=capture-secret-in-page class=full exit=0 serves=1 secret=ember-lantern-quartz env=WEBPROBE_CAPTURE_SECRET:ember-lantern-quartz capture-files=captures/0001-page.html capture-has=captures/0001-page.html~«redacted»
 exec-capture-late-secret-light   mode=exec doc=capture-late-secret exit=1 serves=1 secret=harbor-willow-granite env=WEBPROBE_CAPTURE_SECRET:harbor-willow-granite capture-files=
 exec-capture-late-secret-full    mode=exec doc=capture-late-secret class=full exit=1 serves=1 secret=harbor-willow-granite env=WEBPROBE_CAPTURE_SECRET:harbor-willow-granite capture-files=
 # The inline ceilings: a capture over 1 MiB, and an eighth megabyte past
 # 8 MiB in total, fail the step with `capture-too-large-inline` (exit 3).
 exec-capture-too-large-inline-full mode=exec doc=capture-too-large-inline class=full root=scratch gen-page=big.html:2097152 exit=3 serves=1 codes=capture-too-large-inline
-exec-capture-inline-total-full   mode=exec doc=capture-inline-total class=full root=scratch gen-page=mid.html:921600 exit=3 serves=1 codes=capture-too-large-inline
+exec-capture-inline-total-full   mode=exec doc=capture-inline-total class=full root=scratch gen-page=mid.html:1000000 exit=3 serves=1 codes=capture-too-large-inline
 exec-download-full                mode=exec doc=download class=full exit=0 serves=1 download-meta=full
 # The light class lands the same download with no completion events:
 # the polled file is the completion. Without a Content-Disposition the
