@@ -1,0 +1,5 @@
+rewrite rebase-b26d0958d747 mode=hook {
+    reason "rewritten by git rebase"
+    replace from="7080c43770b2b30bb4c6ab0cea601d77dc890be0" \
+            to="b26d0958d7474af6b90e2183af2c87dd400b8924" committed="2026-12-09T13:40:45Z"
+}
