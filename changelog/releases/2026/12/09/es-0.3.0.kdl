@@ -1,0 +1,12 @@
+release es version="0.3.0" channel=stable {
+    summary "Notes on vet refusals"
+    paragraph """
+        A vet refusal from webprobe-core now carries notes in refusal.notes: a near \
+        miss for a misspelt name, or the members of the enum it expected.
+        """
+    includes refusal-notes
+    section added {
+        item "Carry a vet refusal's notes, such as a near miss, in refusal.notes" \
+                covers=refusal-notes
+    }
+}

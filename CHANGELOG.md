@@ -2,6 +2,17 @@
 
 ## es
 
+### 0.3.0 (2026-12-09)
+
+Notes on vet refusals
+
+A vet refusal from webprobe-core now carries notes in refusal.notes: a near miss
+for a misspelt name, or the members of the enum it expected.
+
+#### Added
+
+- Carry a vet refusal's notes, such as a near miss, in refusal.notes
+
 ### 0.2.0 (2026-11-24)
 
 Hostname mapping and TLS fronts in run
@@ -24,6 +35,77 @@ repository's git tags, before their first tagged release. Nothing was published;
 this record marks where relmap adoption starts.
 
 ## webprobe
+
+### 0.3.0 (2026-12-09)
+
+Schema v2 (breaking), cookie jars, HTML capture
+
+Breaking: schema version 2 refuses a scalar compare of a record or list read;
+compare a list with count-eq. Also: cookie jars carried between runs, captures
+saved as files, html capture, and session reset, cancel and deadlines.
+
+#### Breaking
+
+- Refuse a scalar compare of a record or list read under schema version 2
+
+#### Added
+
+- Save captures as files with digests, listed in a manifest
+- Capture the rendered document, element parts or the source as html
+- Accept a capture-only document that declares purpose extract
+- Keep an until loop's captures after it; reusing their names is refused
+- Accumulate a paginated list across loop iterations with append-to
+- Carry a cookie jar between runs with cookies save= and load-cookies
+- Stamp saved cookie jars and record them as artifacts
+- Declare a context identity and a process proxy with secret credentials
+- Bind a param from the environment with --set-env, off the command line
+- Apply a declared page identity and an http proxy on the light class
+- Read page source, shadow roots and the net meter on the light class
+- Emulate a declared time zone on the light class
+- Report the browser classes a host can offer, and warm them before a run
+- Run on the pinned build relmap serves when relmap is found
+- Name the resolved browser's engine and version in the result summary
+- Keep the browser's own output as a redacted logs/browser.log
+- Report time, CPU and network meters per run and per command
+- Give each result a cache_key for hosts that memoize runs
+- Say in verdict.retryable whether a failed run is worth retrying
+- Add notes to a vet refusal: a near miss, or the members of an enum
+- Choose the run tree with --runs-dir and remove one run with runs rm
+- Print, write and digest the schema; hello's digest is now sha256:<hex>
+- Vet probe documents through the webprobe-vet library, also on WASI
+- Let a long-lived host reset, cancel and time-bound session commands
+- Report a session's run directory as run_dir in ready
+- Keep a session's redacted wire log; a secret it showed fails the command
+- Publish the session protocol as a JSON Schema in contracts/
+
+#### Changed
+
+- Number the document schema; within one version it only grows
+- Run the light class on lightpanda 1.0.7, up from 1.0.4
+- Refuse out-of-range session time bounds instead of defaulting them
+- Name the git commit a webprobe build was made from in --version
+- Name why a browser install's version probe failed
+
+#### Fixed
+
+- Fail goto on an HTTP error page that carries a body, on the full class
+- Read an element's html as its inner markup on the light class too
+- Scroll a target into view, and a container to its end, on both classes
+- Resolve *.localhost names to loopback in the http step
+- Apply a declared identity to a worker before its first request
+- Report a browser that exits at once as a failed launch
+- Wait for chromium's whole DevToolsActivePort file before connecting
+- Launch lightpanda with its usage telemetry disabled
+- Install browsers behind a TLS-re-signing proxy via SSL_CERT_FILE or _DIR
+- Resolve the axe and lighthouse packages through the host proxy and CA
+- Redact every line a session writes against its secrets
+- Redact a session's saved command documents against every secret
+- Stop a session hanging on an event its level keeps off the wire
+- Read stdin documents in memory; run.json drops read_copy
+
+#### Security
+
+- Redact a number equal to a secret in every record a run writes
 
 ### 0.2.0 (2026-11-24)
 

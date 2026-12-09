@@ -1,0 +1,52 @@
+{
+  "artifacts": [
+    "es-vitest-source"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "69be54d0d5beb2aae87508222d3e0f059508e010",
+        "93eb14248442d4e1feb91c4c66e650127f9e263f"
+      ],
+      "id": "refusal-notes",
+      "via": [
+        "pkg/es/core",
+        "build",
+        "pkg/es/vitest"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "pkg-es-vitest",
+  "evidence": "blake3:1b1196c4ff4c4fc8aa5949ee79e9ae2532d3aafa22d88b3f1b3f2ea802037029",
+  "heads": [
+    "69be54d0d5beb2aae87508222d3e0f059508e010"
+  ],
+  "id": "@ludvigalden/webprobe-vitest",
+  "identity": "blake3:f95db5c78aeac791d7971c1ba8bccd3d4608b2f68d28ba0bffdacbb429fab9d7",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "es",
+  "notes": null,
+  "path": "pkg/es/vitest",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "69be54d0d5beb2aae87508222d3e0f059508e010",
+  "release": "changelog/releases/2026/12/09/es-0.3.0.kdl",
+  "schema": 2,
+  "version": "0.3.0"
+}
