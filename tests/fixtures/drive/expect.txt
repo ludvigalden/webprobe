@@ -581,9 +581,10 @@ exec-scroll-height-light          mode=exec doc=scroll-height class=light exit=2
 # against the captured length and zero over an empty match,
 # contains-any with a scalar and with a list candidate, both classes;
 # and the three named run-time refusals — a scalar operator over a
-# list-typed actual, an interpolated count that is no nonnegative
-# integer, and a list mode over a scalar capture — each of which the
-# plan cannot see statically, so the run names the code.
+# list-typed actual (an `eval` answer: a bare `list` read is refused at
+# vet), an interpolated count that is no nonnegative integer, and a
+# list mode over a scalar capture — each of which the plan cannot see
+# statically, so the run names the code.
 exec-list-modes-light             mode=exec doc=list-modes class=light exit=0 page=list-modes.html
 exec-list-modes-full              mode=exec doc=list-modes class=full exit=0 page=list-modes.html
 exec-list-mode-misuse-light       mode=exec doc=list-mode-misuse exit=3 codes=list-compare-mode page=list-modes.html

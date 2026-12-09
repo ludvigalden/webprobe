@@ -1,11 +1,13 @@
-// A list-typed actual under a scalar operator: the plan cannot see the
-// list-typedness of a reference, so the refusal is named at run time.
+// A list-typed actual under a scalar operator, where the plan cannot
+// see the list-typedness: an `eval` answers whatever the page returns,
+// so the refusal is named at run time. (A `list` read compared bare is
+// refused at vet.)
 probe "exec-list-mode-misuse" {
     class {{CLASS}}
     base "{{BASE}}"
     page {
         goto "list-modes.html"
-        list "css=nav a" as=links
+        eval "Array.from(document.querySelectorAll('nav a'), (a) => a.textContent.trim())" as=links reason="a list the plan cannot type"
         expect "${links}" eq "recipes" label="a list never compares under eq"
     }
 }
