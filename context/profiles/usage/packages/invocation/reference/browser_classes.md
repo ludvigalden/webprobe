@@ -164,6 +164,11 @@ than running on unverified capabilities. Neither engine declares
 webkit` is refused the same way. The engine's install answers
 `browsers list` and `browsers prune --kind firefox|webkit` like any
 other install, and `webprobe doctor` checks it the same way.
+The webkit build is not self-contained: its MiniBrowser loads system
+libraries (libevent among them) that a minimal Linux host may lack.
+The install's version probe then fails `browser-install-unverifiable`,
+quoting the loader's line that names the missing library, and nothing
+is made current; install the host's packages for it and retry.
 
 ## Which classes a host can offer
 
