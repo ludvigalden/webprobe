@@ -48,6 +48,7 @@ Read on demand:
 - the exit codes, their precedence, vacuity and elisions — `reference/exit_codes.md`
 - consumer-supplied providers (OTP codes, inbox reads, database queries) — `reference/providers.md`
 - driving webprobe from JavaScript and vitest, and `webprobe session` — `reference/js_packages.md` (private packages; not published)
+- the session wire's contract: its JSON Schema, the framing rules and the mapping for a session-program host — `reference/session_wire.md`
 - release archives, channels, the Homebrew tap, and the shared queue directory's administrator recipe — `reference/distribution.md`
 
 A minimal example document is in `examples/minimal.kdl`.

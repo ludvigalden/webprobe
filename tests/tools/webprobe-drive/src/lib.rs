@@ -22,6 +22,14 @@ use webprobe_lease::{
 };
 use webprobe_plan::policy::BROWSER_LOG_MAX_BYTES;
 
+/// The fixtures harness's JSON Schema validator, shared so the two
+/// suites judge the session wire with one reading of the contract.
+#[path = "../../webprobe-fixtures/src/jsonschema.rs"]
+mod jsonschema;
+
+/// The session wire contract under the repo's `contracts/`.
+const SESSION_SCHEMA: &str = "webprobe-session-1.schema.json";
+
 /// The nightly lightpanda, the retired revision the unknown-override
 /// case runs: an explicit override whose version matches no verified
 /// revision. Always by path, because an older build shadows it on PATH.
@@ -4450,9 +4458,39 @@ fn session_case(
     let mut summary_meters: Option<Value> = None;
     let mut result_keys: Vec<Value> = Vec::new();
     let mut grant_id: Option<String> = None;
-    for line in stdout.lines() {
+    // Every line the live session wrote meets the published wire
+    // contract, `#/$defs/out`.
+    let contracts = jsonschema::Registry::load(&repo.join("contracts"))?;
+    // A line whose type the schema does not name is a later build's
+    // event, which a reader skips: it is not validated.
+    let known = contracts.pinned_types(SESSION_SCHEMA, "/$defs/out")?;
+    // A failure names the line by number, type and seq, and the
+    // refusal by instance path and keyword, never by a value: the line
+    // may hold what a host bound as a secret.
+    for (index, line) in stdout.lines().enumerate() {
+        let number = index + 1;
         let value: Value = serde_json::from_str(line)
-            .map_err(|e| format!("the wire line {line:?} is not JSON: {e}"))?;
+            .map_err(|e| format!("wire line {number} is not JSON: {e}"))?;
+        let unnamed = value
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| !known.iter().any(|known| known == kind));
+        if !unnamed {
+            contracts
+            .validate(SESSION_SCHEMA, "/$defs/out", &value)
+            .map_err(|why| {
+                let kind = value
+                    .get("type")
+                    .map_or("absent".to_owned(), Value::to_string);
+                let seq = value
+                    .get("seq")
+                    .map_or("absent".to_owned(), Value::to_string);
+                format!(
+                    "wire line {number} (type {kind}, seq {seq}) breaks the session contract at {}",
+                    why.brief()
+                )
+            })?;
+        }
         match value.get("type").and_then(Value::as_str) {
             Some("ready") => {
                 ready_meters = value.get("meters").cloned();

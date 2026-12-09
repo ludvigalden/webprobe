@@ -1,0 +1,35 @@
+# What the session wire contract (contracts/webprobe-session-1.schema.json,
+# `#/$defs/in`) makes of every line of each stream here; the format is
+# tests/fixtures/session/contract.txt's. Each stream also runs through
+# the binary (expect.txt), and every line the session writes is held to
+# `#/$defs/out`.
+# stream                    expectation  [refused=violation|invalid]
+# a cancel naming an init and one naming a finished command are valid lines
+cancel-deadline.ndjson      valid
+# the cancel's target was never read: a protocol violation by the
+# session's state, which the schema cannot see, so a valid line
+cancel-unknown.ndjson       valid
+deadline-last-step.ndjson   valid
+deadline-provider.ndjson    valid
+# deadline_ms "soon" is no whole number
+deadline-type.ndjson        invalid=2 refused=violation
+# an empty stream: end of input before init
+eof-before-init.ndjson      valid
+eof-release.ndjson          valid
+hello.ndjson                valid
+idle-release.ndjson         valid
+# idle_timeout_ms 0 is below the bound's 1
+init-idle-zero.ndjson       invalid=1 refused=violation
+# csp_violation fail is refused on the light class only: an init
+# result `invalid`, weighed against the class, so a valid line
+init-csp-light.ndjson       valid
+# line 4's 3-byte value is under the secret floor the schema does not
+# express (an invalid result, a valid line); line 5's jar is of another
+# format and line 6's is no object, both refused by the jar's shape
+load-cookies-inline.ndjson  invalid=5,6 refused=invalid
+meters-per-command.ndjson   valid
+reset-isolation.ndjson      valid
+# keep_jar true is refused by name
+reset-keep-jar.ndjson       invalid=2 refused=invalid
+# a numeric secret equal to a count the session writes
+redacted-numbers.ndjson     valid

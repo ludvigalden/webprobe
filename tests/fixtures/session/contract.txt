@@ -1,0 +1,99 @@
+# What the session wire contract (contracts/webprobe-session-1.schema.json,
+# `#/$defs/in`) makes of every line of each stream here, judged by the
+# fixtures lane's wire cases with the placeholders rewritten ({{CLASS}}
+# under both classes). `valid`: every line is a well-formed command.
+# `invalid=<n>,…`: those lines are refused, and `refused=` says how the
+# binary treats them: `violation`, the reader ends the session
+# `protocol-error` (exit 6); `invalid`, the command's result is
+# `invalid`. A line refused only by the session's state (an id reused,
+# a cancel of an id never read, a command before init) or weighed
+# against the class, the host or the filesystem is a valid line here.
+# stream  expectation  [refused=violation|invalid]
+# a segment refused at vet is an invalid result: the wire line is valid
+axe-light-refused.ndjson           valid
+axe-toolchain.ndjson               valid
+axe.ndjson                         valid
+cancel-deadline.ndjson             valid
+cancel-provider.ndjson             valid
+cancel-wait.ndjson                 valid
+capture-artifacts.ndjson           valid
+capture-late-secret-events.ndjson  valid
+capture-late-secret.ndjson         valid
+capture-read-then-run.ndjson       valid
+capture-secret-wire.ndjson         valid
+context-differ.ndjson              valid
+context-jar-full.ndjson            valid
+context-journey-full.ndjson        valid
+# a segment refused at vet is an invalid result: the wire line is valid
+context-light-refused.ndjson       valid
+deadline.ndjson                    valid
+# no close: end of input ends the session as end-of-input, exit 130
+eof-release.ndjson                 valid
+extract-below-min.ndjson           valid
+extract-check-vacuous.ndjson       valid
+extract-vacuous.ndjson             valid
+extract.ndjson                     valid
+fail-check.ndjson                  valid
+flow-include-quiet.ndjson          valid
+flow-include.ndjson                valid
+flow-quiet.ndjson                  valid
+flow.ndjson                        valid
+guard-console-off.ndjson           valid
+# csp_violation fail is refused on the light class only: a refusal against the class, a valid line
+guard-csp-light-refused.ndjson     valid
+guard-default.ndjson               valid
+guard-external-carry.ndjson        valid
+guard-external.ndjson              valid
+# guard console "loud" is no mode; the close after it is never read
+guard-mode-type.ndjson             invalid=1 refused=violation
+# a segment refused at vet is an invalid result: the wire line is valid
+host-delivery-missing.ndjson       valid
+host-missing.ndjson                valid
+# stdin held open: the idle bound ends the session
+idle-release.ndjson                valid
+# a reservation below the class default is weighed against the class and the host budget: refused with an invalid result, a valid line
+init-refused.ndjson                valid
+interact-error.ndjson              valid
+interact-steps.ndjson              valid
+interact-trace.ndjson              valid
+journey-full.ndjson                valid
+journey-light.ndjson               valid
+late-secret-accepted.ndjson        valid
+late-secret-at-level.ndjson        valid
+late-secret-below-level.ndjson     valid
+# the oversized line is the drive harness's own, inserted before the close; the file's lines are valid
+line-overflow.ndjson               valid
+load-cookies-inline.ndjson         valid
+meters-partition.ndjson            valid
+meters-per-command.ndjson          valid
+# line 3 is not JSON: the reader ends the session protocol-error (exit 6)
+protocol-error.ndjson              invalid=3 refused=violation
+provider-callback-timeout.ndjson   valid
+provider-callback.ndjson           valid
+purpose-in-segment.ndjson          valid
+# purpose null is no string: absent is the default, null is not
+purpose-null.ndjson                invalid=1 refused=violation
+# purpose 1 is no string
+purpose-number.ndjson              invalid=1 refused=violation
+# purpose "scrape" is neither check nor extract
+purpose-unknown.ndjson             invalid=1 refused=violation
+rapid-goto.ndjson                  valid
+redirect-persist.ndjson            valid
+redirect-wait.ndjson               valid
+reset-isolation.ndjson             valid
+# a serve dir outside the root is refused against the filesystem: a valid line
+session-serve-outside.ndjson       valid
+session-serve.ndjson               valid
+set-rebind.ndjson                  valid
+set-rollback.ndjson                valid
+set-scope.ndjson                   valid
+# a 3-byte secret is under the 4-byte floor the schema does not express: an invalid result, a valid line
+set-secret-short.ndjson            valid
+set-secret.ndjson                  valid
+tls-context.ndjson                 valid
+tls-frozen.ndjson                  valid
+# ignore_https_errors "yes" is no boolean
+tls-init-type.ndjson               invalid=1 refused=violation
+tls-init.ndjson                    valid
+tls-refused.ndjson                 valid
+vacuous.ndjson                     valid

@@ -31,3 +31,14 @@ grant `ready` named. `{{HOST}}` rewrites to the served page's
 judges the meter partition of a stream of `run`, `reset`, `run`,
 `vars`: a `cache_key` on each `run` (the one after the reset starts
 from clean state again) and none on the `reset` or the `vars`.
+
+`contract.txt` records what the session wire contract
+(`contracts/webprobe-session-1.schema.json`, `#/$defs/in`) makes of
+every line of every stream here: `valid`, or `invalid=<lines>` with
+`refused=violation|invalid` saying how the binary treats those lines
+(`violation` exactly when the stream's `mode=session` rows in
+`../drive/expect.txt` expect exit 6, which the lane checks).
+The browser-free fixtures lane judges each stream against it (its
+`wire/session/*` cases), placeholders rewritten and `{{CLASS}}` under
+both classes; a new stream needs its row. The drive suite holds every
+line its sessions write to `#/$defs/out`.

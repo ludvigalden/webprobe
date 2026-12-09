@@ -1,0 +1,5 @@
+# Input that ends before init: hello is still the first line, and the
+# protocol error the last; nothing is held and no summary follows.
+types hello,protocol-error
+protocol-error reason="end of input before init"
+protocol-error id=null
