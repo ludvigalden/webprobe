@@ -123,4 +123,5 @@ release webprobe version="0.3.0" channel=stable {
         item "Redact a number equal to a secret in every record a run writes" \
                 covers=secret-number-redaction
     }
+    sealed at="72209062e2153f20400029c09a587ee4289e3c80"
 }

@@ -9,4 +9,5 @@ release es version="0.3.0" channel=stable {
         item "Carry a vet refusal's notes, such as a near miss, in refusal.notes" \
                 covers=refusal-notes
     }
+    sealed at="72209062e2153f20400029c09a587ee4289e3c80"
 }
