@@ -1,0 +1,17 @@
+// A document whose `<meta charset>` names windows-1252 over bytes that
+// are valid UTF-8: the full class reads its source decoded as
+// windows-1252, the light class refuses it by name
+// (`source-unavailable`), since lightpanda answers the bytes as UTF-8.
+probe "html-source-meta-charset" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context routed {
+        route "**/meta.html" fulfill status=200 content-type="text/html" body-file="tests/fixtures/drive/data/meta-charset-doc.html"
+        page {
+            goto "meta.html"
+            html source=#true as=raw
+            expect "${raw}" contains "cafÃ©" label="the source, decoded as windows-1252"
+        }
+    }
+}
