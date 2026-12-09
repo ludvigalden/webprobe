@@ -79,6 +79,8 @@ check on light would pass or fail on made-up numbers. So:
   that declares another charset, a body that is not UTF-8 text, or a
   `<meta charset>` naming another encoding fails the step
   `source-unavailable` instead of answering bytes full would not give.
+  A UTF-8 byte order mark that opens the document is dropped on both
+  classes, as full decodes it.
 
 What light does run: clicks, fills, checks and focus are dispatched to
 the DOM element, not to screen coordinates; keys go to the focused

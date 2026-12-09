@@ -305,6 +305,15 @@ impl CdpPage {
         } else {
             body.as_bytes().to_vec()
         };
+        // Chromium answers a UTF-8 document without its byte order mark,
+        // having decoded it; lightpanda answers the bytes as served, mark
+        // included (recorded 2026-12-09, lightpanda 1.0.4 against
+        // chromium 156.0.8078.73). The light read drops it so both
+        // classes give the same source.
+        let bytes = match bytes.strip_prefix(b"\xEF\xBB\xBF") {
+            Some(rest) if self.light() => rest.to_vec(),
+            _ => bytes,
+        };
         Ok(SourceBody {
             bytes,
             content_type,

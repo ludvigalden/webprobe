@@ -1,0 +1,12 @@
+// A UTF-8 document served with a byte order mark: both classes read its
+// source without the mark, as chromium decodes it.
+probe "html-source-bom" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "bom.html"
+        html source=#true as=raw save=#true
+        expect "${raw}" contains "a byte order mark" label="the source reads"
+    }
+}

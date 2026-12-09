@@ -521,6 +521,8 @@ exec-capture-html-light          mode=exec doc=capture-html-light exit=0 serves=
 # a declared or `<meta>` charset other than UTF-8 is refused by name.
 exec-html-source-light           mode=exec doc=html-source exit=0 serves=1 capture-files=captures/0001-raw.html,captures/0002-again.html capture-golden=captures/0001-raw.html~markup.html,captures/0002-again.html~capture.html
 exec-html-source-full            mode=exec doc=html-source class=full exit=0 serves=1 capture-files=captures/0001-raw.html,captures/0002-again.html capture-golden=captures/0001-raw.html~markup.html,captures/0002-again.html~capture.html
+exec-html-source-bom-light       mode=exec doc=html-source-bom exit=0 serves=1 capture-files=captures/0001-raw.html capture-golden=captures/0001-raw.html~bom.html
+exec-html-source-bom-full        mode=exec doc=html-source-bom class=full exit=0 serves=1 capture-files=captures/0001-raw.html capture-golden=captures/0001-raw.html~bom.html
 exec-html-source-charset-light   mode=exec doc=html-source-charset exit=3 serves=1 codes=source-unavailable
 exec-html-source-charset-full    mode=exec doc=html-source-charset class=full exit=0 serves=1
 exec-html-source-meta-charset-light mode=exec doc=html-source-meta-charset exit=3 serves=1 codes=source-unavailable
