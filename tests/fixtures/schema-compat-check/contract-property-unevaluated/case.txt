@@ -1,0 +1,5 @@
+# A new property under unevaluatedProperties false: breaking, as under
+# additionalProperties false.
+check fail
+finding #/properties/sealed/properties/b: a new property where unevaluatedProperties is false
+update refuse

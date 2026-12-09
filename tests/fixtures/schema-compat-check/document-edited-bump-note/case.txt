@@ -1,0 +1,7 @@
+# The same edit with the major bumped and its note recorded: the break
+# is licensed, and the check asks only that --update open the lock for
+# version 2 in the same change; then the tree passes.
+check fail
+finding the lock still holds 1: run `cargo run -p xtask -- compat --update` to open the lock for 2
+update pass
+check pass

@@ -1,0 +1,5 @@
+# A locked contract removed.
+remove contracts/webprobe-sample-1.schema.json
+check fail
+finding contracts/webprobe-sample-1.schema.json is locked and was removed
+update refuse

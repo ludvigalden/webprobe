@@ -1,0 +1,3 @@
+# The tree as its lock records it.
+check pass
+note the lock's growth guard is skipped

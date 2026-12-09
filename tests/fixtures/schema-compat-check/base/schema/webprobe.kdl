@@ -1,0 +1,2 @@
+// The entry document's header line is all the compat check reads.
+schema webprobe version="1" {}

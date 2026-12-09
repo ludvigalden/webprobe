@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.test/contracts/webprobe-sample-1.schema.json",
+  "title": "webprobe-sample/1",
+  "description": "A small contract the compat check's cases change.",
+  "type": "object",
+  "required": [
+    "format",
+    "items"
+  ],
+  "properties": {
+    "format": {
+      "const": "webprobe-sample/1"
+    },
+    "mode": {
+      "enum": [
+        "fast",
+        "slow"
+      ]
+    },
+    "stamp": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "count": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/item"
+      }
+    },
+    "meta": {
+      "description": "A closed object.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    },
+    "extra": {
+      "description": "Every value a string.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "tags": {
+      "description": "Only x- keys.",
+      "type": "object",
+      "patternProperties": {
+        "^x-": {
+          "type": "string"
+        },
+        "^y-": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "properties": {
+        "x-new": {
+          "type": "number"
+        }
+      }
+    },
+    "sealed": {
+      "description": "Closed by unevaluatedProperties.",
+      "type": "object",
+      "unevaluatedProperties": false,
+      "properties": {
+        "a": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "item": {
+      "type": "object",
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "patternProperties": {
+    "^c": {
+      "type": "string"
+    }
+  }
+}

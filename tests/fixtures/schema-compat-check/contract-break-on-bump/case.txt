@@ -1,0 +1,12 @@
+# The schema bumped from 1 to 2 with its note, and in the same change a
+# property removed from webprobe-sample-1 and another made required, the
+# lock edited by hand to version 2 with the broken contract as its
+# baseline. The tree agrees with the lock, but a schema bump licenses no
+# contract break: the guard compares the contract baselines with the
+# base's across the bump.
+commit
+apply bump
+check fail
+finding the lock's baseline of webprobe-sample-1.schema.json #/properties/stamp: the property `stamp` was removed, against the baseline the lock at the merge-base
+finding #/required: `mode` is newly required
+update refuse

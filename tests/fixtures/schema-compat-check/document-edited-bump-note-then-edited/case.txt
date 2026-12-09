@@ -1,0 +1,9 @@
+# After the bump, its note and --update, the documents are locked under
+# version 2: a further edit is a break again.
+check fail
+update pass
+check pass
+apply edited-again
+check fail
+finding schema-compat/minimal.kdl is locked under version 2 and was edited
+finding bump `version=` in every document under schema/ to 3

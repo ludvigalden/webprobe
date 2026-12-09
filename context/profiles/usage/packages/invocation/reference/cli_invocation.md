@@ -94,8 +94,41 @@ What a consumer may rely on, for a schema `version="N"`:
 - Refusal-code spellings and exit codes are part of the contract.
 - Every document the compatibility corpus holds, `schema-compat/` in
   the webprobe repository, is accepted under every release of N.
+- A JSON contract under `contracts/` carries its major in the file
+  name, `-K.schema.json`. A breaking change publishes `-(K+1)` beside
+  the old file, with a note. A new property is additive only in an
+  open object, one that allows unknown keys; a reader ignores keys it
+  does not know.
 
-Version 2 is breaking in two ways. Vet refuses a scalar operator over
+The promise is checked as far as the compatibility corpus and the
+code lists reach. A lock,
+`schema-compat/compat.lock.json`, records the corpus, its expected
+answers, the refusal and exit code lists and the contracts. The
+`schema-compat` lint fails a change to any of them unless the change
+bumps N, adds the note `schema-compat/notes/N.md` and reopens the lock
+in the same change (`cargo run -p xtask -- compat --update`; a new lock
+needs `--init`). A schema edit that no corpus document exercises passes
+every check, so widening the corpus widens the guarantee.
+
+### Pinning
+
+The digest changes on every schema change, additive or not. Pin a
+revision of webprobe and its digest, and compare
+`webprobe schema --digest` against the pin. A newer revision within N
+accepts every document an older one accepted, so moving the pin inside
+N needs no change to documents. Moving it to N+1 means reading
+`schema-compat/notes/N+1.md`, which says what broke and how to migrate.
+
+### History
+
+Version 1 was published on 8 December 2026 with the same promise and
+was not checked. It was superseded about seven hours later: version 2
+made the breaking changes below. The lock and lint were added after
+version 2 existed, and the first lock is opened at version 2. From
+there the promise holds as far as the corpus and the code lists reach.
+
+Version 2 is breaking in two ways, and `schema-compat/notes/2.md` is
+its note. Vet refuses a scalar operator over
 a bare reference to a read that always binds a record or a list
 (`list-compare-mode`, see `document_anatomy.md`), which version 1
 accepted and the run then failed. And a `retry-until` or `repeat …

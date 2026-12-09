@@ -1,0 +1,3 @@
+# A new property under additionalProperties with another schema than it.
+check fail
+finding #/properties/extra/properties/known: a new property whose schema differs from additionalProperties

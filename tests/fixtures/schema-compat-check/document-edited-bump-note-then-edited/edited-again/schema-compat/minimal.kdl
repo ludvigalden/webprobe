@@ -1,0 +1,9 @@
+probe "minimal" {
+    class light
+    base "https://example.test"
+    page {
+        goto "/"
+        text "css=h1" label="page heading" as=title
+        expect "${title}" contains "Example Domains" label="heading names the site"
+    }
+}

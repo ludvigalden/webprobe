@@ -1,0 +1,6 @@
+# The base branch holds the lock and a change adds a document and locks
+# it: the guard finds the lock only grown, and the check passes.
+commit
+apply added
+update pass
+check pass

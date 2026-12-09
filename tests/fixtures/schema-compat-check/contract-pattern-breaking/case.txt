@@ -1,0 +1,7 @@
+# A new property under a pattern with another schema, a new pattern
+# under additionalProperties false, and a new pattern that constrains an
+# existing property.
+check fail
+finding #/properties/tags/properties/x-new: a new property under the pattern `^x-` with a schema other than the pattern's
+finding #/properties/tags/patternProperties/^y-: a new pattern where additionalProperties is false
+finding #/patternProperties/^c: a new pattern that also constrains the property `count`

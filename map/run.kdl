@@ -33,6 +33,15 @@ repo webprobe {
         match "^xtask: (?<rule>[a-z]+): (?<message>.*)$"
         match "^xtask: (?<message>.*)$"
     }
+    // The same, for a task that also prints warnings, as
+    // `xtask: TASK: warning: MESSAGE`. Any finding fails a run at this
+    // map's threshold, a warning included, so a warning is left to the
+    // task's log and to a direct run, and is not read as a finding.
+    parser xtask-graded format=lines {
+        skip "^xtask: [a-z]+: warning: "
+        match "^xtask: (?<rule>[a-z]+): (?<message>.*)$"
+        match "^xtask: (?<message>.*)$"
+    }
     // The dependency boundary: kdlith from one revision, no path
     // dependency outside the workspace, no forbidden dependency.
     action lockcheck kind=lint {
@@ -61,6 +70,41 @@ repo webprobe {
             findings 1
             stream stderr
             parse webprobe.xtask severity=error
+        }
+        needs rust.build
+    }
+    // The schema-version promise: the compat corpus, its manifest, the
+    // code lists and the JSON contracts against the lock
+    // schema-compat/compat.lock.json. A breaking change fails unless the
+    // schema's major is bumped and its note recorded (schema-compat/README.md).
+    // A run whose growth guard had no base lock to compare with says so
+    // in a warning line on stderr, kept in the task's log, and passes.
+    action schema-compat kind=lint {
+        about "Checks the schema compat corpus and the contracts against their lock"
+        on repo
+        attach "tools/xtask"
+        inputs "schema/webprobe.kdl" "schema-compat/**" "contracts/**" \
+                "tests/fixtures/vet/contract/*.txt"
+        check "{capture.build.xtask}" "compat" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask-graded severity=error
+        }
+        needs rust.build
+    }
+    // The cases of that check: small trees, each a change it must pass
+    // or fail, run through the same code with the tree as its root.
+    action schema-compat-cases kind=test {
+        about "Runs the schema compat check over its fixture trees"
+        on repo
+        attach "tools/xtask"
+        inputs "tests/fixtures/schema-compat-check/**"
+        run "{capture.build.xtask}" "compat-cases" \
+                "tests/fixtures/schema-compat-check" {
+            ok 0
+            findings 1
+            parse webprobe.cases
         }
         needs rust.build
     }

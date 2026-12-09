@@ -1,0 +1,5 @@
+# A referenced definition removed, its schema inlined where it was used:
+# the removal is breaking even though the inlined schema is the same.
+check fail
+finding #/$defs/item: a referenced definition was removed
+update refuse

@@ -1,0 +1,120 @@
+{
+  "codes": {
+    "exit-codes": [
+      "0 pass",
+      "1 fail",
+      "2 invalid"
+    ],
+    "plan-codes": [
+      "first-code",
+      "second-code",
+      "third-code"
+    ],
+    "report-codes": [
+      "first-runtime 3 retry",
+      "second-runtime 4 final"
+    ]
+  },
+  "contracts": {
+    "webprobe-sample-1.schema.json": {
+      "$defs": {
+        "item": {
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "note": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        }
+      },
+      "$id": "https://example.test/contracts/webprobe-sample-1.schema.json",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "A small contract the compat check's cases change.",
+      "properties": {
+        "count": {
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "extra": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Every value a string.",
+          "type": "object"
+        },
+        "format": {
+          "const": "webprobe-sample/1"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/item"
+          },
+          "type": "array"
+        },
+        "meta": {
+          "additionalProperties": false,
+          "description": "A closed object.",
+          "properties": {
+            "a": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "mode": {
+          "enum": [
+            "fast",
+            "slow"
+          ]
+        },
+        "sealed": {
+          "description": "Closed by unevaluatedProperties.",
+          "properties": {
+            "a": {
+              "type": "string"
+            }
+          },
+          "type": "object",
+          "unevaluatedProperties": false
+        },
+        "tags": {
+          "additionalProperties": false,
+          "description": "Only x- keys.",
+          "patternProperties": {
+            "^x-": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "format",
+        "items",
+        "mode"
+      ],
+      "title": "webprobe-sample/1",
+      "type": "object"
+    }
+  },
+  "corpus": {
+    "minimal.kdl": "sha256:d1bb4b08fde6fcd305f7d10ffb89627adf4f1fc329f78e26d188bbef9aa1e3f3",
+    "second.kdl": "sha256:c50d9c7b2eb9eb510b9b32d631fae506d17a3f69f4e13745fe066aa4c44ae393"
+  },
+  "expect": [
+    "minimal.kdl 0 -",
+    "second.kdl 0 -"
+  ],
+  "format": "webprobe-schema-compat-lock/1",
+  "schema_version": 2
+}

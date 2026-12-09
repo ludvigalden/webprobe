@@ -1,0 +1,5 @@
+# A property removed from the contract in place: breaking.
+check fail
+finding contracts/webprobe-sample-1.schema.json #/properties/stamp: the property `stamp` was removed
+finding publish the change as contracts/webprobe-sample-2.schema.json with a note at schema-compat/notes/webprobe-sample-2.md
+update refuse

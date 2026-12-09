@@ -6,6 +6,10 @@ from the workspace root; none is wired into a hook.
 ```sh
 cargo run -p xtask -- lockcheck   # dependency-boundary check
 cargo run -p xtask -- docfacts    # usage docs against the code's defaults
+cargo run -p xtask -- compat      # the schema compat corpus and contracts against their lock
+cargo run -p xtask -- compat --update             # rewrite the lock; never records a break
+cargo run -p xtask -- compat --init               # write the first lock; refused when one exists
+cargo run -p xtask -- compat-cases tests/fixtures/schema-compat-check
 ```
 
 ## lockcheck
@@ -40,3 +44,19 @@ The usage docs state the class default reservations. The check reads
 `pkg/rs/lease/src/reserve.rs` as text and fails unless
 `queueing_and_leases.md` contains the sentence they render to, for
 example `full 640 MiB and 1.25 cores, light 64 MiB and 0.3 core`.
+
+## compat
+
+The schema-version promise, against `schema-compat/compat.lock.json`.
+`--root DIR` checks another tree laid out like the repository. The
+rules are in `schema-compat/README.md`. Findings go to stderr as
+`xtask: compat: …`, and a growth guard skipped or without a base lock
+as `xtask: compat: warning: …`, which does not fail the run.
+`compat-cases DIR` runs the check over the cases under DIR: each
+directory but `base` lays its `tree/` over a copy of `base/`, and its
+`case.txt` lists, in order, `remove PATH`, `apply DIR` (lay the case's
+DIR over the tree), `commit` (commit the tree to a repository of its
+own and point `origin/main` at it) and the steps (`check pass|fail`,
+`update pass|refuse`, `init pass|refuse`), each followed by
+`finding TEXT` or `note TEXT` lines that a finding or note of that step
+must contain. It prints `case NAME ok|FAIL`.

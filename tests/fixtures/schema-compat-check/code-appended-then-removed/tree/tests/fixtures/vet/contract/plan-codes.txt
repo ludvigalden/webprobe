@@ -1,0 +1,5 @@
+# The plan's refusal-code spellings, in `Code::ALL` order.
+first-code
+second-code
+third-code
+fourth-code

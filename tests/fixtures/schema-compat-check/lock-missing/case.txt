@@ -1,0 +1,9 @@
+# No lock: the check fails and --update refuses; --init writes it.
+remove schema-compat/compat.lock.json
+check fail
+finding schema-compat/compat.lock.json is missing
+update refuse
+init pass
+check pass
+init refuse
+finding exists: --init writes only the first lock

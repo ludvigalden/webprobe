@@ -64,10 +64,38 @@ digest of the documents (below). The policy a consumer may rely on:
   not inside it: loam pins `path="schema"` at a tree digest, so
   `schema/` holds exactly the published files and `schema --digest`
   equals the digest of that directory (a fixture compares them).
+- **The digest changes on every schema change**, additive or not. A
+  consumer pins a revision and a digest and compares `webprobe schema
+  --digest` against the pin. A newer revision within N accepts every
+  document an older one accepted, so moving the pin forward inside N is
+  safe; moving it to N+1 reads the note first.
+- **JSON contracts carry their major in the file name**,
+  `contracts/X-K.schema.json`. A breaking change to one publishes
+  `X-(K+1).schema.json` beside it, with a note. A new property is
+  additive only in an open object, one that allows unknown keys; a
+  reader ignores keys it does not know.
+- **A lint holds the corpus to its major.** `schema-compat/compat.lock.json`
+  records N, the sha256 of every corpus file, the rows of its
+  `expect.txt`, the committed code lists and a baseline of each
+  `contracts/X-K.schema.json`. The `webprobe.schema-compat` lint
+  (`xtask compat`) fails when a locked file or row is edited or removed,
+  or a code list changes other than at its end, unless `version=` is
+  N+1 and `schema-compat/notes/N+1.md` records what broke; it fails a
+  contract change that is not additive unless it is made as `X-(K+1)`
+  with its note. `cargo run -p xtask -- compat --update` then rewrites the lock (`--init` creates a first one), and
+  refuses to record a break. The rules are in `schema-compat/README.md`;
+  the cases under `tests/fixtures/schema-compat-check/` prove them.
+  The `schema-compat` action runs the lint and `schema-compat-cases`
+  runs the cases; the fixtures lane proves the locked documents are
+  still accepted. The check reaches only the corpus, the code lists
+  and the contracts. A schema edit that no corpus document exercises
+  passes every check, so widening the corpus widens the guarantee.
 
 The versions so far:
 
-- **1**: the first published schema.
+- **1** (8 December 2026): the first published schema. It promised
+  additive-only changes, and nothing yet checked the promise. It was
+  superseded about seven hours later.
 - **2** (9 December 2026): vet refuses a scalar operator (`eq`, `lt`,
   `contains`, …) over a bare reference to a read that always binds a
   record (`cls`, `box`, `style`, `overflow-x`, `hit-test`, `natural`,
@@ -78,7 +106,9 @@ The versions so far:
   now compares `${shift.cls}`. And the poll or pass whose `until` held
   in a `retry-until` or `repeat … until` binds its names after the
   loop, so a later binding of the same name is `rebinding` where it was
-  a fresh name under 1.
+  a fresh name under 1. Version 2 is the first breaking change; the
+  note `schema-compat/notes/2.md` records it. The lock and lint came after it: the first lock was
+  opened at version 2, by a later change.
 
 The digest is kdlith's canonical tree digest, `sha256:<hex>` over one
 line per file, `<hex sha256 of the bytes>  <name>\n`, in the byte order

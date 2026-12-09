@@ -1,0 +1,8 @@
+# A locked compat document edited without a bump: a breaking change. The
+# finding names the document and the remedy, and --update refuses.
+check fail
+finding schema-compat/minimal.kdl is locked under version 1 and was edited
+finding bump `version=` in every document under schema/ to 2
+finding schema-compat/notes/2.md
+update refuse
+finding never a break

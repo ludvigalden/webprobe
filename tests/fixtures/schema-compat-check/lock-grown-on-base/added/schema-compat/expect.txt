@@ -1,0 +1,5 @@
+# Documents vet accepts: exit 0, no diagnostic.
+# case        exit  codes  options
+minimal.kdl   0     -
+second.kdl    0     -
+third.kdl     0     -

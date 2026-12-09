@@ -1,0 +1,10 @@
+# Each other tightening, in place: every one is found.
+check fail
+finding #/properties/count/type: narrowed from [integer, null] to [integer]
+finding #/properties/count/minimum: tightened from 0 to 1
+finding #/properties/mode/enum: the members "slow" were removed
+finding #/properties/format/const: changed from "webprobe-sample/1" to "webprobe-sample/one"
+finding #/properties/stamp/pattern: changed from
+finding #/$defs/item/additionalProperties: tightened to false
+finding #/$defs/item/properties/name/minLength: tightened from 1 to 2
+update refuse

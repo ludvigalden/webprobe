@@ -1,0 +1,5 @@
+# A new optional property in the contract, in place: additive, so the
+# check passes against the baseline, and --update raises the baseline.
+check pass
+update pass
+check pass

@@ -1,0 +1,3 @@
+# A bump goes one major at a time.
+check fail
+finding more than one above the lock's 1

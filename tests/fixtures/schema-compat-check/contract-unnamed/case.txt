@@ -1,0 +1,3 @@
+# A contract whose file name carries no major.
+check fail
+finding contracts/webprobe-sample.schema.json is not a contract

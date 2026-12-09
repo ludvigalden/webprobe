@@ -1,0 +1,5 @@
+# A dotfile is a corpus file like any other: it fails until locked.
+check fail
+finding schema-compat/.hidden.kdl is not in schema-compat/compat.lock.json
+update pass
+check pass
