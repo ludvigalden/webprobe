@@ -24,4 +24,7 @@ release webprobe version="0.2.0" channel=stable {
                 covers=serve-ipv4-only-host
     }
     sealed at="37b0825126f7ac9aa22ee76d1f5aa1634d83fbfa"
+    yanked reason="""
+        never published: its build commit has no green run of the release workflow
+        """
 }
