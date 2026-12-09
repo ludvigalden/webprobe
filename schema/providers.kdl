@@ -1,6 +1,6 @@
 // The consumer-owned provider manifest. Its root is spelled provider-spec
 // so that the document's `provider` call node keeps one meaning.
-schema webprobe version="1" {
+schema webprobe version="2" {
     types {
         object ProviderDecl {
             field name Ident

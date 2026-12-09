@@ -7,7 +7,7 @@ only first-party dependency.
 ## The schema and the reader
 
 - `schema/webprobe.kdl` is the entry document (`schema webprobe
-  version="1"`). It imports one document per vocabulary area (header,
+  version="2"`). It imports one document per vocabulary area (header,
   structure, values, flow, navigation, interaction, waits, reads,
   checks, capture, network, escape, providers, audit) and holds the
   shared scalars, the comparison form, the profiles, and the fragment
@@ -64,6 +64,21 @@ digest of the documents (below). The policy a consumer may rely on:
   not inside it: loam pins `path="schema"` at a tree digest, so
   `schema/` holds exactly the published files and `schema --digest`
   equals the digest of that directory (a fixture compares them).
+
+The versions so far:
+
+- **1**: the first published schema.
+- **2** (9 December 2026): vet refuses a scalar operator (`eq`, `lt`,
+  `contains`, …) over a bare reference to a read that always binds a
+  record (`cls`, `box`, `style`, `overflow-x`, `hit-test`, `natural`,
+  `http`, `response`) or a list (`list`, `storage`, `console`,
+  `stability`, the audits, `cookies` without a name, the `all=#true`
+  reads) as `list-compare-mode`; under 1 such a document was accepted
+  and failed at run time. The corpus document `hover-pill-matrix.kdl`
+  now compares `${shift.cls}`. And the poll or pass whose `until` held
+  in a `retry-until` or `repeat … until` binds its names after the
+  loop, so a later binding of the same name is `rebinding` where it was
+  a fresh name under 1.
 
 The digest is kdlith's canonical tree digest, `sha256:<hex>` over one
 line per file, `<hex sha256 of the bytes>  <name>\n`, in the byte order

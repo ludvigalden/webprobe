@@ -1,6 +1,6 @@
 // Values: variables, host-file reads, environment, providers.
 // Host paths resolve under the document root (see `root`).
-schema webprobe version="1" {
+schema webprobe version="2" {
     types {
         object Let {
             field name VarName

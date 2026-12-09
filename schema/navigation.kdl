@@ -1,5 +1,5 @@
 // Navigation. Network idle and fonts are waits, not goto properties.
-schema webprobe version="1" {
+schema webprobe version="2" {
     types {
         enum LoadState {
             member commit
