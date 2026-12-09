@@ -1,0 +1,17 @@
+change stdin-read-in-memory {
+    summary "Read stdin documents in memory, writing nothing under the root"
+    category fixed
+    impact public
+    touches "context.internal" "pkg/rs/plan" "tests/tools/webprobe-fixtures" \
+            "tools/webprobe"
+    commit "8165f9441a94109ae558fd6eb522ed7a5889daaa"
+    detail """
+        A document on stdin, and each session run segment, is read through kdlith's \
+        anchored in-memory source at the declared root instead of a \
+        .webprobe-input-*.kdl copy written under it, so the root stays byte-identical \
+        and a read-only root vets. Imports, host reads and --set resolve against the \
+        root as before, and escapes are refused as before. run.json no longer carries \
+        read_copy (its digest always equalled input.sha256), and sites inside imported \
+        fragments are now root-relative.
+        """
+}
