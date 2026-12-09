@@ -1,0 +1,4 @@
+# A refusal-code spelling removed within the major: breaking.
+check fail
+finding plan-codes.txt: entry 2 is `third-code` where the lock holds `second-code`
+update refuse

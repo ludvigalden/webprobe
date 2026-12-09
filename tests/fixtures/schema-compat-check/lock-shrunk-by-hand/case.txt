@@ -1,0 +1,10 @@
+# The base branch holds the lock; a change removes a locked document and
+# its row, and edits the lock by hand to match. The tree agrees with the
+# lock, but the growth guard compares it with the base's.
+commit
+remove schema-compat/second.kdl
+apply hand-edit
+check fail
+finding the lock drops corpus file second.kdl, which the lock at the merge-base
+finding the lock drops the row `second.kdl 0 -`
+update refuse

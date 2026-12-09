@@ -1,0 +1,7 @@
+probe "second" {
+    class light
+    base "https://example.test"
+    page {
+        goto "/about"
+    }
+}

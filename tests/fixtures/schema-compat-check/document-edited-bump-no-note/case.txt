@@ -1,0 +1,4 @@
+# The same edit with the major bumped and no note: still refused.
+check fail
+finding schema-compat/notes/2.md is missing
+update refuse

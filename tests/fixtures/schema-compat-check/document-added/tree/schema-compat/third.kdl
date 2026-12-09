@@ -1,0 +1,7 @@
+probe "third" {
+    class light
+    base "https://example.test"
+    page {
+        goto "/third"
+    }
+}

@@ -1,0 +1,7 @@
+# A new compat document, with its manifest row: it fails until --update
+# locks it, and passes after.
+check fail
+finding schema-compat/third.kdl is not in schema-compat/compat.lock.json
+finding row `third.kdl 0 -` is not in
+update pass
+check pass

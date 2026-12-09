@@ -1,0 +1,6 @@
+# The lock opened for version 2, then the schema put back to 1.
+check fail
+update pass
+apply back
+check fail
+finding schema/ declares version="1", below the lock's 2

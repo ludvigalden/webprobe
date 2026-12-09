@@ -1,0 +1,6 @@
+# A locked compat document and its row removed without a bump.
+remove schema-compat/second.kdl
+check fail
+finding schema-compat/second.kdl is locked under version 1 and was removed
+finding no longer holds the locked row `second.kdl 0 -`
+update refuse

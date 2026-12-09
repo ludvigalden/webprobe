@@ -1,0 +1,5 @@
+# A new property under additionalProperties false: a document using it
+# was refused before, so it is breaking.
+check fail
+finding #/properties/meta/properties/b: a new property where additionalProperties is false
+update refuse

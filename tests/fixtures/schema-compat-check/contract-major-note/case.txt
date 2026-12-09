@@ -1,0 +1,7 @@
+# The same breaking changes published as a new major, with its note,
+# beside the untouched major 1: the new file fails until --update records
+# its baseline, and passes after.
+check fail
+finding contracts/webprobe-sample-2.schema.json is not in schema-compat/compat.lock.json
+update pass
+check pass

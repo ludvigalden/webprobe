@@ -1,0 +1,4 @@
+# A new major without its note.
+check fail
+finding schema-compat/notes/webprobe-sample-2.md is missing
+update refuse

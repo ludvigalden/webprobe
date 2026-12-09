@@ -1,0 +1,3 @@
+# A note for 2 whose heading names version 21.
+check fail
+finding schema-compat/notes/2.md must open with a heading naming `version 2`

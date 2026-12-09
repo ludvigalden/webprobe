@@ -1,0 +1,4 @@
+# An optional property made required in place: breaking.
+check fail
+finding #/required: `mode` is newly required
+update refuse

@@ -1,0 +1,7 @@
+# A code appended and locked, then taken out again: the lock is a floor
+# once it records the code.
+check pass
+update pass
+apply removed
+check fail
+finding plan-codes.txt: the list ends at 3 entries, the lock holds 4 from `fourth-code`

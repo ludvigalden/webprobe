@@ -1,0 +1,5 @@
+# A row naming a document under notes/, which the lock never hashes: the
+# document would be accepted and never locked.
+check fail
+finding row `notes/hidden.md 0 -` names notes/hidden.md, which is not a corpus file the lock hashes
+update refuse

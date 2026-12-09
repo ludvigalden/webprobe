@@ -1,0 +1,3 @@
+# A new property under a pattern, with the pattern's own schema, and a
+# new pattern at the open top level that names no existing property.
+check pass

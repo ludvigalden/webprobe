@@ -1,0 +1,3 @@
+# A bump whose note does not name the version it records.
+check fail
+finding schema-compat/notes/2.md must open with a heading naming `version 2`

@@ -1,0 +1,4 @@
+# The exit table.
+0 pass
+1 fail
+2 invalid

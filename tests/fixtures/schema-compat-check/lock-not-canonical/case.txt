@@ -1,0 +1,5 @@
+# The lock's content is right but not in its canonical bytes.
+check fail
+finding is not in its canonical form
+update pass
+check pass

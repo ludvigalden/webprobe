@@ -1,0 +1,4 @@
+# A new property where the key was open before: at the top level
+# (additionalProperties absent), and under additionalProperties whose
+# schema it repeats. A reader ignores an unknown key: additive.
+check pass

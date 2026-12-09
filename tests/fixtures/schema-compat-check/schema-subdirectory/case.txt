@@ -1,0 +1,3 @@
+# A schema document in a subdirectory would escape the version read.
+check fail
+finding schema/extra/ is a directory

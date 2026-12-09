@@ -1,0 +1,11 @@
+# The same removal, with the lock deleted to be written again: --init
+# refuses while the base branch holds a lock, and the check fails on the
+# missing lock.
+commit
+remove schema-compat/second.kdl
+apply manifest
+remove schema-compat/compat.lock.json
+init refuse
+finding holds one: restore it with `git checkout`
+check fail
+finding schema-compat/compat.lock.json is missing

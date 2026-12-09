@@ -1,0 +1,5 @@
+# Only top-level X-K.schema.json files live under contracts/.
+check fail
+finding contracts/sub/ is not a contract
+finding contracts/README.md is not a contract
+update refuse
