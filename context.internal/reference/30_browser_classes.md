@@ -79,6 +79,29 @@ it.
   classes. Light observes the status by re-fetching the settled URL
   from the page, same-origin; a status it cannot observe fails rather
   than passes.
+- `identity` and `proxy` were declared on light from a raw CDP probe
+  of 2026-12-09 against 1.0.4 and 1.0.7. `Emulation.setUserAgentOverride`
+  on the page session changes the navigator and the request headers,
+  and lasts until its context is disposed, not only for its page; a
+  user agent containing "Mozilla" (any case) is answered `ok` and
+  ignored, matching the `--user-agent` flag's documented ban. Hence
+  the vet refusal `identity-impersonation-under-light` and the
+  driver's read-back of `navigator.userAgent` and `navigator.language`
+  after every override. `Browser.getVersion` names a chromium agent
+  lightpanda never sends, so a language-only identity sends the agent
+  the page reads. No worker target is announced and a dedicated
+  worker's script is never fetched, so pages are the whole coverage.
+- The light proxy is `serve --http-proxy http://host:port`; credentials
+  answer `Fetch.authRequired` (source `Proxy`), never userinfo or
+  `--proxy-bearer-token` on argv. The bypass is libcurl's `NO_PROXY`
+  in the browser's environment: recorded to bypass were a hostname
+  (suffix match, subdomains included), `.domain` (the domain too),
+  `*`, an IPv4 CIDR, `::1` and `::1/128`; a literal `*.domain` and a
+  bracketed `[::1]` bypassed nothing, so `*.d` is passed as `.d` and
+  brackets are dropped (`pkg/rs/plan/src/no_proxy.rs`). Without
+  `NO_PROXY` even loopback went through the proxy, so loopback is
+  always added. An `https://` proxy has no recorded probe and is
+  refused.
 - Role and label locators over `queryAXTree` resolve identically on
   both classes; the locator matching itself runs in Rust
   (`pkg/rs/plan/src/locator.rs`, `pkg/rs/driver/src/ax.rs`).

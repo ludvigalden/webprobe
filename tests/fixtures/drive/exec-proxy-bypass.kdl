@@ -1,0 +1,25 @@
+// A declared proxy and its bypass: a host no resolver knows comes
+// through the authenticating proxy, the loopback-served site goes
+// direct (loopback is always direct), and a host the bypass names goes
+// direct too, where no resolver knows it, so the run ends at that
+// navigation (navigation-failed, 3). Through the proxy it would have
+// been served the marked page: the failure is the bypass's evidence.
+probe "proxy-bypass" {
+    class {{CLASS}}
+    param login secret=#true
+    serve command="tests/fixtures/serve/proxy.py" as=gate health="/healthz"
+    serve "tests/fixtures/drive/site" as=site
+    context {
+        proxy "http://127.0.0.1:38417" bypass="*.direct.test" credentials="${login}"
+        page {
+            goto "http://proxied.test/"
+            text "css=h1" as=seen
+            expect "${seen}" eq "via-proxy" label="the page came through the authenticating proxy"
+            goto "${site}/identity-page.html"
+            text "css=h1" as=local
+            expect "${local}" eq "Identity page" label="the loopback site went direct"
+            goto "http://www.direct.test/"
+            expect "1" eq 1 label="never reached: the bypassed host has no resolver"
+        }
+    }
+}

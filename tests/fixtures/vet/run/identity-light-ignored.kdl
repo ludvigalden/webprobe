@@ -1,0 +1,15 @@
+// A declared identity under light against the stand-in, which answers
+// the override and applies none of it, as lightpanda does for an agent
+// naming Mozilla: the driver reads the page's agent back, finds none of
+// the declared one, and the run fails before its first document rather
+// than run under the browser's own identity.
+probe "identity-light-ignored" {
+    class light
+    context {
+        identity user-agent="Fixture-Agent/1.0" accept-language="de-DE"
+        page {
+            goto "https://a.test/"
+            expect "saved" eq "saved" label="never reached: the identity was not applied"
+        }
+    }
+}

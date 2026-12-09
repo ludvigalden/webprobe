@@ -386,10 +386,22 @@ impl CdpPage {
     /// before its first step, then made the current page's state.
     pub(crate) fn setup_current_page(&mut self) -> Result<(), PageError> {
         let session = self.page_mut()?.clone();
+        let light = self.driver.class() == webprobe_lease::Class::Light;
+        let identity = self
+            .context()
+            .is_some_and(|context| context.policy.identity.is_some());
+        if light && identity && self.own_agent.is_none() {
+            // Read before any override of this browser: lightpanda's
+            // override outlives the page that set it, within its context.
+            self.own_agent = Some(page_agent(&session)?.0);
+        }
         let setup = self.page_setup();
         self.watch_popups()?;
         let prepared = prepare(&session, &setup)?;
         self.install_prepared(prepared);
+        if light && let Some(sent) = &setup.identity {
+            verify_identity(&session, sent)?;
+        }
         self.apply_text_zoom()
     }
 
@@ -409,10 +421,15 @@ impl CdpPage {
                 viewport: context.viewport.clone(),
                 policy: context.policy.clone(),
                 identity: context.policy.identity.as_ref().map(|identity| {
-                    identity_param(
-                        identity,
-                        self.driver.proof.get("userAgent").and_then(Json::as_str),
-                    )
+                    // Lightpanda's version proof names a chromium agent
+                    // it never sends (and would refuse as one naming
+                    // Mozilla), so light sends the agent its page reads.
+                    let own = if self.driver.class() == webprobe_lease::Class::Light {
+                        self.own_agent.as_deref()
+                    } else {
+                        self.driver.proof.get("userAgent").and_then(Json::as_str)
+                    };
+                    identity_param(identity, own)
                 }),
                 proxy_auth: self.proxy_auth.clone(),
             },
@@ -1485,6 +1502,58 @@ fn identity_param(identity: &webprobe_plan::IdentityRecord, own: Option<&str>) -
     params
 }
 
+/// The user agent and language the page's own navigator reports.
+fn page_agent(session: &Session) -> Result<(String, String), PageError> {
+    let read = session
+        .evaluate("[navigator.userAgent, navigator.language]")
+        .map_err(backend)?;
+    match (
+        read.get(0).and_then(Json::as_str),
+        read.get(1).and_then(Json::as_str),
+    ) {
+        (Some(agent), Some(language)) => Ok((agent.to_owned(), language.to_owned())),
+        _ => Err(backend(Error::Protocol(format!(
+            "the page's navigator answered {read}, not a user agent and a language"
+        )))),
+    }
+}
+
+/// Read the identity back from the page after the override: the light
+/// engine answers an override it ignores (an agent naming "Mozilla")
+/// as if it had applied it, so an accepted reply is no evidence. The
+/// navigator's agent must be the one sent, and its language the first
+/// tag of the declared `Accept-Language`; anything else fails the page
+/// before its first document, never a run under the browser's own
+/// identity.
+fn verify_identity(session: &Session, sent: &Json) -> Result<(), PageError> {
+    let (agent, language) = page_agent(session)?;
+    let want_agent = sent
+        .get("userAgent")
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    if agent != want_agent {
+        return Err(backend(Error::Protocol(format!(
+            "the browser did not apply the declared identity: the page's user agent is \
+             {agent:?}, not the {want_agent:?} the override sent"
+        ))));
+    }
+    if let Some(declared) = sent.get("acceptLanguage").and_then(Json::as_str) {
+        let first = declared
+            .split(',')
+            .next()
+            .and_then(|tag| tag.split(';').next())
+            .unwrap_or_default()
+            .trim();
+        if !language.eq_ignore_ascii_case(first) {
+            return Err(backend(Error::Protocol(format!(
+                "the browser did not apply the declared identity: the page's language is \
+                 {language:?}, not the {first:?} the declared accept-language leads with"
+            ))));
+        }
+    }
+    Ok(())
+}
+
 /// Auto-attach to the workers a page starts, each paused at its start
 /// so the identity reaches it before its first request.
 fn worker_auto_attach() -> Json {
@@ -1501,9 +1570,15 @@ fn worker_auto_attach() -> Json {
 }
 
 /// The identity thread of one page: every worker the page (or a worker
-/// of it) starts gets the identity, then is released. A worker whose
-/// override fails is left paused, so it never sends a request under the
-/// browser's own identity.
+/// of it) starts gets the identity, then is released. A worker paused
+/// at its start answers nothing until it is released (a service worker
+/// on Chromium 156 never answers its override before), yet takes the
+/// commands sent before the release in order: the override, its own
+/// auto-attach and the release go on the wire together, and are read
+/// back after. Each worker is served on a thread of its own, so a slow
+/// one never holds up another's release. A worker whose override is
+/// refused is closed, never left to send a request under the browser's
+/// own identity.
 fn watch_workers(session: &Session, identity: Json) {
     let attached = session.subscribe("Target.attachedToTarget");
     let transport = session.transport().clone();
@@ -1527,33 +1602,52 @@ fn watch_workers(session: &Session, identity: Json) {
             if !matches!(kind, Some("worker" | "service_worker" | "shared_worker")) {
                 continue;
             }
+            let target = event
+                .params
+                .pointer("/targetInfo/targetId")
+                .and_then(Json::as_str)
+                .map(str::to_owned);
             tree.insert(child.to_owned());
-            let timeout = crate::session::CALL_TIMEOUT;
-            if transport
-                .call(
-                    "Emulation.setUserAgentOverride",
-                    identity.clone(),
-                    Some(child),
-                    timeout,
-                )
-                .is_err()
-            {
-                continue;
-            }
+            let child = child.to_owned();
+            let transport = transport.clone();
+            let identity = identity.clone();
+            std::thread::spawn(move || release_worker(&transport, &child, target, identity));
+        }
+    });
+}
+
+/// Override one paused worker's identity, carry the auto-attach down to
+/// the workers it starts, and release it, all in one flight.
+fn release_worker(
+    transport: &crate::transport::Transport,
+    child: &str,
+    target: Option<String>,
+    identity: Json,
+) {
+    let timeout = crate::session::CALL_TIMEOUT;
+    let id = Some(child);
+    let Ok(overridden) = transport.send("Emulation.setUserAgentOverride", identity, id) else {
+        return;
+    };
+    let attach = transport.send("Target.setAutoAttach", worker_auto_attach(), id);
+    let released = transport.send("Runtime.runIfWaitingForDebugger", json!({}), id);
+    if overridden.wait(timeout).is_err() {
+        if let Some(target) = target {
             let _ = transport.call(
-                "Target.setAutoAttach",
-                worker_auto_attach(),
-                Some(child),
-                timeout,
-            );
-            let _ = transport.call(
-                "Runtime.runIfWaitingForDebugger",
-                json!({}),
-                Some(child),
+                "Target.closeTarget",
+                json!({ "targetId": target }),
+                None,
                 timeout,
             );
         }
-    });
+        return;
+    }
+    if let Ok(attach) = attach {
+        let _ = attach.wait(timeout);
+    }
+    if let Ok(released) = released {
+        let _ = released.wait(timeout);
+    }
 }
 
 /// One glob over URL text: `**` crosses `/`, `*` stays inside a

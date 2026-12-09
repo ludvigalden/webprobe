@@ -1,0 +1,10 @@
+probe "b" {
+    class light
+    context {
+        identity user-agent="mozilla/5.0 (compatible; Agent/1.0)"
+        page {
+            goto "https://a.test/"
+            expect "1" eq 1
+        }
+    }
+}

@@ -201,9 +201,11 @@ codes! {
     IdentityInvalid => "identity-invalid",
         "an `identity` that names neither `user-agent=` nor `accept-language=`, holds an empty or control-character value, or is written twice in one context";
     ProxyInvalid => "proxy-invalid",
-        "a `proxy` whose url is not `http://host:port` or `https://host:port`, whose `bypass=` is empty or malformed, or that stands in a session segment or beside a `lighthouse` step";
+        "a `proxy` whose url is not `http://host:port` or `https://host:port` (under `class light`, not `http://host:port`), whose `bypass=` is empty or malformed (under `class light`, holds an entry libcurl's NO_PROXY cannot match), or that stands in a session segment or beside a `lighthouse` step";
     ProxyCredentialsLiteral => "proxy-credentials-literal",
         "a `proxy` carrying a credential as a literal: userinfo in its url, or a `credentials=` that is not `${NAME}` of a secret `param`";
+    IdentityImpersonationUnderLight => "identity-impersonation-under-light",
+        "an `identity` whose `user-agent=` names \"Mozilla\" under `class light`, whose engine forbids such an agent and keeps its own";
 }
 
 impl fmt::Display for Code {

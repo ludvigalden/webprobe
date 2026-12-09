@@ -1019,3 +1019,19 @@ session-load-cookies-inline-full  mode=session doc=load-cookies-inline class=ful
 exec-identity-full               mode=exec doc=identity class=full exit=0 serves=1
 exec-identity-default-full       mode=exec doc=identity-default class=full exit=0 serves=1
 exec-proxy-full                  mode=exec doc=proxy class=full exit=0 serves=1 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1
+# The light class carries the page identity and the proxy too (recorded
+# probe, 2026-12-09, lightpanda 1.0.4): the override is read back from
+# the page's navigator, so an ignored one fails instead of passing; the
+# proxy rides `serve --http-proxy`, its credential answers
+# Fetch.authRequired, and its bypass rides libcurl's NO_PROXY. The page
+# rows run on both classes; the worker and service-worker rows above
+# stay full-only, since light runs no worker script. The contexts row
+# decides that one context's identity never outlives it.
+exec-identity-default-light      mode=exec doc=identity-default class=light exit=0 serves=1
+exec-identity-page-light         mode=exec doc=identity-page class=light exit=0 serves=1
+exec-identity-page-full          mode=exec doc=identity-page class=full exit=0 serves=1
+exec-identity-contexts-light     mode=exec doc=identity-contexts class=light exit=0 serves=1
+exec-identity-contexts-full      mode=exec doc=identity-contexts class=full exit=0 serves=1
+exec-proxy-light                 mode=exec doc=proxy class=light exit=0 serves=1 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1
+exec-proxy-bypass-light          mode=exec doc=proxy-bypass class=light exit=3 codes=navigation-failed records=expect:20|ok,goto:21|error serves=2 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1
+exec-proxy-bypass-full           mode=exec doc=proxy-bypass class=full exit=3 codes=navigation-failed records=expect:20|ok,goto:21|error serves=2 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1

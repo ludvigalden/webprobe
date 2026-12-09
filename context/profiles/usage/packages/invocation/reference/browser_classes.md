@@ -1,9 +1,9 @@
 # Browser classes
 
-| Class   | Engine                                             | Use it for                                                                                                                                                                            |
-| ------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once, the document as received (`html source=#true`), open shadow roots (`html shadow=#true`), the `net` meter |
-| `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input                                     |
+| Class   | Engine                                             | Use it for                                                                                                                                                                                                                        |
+| ------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `light` | lightpanda: DOM and JavaScript, no layout or paint | navigation, element-targeted interaction, extraction, counting, state waits, cookie, storage, console and response inspection, request routing, downloads, several pages open at once, the document as received (`html source=#true`), open shadow roots (`html shadow=#true`), the `net` meter, a declared page identity and an http proxy |
+| `full`  | webprobe's managed chromium build: rendering       | anything that depends on layout or pixels: computed style, geometry, overflow, screenshots, pixel reads, layout shift, hover and coordinate input                                                                                 |
 
 Light is cheaper to reserve, so it queues faster. Choose it on purpose
 for content-only documents; full is the default.
@@ -153,12 +153,21 @@ declared in the document.
 Hostname mapping (`--map-host`, see `cli_invocation.md`) and the TLS
 endpoint in front of a mapped hostname (`--tls-host`) are chromium's
 alone: both are refused beside `--engine firefox` or `--engine webkit`,
-and under `class light`. So are the document's `identity` and `proxy`
-options (`document_anatomy.md`): their capabilities are declared for
-the chromium build alone, and light, firefox and webkit refuse a
-document that writes one with `engine-lacks-capability`. Identity is
-applied to pages and to the workers a page auto-attaches; service-worker
-coverage is unverified until the drive lane records it.
+and under `class light`. The document's `identity` and `proxy` options
+(`document_anatomy.md`) are declared for chromium and for light, and
+firefox and webkit refuse a document that writes one with
+`engine-lacks-capability`. On chromium an identity is applied to pages
+and to the workers a page auto-attaches; service-worker coverage is
+unverified until the drive lane records it. On light it is applied to
+pages, and read back from each page's navigator after it is set, since
+lightpanda answers an override it ignores as if it had applied it: a
+user agent naming Mozilla is refused at vet
+(`identity-impersonation-under-light`), and any other mismatch fails
+the run (exit 4) before the page's first document. Light announces no
+worker target and runs no worker script, so there is no worker for an
+identity to miss. The light proxy is lightpanda's `--http-proxy`: an
+`http://` proxy only (an `https://` one is refused `proxy-invalid`),
+its bypass passed to libcurl as `NO_PROXY`, see `document_anatomy.md`.
 
 `browsers install --engine firefox` and `browsers install --engine
 webkit` install the pinned playwright CDN builds beside chromium under

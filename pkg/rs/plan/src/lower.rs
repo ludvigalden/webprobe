@@ -962,6 +962,8 @@ impl<'r> Lowering<'_, 'r> {
                 );
                 continue;
             }
+            self.light_pass_through(*at, light);
+            let node = self.forest.node(*at);
             let locators = steps::locator_needs(&name, node);
             let needs = match class::needs(&name, node.item) {
                 Need::Opaque(_) => {
@@ -1041,6 +1043,62 @@ impl<'r> Lowering<'_, 'r> {
             && let Some(probe) = self.probe()
         {
             steps::light_cardinality(self, probe);
+        }
+    }
+
+    /// What the light engine cannot carry of a declared identity or
+    /// proxy, refused before the lease (recorded probe, 2026-12-09,
+    /// lightpanda 1.0.4 and 1.0.7): a user agent naming "Mozilla" is
+    /// answered and silently ignored, an `https://` proxy has no recorded
+    /// probe, and a bypass entry is honoured only in a form libcurl's
+    /// NO_PROXY matches. A declaration without the capability is left to
+    /// the capability refusal.
+    fn light_pass_through(&mut self, at: At, light: &Declaration) {
+        match self.forest.node(at).item {
+            Some(Item::Identity(identity))
+                if light.support(Capability::Identity) == Support::Yes =>
+            {
+                let agent = identity.user_agent.clone().unwrap_or_default();
+                if agent.to_ascii_lowercase().contains("mozilla") {
+                    self.refuse(
+                        Code::IdentityImpersonationUnderLight,
+                        at,
+                        format!(
+                            "the `identity` `user-agent=` {agent:?} names \"Mozilla\": the light \
+                             engine forbids an agent that impersonates another browser and keeps \
+                             its own in its place, so the identity would not be sent; the \
+                             document declares `class light`"
+                        ),
+                    );
+                }
+            }
+            Some(Item::Proxy(proxy)) if light.support(Capability::Proxy) == Support::Yes => {
+                let url = proxy.url.clone();
+                let bypass = proxy.bypass.clone();
+                if url.starts_with("https://") {
+                    self.refuse(
+                        Code::ProxyInvalid,
+                        at,
+                        format!(
+                            "the proxy {url:?} is an https proxy, which no recorded probe has the \
+                             light engine reach (it takes an http proxy); the document \
+                             declares `class light`"
+                        ),
+                    );
+                }
+                if let Some(Err(why)) = bypass
+                    .as_deref()
+                    .filter(|list| !list.is_empty())
+                    .map(|list| crate::no_proxy::light_no_proxy(Some(list)))
+                {
+                    self.refuse(
+                        Code::ProxyInvalid,
+                        at,
+                        format!("{why}; the document declares `class light`"),
+                    );
+                }
+            }
+            _ => {}
         }
     }
 

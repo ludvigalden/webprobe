@@ -1,0 +1,27 @@
+// A declared identity on the page alone, the part both classes carry:
+// the page's own request carries the declared user agent and language,
+// and its navigator reports them. Light announces no worker target and
+// runs no worker script, so the worker rows stay full-only.
+probe "identity-page" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        identity user-agent="WebprobeDriveIdentity/1.0" accept-language="de-DE,de;q=0.9"
+        page {
+            goto "identity-page.html"
+            retry-until every-ms=100 max=50 {
+                text "css=#page-ua" as=page-ua-seen
+                until "${page-ua-seen}" ne "none"
+            }
+            text "css=#page-ua" as=page-ua
+            text "css=#page-lang" as=page-lang
+            text "css=#nav-ua" as=nav-ua
+            text "css=#nav-lang" as=nav-lang
+            expect "${page-ua}" eq "WebprobeDriveIdentity/1.0" label="the page sent the declared user agent"
+            expect "${page-lang}" contains "de-DE" label="the page sent the declared language"
+            expect "${nav-ua}" eq "WebprobeDriveIdentity/1.0" label="the navigator reports the declared user agent"
+            expect "${nav-lang}" eq "de-DE" label="the navigator reports the declared language"
+        }
+    }
+}

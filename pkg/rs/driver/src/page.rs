@@ -601,6 +601,11 @@ pub struct CdpPage {
     /// The credential the browser's proxy challenge is answered with,
     /// when the run declared a proxy with one.
     pub(crate) proxy_auth: Option<std::sync::Arc<ProxyCredentials>>,
+    /// The light browser's own user agent, read from a page before the
+    /// first override: lightpanda's `Browser.getVersion` names a
+    /// chromium agent it never sends, so a language-only identity sends
+    /// this one beside the language.
+    pub(crate) own_agent: Option<String>,
     /// The browser-process stance (certificate failures ignored) frozen
     /// at the first context a session opens; a later context asking for
     /// a different one is refused by name.
@@ -735,6 +740,7 @@ impl CdpPage {
             current: 0,
             pending_policy: ContextPolicy::default(),
             proxy_auth: None,
+            own_agent: None,
             process_stance: None,
             responses: None,
             download: None,

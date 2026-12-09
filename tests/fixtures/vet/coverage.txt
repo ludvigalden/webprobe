@@ -90,3 +90,4 @@ html-form                      refusals/html-source-with-target.kdl
 identity-invalid               refusals/identity-empty.kdl
 proxy-invalid                  refusals/proxy-socks.kdl
 proxy-credentials-literal      refusals/proxy-credentials-literal.kdl
+identity-impersonation-under-light refusals/identity-mozilla-under-light.kdl
