@@ -1,0 +1,11 @@
+// A `list` capture compared bare under a scalar operator: the read
+// always binds a list, so vet refuses it before the lease.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=li.item" as=rows {
+            field name text
+        }
+        expect "${rows}" ne ""
+    }
+}

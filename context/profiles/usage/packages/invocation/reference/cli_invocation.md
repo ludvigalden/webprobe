@@ -90,6 +90,14 @@ What a consumer may rely on, for a schema `version="N"`:
 - Every document the compatibility corpus holds, `schema-compat/` in
   the webprobe repository, is accepted under every release of N.
 
+Version 2 is breaking in two ways. Vet refuses a scalar operator over
+a bare reference to a read that always binds a record or a list
+(`list-compare-mode`, see `document_anatomy.md`), which version 1
+accepted and the run then failed. And a `retry-until` or `repeat …
+until` binds the names of its held poll or pass after the loop, so a
+later step that binds one of those names again is refused as
+`rebinding`.
+
 ## Flags on `run`
 
 | Flag                                 | Effect                                                                                                                                                                               |
@@ -415,7 +423,7 @@ it reports firefox.
 "capabilities": {
   "schema": 1,
   "webprobe": "0.2.0",
-  "schema_version": 1,
+  "schema_version": 2,
   "schema_digest": "sha256:<the digest `webprobe schema --digest` prints>",
   "platform": "linux-x64",
   "lease": {"supported": true, "cgroup": "v2", "budget": {"mem_mib": 2735, "millicores": 1600},

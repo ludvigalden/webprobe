@@ -1,0 +1,9 @@
+rewrite rebase-6345ce229173 mode=hook {
+    reason "rewritten by git rebase"
+    replace from="51989a5195a7eaa68914bb90c383f0e9f722345d" \
+            to="6345ce229173849f07c64923ae517cc23d2e2673" committed="2026-12-09T02:35:37Z"
+    replace from="b4967236b11d7a015e7b2e33f148fde3b78f25eb" \
+            to="b406b30d23e247d0ff817d7d121a5a85cd02469a" committed="2026-12-09T02:35:37Z"
+    replace from="cd9e373fa1f59f5c7914bf0187ef2f69ee577251" \
+            to="a15c29866507cffa3c6d100e67169122c43e470a" committed="2026-12-09T02:35:37Z"
+}

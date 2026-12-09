@@ -22,6 +22,12 @@ enum Held {
     /// A session segment's persisted name, seeded as a `param`: a
     /// `set` may rebind it, nothing else may.
     Persisted,
+    /// One record, whatever the page answers: the read at this site
+    /// always binds fields, never a scalar.
+    Record(At),
+    /// A list of rows, whatever the page answers, from the read at
+    /// this site.
+    List(At),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -159,11 +165,21 @@ impl Walker<'_, '_, '_> {
         let name = node.name.clone();
         let children = node.children.clone();
         match name.as_str() {
-            "context" | "retry-until" => {
+            "context" => {
                 self.uses(at);
                 self.frames.push(Frame::default());
                 self.body(at.doc, &children)?;
                 self.frames.pop();
+            }
+            "retry-until" => {
+                self.uses(at);
+                self.frames.push(Frame::default());
+                self.body(at.doc, &children)?;
+                let frame = self.frames.pop().unwrap_or_default();
+                // The poll whose `until` held ran its whole body, so what
+                // it bound is bound after the loop; an exhausted bound is
+                // a step error, so nothing after it runs.
+                self.escape(frame, None);
             }
             "each" => {
                 self.uses(at);
@@ -181,11 +197,22 @@ impl Walker<'_, '_, '_> {
             "repeat" => {
                 self.uses(at);
                 self.frames.push(Frame::default());
-                if let Some(index) = node.prop("index").and_then(Scalar::text).map(str::to_owned) {
-                    self.bind(at, &index, Held::Value);
+                let index = node.prop("index").and_then(Scalar::text).map(str::to_owned);
+                if let Some(index) = &index {
+                    self.bind(at, index, Held::Value);
                 }
+                let until = children
+                    .iter()
+                    .any(|child| self.lowering.forest.docs[at.doc].nodes[*child].name == "until");
                 self.body(at.doc, &children)?;
-                self.frames.pop();
+                let frame = self.frames.pop().unwrap_or_default();
+                // With an `until`, the pass it held after is the loop's
+                // result, as for `retry-until`; the index stays the
+                // loop's own. Without one no pass is distinguished, and
+                // the body stays scoped.
+                if until {
+                    self.escape(frame, index.as_deref());
+                }
             }
             "matrix" => {
                 self.uses(at);
@@ -345,6 +372,7 @@ impl Walker<'_, '_, '_> {
         if node.name == "import" {
             return;
         }
+        self.record_operands(at);
         let texts: Vec<String> = node
             .args
             .iter()
@@ -425,9 +453,63 @@ impl Walker<'_, '_, '_> {
         };
         let held = match node.item {
             Some(Item::ListRead(list)) if list.fields.is_none() => Held::Handles,
+            _ if record_fields(self.lowering, at).is_some() => Held::Record(at),
+            _ if list_read(self.lowering, at) => Held::List(at),
             _ => Held::Value,
         };
         self.bind(at, &bound, held);
+    }
+
+    /// A scalar operator over a bare record or list reference: the
+    /// comparison can never hold or fail, only err, so it is refused
+    /// here, before the lease.
+    fn record_operands(&mut self, at: At) {
+        let node = self.lowering.forest.node(at);
+        if !matches!(node.name.as_str(), "expect" | "if" | "until") {
+            return;
+        }
+        let op = node.arg(1).and_then(Scalar::text).unwrap_or("").to_owned();
+        if matches!(op.as_str(), "count-eq" | "contains-any" | "in") {
+            return;
+        }
+        let operands: Vec<String> = [node.arg(0), node.arg(2)]
+            .into_iter()
+            .flatten()
+            .filter_map(Scalar::text)
+            .map(str::to_owned)
+            .collect();
+        for operand in operands {
+            let Some(name) = operand
+                .strip_prefix("${")
+                .and_then(|rest| rest.strip_suffix('}'))
+            else {
+                continue;
+            };
+            let message = match self.lookup(name).map(|binding| binding.held) {
+                Some(Held::Record(read)) => {
+                    let verb = self.lowering.forest.node(read).name.clone();
+                    let fields = record_fields(self.lowering, read).unwrap_or_default();
+                    format!(
+                        "`${{{name}}}` is the record a `{verb}` read binds, which `{op}` cannot \
+                         compare; compare one of its fields ({fields}) as `${{{name}.<field>}}`, \
+                         or the whole record under `expect-fields`"
+                    )
+                }
+                Some(held @ (Held::List(_) | Held::Handles)) => {
+                    let verb = match held {
+                        Held::List(read) => self.lowering.forest.node(read).name.clone(),
+                        _ => "list".to_owned(),
+                    };
+                    format!(
+                        "`${{{name}}}` is the list a `{verb}` read binds, which `{op}` cannot \
+                         compare; a list compares under `count-eq` and `contains-any`, or \
+                         compare its length `${{{name}.count}}` or one row `${{{name}[0]}}`"
+                    )
+                }
+                _ => continue,
+            };
+            self.lowering.refuse(Code::ListCompareMode, at, message);
+        }
     }
 
     fn bind(&mut self, at: At, name: &str, held: Held) {
@@ -464,6 +546,18 @@ impl Walker<'_, '_, '_> {
         self.top().names.insert(name.to_owned(), binding);
     }
 
+    /// Bind a closed loop frame's names in the enclosing scope, but
+    /// `skip`. A name the enclosing scopes already hold was refused as a
+    /// rebinding where the loop bound it, so it is left as it was.
+    fn escape(&mut self, frame: Frame, skip: Option<&str>) {
+        for (name, binding) in frame.names {
+            if Some(name.as_str()) == skip || self.lookup(&name).is_some() {
+                continue;
+            }
+            self.top().names.insert(name, binding);
+        }
+    }
+
     fn lookup(&self, name: &str) -> Option<Binding> {
         self.frames
             .iter()
@@ -484,6 +578,43 @@ impl Walker<'_, '_, '_> {
         if let Some(frame) = self.frames.iter_mut().rev().find(|frame| frame.fragment) {
             frame.inputs.extend(inputs);
         }
+    }
+}
+
+/// The fields of the one record a read binds, spelled for a message,
+/// when the read always binds one: never for a read that may bind a
+/// list (`all=#true`), a scalar or nothing at all.
+fn record_fields(lowering: &Lowering<'_, '_>, at: At) -> Option<String> {
+    let node = lowering.forest.node(at);
+    let all = matches!(node.prop("all"), Some(Scalar::Bool(true)));
+    Some(match node.name.as_str() {
+        "cls" => "cls".to_owned(),
+        "box" if !all => "x, y, width, height".to_owned(),
+        "overflow-x" => "scroll-width, client-width, scroll-height, client-height".to_owned(),
+        "hit-test" => "tag, id, testid, text".to_owned(),
+        "natural" => "width, height".to_owned(),
+        "http" => "status, url, body, headers, and json for a JSON body".to_owned(),
+        "response" => "status, url, body".to_owned(),
+        "style" if !all => match node.item {
+            Some(Item::StyleRead(read)) if !read.props.is_empty() => read.props.join(", "),
+            _ => "the properties it reads".to_owned(),
+        },
+        _ => return None,
+    })
+}
+
+/// Whether a read always binds a list of rows, however many the page
+/// answers: `list` with fields (`list` without them binds handles),
+/// `storage`, `console`, `stability`, the audits, `cookies` without a
+/// name, and the `all=#true` forms of `html`, `style` and `box`.
+fn list_read(lowering: &Lowering<'_, '_>, at: At) -> bool {
+    let node = lowering.forest.node(at);
+    let all = matches!(node.prop("all"), Some(Scalar::Bool(true)));
+    match node.name.as_str() {
+        "list" | "storage" | "console" | "stability" | "axe" | "lighthouse" => true,
+        "cookies" => node.prop("name").is_none() && node.arg(0).is_none(),
+        "html" | "style" | "box" => all,
+        _ => false,
     }
 }
 

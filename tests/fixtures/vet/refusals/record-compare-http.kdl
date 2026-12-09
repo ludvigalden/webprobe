@@ -1,0 +1,8 @@
+// An `http` answer is a record of its status, url, body and headers.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        http GET "https://a.test/api" as=api
+        expect "${api}" eq 200
+    }
+}

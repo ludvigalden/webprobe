@@ -1,0 +1,14 @@
+// A `response` binds the answer it read back as a record, compared
+// here inside a `retry-until`'s `until`.
+probe "b" {
+    page {
+        response "**/late.json" as=late {
+            goto "https://a.test/"
+        }
+        retry-until every-ms=250 max=4 {
+            text "css=h1" as=heading
+            until "${late}" contains "done"
+        }
+        expect "${heading}" ne ""
+    }
+}

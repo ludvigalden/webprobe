@@ -1919,6 +1919,11 @@ impl Interp<'_, '_> {
         let mut missed = None;
         self.scopes.push(BTreeMap::new());
         for attempt in 1..=*max {
+            // Each poll binds afresh, so the frame a held poll leaves
+            // holds only what that poll read.
+            if let Some(frame) = self.scopes.last_mut() {
+                frame.clear();
+            }
             self.flow_note(format!(
                 "loop retry[{attempt}] of {max} (line {})",
                 site_of(step).line
@@ -1966,8 +1971,10 @@ impl Interp<'_, '_> {
                 }
             }
         }
-        self.scopes.pop();
+        let frame = self.scopes.pop().unwrap_or_default();
         if held {
+            // The held poll's bindings outlive the loop, secrecy and all.
+            self.escape(frame, None);
             let started = Instant::now();
             let row_info = self.cond_info(&check.site, check, "until");
             let detail = self.detail(&row_info);
@@ -4602,6 +4609,9 @@ impl Interp<'_, '_> {
         let mut held = until.is_none();
         self.scopes.push(BTreeMap::new());
         for at in 0..*times {
+            if let Some(frame) = self.scopes.last_mut() {
+                frame.clear();
+            }
             if let Some(index) = index {
                 self.bind(index, Val::Scalar(Scalar::Str(at.to_string())), None);
             }
@@ -4659,7 +4669,12 @@ impl Interp<'_, '_> {
                 format!("`until` never held within the repeat bound of {times}"),
             )?;
         }
-        self.scopes.pop();
+        let frame = self.scopes.pop().unwrap_or_default();
+        // The pass an `until` held after is the loop's result: its
+        // bindings, but the index, outlive the loop.
+        if until.is_some() && held {
+            self.escape(frame, index.as_deref());
+        }
         Ok(flow)
     }
 
@@ -5272,6 +5287,19 @@ impl Interp<'_, '_> {
         }
         if let Some(frame) = self.scopes.last_mut() {
             frame.insert(name.to_owned(), value);
+        }
+    }
+
+    /// Carry a closed loop frame's bindings, but `skip`, into the
+    /// enclosing scope. Vet refused any name the enclosing scopes
+    /// already hold, so nothing is overwritten.
+    fn escape(&mut self, frame: BTreeMap<String, Val>, skip: Option<&str>) {
+        if let Some(outer) = self.scopes.last_mut() {
+            for (name, value) in frame {
+                if Some(name.as_str()) != skip {
+                    outer.entry(name).or_insert(value);
+                }
+            }
         }
     }
 

@@ -1,0 +1,9 @@
+// A `cls` read binds a record, so a scalar operator over the bare
+// reference can never judge it: refused at vet, naming the field.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        cls as=shift
+        expect "${shift}" lt 0.25
+    }
+}

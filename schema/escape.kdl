@@ -1,5 +1,5 @@
 // Opaque JavaScript. Every use is an elision and forces the full class.
-schema webprobe version="1" {
+schema webprobe version="2" {
     types {
         object Eval {
             field label "optional<Label>"

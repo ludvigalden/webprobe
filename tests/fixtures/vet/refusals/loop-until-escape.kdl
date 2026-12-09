@@ -1,0 +1,28 @@
+// Accepted: what the poll or pass whose `until` held bound is bound
+// after its `retry-until` or `repeat … until`, in the enclosing scope,
+// a secret capture and a branch's definite binding included.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        retry-until every-ms=250 max=40 {
+            text "css=article h1~1" as=h2
+            text "css=#token" as=token secret=#true
+            until "${h2}" eq "Thinking in React"
+        }
+        expect "${h2}" eq "Thinking in React"
+        expect "${token}" ne ""
+        repeat 5 index=i {
+            click "css=button"
+            count "css=.row" as=n
+            if "${n}" gt 0 {
+                text "css=.row" as=first
+                else {
+                    let first ""
+                }
+            }
+            until "${n}" ge 3
+        }
+        expect "${n}" ge 3
+        expect "${first}" ne ""
+    }
+}

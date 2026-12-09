@@ -1,0 +1,8 @@
+// A `list` without fields binds element handles, a list all the same.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=nav a" as=links
+        expect "${links}" eq "recipes"
+    }
+}

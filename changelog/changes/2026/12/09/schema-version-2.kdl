@@ -1,0 +1,15 @@
+change schema-version-2 {
+    summary "Publish schema version 2, which refuses scalar compares of records"
+    category breaking
+    impact public
+    touches "context" "context.internal" "pkg/rs/plan" "pkg/rs/webprobe-kdl"
+    commit "cd9e373fa1f59f5c7914bf0187ef2f69ee577251"
+    commit "51989a5195a7eaa68914bb90c383f0e9f722345d"
+    detail """
+        `vet` now refuses an `expect` that compares a record or list read with a \
+        scalar operator (`list-compare-mode`); compare a list with `count-eq` and the \
+        other count operators. A document version 1 accepted can be refused, so the \
+        schema is now version 2. A held `until` loop's captures also bind after the \
+        loop, so a later binding of the same name is a `rebinding`.
+        """
+}

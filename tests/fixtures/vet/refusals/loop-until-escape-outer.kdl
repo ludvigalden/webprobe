@@ -1,0 +1,13 @@
+// A loop that binds a name its enclosing scope already holds rebinds
+// it, as any nested scope would: escaping does not shadow.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        text "css=h1" as=heading
+        retry-until every-ms=250 max=4 {
+            text "css=h1" as=heading
+            until "${heading}" eq "Done"
+        }
+        expect "${heading}" ne ""
+    }
+}

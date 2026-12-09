@@ -1,0 +1,11 @@
+// A `hit-test` record compared under `if`.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        hit-test 10 10 as=hit
+        if "${hit}" eq "button" {
+            print "hit"
+        }
+        expect "1" eq 1
+    }
+}

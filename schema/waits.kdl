@@ -1,6 +1,6 @@
 // Waits. Every wait is condition-bound except wait-at-least, the only
 // duration wait, which always carries a reason.
-schema webprobe version="1" {
+schema webprobe version="2" {
     types {
         enum ElementState {
             member visible

@@ -1,0 +1,8 @@
+// A `natural` read binds the image's width and height.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        natural "css=img" as=size
+        expect "${size}" gt 100
+    }
+}

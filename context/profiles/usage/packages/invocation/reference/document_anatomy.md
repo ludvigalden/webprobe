@@ -487,7 +487,15 @@ list item equals at least one expected item (the candidate may be a
 scalar or a list; equality follows `eq`'s scalar semantics). Anything
 else over a list-typed operand, including `in`, is refused — at `vet`
 when the document shows it statically, otherwise at run time — by the
-code `list-compare-mode`; a list mode whose actual is not a list and a
+code `list-compare-mode`. The same holds for a record: a scalar operator
+over a bare record reference is refused, so compare one of its fields
+(`${shift.cls}`) or check the whole record under `expect-fields`. Vet
+sees the type of a reference to a read that always binds a list —
+`list`, `storage`, `console`, `stability`, `axe`, `lighthouse`,
+`cookies` without a name, and `html`, `style` and `box` with
+`all=#true` — or always binds one record — `cls`, `box`, `style`,
+`overflow-x`, `hit-test`, `natural`, `http` and `response` — and its
+refusal names the fields or the list's `${name.count}`; a list mode whose actual is not a list and a
 `count-eq` whose expected is not a nonnegative integer are refused as
 `list-operand-required` and `count-expected-invalid`. Every document
 needs at least one check, or a declared `purpose extract` with a required
@@ -559,7 +567,27 @@ defaults to substring, is covered in the testing profile's
 Captures, params, loop variables and matrix axes share one namespace
 and are referenced as `${name}` or `${name.field}`. The probe, a
 context, a loop body, a matrix cell and a fragment each open a scope;
-`page` and `if` do not. Using a name that was never bound, or whose
+`page` and `if` do not. A loop that ends on an `until` — `retry-until`,
+and `repeat` with an `until` child — has a result: the poll or pass
+whose `until` held. What that poll or pass bound is bound after the
+loop, in the enclosing scope, so the value that satisfied the
+condition is the one the next check reads, with no second read:
+
+```kdl
+retry-until max=40 every-ms=250 {
+    text "css=article h1~1" as=h2
+    until "${h2}" eq "Thinking in React"
+}
+expect "${h2}" eq "Thinking in React"
+```
+
+A `repeat` index stays the loop's own, and a `secret=#true` capture
+stays secret after the loop. The names are bound once, as any other:
+a later step or a second loop that binds the same name is refused as
+`rebinding`, and a loop may not bind a name the enclosing scope already
+holds. A loop whose bound exhausts is a step error, so nothing after it
+reads its names. Every other loop — `each`, `matrix`, and `repeat`
+without `until` — keeps its body's names inside it. Using a name that was never bound, or whose
 optional read missed, is an error, never an empty value. `${…}`
 interpolates inside `eval` script text too, before the script is
 delivered; `init-script` text stays opaque, and a `${` anywhere in an

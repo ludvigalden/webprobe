@@ -1,0 +1,13 @@
+// A `repeat` index is the loop's own: it stays scoped even when the
+// pass it numbered held the `until`.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        repeat 5 index=i {
+            click "css=button"
+            count "css=.row" as=n
+            until "${n}" ge 3
+        }
+        expect "${i}" eq 2
+    }
+}

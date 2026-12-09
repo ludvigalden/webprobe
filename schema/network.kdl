@@ -1,5 +1,5 @@
 // HTTP alongside the page (it shares the context jar) and response capture.
-schema webprobe version="1" {
+schema webprobe version="2" {
     types {
         enum Method {
             member GET

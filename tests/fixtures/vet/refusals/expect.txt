@@ -52,6 +52,24 @@ in-frame-under-light.kdl             2    in-frame-unsupported-under-light
 cookie-scope.kdl                2    cookie-scope-missing
 literal-list.kdl                     2    literal-list
 list-compare-mode.kdl               2    list-compare-mode
+# A read that always binds one record, compared bare under a scalar
+# operator, on either side and under `expect`, `if` and `until`; its
+# fields and `expect-fields` stay admitted.
+record-compare.kdl                   2    list-compare-mode                    stderr="compare one of its fields (cls)"
+record-compare-box.kdl               2    list-compare-mode                    stderr="the record a `box` read binds"
+record-compare-overflow.kdl          2    list-compare-mode                    stderr="(scroll-width, client-width, scroll-height, client-height)"
+record-compare-hit-test.kdl          2    list-compare-mode                    stderr="the record a `hit-test` read binds"
+record-compare-natural.kdl           2    list-compare-mode                    stderr="(width, height)"
+record-compare-http.kdl              2    list-compare-mode                    stderr="the record a `http` read binds"
+record-compare-response.kdl          2    list-compare-mode                    stderr="the record a `response` read binds"
+record-compare-style.kdl             2    list-compare-mode                    stderr="(color, font-size)"
+record-fields.kdl                    0    -
+# A read that always binds a list, compared bare under a scalar
+# operator; the list modes, its length and a row's field stay admitted.
+list-compare-scalar.kdl              2    list-compare-mode                    stderr="the list a `list` read binds, which `ne` cannot compare"
+list-compare-handles.kdl             2    list-compare-mode                    stderr="the list a `list` read binds"
+list-compare-reads.kdl               2    list-compare-mode                    stderr="the list a `cookies` read binds"
+list-compare-modes.kdl               0    -
 list-operand-required.kdl           2    list-operand-required
 locator-malformed.kdl                2    locator-malformed
 locator-ordinal.kdl                  2    locator-ordinal
@@ -59,6 +77,14 @@ locator-predicate.kdl                2    locator-predicate
 locator-regex.kdl                    2    locator-regex
 locator-schema.kdl                   2    KDLITH-BND003
 loop-escape.kdl                      2    unbound-variable
+loop-escape-each.kdl                 2    unbound-variable
+# The poll or pass whose `until` held is the loop's result: its
+# bindings, but a `repeat` index, are bound after the loop under the
+# ordinary single-assignment rule.
+loop-until-escape.kdl                0    -
+loop-until-escape-index.kdl          2    unbound-variable                     stderr="`i` is not bound before this use"
+loop-until-escape-rebinding.kdl      2    rebinding
+loop-until-escape-outer.kdl          2    rebinding
 loop-ceiling.kdl                     2    loop-ceiling-exceeded  stderr="10001 iterations"
 loop-ceiling-include.kdl             2    loop-ceiling-exceeded  stderr="10100 iterations along `matrix` of 20 cells"
 loop-zero.kdl                        2    loop-bound-zero

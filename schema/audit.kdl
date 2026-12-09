@@ -4,7 +4,7 @@
 // bundled, and a missing toolchain or package fails the run closed
 // rather than degrading. Both read real layout, so both refuse under
 // `class light`.
-schema webprobe version="1" {
+schema webprobe version="2" {
     types {
         // One or more comma-separated kebab-case names: axe rule tags
         // (`wcag2aa`) or Lighthouse category ids (`best-practices`).
