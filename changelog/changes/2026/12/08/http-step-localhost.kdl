@@ -1,0 +1,13 @@
+change http-step-localhost {
+    summary "Resolve *.localhost names to loopback in the http step"
+    category fixed
+    impact public
+    touches "tools/webprobe"
+    commit "1988321d5249d65f2f136443638f2760fbe72ed6"
+    detail """
+        An `http` step to a `*.localhost` name (a served origin such as \
+        `site.localhost:PORT`) now connects to loopback, as the browser does, instead \
+        of asking the system resolver, which refused or misrouted such names on some \
+        hosts.
+        """
+}
