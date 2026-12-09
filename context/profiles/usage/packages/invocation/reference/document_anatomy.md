@@ -178,10 +178,24 @@ character, at most 1024 bytes); an empty or malformed one, a second
 `run.json` as `identity` (context name, `user_agent`, `accept_language`;
 `null` for a property the browser's own stands in for). The default
 identity is the browser's own, and `extra-headers` cannot replace
-`User-Agent` reliably, which is why this is its own option. Chromium
-only: under `class light` and under `--engine firefox|webkit` the
-capability is not declared and the document is refused
-`engine-lacks-capability`.
+`User-Agent` reliably, which is why this is its own option. Under
+`--engine firefox|webkit` the capability is not declared and the
+document is refused `engine-lacks-capability`.
+
+Under `class light` the identity covers pages: lightpanda announces no
+worker target and runs no worker script, and opens no popup target, so
+a page is all there is. A context's identity ends with the context; the
+next context starts from the browser's own. Lightpanda answers an
+override it ignores as if it had applied it, so the driver reads the
+page's `navigator.userAgent` and `navigator.language` back after
+setting it: an agent other than the one sent, or a language other than
+the first tag of `accept-language=`, fails the run (exit 4) before the
+page's first document, never a run under the browser's own identity. A
+`user-agent=` naming `Mozilla`, in any case, is one lightpanda forbids
+and ignores, so it is refused before the lease
+(`identity-impersonation-under-light`). A context that writes only
+`accept-language` sends lightpanda's own agent, as its pages read it
+(`Lightpanda/1.0`), not the chromium agent its version proof names.
 
 ```kdl
 context {
@@ -200,9 +214,23 @@ included, is refused `proxy-invalid`. `bypass=` lists the hosts that go
 direct, separated by `;` or `,` (`*.internal.test;10.0.0.0/8`), and
 hostnames the run maps with `--map-host`, `*.localhost` and loopback
 never use the proxy: webprobe adds them to the bypass list, so a mapped
-name is resolved by the run's own rules and never by the proxy. Chromium
-only, like the identity: light and the other engines are refused
-`engine-lacks-capability`. The proxy reaches the browser alone: `http`
+name is resolved by the run's own rules and never by the proxy. Firefox
+and webkit are refused `engine-lacks-capability`.
+
+Under `class light` the proxy is lightpanda's `--http-proxy`, one per
+run (light runs one browser per run). Only `http://host:port` is
+accepted: an `https://` proxy is not built into lightpanda and is
+refused `proxy-invalid`. The bypass goes to the browser's libcurl as
+`NO_PROXY`, set in its environment beside `localhost`, `.localhost`,
+`127.0.0.0/8` and `::1`, which are always direct (`--map-host` is
+refused under light, so no mapped name reaches it). libcurl matches a
+name as a domain suffix, so on light an entry `example.test` also sends
+`www.example.test` direct, and `*.example.test` (passed as
+`.example.test`) also sends `example.test` itself direct. Hostnames,
+`*.domain`, `.domain`, `*`, IPv4 and IPv6 addresses (bracketed or not)
+and their CIDR ranges are accepted; an entry with a scheme or a port, a
+chromium rule such as `<local>`, or any other wildcard is refused
+`proxy-invalid`, since libcurl would not match it. The proxy reaches the browser alone: `http`
 steps keep their own host-side transport and its environment settings,
 and a document with a `lighthouse` step, whose browser webprobe does not
 launch, is refused `proxy-invalid` beside a proxy.
@@ -220,13 +248,18 @@ webprobe launches the browser and every child with a cleared
 environment, so the variable reaches nothing else. Userinfo in the url, a literal
 `credentials=` or a reference to anything but a secret param is refused
 `proxy-credentials-literal`. The credential is not on the browser's
-command line (chromium ignores userinfo and an argv is readable by the
-whole host): it is bound as a secret, so every record, event and the
+command line (chromium ignores userinfo, lightpanda's userinfo and
+`--proxy-bearer-token` forms are never used, and an argv is readable by
+the whole host): it is bound as a secret, so every record, event and the
 leak scan redact it, and the driver hands it to the browser only as the
 answer to the proxy's own authentication challenge
 (`Fetch.authRequired`, answered once per request, only for a challenge
 from the proxy, never for a server's). `run.json` records the proxy
-without it: `proxy.url`, `proxy.bypass` and `proxy.authenticated`.
+without it: `proxy.url`, `proxy.bypass` and `proxy.authenticated`, the
+bypass as the document wrote it; the launch's `argv` in `run.json`
+carries the proxy address (`--proxy-server=` and `--proxy-bypass-list=`
+on chromium, `--http-proxy` on light, whose `NO_PROXY` is derived from
+the bypass as above).
 
 ```kdl
 probe "through-proxy" {
