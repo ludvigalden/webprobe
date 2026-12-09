@@ -1,0 +1,17 @@
+// An escaped binding is bound in the enclosing scope, so the single
+// assignment rule holds across it: a second loop, or a later step,
+// that binds the same name rebinds it.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        retry-until every-ms=250 max=4 {
+            text "css=h1" as=heading
+            until "${heading}" ne ""
+        }
+        retry-until every-ms=250 max=4 {
+            text "css=h1" as=heading
+            until "${heading}" eq "Done"
+        }
+        expect "${heading}" ne ""
+    }
+}

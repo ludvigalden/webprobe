@@ -60,6 +60,18 @@ execution error (exit 3), never a pass. A `repeat … until` or
 `retry-until` whose condition never holds inside its bound exhausts
 the bound: also an execution error, named `bound-exhausted`.
 
+The reads of the poll or pass whose `until` held are bound after the
+loop, so check the value that satisfied it without reading again (a
+page can change in between); a `repeat` index stays inside the loop:
+
+```kdl
+retry-until every-ms=250 max=40 {
+    text "css=article h1~1" as=h2
+    until "${h2}" eq "Thinking in React"
+}
+expect "${h2}" eq "Thinking in React"
+```
+
 `wait-url` holds the moment the URL first satisfies the comparison, so
 a loose comparison can hold on the page you are leaving. During
 client-side routing, `wait-url contains "/login"` holds on

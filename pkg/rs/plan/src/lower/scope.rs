@@ -159,11 +159,21 @@ impl Walker<'_, '_, '_> {
         let name = node.name.clone();
         let children = node.children.clone();
         match name.as_str() {
-            "context" | "retry-until" => {
+            "context" => {
                 self.uses(at);
                 self.frames.push(Frame::default());
                 self.body(at.doc, &children)?;
                 self.frames.pop();
+            }
+            "retry-until" => {
+                self.uses(at);
+                self.frames.push(Frame::default());
+                self.body(at.doc, &children)?;
+                let frame = self.frames.pop().unwrap_or_default();
+                // The poll whose `until` held ran its whole body, so what
+                // it bound is bound after the loop; an exhausted bound is
+                // a step error, so nothing after it runs.
+                self.escape(frame, None);
             }
             "each" => {
                 self.uses(at);
@@ -181,11 +191,22 @@ impl Walker<'_, '_, '_> {
             "repeat" => {
                 self.uses(at);
                 self.frames.push(Frame::default());
-                if let Some(index) = node.prop("index").and_then(Scalar::text).map(str::to_owned) {
-                    self.bind(at, &index, Held::Value);
+                let index = node.prop("index").and_then(Scalar::text).map(str::to_owned);
+                if let Some(index) = &index {
+                    self.bind(at, index, Held::Value);
                 }
+                let until = children
+                    .iter()
+                    .any(|child| self.lowering.forest.docs[at.doc].nodes[*child].name == "until");
                 self.body(at.doc, &children)?;
-                self.frames.pop();
+                let frame = self.frames.pop().unwrap_or_default();
+                // With an `until`, the pass it held after is the loop's
+                // result, as for `retry-until`; the index stays the
+                // loop's own. Without one no pass is distinguished, and
+                // the body stays scoped.
+                if until {
+                    self.escape(frame, index.as_deref());
+                }
             }
             "matrix" => {
                 self.uses(at);
@@ -462,6 +483,18 @@ impl Walker<'_, '_, '_> {
             return;
         }
         self.top().names.insert(name.to_owned(), binding);
+    }
+
+    /// Bind a closed loop frame's names in the enclosing scope, but
+    /// `skip`. A name the enclosing scopes already hold was refused as a
+    /// rebinding where the loop bound it, so it is left as it was.
+    fn escape(&mut self, frame: Frame, skip: Option<&str>) {
+        for (name, binding) in frame.names {
+            if Some(name.as_str()) == skip || self.lookup(&name).is_some() {
+                continue;
+            }
+            self.top().names.insert(name, binding);
+        }
     }
 
     fn lookup(&self, name: &str) -> Option<Binding> {

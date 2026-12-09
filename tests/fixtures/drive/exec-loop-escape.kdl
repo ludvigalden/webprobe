@@ -1,0 +1,25 @@
+// What the poll whose `until` held bound is bound after `retry-until`,
+// and what the pass an `until` held after bound is bound after
+// `repeat`: the value that satisfied the loop is the one checked next,
+// with no second read. A secret capture stays secret once it escapes.
+probe "exec-loop-escape" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        retry-until every-ms=500 max=8 {
+            attr "css=#ready" "data-ready" as=ready
+            attr "css=#word" "data-word" as=word secret=#true
+            until "${ready}" eq "1" label="the late attribute appears"
+        }
+        expect "${ready}" eq "1" label="the held poll's read is bound after the loop"
+        print "word ${word}"
+        expect "${word}" starts-with "quiet" label="the escaped secret compares"
+        repeat 3 index=i {
+            wait "css=#finished" visible
+            text "css=#finished" as=status
+            until "${status}" eq "finished" label="the status reads finished"
+        }
+        expect "${status}" eq "finished" label="the held pass's read is bound after the loop"
+    }
+}

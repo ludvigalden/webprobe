@@ -1,0 +1,15 @@
+// `each` has no `until`: its body stays scoped, so a name it binds is
+// unbound after it.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=a" as=links {
+            field href attr "href"
+        }
+        each "${links}" as=link limit=5 {
+            goto "${link.href}"
+            text "css=h1" as=heading
+        }
+        expect "${heading}" ne ""
+    }
+}

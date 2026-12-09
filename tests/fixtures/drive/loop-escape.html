@@ -1,0 +1,26 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>loop escape fixture</title>
+    <style>
+      #finished { display: none; }
+    </style>
+  </head>
+  <body>
+    <h1>loop escape fixture</h1>
+    <div id="ready"></div>
+    <div id="word" data-word="quiet-harbour"></div>
+    <div id="finished">finished</div>
+    <script>
+      // The poll's condition first holds 1200 ms after load, so with
+      // polls every 500 ms the early polls miss the attribute.
+      setTimeout(function () {
+        document.getElementById("ready").setAttribute("data-ready", "1");
+      }, 1200);
+      setTimeout(function () {
+        document.getElementById("finished").style.display = "block";
+      }, 300);
+    </script>
+  </body>
+</html>

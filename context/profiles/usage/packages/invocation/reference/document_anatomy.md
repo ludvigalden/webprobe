@@ -559,7 +559,27 @@ defaults to substring, is covered in the testing profile's
 Captures, params, loop variables and matrix axes share one namespace
 and are referenced as `${name}` or `${name.field}`. The probe, a
 context, a loop body, a matrix cell and a fragment each open a scope;
-`page` and `if` do not. Using a name that was never bound, or whose
+`page` and `if` do not. A loop that ends on an `until` — `retry-until`,
+and `repeat` with an `until` child — has a result: the poll or pass
+whose `until` held. What that poll or pass bound is bound after the
+loop, in the enclosing scope, so the value that satisfied the
+condition is the one the next check reads, with no second read:
+
+```kdl
+retry-until max=40 every-ms=250 {
+    text "css=article h1~1" as=h2
+    until "${h2}" eq "Thinking in React"
+}
+expect "${h2}" eq "Thinking in React"
+```
+
+A `repeat` index stays the loop's own, and a `secret=#true` capture
+stays secret after the loop. The names are bound once, as any other:
+a later step or a second loop that binds the same name is refused as
+`rebinding`, and a loop may not bind a name the enclosing scope already
+holds. A loop whose bound exhausts is a step error, so nothing after it
+reads its names. Every other loop — `each`, `matrix`, and `repeat`
+without `until` — keeps its body's names inside it. Using a name that was never bound, or whose
 optional read missed, is an error, never an empty value. `${…}`
 interpolates inside `eval` script text too, before the script is
 delivered; `init-script` text stays opaque, and a `${` anywhere in an

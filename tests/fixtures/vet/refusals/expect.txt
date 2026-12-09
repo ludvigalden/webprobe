@@ -59,6 +59,14 @@ locator-predicate.kdl                2    locator-predicate
 locator-regex.kdl                    2    locator-regex
 locator-schema.kdl                   2    KDLITH-BND003
 loop-escape.kdl                      2    unbound-variable
+loop-escape-each.kdl                 2    unbound-variable
+# The poll or pass whose `until` held is the loop's result: its
+# bindings, but a `repeat` index, are bound after the loop under the
+# ordinary single-assignment rule.
+loop-until-escape.kdl                0    -
+loop-until-escape-index.kdl          2    unbound-variable                     stderr="`i` is not bound before this use"
+loop-until-escape-rebinding.kdl      2    rebinding
+loop-until-escape-outer.kdl          2    rebinding
 loop-ceiling.kdl                     2    loop-ceiling-exceeded  stderr="10001 iterations"
 loop-ceiling-include.kdl             2    loop-ceiling-exceeded  stderr="10100 iterations along `matrix` of 20 cells"
 loop-zero.kdl                        2    loop-bound-zero
