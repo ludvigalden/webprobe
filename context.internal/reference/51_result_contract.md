@@ -594,11 +594,13 @@ Here `observed` is at most 512 bytes. In a session the same object arrives frame
  "meters":{"schema":1,"queued_ms":0,"queue_bypassed":0,"browser_wall_ms":1904,"command_wall_ms":812,
   "reservation":{"mem_mib":64,"millicores":300,"origin":"learned","cpu_origin":"default"},
   "mem_mib_ms":121856,"cpu_usec":240000,"peak":{"mem_bytes":61865984,"cpu_millicores_smoothed":210},
-  "net_counted":"unavailable","net":null,"http_step":{"requests":0,"bytes_in":0,"bytes_out":0}},
+  "net_counted":"cdp-network-events","net":{"requests":2,"failed":0,"bytes_in":100451,"bytes_out":503,
+   "by_origin":[{"origin":"http://site.localhost:27240","requests":2,"failed":0,"bytes_in":100451,"bytes_out":503}]},
+  "http_step":{"requests":0,"bytes_in":0,"bytes_out":0}},
  "cache_key":"sha256:e93f…a2"}
 ```
 
-This is a light-class session whose engine declares no network counters. `browser_wall_ms` (1904) includes the 1092 ms idle time before the command arrived.
+This is a light-class session: lightpanda counts network events as chromium does, so `net` reads the same `requests` and `bytes_in` a full session reads for the same page. `browser_wall_ms` (1904) includes the 1092 ms idle time before the command arrived.
 
 ---
 
@@ -617,8 +619,7 @@ This is a light-class session whose engine declares no network counters. `browse
 | `drive/exec-capture-late-secret.kdl` (page saved, then the secret captured) | the leak scan hits, exit 1. The file is deleted. The entry has `rel`, `sha256` and `inline` all null. |
 | `vet/refusals/capture-save-secret.kdl`, `capture-save-without-as.kdl`, `capture-storage-min-bytes.kdl` | exit 2 with each code |
 | `drive/exec-download.kdl` (extended) | the download artifact has `sha256`, `bytes`, `url` and `suggested_name` (the Content-Disposition filename). On light, `url` and `suggested_name` are null. |
-| `drive/exec-meters-net.kdl` (fixture server, known payload) | `requests` exact, `bytes_in` within 5 %, `mem_mib_ms == reservation.mem_mib * browser_wall_ms`, `net_counted:"cdp-network-events"` |
-| `drive/exec-meters-light.kdl` (engine without counters) | `net:null`, `net_counted:"unavailable"`, never `0` |
+| `drive/exec-meters-net.kdl` (fixture server, known payload; light and full) | `requests` exact, `bytes_in` within 5 %, `mem_mib_ms == reservation.mem_mib * browser_wall_ms`, `net_counted:"cdp-network-events"` |
 | `drive/exec-meters-origins.kdl` (20 origins) | 17 `by_origin` entries, the last `"other"`, and sums equal `net` totals |
 | `session/meters-per-command.ndjson` | the partition invariant (§4.3) holds exactly. `reset` has `captures:[]` and its own meters. |
 | `session/capture-artifacts.ndjson` | `init.capture_storage` is honoured. Step events carry previews. The `result.captures` paths are prefixed. The session `captures.ndjson` spans commands. |

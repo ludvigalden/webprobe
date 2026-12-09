@@ -208,8 +208,13 @@ the host. A value that was not measured is `null`, never `0`.
   lists the 16 largest origins by bytes in, then an `other` row;
   an origin that overlaps a secret reads `«redacted»`. `net` is `null`
   and `net_counted` is `"unavailable"` where the engine declares no
-  network counter (the light class today); otherwise `net_counted` is
-  `"cdp-network-events"`.
+  network counter (the firefox and webkit engines); otherwise
+  `net_counted` is `"cdp-network-events"`. Both classes count the same
+  way: `bytes_in` is the bytes the wire carried for each finished
+  request, headers included and compressed bodies at their encoded
+  size, so a page reads the same `requests` and `bytes_in` on light as
+  on full; `bytes_out` is built from each browser's own request
+  headers, which differ.
 - `http_step`: `{requests, bytes_in, bytes_out}` of the `http` steps,
   counted in webprobe's own client; zeros when there are none.
 
