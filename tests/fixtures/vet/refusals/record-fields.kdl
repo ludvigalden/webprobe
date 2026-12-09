@@ -1,0 +1,20 @@
+// Accepted: a record's fields compare under any operator, the whole
+// record under `expect-fields`, and a read that may bind a list
+// (`all=#true`) is the run's to judge.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        cls as=shift
+        expect "${shift.cls}" lt 0.25
+        overflow-x as=ov
+        expect "${ov.scroll-width}" le "${ov.client-width}"
+        expect-fields "${ov}" {
+            is scroll-width eq 300
+        }
+        box "css=li" as=boxes all=#true
+        expect "${boxes}" count-eq 3
+        http GET "https://a.test/api" as=api
+        expect "${api.status}" eq 200
+        print "shift ${shift.cls}"
+    }
+}

@@ -1,0 +1,9 @@
+// A `box` read without `all=#true` binds one record; the bare
+// reference stands as the expected operand here.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        box "css=#pill" as=pill
+        expect "44" eq "${pill}"
+    }
+}

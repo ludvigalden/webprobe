@@ -1,0 +1,9 @@
+// `overflow-x` binds a record of four widths and heights, never a
+// yes-or-no value.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        overflow-x as=ov
+        expect "${ov}" eq 0
+    }
+}

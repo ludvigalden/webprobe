@@ -487,7 +487,15 @@ list item equals at least one expected item (the candidate may be a
 scalar or a list; equality follows `eq`'s scalar semantics). Anything
 else over a list-typed operand, including `in`, is refused — at `vet`
 when the document shows it statically, otherwise at run time — by the
-code `list-compare-mode`; a list mode whose actual is not a list and a
+code `list-compare-mode`. The same holds for a record: a scalar operator
+over a bare record reference is refused, so compare one of its fields
+(`${shift.cls}`) or check the whole record under `expect-fields`. Vet
+sees the type of a reference to a read that always binds a list —
+`list`, `storage`, `console`, `stability`, `axe`, `lighthouse`,
+`cookies` without a name, and `html`, `style` and `box` with
+`all=#true` — or always binds one record — `cls`, `box`, `style`,
+`overflow-x`, `hit-test`, `natural`, `http` and `response` — and its
+refusal names the fields or the list's `${name.count}`; a list mode whose actual is not a list and a
 `count-eq` whose expected is not a nonnegative integer are refused as
 `list-operand-required` and `count-expected-invalid`. Every document
 needs at least one check, or a declared `purpose extract` with a required

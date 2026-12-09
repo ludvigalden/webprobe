@@ -47,7 +47,7 @@ expect "${jumps.count}" eq 0 label="nothing jumped but the caption box"
   horizontal axis, `scroll-height` against `client-height` for the
   vertical one. With a locator, `overflow-x "css=.carousel" as=ov`
   binds the same four fields for that scroll container. A comparison
-  against `${ov}` itself is an error at run time
+  against `${ov}` itself is refused at vet
   (`list-compare-mode`), and `expect-fields "${ov}"` checks one field
   per `is` row against a literal, such as `is scroll-width eq 300`.
 - **Design-token colours.** Compare the computed `color` or

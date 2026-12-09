@@ -1,0 +1,11 @@
+// A `style` read without `all=#true` binds one record whose fields are
+// the properties it read.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        style "css=h1" as=look {
+            props "color" "font-size"
+        }
+        expect "${look}" eq "rgb(0, 0, 0)"
+    }
+}

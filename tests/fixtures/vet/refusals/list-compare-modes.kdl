@@ -1,0 +1,14 @@
+// Accepted: a list compares under the list modes, by its length and
+// by one row's field.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=li.item" as=rows {
+            field name text
+        }
+        expect "${rows}" count-eq 2
+        expect "${rows}" contains-any "first"
+        expect "${rows.count}" ge 1
+        expect "${rows[0].name}" ne ""
+    }
+}

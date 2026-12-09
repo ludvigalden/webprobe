@@ -1,0 +1,17 @@
+// The other reads that always bind a list, each under a scalar
+// operator: on either side, and under `if`.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        storage local as=kept
+        expect "${kept}" contains "token"
+        console as=lines
+        if "${lines}" eq "" {
+            print "quiet"
+        }
+        cookies as=jar
+        expect "x" eq "${jar}"
+        box "css=li" as=boxes all=#true
+        expect "${boxes}" ne ""
+    }
+}
