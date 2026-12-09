@@ -37,8 +37,26 @@ tar -C "${CARGO_TARGET_DIR:-target}/$target/release" -czf "$work/$archive" webpr
 mkdir "$work/smoke"
 tar -C "$work/smoke" -xzf "$work/$archive"
 said="$("$work/smoke/webprobe" --version)"
-[ "$said" = "webprobe $version" ] ||
+# The binary names its commit after the version (build.rs): .g<12 hex>
+# after a version with build metadata, else +g<12 hex>. A checkout with
+# git must name its own HEAD.
+case "$version" in *+*) sep=.g ;; *) sep=+g ;; esac
+rest="${said#"webprobe $version"}"
+[ "$rest" != "$said" ] ||
   fail "$archive holds a webprobe that says: $said"
+if [ -n "$rest" ]; then
+  built="${rest#"$sep"}"
+  [ "$built" != "$rest" ] ||
+    fail "$archive holds a webprobe that says: $said"
+  printf '%s\n' "$built" | grep -Eqx '[0-9a-f]{12}' ||
+    fail "$archive holds a webprobe that says: $said"
+else
+  built=
+fi
+if head="$(git rev-parse HEAD 2>/dev/null)"; then
+  [ "$built" = "$(printf '%s' "$head" | cut -c1-12)" ] ||
+    fail "$archive holds a webprobe that says: $said, not commit $head"
+fi
 
 mkdir -p "$dir"
 mv "$work/$archive" "$dir/$archive"

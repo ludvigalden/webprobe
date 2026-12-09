@@ -2,7 +2,10 @@
 //! the browser manifest, and present relmap's version of the webprobe
 //! binary when relmap is found; without relmap the build still succeeds
 //! on the Cargo version. A relmap that is found but fails fails the
-//! build.
+//! build. The version the binary prints for `--version` also names the
+//! git commit built from, as SemVer build metadata, when the source
+//! tree is a git work tree; the presented version itself, which goes
+//! into cache keys and the JSON forms, stays free of it.
 
 use std::env;
 use std::fmt::Write as _;
@@ -22,17 +25,24 @@ fn main() {
     library();
     println!("cargo::rerun-if-env-changed=RELMAP_BIN");
     println!("cargo::rerun-if-env-changed=PATH");
-    let Some(relmap) = locate() else {
-        fallback("relmap was not found (set RELMAP_BIN or put relmap on PATH)");
-        return;
-    };
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let root = manifest.join("../..");
+    let root = fs::canonicalize(&root).unwrap_or(root);
+    watch_head(&root);
+    let Some(relmap) = locate() else {
+        fallback(
+            "relmap was not found (set RELMAP_BIN or put relmap on PATH)",
+            &root,
+        );
+        return;
+    };
     if !root.join("map").is_dir() || !root.join("changelog").is_dir() {
-        fallback("the source tree has no map/ and changelog/ for relmap to read");
+        fallback(
+            "the source tree has no map/ and changelog/ for relmap to read",
+            &root,
+        );
         return;
     }
-    let root = fs::canonicalize(&root).unwrap_or(root);
     watch(&root, &relmap);
 
     let output = Command::new(&relmap)
@@ -53,6 +63,9 @@ fn main() {
         "relmap version {COMPONENT} printed no single version: {presented:?}"
     );
     println!("cargo::rustc-env=WEBPROBE_PRESENTED_VERSION={presented}");
+    if let Some(named) = with_commit(presented, &root) {
+        println!("cargo::rustc-env=WEBPROBE_BUILD_VERSION={named}");
+    }
 }
 
 /// `RELMAP_BIN` when set and non-empty, nothing when set empty, else
@@ -80,8 +93,7 @@ fn executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
 }
 
-/// Rebuild when the declarations, relmap itself, or the commit the
-/// presented version is judged at change.
+/// Rebuild when the declarations or relmap itself change.
 fn watch(root: &Path, relmap: &Path) {
     for path in [
         root.join("map"),
@@ -90,26 +102,83 @@ fn watch(root: &Path, relmap: &Path) {
     ] {
         println!("cargo::rerun-if-changed={}", path.display());
     }
-    let git = root.join(".git");
-    let head = git.join("HEAD");
-    let Ok(text) = fs::read_to_string(&head) else {
-        return;
-    };
-    println!("cargo::rerun-if-changed={}", head.display());
-    if let Some(name) = text.trim().strip_prefix("ref: ") {
-        for path in [git.join(name), git.join("packed-refs")] {
-            if path.is_file() {
-                println!("cargo::rerun-if-changed={}", path.display());
-            }
+}
+
+/// Rebuild when the commit checked out changes: HEAD, its reflog (a
+/// pull that creates a ref packed away before moves no file else), the
+/// ref HEAD names, its directory and the packed refs, wherever git
+/// keeps them (in a linked work tree `.git` is a file).
+fn watch_head(root: &Path) {
+    let mut paths = vec![
+        git(root, &["rev-parse", "--git-path", "HEAD"]),
+        git(root, &["rev-parse", "--git-path", "logs/HEAD"]),
+        git(root, &["rev-parse", "--git-path", "packed-refs"]),
+    ];
+    if let Some(name) = git(root, &["symbolic-ref", "-q", "HEAD"]) {
+        let file = git(root, &["rev-parse", "--git-path", &name]);
+        paths.push(file.as_ref().and_then(|file| {
+            root.join(file)
+                .parent()
+                .map(|dir| dir.display().to_string())
+        }));
+        paths.push(file);
+    }
+    for path in paths.into_iter().flatten() {
+        let path = root.join(path);
+        if path.exists() {
+            println!("cargo::rerun-if-changed={}", path.display());
         }
     }
 }
 
-fn fallback(reason: &str) {
-    println!(
-        "cargo::warning={reason}; webprobe presents the Cargo version {}",
-        env::var("CARGO_PKG_VERSION").unwrap_or_default()
-    );
+/// `git <args>` in `root`: its first output line on success, nothing
+/// when git is missing, `root` is no work tree, or the command fails.
+fn git(root: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let line = text.lines().next()?.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// The commit `root` is at, as twelve hex digits: HEAD of the
+/// repository whose top level is `root` itself, never an enclosing
+/// one (a crate unpacked under `~/.cargo/registry` inside a dotfiles
+/// repository). It names HEAD and does not reflect uncommitted changes.
+fn commit(root: &Path) -> Option<String> {
+    let top = fs::canonicalize(git(root, &["rev-parse", "--show-toplevel"])?).ok()?;
+    if top != fs::canonicalize(root).ok()? {
+        return None;
+    }
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    let sha = head.get(..12)?;
+    sha.bytes()
+        .all(|b| b.is_ascii_hexdigit())
+        .then(|| sha.to_owned())
+}
+
+/// `version` with the commit `root` is at appended as SemVer build
+/// metadata: `+g<sha>`, or `.g<sha>` after metadata the version
+/// already has. Nothing when there is no commit to name.
+fn with_commit(version: &str, root: &Path) -> Option<String> {
+    let sha = commit(root)?;
+    let sep = if version.contains('+') { ".g" } else { "+g" };
+    Some(format!("{version}{sep}{sha}"))
+}
+
+fn fallback(reason: &str, root: &Path) {
+    let cargo = env::var("CARGO_PKG_VERSION").unwrap_or_default();
+    println!("cargo::warning={reason}; webprobe presents the Cargo version {cargo}");
+    if let Some(named) = with_commit(&cargo, root) {
+        println!("cargo::rustc-env=WEBPROBE_BUILD_VERSION={named}");
+    }
 }
 
 /// Write the carried library: one tool per manifest kind, one recipe per
