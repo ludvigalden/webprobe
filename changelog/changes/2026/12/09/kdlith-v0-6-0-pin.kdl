@@ -1,0 +1,11 @@
+change kdlith-v0-6-0-pin {
+    summary "Pin kdlith to the v0.6.0 release"
+    category changed
+    impact internal
+    touches "context.internal"
+    commit "2930e066a9c883378b9c7d9c990f53109a19592b"
+    detail """
+        The kdlith crates are pinned to the v0.6.0 release, revision 3df0fce9, with \
+        the docs naming it. Nothing in the schema, the reader or the digest changed.
+        """
+}
