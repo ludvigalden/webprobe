@@ -100,7 +100,9 @@ fn resolve_toolchain() -> Result<Toolchain, Failure> {
 impl Toolchain {
     /// The child's environment: empty but for a PATH built from the
     /// resolved tools' own directories, the HOME the toolchain caches
-    /// under, and the machine's package-store facts.
+    /// under, the machine's package-store facts, and how this host
+    /// reaches the registry (its proxy, the CA bundle that proxy needs,
+    /// and npm's own `npm_config_*` settings).
     fn program(&self, env: &[(&str, String)]) -> Program {
         let mut dirs: Vec<PathBuf> = Vec::new();
         for dir in [self.runner.parent(), self.node.parent()]
@@ -142,6 +144,14 @@ impl Toolchain {
             )
         {
             program = program.env(name, value);
+        }
+        for (name, value) in std::env::vars_os() {
+            let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+                continue;
+            };
+            if reaches_registry(name) {
+                program = program.env(name, value);
+            }
         }
         for (name, value) in env {
             program = program.env(*name, value);
@@ -359,4 +369,23 @@ pub(crate) fn lighthouse(
             format!("{LIGHTHOUSE_SPEC} exited {other:?}; {}", tail(&err)),
         )),
     }
+}
+
+/// Whether a variable of webprobe's own environment says how this host
+/// reaches the package registry: without them a runner behind a proxy,
+/// or a proxy that re-signs TLS, fails to resolve any package.
+fn reaches_registry(name: &str) -> bool {
+    const NAMES: [&str; 7] = [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "NODE_EXTRA_CA_CERTS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ];
+    NAMES.iter().any(|known| known.eq_ignore_ascii_case(name))
+        || name
+            .get(..11)
+            .is_some_and(|head| head.eq_ignore_ascii_case("npm_config_"))
 }

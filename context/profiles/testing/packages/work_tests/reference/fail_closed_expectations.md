@@ -60,7 +60,11 @@ command=`'s health wait is the same evidence: the run's serve record
   exit 4.
 - **External-tool audits never degrade.** An `axe` or `lighthouse`
   step resolves its pinned package through the global pnpm or npx at
-  run time — nothing is bundled — and a missing toolchain
+  run time — nothing is bundled; the runner gets a cleared environment
+  that keeps only how the host reaches the registry (`HTTP(S)_PROXY`,
+  `NO_PROXY`, `ALL_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`,
+  `SSL_CERT_DIR`, any `npm_config_*`) and the package caches — and a
+  missing toolchain
   (`node-toolchain-unavailable`), a tool that fails
   (`node-package-failed`) or a run past its deadline
   (`external-tool-timeout`) ends the run at exit 4 by name — and a

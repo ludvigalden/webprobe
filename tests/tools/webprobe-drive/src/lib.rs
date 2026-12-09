@@ -2438,6 +2438,13 @@ fn exec_case(
             .env("HOME", &home)
             .env("XDG_STATE_HOME", &state)
             .env("WEBPROBE_BROWSERS_HOME", browsers_home()?);
+        // How this host reaches the npm registry, for the audit steps
+        // whose runner resolves a package: its proxy and that proxy's CA.
+        for (name, value) in std::env::vars() {
+            if reaches_registry(&name) {
+                command.env(name, value);
+            }
+        }
         for (name, value) in &case.envs {
             command.env(name, value);
         }
@@ -5466,4 +5473,22 @@ fn hold_policy_run(
         .map_err(|e| format!("{binary}: {e}"))?;
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     Ok((output, stderr))
+}
+
+/// Whether a variable says how this host reaches the npm registry, the
+/// set the CLI hands its own node runner.
+fn reaches_registry(name: &str) -> bool {
+    const NAMES: [&str; 7] = [
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+        "NODE_EXTRA_CA_CERTS",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ];
+    NAMES.iter().any(|known| known.eq_ignore_ascii_case(name))
+        || name
+            .get(..11)
+            .is_some_and(|head| head.eq_ignore_ascii_case("npm_config_"))
 }
