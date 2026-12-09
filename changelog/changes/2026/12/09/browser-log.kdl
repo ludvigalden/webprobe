@@ -1,0 +1,11 @@
+change browser-log {
+    summary "Keep the browser's own output as a redacted logs/browser.log"
+    category added
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/lease" "pkg/rs/plan" \
+            "tests/tools/webprobe-cdp-spike" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-engine-spike" "tests/tools/webprobe-lease-fixtures" \
+            "tools/webprobe"
+    commit "a6e27f6d940c3b31f17c9e8c9e15a43d4389e2ef"
+    commit "56c5d41114d1abf913b08c020eb7103b8e61347c"
+}
