@@ -15,9 +15,10 @@ use crate::manifest::Case;
 /// Memory the blocker leaves free: below every class default, so no
 /// run can be admitted beside it.
 const BLOCKER_SLACK_MIB: u64 = 32;
-/// How long the blocker may wait for its own grant. A blocker that is
-/// not granted fails the case, never passes it.
-const BLOCKER_WAIT_MS: u64 = 10_000;
+/// How long the blocker may wait for its own grant: admission reads the
+/// host's real pressure, which sibling batches raise for a while. A
+/// blocker that is not granted fails the case, never passes it.
+const BLOCKER_WAIT_MS: u64 = 120_000;
 
 /// A grant held by the harness for the length of one run.
 pub(crate) struct Blocker {
