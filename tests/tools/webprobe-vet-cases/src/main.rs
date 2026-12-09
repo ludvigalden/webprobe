@@ -203,28 +203,39 @@ fn run_corpus(dir: &str, compat: Option<&str>, expect: Option<&str>) -> Result<b
         let want = golden.get(name.as_str()).copied();
         let verdict = match (outcome, want) {
             (_, None) => Err("the golden has no line for it".to_owned()),
-            (corpus::Outcome::WasiRefuses { exit, codes }, Some(want)) => {
-                // Known divergence: the golden's line is the native one
-                // and must still be the binary's pair; this target must
-                // refuse the `serve command=` it cannot probe.
-                let native = corpus::pair_of(want);
+            (corpus::Outcome::WasiRefuses { line, exit, codes }, Some(want)) => {
+                // The row asked for an execute bit this target cannot
+                // read. The golden's line is the native one and must
+                // still be the binary's pair. Where this target shows
+                // the same line the row agrees; otherwise it is the
+                // known divergence, and must be the native codes plus
+                // `serve-command-missing`.
+                let mut diverged: Vec<String> = Vec::new();
+                let native = corpus::pair_of(want).filter(|(nexit, ncodes)| {
+                    !want.contains(" ELIDED ")
+                        && corpus::disagrees(row, *nexit, ncodes).is_none()
+                        && {
+                            diverged = ncodes.clone();
+                            diverged.push("serve-command-missing".to_owned());
+                            diverged.sort();
+                            diverged.dedup();
+                            true
+                        }
+                });
                 match native {
-                    Some((nexit, ncodes))
-                        if !want.contains(" ELIDED ")
-                            && corpus::disagrees(row, nexit, &ncodes).is_none()
-                            && *exit == 2
-                            && codes.as_slice() == ["serve-command-missing"] =>
-                    {
-                        Ok(Some(
-                            "known divergence on WASI: no execute bit to read, so \
-                             `serve command=` is refused there; the golden holds the native \
-                             observation"
-                                .to_owned(),
-                        ))
+                    Some((nexit, ncodes)) if want == line && *exit == nexit && *codes == ncodes => {
+                        Ok(None)
                     }
+                    Some(_) if *exit == 2 && *codes == diverged => Ok(Some(
+                        "known divergence on WASI: no execute bit to read, so \
+                         `serve command=` is refused there; the golden holds the native \
+                         observation"
+                            .to_owned(),
+                    )),
                     _ => Err(format!(
-                        "WASI refuses with exit {exit} codes [{}]; the golden line is not \
-                         the native observation the binary agrees with",
+                        "WASI shows exit {exit} codes [{}]; the golden line is not the \
+                         native observation the binary agrees with, or is not it plus \
+                         `serve-command-missing`",
                         codes.join(",")
                     )),
                 }

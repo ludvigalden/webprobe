@@ -98,8 +98,13 @@ pub enum Outcome {
     Elided(String),
     /// A WASI-only divergence: the golden holds the native observation,
     /// and this target refuses where it accepts (the execute bit, which
-    /// its `std` cannot read). It carries what this target showed.
-    WasiRefuses { exit: i32, codes: Vec<String> },
+    /// its `std` cannot read). It carries what this target showed; the run
+    /// compares it with the golden's native line, which it may equal.
+    WasiRefuses {
+        line: String,
+        exit: i32,
+        codes: Vec<String>,
+    },
 }
 
 /// The rows of every `expect.txt` under `corpus`, in path order, and,
@@ -460,14 +465,15 @@ pub fn observe_row(row: &Row, std_fs: &dyn HostFs) -> Result<Outcome, String> {
     } else {
         observe_document(&setup, &text, &root, &noting, row)?
     };
+    let mut line = observation.line(&row.name, &root);
+    line = line.replace(row.base.0.to_string_lossy().as_ref(), row.base.1);
     if noting.executable.get() && cfg!(target_os = "wasi") {
         return Ok(Outcome::WasiRefuses {
+            line,
             exit: observation.exit,
             codes: observation.codes(),
         });
     }
-    let mut line = observation.line(&row.name, &root);
-    line = line.replace(row.base.0.to_string_lossy().as_ref(), row.base.1);
     Ok(Outcome::Observed {
         exit: observation.exit,
         codes: observation.codes(),

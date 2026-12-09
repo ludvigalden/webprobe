@@ -5,9 +5,9 @@
 # Native and WASI runs must both reproduce it, and each row's (exit,
 # codes) must be what its manifest says the binary returns; the messages
 # are the library's own and are not the binary's (see
-# tests/tools/webprobe-vet-cases). One known divergence: the two
-# `serve command=` rows are the native observation; on WASI, which
-# cannot read an execute bit, they must instead be refused as
+# tests/tools/webprobe-vet-cases). One known divergence: the line of
+# `accept/serve-command` is the native observation; on WASI, which
+# cannot read an execute bit, it must instead be refused as
 # `serve-command-missing`. Written by:
 #   webprobe-vet-cases --corpus tests/fixtures/vet --compat schema-compat
 bounds/cap-at-default.kdl exit=2 | KDLITH-BND012 <stdin>:2:5 wait-cap violates bound ms min 1001 max 5000 of WaitCap: ms holds 1000, outside the bound | needs []

@@ -364,12 +364,12 @@ that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
 refuses. 95 of the 579 rows are elided. One divergence is per target:
-the two `serve command=` rows (`refusals/serve-command-missing`,
-`accept/serve-command`) turn on an execute bit, which WASI's `std`
+`accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the
-WASI run must show that refusal (97 elided-or-divergent rows there, 482
-compared). The golden is written by running the runner without
+WASI run must show that refusal (96 skipped rows there, 483 compared).
+`refusals/serve-command-missing` asks for the bit too but refuses on both
+targets, so it is compared as agreeing. The golden is written by running the runner without
 `--expect`; a change to a row's verdict rewrites its line, which is
 reviewed like any fixture.
 

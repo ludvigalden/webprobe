@@ -1,0 +1,15 @@
+change vet-corpus-wasi {
+    summary "Run the whole vet corpus on WASI; cold vet misses its 150 ms target"
+    category added
+    impact none
+    touches "context.internal" "tests/tools/webprobe-vet-cases"
+    commit "01d7906b90f684561a6223912d4a2975a798da24"
+    detail """
+        webprobe.vet-corpus and webprobe.vet-wasi-corpus run every row of \
+        tests/fixtures/vet and schema-compat through the library natively and on \
+        wasm32-wasip1 under Node's WASI against one golden; 95 of 579 rows are elided \
+        with a stated reason, and each compared row's exit and codes equal the \
+        binary's expectation. A cold vet on WASI measures 300 to 500 ms in a release \
+        build against the 150 ms target, which is not met; schema compile dominates.
+        """
+}
