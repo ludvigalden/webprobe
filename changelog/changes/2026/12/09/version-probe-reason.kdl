@@ -1,0 +1,12 @@
+change version-probe-reason {
+    summary "Name why a browser install's version probe failed"
+    category changed
+    impact public
+    touches "tools/webprobe"
+    commit "ba5e8588b5b6f68c858e3defe34fadf15e3dc2f8"
+    detail """
+        `browser-install-unverifiable` now carries the probe's last stderr line, such \
+        as the shared library the loader could not find, instead of only its exit \
+        status.
+        """
+}

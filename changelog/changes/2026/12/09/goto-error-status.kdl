@@ -1,0 +1,13 @@
+change goto-error-status {
+    summary "Fail goto on an HTTP error page that carries a body, on the full class"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "5ff47d78600c4430b357a9ed2109ae11a99f48cc"
+    detail """
+        A navigation answered 4xx or 5xx with an HTML body passed on full, so a run \
+        could check content on a 404 page. It now fails `navigation-failed` naming the \
+        status, as light already did; a document whose status no browser could observe \
+        also fails.
+        """
+}

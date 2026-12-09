@@ -1,0 +1,13 @@
+change audit-registry-proxy {
+    summary "Resolve the axe and lighthouse packages through the host proxy and CA"
+    category fixed
+    impact public
+    touches "context" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "0894b321dbc2b7e7ad86b4e0e05647c9ebdf61fc"
+    detail """
+        The node runner of an audit step got a cleared environment, so behind a proxy, \
+        or a proxy that re-signs TLS, every package failed `node-package-failed`. It \
+        now keeps HTTP(S)_PROXY, NO_PROXY, ALL_PROXY, NODE_EXTRA_CA_CERTS, \
+        SSL_CERT_FILE, SSL_CERT_DIR and npm_config_* from webprobe's own environment.
+        """
+}
