@@ -1,4 +1,4 @@
-# A panic inside the run is an internal failure: the read copy and the
+# A panic inside the run is an internal failure: the
 # staged files are removed, run.json records exit 4, and the process
 # exits 4. The trigger is a document root whose path is not valid
 # UTF-8, which the run record cannot hold.

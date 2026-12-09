@@ -652,38 +652,11 @@ impl Runner<'_> {
         }
         let implicit_page = top.iter().any(|name| !PROBE_LEVEL.contains(&name.as_str()));
         let wrapper = webprobe_plan::wrap(text, &self.scope.names(), implicit_page);
-        // The read copy kdlith reads, in the session's root so the
-        // segment's imports resolve there.
-        let copy = self.root.join(format!(
-            ".webprobe-input-{}-{}.kdl",
-            self.tree.id(),
-            self.ordinal
-        ));
-        // The copy's slot discipline: the slot holds the path from
-        // before the file exists until after it is removed, and the
-        // run lock is never held across the read itself.
-        interrupt::lock(self.shared).read_copy = Some(copy.clone());
-        let read = stage(&copy, wrapper.as_bytes())
-            .map_err(|error| {
-                Failure::coded(
-                    Code::PersistenceFailed,
-                    format!("{}: {error}", copy.display()),
-                )
-            })
-            .and_then(|()| crate::document::read(&copy));
-        let reading = {
-            let removal = interrupt::lock(self.shared)
-                .read_copy
-                .take()
-                .map(|path| fs::remove_file(&path));
-            match removal {
-                Some(Err(error)) => Err(Failure::coded(
-                    Code::PersistenceFailed,
-                    format!("{}: {error}", copy.display()),
-                )),
-                _ => read,
-            }
-        };
+        // The wrapped segment is read in memory as a file of the
+        // session's root, shown as its persisted name, so its imports
+        // resolve there and no read copy is written.
+        let shown = format!("session/{name}");
+        let reading = crate::document::read_text(&wrapper, &shown, &self.root);
         let reading = match reading {
             Ok(reading) => reading,
             Err(failure) => return self.infra(id, failure, started),
@@ -773,14 +746,7 @@ impl Runner<'_> {
                 not_clean: !self.clean,
             });
         }
-        let shown = copy.to_string_lossy().into_owned();
-        let files = crate::host_files(&hosts, &|path: &str| {
-            if path == shown {
-                format!("session/{name}")
-            } else {
-                path.to_owned()
-            }
-        });
+        let files = crate::host_files(&hosts);
         if !files.is_empty()
             && let Err(failure) =
                 crate::run::record(self.shared, |provenance| provenance.add_host_files(files))
@@ -1720,17 +1686,6 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
             .mode(0o700)
             .create(dir)?;
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-/// Create the read copy kdlith reads.
-fn stage(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)

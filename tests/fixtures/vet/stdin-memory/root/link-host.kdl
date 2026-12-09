@@ -1,0 +1,7 @@
+probe "stdin-memory-link-host" {
+    class light
+    read-file "link/secret.txt" as=t
+    page {
+        expect "${t}" ne ""
+    }
+}

@@ -161,10 +161,19 @@ pub(crate) fn run(
     };
     crate::policy::hand_over(case, scratch)?;
 
+    // `root-unchanged=DIR`: the tree under DIR (relative to the case's
+    // directory) must come out of the run exactly as it went in.
+    let guarded = match case.option("root-unchanged") {
+        Some(path) => {
+            let root = dir.join(path);
+            Some((tree_state(&root)?, root))
+        }
+        None => None,
+    };
     let blocker = crate::lease::blocker(case, &ledger, scratch)?;
     let start = Instant::now();
     let output = if case.option("signal").is_some() {
-        crate::signal::run(command, case, &stdin, &cwd)?
+        crate::signal::run(command, case, &stdin)?
     } else {
         let hold = match case.option("stdin") {
             None => false,
@@ -204,6 +213,12 @@ pub(crate) fn run(
             &mut environment,
         );
         session_status_after(case, binary, &ledger, &mut environment);
+    }
+    if let Some((before, root)) = &guarded {
+        let after = tree_state(root)?;
+        for line in tree_differences(before, &after) {
+            environment.push(format!("{} changed by the run: {line}", root.display()));
+        }
     }
     check_ledger(verb, &ledger, &ledger_before, &mut environment)?;
     if case.option("ledger") == Some("relative") && cwd.join("ledger").exists() {
@@ -314,7 +329,7 @@ fn fed(mut command: Command, stdin: &[u8], binary: &Path, hold: bool) -> Result<
 }
 
 /// Copy the suite tree into `to`, keeping symlinks as symlinks, so the
-/// binary's read copy never lands in the committed tree.
+/// binary's own writes never land in the committed tree.
 pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
     make_dir(to)?;
     let entries = fs::read_dir(from).map_err(|error| format!("{}: {error}", from.display()))?;
@@ -548,6 +563,63 @@ fn snapshot(root: &Path) -> Result<Snapshot, String> {
     }
     entries.sort();
     Ok(Some(entries))
+}
+
+/// One entry of a tree's state: its kind, mode, size, content digest and
+/// modification time, so a rewrite with the same bytes still shows.
+type TreeState = std::collections::BTreeMap<PathBuf, String>;
+
+/// Every path under `root`, root included, with its kind, mode, size,
+/// sha256 and mtime in nanoseconds (a symlink: its target). Directories carry
+/// their mtime too, so an entry added and removed again shows.
+fn tree_state(root: &Path) -> Result<TreeState, String> {
+    use std::os::unix::fs::MetadataExt;
+    let mut state = TreeState::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let meta =
+            fs::symlink_metadata(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
+        let mtime = format!("{}.{:09}", meta.mtime(), meta.mtime_nsec());
+        let line = if meta.is_dir() {
+            let listed =
+                fs::read_dir(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            for entry in listed.filter_map(Result::ok) {
+                stack.push(entry.path());
+            }
+            format!("dir mode={:o} mtime={mtime}", meta.mode() & 0o7777)
+        } else if meta.file_type().is_symlink() {
+            let target =
+                fs::read_link(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            format!("link -> {}", target.display())
+        } else {
+            let bytes = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            format!(
+                "file size={} sha256={} mtime={mtime}",
+                bytes.len(),
+                sha256(&bytes)
+            )
+        };
+        state.insert(rel, line);
+    }
+    Ok(state)
+}
+
+fn tree_differences(before: &TreeState, after: &TreeState) -> Vec<String> {
+    let mut out = Vec::new();
+    for (path, was) in before {
+        match after.get(path) {
+            None => out.push(format!("removed {}", path.display())),
+            Some(now) if now != was => {
+                out.push(format!("{}: {was} became {now}", path.display()));
+            }
+            Some(_) => {}
+        }
+    }
+    for path in after.keys().filter(|path| !before.contains_key(*path)) {
+        out.push(format!("added {}", path.display()));
+    }
+    out
 }
 
 /// Vet consults no ledger: whatever stood at the case's ledger path,
@@ -965,8 +1037,9 @@ fn check_ids(verb: &str, state: &Path, ledger: &Path, problems: &mut Vec<String>
     }
 }
 
-/// Nothing the binary stages may outlive the run: no read copy in the
-/// suite copy and nothing in the private temporary directory.
+/// Nothing the binary stages may outlive the run: no `.webprobe-input-*`
+/// file in the suite copy (the binary reads documents in memory and
+/// writes none) and nothing in the private temporary directory.
 fn leftovers(suite: &Path, tmp: &Path, problems: &mut Vec<String>) -> Result<(), String> {
     let mut stack = vec![suite.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -975,7 +1048,10 @@ fn leftovers(suite: &Path, tmp: &Path, problems: &mut Vec<String>) -> Result<(),
             let name = entry.file_name();
             let kind = entry.file_type().map_err(|error| error.to_string())?;
             if name.to_string_lossy().starts_with(".webprobe-input-") {
-                problems.push(format!("read copy left behind: {}", entry.path().display()));
+                problems.push(format!(
+                    "a `.webprobe-input-*` file appeared: {}",
+                    entry.path().display()
+                ));
             } else if kind.is_dir() {
                 stack.push(entry.path());
             }

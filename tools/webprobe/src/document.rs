@@ -9,10 +9,13 @@ use webprobe_vet::schema::Schema;
 
 use crate::Failure;
 
-/// Read `entry` and the documents it imports under the built-in schema.
-pub(crate) fn read(entry: &Path) -> Result<Reading<Item>, Failure> {
+/// Read the stdin document `text`, held in memory, as a file of the
+/// root `root`, shown as `shown` in its sites.
+pub(crate) fn read_text(text: &str, shown: &str, root: &Path) -> Result<Reading<Item>, Failure> {
     let schema = Schema::builtin().map_err(Failure::infra)?;
-    schema.read_document(entry).map_err(Failure::infra)
+    schema
+        .read_text(text, shown, root, "")
+        .map_err(Failure::infra)
 }
 
 /// One provider manifest: its declarations, with the line each was

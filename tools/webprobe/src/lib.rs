@@ -39,7 +39,7 @@ use crate::interrupt::{Run, Shared};
 pub use crate::progress::{ProgressRouter, Unmapped, progress_event, queue_outcome};
 
 // The panic boundary below needs unwinding; an abort build would leave
-// the read copy and exit outside the exit table.
+// staged files and exit outside the exit table.
 #[cfg(panic = "abort")]
 compile_error!("webprobe must be built with panic = \"unwind\"");
 
@@ -740,6 +740,9 @@ pub(crate) fn deliver(
     verdict_exit(shared)
 }
 
+/// How a stdin document is named in its sites and in the run record.
+pub(crate) const STDIN: &str = "<stdin>";
+
 /// Decide the run in one locked step, so a signal finds either nothing
 /// decided or everything recorded. Returns the terminal's events and
 /// the messages for stderr.
@@ -751,11 +754,6 @@ pub(crate) fn decide(
     // The lease goes first: it ends the scope before the record names
     // the exit.
     let mut said = lease::release_lease(&mut run);
-    if let Some(copy) = run.read_copy.take()
-        && let Err(error) = input::remove_read_copy(&copy)
-    {
-        said.push(error.message);
-    }
     let (mut verdict, events) = match outcome {
         Ok(vetted) => (vetted.verdict, vetted.events),
         Err(failure) => {
@@ -1026,31 +1024,46 @@ pub(crate) fn vet_document(
     };
     let runid = tree.id().to_owned();
 
-    // Invalid UTF-8 has no header to scan; the reader reports it.
-    let text = std::str::from_utf8(&bytes).unwrap_or_default();
-    let (root, source) = input::document_root(root, text)?;
-    let copy = {
+    // Invalid UTF-8 has no header to scan and no text to read; it is
+    // refused below, where the reader's own code names it.
+    let utf8 = std::str::from_utf8(&bytes);
+    let (root, source) = input::document_root(root, utf8.unwrap_or_default())?;
+    {
         let mut run = interrupt::lock(shared);
-        let staged = input::read_copy(&root, &tree, &bytes, &mut run.read_copy).and_then(|copy| {
-            if let Some(provenance) = run.provenance.as_mut() {
-                provenance.set_root(&root, source.name(), &copy, &digest);
-                write_record(&tree, provenance)?;
+        let staged = match run.provenance.as_mut() {
+            Some(provenance) => {
+                provenance.set_root(&root, source.name());
+                write_record(&tree, provenance)
             }
-            Ok(copy)
-        });
-        staged.map_err(|f| observed(&mut run, f))?
+            None => Ok(()),
+        };
+        staged.map_err(|f| observed(&mut run, f))?;
+    }
+    let text = match utf8 {
+        Ok(text) => text,
+        Err(error) => {
+            let message = format!("{STDIN} is not valid UTF-8 at byte {}", error.valid_up_to());
+            let events = vec![Event::refusal(webprobe_vet::Refusal::new(
+                STDIN,
+                0,
+                0,
+                "KDLITH-SRC002",
+                message,
+            ))];
+            let verdict = refused(verb, 1, runid, &interrupt::lock(shared).limits);
+            return Ok((Vetted { events, verdict }, None));
+        }
     };
 
     let hooks = Hooks {
-        copy: &copy,
+        text,
         root: &root,
         providers: providers_flag.as_deref(),
-        shared,
         manifest: RefCell::new(None),
         failure: RefCell::new(None),
     };
     let request = webprobe_vet::VetRequest::new(text, &hooks, &root, &webprobe_vet::StdFs)
-        .with_origin(webprobe_vet::SiteOrigin::file("<stdin>"))
+        .with_origin(webprobe_vet::SiteOrigin::file(STDIN))
         .with_params(sets)
         .with_class(class)
         .with_engine(engine.vet())
@@ -1066,13 +1079,6 @@ pub(crate) fn vet_document(
         }
         Err(webprobe_vet::Fault::Infra(message)) => return Err(Failure::infra(message)),
         Err(fault) => return Err(Failure::infra(format!("vet: {fault:?}"))),
-    };
-    let display = |path: &str| {
-        if Path::new(path) == copy.as_path() {
-            "<stdin>".to_owned()
-        } else {
-            path.to_owned()
-        }
     };
     let Some(webprobe_vet::Accepted { plan, hosts, .. }) = report.accepted else {
         if report
@@ -1098,7 +1104,7 @@ pub(crate) fn vet_document(
         provenance.set_class(&class, source);
         provenance.set_purpose(plan.purpose().spelling());
         provenance.set_loop_iterations(plan.loop_iterations());
-        provenance.add_host_files(host_files(&hosts, &display));
+        provenance.add_host_files(host_files(&hosts));
     }
     let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
     let mut verdict = VerdictRecord::new(Exit::Pass)
@@ -1141,14 +1147,14 @@ pub(crate) fn vet_document(
     Ok((Vetted { events, verdict }, Some(accepted)))
 }
 
-/// What the binary answers vet's hooks with: the read copy on disk, the
-/// lease's budget probe and the provider manifest. A hook that fails
-/// keeps its failure here, since vet reports only that one did.
+/// What the binary answers vet's hooks with: the document's text, held
+/// in memory, the lease's budget probe and the provider manifest. A
+/// hook that fails keeps its failure here, since vet reports only that
+/// one did.
 struct Hooks<'a> {
-    copy: &'a Path,
+    text: &'a str,
     root: &'a Path,
     providers: Option<&'a Path>,
-    shared: &'a Shared,
     /// The manifest the provider check loaded, for the run.
     manifest: RefCell<Option<webprobe_provider::manifest::Manifest>>,
     failure: RefCell<Option<Failure>>,
@@ -1161,24 +1167,14 @@ impl Hooks<'_> {
 }
 
 impl webprobe_vet::Reader for Hooks<'_> {
-    /// Read the read copy the document was staged to, then remove it:
-    /// the reading holds its documents' text, so the copy is not needed
-    /// to lower it.
+    /// Read the stdin document from memory, anchored in the document
+    /// root as if it were a file there, so its imports resolve from the
+    /// root and never outside it. Nothing is written.
     fn read(&self, _source: &str) -> Option<webprobe_vet::Read> {
-        let read = document::read(self.copy);
-        {
-            let mut run = interrupt::lock(self.shared);
-            if let Some(path) = run.read_copy.take()
-                && let Err(failure) = input::remove_read_copy(&path)
-            {
-                self.fail(observed(&mut run, failure));
-                return None;
-            }
-        }
-        match read {
+        match document::read_text(self.text, STDIN, self.root) {
             Ok(reading) => Some(webprobe_vet::Read {
                 reading,
-                entry: self.copy.to_string_lossy().into_owned(),
+                entry: STDIN.to_owned(),
             }),
             Err(failure) => {
                 self.fail(failure);
@@ -1216,16 +1212,13 @@ impl webprobe_vet::ProviderCheck for Hooks<'_> {
 
 /// The run record's entries for the files the host reads took in: the
 /// read's verb and site, each file's path under the root and digest.
-pub(crate) fn host_files(
-    hosts: &webprobe_vet::host::HostReads,
-    display: &dyn Fn(&str) -> String,
-) -> Vec<serde_json::Value> {
+pub(crate) fn host_files(hosts: &webprobe_vet::host::HostReads) -> Vec<serde_json::Value> {
     let mut files = Vec::new();
     for read in hosts.reads() {
         for file in &read.files {
             files.push(serde_json::json!({
                 "verb": read.verb,
-                "site": format!("{}:{}:{}", display(&read.site.path), read.site.line, read.site.column),
+                "site": format!("{}:{}:{}", read.site.path, read.site.line, read.site.column),
                 "path": file.path,
                 "sha256": file.sha256,
             }));

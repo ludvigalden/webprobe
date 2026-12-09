@@ -39,9 +39,6 @@ pub(crate) struct Run {
     pub(crate) run_lock: Option<fs::File>,
     pub(crate) provenance: Option<input::Provenance>,
     pub(crate) limits: Vec<Limitation>,
-    /// The read copy while it exists. Whoever takes it removes it, so
-    /// the run and the watcher never both do.
-    pub(crate) read_copy: Option<PathBuf>,
     /// Temporary directories the run staged, removed by their owner or
     /// by the watcher.
     pub(crate) staged: Vec<PathBuf>,
@@ -131,7 +128,6 @@ pub(crate) fn install() -> Result<Shared, String> {
         run_lock: None,
         provenance: None,
         limits: Vec::new(),
-        read_copy: None,
         staged: Vec::new(),
         recorder: None,
         secrets: SecretVault::new(),
@@ -298,15 +294,9 @@ fn interrupt(shared: &Shared, signal: Signal) {
 }
 
 /// Release the lease, then remove what the run staged outside its run
-/// tree: the read copy and the staged directories. Returns what to tell
-/// the caller.
+/// tree: the staged directories. Returns what to tell the caller.
 pub(crate) fn release(run: &mut Run) -> Vec<String> {
-    let mut messages = crate::lease::release_lease(run);
-    if let Some(copy) = run.read_copy.take()
-        && let Err(error) = fs::remove_file(&copy)
-    {
-        messages.push(format!("persistence-failed: {}: {error}", copy.display()));
-    }
+    let messages = crate::lease::release_lease(run);
     for dir in std::mem::take(&mut run.staged) {
         // Staged directories hold copies only (the public schema text,
         // or an install's unpublished download); nothing live is lost.

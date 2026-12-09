@@ -33,8 +33,8 @@ lease-timeout          4     -      doc=light.kdl verb=run light=stub blocker=ye
 queued-run-ms-waits    4     -      doc=run-ms.kdl verb=run light=stub blocker=yes lease-timeout=1s granted=no outcome=timeout queued-min=1000 ticket-lock=yes stderr="lease-timeout"
 lease-timeout-zero     6     -      doc=light.kdl args="run --lease-timeout 0" runs=0
 lease-timeout-unit     6     -      doc=light.kdl args="run --lease-timeout 5h" runs=0
-queued-sigint          130   -      doc=light.kdl verb=run light=stub blocker=yes signal=INT at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGINT"
-queued-sigterm         143   -      doc=light.kdl verb=run light=stub blocker=yes signal=TERM at=stderr granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGTERM"
+queued-sigint          130   -      doc=light.kdl verb=run light=stub blocker=yes signal=INT at=stderr witness=130 granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGINT"
+queued-sigterm         143   -      doc=light.kdl verb=run light=stub blocker=yes signal=TERM at=stderr witness=143 granted=no outcome=none ticket-lock=yes run-json="interrupted by SIGTERM"
 granted-sigint         130   -      doc=full.kdl verb=run full=stub signal=INT at=stderr after="queue granted" granted=yes outcome=granted run-json="interrupted by SIGINT"
 granted-sigterm        143   -      doc=light.kdl verb=run light=stub signal=TERM at=stderr after="queue granted" granted=yes outcome=granted run-json="interrupted by SIGTERM"
 ledger-is-file         4     -      doc=light.kdl verb=run ledger=file granted=no outcome=none runs=0 stderr="ledger-unusable"

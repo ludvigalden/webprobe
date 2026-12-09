@@ -64,9 +64,9 @@ and `ureq`.
 
 `webprobe vet`, `webprobe run` and a session's per-command vet are one
 implementation: the binary stages the document (input persistence, the
-run tree, the read copy) and answers the library's hooks, and the
-library decides. The binary's hooks: the read copy read under the
-schema written to a private directory (`Reader`), `StdFs`, the lease's
+run tree) and answers the library's hooks, and the
+library decides. The binary's hooks: the stdin document read in memory
+under the built-in schema, anchored in the root (`Reader`), `StdFs`, the lease's
 budget probe (`BudgetSource`, asked only when a document reserves
 something), and the provider manifest (`ProviderCheck`); its policy
 is `VetPolicy::ALLOW_ALL`. An embedding host supplies its own, and the

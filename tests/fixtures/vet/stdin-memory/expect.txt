@@ -1,0 +1,23 @@
+# A stdin document is read in memory, anchored at the document root as if
+# it were a file there: no read copy is written, and the root comes out
+# of every invocation exactly as it went in (`root-unchanged=` compares
+# paths, sizes, digests and mtimes of the whole category directory).
+# Imports, host reads and `--set` still resolve against the root.
+# case                    exit  codes                          options
+vet-import-host-read       0    -                               doc=root/doc.kdl args="vet --root root" root-unchanged=. stdout="1 imports"
+run-import-host-read       0    -                               doc=root/doc.kdl args="run --root root --set label=given" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none root-unchanged=. run-field=host_files.0.site=~<stdin>:
+# An escape is refused as it is for a document read from a file, and the
+# refusal names the stdin document.
+import-escape              2    KDLITH-BND003,KDLITH-REF001     doc=root/import-escape.kdl args="vet --root root" root-unchanged=. stderr="<stdin>:3:12: KDLITH-BND003"
+host-path-escape           2    KDLITH-BND003                   doc=root/host-escape.kdl args="vet --root root" root-unchanged=. stderr="<stdin>:3:15: KDLITH-BND003"
+refusal-site               2    KDLITH-BND003                   doc=root/site.kdl args="vet --root root" root-unchanged=. stderr="<stdin>:5:14: KDLITH-BND003"
+# The same through a session segment, driven on the CDP stand-in; the
+# session's root is the case's directory.
+session-import-host-read.ndjson  0  -  verb=session wire=session-import-host-read.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 root-unchanged=. run-json="session/0001-"
+# Containment through a link inside the root: the in-memory anchoring
+# still refuses what a file there would be refused.
+link-import                2    KDLITH-LOC002,KDLITH-REF001                doc=root/link-import.kdl args="vet --root root" root-unchanged=.
+link-host-read             2    path-escapes-root               doc=root/link-host.kdl args="vet --root root" root-unchanged=.
+# The root named by the document's header, with no `--root`.
+header-root                0    -                               doc=header-root.kdl args=vet root-unchanged=. stdout="1 imports"
+session-init-root.ndjson   0    -                               verb=session wire=session-init-root.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 root-unchanged=.

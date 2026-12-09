@@ -25,6 +25,10 @@ The options are:
   all. `unset` is refused for a `verb=run` case, which would otherwise
   reach a default ledger root.
 - `runs=<n>` sets how many run directories must exist afterwards.
+- `root-unchanged=<dir>` requires the tree under `<dir>` (relative to
+  the manifest's directory) to come out of the run as it went in: the
+  same paths, kinds, sizes, sha256 digests and mtimes, so a file
+  written and removed again, or rewritten with the same bytes, fails.
 - `args="…"` replaces the command line.
 - `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
 - `env=NAME=VALUE` sets one more environment variable for the run, for
@@ -74,9 +78,7 @@ The options are:
   list it as `binary` with this case.
 - `signal=INT|TERM` sends that signal once the binary reaches the
   point `at=` names, observed in the process, never timed: `stdin`
-  (stdin stays open, so the read blocks), `read-copy` (the binary is
-  stopped once its read copy exists in the document root, signalled,
-  then continued), `stdout` or `stderr` (that stream is a pipe filled
+  (stdin stays open, so the read blocks), `stdout` or `stderr` (that stream is a pipe filled
   before the binary starts, so its first write blocks). The harness
   first checks that both signals are blocked in the binary, so the
   default action cannot answer for it. With `after=<text>` the held
@@ -257,7 +259,7 @@ its lock kept; while granted (held at the `queue granted` line, which
 is written only once the grant and its scope stand) they exit 130 and
 143 with the grant record deleted, its lock kept and its scope gone.
 
-After a signal no read copy may remain in the suite copy and nothing
+After a signal no staged file may remain in the suite copy and nothing
 in the private temporary directory; the run directory, when the run
 got far enough to create one, records the interrupted exit like any
 other.

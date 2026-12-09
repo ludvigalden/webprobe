@@ -1,9 +1,9 @@
 //! The stdin document's way in: a bounded read, the run record the run
-//! directory holds, the document root, and the root-anchored read copy.
+//! directory holds, and the document root.
 
 use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -307,9 +307,8 @@ impl Provenance {
         });
     }
 
-    pub(crate) fn set_root(&mut self, root: &Path, source: &str, copy: &Path, digest: &str) {
+    pub(crate) fn set_root(&mut self, root: &Path, source: &str) {
         self.value["root"] = json!({ "path": root, "source": source });
-        self.value["read_copy"] = json!({ "path": copy, "sha256": digest });
     }
 
     pub(crate) fn set_class(&mut self, class: &str, source: &str) {
@@ -478,7 +477,7 @@ pub(crate) fn document_root(
 
 /// The string argument of `probe`'s `root` child, when the document
 /// parses far enough to have one. A parse error is left for the reader
-/// to report against the read copy.
+/// to report.
 fn header_root(text: &str) -> Result<Option<Cow<'_, str>>, Failure> {
     let mut parser = Parser::new(text);
     let mut open: Vec<Cow<'_, str>> = Vec::new();
@@ -510,36 +509,4 @@ fn header_root(text: &str) -> Result<Option<Cow<'_, str>>, Failure> {
         }
     }
     Ok(found)
-}
-
-/// Create the copy of the input that kdlith reads, in the document
-/// root so imports resolve there. `slot` holds its path from the moment
-/// the file exists, so whoever empties the slot removes the copy: the
-/// run once the read ends or on any failure, the signal watcher on an
-/// interrupt. Its run-unique name keeps a copy left by a killed process
-/// out of every later run's resolution.
-pub(crate) fn read_copy(
-    root: &Path,
-    run: &RunTree,
-    bytes: &[u8],
-    slot: &mut Option<PathBuf>,
-) -> Result<PathBuf, Failure> {
-    let path = root.join(format!(".webprobe-input-{}.kdl", run.id()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|error| persisted(&format!("{}: {error}", path.display())))?;
-    *slot = Some(path.clone());
-    file.write_all(bytes)
-        .and_then(|()| file.sync_all())
-        .map_err(|error| persisted(&format!("{}: {error}", path.display())))?;
-    verify(&path, &sha256(bytes))?;
-    Ok(path)
-}
-
-/// Remove the read copy; a copy that cannot be removed fails the run.
-pub(crate) fn remove_read_copy(path: &Path) -> Result<(), Failure> {
-    fs::remove_file(path).map_err(|error| persisted(&format!("{}: {error}", path.display())))
 }

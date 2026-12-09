@@ -1,0 +1,11 @@
+// The root comes from the document's own header, not from `--root`.
+probe "stdin-memory-header" {
+    class light
+    root "root"
+    import "frags/check.kdl" as=c
+    read-file "data/note.txt" as=note
+    page {
+        include c.saved as=s
+        expect "${note}" contains "host"
+    }
+}
