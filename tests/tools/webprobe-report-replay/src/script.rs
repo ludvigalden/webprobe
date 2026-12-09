@@ -171,10 +171,18 @@ impl State {
             ["limit", "each-truncated", items] => self.run.declare(Limitation::EachTruncated {
                 items: number(items)?,
             }),
+            ["limit", "append-truncated", items] => self.run.declare(Limitation::AppendTruncated {
+                items: number(items)?,
+            }),
             ["limit", name] => self.run.declare(
                 Limitation::ALL
                     .into_iter()
-                    .filter(|limit| !matches!(limit, Limitation::EachTruncated { .. }))
+                    .filter(|limit| {
+                        !matches!(
+                            limit,
+                            Limitation::EachTruncated { .. } | Limitation::AppendTruncated { .. }
+                        )
+                    })
                     .find(|limit| limit.spelling() == *name)
                     .ok_or_else(|| format!("unknown limitation {name:?}"))?,
             ),

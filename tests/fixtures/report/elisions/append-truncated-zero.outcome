@@ -1,0 +1,3 @@
+# a truncation of zero rows declares nothing
+step ok expect
+limit append-truncated 0

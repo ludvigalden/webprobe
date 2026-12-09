@@ -206,6 +206,20 @@ codes! {
         "a `proxy` carrying a credential as a literal: userinfo in its url, or a `credentials=` that is not `${NAME}` of a secret `param`";
     IdentityImpersonationUnderLight => "identity-impersonation-under-light",
         "an `identity` whose `user-agent=` names \"Mozilla\" under `class light`, whose engine forbids such an agent and keeps its own";
+    AppendLimitMissing => "append-limit-missing",
+        "a `list` with `append-to=` and no `append-limit=`, so the accumulation has no bound";
+    AppendLimitRange => "append-limit-range",
+        "an `append-limit=` that is zero or above the loop ceiling";
+    AppendOutsideLoop => "append-outside-loop",
+        "a `list` with `append-to=` that stands in no `repeat` or `each`, or that has a `retry-until` between it and the loop that would own the accumulation";
+    AppendShape => "append-shape",
+        "a `list` with `append-to=` that has no `field` rows, or whose field set differs from another `list` appending to the same name";
+    AppendBoundMismatch => "append-bound-mismatch",
+        "`list` reads appending to one name that declare different `append-limit=`, `append-overflow=`, `secret=` or `save=` values";
+    AppendOptionOrphan => "append-option-orphan",
+        "an `append-limit=` or `append-overflow=` on a `list` that has no `append-to=`";
+    AppendOwnerSplit => "append-owner-split",
+        "`list` reads appending to one name that do not all stand in the same outermost `repeat` or `each`, so the accumulation would be recorded more than once";
 }
 
 impl fmt::Display for Code {

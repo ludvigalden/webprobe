@@ -1,0 +1,14 @@
+// `append-to=` without `append-limit=`: an accumulation is always bounded.
+probe "append-limit-missing" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 5 {
+            list "css=li.item" append-to=all {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

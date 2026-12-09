@@ -1,0 +1,5 @@
+fragment collect {
+    list "css=li.item" append-to=all append-limit=30 {
+        field "name" text
+    }
+}

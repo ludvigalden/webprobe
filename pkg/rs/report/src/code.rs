@@ -243,6 +243,8 @@ codes! {
         "an inline capture, or the inline captures together, exceeded the ceiling; save the capture instead";
     SourceUnavailable => "source-unavailable", Error, final,
         "the main document's response body could not be read from the browser";
+    AppendOverflow => "append-overflow", Error, final,
+        "a `list … append-to=` read would take its accumulation past `append-limit=`, and the overflow policy is `fail`";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

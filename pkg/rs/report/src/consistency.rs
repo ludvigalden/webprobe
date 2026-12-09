@@ -22,11 +22,12 @@ pub(crate) fn check(run: &Run) -> Result<(), Unclassifiable> {
             return Err(Unclassifiable::StepCell { step: index });
         }
     }
-    if run
-        .limitations()
-        .iter()
-        .any(|limit| matches!(limit, Limitation::EachTruncated { items: 0 }))
-    {
+    if run.limitations().iter().any(|limit| {
+        matches!(
+            limit,
+            Limitation::EachTruncated { items: 0 } | Limitation::AppendTruncated { items: 0 }
+        )
+    }) {
         return Err(Unclassifiable::Limitation);
     }
     Ok(())

@@ -1,0 +1,20 @@
+// A fragment accumulating under the caller's own name keeps its own
+// list: the caller's `all` holds the caller's rows under the caller's
+// bound, the fragment's `got.all` its own under its own.
+probe "append-catalog-fragments" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: caller and fragment both accumulate into all"
+    import "frags/append-own.kdl" as=own
+    page {
+        goto "/catalog"
+        repeat 2 {
+            list "css=li.item" append-to=all append-limit=8 {
+                field "name" text
+            }
+        }
+        include own.collect as=got
+        expect "${all}" count-eq 8 label="the caller's list"
+        expect "${got.all.count}" eq 12 label="the fragment's list"
+    }
+}

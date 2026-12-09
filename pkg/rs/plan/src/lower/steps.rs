@@ -7,7 +7,7 @@ use webprobe_kdl::Item;
 use super::{Header, Lowering};
 use crate::capability::{Capabilities, Capability};
 use crate::locator;
-use crate::policy::EVAL_TIMEOUT_MAX_MS;
+use crate::policy::{EVAL_TIMEOUT_MAX_MS, LOOP_ITERATIONS_MAX};
 use crate::refusal::Code;
 use crate::template;
 use crate::tree::{At, Scalar};
@@ -82,7 +82,13 @@ fn saveable(item: &Item) -> Option<(Option<bool>, bool, bool, &'static str)> {
         Item::Value(read) => facts(read.save, read.r#as.is_some(), read.secret, "value"),
         Item::HtmlRead(read) => facts(read.save, read.r#as.is_some(), read.secret, "html"),
         Item::AttrRead(read) => facts(read.save, read.r#as.is_some(), read.secret, "attr"),
-        Item::ListRead(read) => facts(read.save, read.r#as.is_some(), read.secret, "list"),
+        // An accumulation is a capture too: `save=` applies to it.
+        Item::ListRead(read) => facts(
+            read.save,
+            read.r#as.is_some() || read.append_to.is_some(),
+            read.secret,
+            "list",
+        ),
         Item::Eval(read) => facts(read.save, read.r#as.is_some(), read.secret, "eval"),
         _ => None,
     }
@@ -170,11 +176,56 @@ fn html_form(lowering: &mut Lowering<'_, '_>, at: At, read: &webprobe_kdl::types
     }
 }
 
+/// The options of `list … append-to=`: the bound is required, in
+/// 1..=the loop ceiling, and the options mean nothing without the name.
+/// Where the read stands and what the appenders of one name share are
+/// judged by the scope walk.
+fn append_form(lowering: &mut Lowering<'_, '_>, at: At, read: &webprobe_kdl::types::ListRead) {
+    let Some(name) = &read.append_to else {
+        for (given, option) in [
+            (read.append_limit.is_some(), "append-limit="),
+            (read.append_overflow.is_some(), "append-overflow="),
+        ] {
+            if given {
+                lowering.refuse(
+                    Code::AppendOptionOrphan,
+                    at,
+                    format!(
+                        "`list … {option}` without `append-to=`: there is no accumulation to bound"
+                    ),
+                );
+            }
+        }
+        return;
+    };
+    match read.append_limit {
+        None => lowering.refuse(
+            Code::AppendLimitMissing,
+            at,
+            format!(
+                "`list … append-to={}` names no `append-limit=`: an accumulation is always bounded",
+                name.as_str()
+            ),
+        ),
+        Some(limit) if limit == 0 || limit > LOOP_ITERATIONS_MAX => lowering.refuse(
+            Code::AppendLimitRange,
+            at,
+            format!(
+                "`append-limit={limit}` is outside 1..={LOOP_ITERATIONS_MAX}, the loop ceiling"
+            ),
+        ),
+        Some(_) => {}
+    }
+}
+
 /// Rules over a record's typed value.
 fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) {
     capture_save(lowering, at, item);
     if let Item::HtmlRead(read) = item {
         html_form(lowering, at, read);
+    }
+    if let Item::ListRead(read) = item {
+        append_form(lowering, at, read);
     }
     match item {
         Item::WaitAtLeast(wait) if wait.ms > header.wait_cap_ms => lowering.refuse(

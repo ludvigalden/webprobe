@@ -138,6 +138,16 @@ schema webprobe version="2" {
             field fields "optional<list<ListField>>"
             field limit "optional<U64>"
             field min "optional<U64>"
+            // `append-to=NAME` adds this read's rows to the accumulation
+            // NAME across the iterations of the enclosing `repeat` or
+            // `each`; `append-limit=` is its required bound (1..=10000)
+            // and `append-overflow=` (default `fail`) its policy past
+            // the bound. Plan-side rules refuse `append-limit=` or
+            // `append-overflow=` without `append-to=`, a missing bound,
+            // and a read outside a loop.
+            field append-to "optional<VarName>"
+            field append-limit "optional<U64>"
+            field append-overflow "optional<Overflow>"
         }
 
         object Count {
@@ -431,6 +441,9 @@ schema webprobe version="2" {
         field target arg=0
         field limit property=limit
         field min property=min
+        field append-to property=append-to
+        field append-limit property=append-limit
+        field append-overflow property=append-overflow
         field fields {
             from {
                 children field

@@ -124,6 +124,9 @@ pub enum Limitation {
     /// closed shadow root is never reachable, so its content is absent
     /// from the capture.
     ClosedShadowRootsUnreached,
+    /// `list … append-overflow=elide` dropped this many rows past its
+    /// `append-limit=`.
+    AppendTruncated { items: u64 },
 }
 
 impl Limitation {
@@ -144,11 +147,13 @@ impl Limitation {
             Limitation::ExternalRequestsUnrecorded => "external-requests-unrecorded",
             Limitation::CgroupV1Enforcement => "cgroup-v1-enforcement",
             Limitation::ClosedShadowRootsUnreached => "closed-shadow-roots-unreached",
+            Limitation::AppendTruncated { .. } => "append-truncated",
         }
     }
 
-    /// Every limitation kind; `EachTruncated` with no items.
-    pub const ALL: [Limitation; 14] = [
+    /// Every limitation kind; `EachTruncated` and `AppendTruncated` with no
+    /// items.
+    pub const ALL: [Limitation; 15] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::PopupsUnobservableOnLight,
@@ -163,6 +168,7 @@ impl Limitation {
         Limitation::ExternalRequestsUnrecorded,
         Limitation::CgroupV1Enforcement,
         Limitation::ClosedShadowRootsUnreached,
+        Limitation::AppendTruncated { items: 0 },
     ];
 }
 
@@ -171,6 +177,9 @@ impl fmt::Display for Limitation {
         match self {
             Limitation::EachTruncated { items } => {
                 write!(f, "each truncated: {items} items past limit")
+            }
+            Limitation::AppendTruncated { items } => {
+                write!(f, "append truncated: {items} rows past limit")
             }
             Limitation::SecretLiteralRefused => {
                 f.write_str("secret-literal-refused: input persisted verbatim")
@@ -374,6 +383,7 @@ const _: () = assert!(
         "mtls-not-over-quic",
         "each-truncated",
         "closed-shadow-roots-unreached",
+        "append-truncated",
         "secret-literal-refused",
         "branch",
         "aborted-page",

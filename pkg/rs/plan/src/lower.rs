@@ -378,7 +378,7 @@ fn lower_document(
             Purpose::Extract => (
                 Code::ExtractNoCapture,
                 "`purpose extract` needs a required capture site after expansion (a read with \
-                 `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them \
+                 `as=`, a `list` with `append-to=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none of them \
                  `optional`), so no run of it can capture anything",
             ),
         };
@@ -1238,7 +1238,7 @@ fn is_check_site(forest: &Forest<'_>, at: At) -> bool {
 }
 
 /// A required capture site: a content read with `as=` (see
-/// `program::CAPTURE_READS`), a `download`, a `screenshot as=` or an
+/// `program::CAPTURE_READS`), a `list` with `append-to=`, a `download`, a `screenshot as=` or an
 /// `http save-body=#true`. An `optional=#true`
 /// step never counts, since its absence is absorbed and a run that
 /// captured nothing would still pass.
@@ -1252,6 +1252,8 @@ fn is_capture_site(forest: &Forest<'_>, at: At) -> bool {
         "download" => true,
         "screenshot" => named("as"),
         "http" => matches!(node.prop("save-body"), Some(Scalar::Bool(true))),
+        // A `list … append-to=` accumulates a capture the loop binds.
+        "list" if named("append-to") => true,
         name => named("as") && crate::program::CAPTURE_READS.contains(&name),
     }
 }

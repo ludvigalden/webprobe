@@ -227,8 +227,11 @@ pub enum Step {
         limit: Option<u64>,
         /// `min=N`: fewer items than this is the step error
         /// `capture-below-min`. Unset, and `0`, make an empty list a
-        /// value.
+        /// value. It judges this read's own rows, never an accumulation.
         min: Option<u64>,
+        /// `append-to=`: this read's rows join an accumulation across
+        /// the iterations of the enclosing loop.
+        append: Option<Append>,
     },
     Count {
         site: Site,
@@ -924,12 +927,15 @@ impl Step {
             | Step::AttrRead {
                 optional, capture, ..
             }
-            | Step::ListRead {
-                optional, capture, ..
-            }
             | Step::Count {
                 optional, capture, ..
             } => !optional && capture.is_some(),
+            Step::ListRead {
+                optional,
+                capture,
+                append,
+                ..
+            } => !optional && (capture.is_some() || append.is_some()),
             _ => false,
         }
     }
@@ -990,6 +996,17 @@ impl TargetVerb {
             TargetVerb::Tap => "tap",
         }
     }
+}
+
+/// The accumulation a `list … append-to=` read joins: its name, its
+/// bound (`append-limit=`, vet-checked into `1..=10000`) and whether
+/// rows past the bound are elided (`append-overflow=elide`) or fail the
+/// step (the default).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Append {
+    pub to: String,
+    pub limit: u64,
+    pub elide: bool,
 }
 
 /// One `field` of a `list` read.
@@ -1789,6 +1806,11 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 .unwrap_or_default(),
             limit: read.limit,
             min: read.min,
+            append: read.append_to.as_ref().map(|to| Append {
+                to: to.as_str().to_owned(),
+                limit: read.append_limit.unwrap_or(0),
+                elide: read.append_overflow == Some(webprobe_kdl::types::Overflow::Elide),
+            }),
         },
         ("count", Some(Item::Count(read))) => Step::Count {
             site,

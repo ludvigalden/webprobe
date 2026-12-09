@@ -182,3 +182,26 @@ proxy-userinfo.kdl                   2    proxy-credentials-literal
 proxy-credentials-literal.kdl        2    proxy-credentials-literal
 proxy-credentials-plain-param.kdl    2    proxy-credentials-literal
 proxy-process-mismatch.kdl           2    process-option-mismatch
+# list append-to=NAME: an accumulation across the iterations of a loop,
+# bounded by a required append-limit= (1..=10000), in a repeat or each,
+# one shape and one bound per name, never over another binding.
+append-limit-missing.kdl             2    append-limit-missing
+append-limit-zero.kdl                2    append-limit-range
+append-limit-over-ceiling.kdl        2    append-limit-range
+append-outside-loop.kdl              2    append-outside-loop
+append-in-retry.kdl                  2    append-outside-loop
+append-rebinding-set.kdl             2    rebinding
+append-rebinding-list.kdl            2    rebinding
+append-rebinding-param.kdl           2    rebinding
+append-rebinding-as.kdl              2    rebinding
+append-shape-fields.kdl              2    append-shape
+append-shape-no-fields.kdl           2    append-shape
+append-bound-mismatch.kdl            2    append-bound-mismatch
+append-option-orphan.kdl             2    append-option-orphan
+append-bound-secret.kdl              2    append-bound-mismatch
+append-bound-save.kdl                2    append-bound-mismatch
+append-in-repeat-retry.kdl           2    append-outside-loop
+append-owner-split.kdl               2    append-owner-split
+append-fragment-top-level.kdl        2    append-outside-loop
+append-save-secret.kdl               2    capture-save-secret
+extract-append-optional.kdl          2    extract-no-capture,optional-not-applicable

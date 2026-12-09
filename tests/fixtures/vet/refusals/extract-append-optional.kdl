@@ -1,0 +1,14 @@
+// An `optional` read is no required capture, and a `list` takes no `optional`.
+probe "extract-append-optional" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the only capture site is optional"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" append-to=all append-limit=10 optional=#true {
+                field "name" text
+            }
+        }
+    }
+}

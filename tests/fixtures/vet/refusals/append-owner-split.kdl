@@ -1,0 +1,21 @@
+// Reads appending to one name stand in one outermost loop; two sibling
+// loops would each record the accumulation, the second one repeating
+// the rows of the first.
+probe "append-owner-split" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the appenders stand in sibling loops"
+    page {
+        goto "/catalog"
+        repeat 2 {
+            list "css=li.item" append-to=all append-limit=10 {
+                field "name" text
+            }
+        }
+        repeat 2 {
+            list "css=li.more" append-to=all append-limit=10 {
+                field "name" text
+            }
+        }
+    }
+}

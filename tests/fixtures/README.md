@@ -73,6 +73,13 @@ The options are:
   events right after its first `Network.enable` answer: `mixed` is five
   counted requests (one failed, 3300 bytes in) beside an ignored data
   URL; `origins` is twenty origins of 10 to 200 bytes in.
+- `pages=catalog` makes the CDP stand-in serve a paginated catalog
+  (with `light=cdpstub`): three pages of four `li.item` rows, an
+  `a.next` link on the first two, one item listed on two pages, and a
+  node click on the link turns the page. It answers only the exact
+  script shapes the light class's css floor sends, so the document uses
+  `css=` locators; the full class's real browser runs the same
+  documents in the drive suite.
 - `witness=<pair>` or `witness=<code>` marks the vet case that
   constructs a precedence pair or reaches an exit row; the ledger must
   list it as `binary` with this case.
@@ -409,7 +416,7 @@ elision duration-wait <ms> reason=R     # declared on the step above
 elision optional-miss <code>
 elision eval [init-script] reason=R
 cell run|bail|infra <key=value>...      # cells are numbered from 0
-limit <limitation> | limit each-truncated <items>
+limit <limitation> | limit each-truncated <items> | limit append-truncated <items>
 usage | refused | infra <code> | interrupted <code> | leak <hits>
 note <kind> <text...>                   # flow queue lease class net locator console cdp driver
 progress queue position <n> [ahead=L/P/C,...] [budget=B]   # `_` in B is a space

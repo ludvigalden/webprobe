@@ -1,0 +1,14 @@
+// A fragment is judged on its own: one that appends at its top level
+// stands in no loop of its own, whatever loop includes it.
+probe "append-fragment-top-level" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the fragment appends outside any loop"
+    import "frags/append-top.kdl" as=pages
+    page {
+        goto "/catalog"
+        repeat 3 {
+            include pages.collect as=got
+        }
+    }
+}

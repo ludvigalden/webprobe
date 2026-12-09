@@ -73,6 +73,17 @@ page that changed shape is never a quiet success. Without `min=`, zero
 is still a value. Checks may stand beside the captures and can fail
 them, but never count as one.
 
+For a paginated list, accumulate the pages into one list: inside a
+`repeat`, write `list "<rows>" append-to=all append-limit=<n> { field
+... }`, then step to the next page with the `next-page` fragment of
+`link_follow_patterns.kdl` and end the loop with `until
+"${step.more}" lt 1`. The `repeat` count is the page bound and
+`append-limit` the row bound (required, at most 10,000); past it the
+default `append-overflow=fail` stops the run with `append-overflow`,
+and `elide` keeps the first rows and declares the cut. `min=` on that
+`list` applies to each page, so check the total after the loop with
+`expect "${all}" count-eq <n>`. `${all}` is readable after the loop.
+
 ## Locators
 
 - `count` and `list` accept any number of matches, including zero.

@@ -1,0 +1,26 @@
+// The accumulation belongs to the outermost loop around its read: two
+// passes of the whole catalog land in one list of 24 rows, recorded
+// once when the outer loop ends.
+probe "append-catalog-nested" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the accumulation carries across outer iterations"
+    page {
+        repeat 2 {
+            goto "/catalog"
+            repeat 6 {
+                list "css=li.item" append-to=all append-limit=30 {
+                    field "name" text
+                }
+                count "css=a.next" as=more
+                if "${more}" gt 0 {
+                    attr "css=a.next" "data-to" as=to
+                    click "css=a.next"
+                    wait "css=#page-${to}" attached
+                }
+                until "${more}" lt 1
+            }
+        }
+        expect "${all}" count-eq 24 label="two passes of twelve rows"
+    }
+}

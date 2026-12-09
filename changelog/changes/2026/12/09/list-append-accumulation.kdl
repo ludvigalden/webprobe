@@ -1,0 +1,10 @@
+change list-append-accumulation {
+    summary "Accumulate a paginated list across loop iterations with append-to"
+    category added
+    impact public
+    touches "context" "context.internal" "pkg/rs/plan" "pkg/rs/report" \
+            "pkg/rs/webprobe-kdl" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-fixtures" "tests/tools/webprobe-report-replay" \
+            "tools/webprobe"
+    commit "d307cda36275c97cb401629b20a43120aede1999"
+}

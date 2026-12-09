@@ -240,7 +240,12 @@ pub fn run() -> ExitCode {
                 .options
                 .iter()
                 .find_map(|o| o.strip_prefix("limits="))
-                .map(|limits| limits.split(',').map(str::to_owned).collect())
+                .map(|limits| {
+                    limits
+                        .split(',')
+                        .map(|limit| limit.replace('~', " "))
+                        .collect()
+                })
                 .unwrap_or_default(),
             serves: row
                 .options

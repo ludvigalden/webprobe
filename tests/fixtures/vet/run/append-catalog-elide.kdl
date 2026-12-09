@@ -1,0 +1,25 @@
+// The bound passed under `append-overflow=elide`: the accumulation
+// stops at ten rows, the two it dropped are declared as the limitation
+// `append truncated: 2 rows past limit`, and the run passes.
+probe "append-catalog-elide" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the bound is crossed on the third page"
+    page {
+        goto "/catalog"
+        repeat 6 {
+            list "css=li.item" append-to=all append-limit=10 append-overflow=elide {
+                field "name" text
+                field "sku" attr "data-sku"
+            }
+            count "css=a.next" as=more
+            if "${more}" gt 0 {
+                attr "css=a.next" "data-to" as=to
+                click "css=a.next"
+                wait "css=#page-${to}" attached
+            }
+            until "${more}" lt 1
+        }
+        expect "${all}" count-eq 10 label="the accumulation stopped at its bound"
+    }
+}

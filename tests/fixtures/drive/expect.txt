@@ -1051,3 +1051,11 @@ exec-identity-contexts-full      mode=exec doc=identity-contexts class=full exit
 exec-proxy-light                 mode=exec doc=proxy class=light exit=0 serves=1 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1
 exec-proxy-bypass-light          mode=exec doc=proxy-bypass class=light exit=3 codes=navigation-failed records=expect:20|ok,goto:21|error serves=2 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1
 exec-proxy-bypass-full           mode=exec doc=proxy-bypass class=full exit=3 codes=navigation-failed records=expect:20|ok,goto:21|error serves=2 secret=fixture-proxy-user:fixture-proxy-pass-1,fixture-proxy-pass-1 args=--set-env,login=FIXTURE_PROXY_LOGIN env=FIXTURE_PROXY_LOGIN:fixture-proxy-user:fixture-proxy-pass-1
+exec-append-full-light             mode=exec doc=append-full class=light exit=0 serves=1
+exec-append-full-full              mode=exec doc=append-full class=full exit=0 serves=1
+exec-append-fail-light             mode=exec doc=append-fail class=light exit=3 serves=1 codes=append-overflow
+exec-append-fail-full              mode=exec doc=append-fail class=full exit=3 serves=1 codes=append-overflow
+exec-append-elide-light            mode=exec doc=append-elide class=light exit=0 serves=1 limits=append~truncated:~2~rows~past~limit
+exec-append-elide-full             mode=exec doc=append-elide class=full exit=0 serves=1 limits=append~truncated:~2~rows~past~limit
+exec-append-next-page-light        mode=exec doc=append-next-page class=light exit=0 serves=1
+exec-append-next-page-full         mode=exec doc=append-next-page class=full exit=0 serves=1

@@ -88,3 +88,10 @@ identity-invalid
 proxy-invalid
 proxy-credentials-literal
 identity-impersonation-under-light
+append-limit-missing
+append-limit-range
+append-outside-loop
+append-shape
+append-bound-mismatch
+append-option-orphan
+append-owner-split

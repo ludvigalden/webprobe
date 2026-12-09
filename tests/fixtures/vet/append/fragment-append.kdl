@@ -1,0 +1,13 @@
+// Accepted: a fragment that holds its own loop accumulates in its own
+// scope and exports the accumulation with the rest of its bindings.
+probe "append-fragment" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: the fragment's accumulation is the capture"
+    import "frags/append-pages.kdl" as=pages
+    page {
+        goto "/catalog"
+        include pages.collect as=got
+        expect "${got.all.count}" eq 3
+    }
+}

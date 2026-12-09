@@ -96,7 +96,10 @@ pub(crate) fn arrange(
                 stub,
                 None,
                 arranged.trace.as_deref(),
-                case.option("net"),
+                Traffic {
+                    net: case.option("net"),
+                    pages: case.option("pages"),
+                },
             )?),
             // The same stand-in answering the verified light build's
             // version line, so a full-declared run resolves a lightpanda
@@ -106,7 +109,10 @@ pub(crate) fn arrange(
                 stub,
                 Some("chromium-light"),
                 arranged.trace.as_deref(),
-                case.option("net"),
+                Traffic {
+                    net: case.option("net"),
+                    pages: case.option("pages"),
+                },
             )?),
             _ => None,
         };
@@ -156,7 +162,16 @@ pub(crate) fn arrange(
         // A launched install needs the CDP stand-in; an install the run
         // never launches keeps the shell stand-in.
         let source = if cdp {
-            cdp_stub(scratch, stub, None, None, case.option("net"))?
+            cdp_stub(
+                scratch,
+                stub,
+                None,
+                None,
+                Traffic {
+                    net: case.option("net"),
+                    pages: case.option("pages"),
+                },
+            )?
         } else {
             stubs.join(stub)
         };
@@ -242,7 +257,16 @@ fn relmap(
     ] {
         let request = format!("webprobe-browsers.{tool}");
         let pin = pinned_artifact(kind)?;
-        let binary = cdp_stub(scratch, stub, None, trace, None)?;
+        let binary = cdp_stub(
+            scratch,
+            stub,
+            None,
+            trace,
+            Traffic {
+                net: None,
+                pages: None,
+            },
+        )?;
         let bytes = fs::read(&binary).map_err(|e| format!("{}: {e}", binary.display()))?;
         let mut sha256 = crate::run::sha256(&bytes);
         let mut fetch_sha256 = pin.sha256.clone();
@@ -414,6 +438,15 @@ fn override_path(
     }
 }
 
+/// What a stand-in serves beyond the launch proof: `net=` synthetic
+/// network traffic, and `pages=` a page set it answers reads and clicks
+/// from (`catalog`: three paginated pages of four items).
+#[derive(Clone, Copy)]
+struct Traffic<'a> {
+    net: Option<&'a str>,
+    pages: Option<&'a str>,
+}
+
 /// The CDP stand-in for `stub` (`chrome`/`lightpanda`): a wrapper
 /// re-executing this tool in stand-in mode, staged in the case's
 /// scratch. `mode` overrides the stand-in mode the stub name picks.
@@ -422,7 +455,7 @@ fn cdp_stub(
     stub: &str,
     mode: Option<&str>,
     trace: Option<&Path>,
-    net: Option<&str>,
+    served: Traffic<'_>,
 ) -> Result<PathBuf, String> {
     let dir = scratch.join("cdp");
     make_dir(&dir)?;
@@ -443,8 +476,11 @@ fn cdp_stub(
     let trace = trace.map_or_else(String::new, |path| {
         format!(" --webprobe-fixture-trace={}", path.display())
     });
-    let traffic = net.map_or_else(String::new, |mode| {
+    let traffic = served.net.map_or_else(String::new, |mode| {
         format!(" --webprobe-fixture-net={mode}")
+    });
+    let traffic = served.pages.map_or(traffic.clone(), |site| {
+        format!("{traffic} --webprobe-fixture-pages={site}")
     });
     fs::write(
         &path,

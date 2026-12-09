@@ -1,0 +1,18 @@
+// Every read appending to one name yields the same field set.
+probe "append-shape-fields" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        repeat 3 {
+            list "css=li.item" append-to=all append-limit=10 {
+                field "name" text
+                field "sku" attr "data-sku"
+            }
+            list "css=li.more" append-to=all append-limit=10 {
+                field "name" text
+            }
+        }
+        expect "${all}" count-eq 3
+    }
+}

@@ -1,0 +1,8 @@
+fragment collect {
+    repeat 3 {
+        list "css=li.item" append-to=all append-limit=30 {
+            field "name" text
+        }
+        click "css=a.next"
+    }
+}

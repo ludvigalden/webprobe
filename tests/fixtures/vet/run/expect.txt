@@ -221,3 +221,18 @@ proxy-env-malformed     6     -      doc=proxy-record.kdl args="run --set-env lo
 proxy-env-and-set       6     -      doc=proxy-record.kdl args="run --set login=fixture-user:fixture-not-a-secret --set-env login=FIXTURE_PROXY_LOGIN" env=FIXTURE_PROXY_LOGIN=fixture-user:fixture-other-fake verb=run full=cdpstub granted=no outcome=none stderr="both bind login" secret-absent=fixture-not-a-secret
 proxy-env-short         6     -      doc=proxy-record.kdl args="run --set-env login=FIXTURE_PROXY_LOGIN" env=FIXTURE_PROXY_LOGIN=a:b verb=run full=cdpstub granted=no outcome=none stderr="--set-env login binds a secret of 3 bytes"
 proxy-missing-credential 6   -      doc=proxy-record.kdl args="run" verb=run full=cdpstub granted=no outcome=none stderr="login"
+
+# list append-to=NAME across a paginated catalog (`pages=catalog`: the
+# stand-in answers the css floor's reads from three pages of four items,
+# a next link on the first two, one item on two pages, and a node click
+# on the link turns the page). The light class only: the full class's
+# coordinate click is a real browser's, and the drive suite runs the
+# same documents there.
+append-catalog         0     -      doc=append-catalog.kdl verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none stdout="captures: 8 executed" run-field=captures_executed=8
+append-catalog-include 0     -      doc=append-catalog-include.kdl verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none stdout="captures: 10 executed" run-field=captures_executed=10
+append-catalog-fail    3     append-overflow  doc=append-catalog-fail.kdl args="run --format ndjson" verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none stdout-lacks="append all:"
+append-catalog-elide   0     -      doc=append-catalog-elide.kdl verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none stdout="append truncated: 2 rows past limit" run-json="append truncated: 2 rows past limit"
+append-catalog-secret  0     -      doc=append-catalog-secret.kdl verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none secret-absent="Widget H"
+append-catalog-nested  0     -      doc=append-catalog-nested.kdl verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none
+append-catalog-each    0     -      doc=append-catalog-each.kdl verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none
+append-catalog-fragments 0   -      doc=append-catalog-fragments.kdl verb=run light=cdpstub pages=catalog granted=yes outcome=granted source=override launched=yes inuse=none

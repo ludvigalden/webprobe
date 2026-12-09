@@ -1,0 +1,17 @@
+// A `retry-until` polls one state; a poll is not an iteration, so its
+// body may not append (each poll would add the same rows again).
+probe "append-in-retry" {
+    class light
+    base "https://shop.example"
+    page {
+        goto "/catalog"
+        retry-until every-ms=100 max=5 {
+            list "css=li.item" append-to=all append-limit=10 {
+                field "name" text
+            }
+            count "css=li.item" as=n
+            until "${n}" ge 3
+        }
+        expect "${n}" ge 3
+    }
+}

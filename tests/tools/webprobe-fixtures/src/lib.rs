@@ -453,7 +453,7 @@ fn one(
         return library::one(suite, case, dir);
     }
     if case.category == contract::CATEGORY {
-        return contract::one(suite, case);
+        return contract::one(suite, schema, case);
     }
     if case.category == jar::CATEGORY {
         return jar::one(suite, case);

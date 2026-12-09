@@ -28,6 +28,7 @@ use webprobe_report::{Cell, SECRET_FLOOR, SecretSource, SecretVault, SkipReason}
 use crate::interrupt::Shared;
 use crate::{Failure, Vetted};
 
+mod append;
 mod capture;
 pub(crate) mod external;
 pub(crate) mod jar;
@@ -441,6 +442,26 @@ impl Scalar {
     }
 }
 
+/// One accumulation `list … append-to=` builds across a loop: its bound
+/// and what it has shed, the field order its first row set, and the
+/// step it reports under.
+#[derive(Clone, Debug)]
+struct Appending {
+    limit: u64,
+    elide: bool,
+    /// Rows dropped past the bound, under `append-overflow=elide`.
+    elided: u64,
+    /// The first appending read's field order: every row is written in
+    /// it, so the accumulation is one shape whatever order a read
+    /// listed its fields in.
+    order: Option<Vec<String>>,
+    secret: bool,
+    save: Option<bool>,
+    site: Site,
+    /// How many frames enclosed the loop that opened it.
+    depth: usize,
+}
+
 /// One row of a captured list: a scalar, or a record of named fields.
 #[derive(Clone, Debug)]
 enum Row {
@@ -654,6 +675,7 @@ pub(crate) fn execute(
         events: Vec::new(),
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
+        appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
         cell: None,
@@ -829,6 +851,7 @@ pub(crate) fn execute_segment(
         events: Vec::new(),
         scopes: vec![seeded],
         secret_names,
+        appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
         cell: None,
@@ -946,6 +969,8 @@ struct Interp<'a, 'p> {
     scopes: Vec<BTreeMap<String, Val>>,
     /// The names bound secret, whatever marked them so.
     secret_names: BTreeSet<String>,
+    /// The accumulations `list … append-to=` builds, by name.
+    appends: BTreeMap<String, Appending>,
     vault: SecretVault,
     /// The label segments every step path inside carries: group labels
     /// and loop iterations.
@@ -2439,6 +2464,26 @@ impl Interp<'_, '_> {
                         format!("the `{}` read produced {got}, below `min={min}`", info.name)
                     };
                     return self.error_flow(detail, &info, Code::CaptureBelowMin, message);
+                }
+                // A read that appends joins the loop's accumulation
+                // first: past the bound it fails here, before any
+                // capture of this page's rows claims to have bound.
+                if let (
+                    Step::ListRead {
+                        append: Some(append),
+                        ..
+                    },
+                    Val::List(rows),
+                ) = (step, &value)
+                {
+                    if info.secret
+                        && let Some(why) = below_floor(&append.to, &value)
+                    {
+                        return self.short_secret(detail, &info, started, why);
+                    }
+                    if let Err(message) = self.append_page(append, rows) {
+                        return self.error_flow(detail, &info, Code::AppendOverflow, message);
+                    }
                 }
                 let rendered = value.render();
                 // An `html` read bound to nothing still prints its value:
@@ -4565,6 +4610,7 @@ impl Interp<'_, '_> {
             taken = limit;
         }
         let mut flow = Flow::Next;
+        let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
         for (at, row) in rows.into_iter().take(taken).enumerate() {
             self.bind_loop(item, index, at, Val::Row(row));
@@ -4583,11 +4629,13 @@ impl Interp<'_, '_> {
                 }
                 Err(failure) => {
                     self.scopes.pop();
+                    self.drop_appends(&appending);
                     return Err(failure);
                 }
             }
         }
         self.scopes.pop();
+        self.settle_appends(&appending, &flow)?;
         Ok(flow)
     }
 
@@ -4607,6 +4655,7 @@ impl Interp<'_, '_> {
         };
         let mut flow = Flow::Next;
         let mut held = until.is_none();
+        let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
         for at in 0..*times {
             if let Some(frame) = self.scopes.last_mut() {
@@ -4630,6 +4679,7 @@ impl Interp<'_, '_> {
                 }
                 Err(failure) => {
                     self.scopes.pop();
+                    self.drop_appends(&appending);
                     return Err(failure);
                 }
             }
@@ -4675,6 +4725,7 @@ impl Interp<'_, '_> {
         if until.is_some() && held {
             self.escape(frame, index.as_deref());
         }
+        self.settle_appends(&appending, &flow)?;
         Ok(flow)
     }
 
@@ -4764,6 +4815,9 @@ impl Interp<'_, '_> {
             site.line
         ));
         self.scopes.push(BTreeMap::new());
+        // A fragment is a scope of its own: the accumulations of the
+        // caller are not its, and a name it accumulates is its own.
+        let caller_appends = std::mem::take(&mut self.appends);
         let mut seeded = true;
         for (name, value) in inputs {
             match self.operand(value) {
@@ -4772,6 +4826,7 @@ impl Interp<'_, '_> {
                     let detail = self.detail(&info);
                     if let Err(failure) = self.error_flow(detail, &info, Code::UnsetVariable, why) {
                         self.scopes.pop();
+                        self.appends = caller_appends;
                         self.flow_note(format!("include exit: {fragment} (line {})", site.line));
                         return Err(failure);
                     }
@@ -4786,6 +4841,7 @@ impl Interp<'_, '_> {
             Ok(Flow::Abort(Abort::Error))
         };
         let frame = self.scopes.pop().unwrap_or_default();
+        self.appends = caller_appends;
         if let Some(export) = export {
             self.bind(export, Val::Namespace(frame), None);
         }
@@ -5638,8 +5694,9 @@ fn save_of(step: &Step) -> Option<bool> {
         | Step::ElementRead { save, .. }
         | Step::HtmlRead { save, .. }
         | Step::AttrRead { save, .. }
-        | Step::ListRead { save, .. }
         | Step::Eval { save, .. } => *save,
+        // On an appending read `save=` belongs to the accumulation.
+        Step::ListRead { save, append, .. } => save.filter(|_| append.is_none()),
         _ => None,
     }
 }

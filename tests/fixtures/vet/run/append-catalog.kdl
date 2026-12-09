@@ -1,0 +1,30 @@
+// A paginated scrape against the stand-in's catalog (three pages of
+// four, a `next` link on the first two, one item on two pages): the
+// `list` of each page appends to `all` across the `repeat`, and the
+// loop ends on the page with no next link. The accumulation holds all
+// twelve rows, the shared item twice.
+probe "append-catalog" {
+    class light
+    base "https://shop.example"
+    purpose extract reason="fixture: three pages accumulate into one list"
+    page {
+        goto "/catalog"
+        repeat 6 {
+            list "css=li.item" append-to=all append-limit=12 {
+                field "name" text
+                field "sku" attr "data-sku"
+            }
+            count "css=a.next" as=more
+            if "${more}" gt 0 {
+                attr "css=a.next" "data-to" as=to
+                click "css=a.next"
+                wait "css=#page-${to}" attached
+            }
+            until "${more}" lt 1
+        }
+        expect "${all}" count-eq 12 label="three pages of four, the shared item twice"
+        expect "${all[3].name}" eq "Widget D" label="the shared item, from the first page"
+        expect "${all[4].name}" eq "Widget D" label="and again from the second: duplicates are kept"
+        expect "${all[11].sku}" eq "w-k" label="the last row of the last page"
+    }
+}
