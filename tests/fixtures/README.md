@@ -831,9 +831,10 @@ still end with an empty scope; a light browser killed while the
 handshake stalls and one killed while a call waits, both failing
 `backend-crashed` by name; and the retired nightly lightpanda
 (`/mnt/devbox/bin/lightpanda`), an explicit override whose version
-matches no verified revision, run through `webprobe run` to exit 4 at
-its first provider call — no transport answers it — with the
-conservative light set and its note in `run.json`. The exec cases run
+matches no verified revision, run through `webprobe run` to exit 3 at
+its first navigation — an unreachable host the build either times out
+on or refuses outright — with the conservative light set and its note
+in `run.json`; any build newer than the manifest's pin serves. The exec cases run
 whole documents
 through the real binary against loopback pages; the `witness=` rows
 are the exit-row census, one real-browser witness per reachable exit

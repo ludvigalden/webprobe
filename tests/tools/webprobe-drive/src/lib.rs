@@ -1923,7 +1923,11 @@ fn unknown_light(
         other => return Err(format!("exit {other:?}, want 3; stderr {stderr:?}")),
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    if !stdout.contains("goto") || !stdout.contains("step-timeout") {
+    // An unknown build may time the navigation out or refuse the
+    // unresolvable host at once; either ends the run at its goto.
+    if !stdout.contains("goto")
+        || !(stdout.contains("step-timeout") || stdout.contains("navigation-failed"))
+    {
         return Err(format!(
             "stdout lacks the bounded navigation failure: {stdout:?}"
         ));
