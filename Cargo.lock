@@ -1314,6 +1314,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "webprobe-solver"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ureq",
+ "webprobe-plan",
+]
+
+[[package]]
 name = "webprobe-vet"
 version = "0.3.0"
 dependencies = [
