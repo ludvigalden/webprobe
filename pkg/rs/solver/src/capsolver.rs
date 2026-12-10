@@ -1,10 +1,6 @@
 //! The CapSolver client: one task in, one solution or one named
-//! failure out, over the vendor's documented `createTask` and
-//! `getTaskResult` endpoints.
-//!
-//! The key is never part of an error, a solution or a log line: every
-//! text the vendor answers is passed through [`Client::redact`] before
-//! it is shown.
+//! failure, over the vendor's documented `createTask` and
+//! `getTaskResult`. The key is in no error, solution or log line.
 
 use std::time::{Duration, Instant};
 

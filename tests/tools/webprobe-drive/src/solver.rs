@@ -1,7 +1,6 @@
 //! The challenge pass on a real chromium: the page side of the solver
-//! (the probe, the delivery, the reload) over CDP, which the scripted
-//! site of the solver suite cannot reach. The vendor is a stub on
-//! loopback (the solver suite's), so nothing paid is ever called.
+//! (probe, delivery, reload) over CDP, which the solver suite's
+//! scripted site cannot reach. The vendor is a stub on loopback.
 
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
@@ -135,9 +134,7 @@ fn go(page: &mut CdpPage, url: &str) -> Outcome {
 
 /// Lease, launch a chromium with its solver armed, run `run` on its
 /// page, and tear the browser down whole whatever `run` answered.
-/// Answers what `run` answered and the solver's log lines. The vendor
-/// is the stub `vendor` and nothing else; a `keyed` of false arms a
-/// solver with no key.
+/// Answers what `run` answered and the solver's log lines.
 fn on_page<T>(
     browser: &Browser,
     dir: &Path,

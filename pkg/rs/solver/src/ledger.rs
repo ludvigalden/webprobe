@@ -1,11 +1,6 @@
-//! The solve ledger: what stands between a challenge and a paid solve.
-//!
-//! Three limits, each fail-closed and each named in the error it
-//! raises. The per-process ceiling bounds what one run can spend. The
-//! per-target limit gives one host two attempts, however they are
-//! reached. Repeat detection counts a challenge that came back after a
-//! solve that reported success: a site that keeps asking is stopped,
-//! never answered again.
+//! The solve ledger: the per-process ceiling, the per-target limit
+//! (two attempts for one host, however reached) and repeat detection (a
+//! challenge back after a successful solve). Each fails closed, named.
 
 use std::collections::HashMap;
 

@@ -1,9 +1,6 @@
-//! The command line's challenge-solver flags and the key they pair
-//! with. One place decides what a run does about a challenge: by
-//! default it is solved through CapSolver when the environment holds a
-//! key, bounded by a per-process ceiling; `--respect-blocks` restores
-//! what webprobe did before, when nothing was solved and the browser
-//! was not kept from reporting itself as automated.
+//! The challenge-solver flags and the key they pair with. By default a
+//! run solves challenges through CapSolver when the environment holds a
+//! key; `--respect-blocks` restores the earlier behaviour.
 
 use std::io::Write as _;
 
@@ -16,20 +13,17 @@ use crate::interrupt::{self, Shared};
 /// The flags of both verbs that launch a browser.
 #[derive(Args)]
 pub(crate) struct SolverArgs {
-    /// At most N automatic solves this run starts, whatever it meets. A
-    /// solve counts once it is sent, and a failed one is never retried.
-    /// One host gets two attempts, however they are reached. 0 sends
-    /// nothing, ever
+    /// At most N automatic solves this run starts. A solve counts once
+    /// sent; a failed one is never retried. 0 sends nothing, ever
     #[arg(
         long,
         value_name = "N",
         default_value_t = webprobe_plan::policy::SOLVER_MAX_SOLVES_DEFAULT
     )]
     pub(crate) max_solves: usize,
-    /// Respect the blocks a site puts up: a Cloudflare challenge or a
-    /// CAPTCHA is left unsolved, and the browser is not kept from
-    /// reporting itself as automated. Off by default, and left out of
-    /// the help listing; the decision register records it
+    /// Respect the blocks a site puts up: challenges and CAPTCHAs are
+    /// left unsolved, and the browser is not kept from reporting itself
+    /// as automated. Off by default; the decision register records it
     #[arg(long, hide = true)]
     pub(crate) respect_blocks: bool,
 }

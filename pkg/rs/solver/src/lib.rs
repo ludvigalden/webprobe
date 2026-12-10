@@ -1,14 +1,6 @@
-//! The automatic challenge solver: whether a run solves the challenges
-//! it meets, how many solves that costs at most, and the CapSolver
-//! client that performs one.
-//!
-//! The defaults are a recorded decision (the decision register,
-//! `10_decisions.md`), not a setting that drifted into place. A
-//! CapSolver key in the environment means a challenge is solved, with
-//! no per-call budget asked for. Blocks are respected, and nothing is
-//! solved, only when the caller passes `--respect-blocks`. A solver
-//! budget that silently spends is the failure this crate exists to
-//! prevent, so every limit here fails closed and says its name.
+//! The automatic challenge solver: the CapSolver client, the solve
+//! ledger (per-process ceiling, per-target limit, repeats) and the
+//! challenge pass. Limits fail closed and are named in their errors.
 
 mod capsolver;
 mod ledger;

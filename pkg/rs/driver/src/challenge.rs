@@ -13,25 +13,17 @@ use webprobe_solver::{Found, Kind, Site, Solution, Task};
 use crate::context::CookieWrite;
 use crate::page::{CdpPage, PageError};
 
-/// Ported from fetchx, the Rig repository's fetch tool (its browser
-/// transport's `cdp/stealth.go`): `navigator.webdriver` answers
-/// `undefined` on every document, before any script of the page runs.
-/// A bot check reads it first, and webprobe's launch answers `true`
-/// without this (the drive suite's solver-webdriver-marker case reads
-/// both). The launch switch that goes with it
-/// (`--disable-blink-features=AutomationControlled`) is in
-/// `backend::chromium`. fetchx's canvas noise is not ported: it keeps
-/// that off by default, as a partial measure that can itself be detected.
+/// Ported from fetchx (its `cdp/stealth.go`): `navigator.webdriver`
+/// answers `undefined` on every document, before any page script runs;
+/// the launch reads `true` without it (drive case
+/// solver-webdriver-marker). The launch switch that goes with it is in
+/// `backend::chromium`.
 pub(crate) const WEBDRIVER_PATCH: &str =
     "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})";
 
-/// The page probe. It answers `null`, or the challenge it found: the
-/// Cloudflare challenge page by its own elements or by its title beside
-/// a Cloudflare frame; a Turnstile, reCAPTCHA v2 or hCaptcha widget by
-/// its container, when the widget is shown and has not answered. A
-/// widget that is not shown asks nobody for anything, so it is left
-/// alone. Its answer is a JSON text, `null` for a page with no
-/// challenge: the page read takes a string, never a bare null.
+/// The page probe: a JSON text, `null` when no challenge is shown (the
+/// page read takes a string, never a bare null), else what it found: the
+/// Cloudflare challenge page, or a shown, unanswered widget.
 const PROBE: &str = r#"(function () {
   var d = document;
   if (!d || !d.body) return "null";

@@ -1,7 +1,6 @@
-//! The challenge pass: what one navigation does about the challenges it
-//! lands on. The decisions are all here, behind the [`Site`] trait's
-//! browser operations, so a run's behaviour can be exercised without a
-//! browser; the driver supplies the page.
+//! The challenge pass: what one navigation does about the challenges
+//! it lands on. The decisions are here, behind the [`Site`] trait's
+//! browser operations; the driver supplies the page.
 
 use std::time::{Duration, Instant};
 
