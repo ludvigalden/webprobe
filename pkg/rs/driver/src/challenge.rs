@@ -16,12 +16,12 @@ use crate::page::{CdpPage, PageError};
 /// Ported from fetchx, the Rig repository's fetch tool (its browser
 /// transport's `cdp/stealth.go`): `navigator.webdriver` answers
 /// `undefined` on every document, before any script of the page runs.
-/// Chromium sets it to `true` for a launch that names its own debug
-/// port, which is the first thing a bot check reads. The launch switch
-/// that goes with it (`--disable-blink-features=AutomationControlled`)
-/// is in `backend::chromium`. fetchx's canvas noise is not ported: it
-/// keeps that off by default, as a partial measure that can itself be
-/// detected.
+/// A bot check reads it first, and webprobe's launch answers `true`
+/// without this (the drive suite's solver-webdriver-marker case reads
+/// both). The launch switch that goes with it
+/// (`--disable-blink-features=AutomationControlled`) is in
+/// `backend::chromium`. fetchx's canvas noise is not ported: it keeps
+/// that off by default, as a partial measure that can itself be detected.
 pub(crate) const WEBDRIVER_PATCH: &str =
     "Object.defineProperty(navigator, 'webdriver', {get: () => undefined})";
 
@@ -30,10 +30,11 @@ pub(crate) const WEBDRIVER_PATCH: &str =
 /// a Cloudflare frame; a Turnstile, reCAPTCHA v2 or hCaptcha widget by
 /// its container, when the widget is shown and has not answered. A
 /// widget that is not shown asks nobody for anything, so it is left
-/// alone.
+/// alone. Its answer is a JSON text, `null` for a page with no
+/// challenge: the page read takes a string, never a bare null.
 const PROBE: &str = r#"(function () {
   var d = document;
-  if (!d || !d.body) return null;
+  if (!d || !d.body) return "null";
   function shown(el) {
     if (!el) return false;
     var r = el.getBoundingClientRect();
@@ -70,7 +71,8 @@ const PROBE: &str = r#"(function () {
   var w = widget('.cf-turnstile', 'turnstile');
   if (!w) w = widget('.g-recaptcha', 'recaptcha-v2');
   if (!w) w = widget('.h-captcha', 'hcaptcha');
-  return w ? JSON.stringify(w) : null;
+  // Always a string: the page read takes a string answer.
+  return w ? JSON.stringify(w) : "null";
 })()"#;
 
 /// Hand a widget's token to the page: every response field of the
