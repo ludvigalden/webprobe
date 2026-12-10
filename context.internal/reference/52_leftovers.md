@@ -54,7 +54,7 @@ then item 3 (e).
 | d | `session/deadline-provider.ndjson` flakes under load (a 400 ms margin) | Fix, open | its own PR |
 | e | A full `kdlith gen` regeneration of `pkg/rs/webprobe-kdl` is blocked by drift: licence (item 2), manifest version, packaging, rustfmt | Defer. The residue is identical on the base, and each PR's additions are byte-identical to what the generator writes. | the owner-action issue, then a regeneration PR |
 | f | WebKit cannot run in the cloud bootstrap: `libevent-2.1.so.7` is missing | Defer. The WebKit rows are not run there; the install refuses by name (`browser-install-unverifiable`) and documents the library. | the bootstrap's issue; reopens when the library is installed |
-| g | The workspace pins `serde =1.0.229`, a yanked release | Defer. kdlith's v0.6.0 pin requires exactly `=1.0.229`, so webprobe cannot move alone: `cargo update -p serde --precise 1.0.230` is refused for that requirement. | kdlith's own serde bump and a new release, then a webprobe pin to it |
+| g | The workspace pinned `serde =1.0.229`, a yanked release | Done | The workspace pins kdlith v0.6.1 and `serde =1.0.230` |
 | h | Cold `vet` on WASI takes 500 ms (median) against the 150 ms target | Accept 500 ms for a cold process; no optimisation. Profile and estimates: `50_loam_prerequisites.md`, W3. | loam measures a cold `vet` on its path as blocking, or a warm-host figure is wanted |
 
 ## 4. Round-1 PR leftovers
