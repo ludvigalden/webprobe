@@ -18,7 +18,7 @@ only first-party dependency.
   `Cargo.toml` names each kdlith crate `{ workspace = true }`, so the
   root manifest's git pin is the one source of the kdlith revision.
 - A schema change regenerates the reader in the same commit, with the
-  kdlith built at the revision the root `Cargo.toml` pins (v0.6.0):
+  kdlith built at the revision the root `Cargo.toml` pins (v0.6.1):
 
   ```sh
   kdlith gen schema --root schema --out pkg/rs/webprobe-kdl \
@@ -171,12 +171,12 @@ root. The refusals are `import-escapes-root`, `import-depth`,
 
 ## The pin
 
-The `kdlith-*` crates are pinned to kdlith v0.6.0 (tag `v0.6.0`, revision
-`3df0fce9c81cfda73ad64ced715901e017c824ed`) by git revision of
+The `kdlith-*` crates are pinned to kdlith v0.6.1 (tag `v0.6.1`, revision
+`35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37`) by git revision of
 `github.com/ludvigalden/kdlith` in the root `Cargo.toml`, and
 `lockcheck` fails unless `Cargo.lock` has exactly that one git source
 at that revision. A bump is a deliberate change that re-runs the fixture suites and
-regenerates the reader. The v0.6.0 bump did not regenerate it: `kdlith gen
+regenerates the reader. The v0.6.0 and v0.6.1 bumps did not regenerate it: `kdlith gen
 --check` reports drift that predates the bump (version stamp, packaging,
 licence and rustfmt layout, none of it changing meaning), which is
 deferred with the licence decision.
