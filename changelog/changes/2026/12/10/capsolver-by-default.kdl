@@ -8,6 +8,7 @@ change capsolver-by-default {
             "tests/tools/webprobe-solver-fixtures" "tools/webprobe"
     commit "9b967b3f506a4e2361d5843ff1cda18e42435889"
     commit "1ae2d95b9fc2c5b079b25ec2f469878b5f24678a"
+    commit "8c1ab952929dacf5ce883692477e74b2212197dc"
     detail """
         With CAPSOLVER_API_KEY in the environment a class full chromium run solves the \
         challenge a navigation lands on through CapSolver, with no per-call budget: \
@@ -24,7 +25,8 @@ change capsolver-by-default {
         ported from fetchx. --respect-blocks, hidden from the help, restores the \
         earlier behaviour. webprobe still reads no robots.txt. The defaults are the \
         operator's ruling of 2026-12-10 (context.internal/reference/10_decisions.md). \
-        New crate pkg/rs/solver, new suite webprobe.solver-fixtures, numeric bounds in \
-        the plan's limit table.
+        New crate pkg/rs/solver, new suite webprobe.solver-fixtures (the pass's \
+        decisions) and the drive suite's solver-* cases (its page side, on a real \
+        chromium), numeric bounds in the plan's limit table.
         """
 }
