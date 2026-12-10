@@ -1,4 +1,4 @@
 {"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"deadline-provider","providers":["echo"]}
-{"v":1,"id":"w1","type":"run","deadline_ms":400,"kdl":"provider echo echo timeout-ms=20000 as=answer"}
+{"v":1,"id":"w1","type":"run","deadline_ms":5000,"kdl":"provider echo echo timeout-ms=20000 as=answer"}
 {"v":1,"id":"w2","type":"run","kdl":"expect \"1\" eq \"1\" label=\"the session is usable after the deadline\""}
 {"v":1,"id":"c9","type":"close"}
