@@ -477,6 +477,8 @@ run/append-catalog-secret exit=0 | needs []
 run/append-catalog-nested exit=0 | needs []
 run/append-catalog-each exit=0 | needs []
 run/append-catalog-fragments exit=0 | needs []
+run/meters-net-secret-pin exit=0 | needs []
+run/meters-net-secret-inside exit=0 | needs []
 schema/purpose-unknown.kdl exit=2 | KDLITH-BND008 <stdin>:3:13 purpose.purpose expects a member of PurposeKind, found string \"scrape\" | needs []
 schema/op-near-miss.kdl exit=2 | KDLITH-BND008 <stdin>:6:18 wait-url.op expects a member of Op, found string \"contain\" | needs []
 schema/op-unknown.kdl exit=2 | KDLITH-BND008 <stdin>:5:18 wait-url.op expects a member of Op, found string \"equals\" | needs []
@@ -531,6 +533,8 @@ session/deadline-provider.ndjson ELIDED not a document row: an NDJSON command st
 session/eof-before-init.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/init-csp-light.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/redacted-numbers.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/secret-guillemets.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/secret-marker-name.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 stdin-memory/vet-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/run-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/import-escape exit=2 | KDLITH-BND003 <stdin>:3:12 import.path expects HostPath, found string \"../outside/escaped.kdl\" | KDLITH-REF001 <stdin>:5:17 reference x.go in fragments held by include.fragment does not resolve | needs []
