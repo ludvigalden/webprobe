@@ -1,0 +1,11 @@
+change license {
+    summary "License webprobe under the Apache License 2.0"
+    category added
+    impact public
+    touches "@repo"
+    commit "a6989a78cc001c2d3c72ef65692a3b577337d7dd"
+    detail """
+        LICENSE holds the Apache License, Version 2.0, and the workspace and every \
+        crate declare license = "Apache-2.0".
+        """
+}
