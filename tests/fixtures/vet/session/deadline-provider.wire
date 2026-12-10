@@ -1,8 +1,13 @@
 # A provider callback nobody answers, under a 20 s call timeout and a
-# 400 ms `deadline_ms`: the wait ends at the command's deadline, not
-# the call's, as `command-timeout` (not a provider timeout, which is
+# 5 s `deadline_ms`: the wait ends at the command's deadline, not the
+# call's, as `command-timeout` (not a provider timeout, which is
 # infrastructure and would end the session), and the session carries
-# on.
+# on. The deadline runs from when the command leaves the queue, so it
+# must outlast the lease and the launch before the provider call is
+# sent, however loaded the host is; a 400 ms one expired first, and
+# the command ended with no `provider_call` on the wire. What the row
+# asserts is unchanged: the deadline, far under the call's 20 s, ends
+# the wait.
 types hello,ready,provider_call,result,result,summary
 statuses error,pass
 result#1 id="w1"
