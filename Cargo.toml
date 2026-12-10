@@ -16,6 +16,7 @@ members = [
   "tests/tools/webprobe-fixtures",
   "tests/tools/webprobe-install-fixtures",
   "tests/tools/webprobe-report-replay",
+  "tests/tools/webprobe-solver-fixtures",
   "tests/tools/webprobe-vet-cases",
   "tests/tools/webprobe-policy-spike",
   "tests/tools/webprobe-engine-spike",

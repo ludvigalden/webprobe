@@ -27,6 +27,10 @@ repo webprobe {
         """
     tests allow "tests/tools/webprobe-vet-cases/src/**" \
             reason="runner of the vet library cases, native and on WASI: the suite's engine"
+    tests allow "tests/tools/webprobe-solver-fixtures/src/**" reason="""
+        runner of the challenge solver cases, against a stub of the vendor's API: the \
+        suite's engine
+        """
     // The release workflow is linted by actionlint and planned by act,
     // as relmap's own are, neither needing a container runtime.
     enable core.shell-lint core.taplo-format core.yaml-lint \
@@ -329,6 +333,23 @@ repo webprobe {
         attach "pkg/rs/lease" "tests/tools/webprobe-lease-fixtures"
         inputs "tests/fixtures/lease/**"
         run "{capture.build.webprobe-lease-fixtures}" "run" {
+            ok 0
+            findings 1
+            parse webprobe.cases
+        }
+        needs rust.build
+    }
+    // The challenge solver: the ledger's limits, the pass over a
+    // scripted page and the command line's flags. The vendor's API is a
+    // stub on loopback, so no case reaches the paid service, and no
+    // browser is launched.
+    action solver-fixtures kind=test {
+        about "Runs the challenge solver suite: the limits, the pass and the flags"
+        on repo
+        attach "pkg/rs/solver" "pkg/rs/driver" "tools/webprobe" \
+                "tests/tools/webprobe-solver-fixtures"
+        run "{capture.build.webprobe-solver-fixtures}" "--binary" \
+                "{capture.build.webprobe}" {
             ok 0
             findings 1
             parse webprobe.cases
