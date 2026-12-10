@@ -24,6 +24,7 @@ webprobe-lease = { path = "../../pkg/rs/lease" }
 webprobe-plan = { path = "../../pkg/rs/plan" }
 webprobe-provider = { path = "../../pkg/rs/provider" }
 webprobe-report = { path = "../../pkg/rs/report" }
+webprobe-solver = { path = "../../pkg/rs/solver" }
 webprobe-vet = { path = "../../pkg/rs/vet" }
 zip = { workspace = true }
 

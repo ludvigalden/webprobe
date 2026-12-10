@@ -129,6 +129,10 @@ pub enum PageError {
     AxeTruncated(usize),
     #[error("the navigation failed: {0}")]
     NavigationFailed(String),
+    /// A challenge holds the page and the automatic solver stopped at
+    /// it: the document asked for was never reached.
+    #[error("{0}")]
+    ChallengeStopped(#[from] webprobe_solver::Stop),
     #[error("{0} did not happen within {1} ms")]
     TimedOut(String, u64),
     #[error("the session aborted the wait: its client cancelled the command or its budget ran out")]
@@ -281,6 +285,14 @@ pub trait BrowserDriver {
     /// for every page opened from now on. Set once, before the first
     /// context.
     fn set_proxy_credentials(&mut self, credentials: ProxyCredentials);
+    /// The automatic challenge solver the page's navigations use, set
+    /// once, before the first context. Without one challenges are
+    /// respected: none is found and none is solved.
+    fn set_challenge_solver(&mut self, solver: crate::SolverLaunch);
+    /// The solver's log lines since the last take, oldest first: one
+    /// per solve attempt with its outcome, and one whenever a limit or
+    /// a missing key stops the solving.
+    fn take_solver_log(&mut self) -> Vec<String>;
     /// Whether a context (or a live page of one) stands: an open
     /// context, a current page or a parked page. A session that keeps
     /// one context across commands asks this before opening another.
@@ -668,6 +680,9 @@ pub struct CdpPage {
     /// The armed cancellation cell; untripped until a session abort
     /// source trips it. One-shot runs keep the fresh cell.
     pub(crate) cancel: crate::cancel::Cancel,
+    /// The automatic challenge solver, when the tool set one; `None`
+    /// means challenges are respected and never solved.
+    pub(crate) solver: Option<webprobe_solver::Solver>,
 }
 
 /// What a context asks of the browser for every page it opens. Both
@@ -772,6 +787,7 @@ impl CdpPage {
             css_on: false,
             sticky_default: false,
             cancel: crate::cancel::Cancel::new(),
+            solver: None,
         }
     }
 
@@ -842,7 +858,7 @@ impl CdpPage {
             .map_err(|error| PageError::Backend(Error::Protocol(format!("the page read: {error}"))))
     }
 
-    fn text(&mut self, script: &str) -> Result<String, PageError> {
+    pub(crate) fn text(&mut self, script: &str) -> Result<String, PageError> {
         let answer = self.page_mut()?.evaluate(script)?;
         answer.as_str().map(str::to_owned).ok_or_else(|| {
             PageError::Backend(Error::Protocol("the page read answered no string".into()))
@@ -1419,6 +1435,21 @@ impl BrowserDriver for CdpPage {
         self.proxy_auth = Some(std::sync::Arc::new(credentials));
     }
 
+    fn set_challenge_solver(&mut self, solver: crate::SolverLaunch) {
+        // The first one stands for the browser's life: a session's
+        // commands each arm it again, and one browser keeps one ledger.
+        if self.solver.is_none() {
+            self.solver = Some(webprobe_solver::Solver::new(solver));
+        }
+    }
+
+    fn take_solver_log(&mut self) -> Vec<String> {
+        self.solver
+            .as_mut()
+            .map(webprobe_solver::Solver::take_log)
+            .unwrap_or_default()
+    }
+
     fn context_live(&self) -> bool {
         self.default_at().is_some()
     }
@@ -1467,6 +1498,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
+        let started = Instant::now();
         self.pump_source();
         let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");
@@ -1499,6 +1531,9 @@ impl BrowserDriver for CdpPage {
         // carry themselves.
         self.inspector_sheet = None;
         await_load(&loads, until, timeout, url)?;
+        // A challenge the document landed on is passed before its
+        // status is judged, within what the step's own deadline left.
+        self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
         // Chromium refuses an error-status navigation as the errorText
         // only when the answer has no body; an error page with a body
         // renders as content, as lightpanda renders every one. Each
@@ -2413,7 +2448,7 @@ impl BrowserDriver for CdpPage {
 }
 
 /// A call deadline inside a step's own bound is the step timing out.
-fn deadline(error: Error, what: &str, timeout: Duration) -> PageError {
+pub(crate) fn deadline(error: Error, what: &str, timeout: Duration) -> PageError {
     match error {
         Error::CallDeadline(_) => PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64),
         other => PageError::Backend(other),
@@ -2421,7 +2456,7 @@ fn deadline(error: Error, what: &str, timeout: Duration) -> PageError {
 }
 
 /// Await one load event, naming the state it waited for.
-fn await_load(
+pub(crate) fn await_load(
     loads: &std::sync::mpsc::Receiver<crate::transport::Event>,
     state: LoadState,
     timeout: Duration,

@@ -6,6 +6,7 @@ mod audit;
 mod ax;
 mod backend;
 mod cancel;
+mod challenge;
 mod context;
 mod declare;
 mod dom;
@@ -54,3 +55,4 @@ pub use webprobe_plan::{
     CONSERVATIVE_FIREFOX, CONSERVATIVE_FULL, CONSERVATIVE_LIGHT, CONSERVATIVE_WEBKIT, FIREFOX,
     FULL, LIGHT, WEBKIT,
 };
+pub use webprobe_solver::SolverLaunch;

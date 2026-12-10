@@ -78,6 +78,8 @@ pub(crate) struct SessionArgs {
     /// `WEBPROBE_VARIANT`
     #[arg(long, value_name = "VARIANT", value_parser = crate::browsers::variant_of)]
     variant: Option<crate::browsers::Variant>,
+    #[command(flatten)]
+    solver: crate::solver::SolverArgs,
 }
 
 /// One lease-timeout spelling in milliseconds.
@@ -439,6 +441,17 @@ fn run_session(
             return Exit::Usage;
         }
     };
+    // The CapSolver key, read once and bound as a secret of the
+    // session, as a run reads it.
+    let key = match args.solver.key(shared) {
+        Ok(key) => key,
+        Err(reason) => {
+            crate::decide_usage(shared, &reason);
+            eprintln!("webprobe: {reason}");
+            return Exit::Usage;
+        }
+    };
+    let solver = args.solver.launch(key);
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
@@ -494,7 +507,7 @@ fn run_session(
         Err(failure) => return infra(shared, &failure),
     };
     // The browser, launched once for the session's life.
-    let launched = launch(&resolved, &tree, shared);
+    let launched = launch(&resolved, &tree, shared, args.solver.respect_blocks);
     let (mut page, sampler) = match launched {
         Ok(launched) => launched,
         Err(failure) => return infra(shared, &failure),
@@ -638,6 +651,7 @@ fn run_session(
         checks_executed: 0,
         purpose: init.purpose,
         capture_storage: init.capture_storage,
+        solver,
         capture_manifest: Vec::new(),
         command_captures: Vec::new(),
         captures_executed: 0,
@@ -1032,6 +1046,7 @@ fn launch(
     resolved: &resolve::Resolved,
     tree: &RunTree,
     shared: &Shared,
+    respect_blocks: bool,
 ) -> Result<(CdpPage, Result<Sampler, Failure>), Failure> {
     let root = crate::launch::profile_root(tree.id(), shared)?;
     let cfg = LaunchConfig {
@@ -1046,6 +1061,7 @@ fn launch(
         tls: None,
         proxy: None,
         output: None,
+        automation_reported: respect_blocks,
     };
     let outcome = launch_within(resolved, &cfg, shared);
     // The staged tree goes on every way out.

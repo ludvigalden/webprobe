@@ -131,6 +131,10 @@ pub(super) struct Runner<'a> {
     pub(super) command_captures: Vec<webprobe_report::CaptureEntry>,
     /// Where a saveable capture lands: the session's `init` choice.
     pub(super) capture_storage: webprobe_plan::CaptureStorage,
+    /// What the session's browser solves challenges with, for every
+    /// command alike: one browser, so one ledger. `None` when blocks
+    /// are respected.
+    pub(super) solver: Option<webprobe_driver::SolverLaunch>,
     /// Required captures that executed across the whole session.
     pub(super) captures_executed: usize,
     /// The provider names the client claimed at init; a claim wins over
@@ -845,6 +849,7 @@ impl Runner<'_> {
             host_map: &[],
             front: None,
             capture_storage: self.capture_storage,
+            solver: self.solver.as_ref(),
         };
         {
             let mut run = interrupt::lock(self.shared);

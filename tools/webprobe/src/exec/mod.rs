@@ -573,6 +573,10 @@ pub(crate) struct Execution<'a> {
     /// Where a saveable capture lands: the document's `capture-storage`,
     /// or a session's `init` one.
     pub(crate) capture_storage: webprobe_plan::CaptureStorage,
+    /// What the browser solves challenges with; `None` when blocks are
+    /// respected, and for an engine, which declares no challenge
+    /// handling.
+    pub(crate) solver: Option<&'a webprobe_driver::SolverLaunch>,
 }
 
 /// The session-scope bindings a segment sees and leaves: every `set`
@@ -663,6 +667,7 @@ pub(crate) fn execute(
         host_map,
         front,
         capture_storage,
+        solver,
     } = execution;
     let mut interp = Interp {
         shared,
@@ -709,6 +714,7 @@ pub(crate) fn execute(
         external_allow: BTreeSet::new(),
         poll: None,
         capture_storage: *capture_storage,
+        solver: *solver,
         inline_total: 0,
         forced_abort: false,
         capture_next: 0,
@@ -737,6 +743,7 @@ pub(crate) fn execute(
     interp.report.set_purpose(*purpose);
     interp.seed(program, origins, sets);
     interp.arm_proxy_credentials(program)?;
+    interp.arm_solver(program)?;
     // The external guard's allowed origins, after the seed so a `base`
     // written as a whole reference (`base "${site}"`) resolves: every
     // serve origin and the base before the first step, each navigation
@@ -813,6 +820,7 @@ pub(crate) fn execute_segment(
         host_map,
         front,
         capture_storage,
+        solver,
         ..
     } = execution;
     let seeded: BTreeMap<String, Val> = scope
@@ -887,11 +895,14 @@ pub(crate) fn execute_segment(
         external_allow: BTreeSet::new(),
         poll: None,
         capture_storage: *capture_storage,
+        solver: *solver,
         inline_total: 0,
         forced_abort: false,
         capture_next: scope.capture_seq,
     };
     interp.report.set_purpose(*purpose);
+    // The session's browser keeps the solver its first command armed.
+    interp.arm_solver(program)?;
     for limit in limits {
         interp.report.declare(*limit);
     }
@@ -1036,6 +1047,9 @@ struct Interp<'a, 'p> {
     poll: Option<Option<String>>,
     /// The document's (or session's) `capture-storage`.
     capture_storage: webprobe_plan::CaptureStorage,
+    /// The browser's challenge solver, armed once before the first
+    /// context; `None` when blocks are respected.
+    solver: Option<&'a webprobe_driver::SolverLaunch>,
     /// The bytes of the inline captures this walk has held so far.
     inline_total: u64,
     /// A capture breached its inline ceiling: the step recorded its
@@ -1091,6 +1105,39 @@ impl Interp<'_, '_> {
             )));
         };
         self.driver.set_proxy_credentials(credentials);
+        Ok(())
+    }
+
+    /// Arm the challenge solver, once, before the first context. A
+    /// run's proxy, with its credential, is what a Cloudflare challenge
+    /// task names; neither is ever printed.
+    fn arm_solver(&mut self, program: &Program) -> Result<(), Failure> {
+        let Some(mut launch) = self.solver.cloned() else {
+            return Ok(());
+        };
+        if let Some(proxy) = program.process.proxy.as_ref() {
+            let credential = match proxy.credentials.as_ref() {
+                Some(name) => {
+                    let credential = self.lookup(name).map(Val::render);
+                    if credential
+                        .as_deref()
+                        .and_then(webprobe_driver::ProxyCredentials::parse)
+                        .is_none()
+                    {
+                        return Err(Failure::usage(format!(
+                            "the proxy credential `{name}` is unset or is not `user:password`"
+                        )));
+                    }
+                    credential
+                }
+                None => None,
+            };
+            launch.proxy = Some(webprobe_solver::proxy_string(
+                &proxy.url,
+                credential.as_deref(),
+            ));
+        }
+        self.driver.set_challenge_solver(launch);
         Ok(())
     }
 
@@ -1785,6 +1832,9 @@ impl Interp<'_, '_> {
             Step::WaitLoad { state, .. } => self.driver.wait_load(*state, timeout),
             _ => return Ok(Flow::Next),
         };
+        // The solver's lines, each a solve attempt with its outcome or
+        // a stop, reach the run's log as soon as the navigation ends.
+        crate::solver::log(self.driver.take_solver_log(), &self.vault);
         match attempted {
             Ok(()) => {
                 if let Step::Goto {
@@ -5090,6 +5140,19 @@ impl Interp<'_, '_> {
             let (code, message) =
                 step_error(&error).unwrap_or((Code::DriverCapabilityRefused, error.to_string()));
             return self.error_flow(detail, info, code, message);
+        }
+        // A challenge the solver stopped at is never an `optional` miss,
+        // and it is final: the document asked for was not reached, and a
+        // re-run would only spend again on the same site.
+        if let PageError::ChallengeStopped(stop) = &error {
+            crate::solver::log(self.driver.take_solver_log(), &self.vault);
+            return self.error_flow_retry(
+                detail,
+                info,
+                Code::NavigationFailed,
+                stop.to_string(),
+                Some(false),
+            );
         }
         match step_error(&error) {
             None => Err(backend_failure(error)),

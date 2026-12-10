@@ -21,6 +21,7 @@ mod run;
 mod schema;
 mod serve;
 mod session;
+mod solver;
 mod status;
 mod warm;
 
@@ -43,9 +44,9 @@ pub use crate::progress::{ProgressRouter, Unmapped, progress_event, queue_outcom
 #[cfg(panic = "abort")]
 compile_error!("webprobe must be built with panic = \"unwind\"");
 
-/// The environment default below `--level`. The command line adds no
-/// other environment input, and this one can change only which events
-/// print, never the verdict.
+/// The environment default below `--level`: it changes only which
+/// events print, never the verdict. The one environment input that
+/// changes what a run does is the CapSolver key (`solver`).
 const LEVEL_ENV: &str = "WEBPROBE_LEVEL";
 
 /// The files every run tree declares: each is present or the run is not

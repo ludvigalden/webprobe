@@ -378,6 +378,7 @@ fn lab(engine: Engine) -> Result<Lab, String> {
         tls: None,
         proxy: None,
         output: None,
+        automation_reported: false,
     };
     let driver = webprobe_driver::engine::start(&grant, &cfg, engine)
         .map_err(|e| format!("the launch: {e}"))?;

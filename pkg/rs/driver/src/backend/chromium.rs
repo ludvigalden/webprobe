@@ -27,6 +27,7 @@ pub(crate) fn argv(
     host_map: &[HostRule],
     pinned: Option<&str>,
     proxy: Option<crate::launch::ProxyLaunch<'_>>,
+    automation_reported: bool,
 ) -> (Vec<String>, Option<&'static str>) {
     // `*.localhost` is loopback by construction, never by resolver
     // luck: the first rule pins every such host to loopback, ports
@@ -64,6 +65,13 @@ pub(crate) fn argv(
         direct.push("*.localhost".to_owned());
         direct.extend(host_map.iter().map(|rule| rule.host().to_owned()));
         argv.push(format!("--proxy-bypass-list={}", direct.join(";")));
+    }
+    // Ported from fetchx, the Rig repository's fetch tool: a launch that
+    // names its own debug port turns Blink's AutomationControlled on.
+    // The switch turns it off; challenge.rs patches navigator.webdriver.
+    // A run that respects blocks gets neither.
+    if !automation_reported {
+        argv.push("--disable-blink-features=AutomationControlled".to_owned());
     }
     if let Some(dir) = extension {
         // The three switches, as the extension-testing stack passes
