@@ -363,7 +363,8 @@ repo webprobe {
         on repo
         // 475 real-browser cases outlast the 30-minute default for tests.
         timeout "3h"
-        attach "tools/webprobe" "pkg/rs/driver" "tests/tools/webprobe-drive"
+        attach "tools/webprobe" "pkg/rs/driver" "pkg/rs/solver" "tests/tools/webprobe-drive" \
+                "tests/tools/webprobe-solver-fixtures"
         // Its cases also start the serve scripts, the provider manifests
         // and the session documents beside the drive corpus, and hold
         // the session wire to the contract with the fixtures harness's

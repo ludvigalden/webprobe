@@ -66,10 +66,11 @@ pub(crate) fn argv(
         direct.extend(host_map.iter().map(|rule| rule.host().to_owned()));
         argv.push(format!("--proxy-bypass-list={}", direct.join(";")));
     }
-    // Ported from fetchx, the Rig repository's fetch tool: a launch that
-    // names its own debug port turns Blink's AutomationControlled on.
-    // The switch turns it off; challenge.rs patches navigator.webdriver.
-    // A run that respects blocks gets neither.
+    // Ported from fetchx, the Rig repository's fetch tool: without the
+    // switch this launch reports navigator.webdriver as true (the drive
+    // suite's solver-webdriver-marker case reads it); the switch turns
+    // Blink's AutomationControlled off, and challenge.rs patches
+    // navigator.webdriver as well. A respected block gets neither.
     if !automation_reported {
         argv.push("--disable-blink-features=AutomationControlled".to_owned());
     }

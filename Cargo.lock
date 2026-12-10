@@ -1166,9 +1166,12 @@ dependencies = [
  "sha2 0.11.0",
  "webprobe-driver",
  "webprobe-ext",
+ "webprobe-kdl",
  "webprobe-lease",
  "webprobe-plan",
  "webprobe-report",
+ "webprobe-solver",
+ "webprobe-solver-fixtures",
 ]
 
 [[package]]

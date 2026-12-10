@@ -4,7 +4,7 @@
 
 mod binary;
 mod site;
-mod stub;
+pub mod stub;
 
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};

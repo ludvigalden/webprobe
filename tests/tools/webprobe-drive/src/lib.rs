@@ -27,6 +27,9 @@ use webprobe_plan::policy::BROWSER_LOG_MAX_BYTES;
 #[path = "../../webprobe-fixtures/src/jsonschema.rs"]
 mod jsonschema;
 
+#[path = "solver.rs"]
+mod solver;
+
 /// The session wire contract under the repo's `contracts/`.
 const SESSION_SCHEMA: &str = "webprobe-session-1.schema.json";
 
@@ -834,6 +837,13 @@ fn drive(
                 "sigstop" => sigstop(&browser, &dir),
                 "crashed-mid-connect" => crashed_mid_connect(&browser, &dir),
                 "crashed-mid-run" => crashed_mid_run(&browser, fixtures, &dir),
+                // The challenge pass on a real chromium, the vendor a
+                // stub on loopback (solver.rs).
+                "solver-clear" => solver::clear_page(&browser, &dir),
+                "solver-passed" => solver::challenge_passed(&browser, &dir),
+                "solver-asking" => solver::challenge_asking(&browser, &dir),
+                "solver-no-key" => solver::no_key(&browser, &dir),
+                "solver-webdriver" => solver::webdriver_marker(&browser, &dir),
                 other => Err(format!("unknown mode {other:?}")),
             }
         }

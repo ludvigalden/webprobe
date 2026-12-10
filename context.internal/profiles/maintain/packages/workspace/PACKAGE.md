@@ -89,7 +89,10 @@ CHANGELOG.md                      relmap's markdown rendering of changelog/
   fixture suites (`fixtures`, `install-fixtures`, `lease-fixtures`,
   `solver-fixtures`).
   The real-browser suite (`drive`) is labelled `browser` and needs the
-  managed installs (`webprobe browsers install`) on the host. The
+  managed installs (`webprobe browsers install`) on the host; its
+  `solver-*` cases are the challenge pass's page side on a real chromium
+  (the probe, the delivery, the reload), the vendor a stub on loopback,
+  while the pass's decisions are the `solver-fixtures` cases. The
   `fixtures` harness lists its own cases, and relmap hands them out in
   batches that run side by side; `relmap test --case
   webprobe.fixtures::run/managed-full` runs one.
