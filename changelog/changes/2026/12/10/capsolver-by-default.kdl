@@ -1,0 +1,30 @@
+change capsolver-by-default {
+    summary "Solve challenges and CAPTCHAs by default when a CapSolver key is set"
+    category added
+    impact public
+    touches "@repo" "context" "context.internal" "pkg/rs/driver" "pkg/rs/plan" \
+            "pkg/rs/solver" "tests/tools/webprobe-cdp-spike" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-engine-spike" "tests/tools/webprobe-lease-fixtures" \
+            "tests/tools/webprobe-solver-fixtures" "tools/webprobe"
+    commit "9b967b3f506a4e2361d5843ff1cda18e42435889"
+    commit "1ae2d95b9fc2c5b079b25ec2f469878b5f24678a"
+    detail """
+        With CAPSOLVER_API_KEY in the environment a class full chromium run solves the \
+        challenge a navigation lands on through CapSolver, with no per-call budget: \
+        the Cloudflare challenge page (AntiCloudflareTask, through the run's proxy), a \
+        shown Turnstile widget and a shown reCAPTCHA v2 widget. Without the key \
+        nothing is sent and a challenge page fails the navigation naming the variable; \
+        the key is a secret of the run. A site that keeps asking is stopped, never \
+        answered again: at most --max-solves solves in a process (default 5), two \
+        attempts for one host however they are reached, a repeat after a successful \
+        solve tolerated once, a failed solve never retried. Each attempt is one log \
+        line; a challenge page that is not passed fails the step as final, never an \
+        optional miss. The chromium launch gains \
+        --disable-blink-features=AutomationControlled and a navigator.webdriver patch, \
+        ported from fetchx. --respect-blocks, hidden from the help, restores the \
+        earlier behaviour. webprobe still reads no robots.txt. The defaults are the \
+        operator's ruling of 2026-12-10 (context.internal/reference/10_decisions.md). \
+        New crate pkg/rs/solver, new suite webprobe.solver-fixtures, numeric bounds in \
+        the plan's limit table.
+        """
+}
