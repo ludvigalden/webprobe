@@ -1,0 +1,30 @@
+change fetch-file {
+    summary "Fetch a response body to a file byte-exact, whole and within a ceiling"
+    category added
+    impact public
+    touches "@repo" "context" "context.internal" "pkg/rs/plan" "pkg/rs/report" \
+            "pkg/rs/webprobe-kdl" "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "cc45d554d13819b2da33a3146658349bd6074931"
+    commit "becf97869b40cd511a6200ac4ca663c365dcbc98"
+    detail """
+        `fetch <url> as=<name>` is a GET for a caller that wants the file and
+        not a reading: its body is streamed to the run tree as
+        `net/fetch-NNNN.body`, byte for byte as served, and never decoded,
+        rewritten, redacted or scanned — redaction covers streams and records,
+        never this file. The name binds the file's facts and never its bytes
+        (`status`, `url`, `path`, `rel`, `sha256`, `bytes`, the answer's
+        headers), the step's record carries an artifact of the new kind
+        `fetch-body`, and its `captures.ndjson` line the same `rel`, `sha256`
+        and `bytes`. Only a 2xx answer that is whole becomes a file: a status
+        outside 2xx is `http-failed`, a body past the ceiling is
+        `fetch-too-large` with the partial file removed, a connection that
+        ends before the body is whole is `fetch-incomplete` (each exit 3), and
+        nothing is left behind but the failure record. The default ceiling is
+        128 MiB; a document lowers or raises it with `max-bytes`, to at most
+        1 GiB (`fetch-max-bytes-range`). The fetch shares the context's jar
+        and takes `header` children as `http` does. A body the server
+        delimits only by closing its connection cannot be told whole from
+        cut. New artifact kind, refusal code and runtime codes at the end of
+        their tables; the schema additive at version 2.
+        """
+}
