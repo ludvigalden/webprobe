@@ -992,6 +992,12 @@ impl Providers<'_> {
                 ));
                 continue;
             }
+            if names.sources.contains(&name) {
+                problems.push(format!(
+                    "secret source `{name}` is declared twice; a name names one program"
+                ));
+                continue;
+            }
             match self.program_of(&root_real, &dir, first) {
                 Ok(()) => names.sources.push(name),
                 Err(why) => problems.push(format!("secret source `{name}`: {why}")),

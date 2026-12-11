@@ -679,6 +679,16 @@ fn compare(
             observed.duration.as_millis()
         ));
     }
+    if let Some(max) = case.option("max-ms")
+        && max
+            .parse::<u128>()
+            .is_ok_and(|max| observed.duration.as_millis() > max)
+    {
+        problems.push(format!(
+            "took {} ms, expected at most {max}",
+            observed.duration.as_millis()
+        ));
+    }
     if let Some(needle) = case.option("stdout-lacks")
         && observed.stdout.contains(needle)
     {

@@ -265,6 +265,22 @@ pub(crate) fn run(
         secret_absent(secret, &output.stdout, &output.stderr, &state, &mut leaks);
         environment.extend(leaks);
     }
+    // `file-has=REL~TEXT`: the case's REL holds TEXT (`%20` is a
+    // space) — a stand-in's own request record, so a case whose
+    // stand-in was never asked cannot pass.
+    if let Some(spec) = case.option("file-has") {
+        match spec.split_once('~') {
+            Some((rel, text)) => {
+                let text = text.replace("%20", " ");
+                match fs::read_to_string(dir.join(rel)) {
+                    Ok(held) if held.contains(&text) => {}
+                    Ok(_) => environment.push(format!("{rel} lacks {text:?}")),
+                    Err(error) => environment.push(format!("{rel}: {error}")),
+                }
+            }
+            None => environment.push(format!("file-has {spec:?} is not REL~TEXT")),
+        }
+    }
     if let Some((arranged, policy)) = &arranged {
         crate::browser::check(case, arranged, &state, &mut environment);
         crate::policy::check(case, policy, &mut environment);

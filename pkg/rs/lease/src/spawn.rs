@@ -52,6 +52,9 @@ pub struct Program {
     /// namespace the child enters between fork and exec. Empty means no
     /// namespace.
     mounts: Vec<(PathBuf, PathBuf)>,
+    /// Whether the child leads a process group of its own, so a caller
+    /// can signal everything it started as one.
+    own_group: bool,
 }
 
 impl Program {
@@ -66,6 +69,7 @@ impl Program {
             stdout_fd: None,
             stderr_fd: None,
             mounts: Vec::new(),
+            own_group: false,
         }
     }
 
@@ -138,6 +142,15 @@ impl Program {
         self
     }
 
+    /// Start the child leading a process group of its own: its process
+    /// id is the group's, and whatever it starts stays in that group
+    /// unless it detaches on purpose. A caller can then end the whole
+    /// group with one signal.
+    pub fn own_process_group(mut self) -> Self {
+        self.own_group = true;
+        self
+    }
+
     pub fn path(&self) -> &std::path::Path {
         &self.path
     }
@@ -149,6 +162,7 @@ impl Program {
 /// without a scope refuses. On darwin, which has no cgroups, the child
 /// is demoted to background QoS or killed.
 pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
+    use std::os::unix::process::CommandExt as _;
     let mut command = std::process::Command::new(&program.path);
     let [input, output, error] = program.streams;
     command
@@ -158,6 +172,9 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
         .stderr(error.stdio());
     if let Some(env) = &program.env {
         command.env_clear().envs(env.iter().map(|(k, v)| (k, v)));
+    }
+    if program.own_group {
+        command.process_group(0);
     }
     let mount_pairs = program.mounts.clone();
     let stdout_fd = program.stdout_fd;

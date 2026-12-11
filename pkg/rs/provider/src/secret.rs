@@ -6,6 +6,7 @@
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use webprobe_lease::{Program, Stream};
@@ -20,22 +21,31 @@ pub const OP_PROGRAM: &str = "op";
 /// token, when the host holds one.
 pub const OP_ENV_PASS: [&str; 1] = ["OP_SERVICE_ACCOUNT_TOKEN"];
 
-/// How long a killed source may take to die once told to.
-const KILL_GRACE: Duration = Duration::from_secs(2);
+/// How long a signalled source may take to die before it is killed, and
+/// so the most a step can run past its bound: everything the source
+/// started has left the pipe, or been killed, by then.
+pub const KILL_GRACE: Duration = Duration::from_secs(2);
+
+/// How often the source is asked whether it has ended.
+const POLL: Duration = Duration::from_millis(25);
 
 /// How one reference's resolution ended.
 #[derive(Debug)]
 pub enum Outcome {
-    /// The source's answer, its trailing line ending removed.
+    /// The source's answer, validated: one clean line.
     Value(String),
-    /// The source ran and refused to answer: `op` with no signed-in
-    /// session or no such item, a command source with no such key. An
-    /// execution error.
+    /// The source ran and did not answer: it exited with a status other
+    /// than zero, whatever it printed, or exited zero having printed
+    /// nothing. An execution error.
     Refused { exit: Option<i32> },
-    /// The source's program could not be started or answered nothing a
-    /// secret may be. An infrastructure failure.
+    /// The source exited zero and printed something that is not a
+    /// secret: why, never what.
+    Malformed(&'static str),
+    /// The source's program could not be started, or its answer could
+    /// not be read as text. An infrastructure failure.
     Unreachable(String),
-    /// The source outlived its bound. An infrastructure failure.
+    /// The source outlived its bound, itself or through a process it
+    /// left holding its output. An infrastructure failure.
     Timeout,
 }
 
@@ -74,6 +84,36 @@ pub fn op_on_path() -> Option<PathBuf> {
     None
 }
 
+/// Whether an answer is one secret: exactly one line, not empty, no
+/// control character, no leading or trailing whitespace. The line's own
+/// ending is the one thing removed before this judges: a single `\n` or
+/// `\r\n` at the very end. Nothing else is trimmed — a value that
+/// carries anything more is refused, not cleaned into a secret.
+pub fn validate(answer: &str) -> Result<(), &'static str> {
+    if answer.is_empty() {
+        return Err("nothing");
+    }
+    if answer.contains(['\n', '\r']) {
+        return Err("more than one line");
+    }
+    if answer.chars().any(char::is_control) {
+        return Err("a control character");
+    }
+    if answer.trim() != answer {
+        return Err("leading or trailing whitespace");
+    }
+    Ok(())
+}
+
+/// The answer with its one line ending removed, as [`validate`] takes
+/// it: `\r\n` or `\n` at the very end, and nothing else.
+fn without_line_ending(answer: &str) -> &str {
+    answer
+        .strip_suffix("\r\n")
+        .or_else(|| answer.strip_suffix('\n'))
+        .unwrap_or(answer)
+}
+
 /// The base environment every source receives, cleared of everything
 /// else: a source cannot reach webprobe's own credentials, and nothing
 /// of the run's reaches it either.
@@ -89,7 +129,10 @@ fn base_program(request: &Request<'_>) -> Program {
         // A source's standard error is never kept and never shown: what
         // it says, about the vault or about the value, is not for any
         // record to hold.
-        .stderr(Stream::Null);
+        .stderr(Stream::Null)
+        // The source leads a group of its own: whatever it starts can be
+        // ended as one when the bound passes.
+        .own_process_group();
     if let Some(home) = std::env::var_os("HOME") {
         program = program.env("HOME", home);
     }
@@ -109,8 +152,13 @@ fn base_program(request: &Request<'_>) -> Program {
 
 /// Run one source and read its answer. The child starts under the
 /// run's grant through the caller's launcher, like the browser and
-/// every other child; a run past its bound is killed through the same
-/// ladder a provider's child is.
+/// every other child, leading a process group of its own. `bound`
+/// covers the whole resolution: the source's run, and the reading of
+/// its output afterwards — a process the source left holding the pipe
+/// cannot hold the step, since at the bound the whole group is told to
+/// end and, after [`KILL_GRACE`], killed. The exit status is read
+/// whatever the output holds: a source that exits with anything but
+/// zero has refused, and nothing it printed is an answer.
 pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) -> Outcome {
     let program = base_program(&request);
     let mut child = match launcher.launch(program) {
@@ -122,19 +170,24 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
             ));
         }
     };
+    // Its own group: the child's id is the group's.
+    let group = child.id() as i32;
     let mut stdout = child.stdout.take();
     let cap = request.cap;
-    let reader = std::thread::spawn(move || drain(stdout.as_mut(), cap));
+    // The output is drained in a thread of its own, so a source never
+    // blocks on a full pipe, and reported through a channel, so a holder
+    // of the pipe can keep the thread from finishing, never the step.
+    let (sent, received) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sent.send(drain(stdout.as_mut(), cap));
+    });
     let until = Instant::now() + bound;
     let status = loop {
         match child.try_wait() {
-            // `None` here is a status with no code (a signal ended the
-            // source), not a source still running.
             Ok(Some(status)) => break Some(status.code()),
             Ok(None) => {}
             Err(why) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                end_group(group, &mut child);
                 return Outcome::Unreachable(format!(
                     "the source's program could not be waited on: {why}"
                 ));
@@ -143,48 +196,59 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
         if Instant::now() >= until {
             break None;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(POLL);
     };
     let Some(code) = status else {
-        kill(&mut child);
-        let _ = reader.join();
+        // The source itself outlived the bound.
+        end_group(group, &mut child);
         return Outcome::Timeout;
     };
-    let Ok(answer) = reader.join() else {
-        return Outcome::Unreachable("the source's answer was lost while it was read".to_owned());
+    // The source ended; what it left holding the pipe has whatever
+    // remains of the bound to let the output go.
+    let left = until.saturating_duration_since(Instant::now());
+    let answer = match received.recv_timeout(left) {
+        Ok(answer) => answer,
+        Err(_) => {
+            end_group(group, &mut child);
+            return Outcome::Timeout;
+        }
+    };
+    if code != Some(0) {
+        return Outcome::Refused { exit: code };
+    }
+    let Ok(answer) = String::from_utf8(answer) else {
+        return Outcome::Unreachable(
+            "the source answered bytes that are not UTF-8, which no header or cookie can carry"
+                .to_owned(),
+        );
     };
     if answer.len() > cap {
         return Outcome::Unreachable(format!(
             "the source answered past its {cap}-byte bound, so it is not answering a secret"
         ));
     }
-    let Ok(answer) = String::from_utf8(answer) else {
-        return Outcome::Unreachable(
-            "the source answered bytes that are not UTF-8, which no header or cookie can \
-             carry"
-                .to_owned(),
-        );
-    };
-    let answer = answer.trim_end_matches(['\n', '\r']);
-    if answer.is_empty() {
-        Outcome::Refused { exit: code }
-    } else {
-        Outcome::Value(answer.to_owned())
+    let answer = without_line_ending(&answer);
+    if let Err(why) = validate(answer) {
+        return match why {
+            "nothing" => Outcome::Refused { exit: code },
+            _ => Outcome::Malformed(why),
+        };
     }
+    Outcome::Value(answer.to_owned())
 }
 
-/// The kill ladder once a source outlived its bound: told to end, a
-/// grace for an orderly exit, then SIGKILL.
-fn kill(child: &mut std::process::Child) {
-    // SAFETY: a plain signal number.
-    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+/// End the source's whole group once the bound has passed: told to end,
+/// then — once the child itself is gone, or after [`KILL_GRACE`] if it
+/// is not — killed, whatever it left included. The child is reaped.
+fn end_group(group: i32, child: &mut std::process::Child) {
+    // SAFETY: a plain group id, negated to reach the whole group.
+    unsafe { libc::kill(-group, libc::SIGTERM) };
     let grace = Instant::now() + KILL_GRACE;
-    while Instant::now() < grace {
-        if child.try_wait().is_ok_and(|waited| waited.is_some()) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(50));
+    while Instant::now() < grace && !child.try_wait().is_ok_and(|waited| waited.is_some()) {
+        std::thread::sleep(POLL);
     }
+    // SAFETY: as above.
+    unsafe { libc::kill(-group, libc::SIGKILL) };
     let _ = child.kill();
     let _ = child.wait();
 }

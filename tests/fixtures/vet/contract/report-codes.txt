@@ -99,3 +99,4 @@ append-overflow 3 final
 secret-unresolved 3 final
 secret-unreachable 4 retry
 secret-timeout 4 retry
+secret-malformed 3 final

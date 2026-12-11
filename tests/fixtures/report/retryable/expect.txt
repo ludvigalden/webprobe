@@ -70,3 +70,4 @@ error-http-status-429.outcome                      3  http-failed               
 error-source-unavailable-transport.outcome         3  source-unavailable                 retryable=true
 error-source-unavailable-missing.outcome           3  source-unavailable                 retryable=false
 error-secret-unresolved.outcome                    3  secret-unresolved                   retryable=false
+error-secret-malformed.outcome                     3  secret-malformed                      retryable=false

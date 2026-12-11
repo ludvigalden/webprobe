@@ -1469,10 +1469,11 @@ impl Interp<'_, '_> {
                 self.record(Record::new(Status::Ok, None).with_detail(detail));
                 Ok(Flow::Next)
             }
-            // The source ran and refused: an execution error, recorded
-            // on the step, never an infrastructure condition.
-            Err((Code::SecretUnresolved, message)) => {
-                self.error_flow(detail, &info, Code::SecretUnresolved, message)
+            // The source ran and did not answer, or answered something
+            // that is not a secret: an execution error, recorded on the
+            // step, never an infrastructure condition.
+            Err((code @ (Code::SecretUnresolved | Code::SecretMalformed), message)) => {
+                self.error_flow(detail, &info, code, message)
             }
             Err((code, message)) => {
                 self.interrupted()?;
@@ -1494,17 +1495,40 @@ impl Interp<'_, '_> {
         let cap = webprobe_plan::policy::SECRET_ANSWER_MAX_BYTES;
         let outcome = match &parsed.source {
             webprobe_plan::SecretSource::Env => {
-                return match std::env::var(&parsed.path) {
-                    Ok(value) => Ok(value),
-                    Err(_) => Err((
-                        Code::SecretUnresolved,
-                        format!(
-                            "the {kind} source holds no variable `{}`, so `{reference}` names \
-                             nothing",
-                            parsed.path
-                        ),
-                    )),
+                let value = match std::env::var(&parsed.path) {
+                    Ok(value) => value,
+                    Err(std::env::VarError::NotUnicode(_)) => {
+                        return Err((
+                            Code::SecretUnreachable,
+                            format!(
+                                "the {kind} source holds bytes that are not UTF-8 for \
+                                 `{reference}`"
+                            ),
+                        ));
+                    }
+                    Err(_) => {
+                        return Err((
+                            Code::SecretUnresolved,
+                            format!(
+                                "the {kind} source holds no variable `{}`, so `{reference}` names \
+                                 nothing",
+                                parsed.path
+                            ),
+                        ));
+                    }
                 };
+                // A value from the environment is held to what a source's
+                // answer is held to: one clean line, or nothing.
+                if let Err(why) = webprobe_provider::secret::validate(&value) {
+                    return Err((
+                        Code::SecretMalformed,
+                        format!(
+                            "the {kind} source for `{reference}` holds something that is not one \
+                             secret: {why}"
+                        ),
+                    ));
+                }
+                return Ok(value);
             }
             webprobe_plan::SecretSource::OnePassword => {
                 let Some(program) = webprobe_provider::secret::op_on_path() else {
@@ -1560,16 +1584,30 @@ impl Interp<'_, '_> {
             webprobe_provider::secret::Outcome::Refused { exit } => Err((
                 Code::SecretUnresolved,
                 match exit {
-                    Some(exit) => format!(
+                    // The status is read whatever the output held: text a
+                    // source prints before failing is its error, never
+                    // its answer, and none of it reaches a message.
+                    Some(exit) if exit != 0 => format!(
                         "the {kind} source answered no value for `{reference}`: its command \
-                         exited {exit}, which is a signed-out session, no such item or key, or \
-                         no access to it"
+                         exited {exit}, which is a signed-out session, no such item or key, no \
+                         access to it, or a failure of its own"
+                    ),
+                    Some(_) => format!(
+                        "the {kind} source answered no value for `{reference}`: its command \
+                         exited 0 having printed nothing"
                     ),
                     None => format!(
                         "the {kind} source answered no value for `{reference}`: its command was \
                          ended by a signal"
                     ),
                 },
+            )),
+            webprobe_provider::secret::Outcome::Malformed(why) => Err((
+                Code::SecretMalformed,
+                format!(
+                    "the {kind} source for `{reference}` exited 0 with an answer that is not one \
+                     secret: {why}"
+                ),
             )),
             webprobe_provider::secret::Outcome::Unreachable(why) => Err((
                 Code::SecretUnreachable,
@@ -1578,8 +1616,9 @@ impl Interp<'_, '_> {
             webprobe_provider::secret::Outcome::Timeout => Err((
                 Code::SecretTimeout,
                 format!(
-                    "the {kind} source for `{reference}` answered within neither its bound of {} \
-                     ms nor its kill grace",
+                    "the {kind} source for `{reference}` did not answer within its bound of {} \
+                     ms, itself or through a process it left holding its output; its whole \
+                     process group was then ended",
                     bound.as_millis()
                 ),
             )),
