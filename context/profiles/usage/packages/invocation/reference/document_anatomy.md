@@ -326,7 +326,7 @@ A popup no block wraps is closed as soon as it is seen and recorded as a
 | Audits        | `axe [<scope>] tags=`, `lighthouse <url> categories= threshold=`                                                                                                                            |
 | Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                                            |
 | Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`, `popup`                                                                                                              |
-| Network       | `http`, `response`                                                                                                                                                                          |
+| Network       | `http`, `fetch`, `response`                                                                                                                                                  |
 | Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                                          |
 | Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                                    |
 | Opaque script | `eval`, `init-script`                                                                                                                                                                       |
@@ -399,6 +399,27 @@ secrets bound before the step are masked, so declare them first. A body
 that cannot be redacted or written fails the run (exit 4). The save is
 off unless written, and vet refuses it on a `secret=#true` request
 (`secret-body-saved`).
+
+`fetch <url> as=<var>` is for a caller that wants the file and not a
+reading: a GET whose body is streamed to the run tree as
+`net/fetch-NNNN.body`, byte for byte as served. The file is never
+decoded, rewritten, redacted or scanned for secrets — redaction
+covers streams and records, never this file — and the name binds the
+file's facts, never its bytes: `${file.status}`, `${file.url}`,
+`${file.path}`, `${file.rel}`, `${file.sha256}`, `${file.bytes}`,
+`${file.content-type}` when the answer names one, and
+`${file.headers.<name>}`. The step's record in `result.json` and its
+line in `captures.ndjson` carry the same `rel`, `sha256` and
+`bytes`. Only a 2xx answer that is whole becomes a file: a status
+outside 2xx fails `http-failed`, a body past the ceiling
+`fetch-too-large`, a connection that ends before the body is whole
+`fetch-incomplete` (each exit 3), and nothing is left behind but the
+failure record. `max-bytes=` lowers or raises the ceiling from its
+default of 128 MiB, to at most 1 GiB (`fetch-max-bytes-range`). A
+body the server delimits only by closing its connection cannot be
+told whole from cut. The step shares the context's jar, follows
+the same five redirects and takes `header` children as `http`
+does.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`

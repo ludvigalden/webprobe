@@ -299,6 +299,7 @@ Code overrides. Every code not listed takes its exit's default.
   - `scope-create-failed`, `probe-unreadable`, `id-reuse`, `persistence-failed`.
   - `serve-port-occupied`, `serve-readiness-expired`, `serve-port-lingering`, `serve-unhealthy`, `serve-crashed`.
   - `node-package-failed`, `external-tool-timeout`, `provider-unreachable`, `provider-timeout`, `run-live`.
+  - `fetch-incomplete` (exit 3): the next connection may bring the whole body.
 - `dynamic-vacuous` is false, and `sigint`/`sigterm` are true, both through their defaults.
 - New codes declare the flag in the table row. `capture-too-large-inline` and W1's `capture-below-min` are false.
 
@@ -377,6 +378,7 @@ A run record names the build that produced it. `run.json` `browser` (`browsers/r
 | `har` | file length | `application/json` |
 | `axe` | file length | `application/json` |
 | `http-body` | file length | the response `Content-Type`, or `null` |
+| `fetch-body` | file length | the response `Content-Type`, or `null`; the one text artifact never redacted and never scanned |
 | `cookie-jar` | file length | `application/json` |
 
 Download fields:
@@ -464,8 +466,9 @@ The `report` crate encodes by hand through `Value` (`json.rs`). It has no serde 
 
 ```rust
 // pkg/rs/report/src/record.rs
-pub enum ArtifactKind { Screenshot, Download, Capture /* was Html */, Har, Axe, HttpBody, CookieJar }
-// spelling: ["screenshot","download","capture","har","axe","http-body","cookie-jar"]
+pub enum ArtifactKind { Screenshot, Download, Capture /* was Html */, Har, Axe, HttpBody, CookieJar, FetchBody }
+// spelling: ["screenshot","download","capture","har","axe","http-body","cookie-jar",
+//            "fetch-body"]
 
 #[non_exhaustive]
 pub struct Artifact {
