@@ -134,6 +134,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("read-file", Need::None),
     ("glob", Need::None),
     ("env", Need::None),
+    ("secret", Need::None),
     ("provider", Need::None),
     ("input", Need::None),
     // Flow.
@@ -242,6 +243,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("init-script", Need::Opaque(JS)),
     // The provider manifest.
     ("provider-spec", Need::None),
+    ("secret-source", Need::None),
 ];
 
 const fn same(a: &str, b: &str) -> bool {

@@ -51,6 +51,10 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(PROBE_CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()
         .ty("ProviderCall"),
+    NodeShape::new("secret")
+        .under(PROBE_CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .record()
+        .ty("SecretRef"),
     NodeShape::new("input")
         .under(&["provider", "include"])
         .ty("ProviderInput"),

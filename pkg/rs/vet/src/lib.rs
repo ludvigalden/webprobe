@@ -57,3 +57,35 @@ pub fn provider_calls(steps: &[webprobe_plan::Step]) -> Vec<(String, webprobe_pl
     walk(steps, &mut found);
     found
 }
+
+/// Every `secret` step of a program that names a command source, with
+/// the reference it spells and its site, in program order. The
+/// built-in sources — `op://…` and `env:NAME` — need no declaration and
+/// are not listed.
+pub fn secret_sources(steps: &[webprobe_plan::Step]) -> Vec<(String, String, webprobe_plan::Site)> {
+    fn walk(steps: &[webprobe_plan::Step], found: &mut Vec<(String, String, webprobe_plan::Site)>) {
+        for step in steps {
+            if let webprobe_plan::Step::Secret {
+                reference, site, ..
+            } = step
+                && let Ok(parsed) = webprobe_plan::parse_secret(reference)
+                && let webprobe_plan::SecretSource::Command(name) = parsed.source
+            {
+                found.push((name, reference.clone(), site.clone()));
+            }
+            if let Some(children) = step.children() {
+                walk(children, found);
+            }
+            if let webprobe_plan::Step::If {
+                then, otherwise, ..
+            } = step
+            {
+                walk(then, found);
+                walk(otherwise, found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(steps, &mut found);
+    found
+}

@@ -748,7 +748,7 @@ fn observe_document(
         env,
         root,
         fs: std_fs,
-        loaded: Cell::new(false),
+        judgement: std::cell::RefCell::new(None),
     };
     let request = VetRequest::new(text, &reader, root, std_fs)
         .with_origin(SiteOrigin::file("<stdin>"))
@@ -780,11 +780,96 @@ struct Providers<'a> {
     env: Option<PathBuf>,
     root: &'a Path,
     fs: &'a dyn HostFs,
-    loaded: Cell<bool>,
+    /// What the manifest holds, judged once: its declarations, or the
+    /// one refusal an unusable manifest earns, which a later check
+    /// repeats rather than piles a second cause under, as in the binary.
+    judgement: std::cell::RefCell<Option<Result<Names, Refusal>>>,
+}
+
+/// What one manifest declares, by kind.
+#[derive(Clone, Default)]
+struct Names {
+    providers: Vec<String>,
+    sources: Vec<String>,
 }
 
 impl ProviderCheck for Providers<'_> {
     fn check(&self, calls: &[(String, Site)]) -> Option<Vec<Refusal>> {
+        match self.judgement(!calls.is_empty()) {
+            Err(refusal) => Some(vec![refusal]),
+            Ok(names) => Some(undeclared(
+                calls.iter().map(|(name, site)| (name, site)),
+                &names.providers,
+                webprobe_plan::Code::ProviderUndeclared.spelling(),
+                |name| format!("`provider {name}` names a provider no manifest entry declares"),
+            )),
+        }
+    }
+
+    fn sources(&self, sources: &[(String, String, Site)]) -> Option<Vec<Refusal>> {
+        if sources.is_empty() {
+            return Some(Vec::new());
+        }
+        match self.judgement(true) {
+            Err(refusal) => Some(vec![refusal]),
+            Ok(names) => Some(undeclared(
+                sources.iter().map(|(name, _, site)| (name, site)),
+                &names.sources,
+                webprobe_plan::Code::SecretSourceUndeclared.spelling(),
+                |name| {
+                    format!(
+                        "`secret` names the command source `{name}`, which no manifest entry \
+                             declares"
+                    )
+                },
+            )),
+        }
+    }
+}
+
+/// The refusals for names no manifest declares.
+fn undeclared<'a>(
+    asked: impl Iterator<Item = (&'a String, &'a Site)>,
+    declared: &[String],
+    code: &'static str,
+    message: impl Fn(&str) -> String,
+) -> Vec<Refusal> {
+    asked
+        .filter(|(name, _)| !declared.iter().any(|declared| declared == *name))
+        .map(|(name, site)| {
+            Refusal::new(
+                site.path.clone(),
+                site.line,
+                site.column,
+                code,
+                message(name),
+            )
+        })
+        .collect()
+}
+
+impl Providers<'_> {
+    /// The manifest's judgement: a manifest is read when a check wants
+    /// one or a flag or the environment named one, and none standing
+    /// declares nothing. What a read decided is this row's for good; a
+    /// manifest no check has wanted yet is read when one does.
+    fn judgement(&self, wanted: bool) -> Result<Names, Refusal> {
+        if let Some(judged) = self.judgement.borrow().as_ref() {
+            return judged.clone();
+        }
+        let (judged, settled) = self.read(wanted);
+        if settled {
+            *self.judgement.borrow_mut() = Some(judged.clone());
+        }
+        judged
+    }
+
+    /// The manifest found as the binary finds it (the flag, then
+    /// `WEBPROBE_PROVIDERS`, then the root's own file), read or
+    /// refused; and whether that is settled (no manifest stands, one
+    /// was named, or one was read) or a root manifest still waits to
+    /// be wanted.
+    fn read(&self, wanted: bool) -> (Result<Names, Refusal>, bool) {
         let own = self.root.join("webprobe-providers.kdl");
         let (path, explicit) = if let Some(flag) = &self.flag {
             (Some(flag.clone()), true)
@@ -795,44 +880,28 @@ impl ProviderCheck for Providers<'_> {
         } else {
             (None, false)
         };
-        let mut refusals = Vec::new();
-        let mut declared: Vec<String> = Vec::new();
-        if let Some(path) = &path
-            && (!calls.is_empty() || explicit)
-        {
-            self.loaded.set(true);
-            match self.load(path) {
-                Ok(names) => declared = names,
-                Err(why) => {
-                    refusals.push(Refusal::new(
-                        path.to_string_lossy(),
-                        0,
-                        0,
-                        webprobe_plan::Code::ProviderManifestInvalid.spelling(),
-                        why,
-                    ));
-                    return Some(refusals);
-                }
-            }
+        let Some(path) = &path else {
+            return (Ok(Names::default()), true);
+        };
+        if !(wanted || explicit) {
+            return (Ok(Names::default()), false);
         }
-        for (name, site) in calls {
-            if !declared.iter().any(|declared| declared == name) {
-                refusals.push(Refusal::new(
-                    site.path.clone(),
-                    site.line,
-                    site.column,
-                    webprobe_plan::Code::ProviderUndeclared.spelling(),
-                    format!("`provider {name}` names a provider no manifest entry declares"),
-                ));
-            }
-        }
-        Some(refusals)
+        (
+            self.load(path).map_err(|why| {
+                Refusal::new(
+                    path.to_string_lossy(),
+                    0,
+                    0,
+                    webprobe_plan::Code::ProviderManifestInvalid.spelling(),
+                    why,
+                )
+            }),
+            true,
+        )
     }
-}
 
-impl Providers<'_> {
     /// The names a manifest declares, or why it is unusable.
-    fn load(&self, path: &Path) -> Result<Vec<String>, String> {
+    fn load(&self, path: &Path) -> Result<Names, String> {
         let shown = path.to_string_lossy();
         let schema = Schema::builtin()?;
         let typed = webprobe_kdl::reader(schema.definition())
@@ -856,16 +925,25 @@ impl Providers<'_> {
                 .collect();
             return Err(format!("{shown}: {}", problems.join("; ")));
         }
-        let mut decls = Vec::new();
+        let mut decls: Vec<(String, Vec<String>)> = Vec::new();
+        let mut sources: Vec<(String, Vec<String>)> = Vec::new();
         for item in reading.items() {
-            if let TypedItem::Declaration { value, .. } = item
-                && let Item::ProviderDecl(decl) = value
-            {
-                decls.push((decl.name.as_str().to_owned(), decl.command.clone()));
+            if let TypedItem::Declaration { value, .. } = item {
+                match value {
+                    Item::ProviderDecl(decl) => {
+                        decls.push((decl.name.as_str().to_owned(), decl.command.clone()));
+                    }
+                    Item::SecretSourceDecl(source) => {
+                        sources.push((source.name.as_str().to_owned(), source.command.clone()));
+                    }
+                    _ => {}
+                }
             }
         }
-        if decls.is_empty() {
-            return Err(format!("{shown}: the manifest declares no provider"));
+        if decls.is_empty() && sources.is_empty() {
+            return Err(format!(
+                "{shown}: the manifest declares neither a provider nor a secret source"
+            ));
         }
         let root_real = self
             .fs
@@ -875,19 +953,53 @@ impl Providers<'_> {
             .parent()
             .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let mut problems = Vec::new();
-        let mut names = Vec::new();
+        let mut names = Names::default();
         for (name, command) in decls {
             let Some(first) = command.first() else {
                 problems.push(format!("provider `{name}` declares an empty command"));
                 continue;
             };
             match self.program_of(&root_real, &dir, first) {
-                Ok(()) => names.push(name),
+                Ok(()) => names.providers.push(name),
                 Err(why) => problems.push(format!("provider `{name}`: {why}")),
             }
         }
+        for (name, command) in sources {
+            let Some(first) = command.first() else {
+                problems.push(format!("secret source `{name}` declares an empty command"));
+                continue;
+            };
+            // The placeholder rule and the reserved names are the
+            // provider library's; they are spelled here, since this
+            // runner links no crate that starts a process.
+            const PLACEHOLDER: &str = "{secret}";
+            const RESERVED: [&str; 2] = ["op", "env"];
+            let places = command[1..]
+                .iter()
+                .filter(|word| word.as_str() == PLACEHOLDER)
+                .count();
+            if RESERVED.contains(&name.as_str()) {
+                problems.push(format!(
+                    "secret source `{name}` takes the name of a built-in source; a reference of \
+                     that name never reaches it"
+                ));
+                continue;
+            }
+            if places != 1 {
+                problems.push(format!(
+                    "secret source `{name}` names the `{{secret}}` word {places} times; exactly \
+                     one word receives the key a `secret` reference names"
+                ));
+                continue;
+            }
+            match self.program_of(&root_real, &dir, first) {
+                Ok(()) => names.sources.push(name),
+                Err(why) => problems.push(format!("secret source `{name}`: {why}")),
+            }
+        }
         if problems.is_empty() {
-            names.sort();
+            names.providers.sort();
+            names.sources.sort();
             Ok(names)
         } else {
             Err(format!("{shown}: {}", problems.join("; ")))

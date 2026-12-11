@@ -57,6 +57,17 @@ schema webprobe version="2" {
             }
         }
 
+        // A secret named by reference, never by value. The reference's
+        // head names its source: `op://…` the `op` CLI, `env:NAME` the
+        // environment, `<name>:<path>` a command source the manifest
+        // declares. The plan judges the grammar and names the refusal.
+        object SecretRef {
+            field label "optional<Label>"
+            field reference SecretReference
+            field as VarName
+            field timeout-ms "optional<U64>"
+        }
+
         object ProviderInput {
             field value ValueExpr
         }
@@ -149,6 +160,19 @@ schema webprobe version="2" {
             duplicate-keys reject
         }
         children input
+    }
+
+    // `secret "<reference>" as=<name>`: one secret of the run, resolved
+    // from its source where the step stands and bound to `as=`. It
+    // takes no `optional` and no `secret=`: the value it binds is always
+    // a secret, and a reference that cannot be resolved fails the run.
+    // Each parent lists it under `children`, here as `parents`.
+    node secret role=record type=SecretRef {
+        parents probe context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field reference arg=0
+        field as property=as
+        field timeout-ms property=timeout-ms
     }
 
     node input type=ProviderInput {

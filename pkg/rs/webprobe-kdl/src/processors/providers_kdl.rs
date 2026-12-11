@@ -3,7 +3,9 @@
 //! Handlers for the items `providers.kdl` declares.
 
 use super::Item;
-use crate::types::ProviderDecl;
+use crate::types::{ProviderDecl, SecretSourceDecl};
 
-pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] =
-    &[::kdlith_engine::Handler::declaration::<ProviderDecl>()];
+pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
+    ::kdlith_engine::Handler::declaration::<ProviderDecl>(),
+    ::kdlith_engine::Handler::declaration::<SecretSourceDecl>(),
+];

@@ -1102,6 +1102,7 @@ pub(crate) fn vet_document(
         root: &root,
         providers: providers_flag.as_deref(),
         manifest: RefCell::new(None),
+        manifest_failed: std::cell::Cell::new(false),
         failure: RefCell::new(None),
     };
     let request = webprobe_vet::VetRequest::new(text, &hooks, &root, &webprobe_vet::StdFs)
@@ -1199,6 +1200,9 @@ struct Hooks<'a> {
     providers: Option<&'a Path>,
     /// The manifest the provider check loaded, for the run.
     manifest: RefCell<Option<webprobe_provider::manifest::Manifest>>,
+    /// The provider check already refused the run for an unusable
+    /// manifest: a command source check adds no second cause.
+    manifest_failed: std::cell::Cell<bool>,
     failure: RefCell<Option<Failure>>,
 }
 
@@ -1246,9 +1250,28 @@ impl webprobe_vet::BudgetSource for Hooks<'_> {
 
 impl webprobe_vet::ProviderCheck for Hooks<'_> {
     fn check(&self, calls: &[(String, webprobe_plan::Site)]) -> Option<Vec<Refusal>> {
-        let (refusals, manifest) = vet_providers(calls, self.root, self.providers);
+        let (refusals, manifest, failed) = vet_providers(calls, &[], self.root, self.providers);
         *self.manifest.borrow_mut() = manifest;
+        self.manifest_failed.set(failed);
         Some(refusals)
+    }
+
+    fn sources(&self, sources: &[(String, String, webprobe_plan::Site)]) -> Option<Vec<Refusal>> {
+        if sources.is_empty() || self.manifest_failed.get() {
+            return Some(Vec::new());
+        }
+        if self.manifest.borrow().is_none() {
+            // A document that calls no provider did not load the
+            // manifest yet: one that names a command source does.
+            let (refusals, manifest, failed) =
+                vet_providers(&[], sources, self.root, self.providers);
+            *self.manifest.borrow_mut() = manifest;
+            self.manifest_failed.set(failed);
+            return Some(refusals);
+        }
+        let stored = self.manifest.borrow();
+        let found = webprobe_provider::manifest::discover(self.providers, self.root).is_some();
+        Some(undeclared_sources(sources, stored.as_ref(), found))
     }
 }
 
@@ -1294,15 +1317,21 @@ fn refused(verb: &str, count: usize, runid: String, limits: &[Limitation]) -> Ve
     record
 }
 
-/// The document's provider steps, placed in the file, against what
-/// serves them: the discovered manifest (a one-shot has no session
-/// claims). An undeclared name and an unusable manifest are refusals
-/// before the lease.
+/// The document's `provider` steps and its `secret` steps that name a
+/// command source, placed in the file, against what serves them: the
+/// discovered manifest (a one-shot has no session claims). An
+/// undeclared name and an unusable manifest are refusals before the
+/// lease.
 fn vet_providers(
     calls: &[(String, webprobe_plan::Site)],
+    sources: &[(String, String, webprobe_plan::Site)],
     root: &Path,
     flag: Option<&Path>,
-) -> (Vec<Refusal>, Option<webprobe_provider::manifest::Manifest>) {
+) -> (
+    Vec<Refusal>,
+    Option<webprobe_provider::manifest::Manifest>,
+    bool,
+) {
     use webprobe_provider::manifest::Source;
     let source = webprobe_provider::manifest::discover(flag, root);
     let mut refusals = Vec::new();
@@ -1311,7 +1340,7 @@ fn vet_providers(
         None => None,
         Some(source) => {
             let explicit = !matches!(source, Source::Root(_));
-            if calls.is_empty() && !explicit {
+            if calls.is_empty() && sources.is_empty() && !explicit {
                 None
             } else {
                 match load_manifest(source, root) {
@@ -1334,7 +1363,7 @@ fn vet_providers(
     // A failed manifest already refused the run; piling undeclared
     // names under it would name a second cause for one fault.
     if manifest_failed {
-        return (refusals, None);
+        return (refusals, None, true);
     }
     let declared: Vec<String> = manifest
         .as_ref()
@@ -1363,7 +1392,50 @@ fn vet_providers(
             ));
         }
     }
-    (refusals, manifest)
+    refusals.extend(undeclared_sources(
+        sources,
+        manifest.as_ref(),
+        source.is_some(),
+    ));
+    (refusals, manifest, false)
+}
+
+/// The refusals for `secret` steps naming a command source no manifest
+/// declares: each names the reference and the source, never anything a
+/// source would answer.
+fn undeclared_sources(
+    sources: &[(String, String, webprobe_plan::Site)],
+    manifest: Option<&webprobe_provider::manifest::Manifest>,
+    found: bool,
+) -> Vec<Refusal> {
+    let declared: Vec<String> = manifest
+        .map(webprobe_provider::manifest::Manifest::sources)
+        .unwrap_or_default();
+    sources
+        .iter()
+        .filter(|(name, _, _)| !declared.iter().any(|declared| declared == name))
+        .map(|(name, reference, site)| {
+            let message = if found {
+                format!(
+                    "`secret {reference:?}` names the command source `{name}`, which no manifest \
+                     entry declares"
+                )
+            } else {
+                format!(
+                    "`secret {reference:?}` names the command source `{name}` and no manifest was \
+                     found to declare it: pass --providers, set WEBPROBE_PROVIDERS, or write \
+                     webprobe-providers.kdl under the root"
+                )
+            };
+            Refusal::new(
+                site.path.clone(),
+                site.line,
+                site.column,
+                webprobe_plan::Code::SecretSourceUndeclared.spelling(),
+                message,
+            )
+        })
+        .collect()
 }
 
 /// Read and validate one manifest: its document through the generated
@@ -1375,15 +1447,17 @@ pub(crate) fn load_manifest(
 ) -> Result<webprobe_provider::manifest::Manifest, String> {
     let path = source.path();
     let where_ = path.to_string_lossy();
-    let (decls, problems) = crate::document::read_manifest(path)
+    let read = crate::document::read_manifest(path)
         .map_err(|failure| format!("{where_}: the manifest reader failed: {}", failure.message))?;
-    if !problems.is_empty() {
-        return Err(format!("{where_}: {}", problems.join("; ")));
+    if !read.problems.is_empty() {
+        return Err(format!("{where_}: {}", read.problems.join("; ")));
     }
-    if decls.is_empty() {
-        return Err(format!("{where_}: the manifest declares no provider"));
+    if read.decls.is_empty() && read.sources.is_empty() {
+        return Err(format!(
+            "{where_}: the manifest declares neither a provider nor a secret source"
+        ));
     }
-    webprobe_provider::manifest::validate(source, root, &decls)
+    webprobe_provider::manifest::validate(source, root, &read.decls, &read.sources)
         .map_err(|problems| format!("{where_}: {}", problems.join("; ")))
 }
 

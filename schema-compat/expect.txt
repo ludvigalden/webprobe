@@ -43,6 +43,7 @@ loop-ceiling-at.kdl             0    -      run-json=": 10000"
 loops.kdl                       0    -
 minimal.kdl                     0    -      levels=all
 provider-call.kdl               0    -
+secret-references.kdl           0    -
 recipes/a11y_state_sweep.kdl    0    -
 recipes/header_policy.kdl       0    -
 recipes/keyboard_focus_journey.kdl 0    -

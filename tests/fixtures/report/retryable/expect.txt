@@ -57,6 +57,8 @@ infra-node-package-failed.outcome                   4  node-package-failed      
 infra-external-tool-timeout.outcome                 4  external-tool-timeout                   retryable=true
 infra-provider-unreachable.outcome                  4  provider-unreachable                    retryable=true
 infra-provider-timeout.outcome                      4  provider-timeout                        retryable=true
+infra-secret-unreachable.outcome                    4  secret-unreachable                     retryable=true
+infra-secret-timeout.outcome                        4  secret-timeout                         retryable=true
 infra-run-live.outcome                              4  run-live                                retryable=true
 winner-infra-over-error-code.outcome                4  backend-crashed                         retryable=true
 winner-error-retryable-over-fail.outcome            3  navigation-failed                       retryable=true
@@ -67,3 +69,4 @@ error-http-status-404.outcome                      3  http-failed               
 error-http-status-429.outcome                      3  http-failed                        retryable=true
 error-source-unavailable-transport.outcome         3  source-unavailable                 retryable=true
 error-source-unavailable-missing.outcome           3  source-unavailable                 retryable=false
+error-secret-unresolved.outcome                    3  secret-unresolved                   retryable=false

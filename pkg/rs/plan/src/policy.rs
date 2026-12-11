@@ -67,3 +67,19 @@ pub const SOLVER_POLL_MS: u64 = 1000;
 /// How long one request to the solver's vendor may take, in
 /// milliseconds.
 pub const SOLVER_REQUEST_TIMEOUT_MS: u64 = 30_000;
+
+/// The longest reference a `secret` step may name, in bytes. A
+/// reference is a path into a vault, an environment variable's name or
+/// a command source's own key; none comes near this.
+pub const SECRET_REFERENCE_MAX_BYTES: usize = 1024;
+
+/// The most bytes a secret source may answer on its standard output.
+/// Past it the source is judged broken, not read partially: a secret is
+/// a token or a cookie value, never a document.
+pub const SECRET_ANSWER_MAX_BYTES: usize = 64 * 1024;
+
+/// How long a secret source may take when neither the step nor the
+/// manifest names a bound, in milliseconds. The same default a provider
+/// call has: a vault that needs longer is unreachable for a run's
+/// purposes.
+pub const SECRET_SOURCE_TIMEOUT_MS: u64 = 30_000;

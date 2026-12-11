@@ -21,23 +21,33 @@ pub enum SecretSource {
     Let,
     /// A `provider … secret=` value.
     Provider,
-    /// Every environment read, whatever it names.
+    /// Every environment read, whatever it names: an `env` step, or a
+    /// `secret "env:NAME"` reference.
     Env,
+    /// A `secret "op://…"` reference the 1Password CLI answered.
+    OnePassword,
+    /// A `secret "<source>:<key>"` reference a manifest's command
+    /// source answered.
+    Command,
 }
 
 impl SecretSource {
     /// Every source, in table order.
-    pub const ALL: [SecretSource; 5] = [
+    pub const ALL: [SecretSource; 7] = [
         SecretSource::Capture,
         SecretSource::Param,
         SecretSource::Let,
         SecretSource::Provider,
         SecretSource::Env,
+        SecretSource::OnePassword,
+        SecretSource::Command,
     ];
 
     /// The source as printed.
     pub fn spelling(self) -> &'static str {
-        ["capture", "param", "let", "provider", "env"][self as usize]
+        [
+            "capture", "param", "let", "provider", "env", "op", "command",
+        ][self as usize]
     }
 }
 

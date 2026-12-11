@@ -3,7 +3,7 @@
 //! Handlers for the items `values.kdl` declares.
 
 use super::Item;
-use crate::types::{ConstFrom, EnvRead, Glob, Let, ProviderCall, ReadFile};
+use crate::types::{ConstFrom, EnvRead, Glob, Let, ProviderCall, ReadFile, SecretRef};
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record_with::<Let>(|fields| {
@@ -19,4 +19,5 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record::<Glob>(),
     ::kdlith_engine::Handler::record::<EnvRead>(),
     ::kdlith_engine::Handler::record::<ProviderCall>(),
+    ::kdlith_engine::Handler::record::<SecretRef>(),
 ];

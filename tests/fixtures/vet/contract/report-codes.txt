@@ -96,3 +96,6 @@ capture-below-min 3 final
 capture-too-large-inline 3 final
 source-unavailable 3 final
 append-overflow 3 final
+secret-unresolved 3 final
+secret-unreachable 4 retry
+secret-timeout 4 retry

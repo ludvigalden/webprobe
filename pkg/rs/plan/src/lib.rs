@@ -14,6 +14,7 @@ mod no_proxy;
 pub mod policy;
 mod program;
 mod refusal;
+mod secret;
 mod segment;
 mod template;
 mod tree;
@@ -34,5 +35,8 @@ pub use program::{
     ProcessOptions, Program, ProxyRecord, Row, Step, TargetVerb, cells,
 };
 pub use refusal::{Code, Refusal, Site};
+pub use secret::{
+    ENV_PREFIX, ONEPASSWORD_PREFIX, SecretReference, SecretSource, parse as parse_secret,
+};
 pub use segment::{FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, lower_op, quoted, wrap};
 pub use template::{FILTERS, Interpolation, next_interpolation, split_filter};

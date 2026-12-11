@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type};
 
-use super::{HostPath, Ident, Label, Show, VarName};
+use super::{HostPath, Ident, Label, SecretReference, Show, VarName};
 
 object_type! {
     exhaustive;
@@ -68,6 +68,16 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct SecretRef {
+        "label" => label: ::core::option::Option<Label>,
+        "reference" => reference: SecretReference,
+        "as" => r#as: VarName,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct ProviderInput {
         "value" => value: ::kdlith_engine::ValueExpr,
     }
@@ -96,6 +106,7 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <ReadFile as ::kdlith_engine::Shaped>::SHAPE,
     <Glob as ::kdlith_engine::Shaped>::SHAPE,
     <EnvRead as ::kdlith_engine::Shaped>::SHAPE,
+    <SecretRef as ::kdlith_engine::Shaped>::SHAPE,
     <ProviderInput as ::kdlith_engine::Shaped>::SHAPE,
     <ProviderCall as ::kdlith_engine::Shaped>::SHAPE,
 ];

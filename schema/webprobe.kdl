@@ -36,6 +36,14 @@ schema webprobe version="2" {
             min-length 1
         }
 
+        // A secret reference as `secret` takes it: never empty, never
+        // interpolated. The source grammar (`op://…`, `env:NAME`,
+        // `<source>:<path>`) is the plan's rule, refused by name.
+        string SecretReference {
+            pattern #"^[^ $\t\r\n].*$"#
+            min-length 1
+        }
+
         // Locator kind prefixes only; the plan parses the grammar after the
         // prefix. A whole-string ${var} names a captured element handle
         // list; `focused` is the active element.
@@ -135,10 +143,12 @@ schema webprobe version="2" {
     }
 
     // The provider manifest is selected by its file name, or explicitly
-    // with `--profile providers`.
+    // with `--profile providers`. It declares the providers a `provider`
+    // step may call and the command sources a `secret` step may name.
     profile providers {
         roots {
             allow ProviderDecl
+            allow SecretSourceDecl
         }
         match {
             file-name "webprobe-providers.kdl"
