@@ -83,6 +83,23 @@ contract/next-page-copy ELIDED not a vet row: compares the build's own code tabl
 fault/mint-entropy.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/mint-clock.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/probe-pressure.kdl ELIDED the binary's reservation probe failing in a private mount namespace: the library takes its budget from the host
+fetch/fetch-max.kdl exit=2 | fetch-max-bytes-range <stdin>:7:9 `fetch` names `max-bytes=2147483648`, above the 1073741824 a document may raise it to | needs []
+fetch/fetch-bytes exit=0 | needs []
+fetch/fetch-crlf exit=0 | needs []
+fetch/fetch-zero exit=0 | needs []
+fetch/fetch-over-declared exit=0 | needs []
+fetch/fetch-over-stream exit=0 | needs []
+fetch/fetch-short exit=0 | needs []
+fetch/fetch-dropped exit=0 | needs []
+fetch/fetch-status-400 exit=0 | needs []
+fetch/fetch-status-403 exit=0 | needs []
+fetch/fetch-status-404 exit=0 | needs []
+fetch/fetch-status-429 exit=0 | needs []
+fetch/fetch-status-500 exit=0 | needs []
+fetch/fetch-status-503 exit=0 | needs []
+fetch/fetch-unreachable exit=0 | needs []
+fetch/fetch-sentinel exit=0 | needs []
+fetch/fetch-header-recorded exit=0 | needs []
 input/at-cap exit=0 | needs []
 input/over-cap ELIDED an exit the binary raises outside vet's verdict (persistence, input or mint failure)
 input/state-home-is-file ELIDED a broken state directory: the binary persists the input before reading it, so the verdict is the binary's persistence failure
@@ -548,6 +565,7 @@ stdin-memory/session-init-root.ndjson ELIDED not a document row: an NDJSON comma
 accept/archive-scrape.kdl exit=0 | needs []
 accept/append-pages.kdl exit=0 | needs []
 accept/extract-only.kdl exit=0 | needs []
+accept/fetch-file.kdl exit=0 | needs []
 accept/extract-capture-in-branch.kdl exit=0 | needs []
 accept/extract-capture-via-include.kdl exit=0 | needs []
 accept/extract-with-check.kdl exit=0 | needs []

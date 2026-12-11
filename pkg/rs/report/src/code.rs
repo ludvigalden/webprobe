@@ -245,6 +245,10 @@ codes! {
         "the main document's response body could not be read from the browser";
     AppendOverflow => "append-overflow", Error, final,
         "a `list … append-to=` read would take its accumulation past `append-limit=`, and the overflow policy is `fail`";
+    FetchTooLarge => "fetch-too-large", Error, final,
+        "a `fetch` body passed its `max-bytes` ceiling and was cut off; the partial file is removed";
+    FetchIncomplete => "fetch-incomplete", Error, retry,
+        "the connection ended before a `fetch` body's declared length had arrived";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

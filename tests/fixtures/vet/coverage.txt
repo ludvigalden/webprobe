@@ -98,3 +98,4 @@ append-shape                   refusals/append-shape-fields.kdl
 append-bound-mismatch          refusals/append-bound-mismatch.kdl
 append-option-orphan           refusals/append-option-orphan.kdl
 append-owner-split             refusals/append-owner-split.kdl
+fetch-max-bytes-range          fetch/fetch-max.kdl

@@ -235,6 +235,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("download", Need::Flags(DOWNLOADS)),
     // Network.
     ("http", Need::None),
+    ("fetch", Need::None),
     ("header", Need::None),
     ("response", Need::Flags(NETWORK_EVENTS)),
     // Escape hatches.

@@ -140,6 +140,7 @@ schema webprobe version="2" {
         children download
         children popup
         children http
+        children fetch
         children response
         children group
         children if
@@ -233,6 +234,7 @@ schema webprobe version="2" {
         children download
         children popup
         children http
+        children fetch
         children response
         children group
         children if
@@ -323,6 +325,7 @@ schema webprobe version="2" {
         children download
         children popup
         children http
+        children fetch
         children response
         children group
         children if
@@ -416,6 +419,7 @@ schema webprobe version="2" {
         children download
         children popup
         children http
+        children fetch
         children response
         children group
         children if
@@ -507,6 +511,7 @@ schema webprobe version="2" {
         children download
         children popup
         children http
+        children fetch
         children response
         children group
         children if
@@ -615,6 +620,7 @@ schema webprobe version="2" {
         children download
         children popup
         children http
+        children fetch
         children response
         children group
         children if
@@ -734,6 +740,7 @@ schema webprobe version="2" {
         children download
         children popup
         children http
+        children fetch
         children response
         children group
         children if

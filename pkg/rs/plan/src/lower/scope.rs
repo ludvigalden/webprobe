@@ -796,6 +796,7 @@ fn record_fields(lowering: &Lowering<'_, '_>, at: At) -> Option<String> {
         "hit-test" => "tag, id, testid, text".to_owned(),
         "natural" => "width, height".to_owned(),
         "http" => "status, url, body, headers, and json for a JSON body".to_owned(),
+        "fetch" => "status, url, path, rel, sha256, bytes, and headers".to_owned(),
         "response" => "status, url, body".to_owned(),
         "style" if !all => match node.item {
             Some(Item::StyleRead(read)) if !read.props.is_empty() => read.props.join(", "),

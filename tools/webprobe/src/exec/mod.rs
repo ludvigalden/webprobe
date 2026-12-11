@@ -91,7 +91,11 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
     }
 }
 
-fn send_http(
+/// One webprobe-side request up to its answer. No browser semantics
+/// ride it: only the headers the document wrote, the jar's `Cookie`,
+/// and the body. `http_status_as_error` follows `any_status`: off, an
+/// answer outside 2xx is a `Status` failure; on, it is an answer.
+fn open_http(
     method: &str,
     url: &str,
     headers: &[(String, String)],
@@ -99,7 +103,7 @@ fn send_http(
     timeout: Duration,
     any_status: bool,
     routes: Routes<'_>,
-) -> Result<HttpAnswer, HttpFailure> {
+) -> Result<HttpHead, HttpFailure> {
     let Routes { host_map, front } = routes;
     let config = |direct: bool, roots: Option<ureq::tls::RootCerts>| {
         let builder = ureq::Agent::config_builder()
@@ -179,51 +183,101 @@ fn send_http(
             _ => HttpFailure::Other(why, true),
         }
     })?;
-    let set_cookies: Vec<String> = response
-        .headers()
-        .get_all("set-cookie")
-        .iter()
-        .filter_map(|value| value.to_str().ok().map(str::to_owned))
-        .collect();
-    // Header names are answered lower-case (HTTP/2's own spelling);
-    // a repeated header folds with `, ` as HTTP folding does.
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for name in response.headers().keys() {
-        let folded = response
-            .headers()
-            .get_all(name)
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .collect::<Vec<_>>()
-            .join(", ");
-        headers.push((name.as_str().to_owned(), folded));
-    }
-    let status = u64::from(response.status().as_u16());
-    let head_bytes = response.status().as_str().len()
-        + headers
-            .iter()
-            .map(|(name, value)| name.len() + value.len() + 4)
-            .sum::<usize>();
-    let url = {
-        use ureq::ResponseExt as _;
-        response.get_uri().to_string()
-    };
-    let mut body = String::new();
+    Ok(HttpHead::of(response))
+}
+
+/// One webprobe-side request read whole: the answer's head and its body
+/// as text. A body that is not UTF-8 is read lossily; a caller that
+/// wants the bytes as served reads the head's body itself.
+fn send_http(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    timeout: Duration,
+    any_status: bool,
+    routes: Routes<'_>,
+) -> Result<HttpAnswer, HttpFailure> {
+    let head = open_http(method, url, headers, body, timeout, any_status, routes)?;
+    let url = head.url.clone();
+    let mut text = String::new();
     {
         use std::io::Read as _;
-        let mut reader = response.into_body().into_with_config().reader();
-        reader.read_to_string(&mut body).map_err(|error| {
+        let mut reader = head.body.into_with_config().reader();
+        reader.read_to_string(&mut text).map_err(|error| {
             HttpFailure::Other(format!("{method} {url}: the body: {error}"), true)
         })?;
     }
-    crate::meters::http_received((head_bytes + body.len()) as u64);
+    crate::meters::http_received((head.head_bytes + text.len()) as u64);
     Ok(HttpAnswer {
-        status,
+        status: head.status,
         url,
-        body,
-        headers,
-        set_cookies,
+        body: text,
+        headers: head.headers,
+        set_cookies: head.set_cookies,
     })
+}
+
+/// An answer whose head is read and whose body is not: what an `http`
+/// step reads to text and a `fetch` step streams to a file.
+struct HttpHead {
+    status: u64,
+    url: String,
+    headers: Vec<(String, String)>,
+    set_cookies: Vec<String>,
+    /// The status line and headers, in bytes, for the run's meters.
+    head_bytes: usize,
+    body: ureq::Body,
+}
+
+impl HttpHead {
+    /// The body's length as the answer declares it, when it does.
+    fn declared(&self) -> Option<u64> {
+        self.headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+            .and_then(|(_, value)| value.trim().parse().ok())
+    }
+
+    fn of(response: ureq::http::Response<ureq::Body>) -> Self {
+        let set_cookies: Vec<String> = response
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok().map(str::to_owned))
+            .collect();
+        // Header names are answered lower-case (HTTP/2's own spelling);
+        // a repeated header folds with `, ` as HTTP folding does.
+        let mut headers: Vec<(String, String)> = Vec::new();
+        for name in response.headers().keys() {
+            let folded = response
+                .headers()
+                .get_all(name)
+                .iter()
+                .filter_map(|value| value.to_str().ok())
+                .collect::<Vec<_>>()
+                .join(", ");
+            headers.push((name.as_str().to_owned(), folded));
+        }
+        let status = u64::from(response.status().as_u16());
+        let head_bytes = response.status().as_str().len()
+            + headers
+                .iter()
+                .map(|(name, value)| name.len() + value.len() + 4)
+                .sum::<usize>();
+        let url = {
+            use ureq::ResponseExt as _;
+            response.get_uri().to_string()
+        };
+        Self {
+            status,
+            url,
+            headers,
+            set_cookies,
+            head_bytes,
+            body: response.into_body(),
+        }
+    }
 }
 
 /// Where a pinned hostname's connection goes: the socket, and the
@@ -1771,6 +1825,7 @@ impl Interp<'_, '_> {
             Step::Page { .. } => self.page(step),
             Step::ClosePage { .. } => self.close_page_step(step),
             Step::Http { .. } => self.http(step),
+            Step::Fetch { .. } => self.fetch(step),
             Step::Response { .. } => self.response(step),
             Step::Download { .. } => self.download(step),
             Step::Popup { .. } => self.popup(step),
@@ -3023,6 +3078,189 @@ impl Interp<'_, '_> {
             record = record.reporting();
         }
         self.record(record);
+        Ok(Flow::Next)
+    }
+
+    /// `fetch "<url>" as=<name>`: one GET whose body is streamed to the
+    /// run tree as a file, byte-exact — never decoded, redacted or
+    /// scanned, since it is the body as served, for a caller that wants
+    /// the file and not a reading. Only a 2xx answer that is whole and
+    /// within the ceiling becomes a file; anything else leaves no file.
+    fn fetch(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Fetch {
+            url,
+            headers,
+            max_bytes,
+            into,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        let url = match self.resolve_url(url) {
+            Ok(url) => url,
+            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+        };
+        let mut sent: Vec<(String, String)> = Vec::new();
+        for (name, value) in headers {
+            match self.interp(value) {
+                Ok(value) => sent.push((name.clone(), value)),
+                Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+            }
+        }
+        // The fetch shares the context's jar, as the `http` step does.
+        let cookies = match self.driver.read_cookies(None, Some(&url)) {
+            Ok(cookies) => cookies,
+            Err(error) => return self.failed(error, &info, detail, started),
+        };
+        if !cookies.is_empty() {
+            let jar = cookies
+                .iter()
+                .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+                .collect::<Vec<_>>()
+                .join("; ");
+            sent.insert(0, ("Cookie".to_owned(), jar));
+        }
+        let timeout = self.step_bound(&info);
+        // Every status is an answer here: the step judges the status
+        // itself, so a refusal reads the same whatever the transport
+        // makes of an error status.
+        let mut head = match open_http(
+            "GET",
+            &url,
+            &sent,
+            None,
+            timeout,
+            true,
+            Routes {
+                host_map: self.host_map,
+                front: self.front,
+            },
+        ) {
+            Ok(head) => head,
+            Err(HttpFailure::Other(why, retry)) => {
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
+            }
+            Err(HttpFailure::Status(why, status)) => {
+                let retry = status_retryable(u64::from(status));
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
+            }
+        };
+        let status = head.status;
+        let landed = head.url.clone();
+        if !(200..300).contains(&status) {
+            let why = format!("GET {landed}: HTTP status {status}");
+            let retry = status_retryable(status);
+            return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
+        }
+        for raw in &head.set_cookies {
+            let written = self.driver.write_cookie(&set_cookie_of(&url, raw));
+            if let Err(error) = written {
+                return self.failed(error, &info, detail, started);
+            }
+        }
+        let head_bytes = head.head_bytes;
+        let answer_headers = std::mem::take(&mut head.headers);
+        let media_type = content_type_of(&answer_headers);
+        self.body_seq += 1;
+        let name = format!("fetch-{:04}.body", self.body_seq);
+        let rel = format!("net/{name}");
+        let path = self.net.join(&name);
+        let partial = self.net.join(format!("{name}.partial"));
+        let failed = |what: &str, error: std::io::Error| {
+            Failure::coded(
+                Code::PersistenceFailed,
+                format!("{}: {what}: {error}", partial.display()),
+            )
+        };
+        std::fs::create_dir_all(&self.net).map_err(|error| failed("net/", error))?;
+        let (outcome, received) = stream_body(head, &partial, *max_bytes);
+        crate::meters::http_received(head_bytes as u64 + received);
+        let (total, sha256) = match outcome {
+            Streamed::Whole { bytes, sha256 } => (bytes, sha256),
+            Streamed::TooLarge { declared } => {
+                // The ceiling is a refusal, never truncation: what was
+                // written goes before the step says so.
+                std::fs::remove_file(&partial).map_err(|error| failed("removing", error))?;
+                let why = match declared {
+                    Some(declared) => format!(
+                        "GET {url} declares a body of {declared} bytes, past its ceiling of {} \
+                         bytes; no file is kept",
+                        *max_bytes
+                    ),
+                    None => format!(
+                        "GET {url} answers a body past its ceiling of {} bytes; the partial \
+                         file is removed",
+                        *max_bytes
+                    ),
+                };
+                return self.error_flow(detail, &info, Code::FetchTooLarge, why);
+            }
+            Streamed::Broken(why) => {
+                std::fs::remove_file(&partial).map_err(|error| failed("removing", error))?;
+                let message = format!("GET {url}: the body is not whole: {why}");
+                return self.error_flow_retry(
+                    detail,
+                    &info,
+                    Code::FetchIncomplete,
+                    message,
+                    Some(true),
+                );
+            }
+            Streamed::Unwritable(error) => {
+                let _ = std::fs::remove_file(&partial);
+                return Err(failed("writing", error));
+            }
+        };
+        std::fs::rename(&partial, &path).map_err(|error| {
+            let _ = std::fs::remove_file(&partial);
+            failed("naming", error)
+        })?;
+        let artifact = Artifact::new(
+            ArtifactKind::FetchBody,
+            path.clone(),
+            rel.clone(),
+            sha256.clone(),
+            total,
+        )
+        .with_media_type(media_type.clone());
+        detail.observed = Some(format!("{status} {landed} ({total} bytes)"));
+        detail.artifacts.push(artifact);
+        detail.capture = Some(
+            Capture::new(into.clone(), info.name.clone(), false).described(
+                total,
+                media_type.clone(),
+                None,
+            ),
+        );
+        // The name binds the file's facts and never its bytes: there is
+        // no `body` to read.
+        let scalar = |text: &str| Val::Scalar(Scalar::Str(text.to_owned()));
+        let mut fields: Vec<(String, Val)> = vec![
+            ("status".to_owned(), scalar(&status.to_string())),
+            ("url".to_owned(), scalar(&landed)),
+            ("path".to_owned(), scalar(&path.to_string_lossy())),
+            ("rel".to_owned(), scalar(&rel)),
+            ("sha256".to_owned(), scalar(&sha256)),
+            ("bytes".to_owned(), scalar(&total.to_string())),
+        ];
+        if let Some(media_type) = &media_type {
+            fields.push((
+                "content-type".to_owned(),
+                Val::Scalar(Scalar::Str(media_type.clone())),
+            ));
+        }
+        let headers: BTreeMap<String, Val> = answer_headers
+            .iter()
+            .map(|(name, value)| (name.clone(), scalar(value)))
+            .collect();
+        fields.push(("headers".to_owned(), Val::Namespace(headers)));
+        self.bind(into, Val::Namespace(fields.into_iter().collect()), None);
+        detail.duration_ms = Some(elapsed_ms(started));
+        self.record(Record::new(Status::Ok, None).with_detail(detail));
         Ok(Flow::Next)
     }
 
@@ -5842,6 +6080,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::Page { site, .. }
         | Step::ClosePage { site, .. }
         | Step::Http { site, .. }
+        | Step::Fetch { site, .. }
         | Step::Response { site, .. }
         | Step::Download { site, .. }
         | Step::Popup { site, .. }
@@ -5935,6 +6174,7 @@ fn name_of(step: &Step) -> &str {
         Step::Page { .. } => "page",
         Step::ClosePage { .. } => "close-page",
         Step::Http { .. } => "http",
+        Step::Fetch { .. } => "fetch",
         Step::Response { .. } => "response",
         Step::Download { .. } => "download",
         Step::Popup { .. } => "popup",
@@ -6079,6 +6319,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::ExpectFocused { label, .. }
         | Step::InFrame { label, .. }
         | Step::Http { label, .. }
+        | Step::Fetch { label, .. }
         | Step::Response { label, .. }
         | Step::Download { label, .. }
         | Step::Popup { label, .. }
@@ -6203,6 +6444,7 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::RemoveAttr { timeout_ms, .. }
         | Step::InFrame { timeout_ms, .. }
         | Step::Http { timeout_ms, .. }
+        | Step::Fetch { timeout_ms, .. }
         | Step::Response { timeout_ms, .. }
         | Step::Download { timeout_ms, .. }
         | Step::Popup { timeout_ms, .. }
@@ -6241,6 +6483,7 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::CookiesRead { capture, .. }
         | Step::ConsoleRead { capture, .. }
         | Step::Provider { capture, .. } => capture.as_deref(),
+        Step::Fetch { into, .. } => Some(into.as_str()),
         _ => None,
     }
 }
@@ -6846,13 +7089,112 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 /// followed or overwritten, synced before it is renamed into place.
 fn write_new_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
+    let mut file = create_new_private(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// How many body bytes one `fetch` read takes at a time: the most the
+/// step ever holds of a body in memory.
+const FETCH_CHUNK_BYTES: usize = 64 * 1024;
+
+/// How streaming an answer's body to its file ended.
+enum Streamed {
+    /// The whole body is in the file: its length and its digest.
+    Whole { bytes: u64, sha256: String },
+    /// The body passed the ceiling, by its declared length or as it
+    /// streamed; what was written is not a file.
+    TooLarge { declared: Option<u64> },
+    /// The connection ended, or erred, before the body was whole.
+    Broken(String),
+    /// The file itself could not be written or flushed.
+    Unwritable(std::io::Error),
+}
+
+/// Stream `head`'s body to `path` as served: chunk by chunk, so a body
+/// of any allowed size is never held whole; hashed as it is written; cut
+/// at `max_bytes`, past which reading stops at once. Nothing here
+/// decodes, rewrites or redacts: the bytes the server sent are the bytes
+/// in the file. The count read before the end comes back for the run's
+/// meters.
+fn stream_body(head: HttpHead, path: &std::path::Path, max_bytes: u64) -> (Streamed, u64) {
+    use sha2::Digest as _;
+    use std::io::{Read, Write};
+    let declared = head.declared();
+    let mut file = match create_new_private(path) {
+        Ok(file) => file,
+        Err(error) => return (Streamed::Unwritable(error), 0),
+    };
+    if declared.is_some_and(|declared| declared > max_bytes) {
+        return (Streamed::TooLarge { declared }, 0);
+    }
+    let mut reader = head.body.into_with_config().reader();
+    let mut hasher = sha2::Sha256::new();
+    let mut chunk = [0u8; FETCH_CHUNK_BYTES];
+    let (mut total, mut received) = (0u64, 0u64);
+    let outcome = loop {
+        let read = match reader.read(&mut chunk) {
+            Ok(0) => break None,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => {
+                break Some(Streamed::Broken(format!("the transport ended it: {error}")));
+            }
+        };
+        received += read as u64;
+        if total + read as u64 > max_bytes {
+            break Some(Streamed::TooLarge { declared });
+        }
+        if let Err(error) = file.write_all(&chunk[..read]) {
+            break Some(Streamed::Unwritable(error));
+        }
+        hasher.update(&chunk[..read]);
+        total += read as u64;
+    };
+    match outcome {
+        Some(outcome) => (outcome, received),
+        None if declared.is_some_and(|declared| declared != total) => (
+            Streamed::Broken(format!(
+                "it declares {} bytes and {total} arrived",
+                declared.unwrap_or_default()
+            )),
+            received,
+        ),
+        None => match file.sync_all() {
+            Err(error) => (Streamed::Unwritable(error), received),
+            Ok(()) => (
+                Streamed::Whole {
+                    bytes: total,
+                    sha256: hex_of(hasher.finalize().as_slice()),
+                },
+                received,
+            ),
+        },
+    }
+}
+
+/// A new private file, created exclusively and never through a
+/// symlink, for a caller that streams into it.
+fn create_new_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt as _;
-    let mut file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .custom_flags(libc::O_NOFOLLOW)
         .mode(0o600)
-        .open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+        .open(path)
+}
+
+/// One digest as lowercase hex.
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The answer's `Content-Type`, trimmed, when it names one.
+fn content_type_of(headers: &[(String, String)]) -> Option<String> {
+    headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }

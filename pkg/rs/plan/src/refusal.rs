@@ -220,6 +220,8 @@ codes! {
         "an `append-limit=` or `append-overflow=` on a `list` that has no `append-to=`";
     AppendOwnerSplit => "append-owner-split",
         "`list` reads appending to one name that do not all stand in the same outermost `repeat` or `each`, so the accumulation would be recorded more than once";
+    FetchMaxBytesRange => "fetch-max-bytes-range",
+        "a `fetch` whose `max-bytes` is above the ceiling a document may raise it to";
 }
 
 impl fmt::Display for Code {

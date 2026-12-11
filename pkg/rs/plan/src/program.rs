@@ -506,6 +506,22 @@ pub enum Step {
         /// a declared, redacted artifact.
         save_body: bool,
     },
+    /// `fetch "<url>" as=<name>"`: a GET whose body is written to the
+    /// run tree as a file, byte-exact and never redacted. The answer
+    /// must be 2xx, whole, and within `max_bytes`; nothing else is a
+    /// file. The step takes no `optional`: a file is fetched or the
+    /// step fails.
+    Fetch {
+        site: Site,
+        label: Option<String>,
+        timeout_ms: Option<u64>,
+        url: String,
+        headers: Vec<(String, String)>,
+        /// The ceiling in bytes: the document's `max-bytes`, else
+        /// the plan's default. Never above the plan's ceiling.
+        max_bytes: u64,
+        into: String,
+    },
     /// `response`: run its children, then read back the first matching
     /// response.
     Response {
@@ -901,9 +917,10 @@ impl Step {
 
     /// Whether the step is a required capture site, by the rule vet
     /// counts them with: a content read with `as=`, a `download`, a
-    /// `screenshot as=` or an `http save-body=#true`, none of them
-    /// `optional`. A run that executed one has captured something. The
-    /// variants listed here are exactly the nodes of `CAPTURE_READS`.
+    /// `screenshot as=`, an `http save-body=#true` or a `fetch`, none of
+    /// them `optional`. A run that executed one has captured something.
+    /// The read variants listed here are exactly the nodes of
+    /// `CAPTURE_READS`.
     pub fn is_required_capture(&self) -> bool {
         match self {
             Step::Download { optional, .. } => !optional,
@@ -915,6 +932,7 @@ impl Step {
                 save_body,
                 ..
             } => !optional && *save_body,
+            Step::Fetch { .. } => true,
             Step::PageRead {
                 optional, capture, ..
             }
@@ -1281,6 +1299,7 @@ const EXECUTORS: &[&str] = &[
     "pixels",
     "download",
     "http",
+    "fetch",
     "response",
     // Escape hatches.
     "eval",
@@ -2236,6 +2255,29 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 .unwrap_or_default(),
             any_status: http.capture,
             save_body: http.save_body,
+        },
+        ("fetch", Some(Item::Fetch(fetch))) => Step::Fetch {
+            site,
+            label: label(fetch.label.as_ref()),
+            timeout_ms: fetch.timeout_ms,
+            url: fetch.url.as_str().to_owned(),
+            headers: fetch
+                .headers
+                .as_ref()
+                .map(|headers| {
+                    headers
+                        .iter()
+                        .map(|(name, header)| (name.clone(), header.value.as_str().to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            // A ceiling above the plan's was refused above; the clamp
+            // keeps a refused document from ever running uncapped.
+            max_bytes: fetch
+                .max_bytes
+                .unwrap_or(crate::policy::FETCH_MAX_BYTES_DEFAULT)
+                .min(crate::policy::FETCH_MAX_BYTES_CEILING),
+            into: fetch.r#as.as_str().to_owned(),
         },
         ("response", _) => Step::Response {
             site,

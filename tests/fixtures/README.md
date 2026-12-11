@@ -35,6 +35,20 @@ The options are:
   a `--set-env` case; the value is a fixture's stand-in, never real.
 - `providers-env=<file>` sets `WEBPROBE_PROVIDERS` to that file,
   relative to the manifest's directory.
+- `server=FILE` starts the case's FILE, a stub HTTP server under
+  `/usr/bin/python3`, on a free loopback port given as
+  `WEBPROBE_SERVE_PORT`, waits bounded until it listens, and binds
+  `--set origin=http://127.0.0.1:<port>` for the document. It is
+  stopped when the run returns.
+- `file-has=REL~TEXT` requires the case's REL to hold TEXT (`%20`
+  is a space): a stub's request record.
+- `run-file=REL~GOLDEN` requires REL in every run directory to be
+  byte for byte the case's GOLDEN, and `result.json` to record it
+  as an artifact with the file's own `sha256` and `bytes`.
+- `run-tree-lacks=REL,…` requires no run directory to hold REL.
+- `record-lacks=TEXT` requires neither stream nor any record file
+  (`events.ndjson`, `result.json`, `captures.ndjson`, `run.json`)
+  to hold TEXT.
 - `stdout=` and `stderr=` give text the stream must contain;
   `stdout-lacks=` gives text stdout must not contain.
 - `levels=all` runs the case at all twelve `--format` × `--level`
@@ -324,6 +338,25 @@ its argv, its file-size limit, its fault injection, its signal or its
 duration (`min-ms=`) runs once: that is its subject, and a rerun would
 only repeat it.
 
+`fetch/` is the suite of the file leg: `fetch "<url>" as=<name>`
+streams a GET's body to `net/fetch-NNNN.body`, byte-exact. Every
+answer is the stub server's (`fetch/server.py`), whose bodies are
+built byte for byte in the server and written to the committed
+`.golden` files from the same expressions; `run-file=` holds the
+fetched file to its golden and the record to the file. The server
+appends each request's method and path to `hits.log`, and
+`file-has=` requires the line, so a case over a stub never asked
+cannot pass. The cases cover every byte value, CR-LF and invalid
+UTF-8, a zero-byte body, a body past the ceiling by its declared
+length and as it streams (no partial file left), a short body, a
+connection dropped mid-body, six statuses outside 2xx, and an
+unreachable origin. `fetch-sentinel` sends a secret as a request
+header and gets it back in a header and in the body: the file
+holds it, no stream or record does (`record-lacks=`), and the
+header printed is the secret's marker. `fetch-header-recorded`
+is the positive control: the same header, bound to no secret, is
+in the record as it arrived.
+
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
 first. `retired=<date>` marks a code no document can produce today:
@@ -396,7 +429,7 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 101 of the 622 rows are elided. One divergence is per target:
+refuses. 101 of the 640 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the

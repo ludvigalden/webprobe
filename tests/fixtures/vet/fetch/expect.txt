@@ -1,0 +1,47 @@
+# The file leg: `fetch "<url>" as=<name>"` is a GET whose body is
+# written to the run tree as `net/fetch-NNNN.body`, byte-exact. The
+# file is the body as served — never decoded, never redacted, never
+# scanned — for a caller that wants the file and not a reading; the
+# record carries its `rel`, `sha256` and `bytes` and never its bytes.
+# Only a 2xx answer that is whole and within the ceiling becomes a
+# file. Anything else fails the step by name and leaves no file, only
+# the failure record: `fetch-too-large` (3, final) past `max-bytes`,
+# whether the answer declares the length or streams past it;
+# `fetch-incomplete` (3, retry) when the connection ends before the
+# body's declared length arrived; `http-failed` (3) for a status
+# outside 2xx, retryable by the status as the `http` step's is, and for
+# an unreachable origin. The default ceiling is 128 MiB (`policy.rs`);
+# a document may raise it to 1 GiB and no further (`fetch-max`).
+# Every answer is the stub server's (`server.py`), built byte for byte
+# in the server and written to the committed `.golden` files from the
+# same expressions: `run-file=REL~GOLDEN` requires the fetched file to
+# equal its golden and `result.json` to record it with the file's own
+# digest and length. The server appends each request's method and path
+# to `hits.log`, and `file-has=` requires the line: a case whose stub
+# was never asked cannot pass. `server=FILE` starts it and binds
+# `origin` for the document.
+# The body is never redacted: `fetch-sentinel` sends a secret as a
+# request header, and the stub answers it back in a header and in the
+# body. The file holds it (`sentinel.golden`); `record-lacks=` finds it
+# in neither stream nor any record file; and the header, printed, is
+# the secret's marker on stdout. `fetch-header-recorded` is the positive
+# control: the same header, bound to no secret, is in the record as it
+# arrived.
+# case                        exit  codes               options
+fetch-max.kdl                 2    fetch-max-bytes-range
+fetch-bytes                   0    -                    doc=fetch.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-file=net/fetch-0001.body~bytes.golden file-has=hits.log~GET%20/bytes
+fetch-crlf                    0    -                    doc=fetch.kdl args="run --set path=/crlf" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-file=net/fetch-0001.body~crlf.golden file-has=hits.log~GET%20/crlf
+fetch-zero                    0    -                    doc=fetch.kdl args="run --set path=/zero" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-file=net/fetch-0001.body~zero.golden file-has=hits.log~GET%20/zero
+fetch-over-declared           3    fetch-too-large       doc=fetch-capped.kdl args="run --format ndjson --set path=/large" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/large
+fetch-over-stream             3    fetch-too-large       doc=fetch-capped.kdl args="run --format ndjson --set path=/large-stream" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/large-stream
+fetch-short                   3    fetch-incomplete      doc=fetch.kdl args="run --format ndjson --set path=/short" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/short
+fetch-dropped                 3    fetch-incomplete      doc=fetch.kdl args="run --format ndjson --set path=/drop" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/drop
+fetch-status-400              3    http-failed           doc=fetch.kdl args="run --format ndjson --set path=/status/400" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/status/400
+fetch-status-403              3    http-failed           doc=fetch.kdl args="run --format ndjson --set path=/status/403" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/status/403
+fetch-status-404              3    http-failed           doc=fetch.kdl args="run --format ndjson --set path=/status/404" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/status/404
+fetch-status-429              3    http-failed           doc=fetch.kdl args="run --format ndjson --set path=/status/429" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/status/429
+fetch-status-500              3    http-failed           doc=fetch.kdl args="run --format ndjson --set path=/status/500" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/status/500
+fetch-status-503              3    http-failed           doc=fetch.kdl args="run --format ndjson --set path=/status/503" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial file-has=hits.log~GET%20/status/503
+fetch-unreachable             3    http-failed           doc=fetch.kdl args="run --format ndjson" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial
+fetch-sentinel                0    -                    doc=fetch-sentinel.kdl args="run --set token=fixture-fetch-sentinel-copper-beech" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-file=net/fetch-0001.body~sentinel.golden record-lacks=fixture-fetch-sentinel-copper-beech stdout=«secret:token» file-has=hits.log~GET%20/sentinel
+fetch-header-recorded         0    -                    doc=fetch-header-recorded.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-file=net/fetch-0001.body~sentinel.golden stdout=fixture-fetch-sentinel-copper-beech file-has=hits.log~GET%20/sentinel

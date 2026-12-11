@@ -1,0 +1,9 @@
+// A file by reference: `fetch` writes the answer's body to the run
+// tree byte-exact, for a caller that wants the file and not a reading.
+probe "fetch-file" {
+    class full
+    purpose extract reason="one file, no assertion"
+    context site {
+        fetch "https://portal.example.test/report.pdf" as=report max-bytes=67108864
+    }
+}

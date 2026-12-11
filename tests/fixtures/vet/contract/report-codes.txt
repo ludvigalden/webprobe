@@ -96,3 +96,5 @@ capture-below-min 3 final
 capture-too-large-inline 3 final
 source-unavailable 3 final
 append-overflow 3 final
+fetch-too-large 3 final
+fetch-incomplete 3 retry
