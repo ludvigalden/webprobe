@@ -351,6 +351,15 @@ impl BrowserDriver for EnginePage {
         // credential never vetted.
     }
 
+    fn set_challenge_solver(&mut self, _solver: crate::SolverLaunch) {
+        // The engines declare no challenge handling: a challenge on a
+        // page of theirs is left as it is, and the solver is not kept.
+    }
+
+    fn take_solver_log(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn context_live(&self) -> bool {
         self.context.is_some() || self.current.is_some() || !self.parked.is_empty()
     }

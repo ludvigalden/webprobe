@@ -9,7 +9,11 @@ scope deliberate.
 - Respect the site's terms and robots policy, and extract only what the
   task requires. webprobe has no robots layer: it never reads
   `robots.txt`, so honouring it is the author's (or the host's) choice,
-  made before the document is written.
+  made before the document is written. It does solve challenges by
+  default when a CapSolver key is in the environment
+  (`cli_invocation.md`); solving a site's challenge costs money and
+  bypasses a block the site put up, so make that choice as deliberately
+  as ignoring its robots policy, and say so in the document's `reason`.
 - Prefer one `list` read over a page load per item when the list page
   already holds the fields you need.
 - Concurrency is bounded for you: every browser, light or full, is

@@ -82,6 +82,7 @@ pub(crate) fn drive(
                 }
             }),
             output: Some(output.file()),
+            automation_reported: policy.solver.is_none(),
         };
     let driven = drive_within(resolved, accepted, policy, shared, emitter, &cfg);
     // What the front saw, once the browser that used it is gone; the
@@ -467,6 +468,7 @@ fn browser(
         host_map: &rules,
         front: cfg.tls,
         capture_storage: accepted.program.capture_storage,
+        solver: policy.solver.as_ref(),
     };
     let mut page = CdpPage::new(driver);
     let executed = exec::execute(&mut execution, &mut page);
@@ -606,6 +608,9 @@ fn engine_browser(
         host_map: &policy.host_map,
         front: None,
         capture_storage: accepted.program.capture_storage,
+        // The engines declare no challenge handling: their pages are
+        // left as they are, as a respected block is.
+        solver: None,
     };
     let mut page = EnginePage::new(spawned);
     let executed = exec::execute(&mut execution, &mut page);

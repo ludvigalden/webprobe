@@ -155,7 +155,9 @@ a site's `robots.txt`, which identity to present and which proxy to use
 are the author's choice, and webprobe has no robots layer (it never
 reads `robots.txt`). Each is opt-in and declared in
 the document, and a run that cannot carry one is refused rather than run
-without it.
+without it. Challenges are different: a run solves them by default when
+the environment holds a CapSolver key (`cli_invocation.md`), and a
+Cloudflare challenge page can be solved only through a declared `proxy`.
 
 `identity user-agent="…" accept-language="…"` is a context option; at
 least one property is required. It is sent with

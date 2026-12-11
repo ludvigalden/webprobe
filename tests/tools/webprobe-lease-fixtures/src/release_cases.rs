@@ -1049,6 +1049,7 @@ pub(crate) fn child_guarded_chromium(args: &[String]) -> ExitCode {
                 tls: None,
                 proxy: None,
                 output: None,
+                automation_reported: false,
             };
             let identity = webprobe_driver::Identity::of(Class::Full, &version);
             let driver = webprobe_driver::launch::start(&grant, &cfg)

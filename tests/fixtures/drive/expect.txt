@@ -19,6 +19,11 @@ drive-unknown-light              mode=unknown-light
 serve-journey                    mode=serve
 serve-occupied                   mode=serve-occupied
 serve-readiness                  mode=serve-readiness
+solver-clear-page                class=full mode=solver-clear
+solver-challenge-passed          class=full mode=solver-passed
+solver-challenge-keeps-asking    class=full mode=solver-asking
+solver-no-key                    class=full mode=solver-no-key
+solver-webdriver-marker          class=full mode=solver-webdriver
 exec-pass-full                   mode=exec doc=pass class=full exit=0 witness=0 browser-log=1 browser-log-has=DevTools%20listening
 exec-pass-light                  mode=exec doc=pass class=light exit=0 browser-log=1 browser-log-has=server%20running
 exec-serve-pass-full             mode=exec doc=serve-pass class=full exit=0 serves=1

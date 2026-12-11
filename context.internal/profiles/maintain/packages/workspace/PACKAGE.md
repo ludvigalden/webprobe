@@ -27,6 +27,8 @@ pkg/rs/webprobe-kdl/              the reader crate kdlith generates from
                                   the schema (never edited by hand)
 pkg/rs/{plan,driver,lease,report,provider,ext}/
                                   the library crates
+pkg/rs/solver/                    the challenge solver: the CapSolver
+                                  client, the solve ledger and the pass
 pkg/rs/driver/protocol/           the vendored CDP subset the driver's
                                   protocol module was generated from
 tools/webprobe/                   the CLI binary and its browser manifest
@@ -84,9 +86,13 @@ CHANGELOG.md                      relmap's markdown rendering of changelog/
   package, the formatters, and the secrets scan. The node checks need
   `relmap install` first.
 - `relmap test` builds the binary and the harnesses and runs the
-  fixture suites (`fixtures`, `install-fixtures`, `lease-fixtures`).
+  fixture suites (`fixtures`, `install-fixtures`, `lease-fixtures`,
+  `solver-fixtures`).
   The real-browser suite (`drive`) is labelled `browser` and needs the
-  managed installs (`webprobe browsers install`) on the host. The
+  managed installs (`webprobe browsers install`) on the host; its
+  `solver-*` cases are the challenge pass's page side on a real chromium
+  (the probe, the delivery, the reload), the vendor a stub on loopback,
+  while the pass's decisions are the `solver-fixtures` cases. The
   `fixtures` harness lists its own cases, and relmap hands them out in
   batches that run side by side; `relmap test --case
   webprobe.fixtures::run/managed-full` runs one.

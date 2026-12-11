@@ -16,7 +16,10 @@ regex = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 webprobe-driver = { path = "../../../pkg/rs/driver" }
+webprobe-kdl = { path = "../../../pkg/rs/webprobe-kdl" }
 webprobe-ext = { path = "../../../pkg/rs/ext" }
 webprobe-lease = { path = "../../../pkg/rs/lease" }
 webprobe-plan = { path = "../../../pkg/rs/plan" }
 webprobe-report = { path = "../../../pkg/rs/report" }
+webprobe-solver = { path = "../../../pkg/rs/solver" }
+webprobe-solver-fixtures = { path = "../webprobe-solver-fixtures" }

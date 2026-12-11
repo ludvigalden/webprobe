@@ -456,9 +456,11 @@ impl CdpPage {
                     identity_param(identity, own)
                 }),
                 proxy_auth: self.proxy_auth.clone(),
+                webdriver_patch: self.solver.is_some(),
             },
             None => PageSetup {
                 layout,
+                webdriver_patch: self.solver.is_some(),
                 ..PageSetup::default()
             },
         }
@@ -1739,6 +1741,9 @@ pub(crate) struct PageSetup {
     identity: Option<Json>,
     /// The credential the proxy's challenge is answered with.
     proxy_auth: Option<Arc<crate::page::ProxyCredentials>>,
+    /// Whether every document of the page answers `undefined` to
+    /// `navigator.webdriver`: so unless challenges are respected.
+    webdriver_patch: bool,
 }
 
 /// Set a freshly attached page's session up as its context asks, before
@@ -1748,6 +1753,12 @@ pub(crate) fn prepare(
     setup: &PageSetup,
 ) -> Result<crate::waits::Watches, PageError> {
     let watches = crate::waits::watches(session);
+    if setup.webdriver_patch {
+        crate::geometry::install_init_scripts(
+            session,
+            &[crate::challenge::WEBDRIVER_PATCH.to_owned()],
+        )?;
+    }
     crate::geometry::install_init_scripts(session, &setup.init_scripts)?;
     // The layout-shift observer and the jump instrument arm on classes
     // that can read geometry; a class without layout never carries the
@@ -1806,6 +1817,12 @@ pub(crate) fn prepare_paused(
         ("Page.enable", json!({})),
         ("Log.enable", json!({})),
     ];
+    if setup.webdriver_patch {
+        commands.push((
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": crate::challenge::WEBDRIVER_PATCH }),
+        ));
+    }
     for script in &setup.init_scripts {
         commands.push((
             "Page.addScriptToEvaluateOnNewDocument",
@@ -1954,7 +1971,7 @@ fn viewport_param(width: u64, height: u64, dpr: Option<&str>) -> Json {
     })
 }
 
-fn backend(error: Error) -> PageError {
+pub(crate) fn backend(error: Error) -> PageError {
     PageError::Backend(error)
 }
 

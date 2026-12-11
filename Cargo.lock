@@ -1142,6 +1142,7 @@ dependencies = [
  "webprobe-plan",
  "webprobe-provider",
  "webprobe-report",
+ "webprobe-solver",
  "webprobe-vet",
  "zip",
 ]
@@ -1165,9 +1166,12 @@ dependencies = [
  "sha2 0.11.0",
  "webprobe-driver",
  "webprobe-ext",
+ "webprobe-kdl",
  "webprobe-lease",
  "webprobe-plan",
  "webprobe-report",
+ "webprobe-solver",
+ "webprobe-solver-fixtures",
 ]
 
 [[package]]
@@ -1187,6 +1191,7 @@ dependencies = [
  "webprobe-kdl",
  "webprobe-lease",
  "webprobe-plan",
+ "webprobe-solver",
 ]
 
 [[package]]
@@ -1311,6 +1316,26 @@ version = "0.3.0"
 dependencies = [
  "serde_json",
  "webprobe-report",
+]
+
+[[package]]
+name = "webprobe-solver"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "ureq",
+ "webprobe-plan",
+]
+
+[[package]]
+name = "webprobe-solver-fixtures"
+version = "0.3.0"
+dependencies = [
+ "clap",
+ "serde_json",
+ "webprobe-solver",
 ]
 
 [[package]]

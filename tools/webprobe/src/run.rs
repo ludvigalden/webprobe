@@ -86,6 +86,8 @@ pub(crate) struct RunArgs {
     /// repeatable, each hostname once
     #[arg(long = "tls-host", value_name = "HOST")]
     tls_hosts: Vec<String>,
+    #[command(flatten)]
+    solver: crate::solver::SolverArgs,
 }
 
 /// One `--class` spelling: the two classes there are.
@@ -197,6 +199,9 @@ pub(crate) struct RunPolicy {
     pub(crate) bail: bool,
     pub(crate) host_map: Vec<webprobe_driver::HostRule>,
     pub(crate) tls_hosts: Vec<String>,
+    /// What the launched browser solves challenges with: `None` when
+    /// blocks are respected.
+    pub(crate) solver: Option<webprobe_driver::SolverLaunch>,
 }
 
 /// The `--map-host` rules as a set: each hostname once, and only
@@ -251,11 +256,6 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
     let Some((root, level)) = crate::output_usage("run", &args.output, shared) else {
         return Exit::Usage;
     };
-    let mut emitter = crate::terminal(
-        &args.output,
-        level,
-        &interrupt::lock(shared).secrets.clone(),
-    );
     let variant = match variant_flag_or_env(args.variant) {
         Ok(variant) => variant,
         Err(message) => {
@@ -302,6 +302,25 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
             return Exit::Usage;
         }
     };
+    // The CapSolver key is read once, here, and bound as a secret of
+    // the run; like `--set-env` values it reaches nothing but this
+    // process and the solver it drives.
+    let key = match args.solver.key(shared) {
+        Ok(key) => key,
+        Err(message) => {
+            crate::decide_usage(shared, &message);
+            eprintln!("webprobe: {message}");
+            return Exit::Usage;
+        }
+    };
+    let solver = args.solver.launch(key);
+    // The terminal is built once the key is bound, so its redaction
+    // knows every secret of the run.
+    let mut emitter = crate::terminal(
+        &args.output,
+        level,
+        &interrupt::lock(shared).secrets.clone(),
+    );
     // An engine under a light class is refused by the plan's engine
     // pass inside vet, one named refusal whatever made the class light.
     let mut inuse = None;
@@ -326,6 +345,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                     bail: args.bail,
                     host_map: args.host_map.clone(),
                     tls_hosts: args.tls_hosts.clone(),
+                    solver: solver.clone(),
                 };
                 launched(
                     &accepted,

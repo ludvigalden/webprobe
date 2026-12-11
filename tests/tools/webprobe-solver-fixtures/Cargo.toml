@@ -1,0 +1,16 @@
+[package]
+name = "webprobe-solver-fixtures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+autotests = false
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+serde_json = { workspace = true }
+webprobe-solver = { path = "../../../pkg/rs/solver" }

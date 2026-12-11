@@ -61,6 +61,11 @@ pub struct LaunchConfig<'a> {
     /// written by the child directly; `None` discards them. The caller
     /// keeps it open through the launch and owns what becomes of it.
     pub output: Option<&'a std::fs::File>,
+    /// Whether the browser is left to report itself as automated: the
+    /// launch then adds no switch that hides it, which is what a run
+    /// that respects blocks asks for. `false` adds
+    /// `--disable-blink-features=AutomationControlled`.
+    pub automation_reported: bool,
 }
 
 /// The proxy a chromium or lightpanda launch is given: its `scheme://host:port`
@@ -138,6 +143,7 @@ pub fn start(grant: &Grant<'_>, cfg: &LaunchConfig<'_>) -> Result<Spawned, Error
                 &rules,
                 cfg.tls.map(TlsFront::spki),
                 cfg.proxy,
+                cfg.automation_reported,
             );
             (
                 args,
