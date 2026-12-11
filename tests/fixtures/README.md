@@ -33,6 +33,10 @@ The options are:
 - `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
 - `env=NAME=VALUE` sets one more environment variable for the run, for
   a `--set-env` case; the value is a fixture's stand-in, never real.
+- `file-has=REL~TEXT` requires the case's REL to hold TEXT (`%20` is a
+  space): a stand-in's own request record, so a case whose stand-in
+  was never asked cannot pass.
+- `max-ms=<n>` requires the run to take at most n milliseconds.
 - `path=DIR` puts the case's directory DIR (relative to the manifest's
   directory) first on the binary's `PATH`: a stand-in program lives
   there that only `PATH` can name, such as the `op` a `secret "op://…"`
@@ -342,6 +346,17 @@ source kind: `secret-unresolved`, `secret-unreachable`,
 written under the document root, outside the run tree, and is not among
 these cases.
 
+`secrets/` is the suite for secrets named by reference. Every stand-in
+appends the line it was asked to `hits.log`, and `file-has=` requires
+that line. Its repair cases: a source that writes its failure on
+standard output and exits 1 (`secret-unresolved`, the text bound as
+nothing and found in no stream, record or file), answers on two lines,
+with padding or with a control character (`secret-malformed`), a source
+that exits at once or hangs and leaves a process holding its output for
+25 s or 150 s, one that has started a child ignoring SIGTERM (each
+`secret-timeout` with `max-ms=20000`), a name declared twice and a key
+beginning with `-` (each refused at vet).
+
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
 first. `retired=<date>` marks a code no document can produce today:
@@ -414,7 +429,7 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 102 of the 644 rows are elided. One divergence is per target:
+refuses. 102 of the 654 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the

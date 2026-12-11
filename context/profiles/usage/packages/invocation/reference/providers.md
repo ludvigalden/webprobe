@@ -111,6 +111,8 @@ secret-source vaultmod {
 - `timeout-ms` bounds each resolution, unless the step names its own.
 - A source may not be named `op` or `env`: a reference with that head
   names a built-in source and would never reach it.
+- A name is declared once. Two `secret-source` declarations of one name
+  are refused as `provider-manifest-invalid`, naming the name.
 
 A manifest whose `secret-source` breaks one of these rules is refused
 as `provider-manifest-invalid`. A `secret` naming a source no manifest
