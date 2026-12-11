@@ -1,5 +1,6 @@
-// The consumer-owned provider manifest. Its root is spelled provider-spec
-// so that the document's `provider` call node keeps one meaning.
+// The consumer-owned provider manifest. Its roots are spelled
+// provider-spec and secret-source so that the document's `provider` and
+// `secret` nodes keep one meaning each.
 schema webprobe version="2" {
     types {
         object ProviderDecl {
@@ -9,6 +10,17 @@ schema webprobe version="2" {
             field timeout-ms "optional<U64>"
             field secret-ops "optional<list<Ident>>"
             field ops "optional<list<Ident>>"
+        }
+
+        // One command source of secrets: a document's `secret
+        // "<name>:<path>"` runs its command, with the placeholder word
+        // `{secret}` replaced by `<path>`, and binds the answer on
+        // stdout. The placeholder rules are the plan's, refused by name.
+        object SecretSourceDecl {
+            field name Ident
+            field command "list<String>"
+            field env-pass "optional<list<String>>"
+            field timeout-ms "optional<U64>"
         }
     }
 
@@ -52,5 +64,31 @@ schema webprobe version="2" {
         children timeout-ms max-occurs=1
         children secret-ops max-occurs=1
         children ops max-occurs=1
+    }
+
+    node secret-source role=declaration type=SecretSourceDecl profile=providers {
+        field name arg=0
+        field command {
+            from {
+                child command {
+                    args
+                }
+            }
+        }
+        field env-pass {
+            from {
+                child env-pass {
+                    args
+                }
+            }
+        }
+        field timeout-ms child=timeout-ms
+        identity {
+            domain secret-sources
+            compose qualified-name name
+        }
+        children command min-occurs=1 max-occurs=1
+        children env-pass max-occurs=1
+        children timeout-ms max-occurs=1
     }
 }

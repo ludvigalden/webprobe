@@ -23,6 +23,23 @@ impl ProviderDecl {
     pub const DOMAIN: &str = "providers";
 }
 
+object_type! {
+    exhaustive;
+    pub struct SecretSourceDecl {
+        "name" => name: Ident,
+        "command" => command: ::std::vec::Vec<String>,
+        "env-pass" => env_pass: ::core::option::Option<::std::vec::Vec<String>>,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+    }
+}
+
+impl SecretSourceDecl {
+    /// The identity domain its declarations register in.
+    pub const DOMAIN: &str = "secret-sources";
+}
+
 /// The shapes of this document's types, in declaration order.
-pub(crate) const TYPES: &[::kdlith_engine::TypeShape] =
-    &[<ProviderDecl as ::kdlith_engine::Shaped>::SHAPE];
+pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
+    <ProviderDecl as ::kdlith_engine::Shaped>::SHAPE,
+    <SecretSourceDecl as ::kdlith_engine::Shaped>::SHAPE,
+];

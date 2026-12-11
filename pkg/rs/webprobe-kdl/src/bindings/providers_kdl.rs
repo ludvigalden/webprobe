@@ -4,6 +4,11 @@
 
 use kdlith_engine::NodeShape;
 
-pub(crate) const NODES: &[NodeShape] = &[NodeShape::new("provider-spec")
-    .declaration()
-    .ty("ProviderDecl")];
+pub(crate) const NODES: &[NodeShape] = &[
+    NodeShape::new("provider-spec")
+        .declaration()
+        .ty("ProviderDecl"),
+    NodeShape::new("secret-source")
+        .declaration()
+        .ty("SecretSourceDecl"),
+];

@@ -159,6 +159,22 @@ pub(crate) fn run(
     } else {
         None
     };
+    // `path=DIR`: the case's directory DIR, relative to the case's, is
+    // put first on the binary's PATH, ahead of whatever a browser shape
+    // put there. A stand-in program lives in it that only PATH can
+    // name, such as an `op` for a `secret "op://…"` step.
+    if let Some(first) = case.option("path") {
+        let current = command
+            .get_envs()
+            .find(|(name, _)| *name == std::ffi::OsStr::new("PATH"))
+            .and_then(|(_, value)| value.map(|value| value.to_owned()))
+            .unwrap_or_else(|| "/usr/bin:/bin".into());
+        let joined = std::env::join_paths(
+            std::iter::once(dir.join(first)).chain(std::env::split_paths(&current)),
+        )
+        .map_err(|error| format!("path={first}: {error}"))?;
+        command.env("PATH", joined);
+    }
     crate::policy::hand_over(case, scratch)?;
 
     // `root-unchanged=DIR`: the tree under DIR (relative to the case's

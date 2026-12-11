@@ -220,6 +220,10 @@ codes! {
         "an `append-limit=` or `append-overflow=` on a `list` that has no `append-to=`";
     AppendOwnerSplit => "append-owner-split",
         "`list` reads appending to one name that do not all stand in the same outermost `repeat` or `each`, so the accumulation would be recorded more than once";
+    SecretReference => "secret-reference",
+        "a `secret` whose reference names no source, or names one in a form it does not take";
+    SecretSourceUndeclared => "secret-source-undeclared",
+        "a `secret` naming a command source no manifest entry declares";
 }
 
 impl fmt::Display for Code {

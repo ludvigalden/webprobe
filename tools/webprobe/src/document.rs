@@ -18,14 +18,21 @@ pub(crate) fn read_text(text: &str, shown: &str, root: &Path) -> Result<Reading<
         .map_err(Failure::infra)
 }
 
-/// One provider manifest: its declarations, with the line each was
-/// written at. The `providers` profile is bound explicitly, so a
-/// manifest the flag or environment named is read wherever it lives.
-/// A reading that reports diagnostics is a manifest the run refuses,
-/// not an infra failure: the messages ride the refusals.
-pub(crate) fn read_manifest(
-    entry: &Path,
-) -> Result<(Vec<webprobe_provider::manifest::RawDecl>, Vec<String>), Failure> {
+/// One provider manifest as the reading produced it: every declaration
+/// with the line it was written at (the sites come later, from the
+/// typed values), and the diagnostics of a manifest the run refuses.
+pub(crate) struct ManifestRead {
+    pub(crate) decls: Vec<webprobe_provider::manifest::RawDecl>,
+    pub(crate) sources: Vec<webprobe_provider::manifest::RawSource>,
+    pub(crate) problems: Vec<String>,
+}
+
+/// One provider manifest: its declarations, both kinds. The
+/// `providers` profile is bound explicitly, so a manifest the flag or
+/// environment named is read wherever it lives. A reading that reports
+/// diagnostics is a manifest the run refuses, not an infra failure:
+/// the messages ride the refusals.
+pub(crate) fn read_manifest(entry: &Path) -> Result<ManifestRead, Failure> {
     let schema = Schema::builtin().map_err(Failure::infra)?;
     let typed = reader(schema.definition())
         .map_err(|records| Failure::infra(webprobe_vet::schema::failure(&records)))?;
@@ -51,28 +58,42 @@ pub(crate) fn read_manifest(
         }
     }
     let mut decls = Vec::new();
+    let mut sources = Vec::new();
     for item in reading.items() {
-        if let webprobe_kdl::TypedItem::Declaration { value, .. } = item
-            && let Item::ProviderDecl(decl) = value
-        {
-            decls.push(webprobe_provider::manifest::RawDecl {
-                name: decl.name.as_str().to_owned(),
-                command: decl.command.clone(),
-                env_pass: decl.env_pass.clone().unwrap_or_default(),
-                timeout_ms: decl.timeout_ms,
-                secret_ops: decl
-                    .secret_ops
-                    .clone()
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|op| op.as_str().to_owned())
-                    .collect(),
-                ops: decl
-                    .ops
-                    .clone()
-                    .map(|ops| ops.into_iter().map(|op| op.as_str().to_owned()).collect()),
-            });
+        if let webprobe_kdl::TypedItem::Declaration { value, .. } = item {
+            match value {
+                Item::ProviderDecl(decl) => decls.push(webprobe_provider::manifest::RawDecl {
+                    name: decl.name.as_str().to_owned(),
+                    command: decl.command.clone(),
+                    env_pass: decl.env_pass.clone().unwrap_or_default(),
+                    timeout_ms: decl.timeout_ms,
+                    secret_ops: decl
+                        .secret_ops
+                        .clone()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|op| op.as_str().to_owned())
+                        .collect(),
+                    ops: decl
+                        .ops
+                        .clone()
+                        .map(|ops| ops.into_iter().map(|op| op.as_str().to_owned()).collect()),
+                }),
+                Item::SecretSourceDecl(source) => {
+                    sources.push(webprobe_provider::manifest::RawSource {
+                        name: source.name.as_str().to_owned(),
+                        command: source.command.clone(),
+                        env_pass: source.env_pass.clone().unwrap_or_default(),
+                        timeout_ms: source.timeout_ms,
+                    });
+                }
+                _ => {}
+            }
         }
     }
-    Ok((decls, problems))
+    Ok(ManifestRead {
+        decls,
+        sources,
+        problems,
+    })
 }
