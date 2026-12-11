@@ -60,8 +60,9 @@ A `serve` names exactly one of `dir` and `command`; `health=` and
 `csp=` belong to the form that can use them (`health=` to the command
 form, `csp=` to the directory form) and are refused otherwise.
 
-`let`, `const-from`, `read-file`, `glob`, `env` and `provider` may also
-appear in the header; they bind values before the first page. The host
+`let`, `const-from`, `read-file`, `glob`, `env`, `secret` and
+`provider` may also appear in the header; they bind values before the
+first page. The host
 reads (`const-from`, `read-file`, `glob`) are read by vet before the
 lease wherever they stand, as are the files `upload`, `body-file` and
 `init-script file=` deliver, so their paths may use only params, plain
@@ -327,7 +328,7 @@ A popup no block wraps is closed as soon as it is seen and recorded as a
 | Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                                            |
 | Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`, `popup`                                                                                                              |
 | Network       | `http`, `response`                                                                                                                                                                          |
-| Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `provider`                                                                                                                          |
+| Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `secret`, `provider`                                                                                                                          |
 | Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                                    |
 | Opaque script | `eval`, `init-script`                                                                                                                                                                       |
 
@@ -682,9 +683,9 @@ blocks to combine conditions. Reuse comes from fragments: `include <alias>.<frag
 with `input` children supplying the fragment's values.
 
 Secret values never appear as literals in a document. They enter
-through `--set-env` (preferred, since a `--set` value is visible to other
-local users in the process list), `--set`, `env`, providers, or captures
-marked `secret=#true`.
+through a `secret` reference (below), `--set-env` (preferred, since a
+`--set` value is visible to other local users in the process list),
+`--set`, `env`, providers, or captures marked `secret=#true`.
 
 A secret holds at least 4 bytes. A `--set` or `--set-env` of a secret `param` below
 that is a usage error (exit 6), refused before any lease. A secret
@@ -700,3 +701,71 @@ refuses `optional=#true` there unless `secret=#true` stands beside it
 (`optional-not-applicable`). Every `env` read is
 redacted whether marked or not; only a marked one is held to the
 floor, so mark the reads whose values must stay secret.
+
+## Secrets by reference
+
+A session cookie, a token or an API key is never written into a
+document. `secret "<reference>" as=<name>` names it: the head of the
+reference says where it is read, and what follows is that source's own
+key. The value is a secret of the run from the moment it is read —
+bound as one before the step's own record is made — and is used like
+any other `${name}`:
+
+```kdl
+probe "behind-a-session" {
+    context site {
+        secret "op://Music/Site/session" as=session
+        clear-cookies "bot_detect_cleared"
+        set-cookie "site_session" "${session}" url="https://site.example/"
+        page {
+            goto "https://site.example/account"
+            title as=title
+            expect "${title}" contains "Account"
+        }
+    }
+}
+```
+
+| Reference                            | Read from                                                                                                                                      |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `op://vault/item/[section/]field`   | the 1Password CLI. webprobe runs `op read <reference>`; the command line carries the reference and nothing else, the answer travels on stdout |
+| `env:NAME`                           | the environment variable `NAME`                                                                                                                |
+| `<source>:<key>`                     | the command source `<source>`, declared once in the provider manifest (`providers.md`): a repository's own vault tool                           |
+
+A reference is written whole: it interpolates nothing, since which
+source to ask is settled before the lease. A reference that names no
+source is refused at vet (`secret-reference`, exit 2), and one naming a
+command source no manifest declares likewise
+(`secret-source-undeclared`). Whether `op` is installed is never
+vet's to judge: a document reads the same on a host without it, and
+the run finds out.
+
+A `secret` step runs where it stands. Put it in the header or in the
+context, before the first page, so the name is bound before anything
+uses it. It takes no `optional`: a reference that cannot be resolved
+fails the step, naming the reference and its source kind and never a
+value.
+
+| What happened                                                     | Code                | Exit |
+| ----------------------------------------------------------------- | ------------------- | ---- |
+| the source ran and refused: no signed-in `op` session, no such item or key, a variable that is not set, an empty answer | `secret-unresolved` | 3 |
+| `op` is on no `PATH` entry, or a source's program could not start   | `secret-unreachable` | 4 |
+| the source outlived its bound                                      | `secret-timeout`    | 4 |
+| the answer holds fewer than 4 bytes                                | `secret-too-short` | 3 |
+
+`timeout-ms=` bounds one resolution; without it the command source's
+own `timeout-ms` applies, then 30 s. A source's standard error is
+dropped unread: what `op` says about a vault or an account reaches no
+record, log or stream. The child receives `PATH`, `HOME`, `LANG` and
+nothing else of webprobe's environment, beside `OP_SERVICE_ACCOUNT_TOKEN`
+for `op` when it is set and the `env-pass` list a command source
+declares.
+
+The value appears in nothing webprobe writes: not the step record
+(which shows `«secret:<name>»`), the run tree, the logs or either
+stream, and the leak scan reads the run tree back for it. Two things
+stay outside that promise, by the document's own asking. A `print` or
+a check that interpolates the name is redacted like any secret. A
+cookie jar a document saves (`cookies save=`) is written under the
+document root, outside the run tree, and holds every cookie as the
+site sent it: do not save a jar that holds a referenced secret.

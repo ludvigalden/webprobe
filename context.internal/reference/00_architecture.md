@@ -73,7 +73,8 @@ something), and the provider manifest (`ProviderCheck`); its policy
 is `VetPolicy::ALLOW_ALL`. An embedding host supplies its own, and the
 library fails closed where it supplies none: `VetRequest::new` starts
 from `VetPolicy::deny_all()`, no `ProviderCheck` refuses every
-`provider` step as `provider-undeclared`, and no budget judges none
+`provider` step as `provider-undeclared` and every `secret` step naming
+a command source as `secret-source-undeclared`, and no budget judges none
 (the one unbounded default: `deny_all` sets no reserve cap). A
 filesystem that does not resolve links (`HostFs::resolves_links`, false
 for `NoFs`) cannot judge where a path leads, so every `import`, `serve`
