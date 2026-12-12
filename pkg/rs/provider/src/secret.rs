@@ -37,8 +37,11 @@ pub enum Outcome {
     Value(String),
     /// The source ran and did not answer: it exited with a status other
     /// than zero, whatever it printed, or exited zero having printed
-    /// nothing. An execution error.
-    Refused { exit: Option<i32> },
+    /// nothing. An execution error. `cut` says that what it had printed
+    /// was not its whole output: a process it left still held the output
+    /// when the step ended that process, and what had been printed did
+    /// not end its line — with exit zero, that is the refusal's reason.
+    Refused { exit: Option<i32>, cut: bool },
     /// The source exited zero and printed something that is not a
     /// secret: why, never what. Deterministic, so never retryable.
     Malformed(&'static str),
@@ -164,6 +167,27 @@ fn base_program(request: &Request<'_>) -> Program {
     program
 }
 
+/// The inode of the pipe a stream reads, as `/proc` names it in the
+/// descriptor table of a process holding it; `None` where it cannot be
+/// read, and then every process the step ends is taken to hold the
+/// output.
+fn pipe_of(stream: &std::process::ChildStdout) -> Option<u64> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::MetadataExt;
+    let held = std::fs::metadata(format!("/proc/self/fd/{}", stream.as_raw_fd())).ok()?;
+    Some(held.ino())
+}
+
+/// Whether what a source printed can be its whole answer. A line is
+/// ended by its own ending or by the end of the output. The step's end
+/// is neither: when the step itself ended a process that still held the
+/// output, what had been printed by then is all there is, and without
+/// its line ending it is the front of a line — a value cut short, which
+/// reads as no answer at all.
+fn whole(answer: &[u8], left: &Left) -> bool {
+    !(left.holders > 0 && !answer.ends_with(b"\n"))
+}
+
 /// Run one source and read its answer. The child starts under the
 /// run's grant through the caller's launcher, like the browser and
 /// every other child, leading a process group of its own. `bound`
@@ -173,6 +197,8 @@ fn base_program(request: &Request<'_>) -> Program {
 /// its group, and any process it put in a session of its own — is ended
 /// before this returns, and [`Answer::left`] says how that went. So a
 /// process holding the pipe holds nothing: it is ended with the rest.
+/// What it still had to print is lost with it, so an answer is bound
+/// only when it is whole ([`whole`]): one the step cut is refused.
 /// The exit status is read whatever the output holds: a source that
 /// exits with anything but zero has refused, and nothing it printed is
 /// an answer.
@@ -196,6 +222,8 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
     // Its own group: the child's id is the group's.
     let group = child.id() as i32;
     let mut stdout = child.stdout.take();
+    // The pipe every process the source leaves may still hold open.
+    let output = stdout.as_ref().and_then(pipe_of);
     let cap = request.cap;
     // The output is drained in a thread of its own, so a source never
     // blocks on a full pipe, and reported through a channel, so a holder
@@ -212,7 +240,7 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
             Ok(Some(status)) => break Some(status.code()),
             Ok(None) => {}
             Err(why) => {
-                let left = end(&watch, group, Some(&mut child), KILL_GRACE);
+                let left = end(&watch, group, Some(&mut child), KILL_GRACE, output);
                 return Answer {
                     outcome: Outcome::Unreachable(format!(
                         "the source's program could not be waited on: {why}"
@@ -229,7 +257,7 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
     let Some(code) = status else {
         // The source itself outlived the bound: told to end with its
         // group, and killed after the grace if it does not.
-        let left = end(&watch, group, Some(&mut child), KILL_GRACE);
+        let left = end(&watch, group, Some(&mut child), KILL_GRACE, output);
         return Answer {
             outcome: Outcome::Timeout,
             left,
@@ -239,7 +267,7 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
     // and the step ends with the source's own run, not at its bound; a
     // process that would not die holds the pipe until the bound, and
     // is counted.
-    let left = end(&watch, group, None, orphans::RETIRE_GRACE);
+    let left = end(&watch, group, None, orphans::RETIRE_GRACE, output);
     let remaining = until.saturating_duration_since(Instant::now());
     let answer = match received.recv_timeout(remaining) {
         Ok(answer) => answer,
@@ -250,9 +278,13 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
             };
         }
     };
-    if code != Some(0) {
+    // What a source that did not exit zero printed is its error, never
+    // its answer, whole or cut; a cut one is said to be. One that exited
+    // zero having printed only the front of a line has not answered.
+    let cut = !whole(&answer, &left);
+    if code != Some(0) || cut {
         return Answer {
-            outcome: Outcome::Refused { exit: code },
+            outcome: Outcome::Refused { exit: code, cut },
             left,
         };
     }
@@ -272,7 +304,10 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
     if let Err(why) = validate(answer) {
         return Answer {
             outcome: match why {
-                "nothing" => Outcome::Refused { exit: code },
+                "nothing" => Outcome::Refused {
+                    exit: code,
+                    cut: false,
+                },
                 _ => Outcome::Malformed(why),
             },
             left,
@@ -287,12 +322,13 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
 /// End the step's source and what it left. A source still running is
 /// told to end with its group, given `grace`, killed and reaped. What
 /// then remains of the group, and what the source's tree orphaned, the
-/// watch ends.
+/// watch ends, naming the output's pipe so a holder of it is known.
 fn end(
     watch: &Watch,
     group: i32,
     child: Option<&mut std::process::Child>,
     grace: Duration,
+    output: Option<u64>,
 ) -> Left {
     if let Some(child) = child {
         // SAFETY: a plain group id, negated to reach the whole group.
@@ -306,7 +342,7 @@ fn end(
         let _ = child.kill();
         let _ = child.wait();
     }
-    watch.retire(group, orphans::RETIRE_GRACE)
+    watch.retire(group, orphans::RETIRE_GRACE, output)
 }
 
 /// One stream drained to its end, keeping at most one byte past the cap
