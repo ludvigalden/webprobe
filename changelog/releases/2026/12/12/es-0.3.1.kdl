@@ -5,4 +5,5 @@ release es version="0.3.1" channel=stable {
         refused, and webprobe-vitest now installs from a git tag with core as its peer.
         """
     includes es-accepts-its-binary
+    sealed at="ace06f800a5a1bd81c0b9771898df78ebcb2cfdb"
 }
