@@ -376,6 +376,37 @@ repo webprobe {
         }
         needs rust.build
     }
+    // The managed installs the drive suite launches: chromium, its
+    // headless-shell variant, firefox, webkit and lightpanda, the
+    // builds the manifest pins, put in place by the webprobe just
+    // built. The probe holds where each kind has a current install;
+    // `relmap install --with browser` or `relmap test --with browser
+    // --install` downloads them.
+    action browsers kind=install {
+        about """
+            Installs the managed chromium, headless-shell, firefox, webkit and lightpanda \
+            builds the drive suite launches
+            """
+        on repo
+        attach "tools/webprobe"
+        label browser
+        // Read-only: each kind has a current install with its record,
+        // where the drive suite resolves it, and the listing verifies
+        // that every current names an installed version.
+        check "sh" "-c" """
+            h=${{WEBPROBE_BROWSERS_HOME:-${{XDG_DATA_HOME:-$HOME/.local/share}}/webprobe/browsers}}; \
+            for k in chromium headless-shell firefox webkit lightpanda; do test -f \
+            "$h/$k/current/INSTALL_INFO" || {{ echo "no current $k install under $h" >&2; \
+            exit 1; }}; done; exec "$0" browsers list
+            """ "{capture.build.webprobe}"
+        run "sh" "-c" """
+            set -e; "$0" browsers install; "$0" browsers install --variant headless-shell; \
+            "$0" browsers install --engine firefox; "$0" browsers install --engine webkit; \
+            "$0" browsers install --lightpanda
+            """ "{capture.build.webprobe}"
+        network #true
+        needs rust.build
+    }
     // Real browsers through their managed installs: on request, on a
     // host where `webprobe browsers install` has put them.
     action drive kind=test {
@@ -398,6 +429,6 @@ repo webprobe {
             findings 1
             parse webprobe.cases
         }
-        needs rust.build
+        needs rust.build webprobe.browsers
     }
 }
