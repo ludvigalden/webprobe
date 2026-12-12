@@ -51,8 +51,9 @@ CHANGELOG.md                      relmap's markdown rendering of changelog/
   `[workspace.dependencies]`, and `Cargo.lock` committed.
 - Every member crate inherits the workspace clippy lints through
   `[lints] workspace = true` and sets `autotests = false`.
-- kdlith is the only first-party dependency, pinned by git revision in
-  the root `Cargo.toml`. webprobe never depends on a consumer, and the
+- kdlith is the only first-party dependency, taken from its `main`
+  branch in the root `Cargo.toml` (one source; `Cargo.lock` records the
+  commit). webprobe never depends on a consumer, and the
   TypeScript packages depend on no other in-house repository.
 - There are no unit tests: no `#[test]` or `#[cfg(test)]` anywhere.
   Behavior is verified by the fixture suites and the real-browser work

@@ -1,5 +1,5 @@
 //! The dependency-boundary check over `Cargo.lock`: kdlith from one git
-//! revision, no path dependency outside the workspace, no forbidden
+//! source, its main branch, no path dependency outside the workspace, no forbidden
 //! dependency, and no native-only crate under the portable vet library. The assertions are listed in this crate's README.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -7,6 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const KDLITH_REPOSITORY: &str = "https://github.com/ludvigalden/kdlith";
+/// The branch kdlith is taken from: every ludvigalden repository takes
+/// another's from its main branch.
+const KDLITH_BRANCH: &str = "main";
 const FORBIDDEN: [&str; 2] = ["vista", "playwright"];
 /// The package that ships; nothing under `tests/` may reach it.
 const SHIPPED: &str = "webprobe";
@@ -45,9 +48,8 @@ pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
     let members = members(&manifest)?;
     let mut findings = Vec::new();
 
-    let rev = pinned_revision(&manifest, &mut findings);
-    if let Some(rev) = rev {
-        git_sources(&lock, &rev, &mut findings);
+    if kdlith_from_main(&manifest, &mut findings) {
+        git_sources(&lock, &mut findings);
     }
 
     let mut member_names = BTreeSet::new();
@@ -86,7 +88,9 @@ pub(crate) fn run(root: &Path) -> Result<(), Vec<String>> {
     }
 
     if findings.is_empty() {
-        println!("ok: Cargo.lock admits only {KDLITH_REPOSITORY} at the pinned revision");
+        println!(
+            "ok: Cargo.lock admits only {KDLITH_REPOSITORY} from one source, branch {KDLITH_BRANCH}"
+        );
         Ok(())
     } else {
         Err(findings)
@@ -164,42 +168,49 @@ fn portable_closure(lock: &str, findings: &mut Vec<String>) {
     }
 }
 
-/// The one revision every kdlith git dependency in the root manifest
-/// pins.
-fn pinned_revision(manifest: &str, findings: &mut Vec<String>) -> Option<String> {
-    let mut revisions = BTreeSet::new();
+/// Whether every git dependency in the root manifest is kdlith from
+/// its main branch, the one source kdlith comes from: a `rev`, a `tag`
+/// or another branch would be a second source of it in a build that
+/// also links a crate taking kdlith from main.
+fn kdlith_from_main(manifest: &str, findings: &mut Vec<String>) -> bool {
+    let mut any = false;
+    let mut all = true;
     for line in manifest.lines().filter(|line| line.contains("git =")) {
+        any = true;
         let git = quoted_value(line, "git");
-        let rev = quoted_value(line, "rev");
-        match (git, rev) {
-            (Some(KDLITH_REPOSITORY), Some(rev)) if is_full_sha(rev) => {
-                revisions.insert(rev.to_owned());
-            }
-            _ => findings.push(format!(
-                "lockcheck: Cargo.toml git dependency is not kdlith at a full revision: {line}"
-            )),
+        let branch = quoted_value(line, "branch");
+        let pinned = quoted_value(line, "rev").is_some() || quoted_value(line, "tag").is_some();
+        if git != Some(KDLITH_REPOSITORY) || branch != Some(KDLITH_BRANCH) || pinned {
+            findings.push(format!(
+                "lockcheck: Cargo.toml git dependency is not kdlith from branch \"{KDLITH_BRANCH}\": {line}"
+            ));
+            all = false;
         }
     }
-    if revisions.len() != 1 {
-        findings.push(format!(
-            "lockcheck: Cargo.toml pins {} kdlith revisions; expected exactly one",
-            revisions.len()
-        ));
-        return None;
+    if !any {
+        findings.push("lockcheck: Cargo.toml takes no kdlith git dependency".to_owned());
     }
-    revisions.pop_first()
+    any && all
 }
 
-fn git_sources(lock: &str, rev: &str, findings: &mut Vec<String>) {
+/// `Cargo.lock` holds exactly one git source, kdlith's main branch at
+/// the full commit it resolved.
+fn git_sources(lock: &str, findings: &mut Vec<String>) {
     let sources: BTreeSet<&str> = packages(lock)
         .into_iter()
         .filter_map(|package| package.source)
         .filter(|source| source.starts_with("git+"))
         .collect();
-    let expected = format!("git+{KDLITH_REPOSITORY}?rev={rev}#{rev}");
-    if sources.len() != 1 || !sources.contains(expected.as_str()) {
+    let prefix = format!("git+{KDLITH_REPOSITORY}?branch={KDLITH_BRANCH}#");
+    let one = sources.len() == 1
+        && sources.iter().all(|source| {
+            source
+                .strip_prefix(prefix.as_str())
+                .is_some_and(is_full_sha)
+        });
+    if !one {
         findings.push(format!(
-            "lockcheck: Cargo.lock git sources are [{}]; expected exactly [{expected}]",
+            "lockcheck: Cargo.lock git sources are [{}]; expected exactly one, {prefix}<full commit>",
             sources.into_iter().collect::<Vec<_>>().join(", ")
         ));
     }
