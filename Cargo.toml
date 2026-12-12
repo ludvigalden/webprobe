@@ -33,12 +33,13 @@ license = "Apache-2.0"
 [workspace.dependencies]
 base64 = "=0.23.1"
 clap = { version = "=4.6.7", features = ["derive"] }
-# kdlith v0.6.1, pinned by its full revision (lockcheck wants one rev).
-kdlith-diagnostic = { git = "https://github.com/ludvigalden/kdlith", rev = "35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37" }
-kdlith-engine = { git = "https://github.com/ludvigalden/kdlith", rev = "35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37" }
-kdlith-model = { git = "https://github.com/ludvigalden/kdlith", rev = "35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37" }
-kdlith-parse = { git = "https://github.com/ludvigalden/kdlith", rev = "35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37" }
-kdlith-schema-kdl = { git = "https://github.com/ludvigalden/kdlith", rev = "35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37" }
+# kdlith from its main branch, as every ludvigalden repository takes it:
+# one source (lockcheck wants one), the commit Cargo.lock resolved.
+kdlith-diagnostic = { git = "https://github.com/ludvigalden/kdlith", branch = "main" }
+kdlith-engine = { git = "https://github.com/ludvigalden/kdlith", branch = "main" }
+kdlith-model = { git = "https://github.com/ludvigalden/kdlith", branch = "main" }
+kdlith-parse = { git = "https://github.com/ludvigalden/kdlith", branch = "main" }
+kdlith-schema-kdl = { git = "https://github.com/ludvigalden/kdlith", branch = "main" }
 libc = "=0.2.191"
 png = "=0.17.16"
 rcgen = { version = "=0.14.7", default-features = false, features = ["crypto", "ring"] }

@@ -16,9 +16,11 @@ cargo run -p xtask -- compat-cases tests/fixtures/schema-compat-check
 
 kdlith is the only first-party dependency. The check fails unless:
 
-1. `Cargo.lock` has exactly one `git+` source, and it is
-   `https://github.com/ludvigalden/kdlith` at the revision the root
-   manifest pins;
+1. every git dependency of the root manifest is
+   `https://github.com/ludvigalden/kdlith` with `branch = "main"`, and
+   `Cargo.lock` has exactly one `git+` source, kdlith's main at the full
+   commit it resolved (one kdlith source, so a consumer that also takes
+   kdlith from main links one kdlith);
 2. no path dependency resolves outside the workspace root: every
    source-less package in the lock is a workspace member, and every
    `path =` in a member manifest stays under the root;

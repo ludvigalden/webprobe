@@ -58,8 +58,8 @@ repo webprobe {
         match "^xtask: (?<rule>[a-z]+): (?<message>.*)$"
         match "^xtask: (?<message>.*)$"
     }
-    // The dependency boundary: kdlith from one revision, no path
-    // dependency outside the workspace, no forbidden dependency.
+    // The dependency boundary: kdlith from one source, its main branch,
+    // no path dependency outside the workspace, no forbidden dependency.
     action lockcheck kind=lint {
         about "Checks Cargo.lock against the dependency boundary"
         on repo
