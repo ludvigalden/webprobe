@@ -83,3 +83,12 @@ pub const SECRET_ANSWER_MAX_BYTES: usize = 64 * 1024;
 /// call has: a vault that needs longer is unreachable for a run's
 /// purposes.
 pub const SECRET_SOURCE_TIMEOUT_MS: u64 = 30_000;
+
+/// The most bytes a `fetch` step's body may hold when the document names
+/// no `max-bytes`: a round 128 MiB, several times the largest file the
+/// callers store, so a document needs no ceiling for an honest file.
+pub const FETCH_MAX_BYTES_DEFAULT: u64 = 128 * 1024 * 1024;
+
+/// The highest `max-bytes` a document may raise the ceiling to: 1 GiB.
+/// A body past that is not a file this run was meant to keep.
+pub const FETCH_MAX_BYTES_CEILING: u64 = 1024 * 1024 * 1024;

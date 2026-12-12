@@ -251,6 +251,10 @@ codes! {
         "a secret source's program is missing or could not be started, or it answered what no secret can be";
     SecretTimeout => "secret-timeout", Infra, retry,
         "a secret source outlived its bound and was killed";
+    FetchTooLarge => "fetch-too-large", Error, final,
+        "a `fetch` body passed its `max-bytes` ceiling and was cut off; the partial file is removed";
+    FetchIncomplete => "fetch-incomplete", Error, retry,
+        "the connection ended before a `fetch` body's declared length had arrived";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

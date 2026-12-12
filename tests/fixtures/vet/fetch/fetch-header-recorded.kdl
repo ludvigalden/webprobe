@@ -1,0 +1,14 @@
+// The positive control of the redaction case: the same header, bound
+// to no secret, is in the record as it arrived — so the other case's
+// absence is redaction, not a header the step leaves out.
+probe "fetch-header-recorded" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        fetch "${origin}/sentinel" as=file {
+            header "X-Token" "fixture-fetch-sentinel-copper-beech"
+        }
+        print "${file.headers.x-echo}"
+        expect "${file.bytes}" gt "0"
+    }
+}

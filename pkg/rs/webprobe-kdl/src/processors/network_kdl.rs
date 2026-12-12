@@ -3,7 +3,9 @@
 //! Handlers for the items `network.kdl` declares.
 
 use super::Item;
-use crate::types::Http;
+use crate::types::{Fetch, Http};
 
-pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] =
-    &[::kdlith_engine::Handler::record::<Http>()];
+pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
+    ::kdlith_engine::Handler::record::<Http>(),
+    ::kdlith_engine::Handler::record::<Fetch>(),
+];

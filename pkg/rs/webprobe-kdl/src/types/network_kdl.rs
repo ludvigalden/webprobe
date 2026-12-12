@@ -39,6 +39,18 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct Fetch {
+        "label" => label: ::core::option::Option<Label>,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+        "as" => r#as: VarName,
+        "url" => url: Template,
+        "headers" => headers: ::core::option::Option<::kdlith_engine::OrderedMap<String, Header>>,
+        "max-bytes" => max_bytes: ::core::option::Option<u64>,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct Response {
         "label" => label: ::core::option::Option<Label>,
         "optional" => optional: bool,
@@ -55,5 +67,6 @@ object_type! {
 pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Method as ::kdlith_engine::Shaped>::SHAPE,
     <Http as ::kdlith_engine::Shaped>::SHAPE,
+    <Fetch as ::kdlith_engine::Shaped>::SHAPE,
     <Response as ::kdlith_engine::Shaped>::SHAPE,
 ];

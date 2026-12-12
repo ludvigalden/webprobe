@@ -224,6 +224,8 @@ codes! {
         "a `secret` whose reference names no source, or names one in a form it does not take";
     SecretSourceUndeclared => "secret-source-undeclared",
         "a `secret` naming a command source no manifest entry declares";
+    FetchMaxBytesRange => "fetch-max-bytes-range",
+        "a `fetch` whose `max-bytes` is above the ceiling a document may raise it to";
 }
 
 impl fmt::Display for Code {

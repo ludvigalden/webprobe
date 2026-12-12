@@ -1,0 +1,16 @@
+// The body is never redacted, and a record is: the sentinel travels as
+// a request header and comes back in the answer's header and body. The
+// file holds it as served; the header, printed, reaches the record only
+// as the secret's marker.
+probe "fetch-sentinel" {
+    class light
+    param origin "http://127.0.0.1:9"
+    param token secret=#true
+    context site {
+        fetch "${origin}/sentinel" as=file {
+            header "X-Token" "${token}"
+        }
+        print "${file.headers.x-echo}"
+        expect "${file.bytes}" gt "0"
+    }
+}

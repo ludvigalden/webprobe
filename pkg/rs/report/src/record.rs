@@ -289,11 +289,14 @@ pub enum ArtifactKind {
     HttpBody,
     /// A jar file a `cookies save=` read wrote under the document root.
     CookieJar,
+    /// A body a `fetch` wrote to the run tree byte-exact: the one text
+    /// artifact that is never redacted and never scanned for secrets.
+    FetchBody,
 }
 
 impl ArtifactKind {
     /// Every artifact kind, in table order.
-    pub const ALL: [ArtifactKind; 7] = [
+    pub const ALL: [ArtifactKind; 8] = [
         ArtifactKind::Screenshot,
         ArtifactKind::Download,
         ArtifactKind::Capture,
@@ -301,6 +304,7 @@ impl ArtifactKind {
         ArtifactKind::Axe,
         ArtifactKind::HttpBody,
         ArtifactKind::CookieJar,
+        ArtifactKind::FetchBody,
     ];
 
     /// The kind as printed.
@@ -313,6 +317,7 @@ impl ArtifactKind {
             "axe",
             "http-body",
             "cookie-jar",
+            "fetch-body",
         ][self as usize]
     }
 }
@@ -399,6 +404,7 @@ const _: () = assert!(
         "har",
         "axe",
         "http-body",
+        "fetch-body",
     ]),
     "elision, limitation, skip, not-run and flag spellings must be kebab-case"
 );

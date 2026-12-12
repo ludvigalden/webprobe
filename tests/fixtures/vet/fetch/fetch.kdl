@@ -1,0 +1,13 @@
+// One file by reference, no assertion: `fetch` streams the answer's
+// body to the run tree as `net/fetch-0001.body`, byte-exact, under the
+// default ceiling. The path is a param, so one document serves every
+// answer the stub server has; the harness starts it and binds `origin`.
+probe "fetch" {
+    class light
+    purpose extract reason="fetch fixture: one file, no assertion"
+    param origin "http://127.0.0.1:9"
+    param path "/bytes"
+    context site {
+        fetch "${origin}${path}" as=file
+    }
+}

@@ -1,0 +1,16 @@
+// One file under a whole-run budget: `timeout run-ms` is armed at the
+// lease grant and holds while the step waits and while the body
+// streams, so an origin that never answers, or a body that would outlive
+// the budget, ends the run at the bound and leaves no file. `/dribble`
+// answers a whole body one 64 KiB block a second for forty seconds;
+// `/hang` never answers.
+probe "fetch-runms" {
+    class light
+    purpose extract reason="fetch fixture: one file under a whole-run budget"
+    timeout run-ms=8000
+    param origin "http://127.0.0.1:9"
+    param path "/dribble"
+    context site {
+        fetch "${origin}${path}" as=file
+    }
+}

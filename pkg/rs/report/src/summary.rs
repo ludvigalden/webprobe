@@ -409,7 +409,10 @@ fn entry(step: &Step, capture: &Capture) -> CaptureEntry {
     let file = detail.artifacts.iter().find(|artifact| {
         matches!(
             artifact.kind,
-            ArtifactKind::Capture | ArtifactKind::Screenshot | ArtifactKind::Download
+            ArtifactKind::Capture
+                | ArtifactKind::Screenshot
+                | ArtifactKind::Download
+                | ArtifactKind::FetchBody
         )
     });
     let (rel, sha256, bytes, media_type, inline) = match file {
