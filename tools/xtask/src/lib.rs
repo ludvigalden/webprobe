@@ -3,6 +3,7 @@
 
 mod compat;
 mod docfacts;
+mod esrange;
 mod jsonschema;
 mod lockcheck;
 
@@ -28,6 +29,9 @@ enum Task {
     /// Check that the usage docs state the class default reservations
     /// the lease crate defines
     Docfacts,
+    /// Check that the ES packages' supported binary range covers the
+    /// binary version in Cargo.toml
+    Esrange,
     /// Check the schema-version promise against
     /// schema-compat/compat.lock.json: no breaking change to the compat
     /// corpus, the code lists or a JSON contract without a new major and
@@ -58,6 +62,7 @@ pub fn run() -> ExitCode {
     let outcome = match Cli::parse().task {
         Task::Lockcheck => lockcheck::run(&root),
         Task::Docfacts => docfacts::run(&root),
+        Task::Esrange => esrange::run(&root),
         Task::Compat {
             root: given,
             update,

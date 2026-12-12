@@ -1,8 +1,5 @@
 change fetch-repair {
-    summary """
-        Make the fetch step keep its session on its site, bound every wait and judge \
-        the body's length
-        """
+    summary "Fetch keeps its session on its site, bounds waits, checks body length"
     category fixed
     impact public
     touches "@repo" "context" "context.internal" "tests/tools/webprobe-fixtures" \
