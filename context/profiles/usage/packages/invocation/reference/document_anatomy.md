@@ -45,7 +45,7 @@ fragment accept-terms {
 | `root "<dir>"`                                        | the document root, when `--root` is not given                                                                                                                                                                                                                                                                                                                                                                |
 | `param <name> [<default>] [secret=#true]`             | a parameter the caller binds with `--set` or `--set-env`                                                                                                                                                                                                                                                                                                                                                                  |
 | `import "<path>" as=<alias>`                          | a fragment file, relative to the document root                                                                                                                                                                                                                                                                                                                                                               |
-| `timeout step-ms= run-ms=`                            | per-step and whole-run time limits; `step-ms` replaces the 30 s default of every browser and `http` step that sets no `timeout-ms` of its own (audit and provider steps keep their own bounds, and `eval` stays capped at 5 s); `run-ms` is armed when the run's lease is granted — the queue wait never consumes it — and its expiry ends the run `run-timeout` (exit 4)                                    |
+| `timeout step-ms= run-ms=`                            | per-step and whole-run time limits; `step-ms` replaces the 30 s default of every browser, `http` and `fetch` step that sets no `timeout-ms` of its own (audit and provider steps keep their own bounds, and `eval` stays capped at 5 s); `run-ms` is armed when the run's lease is granted — the queue wait never consumes it — and its expiry ends the run `run-timeout` (exit 4)                           |
 | `wait-cap <ms> reason="…"`                            | raises the duration-wait cap from 1000 ms, to at most 5000 ms                                                                                                                                                                                                                                                                                                                                                |
 | `purpose extract reason="…"`                          | a document of captures, with a mandatory `reason=`: it needs at least one required capture site (a content read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none `optional`; `console`, `stability`, `cookies` and `storage` never count) instead of a check, or vet refuses it `extract-no-capture`; `check` is the explicit default and needs no reason (see `exit_codes.md`) |
 | `forbid eval\|duration-waits\|optional`               | turns those constructs into refusals for this document                                                                                                                                                                                                                                                                                                                                                       |
@@ -399,7 +399,10 @@ passed through the same secret redaction as every text artifact — only
 secrets bound before the step are masked, so declare them first. A body
 that cannot be redacted or written fails the run (exit 4). The save is
 off unless written, and vet refuses it on a `secret=#true` request
-(`secret-body-saved`).
+(`secret-body-saved`). The step's `timeout-ms` (else `timeout step-ms`,
+else 30 s) is one bound for the whole request — the connection, the
+wait for the answer's head and its body — so an origin that accepts the
+request and never answers fails `http-failed` at the bound.
 
 `fetch <url> as=<var>` is for a caller that wants the file and not a
 reading: a GET whose body is streamed to the run tree as
@@ -408,19 +411,30 @@ decoded, rewritten, redacted or scanned for secrets — redaction
 covers streams and records, never this file — and the name binds the
 file's facts, never its bytes: `${file.status}`, `${file.url}`,
 `${file.path}`, `${file.rel}`, `${file.sha256}`, `${file.bytes}`,
-`${file.content-type}` when the answer names one, and
-`${file.headers.<name>}`. The step's record in `result.json` and its
-line in `captures.ndjson` carry the same `rel`, `sha256` and
-`bytes`. Only a 2xx answer that is whole becomes a file: a status
-outside 2xx fails `http-failed`, a body past the ceiling
-`fetch-too-large`, a connection that ends before the body is whole
-`fetch-incomplete` (each exit 3), and nothing is left behind but the
-failure record. `max-bytes=` lowers or raises the ceiling from its
-default of 128 MiB, to at most 1 GiB (`fetch-max-bytes-range`). A
-body the server delimits only by closing its connection cannot be
-told whole from cut. The step shares the context's jar, follows
-the same five redirects and takes `header` children as `http`
-does.
+`${file.framing}` (`content-length`, `chunked` or `close-delimited`: how
+the answer's body ends), `${file.content-type}` when the answer names
+one, and `${file.headers.<name>}`. The step's record in `result.json`
+and its line in `captures.ndjson` carry the same `rel`, `sha256` and
+`bytes`. Only a 200 answer that is whole becomes a file: any other
+status fails `http-failed` (a 204 has no body to be a file and a 206 is
+not the whole of one), a body past the ceiling — refused by its
+declared `Content-Length` before a byte is read, or cut as it streams —
+is `fetch-too-large`, a connection that ends, or a body that stops at
+another count than it declared, is `fetch-incomplete` (each exit 3),
+and nothing is left behind but the failure record. `max-bytes=` lowers
+or raises the ceiling from its default of 128 MiB, to at most 1 GiB
+(`fetch-max-bytes-range`). A body the server delimits only by closing
+its connection cannot be told whole from cut: it is saved, and the
+step's record says its length is not verified. `timeout-ms` is one
+bound for the whole exchange — the connection, the wait for the
+answer's head and the body — and `timeout run-ms` holds through it too,
+so an origin that never answers ends the step, never the run's caller.
+The step shares the context's jar and takes `header` children as `http`
+does. It follows five redirects itself, and decides per hop what may
+leave the URL the document named: the jar's cookies and `Authorization`
+follow a redirect to the same host or one of its subdomains, the other
+`header` children one to the same host only, and nothing follows one to
+another host — the record names what a redirect dropped.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
