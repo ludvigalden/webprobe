@@ -58,6 +58,28 @@ repo webprobe {
         match "^xtask: (?<rule>[a-z]+): (?<message>.*)$"
         match "^xtask: (?<message>.*)$"
     }
+    // The reader crate is kdlith's output for the schema and never
+    // edited by hand: the check reports any drift from what the kdlith
+    // on PATH generates, and fix regenerates it. Its layout is the
+    // generator's, so rustfmt passes over it.
+    action reader kind=generate tool=core.kdlith {
+        about "Keeps the reader crate generated from the schema"
+        on repo
+        inputs "schema/**" "pkg/rs/webprobe-kdl/**"
+        outputs "pkg/rs/webprobe-kdl/**"
+        check "kdlith" "gen" "schema" "--root" "schema" "--out" "pkg/rs/webprobe-kdl" \
+                "--crate" "webprobe-kdl" "--kdlith-workspace" "schema/webprobe.kdl" "--check" {
+            ok 0
+            findings 1
+            stream stderr
+            parse core.kdlith-diagnostics fixable=#true
+        }
+        run "kdlith" "gen" "schema" "--root" "schema" "--out" "pkg/rs/webprobe-kdl" \
+                "--crate" "webprobe-kdl" "--kdlith-workspace" "schema/webprobe.kdl"
+    }
+    configure rust.rustfmt {
+        except "pkg/rs/webprobe-kdl/**"
+    }
     // The dependency boundary: kdlith from one source, its main branch,
     // no path dependency outside the workspace, no forbidden dependency.
     action lockcheck kind=lint {

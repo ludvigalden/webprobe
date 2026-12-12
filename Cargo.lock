@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-kdl"
-version = "0.3.0"
+version = "0.3.2"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-engine",
