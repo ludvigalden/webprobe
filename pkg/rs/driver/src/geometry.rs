@@ -359,16 +359,30 @@ impl CdpPage {
         let quoted = serde_json::to_string(script).map_err(|error| {
             PageError::Backend(Error::Protocol(format!("the eval script: {error}")))
         })?;
+        // Full awaits a thenable answer within the same bound, as a
+        // frame-aligned read needs. Light's layout tripwire stands only
+        // while the script runs synchronously, so a thenable answer there
+        // is refused by name rather than read after the tripwire is down.
         let expression = if self.light() {
-            format!("JSON.stringify({})", crate::tripwire::wrap(&quoted))
+            format!(
+                "(function(v){{if(v!==null&&typeof v==='object'&&typeof v.then==='function')\
+                 throw new Error('{ASYNC_ON_LIGHT}');return JSON.stringify(v);}})({})",
+                crate::tripwire::wrap(&quoted)
+            )
         } else {
-            format!("JSON.stringify(eval({quoted}))")
+            format!(
+                "Promise.resolve(eval({quoted})).then(function(v){{return JSON.stringify(v);}})"
+            )
         };
         let page = self.page_mut()?.clone();
         let answer = page
             .call_within(
                 "Runtime.evaluate",
-                json!({ "expression": expression, "returnByValue": true }),
+                json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                    "awaitPromise": !self.light(),
+                }),
                 timeout,
             )
             .map_err(|error| deadline(error, "the eval", timeout))?;
@@ -383,6 +397,13 @@ impl CdpPage {
                 && let Some(api) = crate::tripwire::tripped(text)
             {
                 return Err(PageError::EvalLayoutRead(api));
+            }
+            if self.light() && text.contains(ASYNC_ON_LIGHT) {
+                return Err(PageError::EvalFailed(
+                    "the script answered a promise; light evaluates synchronously, so an \
+                     asynchronous read runs on class full"
+                        .to_owned(),
+                ));
             }
             return Err(PageError::EvalFailed(text.to_owned()));
         }
@@ -492,6 +513,9 @@ fn deadline(error: Error, what: &str, timeout: Duration) -> PageError {
 /// The layout-shift observer, installed on every document a page with
 /// layout loads: `performance.getEntriesByType` answers nothing for
 /// layout shift, so the driver keeps its own buffered collection.
+/// The marker light's eval throws when a script answers a thenable.
+const ASYNC_ON_LIGHT: &str = "__webprobeAsyncOnLight__";
+
 const LAYOUT_SHIFT_OBSERVER: &str = "(function(){\
              if(window.__webprobeShifts)return;\
              const shifts=[];\

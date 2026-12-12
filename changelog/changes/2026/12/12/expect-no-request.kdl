@@ -1,0 +1,16 @@
+change expect-no-request {
+    summary "expect-no-request checks that no matching request is sent"
+    category added
+    impact public
+    touches "@repo" "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/webprobe-kdl" \
+            "tools/webprobe"
+    commit "da693fb556ecae11f770d9503901ae09def920c6"
+    detail """
+        `expect-no-request "<glob>" [method=] [type=] [within-ms=] { … }` is a counted check:
+        it holds where no request matching the URL glob (and method and request type, when
+        written) is sent while its steps run and for `within-ms` after them (1000 by
+        default); a match fails it and its record names the request. `type=document` around
+        a click checks that the click loaded no document. It needs network events, as
+        `response` does.
+        """
+}

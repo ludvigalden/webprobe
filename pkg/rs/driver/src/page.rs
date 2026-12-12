@@ -566,6 +566,19 @@ pub trait BrowserDriver {
         method: Option<&str>,
         timeout: Duration,
     ) -> Result<crate::context::ResponseRecord, PageError>;
+    /// Arm a request watch on the current page for an
+    /// `expect-no-request` container.
+    fn arm_requests(&mut self) -> Result<(), PageError>;
+    /// The first request since the arm that matched `pattern` (and
+    /// `method` and the request `kind`, when named), waiting up to
+    /// `window`; `None` when none was sent.
+    fn watch_requests(
+        &mut self,
+        pattern: &str,
+        method: Option<&str>,
+        kind: Option<&str>,
+        window: Duration,
+    ) -> Result<Option<crate::context::RequestRecord>, PageError>;
     /// Begin watching for a download into `dir` on the current page.
     fn arm_download(&mut self, dir: std::path::PathBuf) -> Result<(), PageError>;
     /// The download that began after the arm: its file, once complete.
@@ -632,6 +645,8 @@ pub struct CdpPage {
     pub(crate) process_stance: Option<bool>,
     /// The response capture's channels, armed by a `response` container.
     pub(crate) responses: Option<crate::context::ResponseWatch>,
+    /// The request watch an `expect-no-request` container armed.
+    pub(crate) request_watch: Option<crate::context::RequestWatch>,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// The run-wide popup log, where the backend announces popups.
@@ -768,6 +783,7 @@ impl CdpPage {
             light_zone: None,
             process_stance: None,
             responses: None,
+            request_watch: None,
             download: None,
             popup_log: None,
             popup: None,
@@ -2420,6 +2436,20 @@ impl BrowserDriver for CdpPage {
         timeout: Duration,
     ) -> Result<crate::context::ResponseRecord, PageError> {
         self.take_response_impl(pattern, method, timeout)
+    }
+
+    fn arm_requests(&mut self) -> Result<(), PageError> {
+        self.arm_requests_impl()
+    }
+
+    fn watch_requests(
+        &mut self,
+        pattern: &str,
+        method: Option<&str>,
+        kind: Option<&str>,
+        window: Duration,
+    ) -> Result<Option<crate::context::RequestRecord>, PageError> {
+        self.watch_requests_impl(pattern, method, kind, window)
     }
 
     fn arm_download(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {

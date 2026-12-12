@@ -34,6 +34,10 @@ about arranging it into a test.
    }
    expect "${req.status}" eq 202 label="code requested"
    ```
+   The read-back binds `status`, `url`, `body`, the browser's own
+   `headers` by lower-case name (`${req.headers.x-robots-tag}`), and a
+   JSON body's fields as `json` (`${req.json.state}`), as `http` binds
+   them: a check reads what the browser received, not a second request.
    The pattern is a glob over the request's whole absolute URL —
    scheme, host, port, path and query — and it must match all of it:
    `*` matches within one `/`-separated segment and `**` across

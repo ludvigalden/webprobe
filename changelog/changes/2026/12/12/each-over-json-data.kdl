@@ -1,0 +1,12 @@
+change each-over-json-data {
+    summary "each iterates JSON records and objects, with addressable fields"
+    category added
+    impact public
+    touches "context" "tools/webprobe"
+    commit "da693fb556ecae11f770d9503901ae09def920c6"
+    detail """
+        `each` over a path into JSON a read holds (`${m.json.icons}`) keeps an array's
+        objects as records whose fields address (`${icon.src}`), and iterates an object as
+        records with `key` and `value`. Before, each item was its rendered text.
+        """
+}

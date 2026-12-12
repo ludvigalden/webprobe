@@ -44,6 +44,17 @@ fetch-status-503              3    http-failed           doc=fetch.kdl args="run
 fetch-unreachable             3    http-failed           doc=fetch.kdl args="run --format ndjson" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial
 fetch-sentinel                0    -                    doc=fetch-sentinel.kdl args="run --set token=fixture-fetch-sentinel-copper-beech" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-file=net/fetch-0001.body~sentinel.golden record-lacks=fixture-fetch-sentinel-copper-beech stdout=«secret:token» file-has=hits.log~GET%20/sentinel
 fetch-header-recorded         0    -                    doc=fetch-header-recorded.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-file=net/fetch-0001.body~sentinel.golden stdout=fixture-fetch-sentinel-copper-beech file-has=hits.log~GET%20/sentinel
+# A binary answer to `http` binds its `bytes` and `head-hex` and no
+# `body`; `fetch` binds the same head. Reading the absent `body` is the
+# unset reference, named.
+http-binary                   0    -                    doc=http-binary.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/bytes
+http-binary-body              3    unset-variable       doc=http-binary-body.kdl args="run --format ndjson" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/bytes
+# `redirect=manual` binds the first answer, a 3xx and its Location; the
+# default follows it.
+http-redirect-manual          0    -                    doc=http-redirect.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/redir/301/bytes
+# A label's references resolve at run time, so the failing round of a
+# loop is named by its index.
+label-interpolated            1    -                    doc=label-interpolated.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py record-has="round 1 is not round 1"
 
 
 

@@ -1,0 +1,10 @@
+{
+  "icons": [
+    { "src": "/one.png", "sizes": "32x32" },
+    { "src": "/two.png", "sizes": "192x192" }
+  ],
+  "routes": {
+    "about": "/about",
+    "home": "/"
+  }
+}

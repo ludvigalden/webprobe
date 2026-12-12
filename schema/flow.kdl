@@ -143,6 +143,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children expect-no-request
         children group
         children if
         children each
@@ -238,6 +239,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children expect-no-request
         children group
         children if
         children each
@@ -330,6 +332,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children expect-no-request
         children group
         children if
         children each
@@ -425,6 +428,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children expect-no-request
         children group
         children if
         children each
@@ -518,6 +522,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children expect-no-request
         children group
         children if
         children each
@@ -628,6 +633,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children expect-no-request
         children group
         children if
         children each
@@ -749,6 +755,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children expect-no-request
         children group
         children if
         children each

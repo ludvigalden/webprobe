@@ -1,0 +1,12 @@
+change response-headers-and-json {
+    summary "A response read-back binds the browser's headers and JSON body fields"
+    category added
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "da693fb556ecae11f770d9503901ae09def920c6"
+    detail """
+        `response … as=` binds `headers` by lower-case name and, for a JSON body, `json`
+        with its fields addressable, as `http` does, so a check reads what the browser
+        received instead of requesting it again.
+        """
+}

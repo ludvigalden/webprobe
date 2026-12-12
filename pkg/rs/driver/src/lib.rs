@@ -33,7 +33,7 @@ mod waits;
 
 pub use ax::{AxMatch, matches_over};
 pub use cancel::{Cancel, CancelState};
-pub use context::{CookieRecord, CookieWrite, ResponseRecord, RouteRule};
+pub use context::{CookieRecord, CookieWrite, RequestRecord, ResponseRecord, RouteRule};
 pub use declare::Identity;
 // The declarations are the plan crate's data; the driver re-exports
 // them so its callers name one source.

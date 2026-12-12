@@ -1,0 +1,17 @@
+// A binary answer to `http` (the stub's `/bytes`, a PDF head and every
+// byte value, not UTF-8) binds without failing the step: its `bytes`
+// and `head-hex` facts, and no `body`, whose text is never guessed.
+// `fetch` keeps the same bytes as a file and binds the same head.
+probe "http-binary" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/bytes" as=answer
+        expect "${answer.status}" eq "200"
+        expect "${answer.bytes}" eq "2078" label="the body's length in bytes"
+        expect "${answer.head-hex}" matches "^255044462d312e370a25e2e3cfd30a0001" \
+                label="the head is the PDF signature, then byte 0"
+        fetch "${origin}/bytes" as=file
+        expect "${file.head-hex}" eq "${answer.head-hex}" label="fetch reads the same head"
+    }
+}

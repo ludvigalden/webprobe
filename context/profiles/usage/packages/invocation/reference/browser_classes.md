@@ -234,5 +234,9 @@ of the realization as a `limited` line rather than a failure.
 `eval` runs under `class light` inside a layout-API tripwire: the
 answer is JSON like any other, and a layout read inside the script
 refuses the step (`tripwire-layout-read`) instead of answering numbers
-no layout engine produced. `init-script` stays refused under `class
+no layout engine produced. The tripwire stands only while the script
+runs synchronously, so a script that answers a promise is refused on
+light (`eval-failed`); on `class full`, `eval` awaits the promise
+within its bound and binds what it resolves to, which a frame-aligned
+read (`requestAnimationFrame`) needs. `init-script` stays refused under `class
 light` (`opaque-under-light`).

@@ -2,7 +2,8 @@
 
 Recorded 2026-12-09, after the loam prerequisites of
 `50_loam_prerequisites.md`; brought to the state of 2026-12-10, after the
-round-2 follow-ups of item 3 and the drive run of item 4. Each item names the decision, the reason,
+round-2 follow-ups of item 3 and the drive run of item 4, and to the state of
+2026-12-12, after round 3. Each item names the decision, the reason,
 what would reopen it and where it is deferred. "loam's §3.7" is the
 fetcher section of loam's proposal: a fetcher's `impl webprobe
 class=light` runs a `probe` that is `purpose extract`, with `goto`,
@@ -34,28 +35,22 @@ lists all four under "Escalate to full".
 
 ## 2. Licence of the regenerated reader
 
-A full `kdlith gen` regeneration of `pkg/rs/webprobe-kdl` writes
-`license.workspace = true`, which cannot build until the workspace
-declares a licence. Choosing a licence is the owner's decision, not a
-change made in a PR. An owner-action issue is open. Until it is
-answered, the reader is regenerated only for the additions a change
-makes, as in the round-1 PRs, and the drift below stays.
-
-Reopens when the owner answers. Deferred to: the owner-action issue,
-then item 3 (e).
+Done. The owner chose Apache-2.0 (#63), the workspace declares it, and
+a full `kdlith gen` regeneration builds. The reader was regenerated whole
+in #86 (item 3 e).
 
 ## 3. Round-2 follow-ups, each to its own PR
 
 | | Item | Decision | Deferred to |
 |---|---|---|---|
 | a | A numeric secret stays in clear in the run tree's `run.json` meters | Done | Merged in #55 |
-| b | `${ns.list}` as a list operand fails at run time while vet accepts it | Fix | its own PR |
-| c | The session parser accepts mistyped `init` fields, a non-boolean `set` secret and `«»` in command ids | Fix | its own PR |
-| d | `session/deadline-provider.ndjson` flakes under load (a 400 ms margin) | Fix, open | its own PR |
-| e | A full `kdlith gen` regeneration of `pkg/rs/webprobe-kdl` is blocked by drift: licence (item 2), manifest version, packaging, rustfmt | Defer. The residue is identical on the base, and each PR's additions are byte-identical to what the generator writes. | the owner-action issue, then a regeneration PR |
-| f | WebKit cannot run in the cloud bootstrap: `libevent-2.1.so.7` is missing | Defer. The WebKit rows are not run there; the install refuses by name (`browser-install-unverifiable`) and documents the library. | the bootstrap's issue; reopens when the library is installed |
+| b | `${ns.list}` as a list operand fails at run time while vet accepts it | Done | Merged in #84 |
+| c | The session parser accepts mistyped `init` fields, a non-boolean `set` secret and `«»` in command ids | Done | Merged in #85 |
+| d | `session/deadline-provider.ndjson` flakes under load (a 400 ms margin) | Not reproduced: 30 of 30 runs of `relmap test --case webprobe.fixtures::session/deadline-provider.ndjson` passed on 2026-12-12, at a load average of 10 to 13, with the drive lane running beside them. No change. | Reopens on a recorded failure |
+| e | A full `kdlith gen` regeneration of `pkg/rs/webprobe-kdl` is blocked by drift: licence (item 2), manifest version, packaging, rustfmt | Done. The crate is regenerated whole, and the `webprobe.reader` action fails on drift and regenerates on `relmap fix`. | Merged in #86 |
+| f | WebKit cannot run in the cloud bootstrap | Defer. devenv#129 added `libevent-2.1.so.7`, so the build installs. Every page then times out at `Runtime.enable`, because `libGLESv2.so.2` is missing, so the 22 WebKit rows fail. | ludvigalden/devenv#165; reopens when the library is installed |
 | g | The workspace pinned `serde =1.0.229`, a yanked release | Done | The workspace pins kdlith v0.6.1 and `serde =1.0.230` |
-| h | Cold `vet` on WASI takes 500 ms (median) against the 150 ms target | Accept 500 ms for a cold process; no optimisation. Profile and estimates: `50_loam_prerequisites.md`, W3. | loam measures a cold `vet` on its path as blocking, or a warm-host figure is wanted |
+| h | Cold `vet` on WASI takes 500 ms (median) against the 150 ms target | Accept. Re-measured on 2026-12-12: about 280 ms on a quiet host, and about 195 ms when the host runs the module on V8's baseline tier (`--liftoff-only`). LTO was slower. Figures and method: `50_loam_prerequisites.md`, W3. | loam measures a cold `vet` on its path as blocking, or a warm-host figure is wanted |
 
 ## 4. Round-1 PR leftovers
 
@@ -77,7 +72,7 @@ Each was recorded in a PR body as not done, not covered or open.
 | The binary wrote a root-anchored read copy of stdin, `.webprobe-input-<run>.kdl` (#45) | Done | Removed in #47. | n/a |
 | The full vet corpus ran only natively; the WASI runner held 20 library cases (#30) | Done | The whole corpus runs natively and on WASI since #51. | n/a |
 | The session wire had no published contract (`50_loam_prerequisites.md`) | Done | Published and held to the fixtures in #52. | n/a |
-| Drive rows written but not run on the authoring host: #24, #26 (extract rows), #27, #28, #29, #33 (`exec-proxy-full`) | Done, except WebKit | Run in round 2 on a cloud host with managed chromium 156.0.8078.73, headless-shell 156.0.8078.73, firefox 159.0 and lightpanda 1.0.7 (recorded in #57): 489 of 513 rows pass. The 22 WebKit rows are not run, because the cloud bootstrap lacks a library the pinned WebKit build needs; `drive-unknown-light` is elided where the retired nightly is absent. `exec-upload-digest` failed once under the full lane's load and passed 3 of 3 runs alone. | A host that can install the pinned WebKit build |
+| Drive rows written but not run on the authoring host: #24, #26 (extract rows), #27, #28, #29, #33 (`exec-proxy-full`) | Done, except WebKit | Round 2 ran them on a cloud host, as recorded in #57: 489 of 513 rows passed. Since round 3 (#83), `relmap test --with browser` provisions the managed chromium, headless-shell, firefox, webkit and lightpanda builds itself through `webprobe.browsers`. The lane ran on 2026-12-12 on a cloud host: 515 of 538 rows passed. The 22 WebKit rows fail at `Runtime.enable` for a missing system library (ludvigalden/devenv#165), and `drive-unknown-light` is elided. `exec-cert-mtls-busy-full` passes only where two full leases fit at once; it failed under a load average of 10 to 13 (#82). | A host with `libGLESv2.so.2`, for the WebKit rows |
 
 ## 5. Not decided here
 

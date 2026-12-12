@@ -38,7 +38,13 @@ pub(crate) mod jar;
 struct HttpAnswer {
     status: u64,
     url: String,
-    body: String,
+    /// The body as text; `None` for a body that is not UTF-8, which
+    /// binds its bytes' facts but no `body`.
+    body: Option<String>,
+    /// The body's length in bytes.
+    bytes: u64,
+    /// The first [`HEAD_HEX_BYTES`] bytes of the body, as lower-case hex.
+    head_hex: String,
     headers: Vec<(String, String)>,
     set_cookies: Vec<String>,
 }
@@ -227,9 +233,10 @@ fn open_http(
     Ok(HttpHead::of(response))
 }
 
-/// One webprobe-side request read whole: the answer's head and its body
-/// as text. A body that is not UTF-8 is read lossily; a caller that
-/// wants the bytes as served reads the head's body itself.
+/// One webprobe-side request read whole: the answer's head and its body.
+/// A body that is not UTF-8 is kept as bytes, with no text: a binary
+/// resource answers without failing the step, and its text is never
+/// guessed.
 fn send_http(
     method: &str,
     url: &str,
@@ -241,19 +248,23 @@ fn send_http(
 ) -> Result<HttpAnswer, HttpFailure> {
     let head = open_http(method, url, headers, body, bound, any_status, routes)?;
     let url = head.url.clone();
-    let mut text = String::new();
+    let mut raw = Vec::new();
     {
         use std::io::Read as _;
         let mut reader = head.body.into_with_config().reader();
-        reader.read_to_string(&mut text).map_err(|error| {
+        reader.read_to_end(&mut raw).map_err(|error| {
             HttpFailure::Other(format!("{method} {url}: the body: {error}"), true)
         })?;
     }
-    crate::meters::http_received((head.head_bytes + text.len()) as u64);
+    crate::meters::http_received((head.head_bytes + raw.len()) as u64);
+    let head_hex = hex_head(&raw);
+    let bytes = raw.len() as u64;
     Ok(HttpAnswer {
         status: head.status,
         url,
-        body: text,
+        body: String::from_utf8(raw).ok(),
+        bytes,
+        head_hex,
         headers: head.headers,
         set_cookies: head.set_cookies,
     })
@@ -2244,6 +2255,7 @@ impl Interp<'_, '_> {
             Step::Http { .. } => self.http(step),
             Step::Fetch { .. } => self.fetch(step),
             Step::Response { .. } => self.response(step),
+            Step::NoRequest { .. } => self.no_request(step),
             Step::Download { .. } => self.download(step),
             Step::Popup { .. } => self.popup(step),
             Step::StorageRead { .. } | Step::CookiesRead { .. } | Step::ConsoleRead { .. } => {
@@ -3350,6 +3362,7 @@ impl Interp<'_, '_> {
             headers,
             any_status,
             save_body,
+            manual_redirect,
             ..
         } = step
         else {
@@ -3404,8 +3417,9 @@ impl Interp<'_, '_> {
             Bound {
                 step: timeout,
                 run: None,
-                redirects: FETCH_REDIRECTS,
+                redirects: if *manual_redirect { 0 } else { FETCH_REDIRECTS },
             },
+            // Manual, a 3xx is the answer itself, never a failure.
             *any_status,
             Routes {
                 host_map: self.host_map,
@@ -3441,17 +3455,36 @@ impl Interp<'_, '_> {
                 .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
                 .map(|(_, value)| value.trim().to_owned())
                 .filter(|value| !value.is_empty());
-            let artifact = self.write_body(&answer.body, media_type)?;
+            // The artifact is the redacted text; a body that is no text
+            // cannot be redacted, so it is never written: `fetch` keeps
+            // bytes as served.
+            let Some(text) = answer.body.as_deref() else {
+                let why = format!(
+                    "{method} {url}: save-body keeps a text body, and this one is not UTF-8; \
+                     fetch keeps a body's bytes"
+                );
+                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(false));
+            };
+            let artifact = self.write_body(text, media_type)?;
             detail.artifacts.push(artifact);
         }
         // A body that parses as JSON is also field-addressable as
         // `${name.json.<field>}`; any other body leaves `json` unbound,
         // so a field read of it names the absence instead of guessing.
-        let json = serde_json::from_str::<serde_json::Value>(&answer.body)
-            .ok()
+        // A body that is not UTF-8 binds no `body` either: its facts are
+        // `bytes` and `head-hex`.
+        let json = answer
+            .body
+            .as_deref()
+            .and_then(|body| serde_json::from_str::<serde_json::Value>(body).ok())
             .map(|parsed| ("json".to_owned(), json_value(&parsed)));
+        let text = answer
+            .body
+            .as_ref()
+            .map(|body| ("body".to_owned(), Val::Scalar(Scalar::Str(body.clone()))));
         let value = Val::Namespace(
             json.into_iter()
+                .chain(text)
                 .chain(vec![
                     (
                         "status".to_owned(),
@@ -3462,8 +3495,12 @@ impl Interp<'_, '_> {
                         Val::Scalar(Scalar::Str(answer.url.clone())),
                     ),
                     (
-                        "body".to_owned(),
-                        Val::Scalar(Scalar::Str(answer.body.clone())),
+                        "bytes".to_owned(),
+                        Val::Scalar(Scalar::Str(answer.bytes.to_string())),
+                    ),
+                    (
+                        "head-hex".to_owned(),
+                        Val::Scalar(Scalar::Str(answer.head_hex.clone())),
                     ),
                     (
                         "headers".to_owned(),
@@ -3825,6 +3862,17 @@ impl Interp<'_, '_> {
             ("bytes".to_owned(), scalar(&total.to_string())),
             ("framing".to_owned(), scalar(framing.spelling())),
         ];
+        // The file's first bytes, for a signature check: read back from
+        // the file the record names, never from the stream.
+        let head = {
+            use std::io::Read as _;
+            let mut head = Vec::with_capacity(HEAD_HEX_BYTES);
+            std::fs::File::open(&body.path)
+                .and_then(|file| file.take(HEAD_HEX_BYTES as u64).read_to_end(&mut head))
+                .map_err(|error| failed("reading back", error))?;
+            head
+        };
+        fields.push(("head-hex".to_owned(), scalar(&hex_head(&head))));
         if let Some(media_type) = &media_type {
             fields.push((
                 "content-type".to_owned(),
@@ -3880,23 +3928,34 @@ impl Interp<'_, '_> {
             Ok(answer) => {
                 let mut detail = detail;
                 detail.observed = Some(format!("{} {}", answer.status, answer.url));
+                // As on `http`: the headers by lower-case name, and a
+                // body that parses as JSON field-addressable as `json`.
+                let json = serde_json::from_str::<serde_json::Value>(&answer.body)
+                    .ok()
+                    .map(|parsed| ("json".to_owned(), json_value(&parsed)));
+                let headers = answer
+                    .headers
+                    .iter()
+                    .map(|(name, value)| (name.clone(), Val::Scalar(Scalar::Str(value.clone()))))
+                    .collect();
                 let value = Val::Namespace(
-                    vec![
-                        (
-                            "status".to_owned(),
-                            Val::Scalar(Scalar::Str(answer.status.to_string())),
-                        ),
-                        (
-                            "url".to_owned(),
-                            Val::Scalar(Scalar::Str(answer.url.clone())),
-                        ),
-                        (
-                            "body".to_owned(),
-                            Val::Scalar(Scalar::Str(answer.body.clone())),
-                        ),
-                    ]
-                    .into_iter()
-                    .collect(),
+                    json.into_iter()
+                        .chain(vec![
+                            (
+                                "status".to_owned(),
+                                Val::Scalar(Scalar::Str(answer.status.to_string())),
+                            ),
+                            (
+                                "url".to_owned(),
+                                Val::Scalar(Scalar::Str(answer.url.clone())),
+                            ),
+                            (
+                                "body".to_owned(),
+                                Val::Scalar(Scalar::Str(answer.body.clone())),
+                            ),
+                            ("headers".to_owned(), Val::Namespace(headers)),
+                        ])
+                        .collect(),
                 );
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
@@ -3926,6 +3985,75 @@ impl Interp<'_, '_> {
             }
             Err(error) => self.failed(error, &strict, detail, started),
         }
+    }
+
+    /// `expect-no-request`: arm a request watch, run the children,
+    /// then keep watching for the window. One counted check: it holds
+    /// where no request matching the pattern (and method and type)
+    /// was sent from the arm to the window's end; a match fails it at
+    /// once, naming the request.
+    fn no_request(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::NoRequest {
+            pattern,
+            method,
+            kind,
+            within_ms,
+            children,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        self.ensure_open()?;
+        let pattern = match self.interp(pattern) {
+            Ok(pattern) => pattern,
+            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+        };
+        if let Err(error) = self.driver.arm_requests() {
+            return self.failed(error, &info, detail, started);
+        }
+        let flow = self.sequence(children);
+        if !matches!(flow, Ok(Flow::Next)) {
+            return flow;
+        }
+        let window = Duration::from_millis(*within_ms);
+        let seen =
+            match self
+                .driver
+                .watch_requests(&pattern, method.as_deref(), kind.as_deref(), window)
+            {
+                Ok(seen) => seen,
+                Err(error) => return self.failed(error, &info, detail, started),
+            };
+        let filter = [method.as_deref(), kind.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let wanted = if filter.is_empty() {
+            format!("no request to {pattern} within {within_ms} ms")
+        } else {
+            format!("no {filter} request to {pattern} within {within_ms} ms")
+        };
+        detail.expected = Some(Expected::new("none", wanted, None));
+        detail.observed = Some(match &seen {
+            Some(request) => format!("{} {}", request.method, request.url),
+            None => "none".to_owned(),
+        });
+        let status = if seen.is_none() {
+            Status::Ok
+        } else {
+            Status::Fail
+        };
+        self.record(
+            Record::new(status, Some(Check::Expect))
+                .with_detail(detail)
+                .with_duration(elapsed_ms(started)),
+        );
+        Ok(Flow::Next)
     }
 
     /// `download`: arm the watch, run the children that begin the
@@ -5030,16 +5158,24 @@ impl Interp<'_, '_> {
                 action,
                 status,
                 body_file,
+                body: inline,
                 content_type,
+                method,
                 ..
             } => {
                 let resolved = match self.interp(pattern) {
                     Ok(resolved) => resolved,
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
-                let body = match body_file {
-                    Some(file) => self.delivered(site_of(step), &info, file)?,
-                    None => Vec::new(),
+                let body = match (body_file, inline) {
+                    (Some(file), _) => self.delivered(site_of(step), &info, file)?,
+                    (None, Some(text)) => match self.interp(text) {
+                        Ok(text) => text.into_bytes(),
+                        Err(why) => {
+                            return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                        }
+                    },
+                    (None, None) => Vec::new(),
                 };
                 self.driver
                     .add_route(webprobe_driver::RouteRule {
@@ -5052,6 +5188,7 @@ impl Interp<'_, '_> {
                         status: status.unwrap_or(200),
                         body,
                         content_type: content_type.clone(),
+                        method: method.clone(),
                     })
                     .map(|()| {
                         format!(
@@ -5437,8 +5574,21 @@ impl Interp<'_, '_> {
             return Ok(Flow::Next);
         };
         let info = info(step);
-        let rows = match self.operand(list) {
+        // A path into a read (`${m.json.icons}`) names its structured
+        // value, as `expect-fields` reads one.
+        let rows = match self.record_operand(list) {
             Ok(Val::List(rows)) => rows,
+            // An object iterates as its entries, in key order: each a
+            // record of `key` and `value` (a nested value is its text).
+            Ok(Val::Namespace(fields)) => fields
+                .into_iter()
+                .map(|(key, value)| {
+                    Row::Record(vec![
+                        ("key".to_owned(), key),
+                        ("value".to_owned(), value.render()),
+                    ])
+                })
+                .collect(),
             Ok(_) => {
                 let detail = self.detail(&info);
                 return self.error_flow(
@@ -6133,7 +6283,13 @@ impl Interp<'_, '_> {
         detail.path = format!("page{groups}/{}:{}", info.name, info.site.line);
         detail.line = Some(info.site.line);
         detail.node = info.name.clone();
-        detail.label = info.label.clone();
+        // A label names its item inside a loop: its references take
+        // their values where they resolve, and stay as written where
+        // they do not, so a label never fails its step.
+        detail.label = info
+            .label
+            .as_deref()
+            .map(|label| self.interp(label).unwrap_or_else(|_| label.to_owned()));
         detail.class = Some(self.class.clone());
         detail.started_ms = started_ms();
         detail
@@ -6678,6 +6834,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::Http { site, .. }
         | Step::Fetch { site, .. }
         | Step::Response { site, .. }
+        | Step::NoRequest { site, .. }
         | Step::Download { site, .. }
         | Step::Popup { site, .. }
         | Step::StorageRead { site, .. }
@@ -6773,6 +6930,7 @@ fn name_of(step: &Step) -> &str {
         Step::Http { .. } => "http",
         Step::Fetch { .. } => "fetch",
         Step::Response { .. } => "response",
+        Step::NoRequest { .. } => "expect-no-request",
         Step::Download { .. } => "download",
         Step::Popup { .. } => "popup",
         Step::StorageRead { .. } => "storage",
@@ -6919,6 +7077,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::Http { label, .. }
         | Step::Fetch { label, .. }
         | Step::Response { label, .. }
+        | Step::NoRequest { label, .. }
         | Step::Download { label, .. }
         | Step::Popup { label, .. }
         | Step::StorageRead { label, .. }
@@ -7567,6 +7726,14 @@ fn json_value(value: &serde_json::Value) -> Val {
                 .map(|item| match json_value(item) {
                     Val::Scalar(scalar) => Row::Item(scalar),
                     Val::Row(row) => row,
+                    // An object is a record, so `each` addresses its
+                    // fields (`${icon.src}`); a nested value is its text.
+                    Val::Namespace(fields) => Row::Record(
+                        fields
+                            .into_iter()
+                            .map(|(name, value)| (name, value.render()))
+                            .collect(),
+                    ),
                     other => Row::Item(Scalar::Str(other.render())),
                 })
                 .collect(),
@@ -7737,6 +7904,22 @@ enum Streamed {
     Broken(String),
     /// The file itself could not be written or flushed.
     Unwritable(std::io::Error),
+}
+
+/// How many leading body bytes `head-hex` shows: enough for any file
+/// signature and a PNG's header chunk.
+const HEAD_HEX_BYTES: usize = 64;
+
+/// The first [`HEAD_HEX_BYTES`] bytes, as lower-case hex.
+fn hex_head(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().take(HEAD_HEX_BYTES).fold(
+        String::with_capacity(HEAD_HEX_BYTES * 2),
+        |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        },
+    )
 }
 
 /// Stream `head`'s body to `path` as served: chunk by chunk, so a body

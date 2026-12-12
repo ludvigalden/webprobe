@@ -1,0 +1,10 @@
+// `expect-no-request` is a check site of its own: a probe whose only
+// check is one is not vacuous.
+probe "no-reload" {
+    page {
+        goto "https://site.example.test/"
+        expect-no-request "**" type=document within-ms=500 {
+            click "css=a.internal"
+        }
+    }
+}
