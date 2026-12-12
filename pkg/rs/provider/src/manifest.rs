@@ -191,6 +191,16 @@ pub fn validate(
             ));
             continue;
         };
+        if providers.contains_key(&decl.name) {
+            // A name names one program, for providers as for secret
+            // sources: a second declaration would quietly take the
+            // first one's place.
+            problems.push(format!(
+                "provider `{}` is declared twice; a name names one program",
+                decl.name
+            ));
+            continue;
+        }
         match program_of(&root_real, &dir, first) {
             Ok(program) => {
                 providers.insert(
@@ -236,6 +246,15 @@ pub fn validate(
             problems.push(format!(
                 "secret source `{}` names the `{PLACEHOLDER}` word {places} times; exactly one \
                  word receives the key a `secret` reference names",
+                decl.name
+            ));
+            continue;
+        }
+        if declared_sources.contains_key(&decl.name) {
+            // A name names one program: a second declaration of it
+            // would quietly take the first one's place.
+            problems.push(format!(
+                "secret source `{}` is declared twice; a name names one program",
                 decl.name
             ));
             continue;

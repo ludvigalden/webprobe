@@ -839,6 +839,7 @@ pub(crate) fn execute(
         inline_total: 0,
         forced_abort: false,
         capture_next: 0,
+        resolved: BTreeMap::new(),
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -1022,6 +1023,7 @@ pub(crate) fn execute_segment(
         inline_total: 0,
         forced_abort: false,
         capture_next: scope.capture_seq,
+        resolved: BTreeMap::new(),
     };
     interp.report.set_purpose(*purpose);
     // The session's browser keeps the solver its first command armed.
@@ -1183,6 +1185,9 @@ struct Interp<'a, 'p> {
     forced_abort: bool,
     /// The last capture file number handed out; it only grows.
     capture_next: u64,
+    /// Each reference resolved in this walk, with the one value it
+    /// bound: a second `secret` step naming it starts no source again.
+    resolved: BTreeMap<String, (SecretSource, String)>,
 }
 
 impl Interp<'_, '_> {
@@ -1570,7 +1575,21 @@ impl Interp<'_, '_> {
             webprobe_plan::SecretSource::Env => SecretSource::Env,
             webprobe_plan::SecretSource::Command(_) => SecretSource::Command,
         };
-        match self.ask(reference, &parsed, bound) {
+        // A reference is resolved once per walk (a run, or a session
+        // command): a second step naming it binds the value the first
+        // one had, and the source is not started again.
+        let asked = match self.resolved.get(reference) {
+            Some((_, value)) => Ok(value.clone()),
+            None => {
+                let answer = self.ask(reference, &parsed, bound);
+                if let Ok(value) = &answer {
+                    self.resolved
+                        .insert(reference.to_owned(), (source, value.clone()));
+                }
+                answer
+            }
+        };
+        match asked {
             Ok(answer) => {
                 let value = Val::Scalar(Scalar::Str(answer));
                 if let Some(why) = below_floor(into, &value) {
@@ -1584,10 +1603,11 @@ impl Interp<'_, '_> {
                 self.record(Record::new(Status::Ok, None).with_detail(detail));
                 Ok(Flow::Next)
             }
-            // The source ran and refused: an execution error, recorded
-            // on the step, never an infrastructure condition.
-            Err((Code::SecretUnresolved, message)) => {
-                self.error_flow(detail, &info, Code::SecretUnresolved, message)
+            // The source ran and did not answer, or answered something
+            // that is not a secret: an execution error, recorded on the
+            // step, never an infrastructure condition.
+            Err((code @ (Code::SecretUnresolved | Code::SecretMalformed), message)) => {
+                self.error_flow(detail, &info, code, message)
             }
             Err((code, message)) => {
                 self.interrupted()?;
@@ -1609,17 +1629,50 @@ impl Interp<'_, '_> {
         let cap = webprobe_plan::policy::SECRET_ANSWER_MAX_BYTES;
         let outcome = match &parsed.source {
             webprobe_plan::SecretSource::Env => {
-                return match std::env::var(&parsed.path) {
-                    Ok(value) => Ok(value),
-                    Err(_) => Err((
-                        Code::SecretUnresolved,
-                        format!(
-                            "the {kind} source holds no variable `{}`, so `{reference}` names \
-                             nothing",
-                            parsed.path
-                        ),
-                    )),
+                let value = match std::env::var(&parsed.path) {
+                    Ok(value) => value,
+                    Err(std::env::VarError::NotUnicode(_)) => {
+                        return Err((
+                            Code::SecretMalformed,
+                            format!(
+                                "the {kind} source for `{reference}` holds bytes that are \
+                                 not UTF-8"
+                            ),
+                        ));
+                    }
+                    Err(_) => {
+                        return Err((
+                            Code::SecretUnresolved,
+                            format!(
+                                "the {kind} source holds no variable `{}`, so `{reference}` names \
+                                 nothing",
+                                parsed.path
+                            ),
+                        ));
+                    }
                 };
+                // A value from the environment is held to what a source's
+                // answer is held to: one clean line of at most the ceiling,
+                // or nothing.
+                if value.len() > cap {
+                    return Err((
+                        Code::SecretMalformed,
+                        format!(
+                            "the {kind} source for `{reference}` holds more than the {cap} \
+                             bytes a secret may hold"
+                        ),
+                    ));
+                }
+                if let Err(why) = webprobe_provider::secret::validate(&value) {
+                    return Err((
+                        Code::SecretMalformed,
+                        format!(
+                            "the {kind} source for `{reference}` holds something that is not one \
+                             secret: {why}"
+                        ),
+                    ));
+                }
+                return Ok(value);
             }
             webprobe_plan::SecretSource::OnePassword => {
                 let Some(program) = webprobe_provider::secret::op_on_path() else {
@@ -1675,16 +1728,30 @@ impl Interp<'_, '_> {
             webprobe_provider::secret::Outcome::Refused { exit } => Err((
                 Code::SecretUnresolved,
                 match exit {
-                    Some(exit) => format!(
+                    // The status is read whatever the output held: text a
+                    // source prints before failing is its error, never
+                    // its answer, and none of it reaches a message.
+                    Some(exit) if exit != 0 => format!(
                         "the {kind} source answered no value for `{reference}`: its command \
-                         exited {exit}, which is a signed-out session, no such item or key, or \
-                         no access to it"
+                         exited {exit}, which is a signed-out session, no such item or key, no \
+                         access to it, or a failure of its own"
+                    ),
+                    Some(_) => format!(
+                        "the {kind} source answered no value for `{reference}`: its command \
+                         exited 0 having printed nothing"
                     ),
                     None => format!(
                         "the {kind} source answered no value for `{reference}`: its command was \
                          ended by a signal"
                     ),
                 },
+            )),
+            webprobe_provider::secret::Outcome::Malformed(why) => Err((
+                Code::SecretMalformed,
+                format!(
+                    "the {kind} source for `{reference}` exited 0 with an answer that is not one \
+                     secret: {why}"
+                ),
             )),
             webprobe_provider::secret::Outcome::Unreachable(why) => Err((
                 Code::SecretUnreachable,
@@ -1693,8 +1760,10 @@ impl Interp<'_, '_> {
             webprobe_provider::secret::Outcome::Timeout => Err((
                 Code::SecretTimeout,
                 format!(
-                    "the {kind} source for `{reference}` answered within neither its bound of {} \
-                     ms nor its kill grace",
+                    "the {kind} source for `{reference}` did not answer within its bound of {} \
+                     ms, itself or through a process it left holding its output; its whole \
+                     process group was then ended, and a process it started that left that \
+                     group may have outlived this step until the run's teardown",
                     bound.as_millis()
                 ),
             )),

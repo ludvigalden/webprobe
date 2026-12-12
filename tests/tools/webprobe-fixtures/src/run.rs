@@ -166,6 +166,21 @@ pub(crate) fn run(
         let (name, value) = pair.split_once('=').ok_or("env= wants NAME=VALUE")?;
         command.env(name, value);
     }
+    // `env-file=NAME=REL`: as `env=`, with the value read from the
+    // case's REL, for a value too long or not text enough to write in
+    // a manifest row.
+    if let Some(pair) = case.option("env-file") {
+        let (name, rel) = pair.split_once('=').ok_or("env-file= wants NAME=REL")?;
+        let value = fs::read(dir.join(rel)).map_err(|error| format!("{rel}: {error}"))?;
+        #[cfg(unix)]
+        let value = {
+            use std::os::unix::ffi::OsStringExt as _;
+            std::ffi::OsString::from_vec(value)
+        };
+        #[cfg(not(unix))]
+        let value = String::from_utf8(value).map_err(|_| format!("{rel}: not UTF-8"))?;
+        command.env(name, value);
+    }
     if let Some(manifest) = case.option("providers-env") {
         command.env("WEBPROBE_PROVIDERS", dir.join(manifest));
     }
@@ -284,6 +299,22 @@ pub(crate) fn run(
         let mut leaks = Vec::new();
         secret_absent(secret, &output.stdout, &output.stderr, &state, &mut leaks);
         environment.extend(leaks);
+    }
+    // `file-has=REL~TEXT`: the case's REL holds TEXT (`%20` is a
+    // space) — a stand-in's own request record, so a case whose
+    // stand-in was never asked cannot pass.
+    if let Some(spec) = case.option("file-has") {
+        match spec.split_once('~') {
+            Some((rel, text)) => {
+                let text = text.replace("%20", " ");
+                match fs::read_to_string(dir.join(rel)) {
+                    Ok(held) if held.contains(&text) => {}
+                    Ok(_) => environment.push(format!("{rel} lacks {text:?}")),
+                    Err(error) => environment.push(format!("{rel}: {error}")),
+                }
+            }
+            None => environment.push(format!("file-has {spec:?} is not REL~TEXT")),
+        }
     }
     tree_checks(case, &dir, &state, &stdout, &stderr, &mut environment);
     if let Some((arranged, policy)) = &arranged {

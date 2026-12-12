@@ -139,6 +139,12 @@ pub fn parse(reference: &str) -> Result<SecretReference, String> {
     if path.is_empty() {
         return Err(wrong(format!("names the source `{name}` and no key")));
     }
+    if path.starts_with('-') {
+        return Err(wrong(format!(
+            "names a key that begins with `-`, which the source `{name}` would read as one of \
+             its own flags; a key is never an option"
+        )));
+    }
     Ok(SecretReference {
         source: SecretSource::Command(name.to_owned()),
         path: path.to_owned(),

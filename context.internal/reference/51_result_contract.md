@@ -299,11 +299,11 @@ Code overrides. Every code not listed takes its exit's default.
   - `scope-create-failed`, `probe-unreadable`, `id-reuse`, `persistence-failed`.
   - `serve-port-occupied`, `serve-readiness-expired`, `serve-port-lingering`, `serve-unhealthy`, `serve-crashed`.
   - `node-package-failed`, `external-tool-timeout`, `provider-unreachable`, `provider-timeout`, `run-live`.
-  - `secret-unreachable`, `secret-timeout`: a secret source's program is missing, could not start, or outlived its bound.
+  - `secret-unreachable`, `secret-timeout`: a secret source's program is missing, could not start, or outlived its bound, itself or through a process it left holding its output.
   - `fetch-incomplete` (exit 3): the next connection may bring the whole body.
   - A `fetch`'s `http-failed` on a chain past five redirects is false: the same chain answers the same way again.
 - `dynamic-vacuous` is false, and `sigint`/`sigterm` are true, both through their defaults.
-- New codes declare the flag in the table row. `capture-too-large-inline` and W1's `capture-below-min` are false; so is `secret-unresolved`, since the same reference is refused again until someone signs in, grants access or corrects the document.
+- New codes declare the flag in the table row. `capture-too-large-inline` and W1's `capture-below-min` are false; so are `secret-unresolved`, since the same reference is refused again until someone signs in, grants access or corrects the document, and `secret-malformed`, since the same source answers the same malformed line again until its program or the reference changes.
 
 Where it appears:
 

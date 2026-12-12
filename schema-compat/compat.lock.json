@@ -106,7 +106,8 @@
       "append-owner-split",
       "secret-reference",
       "secret-source-undeclared",
-      "fetch-max-bytes-range"
+      "fetch-max-bytes-range",
+      "secret-timeout-zero"
     ],
     "report-codes": [
       "locator-zero 3 final",
@@ -205,7 +206,8 @@
       "secret-unreachable 4 retry",
       "secret-timeout 4 retry",
       "fetch-too-large 3 final",
-      "fetch-incomplete 3 retry"
+      "fetch-incomplete 3 retry",
+      "secret-malformed 3 final"
     ]
   },
   "contracts": {
