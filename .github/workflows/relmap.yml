@@ -54,10 +54,10 @@ jobs:
       checks: false
       tests: false
       install: false
-      # The archives of each webprobe release: .github/release/dist.sh,
-      # on one runner per platform map/delivery.kdl declares, the
+      # The archives of each webprobe release: relmap's own release
+      # build, on one runner per platform map/delivery.kdl declares, the
       # oldest Ubuntu image so the binary asks for no newer glibc.
-      release-build: webprobe.dist
+      release-build: core.release-build
       release-build-runs-on: '["ubuntu-22.04", "ubuntu-22.04-arm"]'
       # A release whose files cannot be built fails the run instead of
       # being skipped.
