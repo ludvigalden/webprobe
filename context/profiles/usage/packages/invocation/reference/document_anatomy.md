@@ -744,13 +744,15 @@ A `secret` step runs where it stands. Put it in the header or in the
 context, before the first page, so the name is bound before anything
 uses it. It takes no `optional`: a reference that is not answered with
 one clean line fails the step, naming the reference and its source kind
-and never a value.
+and never a value. A reference is resolved once per run (in a session, once
+per command): the source is started once, and every `secret` step that
+names the reference binds that one value.
 
 | What happened                                                     | Code                | Exit |
 | ----------------------------------------------------------------- | ------------------- | ---- |
 | the source exits with a status other than zero, whatever it printed; or exits zero having printed nothing (no signed-in `op` session, no such item or key, a failure of its own); or the variable is not set | `secret-unresolved` | 3 |
-| the source exits zero with an answer that is not one clean line: more than one line, a control character, leading or trailing whitespace | `secret-malformed` | 3 |
-| `op` is on no `PATH` entry, a source's program could not start, or its answer is not UTF-8 or is longer than 64 KiB | `secret-unreachable` | 4 |
+| the source exits zero with an answer that is not one clean line: more than one line, a control character, leading or trailing whitespace, longer than 64 KiB, or not UTF-8 — for a command source and for `env:NAME` alike | `secret-malformed` | 3 |
+| `op` is on no `PATH` entry, or a source's program could not start | `secret-unreachable` | 4 |
 | the source outlived its bound, itself or through a process it left holding its output | `secret-timeout`    | 4 |
 | the answer holds fewer than 4 bytes                                | `secret-too-short` | 3 |
 
@@ -758,17 +760,24 @@ What counts as one secret: exactly one line, not empty, with no control
 character and no leading or trailing whitespace. The one thing removed
 before this judges is the line's own ending (a `\n` or `\r\n` at the
 very end); nothing else is trimmed. A value from `env:NAME` is held to
-the same rule. What a failing or malformed source prints — on standard
+the same rule. A value of exactly 65,536 bytes is a secret; one byte more is
+not. No deterministic condition is retryable: only a source that outlived
+its bound, or could not be started, is. What a failing or malformed source prints — on standard
 output or standard error — is its error, never its answer: none of it is
 bound, and none of it reaches a message, a record, a log or a stream.
 
 `timeout-ms=` bounds the whole resolution, the source's run and the
 reading of its output afterwards; without it the command source's own
-`timeout-ms` applies, then 30 s. The source runs in a process group of
+`timeout-ms` applies, then 30 s; `timeout-ms=0` is refused at vet
+(`secret-timeout-zero`). The source runs in a process group of
 its own: at the bound the whole group is told to end and, within 2 s,
 killed, so a process the source left holding its output cannot hold the
-step — it reports `secret-timeout` at most about 2 s past its bound. A
-process that detaches from the group on purpose is outside that reach.
+step — it reports `secret-timeout` at most about 2 s past its bound. The
+first phase is real: the child starts with webprobe's blocked signal mask
+cleared, so it takes the signal. Whenever a source is ended at its bound, its
+step record says that a process it started which left its process
+group on purpose (`setsid`) may have outlived the step until the run's
+teardown, which ends it.
 A source's standard error is
 dropped unread: what `op` says about a vault or an account reaches no
 record, log or stream. The child receives `PATH`, `HOME`, `LANG` and
