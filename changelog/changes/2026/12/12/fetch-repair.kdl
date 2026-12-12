@@ -6,6 +6,7 @@ change fetch-repair {
             "tools/webprobe"
     commit "001dd171291bdb784366fa54c01a4014e7900798"
     commit "4293eeee6acf0cf37d44c18663bc13e920ed6467"
+    commit "25ba3d2458e529c628abe9890d1443ad0598d027"
     detail """
         The `fetch` step walked its redirects through the transport, which dropped the \
         jar's cookie and `Authorization` on every redirect, a same-host one included, \

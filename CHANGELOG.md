@@ -2,6 +2,17 @@
 
 ## es
 
+### 0.3.1 (2026-12-12)
+
+Accept the 0.3 binary and install from git
+
+es 0.3.1 accepts the webprobe 0.3 binary released beside it, which es 0.3.0
+refused, and webprobe-vitest now installs from a git tag with core as its peer.
+
+#### Fixed
+
+- The es packages accept the 0.3 binary and install from git by path
+
 ### 0.3.0 (2026-12-09)
 
 Notes on vet refusals
@@ -29,10 +40,6 @@ the run, and tlsHost, fronting those hostnames with run-scoped TLS; they pass
 ### 0.1.0 (2026-11-15)
 
 Baseline of the TypeScript packages
-
-The webprobe-core and webprobe-vitest workspace packages, installed from this
-repository's git tags, before their first tagged release. Nothing was published;
-this record marks where relmap adoption starts.
 
 ## webprobe
 
