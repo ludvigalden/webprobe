@@ -12,10 +12,12 @@ import { BinaryResolutionError, BinaryVersionError } from "./errors";
 export const BINARY_PATH_ENV = "WEBPROBE_BINARY_PATH";
 
 /**
- * The binary versions this package's wire handling is pinned to. The
- * binary is pre-1.0, so the range is one minor line.
+ * The binary versions this package's wire handling is pinned to: the
+ * minor line of the binary released beside it. The binary is pre-1.0,
+ * so the range is one minor line. `xtask esrange` (a lint task) fails
+ * when it no longer covers the workspace version in Cargo.toml.
  */
-export const SUPPORTED_BINARY_RANGE = "^0.1";
+export const SUPPORTED_BINARY_RANGE = "^0.3";
 
 /** Where a resolved binary came from. */
 export type BinarySource = "configured" | "env" | "path";
@@ -103,12 +105,15 @@ async function probe(
 	return answer;
 }
 
-/** Whether a version satisfies the one-minor-line range above. */
+/** Whether a version satisfies the caret range above. */
 function supported(version: string): boolean {
 	const match = /^(\d+)\.(\d+)\.(\d+)/.exec(version);
-	if (!match) return false;
+	const range = /^\^(\d+)\.(\d+)$/.exec(SUPPORTED_BINARY_RANGE);
+	if (!match || !range) return false;
 	const [major, minor] = [Number(match[1]), Number(match[2])];
-	return major === 0 && minor === 1;
+	const [wantMajor, wantMinor] = [Number(range[1]), Number(range[2])];
+	if (major !== wantMajor) return false;
+	return wantMajor === 0 ? minor === wantMinor : minor >= wantMinor;
 }
 
 /**

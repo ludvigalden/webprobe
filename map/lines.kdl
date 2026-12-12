@@ -14,6 +14,8 @@ repo webprobe {
         components "pkg/es/core" "pkg/es/vitest"
         version-file "pkg/es/core/package.json" json="/version"
         version-file "pkg/es/vitest/package.json" json="/version"
+        version-file "pkg/es/vitest/package.json" \
+                json="/peerDependencies/@ludvigalden~1webprobe-core"
         tag "es-v{version}"
         channels stable beta
     }

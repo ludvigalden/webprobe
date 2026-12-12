@@ -12,13 +12,12 @@
 	"scripts": {
 		"typecheck": "tsc -p ."
 	},
-	"dependencies": {
-		"@ludvigalden/webprobe-core": "workspace:*"
-	},
 	"peerDependencies": {
+		"@ludvigalden/webprobe-core": "0.3.0",
 		"vitest": "5.1.0"
 	},
 	"devDependencies": {
+		"@ludvigalden/webprobe-core": "workspace:*",
 		"@types/node": "26.6.6",
 		"typescript": "7.0.2",
 		"vitest": "5.1.0"

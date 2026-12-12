@@ -89,6 +89,22 @@ repo webprobe {
         }
         needs rust.build
     }
+    // The ES packages' supported binary range against the binary's
+    // version: a release of the binary that leaves the range behind
+    // fails here, so the es line is released beside it (webprobe#69).
+    action esrange kind=lint {
+        about "Checks the ES packages accept the binary released beside them"
+        on repo
+        attach "tools/xtask"
+        inputs "Cargo.toml" "pkg/es/core/src/resolve.ts"
+        check "{capture.build.xtask}" "esrange" {
+            ok 0
+            findings 1
+            stream stderr
+            parse webprobe.xtask severity=error
+        }
+        needs rust.build
+    }
     // The schema-version promise: the compat corpus, its manifest, the
     // code lists and the JSON contracts against the lock
     // schema-compat/compat.lock.json. A breaking change fails unless the
