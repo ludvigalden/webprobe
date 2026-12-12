@@ -1,0 +1,26 @@
+change child-mask-step-end-fetch-origin {
+    summary "Children take signals, a step ends what it left, a fetch by origin"
+    category fixed
+    impact public
+    touches "@repo" "context" "context.internal" "pkg/rs/lease" "pkg/rs/provider" \
+            "pkg/rs/report" "tests/tools/webprobe-fixtures" \
+            "tests/tools/webprobe-report-replay" "tools/webprobe"
+    commit "c7ecf9fb6f50293c51e92684dbbc1350b8a91627"
+    detail """
+        webprobe blocks SIGINT and SIGTERM in every thread, and a blocked mask survives exec:
+        only a secret source's child had it cleared, so a provider's process, a `serve` command
+        and an audit step's package runner could not act on either signal and every bound of
+        theirs ended in a wait and a kill. The lease's one launch now clears the mask for every
+        program it starts, and no caller asks for it. A `secret` step ended its source and left
+        what the source started: a holder of the output held the step to its bound, and a
+        process the source put in a session of its own outlived the step for as long as a
+        session lived. The step now ends what its tree left before it returns, on Linux through
+        the child subreaper, and its record says how many; `secret-leftover-unheld` and
+        `secret-leftover-outlived` are declared where the hold has a gap. A `fetch` judged a
+        redirect by its host name alone, so a redirect to the same host on another port carried
+        the session; a hop is now judged by its origin — scheme, host and port — and a step up
+        from `http` to `https` is another origin too. The run-ms cases of the fetch suite held a
+        wall clock around the whole run, which a busy host stretches past its limit; they now
+        hold what the run measures from its grant to its end.
+        """
+}

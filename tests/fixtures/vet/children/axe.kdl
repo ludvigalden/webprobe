@@ -1,0 +1,11 @@
+// An audit step whose package fetch never ends: the fetch is bounded
+// at its own `timeout-ms`, and the tool takes the stop signal.
+probe "children-axe" {
+    class full
+    base "https://site.example.test"
+    page {
+        goto "/"
+        axe as=violations tags="wcag2aa" timeout-ms=1000
+        expect "1" eq 1
+    }
+}

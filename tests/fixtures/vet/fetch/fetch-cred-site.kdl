@@ -1,0 +1,19 @@
+// The same session-bearing fetch, behind a redirect the stub answers
+// from a name whose subdomains resolve to loopback: the document names
+// `site.localhost`, so a redirect to `files.site.localhost` is a hop to
+// a subdomain of the named host.
+probe "fetch-cred-site" {
+    class light
+    purpose extract \
+            reason="fetch fixture: a session-bearing fetch through a redirect to a subdomain"
+    param site "http://site.localhost:9"
+    param path "/sub/302/echo"
+    context site {
+        set-cookie "wiki_session" "fixture-fetch-session-copper-beech" url="${site}/"
+        fetch "${site}${path}" as=file {
+            header "Authorization" "Bearer fixture-fetch-credential-copper-lantern"
+            header "X-Custom" "fixture-fetch-custom-copper-meadow"
+        }
+        print "${file.status} ${file.url}"
+    }
+}

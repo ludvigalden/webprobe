@@ -1,0 +1,7 @@
+// A command source of secrets whose program reports, in its own
+// record, the signal mask it started with and whether its own signals
+// reach it.
+secret-source fixture-vault {
+    command "fixture-vault" "get" "{secret}"
+    timeout-ms 5000
+}

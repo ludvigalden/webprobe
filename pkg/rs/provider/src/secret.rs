@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use webprobe_lease::{Program, Stream};
 
+use crate::orphans::{self, Left, Watch};
 use crate::subprocess::Launcher;
 
 /// The program the built-in 1Password source runs, by bare name.
@@ -47,6 +48,14 @@ pub enum Outcome {
     /// The source outlived its bound, itself or through a process it
     /// left holding its output. An infrastructure failure.
     Timeout,
+}
+
+/// One reference's resolution: how it ended, and what the step did about
+/// what its source left behind.
+#[derive(Debug)]
+pub struct Answer {
+    pub outcome: Outcome,
+    pub left: Left,
 }
 
 /// One program to run for one reference.
@@ -135,11 +144,9 @@ fn base_program(request: &Request<'_>) -> Program {
         // record to hold.
         .stderr(Stream::Null)
         // The source leads a group of its own: whatever it starts can be
-        // ended as one when the bound passes.
-        .own_process_group()
-        // webprobe blocks SIGINT and SIGTERM in every thread and the mask
-        // survives exec: cleared, so the bound's first phase can land.
-        .unblock_signals();
+        // ended as one when the bound passes. Every child starts with the
+        // default signal mask, the launch's own doing.
+        .own_process_group();
     if let Some(home) = std::env::var_os("HOME") {
         program = program.env("HOME", home);
     }
@@ -161,20 +168,29 @@ fn base_program(request: &Request<'_>) -> Program {
 /// run's grant through the caller's launcher, like the browser and
 /// every other child, leading a process group of its own. `bound`
 /// covers the whole resolution: the source's run, and the reading of
-/// its output afterwards — a process the source left holding the pipe
-/// cannot hold the step, since at the bound the whole group is told to
-/// end and, after [`KILL_GRACE`], killed. The exit status is read
-/// whatever the output holds: a source that exits with anything but
-/// zero has refused, and nothing it printed is an answer.
-pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) -> Outcome {
+/// its output afterwards. The step's end is its own: whether the source
+/// answered or outlived its bound, what it left behind — the rest of
+/// its group, and any process it put in a session of its own — is ended
+/// before this returns, and [`Answer::left`] says how that went. So a
+/// process holding the pipe holds nothing: it is ended with the rest.
+/// The exit status is read whatever the output holds: a source that
+/// exits with anything but zero has refused, and nothing it printed is
+/// an answer.
+pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) -> Answer {
+    // Opened before the source starts, so what the source's tree leaves
+    // can be told from anything else that is this process's child.
+    let watch = Watch::open();
     let program = base_program(&request);
     let mut child = match launcher.launch(program) {
         Ok(child) => child,
         Err(why) => {
-            return Outcome::Unreachable(format!(
-                "the source's program {} never started: {why}",
-                request.program.display()
-            ));
+            return Answer {
+                outcome: Outcome::Unreachable(format!(
+                    "the source's program {} never started: {why}",
+                    request.program.display()
+                )),
+                left: Left::NONE,
+            };
         }
     };
     // Its own group: the child's id is the group's.
@@ -196,10 +212,13 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
             Ok(Some(status)) => break Some(status.code()),
             Ok(None) => {}
             Err(why) => {
-                end_group(group, &mut child);
-                return Outcome::Unreachable(format!(
-                    "the source's program could not be waited on: {why}"
-                ));
+                let left = end(&watch, group, Some(&mut child), KILL_GRACE);
+                return Answer {
+                    outcome: Outcome::Unreachable(format!(
+                        "the source's program could not be waited on: {why}"
+                    )),
+                    left,
+                };
             }
         }
         if Instant::now() >= until {
@@ -208,53 +227,86 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
         std::thread::sleep(POLL);
     };
     let Some(code) = status else {
-        // The source itself outlived the bound.
-        end_group(group, &mut child);
-        return Outcome::Timeout;
+        // The source itself outlived the bound: told to end with its
+        // group, and killed after the grace if it does not.
+        let left = end(&watch, group, Some(&mut child), KILL_GRACE);
+        return Answer {
+            outcome: Outcome::Timeout,
+            left,
+        };
     };
-    // The source ended; what it left holding the pipe has whatever
-    // remains of the bound to let the output go.
-    let left = until.saturating_duration_since(Instant::now());
-    let answer = match received.recv_timeout(left) {
+    // The source ended. What it left is ended now, so the pipe closes
+    // and the step ends with the source's own run, not at its bound; a
+    // process that would not die holds the pipe until the bound, and
+    // is counted.
+    let left = end(&watch, group, None, orphans::RETIRE_GRACE);
+    let remaining = until.saturating_duration_since(Instant::now());
+    let answer = match received.recv_timeout(remaining) {
         Ok(answer) => answer,
         Err(_) => {
-            end_group(group, &mut child);
-            return Outcome::Timeout;
+            return Answer {
+                outcome: Outcome::Timeout,
+                left,
+            };
         }
     };
     if code != Some(0) {
-        return Outcome::Refused { exit: code };
+        return Answer {
+            outcome: Outcome::Refused { exit: code },
+            left,
+        };
     }
     let Ok(answer) = String::from_utf8(answer) else {
-        return Outcome::Malformed("bytes that are not UTF-8");
+        return Answer {
+            outcome: Outcome::Malformed("bytes that are not UTF-8"),
+            left,
+        };
     };
     let answer = without_line_ending(&answer);
     if answer.len() > cap {
-        return Outcome::Malformed("more bytes than a secret may hold");
-    }
-    if let Err(why) = validate(answer) {
-        return match why {
-            "nothing" => Outcome::Refused { exit: code },
-            _ => Outcome::Malformed(why),
+        return Answer {
+            outcome: Outcome::Malformed("more bytes than a secret may hold"),
+            left,
         };
     }
-    Outcome::Value(answer.to_owned())
+    if let Err(why) = validate(answer) {
+        return Answer {
+            outcome: match why {
+                "nothing" => Outcome::Refused { exit: code },
+                _ => Outcome::Malformed(why),
+            },
+            left,
+        };
+    }
+    Answer {
+        outcome: Outcome::Value(answer.to_owned()),
+        left,
+    }
 }
 
-/// End the source's whole group once the bound has passed: told to end,
-/// then — once the child itself is gone, or after [`KILL_GRACE`] if it
-/// is not — killed, whatever it left included. The child is reaped.
-fn end_group(group: i32, child: &mut std::process::Child) {
-    // SAFETY: a plain group id, negated to reach the whole group.
-    unsafe { libc::kill(-group, libc::SIGTERM) };
-    let grace = Instant::now() + KILL_GRACE;
-    while Instant::now() < grace && !child.try_wait().is_ok_and(|waited| waited.is_some()) {
-        std::thread::sleep(POLL);
+/// End the step's source and what it left. A source still running is
+/// told to end with its group, given `grace`, killed and reaped. What
+/// then remains of the group, and what the source's tree orphaned, the
+/// watch ends.
+fn end(
+    watch: &Watch,
+    group: i32,
+    child: Option<&mut std::process::Child>,
+    grace: Duration,
+) -> Left {
+    if let Some(child) = child {
+        // SAFETY: a plain group id, negated to reach the whole group.
+        unsafe { libc::kill(-group, libc::SIGTERM) };
+        let until = Instant::now() + grace;
+        while Instant::now() < until && !child.try_wait().is_ok_and(|waited| waited.is_some()) {
+            std::thread::sleep(POLL);
+        }
+        // SAFETY: as above.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+        let _ = child.kill();
+        let _ = child.wait();
     }
-    // SAFETY: as above.
-    unsafe { libc::kill(-group, libc::SIGKILL) };
-    let _ = child.kill();
-    let _ = child.wait();
+    watch.retire(group, orphans::RETIRE_GRACE)
 }
 
 /// One stream drained to its end, keeping at most one byte past the cap

@@ -54,16 +54,22 @@ fetch-header-recorded         0    -                    doc=fetch-header-recorde
 # listens on two loopback addresses, so `/other/<code>/<path>` changes
 # host where `/redir/<code>/<path>` and `/rel/<code>/<path>` (a relative
 # `Location`) do not. `fetch-cred` sets a jar cookie and sends both
-# headers: on the same host every request carries all three; on another
-# host the redirected request carries none, and the step's record says
-# what the redirect dropped (`record-has=`).
+# headers: on the same origin — scheme, host and port — every request
+# carries all three; on another origin the redirected request carries
+# none, and the step's record says what the redirect dropped
+# (`record-has=`).
 #
 # The step's bounds. `timeout-ms` is one budget for the whole exchange,
 # so an origin that answers late or never ends the step at it with
 # `http-failed`; `max-ms=` fails a run that outlives it, which is what a
 # step waiting for an answer that never comes does. `timeout run-ms`
 # holds while the head is awaited and while the body streams: the run
-# ends `run-timeout` at the bound and leaves no file. A signal mid-body
+# ends `run-timeout` at the bound and leaves no file. The run ends at the
+# budget whatever the host is doing, so what a case can hold is what the
+# run measures from its grant to its end (`meters.browser_wall_ms`:
+# under the 8 s budget and the allowance its teardown takes), never a
+# wall clock around the whole run, which a busy host stretches in its
+# start-up and its teardown before and after the grant. A signal mid-body
 # (`at=run-file`: the partial file has grown to `run-file-size=`) ends
 # the run without its partial file.
 #
@@ -90,11 +96,22 @@ fetch-status-206             3    http-failed          doc=fetch.kdl args="run -
 fetch-cred-same-302          0    -                    doc=fetch-cred.kdl args="run --set path=/redir/302/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=wiki_session%20authorization=yes%20custom=yes
 fetch-cred-same-307          0    -                    doc=fetch-cred.kdl args="run --set path=/redir/307/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=wiki_session%20authorization=yes%20custom=yes
 fetch-cred-relative-302      0    -                    doc=fetch-cred.kdl args="run --set path=/rel/302/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=wiki_session%20authorization=yes%20custom=yes
-fetch-cred-other-302         0    -                    doc=fetch-cred.kdl args="run --set path=/other/302/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=-%20authorization=no%20custom=no record-has="a redirect to another host dropped Authorization, X-Custom, the jar's cookie" stdout=127.0.0.2
-fetch-cred-other-307         0    -                    doc=fetch-cred.kdl args="run --set path=/other/307/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=-%20authorization=no%20custom=no record-has="a redirect to another host dropped Authorization, X-Custom, the jar's cookie" stdout=127.0.0.2
+fetch-cred-other-302         0    -                    doc=fetch-cred.kdl args="run --set path=/other/302/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=-%20authorization=no%20custom=no record-has="a redirect to another origin dropped Authorization, X-Custom, the jar's cookie" stdout=127.0.0.2
+fetch-cred-other-307         0    -                    doc=fetch-cred.kdl args="run --set path=/other/307/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=-%20authorization=no%20custom=no record-has="a redirect to another origin dropped Authorization, X-Custom, the jar's cookie" stdout=127.0.0.2
+#
+# The same host on another port is another origin. `fetch-cred-port`:
+# the stub redirects to its own third listener, the host unchanged, and
+# nothing follows — not the jar's cookie, not `Authorization`, not the
+# other headers — and the record says so. `fetch-cred-sub`: a subdomain
+# of the named host on its scheme and port, which the rule keeps as it
+# was: the cookie and `Authorization` follow, `X-Custom` does not.
+fetch-cred-port-302          0    -                    doc=fetch-cred.kdl args="run --set path=/port/302/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=-%20authorization=no%20custom=no record-has="a redirect to another origin dropped Authorization, X-Custom, the jar's cookie" stdout=127.0.0.1
+fetch-cred-port-307          0    -                    doc=fetch-cred.kdl args="run --set path=/port/307/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=-%20authorization=no%20custom=no record-has="a redirect to another origin dropped Authorization, X-Custom, the jar's cookie" stdout=127.0.0.1
+fetch-cred-sub-302           0    -                    doc=fetch-cred-site.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=wiki_session%20authorization=yes%20custom=no record-has="a redirect to another origin dropped X-Custom" stdout=files.site.localhost
+fetch-cred-sub-307           0    -                    doc=fetch-cred-site.kdl args="run --set path=/sub/307/echo" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/echo%20cookie=wiki_session%20authorization=yes%20custom=no record-has="a redirect to another origin dropped X-Custom" stdout=files.site.localhost
 fetch-hang-1000ms            3    http-failed          doc=fetch-bounded.kdl args="run --format ndjson --set path=/hang" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial record-has="the origin did not answer within the bound" max-ms=15000
 fetch-late-4000ms            3    http-failed          doc=fetch-bounded.kdl args="run --format ndjson --set path=/late" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial record-has="the origin did not answer within the bound" max-ms=15000
-fetch-hang-runms             4    -                    doc=fetch-runms.kdl args="run --format ndjson --set path=/hang" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial max-ms=22000
-fetch-runms-mid-body         4    -                    doc=fetch-runms.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial max-ms=22000
+fetch-hang-runms             4    -                    doc=fetch-runms.kdl args="run --format ndjson --set path=/hang" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial run-field=meters.browser_wall_ms=<9500
+fetch-runms-mid-body         4    -                    doc=fetch-runms.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial run-field=meters.browser_wall_ms=<9500
 fetch-sigterm-mid-body       143  -                    doc=fetch-dribble.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py signal=TERM at=run-file run-file-size=net/fetch-0001.body.partial~65536 run-tree-lacks=net/fetch-0001.body,net/fetch-0001.body.partial run-json="interrupted by SIGTERM"
 http-hang-1000ms             3    http-failed          doc=http-bounded.kdl args="run --format ndjson --set path=/hang" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py record-has="the origin did not answer within the bound" max-ms=15000 file-has=hits.log~GET%20/hang

@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, "hits.log")
 PORT = int(os.environ.get("WEBPROBE_SERVE_PORT", "0"))
 OTHER = f"http://127.0.0.2:{PORT}"
+SECOND_PORT = 0
 
 
 def note(method, path, facts=""):
@@ -183,11 +184,19 @@ class Handler(BaseHTTPRequestHandler):
             # The request's own facts, as `facts_of` spells them: names
             # and yes/no, never a value.
             return self.whole(200, (facts_of(self.headers) + "\n").encode(), "text/plain")
-        if code.isdigit() and len(parts) == 4 and parts[1] in ("redir", "other", "rel"):
+        if code.isdigit() and len(parts) == 4 and parts[1] in ("redir", "other", "rel", "port", "sub"):
             if parts[1] == "redir":
                 return self.redirect(int(code), f"/{tail}")
             if parts[1] == "other":
                 return self.redirect(int(code), f"{OTHER}/{tail}")
+            if parts[1] == "port":
+                # The same host on another port: another origin.
+                return self.redirect(int(code), f"http://127.0.0.1:{SECOND_PORT}/{tail}")
+            if parts[1] == "sub":
+                # A subdomain of the named host, on its port.
+                host = self.headers.get("Host", "")
+                port = host.rsplit(":", 1)[-1] if ":" in host else "80"
+                return self.redirect(int(code), f"http://files.{host.rsplit(':', 1)[0]}:{port}/{tail}")
             # A relative reference: resolved against the answering URL's
             # directory, as a browser would.
             return self.redirect(int(code), f"../../{tail}")
@@ -277,6 +286,13 @@ def main():
     first = serve("127.0.0.1")
     second = serve("127.0.0.2")
     threading.Thread(target=second.serve_forever, daemon=True).start()
+    # A third listener, on another port of the first address, for a
+    # redirect that changes the port and nothing else.
+    global SECOND_PORT
+    third = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    third.daemon_threads = True
+    SECOND_PORT = third.server_address[1]
+    threading.Thread(target=third.serve_forever, daemon=True).start()
     first.serve_forever()
 
 

@@ -1,0 +1,16 @@
+// A secret read through a command source whose program reports the
+// signal mask it started with: the step must hand every child the
+// default mask.
+probe "children-source" {
+    class light
+    context session {
+        secret "fixture-vault:token/fixture" as=credential
+        set-cookie "fixture-session" "${credential}" url="https://a.test/"
+        extra-headers {
+            header "Authorization" "Bearer ${credential}"
+        }
+        page {
+            expect "saved" eq "saved" label="the session was placed from the command source"
+        }
+    }
+}

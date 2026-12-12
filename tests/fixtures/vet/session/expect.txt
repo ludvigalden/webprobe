@@ -32,3 +32,15 @@ secret-guillemets.ndjson   0     -      verb=session wire=secret-guillemets.wire
 secret-marker-name.ndjson  0     -      verb=session wire=secret-marker-name.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
 secret-reference.ndjson    0     -      verb=session wire=secret-reference.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 env=FIXTURE_SESSION=fixture-env-sentinel-copper-lantern
 fetch-twice.ndjson         0     -      verb=session wire=fetch-twice.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=../fetch/server.py run-file=net/http-0001.body~../fetch/zero.golden,net/fetch-0002.body~../fetch/bytes.golden,net/http-0003.body~../fetch/token.golden,net/fetch-0004.body~../fetch/crlf.golden
+#
+# What a `secret` step's source left behind is gone when the step ends,
+# while the session lives on: the first command's source answers and
+# leaves a server listening (`../secrets/bin/listener*/`), and the second
+# command, in the same session, asks for it: refused, so the step fails
+# by name (`pass,error`). The server stays in the group (`leftover-plain`),
+# holds the output (`leftover-pipe`, whose step used to run to its bound)
+# or leaves for a session of its own (`leftover-session`). `pid-gone=`
+# then reads it gone from `/proc`.
+leftover-plain.ndjson       3    http-failed  verb=session wire=leftover-plain.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 path=../secrets/bin/listener pid-gone=../secrets/bin/listener/pids file-has=../secrets/bin/listener/hits.log~listener%20asked
+leftover-pipe.ndjson        3    http-failed  verb=session wire=leftover-pipe.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 path=../secrets/bin/listener-pipe pid-gone=../secrets/bin/listener-pipe/pids file-has=../secrets/bin/listener-pipe/hits.log~listener-pipe%20asked
+leftover-session.ndjson     3    http-failed  verb=session wire=leftover-session.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 path=../secrets/bin/listener-session pid-gone=../secrets/bin/listener-session/pids file-has=../secrets/bin/listener-session/hits.log~listener-session%20asked

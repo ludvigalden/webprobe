@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"leftover-pipe","level":"trace"}
+{"v":1,"id":"c2","type":"run","kdl":"secret \"op://fixture-vault/fixture-item/credential\" as=credential timeout-ms=1500\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c3","type":"run","kdl":"fetch \"http://127.0.0.1:43107/x\" as=gone timeout-ms=3000\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"close"}

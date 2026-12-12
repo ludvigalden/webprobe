@@ -25,7 +25,9 @@ pub(crate) fn check(run: &Run) -> Result<(), Unclassifiable> {
     if run.limitations().iter().any(|limit| {
         matches!(
             limit,
-            Limitation::EachTruncated { items: 0 } | Limitation::AppendTruncated { items: 0 }
+            Limitation::EachTruncated { items: 0 }
+                | Limitation::AppendTruncated { items: 0 }
+                | Limitation::SecretLeftoverOutlived { count: 0 }
         )
     }) {
         return Err(Unclassifiable::Limitation);

@@ -1,0 +1,7 @@
+// A provider whose process reports the mask it started with, then
+// never answers: it is ended at its call's bound, and its own record
+// says when the signal reached it.
+provider-spec inbox {
+    command "inbox-provider.py"
+    timeout-ms 1000
+}

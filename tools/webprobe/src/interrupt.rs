@@ -171,6 +171,10 @@ pub(crate) fn install() -> Result<Shared, String> {
         .name("webprobe-signal".to_owned())
         .spawn(move || watch(&watched, mask))
         .map_err(|error| format!("signals: the watcher thread: {error}"))?;
+    // This process takes every orphan below it, so a step can end what
+    // its program left behind. Before any child exists; a platform
+    // without it answers with an error, and each step's record says so.
+    let _ = webprobe_provider::orphans::adopt();
     Ok(shared)
 }
 

@@ -23,6 +23,10 @@ bounds/cap-at-ceiling-no-check.kdl exit=2 | static-vacuous <stdin>:1:1 the docum
 bounds/cap-at-minimum-no-check.kdl exit=2 | static-vacuous <stdin>:1:1 the document has no check site after expansion, so no run of it can pass | needs []
 bounds/cap-and-wait-at-ceiling.kdl exit=0 | needs []
 bounds/wait-at-default-cap.kdl exit=0 | needs []
+children/children-source exit=0 | needs []
+children/children-provider exit=0 | needs []
+children/children-serve exit=0 | needs []
+children/children-axe exit=0 | needs []
 class/eval-undeclared.kdl exit=0 | needs []
 class/light-compatible-undeclared.kdl exit=0 | needs []
 class/eval-declared-full.kdl exit=0 | needs []
@@ -110,6 +114,10 @@ fetch/fetch-cred-same-307 exit=0 | needs []
 fetch/fetch-cred-relative-302 exit=0 | needs []
 fetch/fetch-cred-other-302 exit=0 | needs []
 fetch/fetch-cred-other-307 exit=0 | needs []
+fetch/fetch-cred-port-302 exit=0 | needs []
+fetch/fetch-cred-port-307 exit=0 | needs []
+fetch/fetch-cred-sub-302 exit=0 | needs []
+fetch/fetch-cred-sub-307 exit=0 | needs []
 fetch/fetch-hang-1000ms exit=0 | needs []
 fetch/fetch-late-4000ms exit=0 | needs []
 fetch/fetch-hang-runms exit=0 | needs []
@@ -582,6 +590,9 @@ secrets/run-command-errout exit=0 | needs []
 secrets/run-short exit=0 | needs []
 secrets/run-op-term exit=0 | needs []
 secrets/run-op-escapee exit=0 | needs []
+secrets/run-op-leaver exit=0 | needs []
+secrets/run-op-leaver-pipe exit=0 | needs []
+secrets/run-op-leaver-session exit=0 | needs []
 secrets/run-op-once exit=0 | needs []
 secrets/run-op-large exit=0 | needs []
 secrets/run-op-binary exit=0 | needs []
@@ -610,6 +621,9 @@ session/secret-guillemets.ndjson ELIDED not a document row: an NDJSON command st
 session/secret-marker-name.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/secret-reference.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/fetch-twice.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/leftover-plain.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/leftover-pipe.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/leftover-session.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 stdin-memory/vet-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/run-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/import-escape exit=2 | KDLITH-BND003 <stdin>:3:12 import.path expects HostPath, found string \"../outside/escaped.kdl\" | KDLITH-REF001 <stdin>:5:17 reference x.go in fragments held by include.fragment does not resolve | needs []

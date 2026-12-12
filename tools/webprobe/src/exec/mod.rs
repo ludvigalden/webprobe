@@ -1578,17 +1578,29 @@ impl Interp<'_, '_> {
         // A reference is resolved once per walk (a run, or a session
         // command): a second step naming it binds the value the first
         // one had, and the source is not started again.
-        let asked = match self.resolved.get(reference) {
-            Some((_, value)) => Ok(value.clone()),
+        let (asked, left) = match self.resolved.get(reference) {
+            Some((_, value)) => (Ok(value.clone()), None),
             None => {
-                let answer = self.ask(reference, &parsed, bound);
+                let (answer, left) = self.ask(reference, &parsed, bound);
                 if let Ok(value) = &answer {
                     self.resolved
                         .insert(reference.to_owned(), (source, value.clone()));
                 }
-                answer
+                (answer, Some(left))
             }
         };
+        // What the step did about what its source left behind is said in
+        // the record: a limitation where the step's hold has a gap, and
+        // the step's own observation where it ended something.
+        let left = left.unwrap_or(webprobe_provider::orphans::Left::NONE);
+        if !left.held {
+            self.declare_limit(Limitation::SecretLeftoverUnheld);
+        }
+        if left.left > 0 {
+            self.declare_limit(Limitation::SecretLeftoverOutlived {
+                count: left.left as u64,
+            });
+        }
         match asked {
             Ok(answer) => {
                 let value = Val::Scalar(Scalar::Str(answer));
@@ -1596,7 +1608,9 @@ impl Interp<'_, '_> {
                     return self.short_secret(detail, &info, started, why);
                 }
                 let rendered = value.render();
-                detail.observed = Some(rendered);
+                let mut observed = rendered;
+                observed.push_str(&Self::leftover_note(&left));
+                detail.observed = Some(observed);
                 detail.capture = Some(Capture::new(into.clone(), info.name.clone(), true));
                 detail.duration_ms = Some(elapsed_ms(started));
                 self.bind(into, value, Some(source));
@@ -1624,15 +1638,21 @@ impl Interp<'_, '_> {
         reference: &str,
         parsed: &webprobe_plan::SecretReference,
         bound: Duration,
-    ) -> Result<String, (Code, String)> {
+    ) -> (
+        Result<String, (Code, String)>,
+        webprobe_provider::orphans::Left,
+    ) {
         let kind = parsed.source.spelling();
         let cap = webprobe_plan::policy::SECRET_ANSWER_MAX_BYTES;
+        // A failure before any program ran left nothing behind.
+        let failed =
+            |failure: (Code, String)| (Err(failure), webprobe_provider::orphans::Left::NONE);
         let outcome = match &parsed.source {
             webprobe_plan::SecretSource::Env => {
                 let value = match std::env::var(&parsed.path) {
                     Ok(value) => value,
                     Err(std::env::VarError::NotUnicode(_)) => {
-                        return Err((
+                        return failed((
                             Code::SecretMalformed,
                             format!(
                                 "the {kind} source for `{reference}` holds bytes that are \
@@ -1641,7 +1661,7 @@ impl Interp<'_, '_> {
                         ));
                     }
                     Err(_) => {
-                        return Err((
+                        return failed((
                             Code::SecretUnresolved,
                             format!(
                                 "the {kind} source holds no variable `{}`, so `{reference}` names \
@@ -1655,7 +1675,7 @@ impl Interp<'_, '_> {
                 // answer is held to: one clean line of at most the ceiling,
                 // or nothing.
                 if value.len() > cap {
-                    return Err((
+                    return failed((
                         Code::SecretMalformed,
                         format!(
                             "the {kind} source for `{reference}` holds more than the {cap} \
@@ -1664,7 +1684,7 @@ impl Interp<'_, '_> {
                     ));
                 }
                 if let Err(why) = webprobe_provider::secret::validate(&value) {
-                    return Err((
+                    return failed((
                         Code::SecretMalformed,
                         format!(
                             "the {kind} source for `{reference}` holds something that is not one \
@@ -1672,11 +1692,11 @@ impl Interp<'_, '_> {
                         ),
                     ));
                 }
-                return Ok(value);
+                return (Ok(value), webprobe_provider::orphans::Left::NONE);
             }
             webprobe_plan::SecretSource::OnePassword => {
                 let Some(program) = webprobe_provider::secret::op_on_path() else {
-                    return Err((
+                    return failed((
                         Code::SecretUnreachable,
                         format!(
                             "the {kind} source for `{reference}` cannot be run: `op` is on no \
@@ -1691,7 +1711,10 @@ impl Interp<'_, '_> {
                 // The reference is the one thing besides `read` on the
                 // command line; the value travels on stdout alone.
                 webprobe_provider::secret::answer(
-                    self.launcher()?,
+                    match self.launcher() {
+                        Ok(launcher) => launcher,
+                        Err(failure) => return failed(failure),
+                    },
                     webprobe_provider::secret::Request {
                         program: &program,
                         args: vec!["read".to_owned(), reference.to_owned()],
@@ -1703,7 +1726,7 @@ impl Interp<'_, '_> {
             }
             webprobe_plan::SecretSource::Command(name) => {
                 let Some(declared) = self.sources.and_then(|manifest| manifest.source(name)) else {
-                    return Err((
+                    return failed((
                         Code::SecretUnreachable,
                         format!(
                             "the {kind} source `{name}` is in no manifest the run accepted; vet \
@@ -1712,7 +1735,10 @@ impl Interp<'_, '_> {
                     ));
                 };
                 webprobe_provider::secret::answer(
-                    self.launcher()?,
+                    match self.launcher() {
+                        Ok(launcher) => launcher,
+                        Err(failure) => return failed(failure),
+                    },
                     webprobe_provider::secret::Request {
                         program: &declared.program,
                         args: declared.argv(&parsed.path),
@@ -1723,9 +1749,16 @@ impl Interp<'_, '_> {
                 )
             }
         };
+        // A program's answer says what ending its leftovers came to.
+        let webprobe_provider::secret::Answer { outcome, left } = outcome;
+        let failed = |failure: (Code, String)| (Err(failure), left);
+        let noted = |failure: (Code, String)| {
+            let note = Self::leftover_note(&left);
+            (Err((failure.0, format!("{}{}", failure.1, note))), left)
+        };
         match outcome {
-            webprobe_provider::secret::Outcome::Value(value) => Ok(value),
-            webprobe_provider::secret::Outcome::Refused { exit } => Err((
+            webprobe_provider::secret::Outcome::Value(value) => (Ok(value), left),
+            webprobe_provider::secret::Outcome::Refused { exit } => noted((
                 Code::SecretUnresolved,
                 match exit {
                     // The status is read whatever the output held: text a
@@ -1746,28 +1779,53 @@ impl Interp<'_, '_> {
                     ),
                 },
             )),
-            webprobe_provider::secret::Outcome::Malformed(why) => Err((
+            webprobe_provider::secret::Outcome::Malformed(why) => noted((
                 Code::SecretMalformed,
                 format!(
                     "the {kind} source for `{reference}` exited 0 with an answer that is not one \
                      secret: {why}"
                 ),
             )),
-            webprobe_provider::secret::Outcome::Unreachable(why) => Err((
+            webprobe_provider::secret::Outcome::Unreachable(why) => noted((
                 Code::SecretUnreachable,
                 format!("the {kind} source for `{reference}` is unreachable: {why}"),
             )),
-            webprobe_provider::secret::Outcome::Timeout => Err((
+            webprobe_provider::secret::Outcome::Timeout => failed((
                 Code::SecretTimeout,
                 format!(
                     "the {kind} source for `{reference}` did not answer within its bound of {} \
                      ms, itself or through a process it left holding its output; its whole \
-                     process group was then ended, and a process it started that left that \
-                     group may have outlived this step until the run's teardown",
-                    bound.as_millis()
+                     process group was then ended{}",
+                    bound.as_millis(),
+                    Self::leftover_note(&left)
                 ),
             )),
         }
+    }
+
+    /// What ending what the source left came to, for the step's record
+    /// and its every message: how many processes it ended with the
+    /// source, and — never passed over in silence — a process the step's
+    /// hold cannot reach, or one that would not die.
+    fn leftover_note(left: &webprobe_provider::orphans::Left) -> String {
+        let mut note = String::new();
+        if left.ended > 0 {
+            note.push_str(&format!(
+                "; the step ended {} process{} the source left behind",
+                left.ended,
+                if left.ended == 1 { "" } else { "es" }
+            ));
+        }
+        if left.left > 0 {
+            note.push_str(&format!("; {} of them would not die", left.left));
+        }
+        if !left.held {
+            note.push_str(
+                "; a process the source left in a session of its own is outside this step's \
+                 hold on this platform and may have outlived the step",
+            );
+        }
+        note
     }
 
     /// The launcher a secret source starts under: the run's grant. A
@@ -3454,9 +3512,10 @@ impl Interp<'_, '_> {
     /// The step walks its own redirects, at most [`FETCH_REDIRECTS`], so
     /// that it decides per hop what may leave the URL the document named:
     /// the jar's cookie and `Authorization` follow a redirect to the same
-    /// host or one of its subdomains (the jar alone decides which cookies
-    /// match a hop), the other `header` children follow one to the same
-    /// host only, and nothing follows one to another host — the record
+    /// origin — scheme, host and port — or to a subdomain of its host on
+    /// its scheme and port (the jar alone decides which cookies match a
+    /// hop), the other `header` children follow one to the same origin
+    /// only, and nothing follows one to another origin — the record
     /// names what a redirect dropped.
     fn fetch(&mut self, step: &Step) -> Result<Flow, Failure> {
         let Step::Fetch {
@@ -3737,7 +3796,7 @@ impl Interp<'_, '_> {
                 names.push("the jar's cookie".to_owned());
             }
             observed.push_str(&format!(
-                "; a redirect to another host dropped {}",
+                "; a redirect to another origin dropped {}",
                 names.join(", ")
             ));
         }
@@ -7790,32 +7849,36 @@ struct Body {
 }
 
 /// Where a hop of a `fetch` stands towards the URL the document named:
-/// whether it is the same host, and whether it is the same site — the
-/// same host or one of its subdomains. A change of port is none; a step
-/// down from `https` to `http` is another host, since it would put what
-/// follows in the open. A URL that does not parse is another host too.
+/// whether it is the same origin — the same scheme, host and port, a
+/// port the scheme's default when the URL names none — and whether it is
+/// the same site: the same origin, or a subdomain of its host on its
+/// scheme and port. A change of any of the three is another origin, a
+/// step up from `http` to `https` included: the document named one
+/// origin, and a service on another is not the party it named. A URL
+/// that does not parse is another origin too.
 fn hop_relation(named: &str, hop: &str) -> (bool, bool) {
-    let parse = |url: &str| {
-        url.parse::<ureq::http::Uri>().ok().map(|uri| {
-            (
-                uri.scheme().map(|scheme| scheme.as_str().to_owned()),
-                uri.host().map(|host| host.to_ascii_lowercase()),
-            )
-        })
+    type Origin = (String, String, u16);
+    let parse = |url: &str| -> Option<Origin> {
+        let uri = url.parse::<ureq::http::Uri>().ok()?;
+        let scheme = uri.scheme_str()?.to_ascii_lowercase();
+        let port = match uri.port_u16() {
+            Some(port) => port,
+            None => match scheme.as_str() {
+                "http" => 80,
+                "https" => 443,
+                _ => return None,
+            },
+        };
+        Some((scheme, uri.host()?.to_ascii_lowercase(), port))
     };
-    let (Some((named_scheme, named_host)), Some((hop_scheme, hop_host))) =
-        (parse(named), parse(hop))
+    let (Some(named), Some(hop)): (Option<Origin>, Option<Origin>) = (parse(named), parse(hop))
     else {
         return (false, false);
     };
-    let (Some(named_host), Some(hop_host)) = (named_host, hop_host) else {
-        return (false, false);
-    };
-    let downgrade =
-        named_scheme.as_deref() == Some("https") && hop_scheme.as_deref() == Some("http");
-    let same_host = !downgrade && hop_host == named_host;
-    let subdomain = hop_host.ends_with(&format!(".{named_host}"));
-    (same_host, same_host || (!downgrade && subdomain))
+    let same_scheme_and_port = named.0 == hop.0 && named.2 == hop.2;
+    let same_origin = same_scheme_and_port && named.1 == hop.1;
+    let subdomain = same_scheme_and_port && hop.1.ends_with(&format!(".{}", named.1));
+    (same_origin, same_origin || subdomain)
 }
 
 /// Where a redirect's `Location` points, resolved against the URL that

@@ -431,10 +431,17 @@ answer's head and the body — and `timeout run-ms` holds through it too,
 so an origin that never answers ends the step, never the run's caller.
 The step shares the context's jar and takes `header` children as `http`
 does. It follows five redirects itself, and decides per hop what may
-leave the URL the document named: the jar's cookies and `Authorization`
-follow a redirect to the same host or one of its subdomains, the other
-`header` children one to the same host only, and nothing follows one to
-another host — the record names what a redirect dropped.
+leave the URL the document named. A hop is judged by its origin — scheme,
+host and port, a port the scheme's default when the URL names none. The
+jar's cookies and `Authorization` follow a redirect to the same origin,
+or to a subdomain of its host on its scheme and port; the other `header`
+children follow one to the same origin only; and nothing follows one to
+another origin — the record names what a redirect dropped. A change of
+port is another origin. So is a step up from `http` to `https` on the
+same host and port: the document named one origin, and a service on
+another is not the party it named — a document that means the `https`
+address names it. A step down is another origin for the same reason and
+the further one that it would put what follows in the open.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
@@ -788,7 +795,7 @@ names the reference binds that one value.
 | the source exits with a status other than zero, whatever it printed; or exits zero having printed nothing (no signed-in `op` session, no such item or key, a failure of its own); or the variable is not set | `secret-unresolved` | 3 |
 | the source exits zero with an answer that is not one clean line: more than one line, a control character, leading or trailing whitespace, longer than 64 KiB, or not UTF-8 — for a command source and for `env:NAME` alike | `secret-malformed` | 3 |
 | `op` is on no `PATH` entry, or a source's program could not start | `secret-unreachable` | 4 |
-| the source outlived its bound, itself or through a process it left holding its output | `secret-timeout`    | 4 |
+| the source outlived its bound, itself or through a process it left that would not die | `secret-timeout`    | 4 |
 | the answer holds fewer than 4 bytes                                | `secret-too-short` | 3 |
 
 What counts as one secret: exactly one line, not empty, with no control
@@ -806,13 +813,20 @@ reading of its output afterwards; without it the command source's own
 `timeout-ms` applies, then 30 s; `timeout-ms=0` is refused at vet
 (`secret-timeout-zero`). The source runs in a process group of
 its own: at the bound the whole group is told to end and, within 2 s,
-killed, so a process the source left holding its output cannot hold the
-step — it reports `secret-timeout` at most about 2 s past its bound. The
-first phase is real: the child starts with webprobe's blocked signal mask
-cleared, so it takes the signal. Whenever a source is ended at its bound, its
-step record says that a process it started which left its process
-group on purpose (`setsid`) may have outlived the step until the run's
-teardown, which ends it.
+killed, so it reports `secret-timeout` at most about 2 s past its bound.
+The first phase is real: every child webprobe starts begins with the
+default signal mask, whatever webprobe blocks in its own threads, so it
+takes the signal.
+The step's end is its own. Whether the source answered or outlived its
+bound, what it left behind is ended before the step returns — the rest
+of its group, and a process it put in a session of its own: on Linux
+webprobe takes every orphan below it, so such a process is found
+wherever its session went. A holder of the output therefore holds
+nothing: the step ends with the source's own answer, or the lack of one.
+When something was ended, the step's record says how many processes;
+when the platform gives the step no hold (anywhere but Linux), the run
+declares `secret-leftover-unheld`; when a process would not die,
+`secret-leftover-outlived`.
 A source's standard error is
 dropped unread: what `op` says about a vault or an account reaches no
 record, log or stream. The child receives `PATH`, `HOME`, `LANG` and

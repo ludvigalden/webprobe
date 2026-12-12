@@ -383,7 +383,27 @@ with padding or with a control character (`secret-malformed`), a source
 that exits at once or hangs and leaves a process holding its output for
 25 s or 150 s, one that has started a child ignoring SIGTERM (each
 `secret-timeout` with `max-ms=20000`), a name declared twice and a key
-beginning with `-` (each refused at vet).
+beginning with `-` (each refused at vet). The step's end is its own:
+`leaver`, `leaver-pipe` and `leaver-session` answer and leave a
+child (in the group, holding the output, in a session of its own), and
+`pid-gone=` reads the child gone from `/proc` once the run has ended;
+`listener*` do the same with a listening server, which the session
+suite's `leftover-*.ndjson` then ask for in a second command of the same
+session and find refused.
+
+`children/` is the suite of the signal mask. webprobe blocks SIGINT and
+SIGTERM in its own threads, and a child that inherited that mask could
+not act on either signal. Each stand-in reads its own `/proc/self/status`
+and records the `SigBlk` it started with, then sends itself SIGINT,
+SIGHUP and SIGTERM with a handler set and records whether each reached
+it: `file-has=` takes several `REL~TEXT` comma-separated and requires
+each. The paths a document can start: a secret's command source, a
+provider's process, a `serve` command and an audit step's package runner
+(`path=tool` puts stand-ins for `pnpm` and `node` first on PATH). On a
+bound path the stand-in also records how long after its start the stop
+signal reached it, and `file-at-most=REL~PREFIX~N` holds that number to
+N. Not started by a document, so not a case: the browser and its version
+probe, which go through the same launch.
 `fetch/` is the suite of the file leg: `fetch "<url>" as=<name>`
 streams a GET's body to `net/fetch-NNNN.body`, byte-exact. Every
 answer is the stub server's (`fetch/server.py`), whose bodies are
@@ -478,7 +498,7 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 104 of the 699 rows are elided. One divergence is per target:
+refuses. 107 of the 713 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the

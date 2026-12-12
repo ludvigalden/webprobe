@@ -39,3 +39,8 @@ secret-marker-name.ndjson   valid
 secret-reference.ndjson     valid
 # two segments that each save a body and fetch a file over one run tree
 fetch-twice.ndjson          valid
+# a secret step whose source leaves a server behind, then a step that
+# asks for it: two run lines like any other
+leftover-plain.ndjson       valid
+leftover-pipe.ndjson        valid
+leftover-session.ndjson     valid
