@@ -24,7 +24,7 @@ pub const FORBIDDEN: [&str; 14] = [
 /// probe: the probe-body vocabulary minus the forbidden headers. A
 /// `context` block stands at the probe level, never inside the implicit
 /// `page` the bare page-level steps wrap into.
-pub const PROBE_LEVEL: [&str; 10] = [
+pub const PROBE_LEVEL: [&str; 11] = [
     "import",
     "context",
     "page",
@@ -34,6 +34,7 @@ pub const PROBE_LEVEL: [&str; 10] = [
     "read-file",
     "glob",
     "env",
+    "secret",
     "print",
 ];
 

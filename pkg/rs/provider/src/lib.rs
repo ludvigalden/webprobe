@@ -1,9 +1,13 @@
 //! The provider protocol (D8): consumer-owned code answering a
 //! question a document cannot answer from the page or the host
-//! files. One wire format ([`wire`]); a caller wires a transport.
+//! files. One wire format ([`wire`]); a caller wires a transport. The
+//! manifest also declares the command sources of secrets a document's
+//! `secret` steps name, and [`secret`] resolves one reference through
+//! one of them or through the `op` CLI.
 
 pub mod callback;
 pub mod manifest;
+pub mod secret;
 pub mod subprocess;
 pub mod wire;
 

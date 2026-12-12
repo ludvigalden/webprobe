@@ -33,6 +33,10 @@ The options are:
 - `level-env=<value>` sets `WEBPROBE_LEVEL` for the run.
 - `env=NAME=VALUE` sets one more environment variable for the run, for
   a `--set-env` case; the value is a fixture's stand-in, never real.
+- `path=DIR` puts the case's directory DIR (relative to the manifest's
+  directory) first on the binary's `PATH`: a stand-in program lives
+  there that only `PATH` can name, such as the `op` a `secret "op://…"`
+  step reads through.
 - `providers-env=<file>` sets `WEBPROBE_PROVIDERS` to that file,
   relative to the manifest's directory.
 - `server=FILE` starts the case's FILE, a stub HTTP server under
@@ -338,6 +342,20 @@ its argv, its file-size limit, its fault injection, its signal or its
 duration (`min-ms=`) runs once: that is its subject, and a rerun would
 only repeat it.
 
+`secrets/` is the suite for secrets named by reference (`secret
+"<reference>" as=<name>`): the reference grammar at vet, a command
+source held to the manifest, and — under the CDP stand-in, every source
+a stand-in — the three sources answering. Each answering row names its
+sentinel with `secret-absent=`: the value a source answered must reach
+neither stream nor any file of the run's state tree, and the stand-in
+programs answer only when asked exactly as the step promises (`op read
+<reference>`, the key as one whole argument), so a value in argv would
+end the run unresolved. The rows that fail name the reference and its
+source kind: `secret-unresolved`, `secret-unreachable`,
+`secret-timeout`. A cookie jar a document saves (`cookies save=`) is
+written under the document root, outside the run tree, and is not among
+these cases.
+
 `fetch/` is the suite of the file leg: `fetch "<url>" as=<name>`
 streams a GET's body to `net/fetch-NNNN.body`, byte-exact. Every
 answer is the stub server's (`fetch/server.py`), whose bodies are
@@ -429,11 +447,11 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 101 of the 640 rows are elided. One divergence is per target:
+refuses. 102 of the 662 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the
-WASI run must show that refusal (102 skipped rows there, 520 compared).
+WASI run must show that refusal (103 skipped rows there, 559 compared).
 `refusals/serve-command-missing` asks for the bit too but refuses on both
 targets, so it is compared as agreeing. The golden is written by running the runner without
 `--expect`; a change to a row's verdict rewrites its line, which is

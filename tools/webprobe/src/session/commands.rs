@@ -757,11 +757,13 @@ impl Runner<'_> {
         {
             return self.infra(id, failure, started);
         }
-        // The segment's provider calls against the client's claims and
-        // the discovered manifest — the session's vet is per command,
-        // but the refusal is the same one a run sees before its lease.
+        // The segment's provider calls and command-sourced secrets
+        // against the client's claims and the discovered manifest — the
+        // session's vet is per command, but the refusal is the same one
+        // a run sees before its lease.
         let calls = exec::provider_calls(&program.body);
-        if !calls.is_empty() {
+        let sources = exec::secret_sources(&program.body);
+        if !calls.is_empty() || !sources.is_empty() {
             if !self.manifest_tried {
                 self.manifest_tried = true;
                 if let Some(source) = webprobe_provider::manifest::discover(None, &self.root) {
@@ -797,6 +799,27 @@ impl Runner<'_> {
                     format!(
                         "{}:{}: provider-undeclared: `provider {name}` names a provider no \
                          session claim or manifest entry declares",
+                        site.line, site.column
+                    )
+                })
+                .collect();
+            if !undeclared.is_empty() {
+                return self.invalid(id, &undeclared);
+            }
+            // A `secret` naming a command source is declared the same
+            // way, in the same manifest; a session client claims
+            // providers, never sources.
+            let mut declared: Vec<String> = Vec::new();
+            if let Some(manifest) = &self.manifest {
+                declared.extend(manifest.sources());
+            }
+            let undeclared: Vec<String> = sources
+                .iter()
+                .filter(|(name, _, _)| !declared.iter().any(|entry| entry == name))
+                .map(|(name, reference, site)| {
+                    format!(
+                        "{}:{}: secret-source-undeclared: `secret {reference:?}` names the \
+                         command source `{name}`, which no manifest entry declares",
                         site.line, site.column
                     )
                 })
@@ -844,6 +867,7 @@ impl Runner<'_> {
             net: self.tree.path().join("net"),
             secrets: vault,
             providers: Some(&mut callback),
+            sources: self.manifest.as_ref(),
             external: Some(&external),
             browser: Some(self.browser.clone()),
             host_map: &[],

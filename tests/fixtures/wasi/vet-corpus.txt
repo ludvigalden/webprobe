@@ -534,6 +534,26 @@ schema/unit-prop.kdl exit=2 | KDLITH-BND005 <stdin>:3:36 property unit of expect
 schema/wait-no-reason.kdl exit=2 | KDLITH-BND004 <stdin>:3:9 wait-at-least is missing required reason | needs []
 schema/append-limit-negative.kdl exit=2 | KDLITH-BND003 <stdin>:8:46 list.append-limit expects U64, found number -1 | needs []
 schema/append-overflow-unknown.kdl exit=2 | KDLITH-BND008 <stdin>:8:62 list.append-overflow expects a member of Overflow, found string \"truncate\" | needs []
+secrets/reference-none.kdl exit=2 | secret-reference <stdin>:6:9 `secret \"token/fixture\"` names no source: write `op://…`, `env:NAME`, or `<source>:<key>` for a command source the manifest declares | needs []
+secrets/reference-op-short.kdl exit=2 | secret-reference <stdin>:6:9 `secret \"op://fixture-vault\"` is no `op://vault/item/[section/]field` reference | needs []
+secrets/reference-env-name.kdl exit=2 | secret-reference <stdin>:6:9 `secret \"env:1FIXTURE-NAME\"` names no environment variable: `env:NAME` takes a name of letters, digits and `_` | needs []
+secrets/reference-source-empty.kdl exit=2 | secret-reference <stdin>:5:9 `secret \"fixture-vault:\"` names the source `fixture-vault` and no key | needs []
+secrets/reference-interpolates.kdl exit=2 | secret-reference <stdin>:8:9 `secret \"op://fixture-vault/${item}/credential\"` interpolates a name: a reference is written whole, since nothing can be known to stand for a secret before the run | needs []
+secrets/builtin-accepted.kdl exit=0 | needs []
+secrets/source-undeclared.kdl exit=2 | secret-source-undeclared <stdin>:7:9 `secret` names the command source `fixture-vault`, which no manifest entry declares | needs []
+secrets/source-declared.kdl exit=0 | needs []
+secrets/source-other-under-manifest exit=2 | secret-source-undeclared <stdin>:7:9 `secret` names the command source `fixture-vault`, which no manifest entry declares | needs []
+secrets/source-manifest-placeholder exit=2 | provider-manifest-invalid <corpus>/secrets/manifests/placeholder/webprobe-providers.kdl:0:0 <root>/webprobe-providers.kdl: secret source `fixture-vault` names the `{secret}` word 0 times; exactly one word receives the key a `secret` reference names | needs []
+secrets/source-manifest-reserved exit=2 | provider-manifest-invalid <corpus>/secrets/manifests/reserved/webprobe-providers.kdl:0:0 <root>/webprobe-providers.kdl: secret source `env` takes the name of a built-in source; a reference of that name never reaches it | needs []
+secrets/run-op exit=0 | needs []
+secrets/run-op-missing exit=0 | needs []
+secrets/run-op-refusing exit=0 | needs []
+secrets/run-op-empty exit=0 | needs []
+secrets/run-op-hang exit=0 | needs []
+secrets/run-env exit=0 | needs []
+secrets/run-env-unset exit=0 | needs []
+secrets/run-command exit=0 | needs []
+secrets/run-short exit=0 | needs []
 session/hello.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/reset-isolation.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/reset-keep-jar.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
@@ -552,6 +572,7 @@ session/init-csp-light.ndjson ELIDED not a document row: an NDJSON command strea
 session/redacted-numbers.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/secret-guillemets.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/secret-marker-name.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/secret-reference.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 stdin-memory/vet-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/run-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/import-escape exit=2 | KDLITH-BND003 <stdin>:3:12 import.path expects HostPath, found string \"../outside/escaped.kdl\" | KDLITH-REF001 <stdin>:5:17 reference x.go in fragments held by include.fragment does not resolve | needs []
@@ -606,6 +627,7 @@ accept/loop-ceiling-at.kdl exit=0 | needs []
 accept/loops.kdl exit=0 | needs []
 accept/minimal.kdl exit=0 | needs []
 accept/provider-call.kdl exit=0 | needs []
+accept/secret-references.kdl exit=0 | needs []
 accept/recipes/a11y_state_sweep.kdl exit=0 | needs []
 accept/recipes/header_policy.kdl exit=0 | needs []
 accept/recipes/keyboard_focus_journey.kdl exit=0 | needs []

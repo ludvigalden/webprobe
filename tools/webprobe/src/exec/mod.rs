@@ -611,6 +611,10 @@ pub(crate) struct Execution<'a> {
     /// provider — vet refused every provider step before the lease, so
     /// dispatch holds only the fail-closed name.
     pub(crate) providers: Option<&'a mut dyn webprobe_provider::Host>,
+    /// The manifest the run accepted, when it accepted one: where a
+    /// `secret` step naming a command source finds its command. `None`
+    /// when no manifest stands, so such a step refuses by name.
+    pub(crate) sources: Option<&'a webprobe_provider::manifest::Manifest>,
     /// How an external-tool audit step starts its children, under the
     /// run's held grant. `None` where no grant backs the execution.
     pub(crate) external: Option<&'a dyn webprobe_provider::subprocess::Launcher>,
@@ -714,6 +718,7 @@ pub(crate) fn execute(
         audits,
         secrets,
         providers,
+        sources,
         external,
         browser,
         har,
@@ -760,6 +765,7 @@ pub(crate) fn execute(
         session: None,
         persisted: BTreeSet::new(),
         providers: providers.take(),
+        sources: *sources,
         external: *external,
         browser: browser.clone(),
         host_map,
@@ -867,6 +873,7 @@ pub(crate) fn execute_segment(
         audits,
         secrets,
         providers,
+        sources,
         external,
         browser,
         har,
@@ -941,6 +948,7 @@ pub(crate) fn execute_segment(
         }),
         persisted: BTreeSet::new(),
         providers: providers.take(),
+        sources: *sources,
         external: *external,
         browser: browser.clone(),
         host_map,
@@ -1080,6 +1088,9 @@ struct Interp<'a, 'p> {
     persisted: BTreeSet<String>,
     /// How a `provider` step is served, when the caller wired one.
     providers: Option<&'p mut dyn webprobe_provider::Host>,
+    /// The manifest the run accepted, where a `secret` step naming a
+    /// command source finds its command.
+    sources: Option<&'a webprobe_provider::manifest::Manifest>,
     /// How an external-tool audit step starts children, under the
     /// grant; `None` where no grant backs this walk.
     external: Option<&'a dyn webprobe_provider::subprocess::Launcher>,
@@ -1437,8 +1448,9 @@ impl Interp<'_, '_> {
         }
     }
 
-    /// An infrastructure failure at a provider step: the step records
-    /// its error, then the failure ends the run by name.
+    /// An infrastructure failure at a provider step, or at a `secret`
+    /// step whose source cannot be reached: the step records its
+    /// error, then the failure ends the run by name.
     fn provider_infra(&mut self, mut detail: Detail, code: Code, message: String) -> Failure {
         detail.observed = Some(message.clone());
         detail.duration_ms = Some(0);
@@ -1448,6 +1460,195 @@ impl Interp<'_, '_> {
                 .with_code(code),
         );
         Failure::coded(code, message)
+    }
+
+    /// `secret "<reference>" as=<name>`: one secret named by reference,
+    /// asked of its source where the step stands. The answer is bound
+    /// as a secret of the run before the step's record is made, so
+    /// every record carries it redacted. A reference the source cannot
+    /// resolve fails the step naming the reference and the source kind.
+    fn secret(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Secret {
+            reference,
+            into,
+            timeout_ms,
+            ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let mut detail = self.detail(&info);
+        // The plan refused a reference that fails its grammar, so the
+        // program only ever holds one that parses: one that does not is
+        // the plan and the run disagreeing, never a document error.
+        let parsed = match webprobe_plan::parse_secret(reference) {
+            Ok(parsed) => parsed,
+            Err(why) => {
+                return Err(Failure::infra(format!(
+                    "`secret` at line {} passed vet and parses to no source: {why}",
+                    info.site.line
+                )));
+            }
+        };
+        let declared = match &parsed.source {
+            webprobe_plan::SecretSource::Command(name) => self
+                .sources
+                .and_then(|manifest| manifest.source(name))
+                .and_then(|source| source.timeout_ms),
+            _ => None,
+        };
+        let bound = Duration::from_millis(
+            timeout_ms
+                .or(declared)
+                .unwrap_or(webprobe_plan::policy::SECRET_SOURCE_TIMEOUT_MS),
+        );
+        let source = match parsed.source {
+            webprobe_plan::SecretSource::OnePassword => SecretSource::OnePassword,
+            webprobe_plan::SecretSource::Env => SecretSource::Env,
+            webprobe_plan::SecretSource::Command(_) => SecretSource::Command,
+        };
+        match self.ask(reference, &parsed, bound) {
+            Ok(answer) => {
+                let value = Val::Scalar(Scalar::Str(answer));
+                if let Some(why) = below_floor(into, &value) {
+                    return self.short_secret(detail, &info, started, why);
+                }
+                let rendered = value.render();
+                detail.observed = Some(rendered);
+                detail.capture = Some(Capture::new(into.clone(), info.name.clone(), true));
+                detail.duration_ms = Some(elapsed_ms(started));
+                self.bind(into, value, Some(source));
+                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                Ok(Flow::Next)
+            }
+            // The source ran and refused: an execution error, recorded
+            // on the step, never an infrastructure condition.
+            Err((Code::SecretUnresolved, message)) => {
+                self.error_flow(detail, &info, Code::SecretUnresolved, message)
+            }
+            Err((code, message)) => {
+                self.interrupted()?;
+                Err(self.provider_infra(detail, code, message))
+            }
+        }
+    }
+
+    /// Ask one reference's source for its value: the environment
+    /// directly, `op` or a declared command as one child under the
+    /// run's grant. Every failure names the reference and its kind.
+    fn ask(
+        &self,
+        reference: &str,
+        parsed: &webprobe_plan::SecretReference,
+        bound: Duration,
+    ) -> Result<String, (Code, String)> {
+        let kind = parsed.source.spelling();
+        let cap = webprobe_plan::policy::SECRET_ANSWER_MAX_BYTES;
+        let outcome = match &parsed.source {
+            webprobe_plan::SecretSource::Env => {
+                return match std::env::var(&parsed.path) {
+                    Ok(value) => Ok(value),
+                    Err(_) => Err((
+                        Code::SecretUnresolved,
+                        format!(
+                            "the {kind} source holds no variable `{}`, so `{reference}` names \
+                             nothing",
+                            parsed.path
+                        ),
+                    )),
+                };
+            }
+            webprobe_plan::SecretSource::OnePassword => {
+                let Some(program) = webprobe_provider::secret::op_on_path() else {
+                    return Err((
+                        Code::SecretUnreachable,
+                        format!(
+                            "the {kind} source for `{reference}` cannot be run: `op` is on no \
+                             PATH entry, so the 1Password CLI is not installed here"
+                        ),
+                    ));
+                };
+                let passed: Vec<String> = webprobe_provider::secret::OP_ENV_PASS
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect();
+                // The reference is the one thing besides `read` on the
+                // command line; the value travels on stdout alone.
+                webprobe_provider::secret::answer(
+                    self.launcher()?,
+                    webprobe_provider::secret::Request {
+                        program: &program,
+                        args: vec!["read".to_owned(), reference.to_owned()],
+                        env_pass: &passed,
+                        cap,
+                    },
+                    bound,
+                )
+            }
+            webprobe_plan::SecretSource::Command(name) => {
+                let Some(declared) = self.sources.and_then(|manifest| manifest.source(name)) else {
+                    return Err((
+                        Code::SecretUnreachable,
+                        format!(
+                            "the {kind} source `{name}` is in no manifest the run accepted; vet \
+                             refused this document, so the walk never reaches it"
+                        ),
+                    ));
+                };
+                webprobe_provider::secret::answer(
+                    self.launcher()?,
+                    webprobe_provider::secret::Request {
+                        program: &declared.program,
+                        args: declared.argv(&parsed.path),
+                        env_pass: &declared.env_pass,
+                        cap,
+                    },
+                    bound,
+                )
+            }
+        };
+        match outcome {
+            webprobe_provider::secret::Outcome::Value(value) => Ok(value),
+            webprobe_provider::secret::Outcome::Refused { exit } => Err((
+                Code::SecretUnresolved,
+                match exit {
+                    Some(exit) => format!(
+                        "the {kind} source answered no value for `{reference}`: its command \
+                         exited {exit}, which is a signed-out session, no such item or key, or \
+                         no access to it"
+                    ),
+                    None => format!(
+                        "the {kind} source answered no value for `{reference}`: its command was \
+                         ended by a signal"
+                    ),
+                },
+            )),
+            webprobe_provider::secret::Outcome::Unreachable(why) => Err((
+                Code::SecretUnreachable,
+                format!("the {kind} source for `{reference}` is unreachable: {why}"),
+            )),
+            webprobe_provider::secret::Outcome::Timeout => Err((
+                Code::SecretTimeout,
+                format!(
+                    "the {kind} source for `{reference}` answered within neither its bound of {} \
+                     ms nor its kill grace",
+                    bound.as_millis()
+                ),
+            )),
+        }
+    }
+
+    /// The launcher a secret source starts under: the run's grant. A
+    /// walk no grant backs cannot start one, and says so by name.
+    fn launcher(&self) -> Result<&dyn webprobe_provider::subprocess::Launcher, (Code, String)> {
+        self.external.ok_or_else(|| {
+            (
+                Code::SecretUnreachable,
+                "no grant backs this walk, so no secret source can be started".to_owned(),
+            )
+        })
     }
 
     /// Take the run's HAR, redact it, and land it in the run tree's
@@ -1834,6 +2035,7 @@ impl Interp<'_, '_> {
                 self.read(step)
             }
             Step::Provider { .. } => self.provider(step),
+            Step::Secret { .. } => self.secret(step),
             Step::SetCookie { .. } | Step::ClearCookies { .. } | Step::LoadCookies { .. } => {
                 self.jar(step)
             }
@@ -6045,6 +6247,14 @@ pub(crate) fn provider_calls(steps: &[Step]) -> Vec<(String, Site)> {
     webprobe_vet::provider_calls(steps)
 }
 
+/// Every `secret` step a body of steps holds that names a command
+/// source: the source's name, the reference and its site. These are
+/// the declarations a session checks against its manifest, as it
+/// checks a provider's name against its claims.
+pub(crate) fn secret_sources(steps: &[Step]) -> Vec<(String, String, Site)> {
+    webprobe_vet::secret_sources(steps)
+}
+
 /// Every `lighthouse` step of the program, by site: each runs its own
 /// browser, outside the launch `--map-host` configures.
 pub(crate) fn lighthouse_sites(steps: &[Step]) -> Vec<Site> {
@@ -6148,6 +6358,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::ReadFile { site, .. }
         | Step::Glob { site, .. }
         | Step::Env { site, .. }
+        | Step::Secret { site, .. }
         | Step::Group { site, .. }
         | Step::If { site, .. }
         | Step::Each { site, .. }
@@ -6263,6 +6474,7 @@ fn name_of(step: &Step) -> &str {
         Step::ReadFile { .. } => "read-file",
         Step::Glob { .. } => "glob",
         Step::Env { .. } => "env",
+        Step::Secret { .. } => "secret",
         Step::Group { .. } => "group",
         Step::If { .. } => "if",
         Step::Each { .. } => "each",
@@ -6343,6 +6555,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::Matrix { label, .. }
         | Step::Print { label, .. }
         | Step::ConsoleRead { label, .. }
+        | Step::Secret { label, .. }
         | Step::Provider { label, .. } => label.as_deref(),
         _ => None,
     }
@@ -6451,6 +6664,7 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::StorageRead { timeout_ms, .. }
         | Step::CookiesRead { timeout_ms, .. }
         | Step::ConsoleRead { timeout_ms, .. }
+        | Step::Secret { timeout_ms, .. }
         | Step::Provider { timeout_ms, .. } => *timeout_ms,
         _ => None,
     }
@@ -6525,6 +6739,8 @@ fn secret_of(step: &Step) -> bool {
         | Step::ConsoleRead { secret, .. }
         | Step::Provider { secret, .. }
         | Step::Let { secret, .. } => *secret,
+        // A `secret` step binds nothing that is not a secret.
+        Step::Secret { .. } => true,
         _ => false,
     }
 }

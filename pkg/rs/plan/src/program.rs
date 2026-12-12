@@ -773,6 +773,20 @@ pub enum Step {
         /// floor. Every env read is redacted, marked or not.
         secret: bool,
     },
+    /// `secret "<reference>" as=<name>`: one secret of the run, named
+    /// by reference and resolved from its source where the step stands.
+    /// The value is always a secret, and a reference that cannot be
+    /// resolved fails the step: there is no miss to absorb.
+    /// [`crate::secret::parse`] tells the reference into its source.
+    Secret {
+        site: Site,
+        label: Option<String>,
+        /// The reference as the document spells it, kept whole for the
+        /// refusals and the record; it is not a secret.
+        reference: String,
+        into: String,
+        timeout_ms: Option<u64>,
+    },
     /// A labelled block: no scope of its own, its label rides the step
     /// path of everything inside it.
     Group {
@@ -1311,6 +1325,7 @@ const EXECUTORS: &[&str] = &[
     "read-file",
     "glob",
     "env",
+    "secret",
     "provider",
     "print",
     "group",
@@ -1328,6 +1343,7 @@ const STRUCTURAL: &[&str] = &[
     "probe",
     "fragment",
     "provider-spec",
+    "secret-source",
     // Header.
     "class",
     "purpose",
@@ -2200,6 +2216,13 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             into: read.r#as.as_str().to_owned(),
             optional: read.optional,
             secret: read.secret,
+        },
+        ("secret", Some(Item::SecretRef(secret))) => Step::Secret {
+            site,
+            label: label(secret.label.as_ref()),
+            reference: secret.reference.as_str().to_owned(),
+            into: secret.r#as.as_str().to_owned(),
+            timeout_ms: secret.timeout_ms,
         },
         ("provider", Some(Item::ProviderCall(call))) => Step::Provider {
             site,

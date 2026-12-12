@@ -104,6 +104,8 @@
       "append-bound-mismatch",
       "append-option-orphan",
       "append-owner-split",
+      "secret-reference",
+      "secret-source-undeclared",
       "fetch-max-bytes-range"
     ],
     "report-codes": [
@@ -199,6 +201,9 @@
       "capture-too-large-inline 3 final",
       "source-unavailable 3 final",
       "append-overflow 3 final",
+      "secret-unresolved 3 final",
+      "secret-unreachable 4 retry",
+      "secret-timeout 4 retry",
       "fetch-too-large 3 final",
       "fetch-incomplete 3 retry"
     ]
@@ -2463,6 +2468,7 @@
     "scraping/rendering_patterns.kdl": "sha256:8318227cc335fe374b907aa1bb066e68e45004736dfb8c1e4a5a44ba7dddeb21",
     "screenshot-animations.kdl": "sha256:a3267936440c5056d7efd33b0768f89f313960dcfca68a25045c849a196d4d15",
     "scroll-forms.kdl": "sha256:4bc9769c849325c8ae347b7d12b9a892ee9c8d95fe64db50238979e09c9fc1bc",
+    "secret-references.kdl": "sha256:f3960b3513a494f9843b01f7a7606bffdd427017c8b6b62077c352f2c89b259f",
     "serve-command.kdl": "sha256:4c28d85657930d66a9bfe71b5467c74ef58052200ed9d52580eb770a62bc26d0",
     "serve-server.py": "sha256:b88aa17eccbdee92f99118fd847e6cfde61a3709fbae7ad66fb9ce564d1f25fa",
     "session-segment.kdl": "sha256:0e4a605d541d6fa0090be604b6257fa5cdedcd90bf0462c723f38d89f3cef70a",
@@ -2534,6 +2540,7 @@
     "loops.kdl 0 -",
     "minimal.kdl 0 - levels=all",
     "provider-call.kdl 0 -",
+    "secret-references.kdl 0 -",
     "recipes/a11y_state_sweep.kdl 0 -",
     "recipes/header_policy.kdl 0 -",
     "recipes/keyboard_focus_journey.kdl 0 -",

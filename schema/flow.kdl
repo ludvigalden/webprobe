@@ -133,6 +133,7 @@ schema webprobe version="2" {
         children read-file
         children glob
         children env
+        children secret
         children provider
         children eval
         children screenshot
@@ -227,6 +228,7 @@ schema webprobe version="2" {
         children read-file
         children glob
         children env
+        children secret
         children provider
         children eval
         children screenshot
@@ -318,6 +320,7 @@ schema webprobe version="2" {
         children read-file
         children glob
         children env
+        children secret
         children provider
         children eval
         children screenshot
@@ -412,6 +415,7 @@ schema webprobe version="2" {
         children read-file
         children glob
         children env
+        children secret
         children provider
         children eval
         children screenshot
@@ -504,6 +508,7 @@ schema webprobe version="2" {
         children read-file
         children glob
         children env
+        children secret
         children provider
         children eval
         children screenshot
@@ -613,6 +618,7 @@ schema webprobe version="2" {
         children read-file
         children glob
         children env
+        children secret
         children provider
         children eval
         children screenshot
@@ -733,6 +739,7 @@ schema webprobe version="2" {
         children read-file
         children glob
         children env
+        children secret
         children provider
         children eval
         children screenshot

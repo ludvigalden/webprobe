@@ -29,9 +29,10 @@ use crate::types::{
     HistoryNav, HitTest, HtmlRead, Http, Identity, Include, InitScript, Let, Lighthouse, ListRead,
     LoadCookies, MousePath, OverflowRead, PageRead, Param, PathOpt, Pixels, Press, Print,
     ProviderCall, ProviderDecl, Proxy, Purpose, ReadFile, RemoveAttr, Reserve, Root, Route,
-    Screenshot, Scroll, Select, Serve, SetAttr, SetCookie, StabilityArm, StabilityRead,
-    StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts, Upload, Viewport, WaitAnimations,
-    WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl, Wheel,
+    Screenshot, Scroll, SecretRef, SecretSourceDecl, Select, Serve, SetAttr, SetCookie,
+    StabilityArm, StabilityRead, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts,
+    Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad,
+    WaitNetworkIdle, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -60,6 +61,7 @@ item_type! {
         Glob => Glob,
         EnvRead => EnvRead,
         ProviderCall => ProviderCall,
+        SecretRef => SecretRef,
         Include => Include,
         Print => Print,
         Goto => Goto,
@@ -126,6 +128,7 @@ item_type! {
         Eval => Eval,
         InitScript => InitScript,
         ProviderDecl => ProviderDecl,
+        SecretSourceDecl => SecretSourceDecl,
         Axe => Axe,
         Lighthouse => Lighthouse,
     }
@@ -139,6 +142,7 @@ impl Item {
         match self {
             Self::FragmentDef(value) => ::core::option::Option::Some(value.name.as_str()),
             Self::ProviderDecl(value) => ::core::option::Option::Some(value.name.as_str()),
+            Self::SecretSourceDecl(value) => ::core::option::Option::Some(value.name.as_str()),
             _ => ::core::option::Option::None,
         }
     }

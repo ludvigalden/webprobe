@@ -245,6 +245,12 @@ codes! {
         "the main document's response body could not be read from the browser";
     AppendOverflow => "append-overflow", Error, final,
         "a `list … append-to=` read would take its accumulation past `append-limit=`, and the overflow policy is `fail`";
+    SecretUnresolved => "secret-unresolved", Error, final,
+        "a secret reference its source refused: no signed-in `op` session, no such item or key, or an empty answer";
+    SecretUnreachable => "secret-unreachable", Infra, retry,
+        "a secret source's program is missing or could not be started, or it answered what no secret can be";
+    SecretTimeout => "secret-timeout", Infra, retry,
+        "a secret source outlived its bound and was killed";
     FetchTooLarge => "fetch-too-large", Error, final,
         "a `fetch` body passed its `max-bytes` ceiling and was cut off; the partial file is removed";
     FetchIncomplete => "fetch-incomplete", Error, retry,

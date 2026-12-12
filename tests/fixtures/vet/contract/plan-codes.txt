@@ -95,4 +95,6 @@ append-shape
 append-bound-mismatch
 append-option-orphan
 append-owner-split
+secret-reference
+secret-source-undeclared
 fetch-max-bytes-range

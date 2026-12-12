@@ -98,4 +98,6 @@ append-shape                   refusals/append-shape-fields.kdl
 append-bound-mismatch          refusals/append-bound-mismatch.kdl
 append-option-orphan           refusals/append-option-orphan.kdl
 append-owner-split             refusals/append-owner-split.kdl
+secret-reference               secrets/reference-none.kdl
+secret-source-undeclared       secrets/source-undeclared.kdl
 fetch-max-bytes-range          fetch/fetch-max.kdl

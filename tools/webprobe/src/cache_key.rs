@@ -140,12 +140,15 @@ pub(crate) fn for_command(facts: &CommandFacts<'_>) -> Option<String> {
     })
 }
 
-/// Whether any step reads an environment variable or calls a provider:
-/// an input that is secret or not in the key's preimage.
+/// Whether any step reads an environment variable, names a secret by
+/// reference or calls a provider: an input that is secret or not in
+/// the key's preimage.
 pub(crate) fn reads_env_or_provider(steps: &[Step]) -> bool {
     steps.iter().any(|step| {
-        matches!(step, Step::Env { .. } | Step::Provider { .. })
-            || crate::exec::children_of(step).is_some_and(reads_env_or_provider)
+        matches!(
+            step,
+            Step::Env { .. } | Step::Secret { .. } | Step::Provider { .. }
+        ) || crate::exec::children_of(step).is_some_and(reads_env_or_provider)
             || matches!(
                 step,
                 Step::If { then, otherwise, .. }

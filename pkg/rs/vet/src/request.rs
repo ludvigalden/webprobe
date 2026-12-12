@@ -151,6 +151,31 @@ pub trait Reader {
 /// of.
 pub trait ProviderCheck {
     fn check(&self, calls: &[(String, Site)]) -> Option<Vec<Refusal>>;
+
+    /// The host's judgement of the `secret` steps that name a command
+    /// source: each source's name, the reference that spelled it and
+    /// its site. It runs after [`Self::check`], whose manifest it may
+    /// reuse. The default refuses every source as undeclared: a host
+    /// that judges no manifest declares none.
+    fn sources(&self, sources: &[(String, String, Site)]) -> Option<Vec<Refusal>> {
+        Some(
+            sources
+                .iter()
+                .map(|(name, reference, site)| {
+                    Refusal::new(
+                        site.path.clone(),
+                        site.line,
+                        site.column,
+                        Code::SecretSourceUndeclared.spelling(),
+                        format!(
+                            "`secret {reference:?}` names the command source `{name}`, which the \
+                             vetting host declares no manifest for"
+                        ),
+                    )
+                })
+                .collect(),
+        )
+    }
 }
 
 /// What a vetting host lets an embedded document do. Each item the
@@ -531,6 +556,27 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
                 format!(
                     "`provider {name}` names a provider the vetting host declares none of: it \
                      checks no provider"
+                ),
+            )
+        })),
+    }
+    // A command source of secrets is declared the same way a provider
+    // is, in the same manifest, so the same host judges it.
+    let sources: Vec<(String, String, Site)> = crate::secret_sources(&plan.program().body)
+        .into_iter()
+        .map(|(name, reference, site)| (name, reference, place.site(&site)))
+        .collect();
+    match request.providers {
+        Some(check) => refusals.extend(check.sources(&sources).ok_or(Fault::Host)?),
+        None => refusals.extend(sources.iter().map(|(name, reference, site)| {
+            Refusal::new(
+                site.path.clone(),
+                site.line,
+                site.column,
+                Code::SecretSourceUndeclared.spelling(),
+                format!(
+                    "`secret {reference:?}` names the command source `{name}`, which the vetting \
+                     host declares none of: it checks no manifest"
                 ),
             )
         })),

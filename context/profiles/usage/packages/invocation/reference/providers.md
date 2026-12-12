@@ -59,6 +59,11 @@ provider-spec db {
     command "node" "tools/db-provider.mjs"
     timeout-ms 10000
 }
+secret-source vaultmod {
+    command "vaultmod" "get" "{secret}"
+    env-pass VAULTMOD_PROFILE
+    timeout-ms 10000
+}
 ```
 
 - `command` is an argument list, run without a shell. A slashed
@@ -82,6 +87,36 @@ environment is checked even when the document calls no provider, so
 root's own file is read only when the document calls a provider.
 `optional=#true` on a provider step is
 refused at vet too: a provider miss is never absorbed into a warn.
+
+## Command sources of secrets
+
+The same file declares the command sources a document's `secret
+"<source>:<key>"` steps read (`document_anatomy.md`). A source is a
+program started once per reference that answers the secret on its
+standard output:
+
+```kdl
+secret-source vaultmod {
+    command "vaultmod" "get" "{secret}"
+    env-pass VAULTMOD_PROFILE
+    timeout-ms 10000
+}
+```
+
+- `command` resolves as a provider's does. Exactly one of its words is
+  the placeholder `{secret}`, which receives the key as one whole
+  argument: a key can never splice itself into another word.
+- `env-pass` is the allowlist the source receives beyond `PATH`, `HOME`
+  and `LANG`.
+- `timeout-ms` bounds each resolution, unless the step names its own.
+- A source may not be named `op` or `env`: a reference with that head
+  names a built-in source and would never reach it.
+
+A manifest whose `secret-source` breaks one of these rules is refused
+as `provider-manifest-invalid`. A `secret` naming a source no manifest
+declares is refused at vet (`secret-source-undeclared`). The two
+built-in sources — `op://…` and `env:NAME` — need no declaration, and
+`op` need not be installed for a document to vet.
 
 ## The subprocess protocol
 

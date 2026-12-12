@@ -51,6 +51,7 @@ const PAGELESS: &[&str] = &[
     "read-file",
     "glob",
     "env",
+    "secret",
     "provider",
     "print",
 ];
@@ -296,6 +297,7 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
         }
         Item::Identity(identity) => identity_form(lowering, at, identity),
         Item::Proxy(proxy) => proxy_form(lowering, at, proxy),
+        Item::SecretRef(secret) => secret_form(lowering, at, secret),
         Item::SetCookie(set) if set.url.is_none() && set.domain.is_none() => {
             lowering.refuse(
                 Code::CookieScopeMissing,
@@ -327,6 +329,15 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
         );
         }
         _ => {}
+    }
+}
+
+/// A `secret` reference's grammar: one that names no source is refused
+/// at its site. One that names a command source is held to the manifest
+/// by the host's check, after the plan.
+fn secret_form(lowering: &mut Lowering<'_, '_>, at: At, secret: &webprobe_kdl::types::SecretRef) {
+    if let Err(why) = crate::secret::parse(secret.reference.as_str()) {
+        lowering.refuse(Code::SecretReference, at, why);
     }
 }
 
