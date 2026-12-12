@@ -1,0 +1,8 @@
+release es version="0.3.1" channel=stable {
+    summary "Accept the 0.3 binary and install from git"
+    paragraph """
+        es 0.3.1 accepts the webprobe 0.3 binary released beside it, which es 0.3.0 \
+        refused, and webprobe-vitest now installs from a git tag with core as its peer.
+        """
+    includes es-accepts-its-binary
+}
