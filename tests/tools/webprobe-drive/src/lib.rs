@@ -1060,12 +1060,50 @@ fn witnessed(grant: &webprobe_lease::Grant<'_>) -> Result<usize, String> {
     for pid in &pids {
         // The scope's own witness reads either cgroup layout.
         let pid_u32 = u32::try_from(*pid).map_err(|e| format!("pid {pid}: {e}"))?;
-        let placed = scope.cgroup_of(pid_u32).map_err(|e| e.to_string())?;
+        let placed = match scope.cgroup_of(pid_u32) {
+            Ok(placed) => placed,
+            // A pid that is gone by the read exited after the listing.
+            Err(_) if exited(scope, *pid)? => continue,
+            Err(error) => return Err(error.to_string()),
+        };
         if placed != rel {
-            return Err(format!("pid {pid} runs outside {rel}"));
+            // An exiting process leaves the scope for the root cgroup
+            // before it leaves the listing: under load a teardown's
+            // helper can be listed and then read at the root. Only a
+            // live process outside the scope is a containment failure.
+            if exited(scope, *pid)? {
+                continue;
+            }
+            return Err(format!("pid {pid} runs outside {rel}, in {placed}"));
         }
     }
     Ok(pids.len())
+}
+
+/// Whether `pid` has left the scope's listing or is exiting: gone from
+/// /proc, a zombie, or flagged `PF_EXITING` (a process past
+/// `cgroup_exit` reads every hierarchy at the root while it still runs
+/// its last instructions, reparented and with no memory map).
+fn exited(scope: &webprobe_lease::Scope, pid: i32) -> Result<bool, String> {
+    const PF_EXITING: u64 = 0x4;
+    if !scope.pids().map_err(|e| e.to_string())?.contains(&pid) {
+        return Ok(true);
+    }
+    let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return Ok(true);
+    };
+    // The fields follow the parenthesised command, which may hold
+    // spaces: state, ppid, pgrp, session, tty, tpgid, flags.
+    let Some((_, rest)) = stat.rsplit_once(") ") else {
+        return Ok(false);
+    };
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+    let zombie = matches!(fields.first(), Some(&("Z" | "X" | "x")));
+    let exiting = fields
+        .get(6)
+        .and_then(|flags| flags.parse::<u64>().ok())
+        .is_some_and(|flags| flags & PF_EXITING != 0);
+    Ok(zombie || exiting)
 }
 
 /// The loopback page a journey navigates to, served until dropped.
