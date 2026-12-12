@@ -26,8 +26,9 @@ only first-party dependency.
   ```
 
   The same command with `--check` writes nothing and reports drift.
-  No action in `map/run.kdl` runs that check today, so it is a manual
-  step.
+  The `webprobe.reader` action runs that check in `relmap check`, and
+  `relmap fix` regenerates. The crate's layout is the generator's, so
+  `rust.rustfmt` passes over `pkg/rs/webprobe-kdl/`.
 - The plan crate reads the reader's typed items and refuses what the
   plan rules exclude. Constraints kdlith cannot express yet — numeric
   `${var}` interpolation, property exclusivity such as a screenshot's
@@ -179,7 +180,5 @@ moves it to main's head. `lockcheck` fails unless every git dependency in
 the root manifest is kdlith from `main` and `Cargo.lock` holds exactly one
 git source, kdlith's main at a full commit, so a crate that links
 webprobe-vet beside kdlith (loam) builds one kdlith when it names main too.
-Moving the lock re-runs the fixture suites; the reader is regenerated when
-`kdlith gen --check` reports drift that changes meaning (the drift it
-reports today predates the move: version stamp, packaging, licence and
-rustfmt layout).
+Moving the lock re-runs the fixture suites, and `relmap check` reports
+any drift between the reader and what kdlith main generates.

@@ -4,11 +4,11 @@
 
 use kdlith_engine::NodeShape;
 
-const PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_POPUP_PARENTS:
-    &[&str] = &[
-    "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix", "response",
-    "download", "popup",
-];
+const PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_RESPONSE_DOWNLOAD_POPUP_PARENTS: &[&str] =
+    &[
+        "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix",
+        "response", "download", "popup",
+    ];
 
 pub(crate) const NODES: &[NodeShape] = &[
     NodeShape::new("goto")
