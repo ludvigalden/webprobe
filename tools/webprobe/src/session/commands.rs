@@ -403,7 +403,7 @@ impl Runner<'_> {
         for (index, cookie) in writes.iter().enumerate() {
             if !cookie.value.is_empty() {
                 vault.bind(
-                    &format!("{id}.jar.{index}"),
+                    &format!("{}.jar.{index}", marker_safe(id)),
                     webprobe_report::SecretSource::Param,
                     &cookie.value,
                 );
@@ -1753,4 +1753,21 @@ fn refusals_of(reading: &Reading<Item>) -> Vec<String> {
 
 fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
+}
+
+/// A command id as it may stand inside a redaction marker
+/// (`«secret:<name>»`): `%`, `«` and `»` percent-encoded, so an id
+/// that holds the marker's own delimiters can neither close the marker
+/// early nor collide with another id's name.
+fn marker_safe(id: &str) -> String {
+    let mut out = String::with_capacity(id.len());
+    for ch in id.chars() {
+        match ch {
+            '%' => out.push_str("%25"),
+            '«' => out.push_str("%C2%AB"),
+            '»' => out.push_str("%C2%BB"),
+            other => out.push(other),
+        }
+    }
+    out
 }

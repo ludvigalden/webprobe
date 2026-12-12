@@ -51,8 +51,16 @@ host-delivery-missing.ndjson       valid
 host-missing.ndjson                valid
 # stdin held open: the idle bound ends the session
 idle-release.ndjson                valid
+# class 1 is no string
+init-class-type.ndjson             invalid=1 refused=violation
+# a label that is an array is no string
+init-label-type.ndjson             invalid=1 refused=violation
+# a providers entry 2 is no string
+init-providers-entry.ndjson        invalid=1 refused=violation
 # a reservation below the class default is weighed against the class and the host budget: refused with an invalid result, a valid line
 init-refused.ndjson                valid
+# a reserve memory_mib "big" is no whole number
+init-reserve-type.ndjson           invalid=1 refused=violation
 interact-error.ndjson              valid
 interact-steps.ndjson              valid
 interact-trace.ndjson              valid
@@ -64,6 +72,7 @@ late-secret-below-level.ndjson     valid
 # the oversized line is the drive harness's own, inserted before the close; the file's lines are valid
 line-overflow.ndjson               valid
 load-cookies-inline.ndjson         valid
+load-cookies-inline-marker.ndjson  valid
 meters-partition.ndjson            valid
 meters-per-command.ndjson          valid
 # line 3 is not JSON: the reader ends the session protocol-error (exit 6)
@@ -89,6 +98,8 @@ set-rollback.ndjson                valid
 set-scope.ndjson                   valid
 # a 3-byte secret is under the 4-byte floor the schema does not express: an invalid result, a valid line
 set-secret-short.ndjson            valid
+# a set envelope's secret "yes" is no boolean
+set-secret-type.ndjson             invalid=2 refused=violation
 set-secret.ndjson                  valid
 tls-context.ndjson                 valid
 tls-frozen.ndjson                  valid
@@ -97,3 +108,5 @@ tls-init-type.ndjson               invalid=1 refused=violation
 tls-init.ndjson                    valid
 tls-refused.ndjson                 valid
 vacuous.ndjson                     valid
+# a vars names entry 1 is no string
+vars-names-entry.ndjson            invalid=2 refused=violation

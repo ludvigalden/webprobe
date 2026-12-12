@@ -936,6 +936,16 @@ session-tls-refused-full   mode=session doc=tls-refused class=full tls=1 exit=3 
 session-tls-context-full   mode=session doc=tls-context class=full tls=1 exit=0 statuses=pass
 session-tls-frozen-full    mode=session doc=tls-frozen class=full tls=1 exit=3 events=hello,queue,lease,ready,accepted,result,accepted,result,summary statuses=error,pass codes=process-options-frozen
 session-tls-init-type      mode=session doc=tls-init-type exit=6 skip-record events=hello,protocol-error codes=ignore_https_errors
+# The reader types every init, vars and set field the wire contract
+# types: a field of the wrong type is a protocol violation (exit 6)
+# that names the field, never a field read as absent or an entry
+# dropped.
+session-init-class-type      mode=session doc=init-class-type exit=6 skip-record events=hello,protocol-error codes=class
+session-init-label-type      mode=session doc=init-label-type exit=6 skip-record events=hello,protocol-error codes=label
+session-init-providers-entry mode=session doc=init-providers-entry exit=6 skip-record events=hello,protocol-error codes=providers
+session-init-reserve-type    mode=session doc=init-reserve-type exit=6 skip-record events=hello,protocol-error codes=memory_mib
+session-set-secret-type      mode=session doc=set-secret-type exit=6 events=hello,ready,protocol-error codes=secret
+session-vars-names-entry     mode=session doc=vars-names-entry exit=6 events=hello,ready,protocol-error codes=names
 # A named context re-entered with options it did not open with fails
 # that command alone with `context-options-differ`; the next command
 # re-enters it as opened and passes.
@@ -1028,6 +1038,9 @@ session-idle-release-full  mode=session doc=idle-release class=full hold=1 exit=
 # context's jar, and its value reaches neither stream nor the run tree.
 session-load-cookies-inline-light mode=session doc=load-cookies-inline exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline
 session-load-cookies-inline-full  mode=session doc=load-cookies-inline class=full exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline
+# An id holding the redaction marker's own delimiters (« and ») names
+# the jar's secrets percent-encoded, so the value is still redacted.
+session-load-cookies-inline-marker mode=session doc=load-cookies-inline-marker exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-marker-secret-value stdout=(inline
 # W8 pass-through opt-ins, real browser. A declared identity reaches the
 # page's own request, the request of a dedicated worker it starts and
 # the request of a service worker it registers

@@ -131,14 +131,13 @@ bytes). The schema refuses everything the reader refuses for its shape
 refuses on their own (`reset` with `keep_jar: true`, a
 `load_cookies_json` jar that is not a `webprobe-cookie-jar/1` object).
 
-The schema is also stricter than today's reader. The reader ignores or
-defaults several wrongly typed fields instead of refusing them:
-`init.class` (a non-string is `full`), `init.label`, `init.root`,
-`init.level`, `init.providers` entries, the `init.reserve` figures,
-`vars.names` entries and `op.children`. The schema types each of them
-and refuses the line. Validate every command against `#/$defs/in`
-before sending it, so that a mistyped field fails at the host and does
-not run with a default the host never asked for.
+The reader types the same fields the schema types: a wrongly typed
+`init.class`, `init.label`, `init.root`, `init.level`, `init.providers`
+entry, `init.reserve` figure, `vars.names` entry, `op.children` or `set`
+envelope `secret` is a protocol violation (exit 6) that names the
+field, never a field read as absent or an entry dropped. Validate every
+command against `#/$defs/in` before sending it all the same, so that a
+refused line fails at the host and not in the session.
 
 `v` is the integer `1`. The reader refuses a non-integer literal such
 as `1.0`, but the schema cannot: JSON Schema 2020-12 counts `1.0` as
