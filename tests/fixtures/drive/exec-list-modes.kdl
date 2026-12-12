@@ -1,6 +1,7 @@
 // The closed list comparison modes: count-eq over a captured list's
 // length (a DOM match list, a file's lines, and zero over an empty
-// match), contains-any with a scalar and with a list candidate.
+// match, and a list a JSON read holds under a path), contains-any with
+// a scalar and with a list candidate.
 probe "exec-list-modes" {
     class {{CLASS}}
     base "{{BASE}}"
@@ -13,6 +14,9 @@ probe "exec-list-modes" {
         expect "${urls}" contains-any "/two" label="one line names /two"
         read-file "tests/fixtures/drive/data/urls.txt" format=lines as=again
         expect "${urls}" contains-any "${again}" label="a list candidate matches itemwise"
+        read-file "tests/fixtures/drive/data/lists.json" format=json as=data
+        expect "${data.nav.links}" count-eq 3 label="a list under a path counts as a list"
+        expect "${data.nav.links}" contains-any "/three" label="a list under a path matches itemwise"
         list "css=#absent" as=none
         expect "${none}" count-eq 0 label="no match is an empty list"
     }

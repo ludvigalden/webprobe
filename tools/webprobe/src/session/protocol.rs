@@ -319,10 +319,7 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 .get("version")
                 .and_then(Value::as_u64)
                 .ok_or_else(|| "init names no version".to_owned())?,
-            class: object
-                .get("class")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            class: text_of(object, "init", "class")?,
             reserve: match object.get("reserve") {
                 None => None,
                 Some(entry) => {
@@ -330,19 +327,13 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                         .as_object()
                         .ok_or_else(|| "reserve is no object".to_owned())?;
                     Some((
-                        entry.get("memory_mib").and_then(Value::as_u64),
-                        entry.get("cores").and_then(Value::as_u64),
+                        count_of(entry, "init reserve", "memory_mib")?,
+                        count_of(entry, "init reserve", "cores")?,
                     ))
                 }
             },
-            root: object
-                .get("root")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            label: object
-                .get("label")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            root: text_of(object, "init", "root")?,
+            label: text_of(object, "init", "label")?,
             purpose: match object.get("purpose") {
                 None => webprobe_report::Purpose::Check,
                 Some(Value::String(word)) => webprobe_report::Purpose::from_spelling(word)
@@ -351,21 +342,11 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                     })?,
                 Some(_) => return Err("init purpose is no string".to_owned()),
             },
-            providers: object
-                .get("providers")
-                .and_then(Value::as_array)
-                .map(|names| {
-                    names
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default(),
-            level: object
-                .get("level")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
+            providers: match object.get("providers") {
+                None => Vec::new(),
+                Some(names) => texts_of(names, "init providers")?,
+            },
+            level: text_of(object, "init", "level")?,
             timeout_ms: positive_ms(object, "init", "timeout_ms")?,
             idle_timeout_ms: positive_ms(object, "init", "idle_timeout_ms")?,
             ignore_https_errors: match object.get("ignore_https_errors") {
@@ -416,11 +397,11 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                     .collect(),
                 Some(_) => return Err("op args is no object".to_owned()),
             },
-            children: object
-                .get("children")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default(),
+            children: match object.get("children") {
+                None => Vec::new(),
+                Some(Value::Array(children)) => children.clone(),
+                Some(_) => return Err("op children is no array".to_owned()),
+            },
             deadline_ms: positive_ms(object, "op", "deadline_ms")?,
             id,
         },
@@ -433,14 +414,12 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
             id,
         },
         "vars" => In::Vars {
-            names: object
-                .get("names")
-                .and_then(Value::as_array)
-                .ok_or_else(|| "vars names no names".to_owned())?
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
+            names: texts_of(
+                object
+                    .get("names")
+                    .ok_or_else(|| "vars names no names".to_owned())?,
+                "vars names",
+            )?,
             id,
         },
         "close" => In::Close,
@@ -464,6 +443,52 @@ fn positive_ms(
             .map(Some)
             .ok_or_else(|| format!("{command} {key} is not a whole number from 1 to {MS_MAX}")),
     }
+}
+
+/// An optional text field: absent, or a string. Any other type is a
+/// violation, never read as absent.
+fn text_of(
+    object: &serde_json::Map<String, Value>,
+    command: &str,
+    key: &str,
+) -> Result<Option<String>, String> {
+    match object.get(key) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("{command} {key} is no string")),
+    }
+}
+
+/// An optional count: absent, or a whole number, zero or more.
+fn count_of(
+    object: &serde_json::Map<String, Value>,
+    command: &str,
+    key: &str,
+) -> Result<Option<u64>, String> {
+    match object.get(key) {
+        None => Ok(None),
+        Some(value) => value
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("{command} {key} is not a whole number, zero or more")),
+    }
+}
+
+/// An array of strings; an entry of any other type is a violation,
+/// never dropped.
+fn texts_of(value: &Value, what: &str) -> Result<Vec<String>, String> {
+    let entries = value
+        .as_array()
+        .ok_or_else(|| format!("{what} is no array"))?;
+    entries
+        .iter()
+        .map(|entry| {
+            entry
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{what} holds an entry that is no string"))
+        })
+        .collect()
 }
 
 /// The longest any millisecond bound on the wire may be: 24 hours, the
@@ -500,7 +525,11 @@ fn set_of(set: Option<&Value>) -> Result<Vec<(String, String, bool)>, String> {
             Value::Number(number) => (number.to_string(), false),
             Value::Bool(flag) => (flag.to_string(), false),
             Value::Object(envelope) => {
-                let secret = envelope.get("secret").and_then(Value::as_bool) == Some(true);
+                let secret = match envelope.get("secret") {
+                    None => false,
+                    Some(Value::Bool(flag)) => *flag,
+                    Some(_) => return Err(format!("set {name:?} secret is no boolean")),
+                };
                 let text = envelope
                     .get("value")
                     .and_then(Value::as_str)

@@ -1,0 +1,15 @@
+change list-operand-under-path {
+    summary """
+        A list a path names compares under count-eq and contains-any at run time
+        """
+    category fixed
+    impact public
+    touches "tools/webprobe"
+    commit "478eb64641612e63e7e0fb05c490d834afa0ec8f"
+    detail """
+        Vet read a whole reference with a path, such as `${data.nav.links}` from a JSON
+        `read-file`, as the list it names and accepted it under the list modes, but the run
+        rendered it to text and failed the check with `list-compare-mode`. The run now takes
+        the list too; a path that names a scalar or a record keeps its text, as before.
+        """
+}

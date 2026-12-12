@@ -1,0 +1,13 @@
+change eval-awaits-promise {
+    summary "eval awaits a promise on full and refuses one by name on light"
+    category added
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "da693fb556ecae11f770d9503901ae09def920c6"
+    detail """
+        On `class full` an `eval` whose script answers a promise binds what it resolves to,
+        within the step's bound, so a frame-aligned or timer read works. On light, whose
+        layout tripwire stands only while the script runs synchronously, a promise answer
+        is `eval-failed` with a message saying the read runs on class full.
+        """
+}

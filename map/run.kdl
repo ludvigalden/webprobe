@@ -58,8 +58,30 @@ repo webprobe {
         match "^xtask: (?<rule>[a-z]+): (?<message>.*)$"
         match "^xtask: (?<message>.*)$"
     }
-    // The dependency boundary: kdlith from one revision, no path
-    // dependency outside the workspace, no forbidden dependency.
+    // The reader crate is kdlith's output for the schema and never
+    // edited by hand: the check reports any drift from what the kdlith
+    // on PATH generates, and fix regenerates it. Its layout is the
+    // generator's, so rustfmt passes over it.
+    action reader kind=generate tool=core.kdlith {
+        about "Keeps the reader crate generated from the schema"
+        on repo
+        inputs "schema/**" "pkg/rs/webprobe-kdl/**"
+        outputs "pkg/rs/webprobe-kdl/**"
+        check "kdlith" "gen" "schema" "--root" "schema" "--out" "pkg/rs/webprobe-kdl" \
+                "--crate" "webprobe-kdl" "--kdlith-workspace" "schema/webprobe.kdl" "--check" {
+            ok 0
+            findings 1
+            stream stderr
+            parse core.kdlith-diagnostics fixable=#true
+        }
+        run "kdlith" "gen" "schema" "--root" "schema" "--out" "pkg/rs/webprobe-kdl" \
+                "--crate" "webprobe-kdl" "--kdlith-workspace" "schema/webprobe.kdl"
+    }
+    configure rust.rustfmt {
+        except "pkg/rs/webprobe-kdl/**"
+    }
+    // The dependency boundary: kdlith from one source, its main branch,
+    // no path dependency outside the workspace, no forbidden dependency.
     action lockcheck kind=lint {
         about "Checks Cargo.lock against the dependency boundary"
         on repo
@@ -376,6 +398,37 @@ repo webprobe {
         }
         needs rust.build
     }
+    // The managed installs the drive suite launches: chromium, its
+    // headless-shell variant, firefox, webkit and lightpanda, the
+    // builds the manifest pins, put in place by the webprobe just
+    // built. The probe holds where each kind has a current install;
+    // `relmap install --with browser` or `relmap test --with browser
+    // --install` downloads them.
+    action browsers kind=install {
+        about """
+            Installs the managed chromium, headless-shell, firefox, webkit and lightpanda \
+            builds the drive suite launches
+            """
+        on repo
+        attach "tools/webprobe"
+        label browser
+        // Read-only: each kind has a current install with its record,
+        // where the drive suite resolves it, and the listing verifies
+        // that every current names an installed version.
+        check "sh" "-c" """
+            h=${{WEBPROBE_BROWSERS_HOME:-${{XDG_DATA_HOME:-$HOME/.local/share}}/webprobe/browsers}}; \
+            for k in chromium headless-shell firefox webkit lightpanda; do test -f \
+            "$h/$k/current/INSTALL_INFO" || {{ echo "no current $k install under $h" >&2; \
+            exit 1; }}; done; exec "$0" browsers list
+            """ "{capture.build.webprobe}"
+        run "sh" "-c" """
+            set -e; "$0" browsers install; "$0" browsers install --variant headless-shell; \
+            "$0" browsers install --engine firefox; "$0" browsers install --engine webkit; \
+            "$0" browsers install --lightpanda
+            """ "{capture.build.webprobe}"
+        network #true
+        needs rust.build
+    }
     // Real browsers through their managed installs: on request, on a
     // host where `webprobe browsers install` has put them.
     action drive kind=test {
@@ -398,6 +451,6 @@ repo webprobe {
             findings 1
             parse webprobe.cases
         }
-        needs rust.build
+        needs rust.build webprobe.browsers
     }
 }

@@ -12,10 +12,14 @@ probe "shared-jar" {
             wait "css=.signed-in" visible
             cookies as=jar
             cookies "session" as=pc secret=#true
+            // The cookie's place is read apart from the secret record: a
+            // field of a secret is secret, and the host it names would
+            // be redacted from every record that names the origin.
+            cookies "session" as=where
             storage local as=store
             expect "${jar.count}" ge 1 label="the login wrote the jar"
             expect "${pc.value}" contains "token" label="the cookie came back by name"
-            expect "${pc.domain}" contains "localhost" label="bound to the served host"
+            expect "${where.domain}" contains "localhost" label="bound to the served host"
             expect "${store.count}" ge 1 label="the page's storage read back"
         }
         page desk {

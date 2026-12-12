@@ -8,8 +8,11 @@
 // builds natively: no darwin build has been verified
 // (context/profiles/usage/packages/invocation/reference/distribution.md),
 // and the browsers webprobe installs are glibc builds no musl system
-// runs. The es line ships its packages as the source at its tag, which
-// consumers install from git; nothing of it is built.
+// runs. relmap's own release build (`core.release-build`, named by
+// the workflow) packs each archive: `webprobe` at its top level, kept
+// only once it answers `--version` with the release's version. The es
+// line ships its packages as the source at its tag, which consumers
+// install from git; nothing of it is built.
 repo webprobe {
     target github kind=github-release repo="ludvigalden/webprobe"
     artifact webprobe-archive component="tools/webprobe" kind=tarball {
@@ -23,14 +26,5 @@ repo webprobe {
     }
     artifact es-vitest-source component="pkg/es/vitest" kind=source-tag {
         to github
-    }
-
-    // The workflow's release-build: on each runner, the archive of the
-    // runner's own platform, from the release's commit.
-    action dist kind=build tool=core.sh {
-        about "Writes this runner's release archive into RELEASE_DIR"
-        on repo
-        timeout "1h"
-        run "sh" ".github/release/dist.sh"
     }
 }

@@ -353,7 +353,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -477,7 +477,7 @@ checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
 [[package]]
 name = "kdlith-diagnostic"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37#35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37"
+source = "git+https://github.com/ludvigalden/kdlith?branch=main#2459529537c558d47e39bf2fa2339df57ad0a6b5"
 dependencies = [
  "serde",
  "serde_json",
@@ -486,7 +486,7 @@ dependencies = [
 [[package]]
 name = "kdlith-engine"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37#35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37"
+source = "git+https://github.com/ludvigalden/kdlith?branch=main#2459529537c558d47e39bf2fa2339df57ad0a6b5"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-model",
@@ -501,7 +501,7 @@ dependencies = [
 [[package]]
 name = "kdlith-model"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37#35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37"
+source = "git+https://github.com/ludvigalden/kdlith?branch=main#2459529537c558d47e39bf2fa2339df57ad0a6b5"
 dependencies = [
  "kdlith-diagnostic",
  "serde",
@@ -510,7 +510,7 @@ dependencies = [
 [[package]]
 name = "kdlith-parse"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37#35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37"
+source = "git+https://github.com/ludvigalden/kdlith?branch=main#2459529537c558d47e39bf2fa2339df57ad0a6b5"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-model",
@@ -519,7 +519,7 @@ dependencies = [
 [[package]]
 name = "kdlith-runtime"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37#35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37"
+source = "git+https://github.com/ludvigalden/kdlith?branch=main#2459529537c558d47e39bf2fa2339df57ad0a6b5"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-model",
@@ -531,7 +531,7 @@ dependencies = [
 [[package]]
 name = "kdlith-schema-kdl"
 version = "0.3.2"
-source = "git+https://github.com/ludvigalden/kdlith?rev=35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37#35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37"
+source = "git+https://github.com/ludvigalden/kdlith?branch=main#2459529537c558d47e39bf2fa2339df57ad0a6b5"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-engine",
@@ -800,7 +800,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "webprobe-kdl"
-version = "0.3.0"
+version = "0.3.2"
 dependencies = [
  "kdlith-diagnostic",
  "kdlith-engine",

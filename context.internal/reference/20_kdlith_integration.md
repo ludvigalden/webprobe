@@ -16,9 +16,9 @@ only first-party dependency.
   `kdlith-manifest` lists the generator-owned paths and records the
   generator, the crate name and the definition; the generated
   `Cargo.toml` names each kdlith crate `{ workspace = true }`, so the
-  root manifest's git pin is the one source of the kdlith revision.
+  root manifest's git dependency is the one source of kdlith.
 - A schema change regenerates the reader in the same commit, with the
-  kdlith built at the revision the root `Cargo.toml` pins (v0.6.1):
+  kdlith built from main, the branch the root `Cargo.toml` takes it from:
 
   ```sh
   kdlith gen schema --root schema --out pkg/rs/webprobe-kdl \
@@ -26,8 +26,9 @@ only first-party dependency.
   ```
 
   The same command with `--check` writes nothing and reports drift.
-  No action in `map/run.kdl` runs that check today, so it is a manual
-  step.
+  The `webprobe.reader` action runs that check in `relmap check`, and
+  `relmap fix` regenerates. The crate's layout is the generator's, so
+  `rust.rustfmt` passes over `pkg/rs/webprobe-kdl/`.
 - The plan crate reads the reader's typed items and refuses what the
   plan rules exclude. Constraints kdlith cannot express yet — numeric
   `${var}` interpolation, property exclusivity such as a screenshot's
@@ -169,14 +170,15 @@ root. The refusals are `import-escapes-root`, `import-depth`,
 (`IMPORT_MAX_COUNT`, `INCLUDE_MAX_DEPTH`) are in
 `pkg/rs/plan/src/policy.rs`.
 
-## The pin
+## The source
 
-The `kdlith-*` crates are pinned to kdlith v0.6.1 (tag `v0.6.1`, revision
-`35fae7308d3ef7fdbe28c6d2adfadf41d0a19a37`) by git revision of
-`github.com/ludvigalden/kdlith` in the root `Cargo.toml`, and
-`lockcheck` fails unless `Cargo.lock` has exactly that one git source
-at that revision. A bump is a deliberate change that re-runs the fixture suites and
-regenerates the reader. The v0.6.0 and v0.6.1 bumps did not regenerate it: `kdlith gen
---check` reports drift that predates the bump (version stamp, packaging,
-licence and rustfmt layout, none of it changing meaning), which is
-deferred with the licence decision.
+The `kdlith-*` crates come from kdlith's `main` branch (`branch = "main"`
+on `github.com/ludvigalden/kdlith` in the root `Cargo.toml`): the owner's
+repositories always take each other from main, with no pin. `Cargo.lock`
+records the commit main resolved to, and `cargo update -p kdlith-engine`
+moves it to main's head. `lockcheck` fails unless every git dependency in
+the root manifest is kdlith from `main` and `Cargo.lock` holds exactly one
+git source, kdlith's main at a full commit, so a crate that links
+webprobe-vet beside kdlith (loam) builds one kdlith when it names main too.
+Moving the lock re-runs the fixture suites, and `relmap check` reports
+any drift between the reader and what kdlith main generates.

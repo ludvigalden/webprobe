@@ -8,6 +8,10 @@ const CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS: &
     "context", "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix",
 ];
 
+const PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS: &[&str] = &[
+    "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix",
+];
+
 pub(crate) const NODES: &[NodeShape] = &[
     NodeShape::new("http")
         .under(CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
@@ -21,9 +25,11 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(&["extra-headers", "http", "fetch"])
         .ty("Header"),
     NodeShape::new("response")
-        .under(&[
-            "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix",
-        ])
+        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .container()
         .ty("Response"),
+    NodeShape::new("expect-no-request")
+        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .container()
+        .ty("ExpectNoRequest"),
 ];

@@ -1,0 +1,16 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>response json</title>
+  </head>
+  <body>
+    <!-- The fetch answers a JSON file the browser reads back. -->
+    <button id="fetch" type="button">Fetch</button>
+    <script>
+      document.getElementById("fetch").addEventListener("click", function () {
+        fetch("/account.json");
+      });
+    </script>
+  </body>
+</html>

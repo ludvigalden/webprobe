@@ -1,0 +1,16 @@
+change session-reader-types-fields {
+    summary "The session reader refuses every field the wire contract types wrongly"
+    category fixed
+    impact public
+    touches "@repo" "context" "tools/webprobe"
+    commit "846f39665d83fb1099d1591dfe3136aeb977b9b2"
+    detail """
+        A wrongly typed `init.class`, `init.label`, `init.root`, `init.level`, `init.providers`
+        entry, `init.reserve` figure, `vars.names` entry or `op.children`, and a non-boolean
+        `set` envelope `secret`, were ignored or defaulted; each is now a protocol violation
+        (exit 6) naming the field, as the published contract already refused them, and the
+        contract's descriptions say so. A `load_cookies_json` whose command id holds `«`, `»`
+        or `%` names its jar's secrets with those characters percent-encoded, so a name never
+        holds the redaction marker's own delimiters.
+        """
+}

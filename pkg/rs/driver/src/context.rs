@@ -23,6 +23,8 @@ pub struct RouteRule {
     pub status: u64,
     pub body: Vec<u8>,
     pub content_type: Option<String>,
+    /// Only requests of this method match; `None` matches any.
+    pub method: Option<String>,
 }
 
 /// One cookie of the context jar, as a `cookies` read reports it.
@@ -74,6 +76,16 @@ pub struct ResponseRecord {
     pub url: String,
     pub status: u64,
     pub body: String,
+    /// The response's headers as the browser received them, names
+    /// lower-cased; a header the browser folded holds its joined value.
+    pub headers: Vec<(String, String)>,
+}
+
+/// One request an `expect-no-request` watch saw sent.
+#[derive(Clone, Debug)]
+pub struct RequestRecord {
+    pub url: String,
+    pub method: String,
 }
 
 /// A parked page of one context: everything a live page holds, saved
@@ -144,6 +156,11 @@ impl ContextState {
 }
 
 /// The network events a `response` container reads its match from.
+/// The request watch an `expect-no-request` container armed.
+pub(crate) struct RequestWatch {
+    requests: Receiver<Event>,
+}
+
 pub(crate) struct ResponseWatch {
     requests: Receiver<Event>,
     responses: Receiver<Event>,
@@ -314,6 +331,7 @@ impl CdpPage {
         self.current = 0;
         self.current_name = None;
         self.responses = None;
+        self.request_watch = None;
         self.download = None;
         self.popup = None;
         self.frames.clear();
@@ -1094,6 +1112,82 @@ impl CdpPage {
         Ok(())
     }
 
+    /// Arm a request watch on the current page: every request sent
+    /// from here on is judged by the next `watch_requests`.
+    pub(crate) fn arm_requests_impl(&mut self) -> Result<(), PageError> {
+        self.gate(Capability::NetworkEvents)?;
+        let Some(session) = self.session.clone() else {
+            return Err(PageError::Backend(Error::Protocol(
+                "an expect-no-request container with no page".into(),
+            )));
+        };
+        self.request_watch = Some(RequestWatch {
+            requests: session.subscribe("Network.requestWillBeSent"),
+        });
+        Ok(())
+    }
+
+    /// The first request since the arm whose URL matches `pattern`
+    /// (and whose method and type match, when named), waiting up to
+    /// `window` for one; `None` when none was sent. A request already
+    /// sent while the children ran is seen at once.
+    pub(crate) fn watch_requests_impl(
+        &mut self,
+        pattern: &str,
+        method: Option<&str>,
+        kind: Option<&str>,
+        window: Duration,
+    ) -> Result<Option<RequestRecord>, PageError> {
+        let Some(watch) = self.request_watch.take() else {
+            return Err(PageError::Backend(Error::Protocol(
+                "an expect-no-request watch that was never armed".into(),
+            )));
+        };
+        let session = self.page_mut()?.clone();
+        let started = Instant::now();
+        loop {
+            if self.cancel.tripped() {
+                return Err(PageError::Cancelled);
+            }
+            while let Ok(event) = watch.requests.try_recv() {
+                if let Some(theirs) = event.session_id.as_deref()
+                    && theirs != session.session_id.as_str()
+                {
+                    continue;
+                }
+                let url = event
+                    .params
+                    .pointer("/request/url")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                let sent = event
+                    .params
+                    .pointer("/request/method")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                let typed = event
+                    .params
+                    .get("type")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                if !glob_match(pattern, url)
+                    || method.is_some_and(|method| !method.eq_ignore_ascii_case(sent))
+                    || kind.is_some_and(|kind| !kind.eq_ignore_ascii_case(typed))
+                {
+                    continue;
+                }
+                return Ok(Some(RequestRecord {
+                    url: url.to_owned(),
+                    method: sent.to_owned(),
+                }));
+            }
+            if started.elapsed() >= window {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
     /// The first response that matched `pattern` (and `method`, when
     /// named) since the arm, with its body read back. The children that
     /// trigger the request return before the response lands, so the
@@ -1215,10 +1309,26 @@ impl CdpPage {
                 } else {
                     text.to_owned()
                 };
+                let mut headers: Vec<(String, String)> = event
+                    .params
+                    .pointer("/response/headers")
+                    .and_then(Json::as_object)
+                    .map(|map| {
+                        map.iter()
+                            .filter_map(|(name, value)| {
+                                value
+                                    .as_str()
+                                    .map(|value| (name.to_ascii_lowercase(), value.to_owned()))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                headers.sort();
                 return Ok(ResponseRecord {
                     url: url.to_owned(),
                     status,
                     body: decoded,
+                    headers,
                 });
             }
             if started.elapsed() >= timeout {
@@ -1453,11 +1563,25 @@ fn spawn_router(session: Session, rules: Arc<Mutex<Vec<RouteRule>>>) {
                 .pointer("/request/url")
                 .and_then(Json::as_str)
                 .unwrap_or_default();
+            let method = event
+                .params
+                .pointer("/request/method")
+                .and_then(Json::as_str)
+                .unwrap_or_default();
+            // The latest rule that matches wins, so a later `route` for
+            // the same pattern replaces the answer an earlier one gave.
             let matched = rules
                 .lock()
                 .unwrap()
                 .iter()
-                .find(|rule| glob_match(&rule.pattern, url))
+                .rev()
+                .find(|rule| {
+                    glob_match(&rule.pattern, url)
+                        && rule
+                            .method
+                            .as_deref()
+                            .is_none_or(|wanted| wanted.eq_ignore_ascii_case(method))
+                })
                 .cloned();
             let answer = match &matched {
                 None => session.call("Fetch.continueRequest", json!({ "requestId": id })),

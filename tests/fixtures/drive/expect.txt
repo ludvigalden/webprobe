@@ -489,6 +489,10 @@ exec-network-full                 mode=exec doc=network class=full exit=0 serves
 # leaves the marker untouched.
 exec-network-light                mode=exec doc=network exit=0 serves=1
 exec-route-abort-light            mode=exec doc=route-abort-light exit=0 serves=1
+# One endpoint through several mocked answers: the latest matching
+# route wins, `body=` fulfils inline, and `method=` filters.
+exec-route-sequence-light         mode=exec doc=route-sequence exit=0 serves=1
+exec-route-sequence-full          mode=exec doc=route-sequence class=full exit=0 serves=1
 # A route's body-file is read at vet, before the lease: run.json records
 # its path and digest, and the route fulfils the bytes vet read.
 exec-route-body-digest            mode=exec doc=network class=full exit=0 serves=1 run-json="path":"tests/fixtures/drive/data/route-body.js","sha256":"22832a5b0429c5a5c1351ce5d7d621534cf522e4d53a05edfea436036abee46f"
@@ -496,6 +500,17 @@ exec-route-body-digest            mode=exec doc=network class=full exit=0 serves
 # and an empty body from its headers, never infra exit 4.
 exec-response-empty-light         mode=exec doc=response-empty exit=0 serves=1
 exec-response-empty-full          mode=exec doc=response-empty class=full exit=0 serves=1
+# A response read-back binds the browser's headers (lower-case names)
+# and a JSON body's fields, as `http` does.
+exec-response-headers-light       mode=exec doc=response-headers exit=0 serves=1
+exec-response-headers-full        mode=exec doc=response-headers class=full exit=0 serves=1
+# `expect-no-request` is a counted check: a filled honeypot sends no
+# POST and a client-side address change loads no document, while an
+# empty honeypot's POST fails the check and is named.
+exec-no-request-light             mode=exec doc=no-request exit=0 serves=1 records=expect-no-request:14|ok,expect-no-request:19|ok
+exec-no-request-full              mode=exec doc=no-request class=full exit=0 serves=1 records=expect-no-request:14|ok,expect-no-request:19|ok
+exec-no-request-fail-light        mode=exec doc=no-request-fail exit=1 serves=1 records=expect-no-request:11|FAIL
+exec-no-request-fail-full         mode=exec doc=no-request-fail class=full exit=1 serves=1 records=expect-no-request:11|FAIL
 # The http capture widening over the run's own served origin: a 404 is
 # a captured record, never the http-failed error, and the response
 # headers ride the capture namespace.
@@ -619,6 +634,10 @@ exec-list-modes-full              mode=exec doc=list-modes class=full exit=0 pag
 exec-list-mode-misuse-light       mode=exec doc=list-mode-misuse exit=3 codes=list-compare-mode page=list-modes.html
 exec-count-expected-invalid-light mode=exec doc=count-expected-invalid exit=3 codes=count-expected-invalid page=list-modes.html
 exec-list-operand-required-light  mode=exec doc=list-operand-required exit=3 codes=list-operand-required page=list-modes.html
+# `each` over JSON a read holds: an array of objects as records whose
+# fields address, an object as its key and value entries.
+exec-each-json-light              mode=exec doc=each-json exit=0 page=list-modes.html
+exec-each-json-full               mode=exec doc=each-json class=full exit=0 page=list-modes.html
 exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot.html
 # The emulation and screenshot parity verbs: text-zoom is the
 # injected-sheet form — a rem-sized box doubles at 200%, survives a
@@ -661,6 +680,13 @@ exec-eval-full                    mode=exec doc=eval class=full exit=0 elisions=
 exec-eval-light                   mode=exec doc=eval-light class=light exit=0 elisions=eval_uses:3
 exec-eval-large-full              mode=exec doc=eval-large class=full exit=3 codes=eval-result-too-large elisions=eval_uses:1
 exec-eval-slow-full               mode=exec doc=eval-slow class=full exit=3 codes=step-timeout elisions=eval_uses:1
+# A promise answer: full awaits it within the bound (a timer and a
+# frame-aligned read bind what they resolve to; a rejection is the
+# script's failure); light refuses it by name, as its tripwire stands
+# only while the script runs synchronously.
+exec-eval-async-full               mode=exec doc=eval-async class=full exit=0 elisions=eval_uses:2
+exec-eval-async-reject-full        mode=exec doc=eval-async-reject class=full exit=3 codes=eval-failed elisions=eval_uses:1
+exec-eval-async-light              mode=exec doc=eval-async-light class=light exit=3 codes=eval-failed elisions=eval_uses:1
 # An eval script interpolates like any template: a bound reference
 # splices into the delivered text (inside a template literal too —
 # substitution happens before the page parses the script), while a `$`
@@ -936,6 +962,16 @@ session-tls-refused-full   mode=session doc=tls-refused class=full tls=1 exit=3 
 session-tls-context-full   mode=session doc=tls-context class=full tls=1 exit=0 statuses=pass
 session-tls-frozen-full    mode=session doc=tls-frozen class=full tls=1 exit=3 events=hello,queue,lease,ready,accepted,result,accepted,result,summary statuses=error,pass codes=process-options-frozen
 session-tls-init-type      mode=session doc=tls-init-type exit=6 skip-record events=hello,protocol-error codes=ignore_https_errors
+# The reader types every init, vars and set field the wire contract
+# types: a field of the wrong type is a protocol violation (exit 6)
+# that names the field, never a field read as absent or an entry
+# dropped.
+session-init-class-type      mode=session doc=init-class-type exit=6 skip-record events=hello,protocol-error codes=class
+session-init-label-type      mode=session doc=init-label-type exit=6 skip-record events=hello,protocol-error codes=label
+session-init-providers-entry mode=session doc=init-providers-entry exit=6 skip-record events=hello,protocol-error codes=providers
+session-init-reserve-type    mode=session doc=init-reserve-type exit=6 skip-record events=hello,protocol-error codes=memory_mib
+session-set-secret-type      mode=session doc=set-secret-type exit=6 events=hello,ready,protocol-error codes=secret
+session-vars-names-entry     mode=session doc=vars-names-entry exit=6 events=hello,ready,protocol-error codes=names
 # A named context re-entered with options it did not open with fails
 # that command alone with `context-options-differ`; the next command
 # re-enters it as opened and passes.
@@ -1028,6 +1064,9 @@ session-idle-release-full  mode=session doc=idle-release class=full hold=1 exit=
 # context's jar, and its value reaches neither stream nor the run tree.
 session-load-cookies-inline-light mode=session doc=load-cookies-inline exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline
 session-load-cookies-inline-full  mode=session doc=load-cookies-inline class=full exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-jar-secret-value stdout=(inline
+# An id holding the redaction marker's own delimiters (« and ») names
+# the jar's secrets percent-encoded, so the value is still redacted.
+session-load-cookies-inline-marker mode=session doc=load-cookies-inline-marker exit=0 events=hello,ready,accepted,step,result,accepted,result,summary statuses=pass,pass secret=inline-marker-secret-value stdout=(inline
 # W8 pass-through opt-ins, real browser. A declared identity reaches the
 # page's own request, the request of a dedicated worker it starts and
 # the request of a service worker it registers

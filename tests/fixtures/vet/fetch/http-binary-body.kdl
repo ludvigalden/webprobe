@@ -1,0 +1,10 @@
+// A binary answer binds no `body`: reading it is the unset reference,
+// named, never the bytes decoded lossily.
+probe "http-binary-body" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/bytes" as=answer
+        expect "${answer.body}" contains "PDF"
+    }
+}

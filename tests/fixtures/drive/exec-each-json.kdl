@@ -1,0 +1,18 @@
+// `each` over data a read holds: an array of objects iterates as
+// records whose fields address (`${icon.src}`), and an object iterates
+// as its entries, in key order, each a `key` and a `value`.
+probe "exec-each-json" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "list-modes.html"
+        read-file "tests/fixtures/drive/data/routes.json" format=json as=site
+        each "${site.icons}" as=icon limit=4 {
+            expect "${icon.src}" matches "^/[a-z]+\\.png$" label="an icon field addresses"
+        }
+        each "${site.routes}" as=route limit=4 {
+            expect "${route.key}" matches "^(about|home)$" label="a route entry's key addresses"
+            expect "${route.value}" matches "^/" label="a route entry's value addresses"
+        }
+    }
+}

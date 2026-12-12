@@ -1221,14 +1221,14 @@ fn spelled(set: Capabilities) -> String {
         .join(", ")
 }
 
-/// A reporting assertion's site; a loop's `until` judges too, since a
-/// held one records a check and an exhausted one errors. `retry-until`
-/// always holds its `until`.
+/// A reporting assertion's site, `expect-no-request` among them; a
+/// loop's `until` judges too, since a held one records a check and an
+/// exhausted one errors. `retry-until` always holds its `until`.
 fn is_check_site(forest: &Forest<'_>, at: At) -> bool {
     let node = forest.node(at);
     match node.name.as_str() {
         "expect" | "expect-fields" | "expect-focused" | "expect-ordered" | "expect-same-set"
-        | "retry-until" => true,
+        | "expect-no-request" | "retry-until" => true,
         "repeat" => node
             .children
             .iter()

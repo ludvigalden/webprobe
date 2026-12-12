@@ -1309,6 +1309,24 @@ impl BrowserDriver for EnginePage {
         ))
     }
 
+    fn arm_requests(&mut self) -> Result<(), PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
+    fn watch_requests(
+        &mut self,
+        _pattern: &str,
+        _method: Option<&str>,
+        _kind: Option<&str>,
+        _window: Duration,
+    ) -> Result<Option<crate::context::RequestRecord>, PageError> {
+        Err(PageError::CapabilityRefused(
+            Capability::NetworkEvents.spelling(),
+        ))
+    }
+
     fn arm_download(&mut self, _dir: std::path::PathBuf) -> Result<(), PageError> {
         Err(PageError::CapabilityRefused(
             Capability::Downloads.spelling(),

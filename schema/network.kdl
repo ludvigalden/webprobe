@@ -34,6 +34,19 @@ schema webprobe version="2" {
             field save-body Bool {
                 fallback #false
             }
+            // `redirect=manual`: the first answer is the step's, a 3xx
+            // with its `Location` included, instead of the one the
+            // transport lands on after following it.
+            field redirect Redirect {
+                fallback follow
+            }
+        }
+
+        // How an `http` step treats a redirect: `follow` (at most five
+        // hops, the default) or `manual` (the first answer binds).
+        enum Redirect {
+            member follow
+            member manual
         }
 
         // `fetch "<url>" as=<name>`: a GET whose body is written to the
@@ -67,6 +80,29 @@ schema webprobe version="2" {
             field pattern Template
             field method "optional<Method>"
         }
+
+        // `expect-no-request "<pattern>"`: a counted check that no
+        // request matching the pattern (and `method`, and `type`, when
+        // written) is sent while the children run and for `within-ms`
+        // after them.
+        object ExpectNoRequest {
+            field label "optional<Label>"
+            field pattern Template
+            field method "optional<Method>"
+            field type "optional<RequestType>"
+            field within-ms "optional<U64>"
+        }
+
+        // The kind of request the browser reports it sending.
+        enum RequestType {
+            member document
+            member xhr
+            member fetch
+            member script
+            member stylesheet
+            member image
+            member font
+        }
     }
 
     node http role=record type=Http {
@@ -94,6 +130,7 @@ schema webprobe version="2" {
         // `save-body=#true`: the answer's body is written to the run
         // tree as a declared artifact, redacted. Off unless written.
         field save-body property=save-body
+        field redirect property=redirect
         children header
     }
 
@@ -128,6 +165,44 @@ schema webprobe version="2" {
         field show property=show
         field pattern arg=0
         field method property=method
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children load-cookies
+        children extra-headers
+        children route
+    }
+
+    node expect-no-request role=container type=ExpectNoRequest {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field pattern arg=0
+        field method property=method
+        field type property=type
+        field within-ms property=within-ms
         children goto
         children reload
         children back

@@ -1,0 +1,11 @@
+// A promise the script answers that rejects is the script's failure,
+// named as any thrown exception is.
+probe "exec-eval-async-reject" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        eval "Promise.reject(new Error('refused'))" as=never reason="a rejected promise"
+        expect "${never}" eq "1"
+    }
+}

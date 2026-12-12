@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type, union_type};
 
-use super::{HostPath, KeyChord, Label, Locator, Template};
+use super::{HostPath, KeyChord, Label, Locator, Method, Template};
 
 enum_type! {
     exhaustive;
@@ -323,7 +323,9 @@ object_type! {
         "action" => action: RouteAction,
         "status" => status: ::core::option::Option<u64>,
         "body-file" => body_file: ::core::option::Option<HostPath>,
+        "body" => body: ::core::option::Option<Template>,
         "content-type" => content_type: ::core::option::Option<String>,
+        "method" => method: ::core::option::Option<Method>,
     }
 }
 

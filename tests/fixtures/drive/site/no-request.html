@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>no request</title>
+  </head>
+  <body>
+    <!-- A contact form with a honeypot: Send POSTs to /api/contact only
+         while the hidden field is empty. "Local" moves the address with
+         history.pushState, a client-side step that loads no document. -->
+    <form id="contact">
+      <input id="hp" name="website" type="text">
+      <button id="send" type="button">Send</button>
+    </form>
+    <button id="local" type="button">Local</button>
+    <p id="out">none</p>
+    <script>
+      document.getElementById("send").addEventListener("click", function () {
+        if (document.getElementById("hp").value !== "") {
+          document.getElementById("out").textContent = "held";
+          return;
+        }
+        fetch("/api/contact", { method: "POST", body: "hello" }).then(function (answer) {
+          document.getElementById("out").textContent = "sent " + answer.status;
+        });
+      });
+      document.getElementById("local").addEventListener("click", function () {
+        history.pushState({}, "", "local.html");
+        document.getElementById("out").textContent = "moved";
+      });
+    </script>
+  </body>
+</html>

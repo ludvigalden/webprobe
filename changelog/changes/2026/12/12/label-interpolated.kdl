@@ -1,0 +1,12 @@
+change label-interpolated {
+    summary "A step's label takes its references' values when it runs"
+    category changed
+    impact public
+    touches "context" "tools/webprobe"
+    commit "da693fb556ecae11f770d9503901ae09def920c6"
+    detail """
+        A `label`'s `${…}` references resolve at run time, so a check inside a loop names
+        its item; a reference that does not resolve stays as written and never fails the
+        step.
+        """
+}

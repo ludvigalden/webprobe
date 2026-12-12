@@ -1,0 +1,26 @@
+// `expect-no-request` holds where no matching request is sent while
+// its children run and for its window after: a filled honeypot keeps
+// the form's POST from leaving, and a client-side address change loads
+// no document. Each block is one counted check.
+probe "no-request" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        route "**/api/contact" fulfill status=200 body="ok"
+        page {
+            goto "no-request.html"
+            fill "css=#hp" "a-bot"
+            expect-no-request "**/api/contact" method=POST within-ms=500 label="a filled honeypot sends nothing" {
+                click "css=#send"
+            }
+            text "css=#out" as=held
+            expect "${held}" eq "held"
+            expect-no-request "**" type=document within-ms=300 label="a client-side step loads no document" {
+                click "css=#local"
+            }
+            text "css=#out" as=moved
+            expect "${moved}" eq "moved"
+        }
+    }
+}

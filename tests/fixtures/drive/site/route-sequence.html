@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>route sequence</title>
+  </head>
+  <body>
+    <!-- Each click POSTs to an endpoint the document routes, and the
+         page shows the click's number, the answer's status and its text: the routes alone
+         decide what it reads, as no such file is served. -->
+    <button id="send" type="button">Send</button>
+    <p id="out">none</p>
+    <script>
+      var sent = 0;
+      document.getElementById("send").addEventListener("click", function () {
+        var n = ++sent;
+        fetch("/api/state", { method: "POST" }).then(function (answer) {
+          return answer.text().then(function (text) {
+            document.getElementById("out").textContent = n + " " + answer.status + " " + text;
+          });
+        });
+      });
+    </script>
+  </body>
+</html>
