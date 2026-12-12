@@ -1,0 +1,17 @@
+change es-accepts-its-binary {
+    summary "The es packages accept the 0.3 binary and install from git by path"
+    category fixed
+    impact public
+    touches "pkg/es/core" "pkg/es/vitest" "tools/xtask"
+    commit "65c8f0c1bd9b17af5c5c3737edc25c48792c79d7"
+    detail """
+        `webprobe-core` refused every released binary: its supported range was still \
+        `^0.1` at es-v0.3.0, and no 0.1 binary is installable. The range is now \
+        `^0.3`, the binary released beside it, and the new `webprobe.esrange` lint \
+        fails when the range no longer covers the version in `Cargo.toml`, so the two \
+        lines cannot drift apart again. `webprobe-vitest` depended on core through \
+        `workspace:*`, which no git install resolves; it now takes core as a peer at \
+        the same release's exact version, so both packages install from a tag with \
+        `#es-v<version>&path:pkg/es/<name>` and no overrides.
+        """
+}
