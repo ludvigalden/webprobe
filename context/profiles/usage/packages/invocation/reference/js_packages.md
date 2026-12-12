@@ -13,20 +13,31 @@ npm names below are reserved for a future publishing plan.
 ## Installing the private packages
 
 Until publishing is scheduled, consumers install the packages
-directly from the webprobe repository. The package-manager posture
-measured across the consumer corpus: the pnpm-workspace consumers
-(`packageManager` pnpm, private workspaces) add them as a git
-dependency (`pnpm add @ludvigalden/webprobe-core
-github:ludvigalden/webprobe#<tag>`) or link a local checkout
-(`pnpm link` / `link:` in dev) while iterating; the npm-based
-consumer uses the same git dependency spelling (`npm install
-github:ludvigalden/webprobe#<tag>`) or `npm link`. No consumer
-registry is required and nothing is published.
+directly from the webprobe repository, at an `es-v<version>` tag, each
+by its path in the repository (the root is the Cargo workspace and has
+no `package.json`):
 
-`@ludvigalden/webprobe-vitest` carries `vitest` as a peer dependency:
-the consumer's own vitest install runs the suites. The packages ship
-TypeScript source (their `exports` map points at `src/*.ts`), so the
-consumer's test transform compiles them; there is no build step.
+```sh
+pnpm add \
+  "@ludvigalden/webprobe-core@github:ludvigalden/webprobe#es-v<version>&path:pkg/es/core" \
+  "@ludvigalden/webprobe-vitest@github:ludvigalden/webprobe#es-v<version>&path:pkg/es/vitest"
+```
+
+`@ludvigalden/webprobe-vitest` takes `@ludvigalden/webprobe-core` and
+`vitest` as peer dependencies: the consumer installs core beside it, at
+the same tag (the peer range is that tag's exact version), and its own
+vitest runs the suites. While iterating, a consumer may link a local
+checkout instead (`pnpm link` / `link:` in dev). No consumer registry
+is required and nothing is published.
+
+The packages ship TypeScript source (their `exports` map points at
+`src/*.ts`), so the consumer's test transform compiles them; there is
+no build step.
+
+Each `es` release accepts the binary of the `webprobe` release beside
+it: `SUPPORTED_BINARY_RANGE` (`^0.3` today) is one minor line of the
+binary, and the `webprobe.esrange` lint fails when it no longer covers
+the version in `Cargo.toml`.
 
 ## Finding the binary
 
