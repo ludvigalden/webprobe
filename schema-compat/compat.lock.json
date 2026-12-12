@@ -105,7 +105,9 @@
       "append-option-orphan",
       "append-owner-split",
       "secret-reference",
-      "secret-source-undeclared"
+      "secret-source-undeclared",
+      "fetch-max-bytes-range",
+      "secret-timeout-zero"
     ],
     "report-codes": [
       "locator-zero 3 final",
@@ -202,7 +204,10 @@
       "append-overflow 3 final",
       "secret-unresolved 3 final",
       "secret-unreachable 4 retry",
-      "secret-timeout 4 retry"
+      "secret-timeout 4 retry",
+      "fetch-too-large 3 final",
+      "fetch-incomplete 3 retry",
+      "secret-malformed 3 final"
     ]
   },
   "contracts": {
@@ -2422,6 +2427,7 @@
     "extract-only.kdl": "sha256:8981f3f99aa7ff0bb87fb445cb2549456b2b2d9a14184e071fc5c3b51d4f3d32",
     "extract-screenshot-only.kdl": "sha256:f1932b94847d1cdf9a146ddeef0dd61d7fefda470fe7e0bf2148157149e6b5b0",
     "extract-with-check.kdl": "sha256:4f4fd6cbeba49e1743790a2fc581e978001391f441766ffeb6c8557cb704fffc",
+    "fetch-file.kdl": "sha256:4b86c2edc55f320a340c15f9dcab554d3eda2807f12103d76cff3ce9aaa3c295",
     "frags/extract-grab.kdl": "sha256:55cdc9cb10f00c03d76916bfb333db46667cafae912e8e03af837f3457b6db9b",
     "frags/sign-in.kdl": "sha256:2ff9905d224c3bdf0a3109054069d5a683cd268e0cd55e60ac03024b50fa1f92",
     "frame-box.kdl": "sha256:c435b69dfa52fe287b0ca42cf08ae26e2144f5e68c48148c917da1acab2db15f",
@@ -2495,6 +2501,7 @@
     "archive-scrape.kdl 0 - stdout=\"class light (declared)\"",
     "append-pages.kdl 0 -",
     "extract-only.kdl 0 - stdout=\"class light (declared)\"",
+    "fetch-file.kdl 0 -",
     "extract-capture-in-branch.kdl 0 -",
     "extract-capture-via-include.kdl 0 - stdout=\"1 imports\"",
     "extract-with-check.kdl 0 - stdout=\"1 check sites\"",

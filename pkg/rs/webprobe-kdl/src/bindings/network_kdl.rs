@@ -4,16 +4,21 @@
 
 use kdlith_engine::NodeShape;
 
+const CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS: &[&str] = &[
+    "context", "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame", "matrix",
+];
+
 pub(crate) const NODES: &[NodeShape] = &[
     NodeShape::new("http")
-        .under(&[
-            "context", "page", "group", "if", "else", "each", "repeat", "fragment", "in-frame",
-            "matrix",
-        ])
+        .under(CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()
         .ty("Http"),
+    NodeShape::new("fetch")
+        .under(CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .record()
+        .ty("Fetch"),
     NodeShape::new("header")
-        .under(&["extra-headers", "http"])
+        .under(&["extra-headers", "http", "fetch"])
         .ty("Header"),
     NodeShape::new("response")
         .under(&[

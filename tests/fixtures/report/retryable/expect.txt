@@ -70,4 +70,6 @@ error-http-status-429.outcome                      3  http-failed               
 error-source-unavailable-transport.outcome         3  source-unavailable                 retryable=true
 error-source-unavailable-missing.outcome           3  source-unavailable                 retryable=false
 error-secret-unresolved.outcome                    3  secret-unresolved                   retryable=false
+error-fetch-too-large.outcome                      3  fetch-too-large                      retryable=false
+error-fetch-incomplete.outcome                     3  fetch-incomplete                       retryable=true
 error-secret-malformed.outcome                     3  secret-malformed                      retryable=false

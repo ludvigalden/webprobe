@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"fetch-twice","level":"trace"}
+{"v":1,"id":"c2","type":"run","kdl":"http GET \"{origin}/zero\" as=a save-body=#true\nfetch \"{origin}/bytes\" as=first\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c3","type":"run","kdl":"http GET \"{origin}/sentinel\" as=b save-body=#true\nfetch \"{origin}/crlf\" as=second\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"close"}

@@ -77,6 +77,16 @@ pub(crate) struct Run {
     /// armed at the lease grant, the walk aborts at its next step
     /// boundary and the outer boundary flips the verdict.
     pub(crate) run_deadline: bool,
+    /// When `run_deadline` trips, so a step blocked on the network can
+    /// shorten its own transport timeouts to end there; `None` when the
+    /// document named no `run-ms`.
+    pub(crate) run_deadline_at: Option<std::time::Instant>,
+    /// A file a step is writing under a name no record holds yet, as
+    /// `net/fetch-0001.body.partial`. A signal ends the run wherever its
+    /// thread stands, so the watcher removes these before it records the
+    /// interrupt; the step that wrote one unregisters it, and removes it,
+    /// on every exit of its own.
+    pub(crate) partials: Vec<PathBuf>,
     /// The cancellation cell every abort source trips beside its
     /// boundary flag: an armed driver wait returns within one poll
     /// slice of a trip instead of at the wait's own deadline. Reset
@@ -143,6 +153,8 @@ pub(crate) fn install() -> Result<Shared, String> {
         provider_answer: None,
         session_deadline: false,
         run_deadline: false,
+        run_deadline_at: None,
+        partials: Vec::new(),
         cancel: webprobe_driver::Cancel::new(),
         finished: false,
         meters: crate::meters::State::default(),
@@ -282,6 +294,11 @@ fn interrupt(shared: &Shared, signal: Signal) {
     let mut run = watcher_lock(shared);
     if run.finished {
         return;
+    }
+    // A file still being written names no record: it goes before the
+    // tree is recorded, so what the interrupt lists is what stands.
+    for partial in std::mem::take(&mut run.partials) {
+        let _ = fs::remove_file(partial);
     }
     let mut messages = release(&mut run);
     crate::lease::fold_fault(&mut run);

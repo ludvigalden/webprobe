@@ -1,0 +1,13 @@
+// One file by reference under a small ceiling: the same fetch as
+// `fetch.kdl` with `max-bytes` raised by nothing and lowered to 1 MiB,
+// so an answer past it is refused without downloading 128 MiB.
+probe "fetch-capped" {
+    class light
+    purpose extract \
+            reason="fetch fixture: one file under a small ceiling, no assertion"
+    param origin "http://127.0.0.1:9"
+    param path "/bytes"
+    context site {
+        fetch "${origin}${path}" as=file max-bytes=1048576
+    }
+}

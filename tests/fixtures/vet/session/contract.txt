@@ -37,3 +37,5 @@ secret-guillemets.ndjson    valid
 # a segment that names a secret by reference: a run line like any other
 secret-marker-name.ndjson   valid
 secret-reference.ndjson     valid
+# two segments that each save a body and fetch a file over one run tree
+fetch-twice.ndjson          valid

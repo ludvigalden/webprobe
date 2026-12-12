@@ -1,0 +1,10 @@
+# Two segments of one session, each saving an `http` body and fetching
+# a file over the same run tree. Every segment counts bodies from one
+# again; a number no earlier body holds is what the later one takes, so
+# `run-file=` finds four files where each is the body its own record
+# names — a later segment's body never overwrites an earlier one's.
+statuses pass,pass
+step#1 node="http"
+step#2 node="fetch"
+step#4 node="http"
+step#5 node="fetch"

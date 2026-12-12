@@ -100,4 +100,5 @@ append-option-orphan           refusals/append-option-orphan.kdl
 append-owner-split             refusals/append-owner-split.kdl
 secret-reference               secrets/reference-none.kdl
 secret-source-undeclared       secrets/source-undeclared.kdl
+fetch-max-bytes-range          fetch/fetch-max.kdl
 secret-timeout-zero            secrets/run-op-zero.kdl

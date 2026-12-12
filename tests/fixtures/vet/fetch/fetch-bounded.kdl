@@ -1,0 +1,14 @@
+// One file under the step's own bound: `timeout-ms=1000` is one budget
+// for the whole exchange — the connection, the wait for the answer's
+// head and the body — so an origin that answers late or never ends the
+// step at the bound. The path is a param: `/late` answers after four
+// seconds and `/hang` never.
+probe "fetch-bounded" {
+    class light
+    purpose extract reason="fetch fixture: one file under a one-second bound"
+    param origin "http://127.0.0.1:9"
+    param path "/hang"
+    context site {
+        fetch "${origin}${path}" as=file timeout-ms=1000
+    }
+}

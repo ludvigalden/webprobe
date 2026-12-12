@@ -1,0 +1,14 @@
+// The `http` step under its own bound: `timeout-ms=1000` covers the
+// wait for the answer's head as it covers the body, so an origin that
+// accepts the request and never answers ends the step at the bound.
+// The path is a param: `/late` answers after four seconds, `/hang`
+// never.
+probe "http-bounded" {
+    class light
+    param origin "http://127.0.0.1:9"
+    param path "/hang"
+    context site {
+        http GET "${origin}${path}" as=answer timeout-ms=1000
+        expect "${answer.status}" eq "200"
+    }
+}

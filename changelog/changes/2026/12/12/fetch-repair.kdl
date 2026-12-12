@@ -1,0 +1,31 @@
+change fetch-repair {
+    summary """
+        Make the fetch step keep its session on its site, bound every wait and judge \
+        the body's length
+        """
+    category fixed
+    impact public
+    touches "@repo" "context" "context.internal" "tests/tools/webprobe-fixtures" \
+            "tools/webprobe"
+    commit "001dd171291bdb784366fa54c01a4014e7900798"
+    commit "4293eeee6acf0cf37d44c18663bc13e920ed6467"
+    detail """
+        The `fetch` step walked its redirects through the transport, which dropped the \
+        jar's cookie and `Authorization` on every redirect, a same-host one included, \
+        and carried the other `header` children to another host. It now walks its five \
+        redirects itself: cookies and `Authorization` follow a redirect to the same \
+        host or one of its subdomains, the other headers one to the same host only, \
+        nothing follows one to another host, and the step's record names what a \
+        redirect dropped. Neither `timeout-ms` nor `timeout run-ms` bounded the wait \
+        for the answer's head, so an origin that accepted and never answered hung the \
+        run. The step's bound now covers the whole exchange, the run's budget cuts the \
+        step where it stands, a body is named only once a record names it, and a \
+        signal mid-body leaves no partial file. A declared `Content-Length` past the \
+        ceiling is refused before a byte is read, and the declared count is held \
+        against what arrived. In a session a later segment overwrote an earlier \
+        segment's file; bodies now take the first number no earlier body holds, the \
+        `http` step's saved bodies too. Only a 200 is a file, and a body the \
+        connection alone delimits is saved with its record saying its length is not \
+        verified. The `http` step's wait for the answer's head is bounded as well.
+        """
+}

@@ -1,0 +1,15 @@
+// One file whose end only the connection declares: `/close` answers
+// with neither a length nor chunking. The file is the body as served
+// and the record says its length is not verified. The path is a param,
+// so the same document serves every framing the stub server has.
+probe "fetch-framing" {
+    class light
+    purpose extract \
+            reason="fetch fixture: one file, its framing printed, no assertion"
+    param origin "http://127.0.0.1:9"
+    param path "/close"
+    context site {
+        fetch "${origin}${path}" as=file
+        print "framing=${file.framing}"
+    }
+}

@@ -57,7 +57,7 @@ const PAGELESS: &[&str] = &[
 ];
 
 /// What may also stand in such a matrix inside a context.
-const CONTEXT_BODY: &[&str] = &["expect", "expect-fields", "http", "cookies"];
+const CONTEXT_BODY: &[&str] = &["expect", "expect-fields", "http", "fetch", "cookies"];
 
 pub(super) fn check(lowering: &mut Lowering<'_, '_>, header: &Header) {
     for (at, item) in lowering.items() {
@@ -318,6 +318,7 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
             at,
             "`save-body=#true` on a `secret=#true` request would persist a body that is a secret whole; mark the secrets inside it instead".to_owned(),
         ),
+        Item::Fetch(fetch) => fetch_form(lowering, at, fetch),
         Item::Let(binding) | Item::Set(binding)
             if binding.secret && !interpolates(&binding.value) =>
         {
@@ -345,6 +346,23 @@ fn secret_form(lowering: &mut Lowering<'_, '_>, at: At, secret: &webprobe_kdl::t
     }
     if let Err(why) = crate::secret::parse(secret.reference.as_str()) {
         lowering.refuse(Code::SecretReference, at, why);
+    }
+}
+
+/// A `fetch` names a ceiling a document may raise it to: above the
+/// plan's, the body is not a file this run was meant to keep.
+fn fetch_form(lowering: &mut Lowering<'_, '_>, at: At, fetch: &webprobe_kdl::types::Fetch) {
+    if let Some(max_bytes) = fetch.max_bytes
+        && max_bytes > crate::policy::FETCH_MAX_BYTES_CEILING
+    {
+        lowering.refuse(
+            Code::FetchMaxBytesRange,
+            at,
+            format!(
+                "`fetch` names `max-bytes={max_bytes}`, above the {} a document may raise it to",
+                crate::policy::FETCH_MAX_BYTES_CEILING
+            ),
+        );
     }
 }
 
@@ -599,7 +617,7 @@ fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
         "expect" | "if" | "until" | "is" => comparison(lowering, at),
         "wait-url" => url_op(lowering, at),
         "matrix" => dead_axes(lowering, at),
-        "http" => relative_http(lowering, header, at),
+        "http" | "fetch" => relative_http(lowering, header, at),
         _ => {}
     }
     pageless(lowering, at);
@@ -819,10 +837,13 @@ fn relative_http(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
     if header.has_base || parent_name(lowering, at).as_deref() != Some("context") {
         return;
     }
+    // `http` takes its method first; `fetch` is a GET and its url leads.
+    let name = lowering.forest.node(at).name.clone();
+    let position = if name == "fetch" { 0 } else { 1 };
     let url = lowering
         .forest
         .node(at)
-        .arg(1)
+        .arg(position)
         .and_then(Scalar::text)
         .unwrap_or("");
     let absolute =
@@ -831,7 +852,7 @@ fn relative_http(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
         lowering.refuse(
             Code::HttpRelativeWithoutBase,
             at,
-            format!("context-level `http` to {url:?} is relative and the header has no `base`"),
+            format!("context-level `{name}` to {url:?} is relative and the header has no `base`"),
         );
     }
 }
@@ -1001,7 +1022,7 @@ fn opens_something(lowering: &Lowering<'_, '_>, at: At) -> bool {
             node: *child,
         };
         match lowering.forest.node(child).name.as_str() {
-            "page" | "http" => true,
+            "page" | "http" | "fetch" => true,
             "matrix" => opens_something(lowering, child),
             _ => false,
         }
@@ -1032,7 +1053,7 @@ fn options(lowering: &mut Lowering<'_, '_>, context: At) {
             node: child,
         };
         let name = lowering.forest.node(at).name.clone();
-        if matches!(name.as_str(), "page" | "http" | "matrix") {
+        if matches!(name.as_str(), "page" | "http" | "fetch" | "matrix") {
             opened = true;
         } else if CONTEXT_OPTIONS.contains(&name.as_str()) {
             if name == "identity" {

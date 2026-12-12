@@ -36,6 +36,21 @@ schema webprobe version="2" {
             }
         }
 
+        // `fetch "<url>" as=<name>`: a GET whose body is written to the
+        // run tree as a file, byte-exact — never decoded, never
+        // redacted — for a caller that wants the file and not a
+        // reading. The answer must be 2xx and whole, and at most
+        // `max-bytes` (the plan's default and ceiling); a body that is
+        // not fails the step and leaves no file.
+        object Fetch {
+            field label "optional<Label>"
+            field timeout-ms "optional<U64>"
+            field as VarName
+            field url Template
+            field headers "optional<ordered-map<String, Header>>"
+            field max-bytes "optional<U64>"
+        }
+
         object Response {
             field label "optional<Label>"
             field optional Bool {
@@ -82,8 +97,24 @@ schema webprobe version="2" {
         children header
     }
 
+    node fetch role=record type=Fetch {
+        parents context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field url arg=0
+        field headers {
+            from {
+                entries header key="arg(0)" value=Header
+            }
+            duplicate-keys reject
+        }
+        field max-bytes property=max-bytes
+        children header
+    }
+
     node header type=Header {
-        parents extra-headers http
+        parents extra-headers http fetch
         field value arg=1
     }
 

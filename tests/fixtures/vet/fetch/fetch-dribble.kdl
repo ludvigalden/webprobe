@@ -1,0 +1,12 @@
+// One slow file, for the case that interrupts the run while the body
+// streams: `/dribble` answers a whole body one 64 KiB block a second
+// for forty seconds, so the partial file has grown well before the
+// body is whole.
+probe "fetch-dribble" {
+    class light
+    purpose extract reason="fetch fixture: one slow file, interrupted mid-body"
+    param origin "http://127.0.0.1:9"
+    context site {
+        fetch "${origin}/dribble" as=file
+    }
+}

@@ -1238,8 +1238,8 @@ fn is_check_site(forest: &Forest<'_>, at: At) -> bool {
 }
 
 /// A required capture site: a content read with `as=` (see
-/// `program::CAPTURE_READS`), a `list` with `append-to=`, a `download`, a `screenshot as=` or an
-/// `http save-body=#true`. An `optional=#true`
+/// `program::CAPTURE_READS`), a `list` with `append-to=`, a `download`, a `screenshot as=`, an
+/// `http save-body=#true` or a `fetch`. An `optional=#true`
 /// step never counts, since its absence is absorbed and a run that
 /// captured nothing would still pass.
 fn is_capture_site(forest: &Forest<'_>, at: At) -> bool {
@@ -1252,6 +1252,8 @@ fn is_capture_site(forest: &Forest<'_>, at: At) -> bool {
         "download" => true,
         "screenshot" => named("as"),
         "http" => matches!(node.prop("save-body"), Some(Scalar::Bool(true))),
+        // A `fetch` is a file or a failed step; it always captures.
+        "fetch" => true,
         // A `list … append-to=` accumulates a capture the loop binds.
         "list" if named("append-to") => true,
         name => named("as") && crate::program::CAPTURE_READS.contains(&name),

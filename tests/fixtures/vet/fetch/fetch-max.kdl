@@ -1,0 +1,9 @@
+// A ceiling above the plan's: refused before any request, since such a
+// body is not a file this run was meant to keep.
+probe "fetch-max" {
+    class light
+    purpose extract reason="fetch fixture: the ceiling's range"
+    context site {
+        fetch "https://site.example.test/file" as=file max-bytes=2147483648
+    }
+}
