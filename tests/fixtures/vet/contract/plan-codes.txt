@@ -97,3 +97,4 @@ append-option-orphan
 append-owner-split
 secret-reference
 secret-source-undeclared
+secret-timeout-zero

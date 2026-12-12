@@ -191,6 +191,16 @@ pub fn validate(
             ));
             continue;
         };
+        if providers.contains_key(&decl.name) {
+            // A name names one program, for providers as for secret
+            // sources: a second declaration would quietly take the
+            // first one's place.
+            problems.push(format!(
+                "provider `{}` is declared twice; a name names one program",
+                decl.name
+            ));
+            continue;
+        }
         match program_of(&root_real, &dir, first) {
             Ok(program) => {
                 providers.insert(

@@ -724,6 +724,7 @@ pub(crate) fn execute(
         inline_total: 0,
         forced_abort: false,
         capture_next: 0,
+        resolved: BTreeMap::new(),
     };
     // A persistent profile is the browser's own default context: its
     // jar is the reused profile's, shared by every context of the run.
@@ -907,6 +908,7 @@ pub(crate) fn execute_segment(
         inline_total: 0,
         forced_abort: false,
         capture_next: scope.capture_seq,
+        resolved: BTreeMap::new(),
     };
     interp.report.set_purpose(*purpose);
     // The session's browser keeps the solver its first command armed.
@@ -1068,6 +1070,9 @@ struct Interp<'a, 'p> {
     forced_abort: bool,
     /// The last capture file number handed out; it only grows.
     capture_next: u64,
+    /// Each reference resolved in this walk, with the one value it
+    /// bound: a second `secret` step naming it starts no source again.
+    resolved: BTreeMap<String, (SecretSource, String)>,
 }
 
 impl Interp<'_, '_> {
@@ -1455,7 +1460,21 @@ impl Interp<'_, '_> {
             webprobe_plan::SecretSource::Env => SecretSource::Env,
             webprobe_plan::SecretSource::Command(_) => SecretSource::Command,
         };
-        match self.ask(reference, &parsed, bound) {
+        // A reference is resolved once per walk (a run, or a session
+        // command): a second step naming it binds the value the first
+        // one had, and the source is not started again.
+        let asked = match self.resolved.get(reference) {
+            Some((_, value)) => Ok(value.clone()),
+            None => {
+                let answer = self.ask(reference, &parsed, bound);
+                if let Ok(value) = &answer {
+                    self.resolved
+                        .insert(reference.to_owned(), (source, value.clone()));
+                }
+                answer
+            }
+        };
+        match asked {
             Ok(answer) => {
                 let value = Val::Scalar(Scalar::Str(answer));
                 if let Some(why) = below_floor(into, &value) {
@@ -1499,10 +1518,10 @@ impl Interp<'_, '_> {
                     Ok(value) => value,
                     Err(std::env::VarError::NotUnicode(_)) => {
                         return Err((
-                            Code::SecretUnreachable,
+                            Code::SecretMalformed,
                             format!(
-                                "the {kind} source holds bytes that are not UTF-8 for \
-                                 `{reference}`"
+                                "the {kind} source for `{reference}` holds bytes that are \
+                                 not UTF-8"
                             ),
                         ));
                     }
@@ -1518,7 +1537,17 @@ impl Interp<'_, '_> {
                     }
                 };
                 // A value from the environment is held to what a source's
-                // answer is held to: one clean line, or nothing.
+                // answer is held to: one clean line of at most the ceiling,
+                // or nothing.
+                if value.len() > cap {
+                    return Err((
+                        Code::SecretMalformed,
+                        format!(
+                            "the {kind} source for `{reference}` holds more than the {cap} \
+                             bytes a secret may hold"
+                        ),
+                    ));
+                }
                 if let Err(why) = webprobe_provider::secret::validate(&value) {
                     return Err((
                         Code::SecretMalformed,
@@ -1618,7 +1647,8 @@ impl Interp<'_, '_> {
                 format!(
                     "the {kind} source for `{reference}` did not answer within its bound of {} \
                      ms, itself or through a process it left holding its output; its whole \
-                     process group was then ended",
+                     process group was then ended, and a process it started that left that \
+                     group may have outlived this step until the run's teardown",
                     bound.as_millis()
                 ),
             )),

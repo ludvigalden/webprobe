@@ -335,6 +335,14 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
 /// at its site. One that names a command source is held to the manifest
 /// by the host's check, after the plan.
 fn secret_form(lowering: &mut Lowering<'_, '_>, at: At, secret: &webprobe_kdl::types::SecretRef) {
+    if secret.timeout_ms == Some(0) {
+        lowering.refuse(
+            Code::SecretTimeoutZero,
+            at,
+            "`secret` names `timeout-ms=0`, which would end its source before it can answer"
+                .to_owned(),
+        );
+    }
     if let Err(why) = crate::secret::parse(secret.reference.as_str()) {
         lowering.refuse(Code::SecretReference, at, why);
     }

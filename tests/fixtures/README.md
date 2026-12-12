@@ -41,6 +41,8 @@ The options are:
   directory) first on the binary's `PATH`: a stand-in program lives
   there that only `PATH` can name, such as the `op` a `secret "op://…"`
   step reads through.
+- `env-file=NAME=REL` is `env=NAME=VALUE` with the value read from
+  the case's REL.
 - `providers-env=<file>` sets `WEBPROBE_PROVIDERS` to that file,
   relative to the manifest's directory.
 - `stdout=` and `stderr=` give text the stream must contain;
@@ -429,7 +431,7 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 102 of the 654 rows are elided. One divergence is per target:
+refuses. 102 of the 664 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the

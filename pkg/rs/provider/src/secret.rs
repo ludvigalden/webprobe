@@ -39,10 +39,10 @@ pub enum Outcome {
     /// nothing. An execution error.
     Refused { exit: Option<i32> },
     /// The source exited zero and printed something that is not a
-    /// secret: why, never what.
+    /// secret: why, never what. Deterministic, so never retryable.
     Malformed(&'static str),
-    /// The source's program could not be started, or its answer could
-    /// not be read as text. An infrastructure failure.
+    /// The source's program could not be started. An infrastructure
+    /// failure.
     Unreachable(String),
     /// The source outlived its bound, itself or through a process it
     /// left holding its output. An infrastructure failure.
@@ -83,6 +83,10 @@ pub fn op_on_path() -> Option<PathBuf> {
     }
     None
 }
+
+/// The most bytes a secret may hold: a value of exactly this many is
+/// one, a byte more is not. The same ceiling for every source.
+pub const VALUE_MAX_BYTES: usize = 64 * 1024;
 
 /// Whether an answer is one secret: exactly one line, not empty, no
 /// control character, no leading or trailing whitespace. The line's own
@@ -132,7 +136,10 @@ fn base_program(request: &Request<'_>) -> Program {
         .stderr(Stream::Null)
         // The source leads a group of its own: whatever it starts can be
         // ended as one when the bound passes.
-        .own_process_group();
+        .own_process_group()
+        // webprobe blocks SIGINT and SIGTERM in every thread and the mask
+        // survives exec: cleared, so the bound's first phase can land.
+        .unblock_signals();
     if let Some(home) = std::env::var_os("HOME") {
         program = program.env("HOME", home);
     }
@@ -179,7 +186,9 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
     // of the pipe can keep the thread from finishing, never the step.
     let (sent, received) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sent.send(drain(stdout.as_mut(), cap));
+        // Three bytes past the cap: the longest line ending and one
+        // more, so a value over the ceiling is told from one at it.
+        let _ = sent.send(drain(stdout.as_mut(), cap + 3));
     });
     let until = Instant::now() + bound;
     let status = loop {
@@ -217,17 +226,12 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
         return Outcome::Refused { exit: code };
     }
     let Ok(answer) = String::from_utf8(answer) else {
-        return Outcome::Unreachable(
-            "the source answered bytes that are not UTF-8, which no header or cookie can carry"
-                .to_owned(),
-        );
+        return Outcome::Malformed("bytes that are not UTF-8");
     };
-    if answer.len() > cap {
-        return Outcome::Unreachable(format!(
-            "the source answered past its {cap}-byte bound, so it is not answering a secret"
-        ));
-    }
     let answer = without_line_ending(&answer);
+    if answer.len() > cap {
+        return Outcome::Malformed("more bytes than a secret may hold");
+    }
     if let Err(why) = validate(answer) {
         return match why {
             "nothing" => Outcome::Refused { exit: code },

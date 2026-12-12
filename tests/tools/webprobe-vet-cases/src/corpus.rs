@@ -959,6 +959,12 @@ impl Providers<'_> {
                 problems.push(format!("provider `{name}` declares an empty command"));
                 continue;
             };
+            if names.providers.contains(&name) {
+                problems.push(format!(
+                    "provider `{name}` is declared twice; a name names one program"
+                ));
+                continue;
+            }
             match self.program_of(&root_real, &dir, first) {
                 Ok(()) => names.providers.push(name),
                 Err(why) => problems.push(format!("provider `{name}`: {why}")),

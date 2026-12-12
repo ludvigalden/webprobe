@@ -547,6 +547,16 @@ secrets/run-env-unset exit=0 | needs []
 secrets/run-command exit=0 | needs []
 secrets/run-command-errout exit=0 | needs []
 secrets/run-short exit=0 | needs []
+secrets/run-op-term exit=0 | needs []
+secrets/run-op-escapee exit=0 | needs []
+secrets/run-op-once exit=0 | needs []
+secrets/run-op-large exit=0 | needs []
+secrets/run-op-binary exit=0 | needs []
+secrets/run-op-exact exit=0 | needs []
+secrets/run-env-large exit=0 | needs []
+secrets/run-env-binary exit=0 | needs []
+secrets/run-op-zero.kdl exit=2 | secret-timeout-zero <stdin>:5:9 `secret` names `timeout-ms=0`, which would end its source before it can answer | needs []
+secrets/provider-declared-twice exit=2 | provider-manifest-invalid <corpus>/secrets/manifests/provider-twice/webprobe-providers.kdl:0:0 <root>/webprobe-providers.kdl: provider `inbox` is declared twice; a name names one program | needs []
 session/hello.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/reset-isolation.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/reset-keep-jar.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in

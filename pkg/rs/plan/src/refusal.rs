@@ -224,6 +224,8 @@ codes! {
         "a `secret` whose reference names no source, or names one in a form it does not take";
     SecretSourceUndeclared => "secret-source-undeclared",
         "a `secret` naming a command source no manifest entry declares";
+    SecretTimeoutZero => "secret-timeout-zero",
+        "a `secret` step whose `timeout-ms` is zero, which would end its source before it can answer";
 }
 
 impl fmt::Display for Code {

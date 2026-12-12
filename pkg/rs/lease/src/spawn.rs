@@ -55,6 +55,10 @@ pub struct Program {
     /// Whether the child leads a process group of its own, so a caller
     /// can signal everything it started as one.
     own_group: bool,
+    /// Whether the child starts with the default signal mask: webprobe
+    /// blocks SIGINT and SIGTERM in every thread, and a blocked mask
+    /// survives exec, so a child meant to take a signal needs this.
+    clear_mask: bool,
 }
 
 impl Program {
@@ -70,6 +74,7 @@ impl Program {
             stderr_fd: None,
             mounts: Vec::new(),
             own_group: false,
+            clear_mask: false,
         }
     }
 
@@ -146,6 +151,11 @@ impl Program {
     /// id is the group's, and whatever it starts stays in that group
     /// unless it detaches on purpose. A caller can then end the whole
     /// group with one signal.
+    pub fn unblock_signals(mut self) -> Self {
+        self.clear_mask = true;
+        self
+    }
+
     pub fn own_process_group(mut self) -> Self {
         self.own_group = true;
         self
@@ -153,6 +163,22 @@ impl Program {
 
     pub fn path(&self) -> &std::path::Path {
         &self.path
+    }
+
+    /// Empty the signal mask in the child before its program runs.
+    fn default_signal_mask() -> std::io::Result<()> {
+        // SAFETY: a signal-set call and a mask call on a zeroed set;
+        // both are async-signal-safe and allocate nothing.
+        unsafe {
+            let mut empty: libc::sigset_t = std::mem::zeroed();
+            if libc::sigemptyset(&mut empty) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if libc::pthread_sigmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut()) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+        }
+        Ok(())
     }
 }
 
@@ -178,6 +204,7 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
     }
     let mount_pairs = program.mounts.clone();
     let stdout_fd = program.stdout_fd;
+    let clear_mask = program.clear_mask;
     let stderr_fd = program.stderr_fd;
     let program = program.path;
     let failed = |why: String| Error::Launch {
@@ -207,6 +234,9 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
         // the mount paths were converted before the fork.
         unsafe {
             command.pre_exec(move || {
+                if clear_mask {
+                    Program::default_signal_mask()?;
+                }
                 for file in &procs {
                     join_scope(file)?;
                 }
@@ -253,6 +283,13 @@ pub fn launch(grant: &Grant<'_>, program: Program) -> Result<Child, Error> {
             // it. `Stdio::from(&File)` dups it.
             let borrowed = std::mem::ManuallyDrop::new(unsafe { std::fs::File::from_raw_fd(fd) });
             command.stderr(std::process::Stdio::from(&*borrowed));
+        }
+        if clear_mask {
+            // SAFETY: the hook calls only the async-signal-safe mask
+            // functions and allocates nothing.
+            unsafe {
+                command.pre_exec(|| Program::default_signal_mask());
+            }
         }
         let mut child = command.spawn().map_err(|e| failed(e.to_string()))?;
         // The child runs briefly at normal priority; a failed demotion
