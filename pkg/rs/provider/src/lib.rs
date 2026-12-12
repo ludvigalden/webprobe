@@ -3,10 +3,12 @@
 //! files. One wire format ([`wire`]); a caller wires a transport. The
 //! manifest also declares the command sources of secrets a document's
 //! `secret` steps name, and [`secret`] resolves one reference through
-//! one of them or through the `op` CLI.
+//! one of them or through the `op` CLI. [`orphans`] is what a step ends
+//! of what its program left behind.
 
 pub mod callback;
 pub mod manifest;
+pub mod orphans;
 pub mod secret;
 pub mod subprocess;
 pub mod wire;

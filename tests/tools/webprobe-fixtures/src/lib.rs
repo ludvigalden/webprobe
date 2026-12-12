@@ -669,6 +669,14 @@ fn compare(
     {
         problems.push(format!("stderr lacks {needle:?}"));
     }
+    // `stderr-lacks=TEXT`: the inverse of `stderr-also=`, for a statement
+    // a later build must no longer make.
+    if text
+        && let Some(needle) = case.option("stderr-lacks")
+        && observed.stderr.contains(needle)
+    {
+        problems.push(format!("stderr holds {needle:?}"));
+    }
     if let Some(min) = case.option("min-ms")
         && min
             .parse::<u128>()

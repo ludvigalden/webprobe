@@ -1,0 +1,12 @@
+// A provider call answered by no result: the provider's process is
+// ended at the call's bound.
+probe "children-provider" {
+    class light
+    base "https://site.example.test"
+    page {
+        provider inbox otp as=code
+        goto "/"
+        text "css=h1" as=title
+        expect "${title}" contains "Example"
+    }
+}

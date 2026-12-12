@@ -125,8 +125,21 @@ pub(crate) fn run(
                 .map_err(|_| "a session stream over a server must be UTF-8 text".to_owned())?;
             stdin = text.replace("{origin}", &server.origin).into_bytes();
         } else {
-            args.push("--set".to_owned());
-            args.push(format!("origin={}", server.origin));
+            // A document that declares no `origin` is given none: a `--set`
+            // a document does not declare is a usage error.
+            let document = String::from_utf8_lossy(&stdin);
+            if document.contains("param origin ") {
+                args.push("--set".to_owned());
+                args.push(format!("origin={}", server.origin));
+            }
+            // A document that declares a `site` param gets the same port
+            // under a name whose subdomains also resolve to loopback, for
+            // a redirect to a subdomain of the named host.
+            if document.contains("param site ") {
+                let port = server.origin.rsplit(':').next().unwrap_or_default();
+                args.push("--set".to_owned());
+                args.push(format!("site=http://site.localhost:{port}"));
+            }
         }
     }
     let mut command = match crate::policy::unprivileged(case, binary, scratch)? {
@@ -303,20 +316,64 @@ pub(crate) fn run(
     // `file-has=REL~TEXT`: the case's REL holds TEXT (`%20` is a
     // space) — a stand-in's own request record, so a case whose
     // stand-in was never asked cannot pass.
-    if let Some(spec) = case.option("file-has") {
-        match spec.split_once('~') {
-            Some((rel, text)) => {
-                let text = text.replace("%20", " ");
-                match fs::read_to_string(dir.join(rel)) {
-                    Ok(held) if held.contains(&text) => {}
-                    Ok(_) => environment.push(format!("{rel} lacks {text:?}")),
-                    Err(error) => environment.push(format!("{rel}: {error}")),
+    // `file-has=REL~TEXT`: the case's REL holds TEXT (`%20` is a
+    // space) — a stand-in's own request record, so a case whose
+    // stand-in was never asked cannot pass. Several, comma-separated,
+    // must each hold.
+    if let Some(specs) = case.option("file-has") {
+        for spec in specs.split(',') {
+            match spec.split_once('~') {
+                Some((rel, text)) => {
+                    let text = text.replace("%20", " ");
+                    match fs::read_to_string(dir.join(rel)) {
+                        Ok(held) if held.contains(&text) => {}
+                        Ok(_) => environment.push(format!("{rel} lacks {text:?}")),
+                        Err(error) => environment.push(format!("{rel}: {error}")),
+                    }
+                }
+                None => environment.push(format!("file-has {spec:?} is not REL~TEXT")),
+            }
+        }
+    }
+    // `file-at-most=REL~PREFIX~N`: the number that follows PREFIX in the
+    // case's REL's first line holding it is at most N. A bound a
+    // stand-in measures itself, from its own start to the signal it took,
+    // holds under any host load: the run's own start-up is not in it.
+    if let Some(spec) = case.option("file-at-most") {
+        let parsed = spec.split_once('~').and_then(|(rel, rest)| {
+            rest.rsplit_once('~')
+                .map(|(prefix, bound)| (rel, prefix.replace("%20", " "), bound))
+        });
+        match parsed {
+            Some((_, _, bound)) if bound.parse::<u128>().is_err() => {
+                environment.push(format!("file-at-most {spec:?} names no number"));
+            }
+            Some((rel, prefix, bound)) => {
+                let bound = bound.parse::<u128>().unwrap_or_default();
+                let found = fs::read_to_string(dir.join(rel)).ok().and_then(|held| {
+                    held.lines().find_map(|line| {
+                        line.find(&prefix).and_then(|at| {
+                            line[at + prefix.len()..]
+                                .trim()
+                                .split(|c: char| !c.is_ascii_digit())
+                                .next()
+                                .and_then(|number| number.parse::<u128>().ok())
+                        })
+                    })
+                });
+                match found {
+                    Some(number) if number <= bound => {}
+                    Some(number) => {
+                        environment.push(format!("{rel} says {prefix}{number}, at most {bound}"))
+                    }
+                    None => environment.push(format!("{rel} says no number after {prefix:?}")),
                 }
             }
-            None => environment.push(format!("file-has {spec:?} is not REL~TEXT")),
+            None => environment.push(format!("file-at-most {spec:?} is not REL~PREFIX~N")),
         }
     }
     tree_checks(case, &dir, &state, &stdout, &stderr, &mut environment);
+    pid_gone(case, &dir, &mut environment);
     if let Some((arranged, policy)) = &arranged {
         crate::browser::check(case, arranged, &state, &mut environment);
         crate::policy::check(case, policy, &mut environment);
@@ -1026,8 +1083,10 @@ fn run_record(
 
 /// `KEY=PATH=VALUE` options pin fields of one record: PATH is dotted
 /// (`meters.net.requests`), VALUE is the field's JSON spelling (`null`,
-/// `true`, `7`), `~PREFIX` for a string that starts with PREFIX, or
-/// `%PCT:N` for a number within PCT percent of N.
+/// `true`, `7`), `~PREFIX` for a string that starts with PREFIX, `%PCT:N`
+/// for a number within PCT percent of N, or `<N` for a number under N:
+/// a one-sided bound, for a measure with a floor that holds by
+/// construction and a ceiling that is the claim.
 fn pinned(
     case: &Case,
     record: &serde_json::Value,
@@ -1049,6 +1108,11 @@ fn pinned(
             (Some(_), _, _) => false,
             (None, Some(tolerance), Some(value)) => within(tolerance, value),
             (None, Some(_), None) => false,
+            (None, None, Some(value)) if want.starts_with('<') => want[1..]
+                .parse::<f64>()
+                .ok()
+                .zip(value.as_f64())
+                .is_some_and(|(bound, number)| number < bound),
             (None, None, Some(value)) => {
                 serde_json::from_str::<serde_json::Value>(want).is_ok_and(|want| want == *value)
             }
@@ -1142,17 +1206,20 @@ fn tree_checks(
     stderr: &str,
     problems: &mut Vec<String>,
 ) {
-    if let Some(spec) = case.option("file-has") {
-        match spec.split_once('~') {
-            Some((rel, text)) => {
-                let text = text.replace("%20", " ");
-                match fs::read_to_string(dir.join(rel)) {
-                    Ok(held) if held.contains(&text) => {}
-                    Ok(_) => problems.push(format!("{rel} lacks {text:?}")),
-                    Err(error) => problems.push(format!("{rel}: {error}")),
+    if let Some(specs) = case.option("file-has") {
+        // Several, comma-separated, must each hold.
+        for spec in specs.split(',') {
+            match spec.split_once('~') {
+                Some((rel, text)) => {
+                    let text = text.replace("%20", " ");
+                    match fs::read_to_string(dir.join(rel)) {
+                        Ok(held) if held.contains(&text) => {}
+                        Ok(_) => problems.push(format!("{rel} lacks {text:?}")),
+                        Err(error) => problems.push(format!("{rel}: {error}")),
+                    }
                 }
+                None => problems.push(format!("file-has {spec:?} is not REL~TEXT")),
             }
-            None => problems.push(format!("file-has {spec:?} is not REL~TEXT")),
         }
     }
     let runs: Vec<PathBuf> = fs::read_dir(state.join("webprobe").join("runs"))
@@ -1254,6 +1321,34 @@ fn tree_checks(
                 ));
             }
         }
+    }
+}
+
+/// `pid-gone=REL`: every process id the case's REL names, one a line, is
+/// gone once the run has ended — read from `/proc`, not inferred from a
+/// clock. A process that outlived the step is alive here; a zombie is
+/// alive too, since it has not been reaped.
+fn pid_gone(case: &Case, dir: &Path, problems: &mut Vec<String>) {
+    let Some(rel) = case.option("pid-gone") else {
+        return;
+    };
+    match fs::read_to_string(dir.join(rel)) {
+        Ok(held)
+            if held
+                .split_whitespace()
+                .any(|pid| pid.parse::<i32>().is_ok()) =>
+        {
+            for pid in held
+                .split_whitespace()
+                .filter_map(|pid| pid.parse::<i32>().ok())
+            {
+                if Path::new(&format!("/proc/{pid}")).exists() {
+                    problems.push(format!("process {pid} of {rel} is alive after the run"));
+                }
+            }
+        }
+        Ok(_) => problems.push(format!("{rel} names no process id")),
+        Err(error) => problems.push(format!("{rel}: {error}")),
     }
 }
 

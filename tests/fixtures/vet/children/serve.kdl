@@ -1,0 +1,8 @@
+// A serve command stopped when the run ends: it takes the stop signal.
+probe "children-serve" {
+    class light
+    serve command="serve.py" as=app
+    page {
+        expect "saved" eq "saved" label="the served site stands while the page is judged"
+    }
+}

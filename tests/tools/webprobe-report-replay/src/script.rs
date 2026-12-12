@@ -174,13 +174,20 @@ impl State {
             ["limit", "append-truncated", items] => self.run.declare(Limitation::AppendTruncated {
                 items: number(items)?,
             }),
+            ["limit", "secret-leftover-outlived", count] => {
+                self.run.declare(Limitation::SecretLeftoverOutlived {
+                    count: number(count)?,
+                })
+            }
             ["limit", name] => self.run.declare(
                 Limitation::ALL
                     .into_iter()
                     .filter(|limit| {
                         !matches!(
                             limit,
-                            Limitation::EachTruncated { .. } | Limitation::AppendTruncated { .. }
+                            Limitation::EachTruncated { .. }
+                                | Limitation::AppendTruncated { .. }
+                                | Limitation::SecretLeftoverOutlived { .. }
                         )
                     })
                     .find(|limit| limit.spelling() == *name)

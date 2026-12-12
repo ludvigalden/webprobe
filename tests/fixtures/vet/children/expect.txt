@@ -1,0 +1,30 @@
+# Every child webprobe starts takes the default signal mask. webprobe
+# blocks SIGINT and SIGTERM in every thread of its own, and a blocked
+# mask survives exec: a child that inherits it cannot act on either
+# signal, so the lease's grace is for it a wait and then a kill. The one
+# launch (`webprobe_lease::launch`) now clears the mask for every
+# program it starts, and no caller asks for it: a path that forgot to
+# ask would hand its child the blocked mask unseen.
+# Each stand-in here reads its own `/proc/self/status` and records the
+# `SigBlk` it started with, then sends itself SIGINT, SIGHUP and SIGTERM
+# with a handler set and records whether each reached it at once
+# (`file-has=`: `0000000000000000` and three `at once`). A child that
+# inherited the blocked mask records `0000000000004002` and three
+# `blocked`. The paths a document can start here: a secret's command
+# source (`children-source`, its manifest under `root=vault`), a
+# provider's process (`children-provider`, bounded at its call's
+# `timeout-ms`), a `serve` command (`children-serve`, stopped when the
+# run ends) and the audit step's package runner (`children-axe`, its
+# fetch bounded at `timeout-ms`, ended as `external-tool-timeout`, with
+# `path=tool` putting stand-ins for `pnpm` and `node` first on PATH). A bound path's stand-in also records
+# how long after its start the stop signal reached it (`file-at-most=`):
+# at its bound, not after the lease's grace.
+# Not started by a document, and so not a case here: the browser, which
+# the harness's CDP stand-in stands in for, and the browser's version
+# probe, which needs an installed browser tree. Both go through the
+# same launch.
+# case                     exit  codes  options
+children-source            0     -      doc=source.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none root=vault secret-absent=fixture-vault-sentinel-copper-lantern file-has=vault/hits.log~mask%200000000000000000,vault/hits.log~self%20SIGINT%20at%20once,vault/hits.log~self%20SIGHUP%20at%20once,vault/hits.log~self%20SIGTERM%20at%20once
+children-provider          4     -      doc=provider.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none root=inbox stderr="provider-timeout" file-has=inbox/hits.log~mask%200000000000000000,inbox/hits.log~self%20SIGINT%20at%20once,inbox/hits.log~self%20SIGHUP%20at%20once,inbox/hits.log~self%20SIGTERM%20at%20once,inbox/hits.log~term%20after%20 file-at-most=inbox/hits.log~term%20after%20~1500
+children-serve             0     -      doc=serve.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none file-has=hits.log~mask%200000000000000000,hits.log~self%20SIGINT%20at%20once,hits.log~self%20SIGHUP%20at%20once,hits.log~self%20SIGTERM%20at%20once,hits.log~term%20after%20
+children-axe               4     -      doc=axe.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none path=tool stderr="external-tool-timeout" file-has=tool/hits.log~mask%200000000000000000,tool/hits.log~self%20SIGINT%20at%20once,tool/hits.log~self%20SIGHUP%20at%20once,tool/hits.log~self%20SIGTERM%20at%20once,tool/hits.log~term%20after%20 file-at-most=tool/hits.log~term%20after%20~1500

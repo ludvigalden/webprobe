@@ -127,6 +127,12 @@ pub enum Limitation {
     /// `list … append-overflow=elide` dropped this many rows past its
     /// `append-limit=`.
     AppendTruncated { items: u64 },
+    /// This platform gives a `secret` step no hold on a process its
+    /// source leaves in a session of its own: one may outlive the step.
+    SecretLeftoverUnheld,
+    /// So many processes a `secret` step's source left behind were still
+    /// alive when the step ended: they would not die.
+    SecretLeftoverOutlived { count: u64 },
 }
 
 impl Limitation {
@@ -148,12 +154,14 @@ impl Limitation {
             Limitation::CgroupV1Enforcement => "cgroup-v1-enforcement",
             Limitation::ClosedShadowRootsUnreached => "closed-shadow-roots-unreached",
             Limitation::AppendTruncated { .. } => "append-truncated",
+            Limitation::SecretLeftoverUnheld => "secret-leftover-unheld",
+            Limitation::SecretLeftoverOutlived { .. } => "secret-leftover-outlived",
         }
     }
 
-    /// Every limitation kind; `EachTruncated` and `AppendTruncated` with no
-    /// items.
-    pub const ALL: [Limitation; 15] = [
+    /// Every limitation kind; `EachTruncated`, `AppendTruncated` and
+    /// `SecretLeftoverOutlived` with no count.
+    pub const ALL: [Limitation; 17] = [
         Limitation::BinaryArtifactsUnscanned,
         Limitation::CspUnobservableOnLight,
         Limitation::PopupsUnobservableOnLight,
@@ -169,6 +177,8 @@ impl Limitation {
         Limitation::CgroupV1Enforcement,
         Limitation::ClosedShadowRootsUnreached,
         Limitation::AppendTruncated { items: 0 },
+        Limitation::SecretLeftoverUnheld,
+        Limitation::SecretLeftoverOutlived { count: 0 },
     ];
 }
 
@@ -184,6 +194,15 @@ impl fmt::Display for Limitation {
             Limitation::SecretLiteralRefused => {
                 f.write_str("secret-literal-refused: input persisted verbatim")
             }
+            Limitation::SecretLeftoverOutlived { count } => {
+                write!(
+                    f,
+                    "secret-leftover-outlived: {count} processes the source left are still alive"
+                )
+            }
+            Limitation::SecretLeftoverUnheld => f.write_str(
+                "secret-leftover-unheld: a process in another session may outlive the step",
+            ),
             other => f.write_str(other.spelling()),
         }
     }
@@ -390,6 +409,8 @@ const _: () = assert!(
         "closed-shadow-roots-unreached",
         "append-truncated",
         "secret-literal-refused",
+        "secret-leftover-unheld",
+        "secret-leftover-outlived",
         "branch",
         "aborted-page",
         "suspect-zero-duration",

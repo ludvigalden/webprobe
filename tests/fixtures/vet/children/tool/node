@@ -1,0 +1,4 @@
+#!/usr/bin/python3
+# A node standing in for the toolchain's: never run here.
+import sys
+sys.exit(3)
