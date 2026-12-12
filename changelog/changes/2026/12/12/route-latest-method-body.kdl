@@ -1,0 +1,13 @@
+change route-latest-method-body {
+    summary "The latest matching route wins, and route takes method= and body="
+    category added
+    impact public
+    touches "@repo" "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/webprobe-kdl" \
+            "tools/webprobe"
+    commit "da693fb556ecae11f770d9503901ae09def920c6"
+    detail """
+        A later `route` for a pattern replaces an earlier one, so a page can step one
+        endpoint through several answers. `method=` limits a rule to one method, and
+        `fulfill body=` answers with inline, interpolated text instead of a file.
+        """
+}

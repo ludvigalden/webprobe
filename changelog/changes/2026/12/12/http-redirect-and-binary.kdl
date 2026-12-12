@@ -1,0 +1,17 @@
+change http-redirect-and-binary {
+    summary """
+        http binds a manual redirect's 3xx and a binary answer's bytes and head
+        """
+    category added
+    impact public
+    touches "@repo" "context" "pkg/rs/plan" "pkg/rs/webprobe-kdl" "tools/webprobe"
+    commit "da693fb556ecae11f770d9503901ae09def920c6"
+    detail """
+        `http … redirect=manual` binds the first answer, a 3xx with its `Location`, where
+        the default `follow` takes at most five hops. An answer that is not UTF-8 no longer
+        fails the step: it binds `bytes` and `head-hex` (its first 64 bytes as hex, for a
+        file signature) and no `body`, whose text is never guessed; `save-body` on such an
+        answer is `http-failed`. `fetch` binds the same `head-hex`, read back from the file
+        it wrote.
+        """
+}
