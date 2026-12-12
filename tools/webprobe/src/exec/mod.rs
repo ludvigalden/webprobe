@@ -6331,6 +6331,17 @@ impl Interp<'_, '_> {
                         other => other,
                     });
                 }
+                // A whole reference with a path, such as `${page.links}`,
+                // that names a list is that list, as vet reads it for
+                // the list modes; any other value keeps its text.
+                if let Some(reference) = next_reference(text, 0)
+                    && reference.open == 0
+                    && reference.close == text.len()
+                    && reference.filter.is_none()
+                    && let Val::List(rows) = self.resolve(reference.name, reference.path)?
+                {
+                    return Ok(Val::List(rows));
+                }
                 self.interp(text).map(|text| Val::Scalar(Scalar::Str(text)))
             }
             KdlValue::Number(spelled) => Ok(Val::Scalar(Scalar::Str(spelled.clone()))),
