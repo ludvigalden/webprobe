@@ -97,7 +97,7 @@ pub(crate) fn run(
     let ledger_before = snapshot(&ledger)?;
     let defaults_before = default_roots();
 
-    let stdin = stdin_bytes(case, &dir)?;
+    let mut stdin = stdin_bytes(case, &dir)?;
     // A `certs=1` case mints the client certificate material its
     // client-cert document names: self-signed, into the case's own
     // suite copy, never committed.
@@ -118,8 +118,16 @@ pub(crate) fn run(
         None => None,
     };
     if let Some(server) = &server {
-        args.push("--set".to_owned());
-        args.push(format!("origin={}", server.origin));
+        if verb == "session" {
+            // A session takes no `--set`: the origin reaches its command
+            // stream where the stream writes `{origin}`.
+            let text = String::from_utf8(std::mem::take(&mut stdin))
+                .map_err(|_| "a session stream over a server must be UTF-8 text".to_owned())?;
+            stdin = text.replace("{origin}", &server.origin).into_bytes();
+        } else {
+            args.push("--set".to_owned());
+            args.push(format!("origin={}", server.origin));
+        }
     }
     let mut command = match crate::policy::unprivileged(case, binary, scratch)? {
         Some(mut command) => {
@@ -201,7 +209,7 @@ pub(crate) fn run(
     let blocker = crate::lease::blocker(case, &ledger, scratch)?;
     let start = Instant::now();
     let output = if case.option("signal").is_some() {
-        crate::signal::run(command, case, &stdin)?
+        crate::signal::run(command, case, &stdin, &state)?
     } else {
         let hold = match case.option("stdin") {
             None => false,
@@ -1087,12 +1095,14 @@ fn stub_server(script: &Path, tmp: &Path) -> Result<StubServer, String> {
 
 /// `file-has=REL~TEXT`: the case's REL holds TEXT — a stub's request
 /// record, so a case over a stub that was never asked cannot pass.
-/// `run-file=REL~GOLDEN`: in every run directory REL is byte for byte
-/// the case's GOLDEN, and `result.json` records it as an artifact whose
-/// `rel`, `sha256` and `bytes` are the file's own. `run-tree-lacks=REL,…`:
-/// no run directory holds REL. `record-lacks=TEXT`: neither stream nor
-/// any record file holds TEXT — the files a run's readers parse, as
-/// distinct from a file it fetched, which is the body as served.
+/// `run-file=REL~GOLDEN[,REL~GOLDEN…]`: in every run directory each REL
+/// is byte for byte the case's GOLDEN, and `result.json` records it as
+/// an artifact whose `rel`, `sha256` and `bytes` are the file's own.
+/// `run-tree-lacks=REL,…`: no run directory holds REL. `record-lacks=TEXT`:
+/// neither stream nor any record file holds TEXT — the files a run's
+/// readers parse, as distinct from a file it fetched, which is the body
+/// as served. `record-has=TEXT`: every run directory's record files hold
+/// TEXT.
 fn tree_checks(
     case: &Case,
     dir: &Path,
@@ -1124,35 +1134,43 @@ fn tree_checks(
         .unwrap_or_default();
     for run in &runs {
         if let Some(spec) = case.option("run-file") {
-            let Some((rel, golden)) = spec.split_once('~') else {
-                problems.push(format!("run-file {spec:?} is not REL~GOLDEN"));
-                continue;
-            };
-            let describe = |held: Result<Vec<u8>, std::io::Error>, name: &str| match held {
-                Ok(bytes) => format!("{name} of {} bytes, sha256 {}", bytes.len(), sha256(&bytes)),
-                Err(error) => format!("{name}: {error}"),
-            };
-            let got = fs::read(run.join(rel));
-            let want = fs::read(dir.join(golden));
-            match (&got, &want) {
-                (Ok(got), Ok(want)) if got == want => {
-                    let digest = sha256(got);
-                    let recorded = fs::read(run.join("result.json"))
-                        .ok()
-                        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-                        .is_some_and(|record| records_artifact(&record, rel, &digest, got.len()));
-                    if !recorded {
-                        problems.push(format!(
-                            "result.json records no artifact {rel} with the file's own \
-                             sha256 and bytes"
-                        ));
+            for one in spec.split(',') {
+                let Some((rel, golden)) = one.split_once('~') else {
+                    problems.push(format!("run-file {one:?} is not REL~GOLDEN"));
+                    continue;
+                };
+                let describe = |held: Result<Vec<u8>, std::io::Error>, name: &str| match held {
+                    Ok(bytes) => {
+                        format!("{name} of {} bytes, sha256 {}", bytes.len(), sha256(&bytes))
                     }
+                    Err(error) => format!("{name}: {error}"),
+                };
+                let got = fs::read(run.join(rel));
+                let want = fs::read(dir.join(golden));
+                match (&got, &want) {
+                    (Ok(got), Ok(want)) if got == want => {
+                        let digest = sha256(got);
+                        let recorded = fs::read(run.join("result.json"))
+                            .ok()
+                            .and_then(|bytes| {
+                                serde_json::from_slice::<serde_json::Value>(&bytes).ok()
+                            })
+                            .is_some_and(|record| {
+                                records_artifact(&record, rel, &digest, got.len())
+                            });
+                        if !recorded {
+                            problems.push(format!(
+                                "result.json records no artifact {rel} with the file's own \
+                                 sha256 and bytes"
+                            ));
+                        }
+                    }
+                    _ => problems.push(format!(
+                        "run tree {rel} is not the golden: {}, {}",
+                        describe(got, "fetched"),
+                        describe(want, golden)
+                    )),
                 }
-                _ => problems.push(format!(
-                    "run tree {rel} is not the golden: {}, {}",
-                    describe(got, "fetched"),
-                    describe(want, golden)
-                )),
             }
         }
         if let Some(list) = case.option("run-tree-lacks") {
@@ -1180,6 +1198,29 @@ fn tree_checks(
         for (stream, text_) in [("stdout", stdout), ("stderr", stderr)] {
             if text_.contains(text) {
                 problems.push(format!("{stream} holds {text:?}"));
+            }
+        }
+    }
+    // `record-has=TEXT`: every run directory's record files hold TEXT,
+    // the inverse of `record-lacks=` — for a statement a step owes a
+    // caller that reads the record and nothing else.
+    if let Some(text) = case.option("record-has") {
+        if runs.is_empty() {
+            problems.push("record-has saw no run directory".to_owned());
+        }
+        for run in &runs {
+            let held = RECORDS.iter().any(|name| {
+                fs::read(run.join(name)).is_ok_and(|bytes| {
+                    bytes
+                        .windows(text.len())
+                        .any(|held| held == text.as_bytes())
+                })
+            });
+            if !held {
+                problems.push(format!(
+                    "no record file of {} holds {text:?}",
+                    run.display()
+                ));
             }
         }
     }

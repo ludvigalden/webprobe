@@ -621,11 +621,14 @@ fn launched(
     // exit the watcher only flags and trips the cancel cell, the
     // boundaries judge it.
     if let Some(ms) = accepted.run_timeout_ms {
+        let budget = Duration::from_millis(ms);
+        let at = std::time::Instant::now() + budget;
+        interrupt::lock(shared).run_deadline_at = Some(at);
         let watched = std::sync::Arc::clone(shared);
         let _ = std::thread::Builder::new()
             .name("webprobe-run-deadline".to_owned())
             .spawn(move || {
-                std::thread::sleep(Duration::from_millis(ms));
+                std::thread::sleep(budget);
                 let mut run = crate::interrupt::lock(&watched);
                 run.run_deadline = true;
                 run.cancel.trip(webprobe_driver::CancelState::Deadline);

@@ -21,8 +21,14 @@ const HOLD_LIMIT: Duration = Duration::from_secs(60);
 const HELD_PIPE: usize = 4096;
 
 /// Run `command` to the case's hold point, send its signal, and collect
-/// what the child left.
-pub(crate) fn run(mut command: Command, case: &Case, stdin: &[u8]) -> Result<Output, String> {
+/// what the child left. `state` is the case's state directory, whose
+/// `webprobe/runs` holds the run trees a `run-file` hold looks into.
+pub(crate) fn run(
+    mut command: Command,
+    case: &Case,
+    stdin: &[u8],
+    state: &Path,
+) -> Result<Output, String> {
     let signal = match case.option("signal") {
         Some("INT") => libc::SIGINT,
         Some("TERM") => libc::SIGTERM,
@@ -33,12 +39,17 @@ pub(crate) fn run(mut command: Command, case: &Case, stdin: &[u8]) -> Result<Out
     if after.is_some() && !matches!(at, "stdout" | "stderr") {
         return Err("after= needs at=stdout or at=stderr".to_owned());
     }
+    if at == "run-file" && run_file_size(case)?.is_none() {
+        return Err("at=run-file needs run-file-size=REL~BYTES".to_owned());
+    }
     let held = match at {
         "stdout" | "stderr" if after.is_some() => Some(sized_pipe()?),
         "stdout" | "stderr" => Some(full_pipe()?),
-        "stdin" => None,
+        "stdin" | "run-file" => None,
         other => {
-            return Err(format!("at={other:?} is not stdin, stdout or stderr"));
+            return Err(format!(
+                "at={other:?} is not stdin, stdout, stderr or run-file"
+            ));
         }
     };
     let program = std::path::PathBuf::from(command.get_program());
@@ -114,6 +125,16 @@ pub(crate) fn run(mut command: Command, case: &Case, stdin: &[u8]) -> Result<Out
             "stderr" => wait_for(pid, "a blocked stderr write", || {
                 blocked_on(pid, "pipe_write", 2)
             }),
+            // A run-tree file that has grown to the named size: the
+            // point where a step stands mid-write.
+            "run-file" => {
+                let (rel, bytes) = run_file_size(case)?.ok_or("run-file-size is missing")?;
+                wait_for(
+                    pid,
+                    &format!("a run tree file {rel} of {bytes} bytes"),
+                    || run_file_grown(state, &rel, bytes),
+                )
+            }
             other => Err(format!("at={other:?} has no hold")),
         }?;
         send(pid, signal)?;
@@ -149,6 +170,39 @@ pub(crate) fn run(mut command: Command, case: &Case, stdin: &[u8]) -> Result<Out
         stdout,
         stderr,
     })
+}
+
+/// `run-file-size=REL~BYTES`: the run-tree file, and the size it must
+/// have reached, of an `at=run-file` hold.
+fn run_file_size(case: &Case) -> Result<Option<(String, u64)>, String> {
+    match case.option("run-file-size") {
+        None => Ok(None),
+        Some(spec) => match spec.split_once('~') {
+            Some((rel, bytes)) => bytes
+                .parse::<u64>()
+                .map(|bytes| Some((rel.to_owned(), bytes)))
+                .map_err(|_| format!("run-file-size {spec:?} is not REL~BYTES")),
+            None => Err(format!("run-file-size {spec:?} is not REL~BYTES")),
+        },
+    }
+}
+
+/// Whether some run directory under `state` holds `rel` with at least
+/// `bytes` bytes.
+fn run_file_grown(state: &Path, rel: &str, bytes: u64) -> Result<bool, String> {
+    for entry in fs::read_dir(state.join("webprobe").join("runs"))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+    {
+        match fs::metadata(entry.path().join(rel)) {
+            Ok(held) if held.len() >= bytes => return Ok(true),
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", entry.path().join(rel).display())),
+        }
+    }
+    Ok(false)
 }
 
 /// The writing end of a pipe whose reader is closed.

@@ -91,6 +91,32 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
     }
 }
 
+/// How one webprobe-side request is bounded, and how far its transport
+/// follows redirects by itself.
+#[derive(Clone, Copy)]
+struct Bound {
+    /// The step's own bound: one budget for the whole exchange, from
+    /// the lookup to the last byte of the body, so a silent origin ends
+    /// the step at the bound instead of holding it.
+    step: Duration,
+    /// What is left of the one-shot run's whole budget (`timeout
+    /// run-ms`); `None` names a run without one or a session's command.
+    run: Option<Duration>,
+    /// Redirects the transport follows itself: none for a `fetch`, which
+    /// walks its own hops so that it decides per hop what may leave.
+    redirects: u32,
+}
+
+impl Bound {
+    /// The shorter of the step's own bound and what is left of the run's.
+    fn left(&self) -> Duration {
+        match self.run {
+            Some(run) => self.step.min(run),
+            None => self.step,
+        }
+    }
+}
+
 /// One webprobe-side request up to its answer. No browser semantics
 /// ride it: only the headers the document wrote, the jar's `Cookie`,
 /// and the body. `http_status_as_error` follows `any_status`: off, an
@@ -100,19 +126,24 @@ fn open_http(
     url: &str,
     headers: &[(String, String)],
     body: Option<&[u8]>,
-    timeout: Duration,
+    bound: Bound,
     any_status: bool,
     routes: Routes<'_>,
 ) -> Result<HttpHead, HttpFailure> {
     let Routes { host_map, front } = routes;
+    let left = bound.left();
     let config = |direct: bool, roots: Option<ureq::tls::RootCerts>| {
         let builder = ureq::Agent::config_builder()
-            .max_redirects(5)
+            .max_redirects(bound.redirects)
             // The `capture` posture turns the 4xx/5xx error off, so the
             // answer is a captured record whatever its status.
             .http_status_as_error(!any_status)
-            .timeout_connect(Some(timeout))
-            .timeout_recv_body(Some(timeout));
+            // One bound covers the whole exchange: the connection, the
+            // wait for the answer's head and the body alike.
+            .timeout_per_call(Some(left))
+            .timeout_connect(Some(left))
+            .timeout_recv_response(Some(left))
+            .timeout_recv_body(Some(left));
         // A mapped hostname's connection never takes the
         // environment's proxy, which would resolve the name itself.
         let builder = if direct { builder.proxy(None) } else { builder };
@@ -177,6 +208,16 @@ fn open_http(
             + body.map_or(0, <[u8]>::len)) as u64,
     );
     let response = agent.run(request).map_err(|error| {
+        // A bound that passed is named as one: the caller reads that the
+        // origin did not answer within it, not that the answer failed.
+        if let ureq::Error::Timeout(reason) = &error {
+            return HttpFailure::Other(
+                format!(
+                    "{method} {url}: the origin did not answer within the bound: timeout: {reason}"
+                ),
+                true,
+            );
+        }
         let why = format!("{method} {url}: {error}");
         match error {
             ureq::Error::StatusCode(status) => HttpFailure::Status(why, status),
@@ -194,11 +235,11 @@ fn send_http(
     url: &str,
     headers: &[(String, String)],
     body: Option<&[u8]>,
-    timeout: Duration,
+    bound: Bound,
     any_status: bool,
     routes: Routes<'_>,
 ) -> Result<HttpAnswer, HttpFailure> {
-    let head = open_http(method, url, headers, body, timeout, any_status, routes)?;
+    let head = open_http(method, url, headers, body, bound, any_status, routes)?;
     let url = head.url.clone();
     let mut text = String::new();
     {
@@ -231,12 +272,32 @@ struct HttpHead {
 }
 
 impl HttpHead {
-    /// The body's length as the answer declares it, when it does.
-    fn declared(&self) -> Option<u64> {
+    /// The body's length as the answer declares it, when it does. A
+    /// message that is chunked and declares one too is judged by both.
+    fn content_length(&self) -> Option<u64> {
         self.headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
             .and_then(|(_, value)| value.trim().parse().ok())
+    }
+
+    /// How the answer's body ends, as its head says the transport reads
+    /// it: chunking ends a chunked body whatever else the head says.
+    fn framing(&self) -> Framing {
+        let chunked = self.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case("transfer-encoding")
+                && value
+                    .to_ascii_lowercase()
+                    .split(',')
+                    .any(|token| token.trim() == "chunked")
+        });
+        if chunked {
+            return Framing::Chunked;
+        }
+        match self.content_length() {
+            Some(declared) => Framing::Length(declared),
+            None => Framing::CloseDelimited,
+        }
     }
 
     fn of(response: ureq::http::Response<ureq::Body>) -> Self {
@@ -1742,30 +1803,58 @@ impl Interp<'_, '_> {
                 "secret bytes survived redaction".to_owned(),
             )
         })?;
-        self.body_seq += 1;
-        let name = format!("http-{:04}.body", self.body_seq);
-        let path = self.net.join(&name);
         std::fs::create_dir_all(&self.net).map_err(|error| {
             Failure::coded(
                 Code::PersistenceFailed,
                 format!("{}: {error}", self.net.display()),
             )
         })?;
-        std::fs::write(&path, text.as_bytes()).map_err(|error| {
+        let body = self.take_body("http");
+        std::fs::write(&body.path, text.as_bytes()).map_err(|error| {
             Failure::coded(
                 Code::PersistenceFailed,
-                format!("{}: {error}", path.display()),
+                format!("{}: {error}", body.path.display()),
             )
         })?;
         let sha256 = crate::input::sha256(text.as_bytes());
         Ok(Artifact::new(
             ArtifactKind::HttpBody,
-            path,
-            format!("net/{name}"),
+            body.path,
+            body.rel,
             sha256,
             text.len() as u64,
         )
         .with_media_type(media_type))
+    }
+
+    /// The next saved body's names under `net/`: one counter serves
+    /// `http` and `fetch`, and a number is taken only when no body of
+    /// either kind — whole or partial — holds it. In a session every
+    /// segment counts from one again over the same directory, so this,
+    /// not the counter, is what keeps a later segment from writing over
+    /// an earlier segment's file.
+    fn take_body(&mut self, kind: &str) -> Body {
+        loop {
+            self.body_seq += 1;
+            let name = format!("{kind}-{:04}.body", self.body_seq);
+            let taken = ["http", "fetch"].iter().any(|other| {
+                let whole = self.net.join(format!("{other}-{:04}.body", self.body_seq));
+                whole.exists() || std::fs::metadata(format!("{}.partial", whole.display())).is_ok()
+            });
+            if !taken {
+                return Body {
+                    rel: format!("net/{name}"),
+                    path: self.net.join(&name),
+                    partial: self.net.join(format!("{name}.partial")),
+                };
+            }
+        }
+    }
+
+    /// When the one-shot run's whole budget (`timeout run-ms`) ends;
+    /// `None` for a run without one and for a session's command.
+    fn run_deadline(&self) -> Option<Instant> {
+        crate::interrupt::lock(self.shared).run_deadline_at
     }
 
     /// Write the cookies a `cookies save=` read returned to its jar file
@@ -3185,7 +3274,11 @@ impl Interp<'_, '_> {
             &url,
             &sent,
             payload.as_deref(),
-            timeout,
+            Bound {
+                step: timeout,
+                run: None,
+                redirects: FETCH_REDIRECTS,
+            },
             *any_status,
             Routes {
                 host_map: self.host_map,
@@ -3286,8 +3379,16 @@ impl Interp<'_, '_> {
     /// `fetch "<url>" as=<name>`: one GET whose body is streamed to the
     /// run tree as a file, byte-exact — never decoded, redacted or
     /// scanned, since it is the body as served, for a caller that wants
-    /// the file and not a reading. Only a 2xx answer that is whole and
+    /// the file and not a reading. Only a 200 answer that is whole and
     /// within the ceiling becomes a file; anything else leaves no file.
+    ///
+    /// The step walks its own redirects, at most [`FETCH_REDIRECTS`], so
+    /// that it decides per hop what may leave the URL the document named:
+    /// the jar's cookie and `Authorization` follow a redirect to the same
+    /// host or one of its subdomains (the jar alone decides which cookies
+    /// match a hop), the other `header` children follow one to the same
+    /// host only, and nothing follows one to another host — the record
+    /// names what a redirect dropped.
     fn fetch(&mut self, step: &Step) -> Result<Flow, Failure> {
         let Step::Fetch {
             url,
@@ -3306,130 +3407,276 @@ impl Interp<'_, '_> {
             Ok(url) => url,
             Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
         };
-        let mut sent: Vec<(String, String)> = Vec::new();
+        let mut declared: Vec<(String, String)> = Vec::new();
         for (name, value) in headers {
             match self.interp(value) {
-                Ok(value) => sent.push((name.clone(), value)),
+                Ok(value) => declared.push((name.clone(), value)),
                 Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
             }
         }
-        // The fetch shares the context's jar, as the `http` step does.
-        let cookies = match self.driver.read_cookies(None, Some(&url)) {
-            Ok(cookies) => cookies,
-            Err(error) => return self.failed(error, &info, detail, started),
-        };
-        if !cookies.is_empty() {
-            let jar = cookies
-                .iter()
-                .map(|cookie| format!("{}={}", cookie.name, cookie.value))
-                .collect::<Vec<_>>()
-                .join("; ");
-            sent.insert(0, ("Cookie".to_owned(), jar));
-        }
-        let timeout = self.step_bound(&info);
-        // Every status is an answer here: the step judges the status
-        // itself, so a refusal reads the same whatever the transport
-        // makes of an error status.
-        let mut head = match open_http(
-            "GET",
-            &url,
-            &sent,
-            None,
-            timeout,
-            true,
-            Routes {
-                host_map: self.host_map,
-                front: self.front,
-            },
-        ) {
-            Ok(head) => head,
-            Err(HttpFailure::Other(why, retry)) => {
-                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
+        // One bound for the whole step, the shorter of its own and what
+        // is left of the run's: every hop's transport timeouts are cut to
+        // it, so a silent origin or a body that outlives `run-ms` ends
+        // the step there, never by hanging.
+        let deadline = started + self.step_bound(&info);
+        let run_deadline = self.run_deadline();
+        let left = || {
+            let step = deadline.saturating_duration_since(Instant::now());
+            match run_deadline {
+                None => step,
+                Some(at) => step.min(at.saturating_duration_since(Instant::now())),
             }
-            Err(HttpFailure::Status(why, status)) => {
-                let retry = status_retryable(u64::from(status));
-                return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
+        };
+        let routes = Routes {
+            host_map: self.host_map,
+            front: self.front,
+        };
+        let mut current = url.clone();
+        let mut hops = 0u32;
+        let mut exhausted = false;
+        let mut dropped: Vec<String> = Vec::new();
+        // Whether the hop the document named carried a jar cookie, and
+        // whether the one that answered did.
+        let mut named_cookie = false;
+        let mut landed_cookie;
+        let mut head = loop {
+            let (same_host, same_site) = hop_relation(&url, &current);
+            let mut sent: Vec<(String, String)> = Vec::new();
+            for (name, value) in &declared {
+                let follows = if hops == 0 {
+                    true
+                } else if name.eq_ignore_ascii_case("authorization") {
+                    same_site
+                } else {
+                    same_host
+                };
+                if follows {
+                    sent.push((name.clone(), value.clone()));
+                } else if !dropped.iter().any(|held| held == name) {
+                    dropped.push(name.clone());
+                }
+            }
+            // The fetch shares the context's jar, hop by hop: the jar
+            // alone decides which of its cookies match a hop's URL. A
+            // hop to another host than the document named is not asked
+            // for one: the session never leaves the site it was given
+            // for, whatever a jar would answer.
+            let cookies = if hops == 0 || same_site {
+                match self.driver.read_cookies(None, Some(&current)) {
+                    Ok(cookies) => cookies,
+                    Err(error) => return self.failed(error, &info, detail, started),
+                }
+            } else {
+                Vec::new()
+            };
+            landed_cookie = !cookies.is_empty();
+            if hops == 0 {
+                named_cookie = landed_cookie;
+            }
+            if !cookies.is_empty() {
+                let jar = cookies
+                    .iter()
+                    .map(|cookie| format!("{}={}", cookie.name, cookie.value))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                sent.insert(0, ("Cookie".to_owned(), jar));
+            }
+            self.interrupted()?;
+            let head = match open_http(
+                "GET",
+                &current,
+                &sent,
+                None,
+                Bound {
+                    step: left(),
+                    run: None,
+                    redirects: 0,
+                },
+                true,
+                routes,
+            ) {
+                Ok(head) => head,
+                Err(HttpFailure::Status(why, status)) => {
+                    let retry = status_retryable(u64::from(status));
+                    return self.error_flow_retry(
+                        detail,
+                        &info,
+                        Code::HttpFailed,
+                        why,
+                        Some(retry),
+                    );
+                }
+                Err(HttpFailure::Other(why, retry)) => {
+                    return self.error_flow_retry(
+                        detail,
+                        &info,
+                        Code::HttpFailed,
+                        why,
+                        Some(retry),
+                    );
+                }
+            };
+            // A cookie an answer sets is the answering URL's, written
+            // before the next hop reads the jar.
+            for raw in &head.set_cookies {
+                let written = self.driver.write_cookie(&set_cookie_of(&current, raw));
+                if let Err(error) = written {
+                    return self.failed(error, &info, detail, started);
+                }
+            }
+            let location = matches!(head.status, 301 | 302 | 303 | 307 | 308)
+                .then(|| {
+                    head.headers
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+                        .map(|(_, value)| value.trim().to_owned())
+                })
+                .flatten();
+            match location {
+                Some(location) if hops < FETCH_REDIRECTS => {
+                    current = match resolve_location(&current, &location) {
+                        Ok(next) => next,
+                        Err(why) => {
+                            let message = format!(
+                                "GET {current}: the redirect's Location {location:?} {why}"
+                            );
+                            return self.error_flow_retry(
+                                detail,
+                                &info,
+                                Code::HttpFailed,
+                                message,
+                                Some(false),
+                            );
+                        }
+                    };
+                    hops += 1;
+                }
+                // One redirect past the bound: the answer is judged by
+                // its status, and nothing follows it.
+                Some(_) => {
+                    exhausted = true;
+                    break head;
+                }
+                None => break head,
             }
         };
         let status = head.status;
-        let landed = head.url.clone();
-        if !(200..300).contains(&status) {
-            let why = format!("GET {landed}: HTTP status {status}");
-            let retry = status_retryable(status);
+        let landed = current;
+        if status != 200 {
+            let why = if exhausted {
+                format!(
+                    "GET {landed}: HTTP status {status} after {hops} redirects; no more are \
+                     followed"
+                )
+            } else {
+                format!("GET {landed}: HTTP status {status}")
+            };
+            // A loop of redirects is not a state a re-run changes.
+            let retry = !exhausted && status_retryable(status);
             return self.error_flow_retry(detail, &info, Code::HttpFailed, why, Some(retry));
         }
-        for raw in &head.set_cookies {
-            let written = self.driver.write_cookie(&set_cookie_of(&url, raw));
-            if let Err(error) = written {
-                return self.failed(error, &info, detail, started);
-            }
+        // The answer's declared length is judged before a byte is read
+        // and again after: past the ceiling, nothing is written; other
+        // than what arrived, the body is not whole.
+        let framing = head.framing();
+        let declared_length = head.content_length();
+        if declared_length.is_some_and(|declared| declared > *max_bytes) {
+            let why = format!(
+                "GET {url} declares a body of {} bytes, past its ceiling of {} bytes; no \
+                 file is kept",
+                declared_length.unwrap_or_default(),
+                *max_bytes
+            );
+            return self.error_flow(detail, &info, Code::FetchTooLarge, why);
         }
         let head_bytes = head.head_bytes;
         let answer_headers = std::mem::take(&mut head.headers);
         let media_type = content_type_of(&answer_headers);
-        self.body_seq += 1;
-        let name = format!("fetch-{:04}.body", self.body_seq);
-        let rel = format!("net/{name}");
-        let path = self.net.join(&name);
-        let partial = self.net.join(format!("{name}.partial"));
+        std::fs::create_dir_all(&self.net).map_err(|error| net_unwritable(&self.net, error))?;
+        let body = self.take_body("fetch");
         let failed = |what: &str, error: std::io::Error| {
             Failure::coded(
                 Code::PersistenceFailed,
-                format!("{}: {what}: {error}", partial.display()),
+                format!("{}: {what}: {error}", body.partial.display()),
             )
         };
-        std::fs::create_dir_all(&self.net).map_err(|error| failed("net/", error))?;
-        let (outcome, received) = stream_body(head, &partial, *max_bytes);
-        crate::meters::http_received(head_bytes as u64 + received);
-        let (total, sha256) = match outcome {
-            Streamed::Whole { bytes, sha256 } => (bytes, sha256),
-            Streamed::TooLarge { declared } => {
-                // The ceiling is a refusal, never truncation: what was
-                // written goes before the step says so.
-                std::fs::remove_file(&partial).map_err(|error| failed("removing", error))?;
-                let why = match declared {
-                    Some(declared) => format!(
-                        "GET {url} declares a body of {declared} bytes, past its ceiling of {} \
-                         bytes; no file is kept",
-                        *max_bytes
-                    ),
-                    None => format!(
-                        "GET {url} answers a body past its ceiling of {} bytes; the partial \
-                         file is removed",
-                        *max_bytes
-                    ),
-                };
-                return self.error_flow(detail, &info, Code::FetchTooLarge, why);
-            }
-            Streamed::Broken(why) => {
-                std::fs::remove_file(&partial).map_err(|error| failed("removing", error))?;
-                let message = format!("GET {url}: the body is not whole: {why}");
-                return self.error_flow_retry(
-                    detail,
-                    &info,
-                    Code::FetchIncomplete,
-                    message,
-                    Some(true),
-                );
-            }
-            Streamed::Unwritable(error) => {
-                let _ = std::fs::remove_file(&partial);
-                return Err(failed("writing", error));
+        let (total, sha256) = {
+            // From here to its naming the file is a partial: registered,
+            // so a signal ends the run without it, whichever way this
+            // scope is left.
+            let _partial = Partial::arm(self.shared, &body.partial);
+            let (outcome, received) =
+                stream_body(head.body, declared_length, &body.partial, *max_bytes);
+            crate::meters::http_received(head_bytes as u64 + received);
+            match outcome {
+                Streamed::Whole { bytes, sha256 } => {
+                    // A file is named only once a record names it: a run
+                    // that ended while the body streamed leaves none
+                    // under the final name.
+                    self.interrupted()?;
+                    std::fs::rename(&body.partial, &body.path)
+                        .map_err(|error| failed("naming", error))?;
+                    (bytes, sha256)
+                }
+                Streamed::TooLarge { declared } => {
+                    std::fs::remove_file(&body.partial)
+                        .map_err(|error| failed("removing", error))?;
+                    let why = match declared {
+                        Some(declared) => format!(
+                            "GET {url} declares a body of {declared} bytes, past its ceiling of {} \
+                             bytes; no file is kept",
+                            *max_bytes
+                        ),
+                        None => format!(
+                            "GET {url} answers a body past its ceiling of {} bytes; the partial \
+                             file is removed",
+                            *max_bytes
+                        ),
+                    };
+                    return self.error_flow(detail, &info, Code::FetchTooLarge, why);
+                }
+                Streamed::Broken(why) => {
+                    std::fs::remove_file(&body.partial)
+                        .map_err(|error| failed("removing", error))?;
+                    // A cut at the run's deadline or a cancellation is
+                    // that failure, not the body's.
+                    self.interrupted()?;
+                    let message = format!("GET {url}: the body is not whole: {why}");
+                    return self.error_flow_retry(
+                        detail,
+                        &info,
+                        Code::FetchIncomplete,
+                        message,
+                        Some(true),
+                    );
+                }
+                Streamed::Unwritable(error) => return Err(failed("writing", error)),
             }
         };
-        std::fs::rename(&partial, &path).map_err(|error| {
-            let _ = std::fs::remove_file(&partial);
-            failed("naming", error)
-        })?;
         let artifact = Artifact::new(
             ArtifactKind::FetchBody,
-            path.clone(),
-            rel.clone(),
+            body.path.clone(),
+            body.rel.clone(),
             sha256.clone(),
             total,
         )
         .with_media_type(media_type.clone());
-        detail.observed = Some(format!("{status} {landed} ({total} bytes)"));
+        let mut observed = format!("{status} {landed} ({total} bytes)");
+        if !dropped.is_empty() || (named_cookie && !landed_cookie) {
+            let mut names = dropped.clone();
+            if named_cookie && !landed_cookie {
+                names.push("the jar's cookie".to_owned());
+            }
+            observed.push_str(&format!(
+                "; a redirect to another host dropped {}",
+                names.join(", ")
+            ));
+        }
+        if framing == Framing::CloseDelimited {
+            observed
+                .push_str("; the answer declared no length, so the body's length is not verified");
+        }
+        detail.observed = Some(observed);
         detail.artifacts.push(artifact);
         detail.capture = Some(
             Capture::new(into.clone(), info.name.clone(), false).described(
@@ -3444,10 +3691,11 @@ impl Interp<'_, '_> {
         let mut fields: Vec<(String, Val)> = vec![
             ("status".to_owned(), scalar(&status.to_string())),
             ("url".to_owned(), scalar(&landed)),
-            ("path".to_owned(), scalar(&path.to_string_lossy())),
-            ("rel".to_owned(), scalar(&rel)),
+            ("path".to_owned(), scalar(&body.path.to_string_lossy())),
+            ("rel".to_owned(), scalar(&body.rel)),
             ("sha256".to_owned(), scalar(&sha256)),
             ("bytes".to_owned(), scalar(&total.to_string())),
+            ("framing".to_owned(), scalar(framing.spelling())),
         ];
         if let Some(media_type) = &media_type {
             fields.push((
@@ -3465,7 +3713,6 @@ impl Interp<'_, '_> {
         self.record(Record::new(Status::Ok, None).with_detail(detail));
         Ok(Flow::Next)
     }
-
     /// `response`: arm capture, run the children that trigger the
     /// request, then read the first matching response back.
     fn response(&mut self, step: &Step) -> Result<Flow, Failure> {
@@ -7314,6 +7561,32 @@ fn write_new_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()
 /// step ever holds of a body in memory.
 const FETCH_CHUNK_BYTES: usize = 64 * 1024;
 
+/// How many redirects a `fetch` follows, as the `http` step's transport
+/// does: six requests in all.
+const FETCH_REDIRECTS: u32 = 5;
+
+/// How an answer says where its body ends, as its head declares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Framing {
+    /// `Content-Length`.
+    Length(u64),
+    /// `Transfer-Encoding: chunked`, whose terminator ends the body.
+    Chunked,
+    /// Neither: only the connection closing ends the body, which a cut
+    /// looks the same as.
+    CloseDelimited,
+}
+
+impl Framing {
+    fn spelling(self) -> &'static str {
+        match self {
+            Framing::Length(_) => "content-length",
+            Framing::Chunked => "chunked",
+            Framing::CloseDelimited => "close-delimited",
+        }
+    }
+}
+
 /// How streaming an answer's body to its file ended.
 enum Streamed {
     /// The whole body is in the file: its length and its digest.
@@ -7331,20 +7604,27 @@ enum Streamed {
 /// of any allowed size is never held whole; hashed as it is written; cut
 /// at `max_bytes`, past which reading stops at once. Nothing here
 /// decodes, rewrites or redacts: the bytes the server sent are the bytes
-/// in the file. The count read before the end comes back for the run's
-/// meters.
-fn stream_body(head: HttpHead, path: &std::path::Path, max_bytes: u64) -> (Streamed, u64) {
+/// in the file. `declared` is the length the answer's head named, when
+/// it named one: a body declared past the ceiling is refused before the
+/// file exists or a byte is read, and a body that ends with another
+/// count than that is not whole. The count read before the end comes
+/// back for the run's meters.
+fn stream_body(
+    body: ureq::Body,
+    declared: Option<u64>,
+    path: &std::path::Path,
+    max_bytes: u64,
+) -> (Streamed, u64) {
     use sha2::Digest as _;
     use std::io::{Read, Write};
-    let declared = head.declared();
+    if declared.is_some_and(|declared| declared > max_bytes) {
+        return (Streamed::TooLarge { declared }, 0);
+    }
     let mut file = match create_new_private(path) {
         Ok(file) => file,
         Err(error) => return (Streamed::Unwritable(error), 0),
     };
-    if declared.is_some_and(|declared| declared > max_bytes) {
-        return (Streamed::TooLarge { declared }, 0);
-    }
-    let mut reader = head.body.into_with_config().reader();
+    let mut reader = body.into_with_config().reader();
     let mut hasher = sha2::Sha256::new();
     let mut chunk = [0u8; FETCH_CHUNK_BYTES];
     let (mut total, mut received) = (0u64, 0u64);
@@ -7369,6 +7649,8 @@ fn stream_body(head: HttpHead, path: &std::path::Path, max_bytes: u64) -> (Strea
     };
     match outcome {
         Some(outcome) => (outcome, received),
+        // The end of the stream is the body's end only where the answer
+        // said so: with a declared length, anything else is not whole.
         None if declared.is_some_and(|declared| declared != total) => (
             Streamed::Broken(format!(
                 "it declares {} bytes and {total} arrived",
@@ -7389,6 +7671,171 @@ fn stream_body(head: HttpHead, path: &std::path::Path, max_bytes: u64) -> (Strea
     }
 }
 
+/// A file a `fetch` is writing under a name no record holds yet
+/// (`net/fetch-0001.body.partial`). It is registered with the run's
+/// watcher from the moment it exists, so a signal ends the run without
+/// it; on every other exit of its scope it is unregistered, and a file
+/// still at the path — one the scope left by an error — is removed.
+struct Partial<'a> {
+    shared: &'a Shared,
+    path: PathBuf,
+}
+
+impl<'a> Partial<'a> {
+    fn arm(shared: &'a Shared, path: &std::path::Path) -> Self {
+        crate::interrupt::lock(shared)
+            .partials
+            .push(path.to_path_buf());
+        Self {
+            shared,
+            path: path.to_path_buf(),
+        }
+    }
+}
+
+impl Drop for Partial<'_> {
+    fn drop(&mut self) {
+        crate::interrupt::lock(self.shared)
+            .partials
+            .retain(|held| held != &self.path);
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// The names one saved body takes in the run tree's `net` directory.
+struct Body {
+    rel: String,
+    path: PathBuf,
+    partial: PathBuf,
+}
+
+/// Where a hop of a `fetch` stands towards the URL the document named:
+/// whether it is the same host, and whether it is the same site — the
+/// same host or one of its subdomains. A change of port is none; a step
+/// down from `https` to `http` is another host, since it would put what
+/// follows in the open. A URL that does not parse is another host too.
+fn hop_relation(named: &str, hop: &str) -> (bool, bool) {
+    let parse = |url: &str| {
+        url.parse::<ureq::http::Uri>().ok().map(|uri| {
+            (
+                uri.scheme().map(|scheme| scheme.as_str().to_owned()),
+                uri.host().map(|host| host.to_ascii_lowercase()),
+            )
+        })
+    };
+    let (Some((named_scheme, named_host)), Some((hop_scheme, hop_host))) =
+        (parse(named), parse(hop))
+    else {
+        return (false, false);
+    };
+    let (Some(named_host), Some(hop_host)) = (named_host, hop_host) else {
+        return (false, false);
+    };
+    let downgrade =
+        named_scheme.as_deref() == Some("https") && hop_scheme.as_deref() == Some("http");
+    let same_host = !downgrade && hop_host == named_host;
+    let subdomain = hop_host.ends_with(&format!(".{named_host}"));
+    (same_host, same_host || (!downgrade && subdomain))
+}
+
+/// Where a redirect's `Location` points, resolved against the URL that
+/// answered as a reference is (RFC 3986, section 5): an absolute one
+/// stands as written, a network-path one takes the answering URL's
+/// scheme, an absolute-path one its authority and a relative one its
+/// directory. The fragment is dropped. Only `http` and `https` are
+/// followed.
+fn resolve_location(base: &str, location: &str) -> Result<String, String> {
+    let base: ureq::http::Uri = base
+        .parse()
+        .map_err(|error| format!("cannot be resolved against the answering url: {error}"))?;
+    let scheme = base.scheme().map(|scheme| scheme.as_str().to_owned());
+    let authority = base
+        .authority()
+        .map(|authority| authority.as_str().to_owned());
+    let reference = location.split('#').next().unwrap_or_default().trim();
+    let merged = if let Some(rest) = reference.strip_prefix("//") {
+        format!("{}://{rest}", scheme.as_deref().unwrap_or_default())
+    } else if reference.starts_with('/') {
+        format!(
+            "{}://{}{reference}",
+            scheme.as_deref().unwrap_or_default(),
+            authority.as_deref().unwrap_or_default()
+        )
+    } else if reference.is_empty() || reference.starts_with('?') {
+        let path = base.path();
+        let kept = match path.rfind('/') {
+            Some(at) => &path[..=at],
+            None => "/",
+        };
+        format!(
+            "{}://{}{kept}{reference}",
+            scheme.as_deref().unwrap_or_default(),
+            authority.as_deref().unwrap_or_default()
+        )
+    } else if reference
+        .parse::<ureq::http::Uri>()
+        .is_ok_and(|uri| uri.scheme().is_some())
+    {
+        reference.to_owned()
+    } else {
+        let path = base.path();
+        let kept = match path.rfind('/') {
+            Some(at) => &path[..=at],
+            None => "/",
+        };
+        format!(
+            "{}://{}{kept}{reference}",
+            scheme.as_deref().unwrap_or_default(),
+            authority.as_deref().unwrap_or_default()
+        )
+    };
+    let resolved: ureq::http::Uri = merged
+        .parse()
+        .map_err(|error| format!("is no URL a fetch can follow: {error}"))?;
+    if !matches!(
+        resolved.scheme().map(|scheme| scheme.as_str()),
+        Some("http" | "https")
+    ) || resolved.authority().is_none()
+    {
+        return Err("names no http or https URL".to_owned());
+    }
+    let path = remove_dot_segments(resolved.path());
+    let query = resolved
+        .query()
+        .map(|query| format!("?{query}"))
+        .unwrap_or_default();
+    let authority = resolved
+        .authority()
+        .map(|authority| authority.as_str().to_owned())
+        .unwrap_or_default();
+    Ok(format!(
+        "{}://{authority}{path}{query}",
+        resolved
+            .scheme()
+            .map(|scheme| scheme.as_str().to_owned())
+            .unwrap_or_default()
+    ))
+}
+
+/// A path with its `.` and `..` segments removed (RFC 3986, section
+/// 5.2.4), as a browser would send it.
+fn remove_dot_segments(path: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for segment in path.split('/').skip(1) {
+        match segment {
+            "." => {}
+            ".." => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    let mut resolved = format!("/{}", out.join("/"));
+    if path.ends_with("/.") || path.ends_with("/..") {
+        resolved.push('/');
+    }
+    resolved
+}
 /// A new private file, created exclusively and never through a
 /// symlink, for a caller that streams into it.
 fn create_new_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
@@ -7404,6 +7851,14 @@ fn create_new_private(path: &std::path::Path) -> std::io::Result<std::fs::File> 
 /// One digest as lowercase hex.
 fn hex_of(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The failure of a run tree's `net/` directory that cannot be made.
+fn net_unwritable(net: &std::path::Path, error: std::io::Error) -> Failure {
+    Failure::coded(
+        Code::PersistenceFailed,
+        format!("{}: {error}", net.display()),
+    )
 }
 
 /// The answer's `Content-Type`, trimmed, when it names one.

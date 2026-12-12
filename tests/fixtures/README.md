@@ -42,19 +42,28 @@ The options are:
 - `server=FILE` starts the case's FILE, a stub HTTP server under
   `/usr/bin/python3`, on a free loopback port given as
   `WEBPROBE_SERVE_PORT`, waits bounded until it listens, and binds
-  `--set origin=http://127.0.0.1:<port>` for the document. It is
-  stopped when the run returns.
+  `--set origin=http://127.0.0.1:<port>` for the document — or, for a
+  `verb=session` case, which takes no `--set`, replaces the text
+  `{origin}` in its command stream by that origin. It is stopped when
+  the run returns.
 - `file-has=REL~TEXT` requires the case's REL to hold TEXT (`%20`
   is a space): a stub's request record.
-- `run-file=REL~GOLDEN` requires REL in every run directory to be
-  byte for byte the case's GOLDEN, and `result.json` to record it
-  as an artifact with the file's own `sha256` and `bytes`.
+- `run-file=REL~GOLDEN[,REL~GOLDEN…]` requires each REL in every run
+  directory to be byte for byte the case's GOLDEN, and `result.json`
+  to record it as an artifact with the file's own `sha256` and `bytes`.
 - `run-tree-lacks=REL,…` requires no run directory to hold REL.
 - `record-lacks=TEXT` requires neither stream nor any record file
   (`events.ndjson`, `result.json`, `captures.ndjson`, `run.json`)
   to hold TEXT.
+- `record-has=TEXT` requires every run directory's record files to hold
+  TEXT: a statement a step owes a caller that reads the record and
+  nothing else, as a step error's message is read there in the
+  structured encodings.
 - `stdout=` and `stderr=` give text the stream must contain;
   `stdout-lacks=` gives text stdout must not contain.
+- `min-ms=<n>` and `max-ms=<n>` bound how long the run took: a step
+  that waits for an answer that never comes ends by hanging, which no
+  exit code shows, and `max-ms=` names it.
 - `levels=all` runs the case at all twelve `--format` × `--level`
   combinations, and every run must meet the same expectation. In the
   `ndjson` and `json` encodings, refusal codes are read from the
@@ -110,7 +119,10 @@ The options are:
   first checks that both signals are blocked in the binary, so the
   default action cannot answer for it. With `after=<text>` the held
   stream starts empty: the harness reads it until `<text>` has been
-  written, then fills it, so the next write after that text blocks.
+  written, then fills it, so the next write after that text blocks. With
+  `at=run-file` and `run-file-size=REL~BYTES` the signal is sent once a
+  run directory holds REL with at least BYTES bytes: the point where a
+  step stands mid-write (`fetch/fetch-sigterm-mid-body`).
 - `closed=stdout` gives the binary a stdout whose reader is closed, so
   every write to it fails before the signal.
 - `cwd-byte=<hex>` runs the binary from a fresh directory in the
@@ -373,7 +385,10 @@ header and gets it back in a header and in the body: the file
 holds it, no stream or record does (`record-lacks=`), and the
 header printed is the secret's marker. `fetch-header-recorded`
 is the positive control: the same header, bound to no secret, is
-in the record as it arrived.
+in the record as it arrived. The cases of the step's repair are
+listed, with what each shows, in `expect.txt`: what a redirect may
+carry, the step's bounds under `timeout-ms`, `run-ms` and a signal,
+the declared length, and a body the connection alone delimits.
 
 `coverage.txt` maps every plan refusal code to a fixture that shows
 it. `via=<code>` marks a code that an earlier stage always reports
@@ -447,11 +462,11 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 102 of the 662 rows are elided. One divergence is per target:
+refuses. 104 of the 679 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the
-WASI run must show that refusal (103 skipped rows there, 559 compared).
+WASI run must show that refusal (105 skipped rows there, 574 compared).
 `refusals/serve-command-missing` asks for the bit too but refuses on both
 targets, so it is compared as agreeing. The golden is written by running the runner without
 `--expect`; a change to a row's verdict rewrites its line, which is
