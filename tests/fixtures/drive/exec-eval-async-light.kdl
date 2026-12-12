@@ -1,0 +1,12 @@
+// On light the layout tripwire stands only while the script runs
+// synchronously, so a promise answer is refused by name, never read
+// after the tripwire is down.
+probe "exec-eval-async-light" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        eval "Promise.resolve(1)" as=never reason="a promise on light"
+        expect "${never}" eq "1"
+    }
+}

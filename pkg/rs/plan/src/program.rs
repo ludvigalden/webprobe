@@ -505,6 +505,9 @@ pub enum Step {
         /// `save-body=#true`: the answer's body lands in the run tree as
         /// a declared, redacted artifact.
         save_body: bool,
+        /// `redirect=manual`: the first answer binds, a 3xx included,
+        /// and the transport follows no redirect.
+        manual_redirect: bool,
     },
     /// `fetch "<url>" as=<name>"`: a GET whose body is written to the
     /// run tree as a file, byte-exact and never redacted. The answer
@@ -534,6 +537,20 @@ pub enum Step {
         show: Show,
         pattern: String,
         method: Option<String>,
+        children: Vec<Step>,
+    },
+    /// `expect-no-request`: run its children, then watch for
+    /// `within_ms` more; a counted check that held where no request
+    /// matching the pattern (and method and type, when named) was sent
+    /// in all that time.
+    NoRequest {
+        site: Site,
+        label: Option<String>,
+        pattern: String,
+        method: Option<String>,
+        /// The request type, lower-case (`document`, `xhr`, ...).
+        kind: Option<String>,
+        within_ms: u64,
         children: Vec<Step>,
     },
     /// `storage`: one storage area of the page's origin.
@@ -602,7 +619,11 @@ pub enum Step {
         action: String,
         status: Option<u64>,
         body_file: Option<String>,
+        /// `body=`: the fulfilled body inline, a template.
+        body: Option<String>,
         content_type: Option<String>,
+        /// `method=`: only requests of this method match.
+        method: Option<String>,
     },
     /// `viewport`: the context's viewport.
     Viewport {
@@ -878,6 +899,10 @@ pub enum Step {
 
 /// The target spelling of `html` that names the whole document, the same
 /// as writing no target.
+/// How long `expect-no-request` keeps watching after its children
+/// return, where the document does not say (`within-ms`).
+pub const NO_REQUEST_WINDOW_MS: u64 = 1000;
+
 pub const DOCUMENT_TARGET: &str = "document";
 
 /// The header's `capture-storage`: whether a saveable capture of at
@@ -923,6 +948,7 @@ impl Step {
             | Step::RetryUntil { children, .. }
             | Step::InFrame { children, .. }
             | Step::Response { children, .. }
+            | Step::NoRequest { children, .. }
             | Step::Download { children, .. }
             | Step::Popup { children, .. } => Some(children),
             _ => None,
@@ -1315,6 +1341,7 @@ const EXECUTORS: &[&str] = &[
     "http",
     "fetch",
     "response",
+    "expect-no-request",
     // Escape hatches.
     "eval",
     "init-script",
@@ -2278,6 +2305,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 .unwrap_or_default(),
             any_status: http.capture,
             save_body: http.save_body,
+            manual_redirect: matches!(http.redirect, webprobe_kdl::types::Redirect::Manual),
         },
         ("fetch", Some(Item::Fetch(fetch))) => Step::Fetch {
             site,
@@ -2301,6 +2329,21 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 .unwrap_or(crate::policy::FETCH_MAX_BYTES_DEFAULT)
                 .min(crate::policy::FETCH_MAX_BYTES_CEILING),
             into: fetch.r#as.as_str().to_owned(),
+        },
+        ("expect-no-request", _) => Step::NoRequest {
+            site,
+            label: prop_label(lowering, at),
+            pattern: lowering
+                .forest
+                .node(at)
+                .arg(0)
+                .and_then(Scalar::text)
+                .map(str::to_owned)
+                .unwrap_or_default(),
+            method: prop_text(lowering.forest.node(at), "method"),
+            kind: prop_text(lowering.forest.node(at), "type"),
+            within_ms: prop_u64(lowering, at, "within-ms").unwrap_or(NO_REQUEST_WINDOW_MS),
+            children: children(lowering, at),
         },
         ("response", _) => Step::Response {
             site,
@@ -2394,7 +2437,12 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 .body_file
                 .as_ref()
                 .map(|path| path.as_str().to_owned()),
+            body: route.body.as_ref().map(|body| body.as_str().to_owned()),
             content_type: route.content_type.clone(),
+            method: route
+                .method
+                .as_ref()
+                .map(|method| method.member().to_owned()),
         },
         ("viewport", Some(Item::Viewport(viewport))) => Step::Viewport {
             site,

@@ -34,6 +34,15 @@ object_type! {
         "headers" => headers: ::core::option::Option<::kdlith_engine::OrderedMap<String, Header>>,
         "capture" => capture: bool,
         "save-body" => save_body: bool,
+        "redirect" => redirect: Redirect,
+    }
+}
+
+enum_type! {
+    exhaustive;
+    pub enum Redirect {
+        "follow" => Follow,
+        "manual" => Manual,
     }
 }
 
@@ -63,10 +72,37 @@ object_type! {
     }
 }
 
+object_type! {
+    exhaustive;
+    pub struct ExpectNoRequest {
+        "label" => label: ::core::option::Option<Label>,
+        "pattern" => pattern: Template,
+        "method" => method: ::core::option::Option<Method>,
+        "type" => ty: ::core::option::Option<RequestType>,
+        "within-ms" => within_ms: ::core::option::Option<u64>,
+    }
+}
+
+enum_type! {
+    exhaustive;
+    pub enum RequestType {
+        "document" => Document,
+        "xhr" => Xhr,
+        "fetch" => Fetch,
+        "script" => Script,
+        "stylesheet" => Stylesheet,
+        "image" => Image,
+        "font" => Font,
+    }
+}
+
 /// The shapes of this document's types, in declaration order.
 pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Method as ::kdlith_engine::Shaped>::SHAPE,
     <Http as ::kdlith_engine::Shaped>::SHAPE,
+    <Redirect as ::kdlith_engine::Shaped>::SHAPE,
     <Fetch as ::kdlith_engine::Shaped>::SHAPE,
     <Response as ::kdlith_engine::Shaped>::SHAPE,
+    <ExpectNoRequest as ::kdlith_engine::Shaped>::SHAPE,
+    <RequestType as ::kdlith_engine::Shaped>::SHAPE,
 ];

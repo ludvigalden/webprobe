@@ -40,7 +40,7 @@ schema webprobe version="2" {
 
     node goto role=record type=Goto {
         parents page group if else each repeat fragment in-frame matrix response \
-                download popup
+                expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -53,7 +53,7 @@ schema webprobe version="2" {
 
     node reload role=record type=HistoryNav {
         parents page group if else each repeat fragment in-frame matrix response \
-                download popup
+                expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -62,7 +62,7 @@ schema webprobe version="2" {
 
     node back role=record type=HistoryNav {
         parents page group if else each repeat fragment in-frame matrix response \
-                download popup
+                expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -71,7 +71,7 @@ schema webprobe version="2" {
 
     node forward role=record type=HistoryNav {
         parents page group if else each repeat fragment in-frame matrix response \
-                download popup
+                expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms

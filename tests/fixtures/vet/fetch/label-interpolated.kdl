@@ -1,0 +1,16 @@
+// A label's references take their values at run time, so a check in a
+// loop names its round: the failing row's label reads "round 1 is not
+// round 1", never the template.
+probe "label-interpolated" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/bytes" as=answer
+        expect "${answer.status}" eq "200"
+        page {
+            repeat 3 index=n {
+                expect "${n}" ne "1" label="round ${n} is not round 1"
+            }
+        }
+    }
+}

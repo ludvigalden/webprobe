@@ -325,7 +325,7 @@ A popup no block wraps is closed as soon as it is seen and recorded as a
 | Waits         | `wait <locator> <state>`, `wait-load`, `wait-network-idle quiet-ms=`, `wait-animations-settled`, `wait-fonts`, `wait-url`, `retry-until`, `wait-at-least <ms> reason="…"`                   |
 | Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`, `stability-arm`, `stability` |
 | Audits        | `axe [<scope>] tags=`, `lighthouse <url> categories= threshold=`                                                                                                                            |
-| Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`                                                                                                            |
+| Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`, `expect-no-request`                                                                                       |
 | Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`, `popup`                                                                                                              |
 | Network       | `http`, `fetch`, `response`                                                                                                                                                                 |
 | Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `secret`, `provider`                                                                                                                          |
@@ -388,9 +388,15 @@ mobile layout without saying so. Write a `viewport` step, such as
 matters, or drive the widths from a `matrix` (see the testing
 profile's `viewport_matrices.md`).
 
-`http <METHOD> <url> as=<var>` binds `status`, `url`, `body` and
-`headers` (lower-case names); `capture=#true` captures an answer outside
-2xx instead of failing `http-failed`. A body that parses as JSON is also
+`http <METHOD> <url> as=<var>` binds `status`, `url`, `body`,
+`headers` (lower-case names), `bytes` (the body's length) and
+`head-hex` (its first 64 bytes as lower-case hex, for a signature
+check); `capture=#true` captures an answer outside 2xx instead of
+failing `http-failed`. A body that is not UTF-8 binds no `body`, so
+reading it is an unset reference, and `save-body=#true` refuses it
+(`http-failed`): `fetch` keeps bytes. The step follows at most five
+redirects; `redirect=manual` binds the first answer instead, so a 301
+is told from a 302 and `${r.headers.location}` reads where it points. A body that parses as JSON is also
 bound as `json`, so its fields read as `${account.json.user.name}` or
 `${account.json.roles[0]}`; a non-JSON body leaves `json` unbound, and a
 field read of it is an error. `save-body=#true` writes the body to the
@@ -404,6 +410,15 @@ else 30 s) is one bound for the whole request — the connection, the
 wait for the answer's head and its body — so an origin that accepts the
 request and never answers fails `http-failed` at the bound.
 
+`route <pattern> abort|fulfill|continue` intercepts the context's
+requests whose whole URL the glob matches. `fulfill` answers with
+`status=` (200 when absent), `content-type=` and a body from
+`body-file=` (read before the lease) or `body=` (inline, a template),
+at most one of the two; `method=` limits the rule to one method. The
+latest rule that matches a request wins, so a later `route` for the
+same pattern replaces an earlier answer, and one page can step an
+endpoint through several mocked outcomes.
+
 `fetch <url> as=<var>` is for a caller that wants the file and not a
 reading: a GET whose body is streamed to the run tree as
 `net/fetch-NNNN.body`, byte for byte as served. The file is never
@@ -412,8 +427,9 @@ covers streams and records, never this file — and the name binds the
 file's facts, never its bytes: `${file.status}`, `${file.url}`,
 `${file.path}`, `${file.rel}`, `${file.sha256}`, `${file.bytes}`,
 `${file.framing}` (`content-length`, `chunked` or `close-delimited`: how
-the answer's body ends), `${file.content-type}` when the answer names
-one, and `${file.headers.<name>}`. The step's record in `result.json`
+the answer's body ends), `${file.head-hex}` (the file's first 64 bytes
+as lower-case hex), `${file.content-type}` when the answer names one,
+and `${file.headers.<name>}`. The step's record in `result.json`
 and its line in `captures.ndjson` carry the same `rel`, `sha256` and
 `bytes`. Only a 200 answer that is whole becomes a file: any other
 status fails `http-failed` (a 204 has no body to be a file and a 206 is
@@ -503,7 +519,9 @@ capability are refused `engine-lacks-capability`;
 optional is a required capture under `purpose extract`.
 
 Common properties: `as=<var>` captures a result, `label="…"` names the
-reporting line, `timeout-ms=` bounds one step, `secret=#true` marks a
+reporting line (its `${…}` references take their values when the step
+runs, so a check in a loop names its item, and one that does not
+resolve stays as written), `timeout-ms=` bounds one step, `secret=#true` marks a
 capture secret, `save=#true|#false` writes or keeps inline a saveable
 capture, `show=` chooses how a capture prints in text output
 (`none`, `value`, `json`, `table`, `path`), and `optional=#true`
@@ -538,8 +556,8 @@ This holds for every verb that takes `optional`:
 
 Some failures are never absorbed. An infrastructure-class failure
 (exit 4) ends the run whatever the step says. An unset `${…}`
-reference is never absorbed. An `eval` that throws or answers no JSON
-still errors: on `eval`, `optional` absorbs only a short secret.
+reference is never absorbed. An `eval` that throws, answers a promise
+that rejects, or answers no JSON still errors: on `eval`, `optional` absorbs only a short secret.
 Where a verb has no miss of its own — `url`, `title`, `count`, `list`,
 `console`, `provider` — vet refuses `optional=#true`
 (`optional-not-applicable`); on `let`, `set`, `storage` and an unnamed
@@ -583,6 +601,19 @@ capture; reads alone never make a run pass (see `exit_codes.md`).
 the `list` or `count` of every extraction (an empty list is otherwise a
 quiet value), and note that a capture inside a loop counts once per
 iteration in `captures_executed`.
+
+`expect-no-request "<pattern>" [method=<M>] [type=<T>]
+[within-ms=<ms>] { <steps> }` asserts that something did not happen:
+it watches the requests the page sends while its steps run and for
+`within-ms` after them (1000 by default), and it is one counted check
+that holds where no request whose URL matches the glob (and whose
+method and type match, when written) was sent. A match fails it, and
+its record observes the request (`POST https://…/api/contact`). `type`
+is the request's kind as the browser reports it: `document`, `xhr`,
+`fetch`, `script`, `stylesheet`, `image` or `font`; `type=document`
+around a link's click is a check that the click loaded no document
+(client-side navigation). Its steps are those of a `response` block.
+It needs network events, so it runs where `response` does.
 
 A paginated list accumulates with `list "<locator>" append-to=<name>
 append-limit=<n> [append-overflow=fail|elide] { field ... }` inside a
@@ -712,6 +743,12 @@ space or a slash arrives intact: `goto "/search?q=${term|url}"`. A
 filtered reference always renders text, never the bound value itself,
 and any other filter name is refused at vet (`interpolation-malformed`).
 An encoded secret stays redacted like its literal form.
+
+`each "${list}" as=item limit=N` iterates a captured list, or data a
+read holds under a path: a JSON array of objects iterates as records
+whose fields address (`each "${m.json.icons}" as=icon` reads
+`${icon.src}`), and a JSON object iterates as its entries in key order,
+each a record of `key` and `value` (a nested value is its JSON text).
 
 There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
 a count. Vet multiplies the bounds of nested loops along every nesting

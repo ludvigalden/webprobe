@@ -3,6 +3,7 @@
 # case                              exit  codes                options
 eval-undeclared.kdl                  0    -                    stdout="class full (default)"
 light-compatible-undeclared.kdl      0    -                    stdout="class full (default)"
+no-request-only.kdl                  0    -                    stdout="class full (default)"
 eval-declared-full.kdl               0    -                    stdout="class full (declared)"
 eval-under-light.kdl                 0    -                    stdout="class light (declared)"
 eval-under-light-with-reason.kdl     0    -                    stdout="class light (declared)"

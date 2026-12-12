@@ -1,0 +1,16 @@
+// With the honeypot empty the form's POST leaves, so the block fails
+// as a check (exit 1) and names the request it saw.
+probe "no-request-fail" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        route "**/api/contact" fulfill status=200 body="ok"
+        page {
+            goto "no-request.html"
+            expect-no-request "**/api/contact" method=POST within-ms=1000 label="an empty honeypot is caught sending" {
+                click "css=#send"
+            }
+        }
+    }
+}

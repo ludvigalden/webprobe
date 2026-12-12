@@ -1,0 +1,16 @@
+// `redirect=manual` binds the first answer: a 302 or 301 with its
+// `Location`, which the default posture follows to the page it names.
+probe "http-redirect" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/redir/302/bytes" as=found redirect=manual
+        expect "${found.status}" eq "302" label="the 302 binds"
+        expect "${found.headers.location}" eq "/bytes" label="its Location binds"
+        http GET "${origin}/redir/301/bytes" as=moved redirect=manual
+        expect "${moved.status}" eq "301" label="a 301 is told from a 302"
+        http GET "${origin}/redir/302/bytes" as=followed
+        expect "${followed.status}" eq "200" label="the default follows it"
+        expect "${followed.url}" matches "/bytes$" label="to the page it names"
+    }
+}

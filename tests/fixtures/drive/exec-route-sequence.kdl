@@ -1,0 +1,33 @@
+// A page steps one endpoint through several mocked answers: the latest
+// `route` that matches wins, so a second rule for the same pattern
+// replaces the first; `body=` fulfils inline; and a rule with
+// `method=GET` never answers the page's POST.
+probe "route-sequence" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        route "**/api/state" fulfill status=200 body="sent"
+        page {
+            goto "route-sequence.html"
+            click "css=#send"
+            retry-until every-ms=100 max=50 {
+                text "css=#out" as=first
+                until "${first}" eq "1 200 sent"
+            }
+            route "**/api/state" fulfill status=429 body="rate-limited"
+            click "css=#send"
+            retry-until every-ms=100 max=50 {
+                text "css=#out" as=second
+                until "${second}" eq "2 429 rate-limited"
+            }
+            route "**/api/state" fulfill status=200 body="get-only" method=GET
+            click "css=#send"
+            retry-until every-ms=100 max=50 {
+                text "css=#out" as=third
+                until "${third}" contains "3 "
+            }
+            expect "${third}" eq "3 429 rate-limited" label="a GET-only rule does not answer the POST"
+        }
+    }
+}

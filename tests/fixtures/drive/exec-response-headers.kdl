@@ -1,0 +1,18 @@
+// A `response` read-back binds the browser's own answer: its headers by
+// lower-case name and, for a JSON body, its fields as `json`, as `http`
+// binds them, so a check reads what the browser got rather than a
+// second request.
+probe "response-headers" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "response-json.html"
+        response "**/account.json" as=account timeout-ms=5000 {
+            click "css=#fetch"
+        }
+        expect "${account.status}" eq 200 label="the JSON reply was read back"
+        expect "${account.headers.content-type}" contains "json" label="its content type binds"
+        expect "${account.json.user.name}" eq "ada" label="its JSON fields bind"
+    }
+}

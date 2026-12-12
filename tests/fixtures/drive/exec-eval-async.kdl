@@ -1,0 +1,16 @@
+// `eval` awaits a promise on the rendering class: a script that answers
+// a promise binds what the promise resolves to, within the eval bound,
+// so a frame-aligned read is writable. A rejected promise is the
+// script's failure.
+probe "exec-eval-async" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        eval "new Promise(r => setTimeout(() => r({ok: 1}), 10))" as=later reason="a timer"
+        expect "${later.ok}" eq 1 label="the resolved value binds"
+        eval "new Promise(r => requestAnimationFrame(() => r(document.title)))" \
+                as=framed reason="a frame-aligned read"
+        expect "${framed}" eq "exec fixture" label="a frame-aligned read binds"
+    }
+}
