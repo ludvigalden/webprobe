@@ -829,7 +829,7 @@ names the reference binds that one value.
 
 | What happened                                                     | Code                | Exit |
 | ----------------------------------------------------------------- | ------------------- | ---- |
-| the source exits with a status other than zero, whatever it printed; or exits zero having printed nothing (no signed-in `op` session, no such item or key, a failure of its own); or the variable is not set | `secret-unresolved` | 3 |
+| the source exits with a status other than zero, whatever it printed; or exits zero having printed nothing (no signed-in `op` session, no such item or key, a failure of its own); or exits zero before its answer was whole: a process it left still held the output when the step ended it, and what had been printed did not end its line; or the variable is not set | `secret-unresolved` | 3 |
 | the source exits zero with an answer that is not one clean line: more than one line, a control character, leading or trailing whitespace, longer than 64 KiB, or not UTF-8 — for a command source and for `env:NAME` alike | `secret-malformed` | 3 |
 | `op` is on no `PATH` entry, or a source's program could not start | `secret-unreachable` | 4 |
 | the source outlived its bound, itself or through a process it left that would not die | `secret-timeout`    | 4 |
@@ -845,6 +845,17 @@ its bound, or could not be started, is. What a failing or malformed source print
 output or standard error — is its error, never its answer: none of it is
 bound, and none of it reaches a message, a record, a log or a stream.
 
+An answer binds only when it is whole. A line is ended by its own ending
+or by the end of the output, and the step's end is neither. So when the
+step ends a process the source left that still held the output, what had
+been printed by then is all the answer there is: with its line ending it
+is a whole line and binds — a source may answer through a child it
+leaves behind — and without it, it is the front of a line, a value cut
+short, which is refused as `secret-unresolved`, its record saying the
+answer was cut. A source that has more to print after the step ends
+prints it to nothing: it should end its own line, or wait for the child
+that does, before it exits.
+
 `timeout-ms=` bounds the whole resolution, the source's run and the
 reading of its output afterwards; without it the command source's own
 `timeout-ms` applies, then 30 s; `timeout-ms=0` is refused at vet
@@ -859,7 +870,9 @@ bound, what it left behind is ended before the step returns — the rest
 of its group, and a process it put in a session of its own: on Linux
 webprobe takes every orphan below it, so such a process is found
 wherever its session went. A holder of the output therefore holds
-nothing: the step ends with the source's own answer, or the lack of one.
+nothing: the step ends with the source's own answer, or the lack of one,
+and never with the front of one (see above: a line the step's end cut
+short binds nothing).
 When something was ended, the step's record says how many processes;
 when the platform gives the step no hold (anywhere but Linux), the run
 declares `secret-leftover-unheld`; when a process would not die,

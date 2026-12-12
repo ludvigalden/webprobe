@@ -6,7 +6,9 @@
 //! its own: this process is made the adopter of every orphan below it
 //! (Linux: the child subreaper), and a process whose parent in the
 //! step's tree has died is then this process's child, whatever session
-//! it put itself in. The step ends what appeared that way.
+//! it put itself in. The step ends what appeared that way, and is told
+//! how many of them still held the step's output open: what the program
+//! printed was cut with those, and is not its whole answer.
 //!
 //! The hold is Linux only. Without it the step ends its source's group
 //! and no more, and says so in its record.
@@ -118,6 +120,12 @@ pub struct Left {
     /// Whether this process holds what the step's tree orphans. Without
     /// it a process the source put in another session is out of reach.
     pub held: bool,
+    /// The processes the step ended that held the step's output open
+    /// when it ended them, or could not be shown not to (see
+    /// [`Watch::retire`]): with the last of them gone the output can
+    /// grow no more, so what was printed by then is all the answer
+    /// there is.
+    pub holders: usize,
 }
 
 impl Left {
@@ -126,6 +134,7 @@ impl Left {
         ended: 0,
         left: 0,
         held: true,
+        holders: 0,
     };
 }
 
@@ -161,10 +170,18 @@ impl Watch {
     /// a zombie. A process whose parent dies here is orphaned in turn, so
     /// the table is read again until nothing of the step's is left or
     /// [`SETTLE`] has passed.
-    pub fn retire(&self, group: i32, grace: Duration) -> Left {
+    ///
+    /// `output` is the pipe the step's program wrote its answer to, as
+    /// `/proc` names it: a target holding that pipe's write end when it
+    /// is ended is counted in [`Left::holders`], since what the program
+    /// printed was cut with it. With no pipe named, or none readable,
+    /// every target is counted: what cannot be read is not known to be
+    /// closed, so an answer it may still grow is never called whole.
+    pub fn retire(&self, group: i32, grace: Duration, output: Option<u64>) -> Left {
         let started = Instant::now();
         let me = std::process::id() as i32;
         let mut ended: BTreeSet<i32> = BTreeSet::new();
+        let mut holders: BTreeSet<i32> = BTreeSet::new();
         let mut left = Left::NONE;
         if !self.holds() {
             left.held = false;
@@ -190,6 +207,11 @@ impl Watch {
                 break;
             }
             for pid in &targets {
+                // A pipe that cannot be named is held by every target:
+                // what cannot be read is not known to be closed.
+                if output.is_none_or(|pipe| holds_output(*pid, pipe)) {
+                    holders.insert(*pid);
+                }
                 signal(*pid, libc::SIGTERM);
                 ended.insert(*pid);
             }
@@ -210,11 +232,49 @@ impl Watch {
             }
         }
         left.ended = ended.len();
+        left.holders = holders.len();
         if self.holds() {
             left.left = ended.iter().filter(|pid| alive(**pid)).count();
         }
         left
     }
+}
+
+/// Whether `pid` holds the write end of the pipe `inode` names: a
+/// descriptor of its own that `/proc` shows as `pipe:[inode]`, opened
+/// for writing. Read while the process is alive, before it is told to
+/// end. What cannot be read is held: a process whose descriptors are not
+/// readable is taken to hold the output, so an answer it may still grow
+/// is never called whole.
+fn holds_output(pid: i32, inode: u64) -> bool {
+    let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return true;
+    };
+    for entry in entries {
+        // A descriptor that cannot be listed or read may be the output's.
+        let Ok(entry) = entry else {
+            return true;
+        };
+        let Ok(target) = std::fs::read_link(entry.path()) else {
+            return true;
+        };
+        if target.to_string_lossy() != format!("pipe:[{inode}]") {
+            continue;
+        }
+        let info = format!("/proc/{pid}/fdinfo/{}", entry.file_name().to_string_lossy());
+        let Ok(info) = std::fs::read_to_string(info) else {
+            return true;
+        };
+        // The first line is `flags:` and the file's access mode in
+        // octal: a write end is opened for writing, a read end is not.
+        return info
+            .lines()
+            .next()
+            .and_then(|line| line.split_once("flags:"))
+            .and_then(|(_, flags)| u32::from_str_radix(flags.trim(), 8).ok())
+            .is_none_or(|flags| flags & 0o3 != 0);
+    }
+    false
 }
 
 /// Send `signal` to `pid`; a process already gone is not an error.

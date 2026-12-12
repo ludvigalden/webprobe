@@ -1769,7 +1769,7 @@ impl Interp<'_, '_> {
         };
         match outcome {
             webprobe_provider::secret::Outcome::Value(value) => (Ok(value), left),
-            webprobe_provider::secret::Outcome::Refused { exit } => noted((
+            webprobe_provider::secret::Outcome::Refused { exit, cut } => noted((
                 Code::SecretUnresolved,
                 match exit {
                     // The status is read whatever the output held: text a
@@ -1778,7 +1778,23 @@ impl Interp<'_, '_> {
                     Some(exit) if exit != 0 => format!(
                         "the {kind} source answered no value for `{reference}`: its command \
                          exited {exit}, which is a signed-out session, no such item or key, no \
-                         access to it, or a failure of its own"
+                         access to it, or a failure of its own{}",
+                        if cut {
+                            "; what it had printed was cut when the step ended what it left, \
+                             and none of it is its answer"
+                        } else {
+                            ""
+                        }
+                    ),
+                    // The source exited before its answer was whole: a
+                    // process it left still held the output, the step
+                    // ended that process, and what had been printed did
+                    // not end its line. The front of a line is no value.
+                    Some(_) if cut => format!(
+                        "the {kind} source answered no value for `{reference}`: its command \
+                         exited 0 before its answer was whole — a process it left still held \
+                         the output, the step ended that process, and what had been printed \
+                         did not end its line; none of it is bound"
                     ),
                     Some(_) => format!(
                         "the {kind} source answered no value for `{reference}`: its command \
@@ -1786,7 +1802,13 @@ impl Interp<'_, '_> {
                     ),
                     None => format!(
                         "the {kind} source answered no value for `{reference}`: its command was \
-                         ended by a signal"
+                         ended by a signal{}",
+                        if cut {
+                            "; what it had printed was cut when the step ended what it left, \
+                             and none of it is its answer"
+                        } else {
+                            ""
+                        }
                     ),
                 },
             )),
