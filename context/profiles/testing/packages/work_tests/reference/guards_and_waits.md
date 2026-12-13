@@ -49,6 +49,7 @@ Wait on a condition, never on the clock:
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | `wait <locator> <state>`            | the element is `visible`, `hidden`, `attached`, `detached`, `enabled`, `disabled`, `focused`, `not-focused` or `stable` |
 | `wait-load`                         | a page load state is reached                                                                                            |
+| `wait-text <locator> <op> <expected>` | the element's text satisfies the comparison; an element not there yet is waited for |
 | `wait-url <op> <expected>`          | the URL satisfies the comparison                                                                                        |
 | `wait-network-idle quiet-ms=`       | no request has been in flight for the quiet window                                                                      |
 | `wait-animations-settled [within=]` | running animations have finished                                                                                        |
@@ -79,6 +80,17 @@ client-side routing, `wait-url contains "/login"` holds on
 the steps after it read the wrong page. Wait for the destination with
 `eq` and the full URL — `wait-url eq "${base}/account"` — or with a
 comparison only the destination can satisfy, such as `ends-with`.
+
+`wait-text <locator> <op> <expected>` holds the moment the element's
+text (normalised as the `text` read does) first satisfies the
+comparison, which is how to wait for what an `aria-live` region
+announces without a `retry-until` poll. A locator that matches nothing
+yet is waited for, not an error; a locator that matches several
+elements is, as for `text`. The same caution as `wait-url` applies:
+a loose comparison can hold on the old text, so wait for the value the
+announcement ends with. It runs on both classes, and the list modes
+(`count-eq`, `contains-any`, `in`) are refused at vet as
+`list-compare-mode`.
 
 Inside `retry-until`, a read whose target is not there yet (a locator
 matching nothing, or an element without the attribute, value or field

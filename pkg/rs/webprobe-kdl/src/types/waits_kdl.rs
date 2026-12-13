@@ -85,6 +85,18 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct WaitText {
+        "label" => label: ::core::option::Option<Label>,
+        "optional" => optional: bool,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+        "target" => target: Locator,
+        "op" => op: Op,
+        "expected" => expected: Template,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct WaitAtLeast {
         "ms" => ms: u64,
         "reason" => reason: String,
@@ -110,6 +122,7 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <WaitAnimations as ::kdlith_engine::Shaped>::SHAPE,
     <WaitFonts as ::kdlith_engine::Shaped>::SHAPE,
     <WaitUrl as ::kdlith_engine::Shaped>::SHAPE,
+    <WaitText as ::kdlith_engine::Shaped>::SHAPE,
     <WaitAtLeast as ::kdlith_engine::Shaped>::SHAPE,
     <RetryUntil as ::kdlith_engine::Shaped>::SHAPE,
 ];

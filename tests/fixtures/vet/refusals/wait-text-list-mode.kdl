@@ -1,0 +1,9 @@
+// `wait-text` compares one element's text, a scalar: the list modes can
+// never hold there.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        wait-text "css=p" count-eq "3"
+        expect "1" eq 1
+    }
+}

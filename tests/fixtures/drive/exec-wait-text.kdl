@@ -1,0 +1,20 @@
+// `wait-text <locator> <op> <expected>` holds the moment the element's
+// text first satisfies the comparison: a live region's announcement, and
+// an element that does not exist yet (zero matches is not an error while
+// the bound has time left).
+probe "wait-text" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "wait-text.html"
+        text "css=#status" as=before
+        expect "${before}" eq "idle" label="the page loads before the announcement"
+        wait-text "css=#status" contains "Saved" timeout-ms=5000
+        text "css=#status" as=after
+        expect "${after}" eq "Saved 3 items" label="the wait held on the announced text"
+        wait-text "css=#late" eq "Arrived" timeout-ms=5000
+        text "css=#late" as=late
+        expect "${late}" eq "Arrived" label="the wait held on an element that appeared later"
+    }
+}

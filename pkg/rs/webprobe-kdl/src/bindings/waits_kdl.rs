@@ -29,6 +29,10 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()
         .ty("WaitFonts"),
+    NodeShape::new("wait-text")
+        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .record()
+        .ty("WaitText"),
     NodeShape::new("wait-url")
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()

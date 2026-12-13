@@ -32,7 +32,7 @@ use crate::types::{
     Route, Screenshot, Scroll, SecretRef, SecretSourceDecl, Select, Serve, SetAttr, SetCookie,
     StabilityArm, StabilityRead, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts,
     Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad,
-    WaitNetworkIdle, WaitUrl, Wheel,
+    WaitNetworkIdle, WaitText, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -98,6 +98,7 @@ item_type! {
         WaitNetworkIdle => WaitNetworkIdle,
         WaitAnimations => WaitAnimations,
         WaitFonts => WaitFonts,
+        WaitText => WaitText,
         WaitUrl => WaitUrl,
         WaitAtLeast => WaitAtLeast,
         PageRead => Url | Title,

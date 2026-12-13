@@ -141,6 +141,7 @@ schema webprobe version="2" {
         children wait-animations-settled
         children wait-fonts
         children wait-url
+        children wait-text
         children wait-at-least
         children retry-until
         children url
@@ -269,6 +270,7 @@ schema webprobe version="2" {
         children wait-animations-settled
         children wait-fonts
         children wait-url
+        children wait-text
         children wait-at-least
         children retry-until
         children url

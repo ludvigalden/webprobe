@@ -423,6 +423,13 @@ exec-wait-commit-full            mode=exec doc=wait-commit class=full exit=4 cod
 # Chromium restores a history entry without a single Page event, so
 # back and forward prove their settle from browser state on both
 # classes.
+# `wait-text` polls an element's text against a comparison: a live
+# region's announcement and an element that appears later both hold, and
+# a text that never arrives is `step-timeout`.
+exec-wait-text-light              mode=exec doc=wait-text exit=0 serves=1
+exec-wait-text-full               mode=exec doc=wait-text class=full exit=0 serves=1
+exec-wait-text-timeout-light      mode=exec doc=wait-text-timeout exit=3 codes=step-timeout serves=1
+exec-wait-text-timeout-full       mode=exec doc=wait-text-timeout class=full exit=3 codes=step-timeout serves=1
 exec-nav-history-light           mode=exec doc=nav-history exit=0 serves=1
 exec-nav-history-full            mode=exec doc=nav-history class=full exit=0 serves=1
 # A same-page fragment goto settles on the same-document navigation

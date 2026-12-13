@@ -1,0 +1,8 @@
+probe "light-wait-text" {
+    class light
+    page {
+        goto "https://a.test/"
+        wait-text "css=#status" contains "Saved" timeout-ms=3000
+        expect "1" eq 1
+    }
+}

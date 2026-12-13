@@ -131,6 +131,15 @@ pub enum Step {
         optional: bool,
         timeout_ms: Option<u64>,
     },
+    WaitText {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        target: String,
+        op: Op,
+        expected: String,
+    },
     WaitUrl {
         site: Site,
         label: Option<String>,
@@ -1325,6 +1334,7 @@ const EXECUTORS: &[&str] = &[
     "wait-animations-settled",
     "wait-fonts",
     "wait-url",
+    "wait-text",
     "wait-at-least",
     "retry-until",
     // Reads.
@@ -1760,6 +1770,15 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             label: label(wait.label.as_ref()),
             optional: wait.optional,
             timeout_ms: wait.timeout_ms,
+        },
+        ("wait-text", Some(Item::WaitText(wait))) => Step::WaitText {
+            site,
+            label: label(wait.label.as_ref()),
+            optional: wait.optional,
+            timeout_ms: wait.timeout_ms,
+            target: wait.target.as_str().to_owned(),
+            op: wait.op,
+            expected: wait.expected.as_str().to_owned(),
         },
         ("wait-url", Some(Item::WaitUrl(wait))) => Step::WaitUrl {
             site,

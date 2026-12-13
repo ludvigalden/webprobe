@@ -2146,6 +2146,7 @@ impl Interp<'_, '_> {
             | Step::WaitNetworkIdle { .. }
             | Step::WaitAnimations { .. }
             | Step::WaitFonts { .. }
+            | Step::WaitText { .. }
             | Step::WaitUrl { .. } => {
                 self.ensure_open()?;
                 self.wait(step)
@@ -2436,6 +2437,57 @@ impl Interp<'_, '_> {
                 self.driver
                     .wait_fonts(timeout)
                     .map(|ms| format!("fonts loaded after {ms} ms"))
+            }
+            Step::WaitText {
+                target,
+                op,
+                expected,
+                ..
+            } => {
+                let (target, expected) = match (self.interp(target), self.interp(expected)) {
+                    (Ok(target), Ok(expected)) => (target, expected),
+                    (Err(why), _) | (_, Err(why)) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                };
+                let mut last = None;
+                loop {
+                    self.interrupted()?;
+                    let held = match self.driver.read_element(&target, ElementKind::Text) {
+                        Ok(text) => {
+                            let held = compare(
+                                &Scalar::Str(text.clone()),
+                                *op,
+                                &Scalar::Str(expected.clone()),
+                                None,
+                            )
+                            .unwrap_or(false);
+                            last = Some(text);
+                            Ok(held)
+                        }
+                        // An element that is not there yet, or has no
+                        // text yet, is what the wait is for.
+                        Err(PageError::LocatorZero(_) | PageError::ValueAbsent(_)) => Ok(false),
+                        Err(error) => Err(error),
+                    };
+                    match held {
+                        Ok(true) => {
+                            let held = format!("{} {expected}", op_spelling(*op));
+                            detail.observed = Some(held.clone());
+                            break Ok(held);
+                        }
+                        Ok(false) => {}
+                        Err(error) => break Err(error),
+                    }
+                    if started.elapsed() >= timeout {
+                        detail.observed = last;
+                        break Err(PageError::TimedOut(
+                            "the text comparison".to_owned(),
+                            timeout.as_millis() as u64,
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                }
             }
             Step::WaitUrl { op, expected, .. } => {
                 let expected = match self.interp(expected) {
@@ -7114,6 +7166,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::WaitNetworkIdle { site, .. }
         | Step::WaitAnimations { site, .. }
         | Step::WaitFonts { site, .. }
+        | Step::WaitText { site, .. }
         | Step::WaitUrl { site, .. }
         | Step::WaitAtLeast { site, .. }
         | Step::RetryUntil { site, .. }
@@ -7215,6 +7268,7 @@ fn name_of(step: &Step) -> &str {
         Step::WaitNetworkIdle { .. } => "wait-network-idle",
         Step::WaitAnimations { .. } => "wait-animations-settled",
         Step::WaitFonts { .. } => "wait-fonts",
+        Step::WaitText { .. } => "wait-text",
         Step::WaitUrl { .. } => "wait-url",
         Step::WaitAtLeast { .. } => "wait-at-least",
         Step::RetryUntil { .. } => "retry-until",
@@ -7300,6 +7354,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::WaitNetworkIdle { label, .. }
         | Step::WaitAnimations { label, .. }
         | Step::WaitFonts { label, .. }
+        | Step::WaitText { label, .. }
         | Step::WaitUrl { label, .. }
         | Step::RetryUntil { label, .. }
         | Step::PageRead { label, .. }
@@ -7377,6 +7432,7 @@ fn optional_of(step: &Step) -> bool {
         | Step::WaitNetworkIdle { optional, .. }
         | Step::WaitAnimations { optional, .. }
         | Step::WaitFonts { optional, .. }
+        | Step::WaitText { optional, .. }
         | Step::WaitUrl { optional, .. }
         | Step::PageRead { optional, .. }
         | Step::ElementRead { optional, .. }
@@ -7431,6 +7487,7 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::WaitNetworkIdle { timeout_ms, .. }
         | Step::WaitAnimations { timeout_ms, .. }
         | Step::WaitFonts { timeout_ms, .. }
+        | Step::WaitText { timeout_ms, .. }
         | Step::WaitUrl { timeout_ms, .. }
         | Step::PageRead { timeout_ms, .. }
         | Step::ElementRead { timeout_ms, .. }
