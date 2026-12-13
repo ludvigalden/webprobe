@@ -310,9 +310,17 @@ pub(crate) fn managed(class: Class, kind: Kind) -> Result<(Resolved, InUse), Fai
     let target = match fs::read_link(&link) {
         Ok(target) => target,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let install = match kind {
+                Kind::Lightpanda => "webprobe browsers install --lightpanda".to_owned(),
+                Kind::Chromium => "webprobe browsers install".to_owned(),
+                Kind::HeadlessShell => {
+                    "webprobe browsers install --variant headless-shell".to_owned()
+                }
+                other => format!("webprobe browsers install --engine {}", other.spelling()),
+            };
             return Err(absent(format!(
-                "no managed {} is installed under {} and no override is given; nothing is \
-                 launched",
+                "no managed {} is installed under {} and no override is given; install it \
+                 with `{install}` or pass an override; nothing is launched",
                 kind.spelling(),
                 root.display()
             )));

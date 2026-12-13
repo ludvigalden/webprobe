@@ -1,0 +1,16 @@
+change managed-browser-missing-names-install {
+    summary "A run with no managed browser names the install command"
+    category fixed
+    impact public
+    touches "tools/webprobe"
+    commit "ec3d6ab9116b171b8ece025f667779275f3e6c0b"
+    detail """
+        A run on `class light` with no override, no relmap and no managed lightpanda stopped
+        with `lightpanda-missing` and a message that named neither the cause nor the remedy,
+        so it read as if the class needed relmap. webprobe resolves lightpanda without relmap
+        from its own checksum-pinned managed install. The message now names the command that
+        puts it in place, `webprobe browsers install --lightpanda`, as `warm` and
+        `capabilities` already did; the same holds for chromium, its headless-shell variant and
+        the engines.
+        """
+}
