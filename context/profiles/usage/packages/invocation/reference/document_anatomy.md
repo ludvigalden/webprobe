@@ -1051,8 +1051,12 @@ reading of its output afterwards; without it the command source's own
 its own: at the bound the whole group is told to end and, within 2 s,
 killed, so it reports `secret-timeout` at most about 2 s past its bound.
 The first phase is real: every child webprobe starts begins with the
-default signal mask, whatever webprobe blocks in its own threads, so it
-takes the signal.
+default signal mask — the children the launch starts under the grant,
+and the tools it starts before any grant exists (the NSS tools that
+provision a client certificate, and the request to relmap for a browser
+build, through the lease's one `launch_tool`) — whatever webprobe blocks
+in its own threads and whatever was left blocked for webprobe itself, so
+each takes the signal.
 The step's end is its own. Whether the source answered or outlived its
 bound, what it left behind is ended before the step returns — the rest
 of its group, and a process it put in a session of its own: on Linux

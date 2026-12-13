@@ -1,7 +1,7 @@
 // expect-invalid: grant-seam
-// The provisioning-site allowance is pinned to one path: an import of
-// the process Command in any other product file stays a violation,
-// grant or none.
+// No product file names the process Command outside the launch and the
+// tool launch: an import of it in any other product file stays a
+// violation, grant or none.
 #[derive(Debug)]
 pub struct Grant<'l> {
     ledger: &'l Ledger,

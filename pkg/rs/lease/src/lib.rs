@@ -1,5 +1,6 @@
 //! The host-wide budget ledger: locks, records, admission, queue,
-//! cgroup enforcement and the one launch under a grant. The fence and
+//! cgroup enforcement, the one launch under a grant and the one tool
+//! start before any grant exists. The fence and
 //! every `.lock` file are never unlinked.
 
 mod admit;
@@ -53,7 +54,7 @@ pub use queue::{
 };
 pub use record::{Class, EXTENSION_MS, GrantRecord, LearnRecord, SCHEMA_VERSION, TicketRecord};
 pub use reserve::{Declared, LEARN_MIN_RUNS, Origin, Reservation, resolve};
-pub use spawn::{Program, Stream, launch};
+pub use spawn::{Program, Stream, launch, launch_tool};
 pub use survey::{GrantView, LearnState, LearnView, Survey, TicketView, scope_pids};
 pub use usage::{STALE_MS, UsageEntry, WINDOW_MS};
 

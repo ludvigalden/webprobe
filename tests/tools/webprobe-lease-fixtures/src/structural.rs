@@ -48,15 +48,11 @@ const GRANT: &str = "Grant";
 const GRANT_CTOR: &str = "new";
 const REQUEST: &str = "request";
 const LAUNCH: &str = "launch";
-/// The product files whose import of `std::process::Command` is
-/// admitted outside the launch: the NSS provisioning helpers, and the
-/// served source's request to relmap for a browser build. Both run
-/// before the lease, while the browser is still being resolved, so no
-/// grant exists to hold.
-const TOOL_SITES: [&str; 2] = [
-    "tools/webprobe/src/browsers/realize.rs",
-    "tools/webprobe/src/browsers/served.rs",
-];
+/// The lease's one start for a tool that runs before any grant exists:
+/// the NSS provisioning helpers, and the served source's request to
+/// relmap for a browser build. No product file names the process
+/// `Command` outside the two.
+const TOOL_LAUNCH: &str = "launch_tool";
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image.
@@ -912,14 +908,41 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
             launches.len()
         ));
     }
+    // The tool launch: at most one, public, and taking no `&Grant`,
+    // since it is what a tool runs under before any grant exists. The
+    // only other place a process may start.
+    let mut tool_launches = Vec::new();
+    for src in lease {
+        for f in functions(src).into_iter().filter(|f| f.name == TOOL_LAUNCH) {
+            let (head, _) = whole_fn(src, &f);
+            let sig = &src.code[head..f.body.0];
+            if !visibility(src, &f).starts_with("pub")
+                || sig.replace(char::is_whitespace, "").contains("&Grant")
+            {
+                problems.push(format!(
+                    "{}:{}: {TOOL_LAUNCH} is not a public function taking no &{GRANT}",
+                    src.name,
+                    src.line(f.body.0)
+                ));
+            }
+            tool_launches.push((src.name.clone(), whole_fn(src, &f)));
+        }
+    }
+    if tool_launches.len() > 1 {
+        problems.push(format!(
+            "expected at most one {TOOL_LAUNCH}, found {}",
+            tool_launches.len()
+        ));
+    }
     let in_launch = |src: &Source, at: usize| {
         launches
             .iter()
+            .chain(&tool_launches)
             .any(|(name, span)| *name == src.name && inside(*span, at))
     };
-    // Every way to start a process sits inside the launch.
+    // Every way to start a process sits inside the launch or the tool
+    // launch.
     let mut sited = 0usize;
-    let mut tools = 0usize;
     let mut threads = 0usize;
     for src in product {
         let mut hits: Vec<(usize, String)> = Vec::new();
@@ -954,17 +977,9 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
             }
             if in_launch(src, at) {
                 sited += 1;
-            } else if TOOL_SITES.iter().any(|site| src.name.ends_with(site))
-                && word == "process::Command"
-            {
-                // The admitted imports: the NSS tool helpers and the
-                // request to relmap, both run before any grant exists
-                // to hold. Pinned by path, counted, and planted against
-                // everywhere else.
-                tools += 1;
             } else {
                 problems.push(format!(
-                    "{}:{}: {word} outside {LAUNCH}",
+                    "{}:{}: {word} outside {LAUNCH} and {TOOL_LAUNCH}",
                     src.name,
                     src.line(at)
                 ));
@@ -977,10 +992,10 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
     if problems.is_empty() {
         Ok(format!(
             "one {GRANT} (private, no {}), one crate-private {ctor} called beside the one {REQUEST}, \
-             one {LAUNCH}(&{GRANT}) holding all {sited} launch primitive(s) in {} product file(s); \
-             {tools} tool primitive(s) in the nss provisioning and relmap request sites; \
+             one {LAUNCH}(&{GRANT}) and {} {TOOL_LAUNCH} holding all {sited} launch primitive(s) in {} product file(s); \
              {threads} thread spawn(s) elsewhere",
             FORBIDDEN_TRAITS.join("/"),
+            tool_launches.len(),
             product.len()
         ))
     } else {

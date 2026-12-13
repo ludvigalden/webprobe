@@ -416,7 +416,15 @@ provider's process, a `serve` command and an audit step's package runner
 bound path the stand-in also records how long after its start the stop
 signal reached it, and `file-at-most=REL~PREFIX~N` holds that number to
 N. Not started by a document, so not a case: the browser and its version
-probe, which go through the same launch.
+probe, which go through the same launch. The tools the binary starts
+before any grant exists are cases of the `run` suite instead
+(`cert-tool-mask*` for the NSS tools that provision a client
+certificate, `served-relmap-mask*` for the request to relmap): stand-ins
+first on PATH, or the harness's stand-in relmap, record the `SigBlk`
+they started with, and the row holds it at the default mask. A
+`-inherited` row adds `blocked-mask=yes`: the harness starts the binary
+with every signal blocked, as a wrapper of the caller's can leave it,
+and the tools must still start clear.
 `fetch/` is the suite of the file leg: `fetch "<url>" as=<name>`
 streams a GET's body to `net/fetch-NNNN.body`, byte-exact. Every
 answer is the stub server's (`fetch/server.py`), whose bodies are
@@ -511,7 +519,7 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 107 of the 725 rows are elided. One divergence is per target:
+refuses. 107 of the 781 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the
@@ -950,9 +958,11 @@ no blocking flock, mutex or join, no re-entering the fence). The
 grant-seam scan requires one `Grant` with private fields and no
 `Clone`, `Copy` or `Default`, built only by a crate-private
 `Grant::new` called once, in the file of the one public `request`; one
-public `launch` taking `&Grant`; and every process start in the sources
+public `launch` taking `&Grant`; at most one public `launch_tool`, taking
+no `&Grant`, for the tools that run before any grant exists; and every
+process start in the sources
 the binary links (`pkg/rs/{lease,plan,report,webprobe-kdl}`,
-`tools/webprobe`) inside that `launch`. The report code
+`tools/webprobe`) inside that `launch` or that `launch_tool`. The report code
 `launch-without-grant` is reachable only as the driver's refusal of a
 grant that never attached a scope: it may be named in the code table,
 the driver's error enum and launch, and the binary's mapping of it,

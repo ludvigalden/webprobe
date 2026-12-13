@@ -561,13 +561,14 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// The command for one binary run, wrapped when the case caps the
 /// file size: a real limit on the child, with SIGXFSZ ignored so an
-/// oversized write fails with EFBIG instead of killing it.
+/// oversized write fails with EFBIG instead of killing it — or when the
+/// case starts the binary with a blocked signal mask.
 pub(crate) fn command_for(binary: &Path, case: &Case, args: &[String]) -> Result<Command, String> {
-    let mut command = match case.option("fsize") {
-        None => Command::new(binary),
+    let mut command = match (case.option("fsize"), case.option("blocked-mask")) {
+        (None, None) => Command::new(binary),
         // A real file-size limit on the child, with SIGXFSZ ignored so
         // an oversized write fails with EFBIG instead of killing it.
-        Some(blocks) => {
+        (Some(blocks), None) => {
             let blocks: u32 = blocks
                 .parse()
                 .map_err(|_| format!("fsize={blocks} is not a number of 512-byte blocks"))?;
@@ -579,6 +580,22 @@ pub(crate) fn command_for(binary: &Path, case: &Case, args: &[String]) -> Result
                 ))
                 .arg(binary);
             shell
+        }
+        // `blocked-mask=yes`: the binary itself starts with every signal
+        // it can block blocked, as a wrapper of the caller's can leave
+        // it. The mask survives exec, so the case shows what the binary
+        // hands its own children on top of what it blocks itself.
+        (None, Some("yes")) => {
+            let mut blocked = Command::new("/usr/bin/python3");
+            blocked.args(["-c", BLOCKED_MASK]).arg(binary);
+            blocked.args(args);
+            return Ok(blocked);
+        }
+        (None, Some(other)) => return Err(format!("blocked-mask={other} is not yes")),
+        (Some(_), Some(_)) => {
+            return Err(
+                "blocked-mask= and fsize= do not combine: each wraps the binary".to_owned(),
+            );
         }
     };
     // A private mount namespace with the PSI tree hidden, so the vet
@@ -606,6 +623,13 @@ pub(crate) fn command_for(binary: &Path, case: &Case, args: &[String]) -> Result
     command.args(args);
     Ok(command)
 }
+
+/// What a `blocked-mask=yes` case's wrapper runs before it execs the
+/// binary: every signal a thread may block is blocked on its one
+/// thread, and the mask is what the binary inherits.
+const BLOCKED_MASK: &str = "import os, signal, sys\n\
+     signal.pthread_sigmask(signal.SIG_BLOCK, range(1, 32))\n\
+     os.execv(sys.argv[1], sys.argv[1:])\n";
 
 /// The document's bytes, padded with newlines to `stdin-size=` if given.
 fn stdin_bytes(case: &Case, dir: &Path) -> Result<Vec<u8>, String> {
