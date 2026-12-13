@@ -658,7 +658,8 @@ fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
         }
         "expect" | "if" | "until" | "is" => comparison(lowering, at),
         "expect-all-matches" => all_matches(lowering, at),
-        "wait-url" => url_op(lowering, at),
+        "wait-url" => scalar_wait_op(lowering, at, "wait-url", 0, "url"),
+        "wait-text" => scalar_wait_op(lowering, at, "wait-text", 1, "text"),
         "matrix" => dead_axes(lowering, at),
         "http" | "fetch" => relative_http(lowering, header, at),
         _ => {}
@@ -687,6 +688,7 @@ fn locators(name: &str, node: &crate::tree::Node<'_>) -> Vec<String> {
             | "set-attr"
             | "remove-attr"
             | "wait"
+            | "wait-text"
             | "text"
             | "html"
             | "value"
@@ -868,21 +870,22 @@ fn literal(scalar: Option<&Scalar>) -> Option<String> {
     })
 }
 
-/// `wait-url` compares the page's URL, a scalar: the list modes and
-/// `in` can never hold there.
-fn url_op(lowering: &mut Lowering<'_, '_>, at: At) {
+/// `wait-url` and `wait-text` compare one scalar, the page's URL or an
+/// element's text: the list modes and `in` can never hold there.
+fn scalar_wait_op(lowering: &mut Lowering<'_, '_>, at: At, step: &str, arg: usize, what: &str) {
     let op = lowering
         .forest
         .node(at)
-        .arg(0)
+        .arg(arg)
         .and_then(Scalar::text)
         .unwrap_or("");
     if matches!(op, "in" | "count-eq" | "contains-any") {
         lowering.refuse(
             Code::ListCompareMode,
             at,
-            "`wait-url` compares one url; `count-eq` and `contains-any` judge a list-typed actual"
-                .to_owned(),
+            format!(
+                "`{step}` compares one {what}; `count-eq` and `contains-any` judge a list-typed actual"
+            ),
         );
     }
 }

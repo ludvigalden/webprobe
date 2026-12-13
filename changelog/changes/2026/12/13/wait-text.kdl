@@ -1,0 +1,14 @@
+change wait-text {
+    summary "wait-text waits for an element's text to satisfy a comparison"
+    category added
+    impact public
+    touches "context" "pkg/rs/plan" "pkg/rs/webprobe-kdl" "tools/webprobe"
+    commit "63efa3ebd711cb024f81957c6cc82ababb2e1f0a"
+    detail """
+        `wait-text "<locator>" <op> "<expected>"` holds the moment the element's text first
+        satisfies the comparison, so a document waits for what an `aria-live` region announces
+        without a `retry-until` poll. A locator that matches nothing yet is waited for until
+        the step's bound, which a text that never arrives exhausts as `step-timeout`. The list
+        modes are refused at vet as `list-compare-mode`. It runs on both classes.
+        """
+}

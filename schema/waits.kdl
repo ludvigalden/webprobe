@@ -78,6 +78,17 @@ schema webprobe version="2" {
             field expected Template
         }
 
+        object WaitText {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field target Locator
+            field op Op
+            field expected Template
+        }
+
         // 5000 ms is the highest cap a header can set; the plan refuses a
         // wait above the effective cap, which is 1000 ms unless raised.
         object WaitAtLeast {
@@ -137,6 +148,19 @@ schema webprobe version="2" {
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
+    }
+
+    // The element's text satisfies the comparison: the text an `aria-live`
+    // region announces, a counter reaching a value. A locator that matches
+    // nothing yet is not an error while the bound has time left.
+    node wait-text role=record type=WaitText {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field target arg=0
+        field op arg=1
+        field expected arg=2
     }
 
     node wait-url role=record type=WaitUrl {

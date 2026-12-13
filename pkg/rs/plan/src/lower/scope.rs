@@ -840,6 +840,7 @@ fn is_locator_slot(name: &str) -> bool {
             | "set-attr"
             | "remove-attr"
             | "wait"
+            | "wait-text"
             | "text"
             | "html"
             | "value"

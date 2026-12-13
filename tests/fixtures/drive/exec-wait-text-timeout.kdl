@@ -1,0 +1,11 @@
+// A text that never arrives is a timed-out step (exit 3), never a pass.
+probe "wait-text-timeout" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "wait-text.html"
+        wait-text "css=#status" eq "never announced" timeout-ms=1500
+        expect "1" eq 1
+    }
+}

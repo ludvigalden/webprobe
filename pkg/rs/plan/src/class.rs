@@ -195,6 +195,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("wait-animations-settled", Need::Flags(ANIMATIONS)),
     ("wait-fonts", Need::Flags(DOM)),
     ("wait-url", Need::Flags(DOM)),
+    ("wait-text", Need::Flags(DOM)),
     ("wait-at-least", Need::None),
     ("retry-until", Need::None),
     // Reads.

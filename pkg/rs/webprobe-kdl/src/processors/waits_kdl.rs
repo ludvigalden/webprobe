@@ -4,7 +4,7 @@
 
 use super::Item;
 use crate::types::{
-    WaitAnimations, WaitAtLeast, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitUrl,
+    WaitAnimations, WaitAtLeast, WaitFonts, WaitFor, WaitLoad, WaitNetworkIdle, WaitText, WaitUrl,
 };
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
@@ -13,6 +13,7 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record::<WaitNetworkIdle>(),
     ::kdlith_engine::Handler::record::<WaitAnimations>(),
     ::kdlith_engine::Handler::record::<WaitFonts>(),
+    ::kdlith_engine::Handler::record::<WaitText>(),
     ::kdlith_engine::Handler::record::<WaitUrl>(),
     ::kdlith_engine::Handler::record::<WaitAtLeast>(),
 ];
