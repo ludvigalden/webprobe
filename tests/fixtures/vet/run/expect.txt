@@ -73,7 +73,7 @@ managed-light-tampered 4     -      doc=light.kdl verb=run install=lightpanda ta
 managed-external       4     -      doc=full.kdl verb=run install=chromium install-root=default artifact=pinned-foreign granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable"
 managed-local-untrusted 4    -      doc=full.kdl verb=run install=chromium install-root=default granted=no outcome=none source=none stderr="browser-checksum-mismatch"
 full-none              4     -      doc=full.kdl verb=run granted=no outcome=none source=none stderr="browser-install-missing"
-light-none             4     -      doc=light.kdl verb=run granted=no outcome=none source=none stderr="lightpanda-missing"
+light-none             4     -      doc=light.kdl verb=run granted=no outcome=none source=none stderr="lightpanda-missing" stderr-also="webprobe browsers install --lightpanda"
 light-path-only        4     -      doc=light.kdl verb=run light=path-only granted=no outcome=none source=none stderr="lightpanda-missing"
 full-relative          4     -      doc=full.kdl verb=run full=relative granted=no outcome=none source=none stderr="browser-path-missing"
 full-missing           4     -      doc=full.kdl verb=run full=missing granted=no outcome=none source=none stderr="browser-path-missing"
