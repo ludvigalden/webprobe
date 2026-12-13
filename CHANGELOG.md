@@ -43,6 +43,26 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.5.0 (2026-12-13)
+
+Text waits, history commit, luminance, captures
+
+Wait on an element's text; back and forward honour wait-until=commit; a
+Ctrl-click tab binds to popup and bare click modifiers are held; read a shot's
+relative luminance; capture a document navigation, mailto and tel included.
+
+#### Added
+
+- navigation captures the URL of a document request, mailto: included
+- pixels luminance reads the relative luminance of a shot or colour
+- wait-text waits for an element's text to satisfy a comparison
+
+#### Fixed
+
+- back and forward accept wait-until=commit
+- a popup block binds the tab a Ctrl-click opens; click modifiers apply
+- A source that leaves a process on its output has not answered
+
 ### 0.4.0 (2026-12-13)
 
 Fetch to file, secrets by reference, more checks
@@ -158,25 +178,12 @@ saved as files, html capture, and session reset, cancel and deadlines.
 
 Hostname mapping, TLS fronts, cgroup v1 hosts
 
-run maps exact hostnames to loopback with --map-host and fronts them with
-run-scoped TLS with --tls-host, webprobe runs on hosts that mount cgroup v1, the
-static server serves on IPv4-only hosts, and --version presents relmap's
-version.
-
-#### Added
-
 - Map exact hostnames to loopback with --map-host
 - Front a mapped hostname with run-scoped TLS using --tls-host
 - Run on hosts that mount cgroup v1, with kernel limits kept
-
-#### Changed
-
 - Present relmap's version of webprobe in --version
-- Drop the removed generator task from the protocol file headers
-
-#### Fixed
-
 - Serve on IPv4 alone where a host has no IPv6 loopback
+- Drop the removed generator task from the protocol file headers
 
 ### 0.1.0 (2026-11-15)
 
