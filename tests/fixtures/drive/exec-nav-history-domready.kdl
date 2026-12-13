@@ -1,0 +1,13 @@
+// A history step's other early wait form still has no verified event:
+// the run names driver-unavailable and exits 4, as `goto` does.
+probe "nav-history-domready" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        goto "login.html"
+        back wait-until=domcontentloaded
+        expect "1" eq 1
+    }
+}

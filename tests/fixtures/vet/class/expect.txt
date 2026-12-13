@@ -26,6 +26,7 @@ engine-style-refused-firefox.kdl      2    engine-lacks-capability   args="vet -
 engine-shot-refused-webkit.kdl        2    engine-lacks-capability   args="vet --engine webkit"
 popup-engine-firefox.kdl              2    engine-lacks-capability   args="vet --engine firefox"
 popup-engine-webkit.kdl               2    engine-lacks-capability   args="vet --engine webkit"
+back-wait-commit.kdl                  0    -                         stdout="class full (default)"
 har-under-light.kdl             0    -                          stdout="class light (declared)"
 har-engine-firefox.kdl          2    engine-lacks-capability   args="vet --engine firefox"
 html-source-under-light.kdl          0    -                   stdout="class light (declared)"

@@ -52,6 +52,7 @@ class/engine-style-refused-firefox.kdl exit=2 | engine-lacks-capability <stdin>:
 class/engine-shot-refused-webkit.kdl exit=2 | engine-lacks-capability <stdin>:4:9 `screenshot` in this form needs `paint`, which the webkit engine\'s declaration does not carry; an engine capability is declared only from recorded driver facts, so the step runs on the default chromium engine or not at all | needs []
 class/popup-engine-firefox.kdl exit=2 | engine-lacks-capability <stdin>:4:9 `popup` in this form needs `popups`, which the firefox engine\'s declaration does not carry; an engine capability is declared only from recorded driver facts, so the step runs on the default chromium engine or not at all | needs []
 class/popup-engine-webkit.kdl exit=2 | engine-lacks-capability <stdin>:4:9 `popup` in this form needs `popups`, which the webkit engine\'s declaration does not carry; an engine capability is declared only from recorded driver facts, so the step runs on the default chromium engine or not at all | needs []
+class/back-wait-commit.kdl exit=0 | needs []
 class/har-under-light.kdl exit=0 | needs []
 class/har-engine-firefox.kdl exit=2 | engine-lacks-capability <stdin>:4:5 `har` in this form needs `network-events`, which the firefox engine\'s declaration does not carry; an engine capability is declared only from recorded driver facts, so the step runs on the default chromium engine or not at all | needs []
 class/html-source-under-light.kdl exit=0 | needs []

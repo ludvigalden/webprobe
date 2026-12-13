@@ -1,0 +1,21 @@
+// `back` and `forward` take wait-until=commit: the step returns once the
+// browser has moved to the history entry, which its history index proves
+// before the entry's document has loaded. The document is then waited
+// for by its own wait, and each direction lands on the page it names.
+probe "nav-history-commit" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "exec.html"
+        goto "login.html"
+        back wait-until=commit
+        wait-load load
+        title as=back-title
+        expect "${back-title}" eq "exec fixture" label="back to commit lands on the first page"
+        forward wait-until=commit
+        wait-load load
+        title as=forward-title
+        expect "${forward-title}" eq "sign in" label="forward to commit lands on the second page"
+    }
+}
