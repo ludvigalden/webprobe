@@ -56,6 +56,15 @@ Wait on a condition, never on the clock:
 | `wait-fonts`                        | web fonts have loaded                                                                                                   |
 | `retry-until every-ms= max= { … }`  | the reads inside satisfy the `until` comparison, at most `max` times                                                    |
 
+`goto`, `reload`, `back` and `forward` take `wait-until=load` (the
+default), `domcontentloaded` or `commit`. Only `load` is held by every
+navigation. `back` and `forward` also hold `wait-until=commit`: the step
+returns the moment the browser has moved to the history entry, proven
+by its history index, before the entry's document has loaded, so follow
+it with `wait-load` or another wait before reading the page. Every other
+combination of step and early form has no verified event yet, and the
+run names `driver-unavailable` (exit 4) rather than guess.
+
 Every wait is bounded by the step timeout; a wait that times out is an
 execution error (exit 3), never a pass. A `repeat … until` or
 `retry-until` whose condition never holds inside its bound exhausts

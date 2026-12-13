@@ -1,0 +1,10 @@
+probe "back-wait-commit" {
+    page {
+        goto "https://a.test/"
+        goto "https://a.test/next"
+        back wait-until=commit
+        wait-load load
+        forward wait-until=commit
+        expect "1" eq 1
+    }
+}

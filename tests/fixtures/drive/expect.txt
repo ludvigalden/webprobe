@@ -432,6 +432,12 @@ exec-wait-text-timeout-light      mode=exec doc=wait-text-timeout exit=3 codes=s
 exec-wait-text-timeout-full       mode=exec doc=wait-text-timeout class=full exit=3 codes=step-timeout serves=1
 exec-nav-history-light           mode=exec doc=nav-history exit=0 serves=1
 exec-nav-history-full            mode=exec doc=nav-history class=full exit=0 serves=1
+# `back` and `forward` take wait-until=commit, settled by the history
+# index alone; domcontentloaded keeps no verified event on either class.
+exec-nav-history-commit-light     mode=exec doc=nav-history-commit exit=0 serves=1
+exec-nav-history-commit-full      mode=exec doc=nav-history-commit class=full exit=0 serves=1
+exec-nav-history-domready-light   mode=exec doc=nav-history-domready exit=4 codes=driver-unavailable serves=1
+exec-nav-history-domready-full    mode=exec doc=nav-history-domready class=full exit=4 codes=driver-unavailable serves=1
 # A same-page fragment goto settles on the same-document navigation
 # on both classes, never on a load event that does not come; under the
 # rendering class the document the hop leaves is the one it lands in.
