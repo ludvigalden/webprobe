@@ -1,0 +1,14 @@
+change history-wait-until-commit {
+    summary "back and forward accept wait-until=commit"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "9b97c845f72004f52dc2438222887fb634d32d9c"
+    detail """
+        `back wait-until=commit` and `forward wait-until=commit` no longer exit 4 with
+        `driver-unavailable`. The step returns once the browser's history index names the
+        target entry, before that entry's document has loaded, so follow it with `wait-load`
+        or another wait before reading the page. `wait-until=domcontentloaded` and the early
+        forms of the other navigation steps are unchanged and still have no verified event.
+        """
+}
