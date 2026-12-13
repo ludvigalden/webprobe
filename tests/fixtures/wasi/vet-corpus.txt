@@ -469,6 +469,7 @@ run/granted-sigterm ELIDED a signal sent to the binary at an observed point: no 
 run/ledger-is-file ELIDED the run's ledger: minted by the binary before the document is read
 run/ledger-relative ELIDED the run's ledger: minted by the binary before the document is read
 run/ledger-id-reused ELIDED the run's ledger: minted by the binary before the document is read
+run/budget-share-invalid exit=0 | needs []
 run/skew-full-only exit=0 | needs []
 run/skew-media-emulation exit=0 | needs []
 run/class-conflict exit=2 | class-conflict <stdin>:2:5 the document declares class full and the command line names light | needs []
