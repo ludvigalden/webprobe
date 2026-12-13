@@ -1,0 +1,22 @@
+change matrix-axis-from {
+    summary "Take a matrix axis's values from a host file read before the lease"
+    category added
+    impact public
+    touches "context" "pkg/rs/plan" "pkg/rs/vet" "pkg/rs/webprobe-kdl" \
+            "tools/webprobe"
+    commit "b654ae90efba8307c545b666d94e75c3001035e3"
+    detail """
+        An axis may write from="${name.path}" in place of literal values, naming an \
+        earlier read-file (format=json or lines), const-from or glob. Vet reads the \
+        file under the root with the same checks as any host read, fans the cells out \
+        and counts them against the loop ceiling, and the run takes the same values \
+        from the same read, so a file that changes after vet cannot change the cells. \
+        The value must be a non-empty json array of strings, numbers or booleans (or \
+        the lines or paths a read holds); a missing file, a path outside the root or \
+        another shape is refused as host-file-missing, path-escapes-root or \
+        host-read-unmatched. A value only the run can know (a page read, a fetch, a \
+        loop variable, an include input) stays refused as axis-not-literal, now naming \
+        why. An accepted vet verdict states the worst-case loop iterations, which \
+        include the file's cells.
+        """
+}
