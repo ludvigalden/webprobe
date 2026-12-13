@@ -1,0 +1,26 @@
+// A Ctrl-click on a link opens a new tab the browser itself creates: it
+// names no opener, so the `popup` block binds it as the page the opener's
+// own context gained. Its steps run on the new tab, the opener stays
+// where it was, and a plain click on the same link opens no popup.
+probe "popup-modifier" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "modclick.html"
+        popup "tab" timeout-ms=10000 {
+            click "css=#plain" {
+                modifiers "Control"
+            }
+            page "tab" {
+                url as=tab-url
+                text "css=#heading" as=heading
+            }
+        }
+        expect "${tab-url}" contains "via=ctrl" \
+                label="the Ctrl-click tab loaded the link's document"
+        expect "${heading}" eq "Child" label="the new tab's steps ran on the new tab"
+        title as=after
+        expect "${after}" eq "modclick" label="the opener is current after the block"
+    }
+}
