@@ -1326,14 +1326,19 @@ impl CdpPage {
         &mut self,
         to: usize,
         url: Option<&str>,
+        until: LoadState,
         timeout: Duration,
     ) -> Result<(), PageError> {
         let started = Instant::now();
         loop {
             let page = self.page_mut()?.clone();
             let history = page.call("Page.getNavigationHistory", json!({}))?;
-            let reached = history.get("currentIndex").and_then(Json::as_u64) == Some(to as u64)
-                && matches!(self.text("document.readyState").as_deref(), Ok("complete"))
+            let committed = history.get("currentIndex").and_then(Json::as_u64) == Some(to as u64);
+            // `commit` is the browser's own move to the entry: the
+            // history's index names it, before the document has loaded.
+            let reached = committed
+                && (until == LoadState::Commit
+                    || matches!(self.text("document.readyState").as_deref(), Ok("complete")))
                 && match url {
                     Some(url) => {
                         matches!(self.text("location.href").as_deref(), Ok(href) if href == url)
@@ -1578,14 +1583,10 @@ impl BrowserDriver for CdpPage {
                 await_load(&loads, until, timeout, "the history navigation")?;
             }
             History::Back | History::Forward => {
-                if until != LoadState::Load {
-                    return Err(PageError::WaitUnsupported(format!(
-                        "wait-until={}",
-                        match until {
-                            LoadState::Domcontentloaded => "domcontentloaded",
-                            _ => "commit",
-                        }
-                    )));
+                if until == LoadState::Domcontentloaded {
+                    return Err(PageError::WaitUnsupported(
+                        "wait-until=domcontentloaded".to_owned(),
+                    ));
                 }
                 let history = page.call("Page.getNavigationHistory", json!({}))?;
                 let entries = history
@@ -1627,7 +1628,7 @@ impl BrowserDriver for CdpPage {
                 page.call("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
                 self.frames.clear();
                 self.inspector_sheet = None;
-                self.settle_history(to, url.as_deref(), timeout)?;
+                self.settle_history(to, url.as_deref(), until, timeout)?;
             }
         }
         self.apply_text_zoom()
