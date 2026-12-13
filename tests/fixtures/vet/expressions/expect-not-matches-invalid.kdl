@@ -1,0 +1,9 @@
+// `not-matches` takes a literal pattern under the same refusal.
+probe "expect-not-matches-invalid" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect "${sm.body}" not-matches "["
+    }
+}

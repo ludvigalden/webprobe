@@ -102,8 +102,10 @@ schema webprobe version="2" {
             member not-contains
             member starts-with
             member ends-with
-            member matches \
-                    description="Regular expression, whole-string unless anchored otherwise"
+            member matches description="""
+                Regular expression, unanchored: holds when the pattern matches anywhere in the \
+                text; anchor with ^ and $ for the whole string
+                """
             member not-matches
             member in description="""
                 Refused at vet; a list-typed actual compares under count-eq and contains-any

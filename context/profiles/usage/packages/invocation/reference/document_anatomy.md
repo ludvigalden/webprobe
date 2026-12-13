@@ -655,6 +655,12 @@ eq 0` over a list read of the items that must not be there.
 
 `expect "<text>" matches "<pattern>"` is the existential over a regular
 expression: it holds when the pattern matches somewhere in the text.
+The pattern is unanchored, the `regex` crate's dialect: `^` and `$`
+anchor it to the whole text, and `not-matches` is its negation. A literal
+pattern that does not compile is `pattern-invalid` at vet, as for
+`expect-all-matches`; one that interpolates is judged when the step runs, where a pattern
+that does not compile is the step error `unset-variable` (exit 3), the
+same as for `expect-all-matches`.
 `expect-all-matches "<text>" "<pattern>" <op> <expected> [group=<n>]
 [allow-empty=#true] [label=…]` is its universal: it holds when every
 match of the pattern in the text satisfies the comparison, `op` being

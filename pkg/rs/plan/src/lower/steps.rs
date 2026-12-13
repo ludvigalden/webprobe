@@ -767,6 +767,16 @@ fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
             format!("`tol=` applies to `approx`, not `{op}`"),
         );
     }
+    if matches!(op.as_str(), "matches" | "not-matches")
+        && let Some(pattern) = literal(node.arg(2))
+        && let Err(error) = regex::Regex::new(&pattern)
+    {
+        lowering.refuse(
+            Code::PatternInvalid,
+            at,
+            format!("the pattern {pattern:?} does not compile: {error}"),
+        );
+    }
     match op.as_str() {
         "in" => lowering.refuse(
             Code::ListCompareMode,
