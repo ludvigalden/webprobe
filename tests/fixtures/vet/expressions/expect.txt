@@ -53,3 +53,6 @@ matches-pattern-invalid.kdl    2    pattern-invalid
 matches-group-missing.kdl      2    pattern-invalid
 matches-list-mode.kdl          2    list-compare-mode
 matches-tol.kdl                2    tol-without-approx
+expect-matches-ok.kdl            0    -
+expect-matches-invalid.kdl       2    pattern-invalid
+expect-not-matches-invalid.kdl   2    pattern-invalid

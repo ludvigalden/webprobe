@@ -1,0 +1,10 @@
+// A literal `matches` pattern is unanchored and compiles at vet.
+probe "expect-matches-ok" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect "${sm.body}" matches "<loc>[^<]*</loc>"
+        expect "${sm.body}" not-matches "^<html"
+    }
+}

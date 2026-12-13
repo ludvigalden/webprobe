@@ -1,0 +1,13 @@
+change expect-matches-pattern-vet {
+    summary "Refuse a bad literal matches pattern at vet; describe it as unanchored"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/plan"
+    commit "2851530c00fed725175d56d864fb9f492a104e44"
+    detail """
+        The schema described the matches operator as whole-string; it has always been \
+        unanchored, as the usage reference now says. A literal pattern of matches or \
+        not-matches that does not compile is refused at vet as pattern-invalid, as \
+        expect-all-matches does, instead of failing at run.
+        """
+}

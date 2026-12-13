@@ -1,0 +1,10 @@
+// A literal pattern of `expect … matches` is compiled at vet, as the
+// pattern of `expect-all-matches` is.
+probe "expect-matches-invalid" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect "${sm.body}" matches "<loc>([^<]*</loc>"
+    }
+}
