@@ -1,0 +1,9 @@
+// A literal pattern is compiled at vet.
+probe "matches-pattern-invalid" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect-all-matches "${sm.body}" "<loc>([^<]*</loc>" starts-with "https://"
+    }
+}

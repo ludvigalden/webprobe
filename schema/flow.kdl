@@ -131,6 +131,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file
@@ -227,6 +228,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file
@@ -320,6 +322,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file
@@ -416,6 +419,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file
@@ -510,6 +514,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file
@@ -621,6 +626,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file
@@ -744,6 +750,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file

@@ -1,0 +1,9 @@
+// Each match is a scalar: the list modes judge lists.
+probe "matches-list-mode" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect-all-matches "${sm.body}" "<loc>" count-eq 3
+    }
+}

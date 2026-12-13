@@ -1,0 +1,12 @@
+// `expect-all-matches "<text>" "<pattern>" <op> <expected>`: every match
+// of the pattern in the text (or one capture `group=` of it) satisfies
+// the comparison. Every `<loc>` of a sitemap starts with the site.
+probe "all-matches-ok" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect-all-matches "${sm.body}" "<loc>([^<]*)</loc>" starts-with "https://example.test/" group=1 label="every loc is on the site"
+        expect-all-matches "${sm.body}" "<loc>[^<]*</loc>" starts-with "<loc>https://" label="the whole match when no group is named"
+    }
+}

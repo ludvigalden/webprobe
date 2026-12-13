@@ -95,6 +95,7 @@ schema webprobe version="2" {
         children close-page
         children expect
         children expect-fields
+        children expect-all-matches
     }
 
     node close-page role=record type=ClosePage {
@@ -168,6 +169,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children set
         children const-from
@@ -295,6 +297,7 @@ schema webprobe version="2" {
         children expect-focused
         children expect-ordered
         children expect-same-set
+        children expect-all-matches
         children let
         children const-from
         children read-file

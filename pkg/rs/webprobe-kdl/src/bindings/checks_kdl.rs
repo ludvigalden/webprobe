@@ -36,4 +36,8 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .record()
         .ty("ExpectSameSet"),
+    NodeShape::new("expect-all-matches")
+        .under(CONTEXT_PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .record()
+        .ty("ExpectAllMatches"),
 ];

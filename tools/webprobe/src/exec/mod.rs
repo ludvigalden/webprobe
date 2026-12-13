@@ -518,6 +518,13 @@ const EVAL_RETURN_MAX_BYTES: usize = 64 * 1024;
 /// the run's interruption again.
 const SLEEP_SLICE: Duration = Duration::from_millis(50);
 
+/// What `expect-all-matches` found: how many matches the pattern has in
+/// the text, and the first that fails the comparison with its index.
+struct Matches {
+    total: usize,
+    violating: Option<(String, usize)>,
+}
+
 /// Why a reference did not resolve, and whether the cause is an entry
 /// the data lacks (a key or an index past the end) rather than a name
 /// nothing bound or a path that does not fit the value.
@@ -2180,6 +2187,7 @@ impl Interp<'_, '_> {
             Step::Lighthouse { .. } => self.lighthouse_step(step),
             Step::InitScript { .. } => self.init_script_step(step),
             Step::Expect { .. }
+            | Step::ExpectAllMatches { .. }
             | Step::ExpectFields { .. }
             | Step::ExpectOrdered { .. }
             | Step::ExpectSameSet { .. } => self.check(step),
@@ -5976,6 +5984,52 @@ impl Interp<'_, '_> {
                 };
                 self.check_record(&info, started, Check::Expect, held)
             }
+            Step::ExpectAllMatches {
+                text,
+                pattern,
+                op,
+                expected,
+                tol,
+                group,
+                allow_empty,
+                ..
+            } => {
+                let started = Instant::now();
+                let mut detail = self.detail(&info);
+                let judged = self.all_matches(text, pattern, *op, expected, tol.as_deref(), *group);
+                match judged {
+                    Err((code, why)) => self.error_flow(detail, &info, code, why),
+                    Ok(found) => {
+                        let held = match &found.violating {
+                            Some(_) => false,
+                            None => found.total > 0 || *allow_empty,
+                        };
+                        detail.observed = match (&found.violating, found.total) {
+                            (Some((value, at)), total) => {
+                                Some(format!("{value} (match {} of {total})", at + 1))
+                            }
+                            (None, 0) if !*allow_empty => {
+                                Some("no match of the pattern in the text".to_owned())
+                            }
+                            _ => None,
+                        };
+                        if let Ok(Val::Scalar(want)) = self.operand(expected) {
+                            detail.expected = Some(Expected::new(
+                                op_spelling(*op),
+                                want.render(),
+                                tol.as_deref().map(str::to_owned),
+                            ));
+                        }
+                        let status = if held { Status::Ok } else { Status::Fail };
+                        self.record(
+                            Record::new(status, Some(Check::Expect))
+                                .with_detail(detail)
+                                .with_duration(elapsed_ms(started)),
+                        );
+                        Ok(Flow::Next)
+                    }
+                }
+            }
             Step::ExpectFields { actual, rows, .. } => {
                 let records = match self.record_operand(actual) {
                     Ok(Val::List(rows)) => rows,
@@ -6140,6 +6194,62 @@ impl Interp<'_, '_> {
             }
             _ => Ok(Flow::Next),
         }
+    }
+
+    /// The matches of `pattern` in `text` judged one by one against
+    /// `op expected`, on the whole match or on capture `group` of it:
+    /// how many there were, and the first that fails. A match whose
+    /// group took no part in it has no value, so it fails.
+    fn all_matches(
+        &self,
+        text: &KdlValue,
+        pattern: &KdlValue,
+        op: Op,
+        expected: &KdlValue,
+        tol: Option<&str>,
+        group: Option<u64>,
+    ) -> Result<Matches, (Code, String)> {
+        let scalar = |value: &KdlValue, what: &str| match self.operand(value) {
+            Ok(Val::Scalar(scalar)) => Ok(scalar),
+            Ok(_) => Err((
+                Code::ListCompareMode,
+                format!("`expect-all-matches` takes one scalar {what}"),
+            )),
+            Err(why) => Err((Code::UnsetVariable, why)),
+        };
+        let text = scalar(text, "text")?.render();
+        let pattern = scalar(pattern, "pattern")?.render();
+        let expected = scalar(expected, "expected operand")?;
+        let regex = regex::Regex::new(&pattern).map_err(|error| {
+            (
+                Code::UnsetVariable,
+                format!("the pattern {pattern:?} does not compile: {error}"),
+            )
+        })?;
+        let group = group.unwrap_or(0) as usize;
+        if group >= regex.captures_len() {
+            return Err((
+                Code::UnsetVariable,
+                format!("the pattern {pattern:?} has no capture group {group}"),
+            ));
+        }
+        let mut total = 0;
+        let mut violating = None;
+        for captures in regex.captures_iter(&text) {
+            let value = captures.get(group).map(|found| found.as_str());
+            let held = match value {
+                Some(value) => compare(&Scalar::Str(value.to_owned()), op, &expected, tol)
+                    .map_err(|why| (Code::UnsetVariable, why))?,
+                None => false,
+            };
+            if !held && violating.is_none() {
+                let shown =
+                    value.map_or_else(|| format!("(group {group} took no part)"), str::to_owned);
+                violating = Some((shown, total));
+            }
+            total += 1;
+        }
+        Ok(Matches { total, violating })
     }
 
     /// One check's record: ok or FAIL when it judged, an error when its
@@ -6349,7 +6459,7 @@ impl Interp<'_, '_> {
         let info = info(step);
         let detail = self.detail(&info);
         let check = match step {
-            Step::Expect { .. } => Some(Check::Expect),
+            Step::Expect { .. } | Step::ExpectAllMatches { .. } => Some(Check::Expect),
             Step::ExpectFocused { .. } => Some(Check::ExpectFocused),
             Step::ExpectOrdered { .. } => Some(Check::ExpectOrdered),
             Step::ExpectSameSet { .. } => Some(Check::ExpectSameSet),
@@ -7042,6 +7152,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::ExpectFocused { site, .. }
         | Step::InFrame { site, .. }
         | Step::Expect { site, .. }
+        | Step::ExpectAllMatches { site, .. }
         | Step::ExpectFields { site, .. }
         | Step::ExpectOrdered { site, .. }
         | Step::ExpectSameSet { site, .. }
@@ -7158,6 +7269,7 @@ fn name_of(step: &Step) -> &str {
         Step::ExpectFocused { .. } => "expect-focused",
         Step::InFrame { .. } => "in-frame",
         Step::Expect { .. } => "expect",
+        Step::ExpectAllMatches { .. } => "expect-all-matches",
         Step::ExpectFields { .. } => "expect-fields",
         Step::ExpectOrdered { .. } => "expect-ordered",
         Step::ExpectSameSet { .. } => "expect-same-set",
@@ -7239,6 +7351,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::Viewport { label, .. }
         | Step::Emulate { label, .. }
         | Step::Expect { label, .. }
+        | Step::ExpectAllMatches { label, .. }
         | Step::ExpectFields { label, .. }
         | Step::ExpectOrdered { label, .. }
         | Step::ExpectSameSet { label, .. }

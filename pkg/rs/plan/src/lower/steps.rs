@@ -657,6 +657,7 @@ fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
             }
         }
         "expect" | "if" | "until" | "is" => comparison(lowering, at),
+        "expect-all-matches" => all_matches(lowering, at),
         "wait-url" => url_op(lowering, at),
         "matrix" => dead_axes(lowering, at),
         "http" | "fetch" => relative_http(lowering, header, at),
@@ -775,6 +776,49 @@ fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
         ),
         "count-eq" | "contains-any" => list_mode(lowering, at, &op),
         _ => {}
+    }
+}
+
+/// `expect-all-matches "<text>" "<pattern>" <op> <expected>`: each match
+/// is a scalar, so the list modes can never hold, and a literal pattern
+/// is compiled here, with its `group=` checked against the groups it has.
+fn all_matches(lowering: &mut Lowering<'_, '_>, at: At) {
+    let node = lowering.forest.node(at);
+    let op = node.arg(2).and_then(Scalar::text).unwrap_or("").to_owned();
+    if node.prop("tol").is_some() && op != "approx" {
+        lowering.refuse(
+            Code::TolWithoutApprox,
+            at,
+            format!("`tol=` applies to `approx`, not `{op}`"),
+        );
+    }
+    if matches!(op.as_str(), "in" | "count-eq" | "contains-any") {
+        lowering.refuse(
+            Code::ListCompareMode,
+            at,
+            format!("`expect-all-matches` judges each match, a scalar; `{op}` judges a list"),
+        );
+    }
+    let group = node.prop("group").and_then(Scalar::number);
+    if let Some(pattern) = literal(node.arg(1)) {
+        match regex::Regex::new(&pattern) {
+            Err(error) => lowering.refuse(
+                Code::PatternInvalid,
+                at,
+                format!("the pattern {pattern:?} does not compile: {error}"),
+            ),
+            Ok(regex) => {
+                if let Some(group) = group
+                    && group as usize >= regex.captures_len()
+                {
+                    lowering.refuse(
+                        Code::PatternInvalid,
+                        at,
+                        format!("the pattern {pattern:?} has no capture group {group}"),
+                    );
+                }
+            }
+        }
     }
 }
 

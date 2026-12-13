@@ -1,0 +1,11 @@
+// A match whose capture group took no part has no value to compare, so
+// it fails; the second match of `(a)|(b)` over "ab" is `b`, with no `a`.
+probe "all-matches-group-absent" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=ping
+        let text "ab"
+        expect-all-matches "${text}" "(a)|(b)" eq "a" group=1
+    }
+}

@@ -75,6 +75,7 @@ locator-malformed              refusals/locator-malformed.kdl
 locator-ordinal                refusals/locator-ordinal.kdl
 locator-predicate              refusals/locator-predicate.kdl
 locator-regex                  refusals/locator-regex.kdl
+pattern-invalid                expressions/matches-pattern-invalid.kdl
 reserve-exceeds-budget         refusals/reserve-exceeds.kdl
 under-reserve                  refusals/reserve-under.kdl
 policy-denied                  library/policy-serve.kdl

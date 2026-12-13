@@ -1,0 +1,9 @@
+// `tol=` belongs to `approx`, here as on `expect`.
+probe "matches-tol" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect-all-matches "${sm.body}" "<loc>" eq "x" tol=1
+    }
+}

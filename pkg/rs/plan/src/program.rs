@@ -738,6 +738,19 @@ pub enum Step {
         expected: Value,
         tol: Option<String>,
     },
+    /// `expect-all-matches`: every match of `pattern` in `text`, or its
+    /// capture `group`, satisfies `op expected`.
+    ExpectAllMatches {
+        site: Site,
+        label: Option<String>,
+        text: Value,
+        pattern: Value,
+        op: Op,
+        expected: Value,
+        tol: Option<String>,
+        group: Option<u64>,
+        allow_empty: bool,
+    },
     ExpectFields {
         site: Site,
         label: Option<String>,
@@ -1339,6 +1352,7 @@ const EXECUTORS: &[&str] = &[
     "lighthouse",
     // Checks.
     "expect",
+    "expect-all-matches",
     "expect-fields",
     "expect-focused",
     "expect-ordered",
@@ -2186,6 +2200,17 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             op: comparison.op,
             expected: comparison.expected.clone(),
             tol: comparison.tol.as_ref().map(|tol| tol.as_str().to_owned()),
+        },
+        ("expect-all-matches", Some(Item::ExpectAllMatches(all))) => Step::ExpectAllMatches {
+            site,
+            label: label(all.label.as_ref()),
+            text: all.text.clone(),
+            pattern: all.pattern.clone(),
+            op: all.op,
+            expected: all.expected.clone(),
+            tol: all.tol.as_ref().map(|tol| tol.as_str().to_owned()),
+            group: all.group,
+            allow_empty: all.allow_empty,
         },
         ("expect-fields", Some(Item::ExpectFields(fields))) => Step::ExpectFields {
             site,
