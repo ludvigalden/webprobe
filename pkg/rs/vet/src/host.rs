@@ -157,6 +157,17 @@ impl HostReads {
     }
 }
 
+/// The key a read is kept under: its rendered path, and for a
+/// `const-from` with a `json-path=` the rendered json-path as well, so
+/// a read whose json-path a matrix axis varies is one read per distinct
+/// selection.
+pub fn read_key(path: &str, json_path: Option<&str>) -> String {
+    match json_path {
+        Some(json_path) => format!("{path}\u{1f}{json_path}"),
+        None => path.to_owned(),
+    }
+}
+
 /// Why one host read refused the document.
 #[derive(Clone, Debug)]
 pub struct HostRefusal {
@@ -394,13 +405,26 @@ impl Pass<'_> {
 
     /// The value the read `step` took, when it was read.
     fn value_of(&self, step: &Step, known: &Known) -> Option<HostValue> {
-        let (site, path) = match step {
-            Step::ConstFrom { site, path, .. } | Step::ReadFile { site, path, .. } => (site, path),
-            Step::Glob { site, pattern, .. } => (site, pattern),
+        let (site, path, json_path) = match step {
+            Step::ConstFrom {
+                site,
+                path,
+                json_path,
+                ..
+            } => (site, path, json_path.as_deref()),
+            Step::ReadFile { site, path, .. } => (site, path, None),
+            Step::Glob { site, pattern, .. } => (site, pattern, None),
             _ => return None,
         };
         let rendered = render(path, known).ok()?;
-        self.found.reads.value(site, &rendered).cloned()
+        let json_path = match json_path {
+            Some(written) => Some(render(written, known).ok()?),
+            None => None,
+        };
+        self.found
+            .reads
+            .value(site, &read_key(&rendered, json_path.as_deref()))
+            .cloned()
     }
 
     /// A matrix's axes with the values of each `from=` axis filled in
@@ -517,7 +541,7 @@ impl Pass<'_> {
         known: &Known,
         take: impl FnOnce(Vec<u8>) -> Result<Taken, String>,
     ) {
-        let Some((key, rendered)) = self.resolve(site, verb, path, known) else {
+        let Some((key, rendered)) = self.resolve(site, verb, path, known, None) else {
             return;
         };
         let read = self.file(&rendered).and_then(|(bytes, file)| {
@@ -549,6 +573,7 @@ impl Pass<'_> {
         verb: &'static str,
         path: &str,
         known: &Known,
+        json_path: Option<&str>,
     ) -> Option<((Site, String), String)> {
         let rendered = match render(path, known) {
             Ok(rendered) => rendered,
@@ -565,7 +590,7 @@ impl Pass<'_> {
                 return None;
             }
         };
-        let key = (site.clone(), rendered.clone());
+        let key = (site.clone(), read_key(&rendered, json_path));
         if self.found.reads.0.contains_key(&key) {
             return None;
         }
@@ -601,7 +626,33 @@ impl Pass<'_> {
             Step::Glob { site, pattern, .. } => (site, "glob", pattern),
             _ => return,
         };
-        let Some((key, rendered)) = self.resolve(site, verb, path, known) else {
+        // A json-path may name the values the path may: the selection is
+        // part of the read's key, so two cells selecting differently are
+        // two reads of one file.
+        let json_path = match step {
+            Step::ConstFrom {
+                json_path: Some(written),
+                ..
+            } => match render(written, known) {
+                Ok(rendered) => Some(rendered),
+                Err(reference) => {
+                    self.refuse(
+                        site,
+                        Code::HostPathUnresolved,
+                        format!(
+                            "`const-from json-path={written:?}` interpolates `{reference}`, \
+                             known only once the run executes; a json-path may use literals, \
+                             params, plain `let` values and matrix axes, all known before the \
+                             lease"
+                        ),
+                    );
+                    return;
+                }
+            },
+            _ => None,
+        };
+        let Some((key, rendered)) = self.resolve(site, verb, path, known, json_path.as_deref())
+        else {
             return;
         };
         let read = match step {
@@ -610,26 +661,23 @@ impl Pass<'_> {
                     .map(|value| (value, vec![file]))
                     .map_err(|why| (Code::HostReadUnmatched, format!("{rendered:?}: {why}")))
             }),
-            Step::ConstFrom {
-                json_path,
-                pattern,
-                group,
-                ..
-            } => self.file(&rendered).and_then(|(bytes, file)| {
-                let text = String::from_utf8_lossy(&bytes).into_owned();
-                let value = match (json_path, pattern) {
-                    (Some(json_path), _) => {
-                        crate::values::json_select(&text, json_path).map(HostValue::Json)
-                    }
-                    (_, Some(pattern)) => {
-                        crate::values::regex_group(&text, pattern, *group).map(HostValue::Text)
-                    }
-                    _ => Err("it names neither json-path nor pattern".to_owned()),
-                };
-                value
-                    .map(|value| (value, vec![file]))
-                    .map_err(|why| (Code::HostReadUnmatched, format!("{rendered:?}: {why}")))
-            }),
+            Step::ConstFrom { pattern, group, .. } => {
+                self.file(&rendered).and_then(|(bytes, file)| {
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    let value = match (&json_path, pattern) {
+                        (Some(json_path), _) => {
+                            crate::values::json_select(&text, json_path).map(HostValue::Json)
+                        }
+                        (_, Some(pattern)) => {
+                            crate::values::regex_group(&text, pattern, *group).map(HostValue::Text)
+                        }
+                        _ => Err("it names neither json-path nor pattern".to_owned()),
+                    };
+                    value
+                        .map(|value| (value, vec![file]))
+                        .map_err(|why| (Code::HostReadUnmatched, format!("{rendered:?}: {why}")))
+                })
+            }
             _ => self.glob(&rendered),
         };
         match read {

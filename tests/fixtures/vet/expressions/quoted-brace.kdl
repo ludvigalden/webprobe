@@ -1,0 +1,9 @@
+// A quoted key holds no brace, `|`, backslash or quote: the reference's
+// own scanning reads those.
+probe "quoted-brace" {
+    class light
+    page {
+        let m "x"
+        expect #"${m["a|b"]}"# eq "x"
+    }
+}

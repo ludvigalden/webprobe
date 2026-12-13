@@ -1,0 +1,8 @@
+// A filter's literal is json: a string is in double quotes.
+probe "json-path-bare-literal" {
+    class light
+    const-from "data/site.json" json-path="$.items[?(@.type==contact)]" as=c
+    page {
+        expect "${c.count}" eq "0"
+    }
+}

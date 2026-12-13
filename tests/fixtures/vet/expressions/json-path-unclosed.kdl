@@ -1,0 +1,8 @@
+// A filter closes with `)]`.
+probe "json-path-unclosed" {
+    class light
+    const-from "data/site.json" json-path=#"$.items[?(@.type=="contact")"# as=c
+    page {
+        expect "${c.count}" eq "0"
+    }
+}

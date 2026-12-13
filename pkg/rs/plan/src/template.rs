@@ -124,6 +124,11 @@ fn head(body: &str, whole: bool, found: &mut Vec<Reference>) -> Option<()> {
             rest = next;
         } else {
             let after = rest.strip_prefix('[')?;
+            if after.starts_with('"') {
+                let (_, next) = quoted_field(after)?;
+                rest = next;
+                continue;
+            }
             let end = after.find(']')?;
             if end == 0 || !after[..end].bytes().all(|byte| byte.is_ascii_digit()) {
                 return None;
@@ -132,6 +137,24 @@ fn head(body: &str, whole: bool, found: &mut Vec<Reference>) -> Option<()> {
         }
     }
     Some(())
+}
+
+/// A quoted field segment `"key"]` — the text after the `[` — as its key
+/// and the text after the `]`. A key is any nonempty run of characters
+/// but `"`, `\`, `{`, `}`, `|` and control characters: the quotes keep
+/// `.`, `[`, `]`, `-`, `_`, spaces and capitals out of the path
+/// grammar, and the five it refuses are the ones the reference's own
+/// scanning (braces, the filter bar) and the closing quote read.
+pub fn quoted_field(after: &str) -> Option<(&str, &str)> {
+    let inner = after.strip_prefix('"')?;
+    let end = inner.find('"')?;
+    let key = &inner[..end];
+    let valid = !key.is_empty()
+        && !key
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\\' | '{' | '}' | '|'));
+    let next = inner[end + 1..].strip_prefix(']')?;
+    valid.then_some((key, next))
 }
 
 /// One path segment and the text after it: a plain run to the next

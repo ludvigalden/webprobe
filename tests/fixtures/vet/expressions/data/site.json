@@ -1,0 +1,12 @@
+{
+  "theme_color": "#112233",
+  "n": [5, 6, 7],
+  "items": [
+    {"type": "contact", "url": "/c1", "rank": 1},
+    {"type": "page", "url": "/p1", "rank": 2.0},
+    {"type": "contact", "url": "/c2"},
+    "stray",
+    {"type": null, "url": "/n1"}
+  ],
+  "Odd Key": {"a.b": "nested"}
+}

@@ -1,0 +1,21 @@
+// A json-path takes `${…}` references to what is known before the
+// lease, as the path does: a param, a plain `let`, a matrix axis. Each
+// cell selects by its own value, and the run takes the cell's read.
+probe "json-path-interp" {
+    class light
+    param origin "http://127.0.0.1:9"
+    param at "1"
+    let kind "contact"
+    const-from "data/site.json" json-path="$.n[${at}]" as=picked
+    const-from "data/site.json" json-path=#"$.items[?(@.type=="${kind}")]"# as=by-let
+    context site {
+        http GET "${origin}/site.json" as=ping
+        expect "${picked}" eq "6"
+        expect "${by-let.count}" eq "2"
+        matrix {
+            axis wanted contact page
+            const-from "data/site.json" json-path=#"$.items[?(@.type=="${wanted}")]"# as=cell
+            expect "${cell[0].type}" eq "${wanted}"
+        }
+    }
+}

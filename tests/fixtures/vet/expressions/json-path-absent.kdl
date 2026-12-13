@@ -1,0 +1,8 @@
+// A step past the document's keys selects nothing: refused, as before.
+probe "json-path-absent" {
+    class light
+    const-from "data/site.json" json-path="$.items[0].nope" as=c
+    page {
+        expect "${c}" eq "5"
+    }
+}

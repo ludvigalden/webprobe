@@ -1,0 +1,10 @@
+// A quoted key the object does not hold is the same step error as an
+// absent `.key`: `unset-variable`, naming the key.
+probe "quoted-absent" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=m
+        expect #"${m.json["theme-color"]}"# eq "#112233"
+    }
+}

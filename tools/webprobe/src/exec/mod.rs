@@ -5437,13 +5437,23 @@ impl Interp<'_, '_> {
                 into,
                 ..
             } => {
+                let json_path = match step {
+                    Step::ConstFrom { json_path, .. } => json_path.as_deref(),
+                    _ => None,
+                };
                 // Read before the lease; vet refused any read that could
                 // not be, so a miss here is the plan and the run
                 // disagreeing, never a document error.
-                let read = self
-                    .interp(path)
-                    .ok()
-                    .and_then(|path| self.hosts.value(site, &path));
+                let read =
+                    self.interp(path)
+                        .ok()
+                        .and_then(|path| match json_path {
+                            Some(written) => self.interp(written).ok().map(|selected| {
+                                webprobe_vet::host::read_key(&path, Some(&selected))
+                            }),
+                            None => Some(path),
+                        })
+                        .and_then(|key| self.hosts.value(site, &key));
                 match read {
                     Some(value) => Ok((into.clone(), host_value(value), None)),
                     None => {
@@ -6518,7 +6528,9 @@ impl Interp<'_, '_> {
         // path — so both prefixes are taken in one loop, never two
         // passes that strand a trailing segment of the other kind.
         while !rest.is_empty() {
-            if let Some(after) = rest.strip_prefix('.') {
+            // One field segment: `.name`, a nested `.${ref}` or a quoted
+            // `["any key"]`, each naming one entry of an object or row.
+            let named = if let Some(after) = rest.strip_prefix('.') {
                 let end = after.find(['.', '[']).unwrap_or(after.len());
                 let field = &after[..end];
                 // A path segment may itself be a reference — a field whose
@@ -6534,6 +6546,15 @@ impl Interp<'_, '_> {
                 } else {
                     field.to_owned()
                 };
+                Some((field, &after[end..]))
+            } else if let Some((key, next)) =
+                rest.strip_prefix('[').and_then(webprobe_plan::quoted_field)
+            {
+                Some((key.to_owned(), next))
+            } else {
+                None
+            };
+            if let Some((field, next)) = named {
                 value = match value {
                     Val::Namespace(fields) => fields
                         .get(field.as_str())
@@ -6552,7 +6573,7 @@ impl Interp<'_, '_> {
                         ));
                     }
                 };
-                rest = &after[end..];
+                rest = next;
                 continue;
             } else if let Some(after) = rest.strip_prefix('[') {
                 let end = after
