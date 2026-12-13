@@ -1,0 +1,49 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "48d6e800d54650a17477751aefdcbc6437ea6902"
+      ],
+      "id": "budget-share-overrides",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:2b8c0d73924f3781b6f2bd61c10ffebef747d0d2a8f8b9fdc3764db20654a3e4",
+  "heads": [
+    "48d6e800d54650a17477751aefdcbc6437ea6902"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:1118e59afc634122fd471719af0cfc21433ed58a14633d39dcc6602f7192e7ef",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "48d6e800d54650a17477751aefdcbc6437ea6902",
+  "release": "changelog/releases/2026/12/13/webprobe-0.6.0.kdl",
+  "schema": 2,
+  "version": "0.6.0"
+}
