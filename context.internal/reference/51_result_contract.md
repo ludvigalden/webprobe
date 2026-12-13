@@ -299,7 +299,7 @@ Code overrides. Every code not listed takes its exit's default.
   - `scope-create-failed`, `probe-unreadable`, `id-reuse`, `persistence-failed`.
   - `serve-port-occupied`, `serve-readiness-expired`, `serve-port-lingering`, `serve-unhealthy`, `serve-crashed`.
   - `node-package-failed`, `external-tool-timeout`, `provider-unreachable`, `provider-timeout`, `run-live`.
-  - `secret-unreachable`, `secret-timeout`: a secret source's program is missing, could not start, or outlived its bound, itself or through a process it left holding its output.
+  - `secret-unreachable`, `secret-timeout`: a secret source's program is missing, could not start, or outlived its bound, itself or through a process it left that would not die.
   - `fetch-incomplete` (exit 3): the next connection may bring the whole body.
   - A `fetch`'s `http-failed` on a chain past five redirects is false: the same chain answers the same way again.
 - `dynamic-vacuous` is false, and `sigint`/`sigterm` are true, both through their defaults.

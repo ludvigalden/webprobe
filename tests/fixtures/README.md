@@ -380,9 +380,11 @@ that line. Its repair cases: a source that writes its failure on
 standard output and exits 1 (`secret-unresolved`, the text bound as
 nothing and found in no stream, record or file), answers on two lines,
 with padding or with a control character (`secret-malformed`), a source
-that exits at once or hangs and leaves a process holding its output for
-25 s or 150 s, one that has started a child ignoring SIGTERM (each
-`secret-timeout` with `max-ms=20000`), a name declared twice and a key
+that hangs and leaves a process holding its output for 150 s, one that
+has started a child ignoring SIGTERM (each `secret-timeout` with
+`max-ms=20000`), a source that exits at once and leaves a process
+holding its output for 25 s (`secret-unresolved`, `max-ms=20000`: the
+step ends the holder and reads nothing), a name declared twice and a key
 beginning with `-` (each refused at vet). The step's end is its own:
 `leaver`, `leaver-pipe` and `leaver-session` answer and leave a
 child (in the group, holding the output, in a session of its own), and
