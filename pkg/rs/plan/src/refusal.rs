@@ -228,6 +228,8 @@ codes! {
         "a `fetch` whose `max-bytes` is above the ceiling a document may raise it to";
     SecretTimeoutZero => "secret-timeout-zero",
         "a `secret` step whose `timeout-ms` is zero, which would end its source before it can answer";
+    PatternInvalid => "pattern-invalid",
+        "a check's regular expression that does not compile, or whose `group=` it has no capture group for";
 }
 
 impl fmt::Display for Code {

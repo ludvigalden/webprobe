@@ -37,3 +37,19 @@ default-null-replaced          1    -                     doc=default-null-repla
 default-not-absence            3    unset-variable        args="run --format ndjson" doc=default-not-absence.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
 default-without-path.kdl       2    optional-not-applicable
 default-secret.kdl             2    secret-literal
+#
+# `expect-all-matches "<text>" "<pattern>" <op> <expected> [group=N]
+# [allow-empty=#true]`: the universal beside the existential
+# `expect "<text>" matches "<pattern>"`. Each match of the pattern, or
+# its capture group N, takes the scalar comparison. No match is a
+# failure unless allow-empty is given; a group that took no part in a
+# match fails that match.
+all-matches-ok                 0    -                     doc=all-matches-ok.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+all-matches-stray              1    -                     doc=all-matches-stray.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py record-has="https://other.test/about (match 2 of 3)"
+all-matches-none               1    -                     doc=all-matches-none.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py record-has="no match of the pattern in the text"
+all-matches-allow-empty        0    -                     doc=all-matches-allow-empty.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+all-matches-group-absent       1    -                     doc=all-matches-group-absent.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py record-has="(group 1 took no part) (match 2 of 2)"
+matches-pattern-invalid.kdl    2    pattern-invalid
+matches-group-missing.kdl      2    pattern-invalid
+matches-list-mode.kdl          2    list-compare-mode
+matches-tol.kdl                2    tol-without-approx

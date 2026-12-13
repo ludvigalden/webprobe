@@ -1254,8 +1254,8 @@ fn spelled(set: Capabilities) -> String {
 fn is_check_site(forest: &Forest<'_>, at: At) -> bool {
     let node = forest.node(at);
     match node.name.as_str() {
-        "expect" | "expect-fields" | "expect-focused" | "expect-ordered" | "expect-same-set"
-        | "expect-no-request" | "retry-until" => true,
+        "expect" | "expect-all-matches" | "expect-fields" | "expect-focused" | "expect-ordered"
+        | "expect-same-set" | "expect-no-request" | "retry-until" => true,
         "repeat" => node
             .children
             .iter()

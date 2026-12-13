@@ -106,6 +106,15 @@ expressions/default-null-replaced exit=0 | needs []
 expressions/default-not-absence exit=0 | needs []
 expressions/default-without-path.kdl exit=2 | optional-not-applicable <stdin>:5:9 `let` has a `default=` but its value names no `${name.path}` or `${name[index]}` entry, so there is no absence for it to absorb | needs []
 expressions/default-secret.kdl exit=2 | secret-literal <stdin>:7:9 `let` marked `secret=#true` has a `default=`, which would sit verbatim in the document | needs []
+expressions/all-matches-ok exit=0 | needs []
+expressions/all-matches-stray exit=0 | needs []
+expressions/all-matches-none exit=0 | needs []
+expressions/all-matches-allow-empty exit=0 | needs []
+expressions/all-matches-group-absent exit=0 | needs []
+expressions/matches-pattern-invalid.kdl exit=2 | pattern-invalid <stdin>:7:9 the pattern \"<loc>([^<]*</loc>\" does not compile: regex parse error:\n    <loc>([^<]*</loc>\n         ^\nerror: unclosed group | needs []
+expressions/matches-group-missing.kdl exit=2 | pattern-invalid <stdin>:7:9 the pattern \"<loc>([^<]*)</loc>\" has no capture group 2 | needs []
+expressions/matches-list-mode.kdl exit=2 | list-compare-mode <stdin>:7:9 `expect-all-matches` judges each match, a scalar; `count-eq` judges a list | needs []
+expressions/matches-tol.kdl exit=2 | tol-without-approx <stdin>:7:9 `tol=` applies to `approx`, not `eq` | needs []
 fault/mint-entropy.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/mint-clock.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/probe-pressure.kdl ELIDED the binary's reservation probe failing in a private mount namespace: the library takes its budget from the host

@@ -1,0 +1,10 @@
+// One `<loc>` off the site fails the check, and the record names the
+// first match that failed and its place among the matches.
+probe "all-matches-stray" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap-stray.xml" as=sm
+        expect-all-matches "${sm.body}" "<loc>([^<]*)</loc>" starts-with "https://example.test/" group=1
+    }
+}

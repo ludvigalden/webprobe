@@ -1,0 +1,9 @@
+// `group=` names a group the literal pattern has.
+probe "matches-group-missing" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap.xml" as=sm
+        expect-all-matches "${sm.body}" "<loc>([^<]*)</loc>" starts-with "https://" group=2
+    }
+}

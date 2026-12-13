@@ -224,6 +224,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("lighthouse", Need::Flags(PAINT)),
     // Checks.
     ("expect", Need::None),
+    ("expect-all-matches", Need::None),
     ("expect-fields", Need::None),
     ("is", Need::None),
     ("expect-focused", Need::Flags(DOM)),

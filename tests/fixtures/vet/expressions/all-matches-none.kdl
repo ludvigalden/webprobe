@@ -1,0 +1,10 @@
+// No match at all is a failure, not a vacuous pass: a pattern that
+// stopped matching (or a page that lost its list) must not look green.
+probe "all-matches-none" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/sitemap-empty.xml" as=sm
+        expect-all-matches "${sm.body}" "<loc>([^<]*)</loc>" starts-with "https://example.test/" group=1
+    }
+}

@@ -55,6 +55,20 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct ExpectAllMatches {
+        "label" => label: ::core::option::Option<Label>,
+        "text" => text: ::kdlith_engine::ValueExpr,
+        "pattern" => pattern: ::kdlith_engine::ValueExpr,
+        "op" => op: Op,
+        "expected" => expected: ::kdlith_engine::ValueExpr,
+        "tol" => tol: ::core::option::Option<::kdlith_engine::Decimal>,
+        "group" => group: ::core::option::Option<u64>,
+        "allow-empty" => allow_empty: bool,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct ExpectSameSet {
         "label" => label: ::core::option::Option<Label>,
         "actual" => actual: ::kdlith_engine::ValueExpr,
@@ -69,5 +83,6 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <ExpectFocused as ::kdlith_engine::Shaped>::SHAPE,
     <Order as ::kdlith_engine::Shaped>::SHAPE,
     <ExpectOrdered as ::kdlith_engine::Shaped>::SHAPE,
+    <ExpectAllMatches as ::kdlith_engine::Shaped>::SHAPE,
     <ExpectSameSet as ::kdlith_engine::Shaped>::SHAPE,
 ];

@@ -3,7 +3,9 @@
 //! Handlers for the items `checks.kdl` declares.
 
 use super::Item;
-use crate::types::{Comparison, ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet};
+use crate::types::{
+    Comparison, ExpectAllMatches, ExpectFields, ExpectFocused, ExpectOrdered, ExpectSameSet,
+};
 
 pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record::<Comparison>(),
@@ -11,4 +13,5 @@ pub(crate) const HANDLERS: &[::kdlith_engine::Handler<Item>] = &[
     ::kdlith_engine::Handler::record::<ExpectFocused>(),
     ::kdlith_engine::Handler::record::<ExpectOrdered>(),
     ::kdlith_engine::Handler::record::<ExpectSameSet>(),
+    ::kdlith_engine::Handler::record::<ExpectAllMatches>(),
 ];

@@ -1,0 +1,17 @@
+change expect-all-matches {
+    summary "Check that every regex match in a text satisfies a comparison"
+    category added
+    impact public
+    touches "context" "pkg/rs/plan" "pkg/rs/webprobe-kdl" "tools/webprobe"
+    commit "f49ce3240aaaa94eab4a78dcf3949fd9b97a5447"
+    detail """
+        expect-all-matches "<text>" "<pattern>" <op> <expected> [group=N] \
+        [allow-empty=#true] is the universal beside expect ... matches: every match of \
+        the pattern, or its capture group, takes the scalar comparison, recorded as \
+        one check that names the first failing match and its place. No match at all \
+        fails the check unless allow-empty is given, and a match whose group took no \
+        part fails. A literal pattern that does not compile, or a group it lacks, is \
+        the new refusal code pattern-invalid at vet; the list modes and a stray tol= \
+        are refused as on expect.
+        """
+}

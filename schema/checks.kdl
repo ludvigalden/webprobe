@@ -37,6 +37,24 @@ schema webprobe version="2" {
             field key "optional<String>"
         }
 
+        // Every match of a regular expression in a text satisfies one
+        // comparison: the universal beside `expect … matches`, which holds
+        // when the pattern matches somewhere. The comparison is the
+        // scalar form of `expect`, taken on each match (or on one capture
+        // group of it).
+        object ExpectAllMatches {
+            field label "optional<Label>"
+            field text ValueExpr
+            field pattern ValueExpr
+            field op Op
+            field expected ValueExpr
+            field tol "optional<Decimal>"
+            field group "optional<U64>"
+            field allow-empty Bool {
+                fallback #false
+            }
+        }
+
         object ExpectSameSet {
             field label "optional<Label>"
             field actual ValueExpr
@@ -94,5 +112,20 @@ schema webprobe version="2" {
         field label property=label
         field actual arg=0
         field expected arg=1
+    }
+
+    // `expect-all-matches "<text>" "<pattern>" <op> <expected>`: with no
+    // match at all it fails, unless `allow-empty=#true` says that is
+    // acceptable.
+    node expect-all-matches role=record type=ExpectAllMatches {
+        parents context page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field text arg=0
+        field pattern arg=1
+        field op arg=2
+        field expected arg=3
+        field tol property=tol
+        field group property=group
+        field allow-empty property=allow-empty
     }
 }

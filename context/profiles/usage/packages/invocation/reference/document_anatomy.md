@@ -325,7 +325,7 @@ A popup no block wraps is closed as soon as it is seen and recorded as a
 | Waits         | `wait <locator> <state>`, `wait-load`, `wait-network-idle quiet-ms=`, `wait-animations-settled`, `wait-fonts`, `wait-url`, `retry-until`, `wait-at-least <ms> reason="…"`                   |
 | Reads         | `url`, `title`, `text`, `attr`, `html`, `value`, `count`, `list`, `style`, `box`, `overflow-x`, `natural`, `hit-test`, `cookies`, `storage`, `console`, `cls`, `stability-arm`, `stability` |
 | Audits        | `axe [<scope>] tags=`, `lighthouse <url> categories= threshold=`                                                                                                                            |
-| Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`, `expect-no-request`                                                                                       |
+| Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`, `expect-all-matches`, `expect-no-request`                                                                |
 | Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`, `popup`                                                                                                              |
 | Network       | `http`, `fetch`, `response`                                                                                                                                                                 |
 | Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `secret`, `provider`                                                                                                                          |
@@ -652,6 +652,38 @@ refuses two equal neighbours). Neither is a list
 mode of `expect`, and there is no list `ne` or list `contains`: write
 the negative as its own check, for example `expect "${extra.count}"
 eq 0` over a list read of the items that must not be there.
+
+`expect "<text>" matches "<pattern>"` is the existential over a regular
+expression: it holds when the pattern matches somewhere in the text.
+`expect-all-matches "<text>" "<pattern>" <op> <expected> [group=<n>]
+[allow-empty=#true] [label=…]` is its universal: it holds when every
+match of the pattern in the text satisfies the comparison, `op` being
+any scalar operator of `expect` and `tol=` going with `approx`. It
+judges the whole match, or the capture group `group=` names (`group=1`
+the first parenthesised group), as a scalar. One check is recorded, and
+a failure's observed value is the first match that failed with its
+place, `https://other.test/about (match 2 of 3)`. Every `<loc>` of a
+sitemap starting with the site is one line:
+
+```kdl
+http GET "${origin}/sitemap.xml" as=sm
+expect-all-matches "${sm.body}" "<loc>([^<]*)</loc>" starts-with "https://example.test/" group=1
+```
+
+With no match at all the check fails (`no match of the pattern in the
+text`) instead of holding vacuously: a pattern that stopped matching, or
+a page that lost its list, must not read as a pass. `allow-empty=#true`
+accepts that case, for text that may legitimately hold no match, and a
+match that fails still fails. A match whose group took no part in it
+(`(a)|(b)` with `group=1` on the `b`) has no value to compare, so it
+fails. The pattern is the `regex` crate's dialect, the same as
+`matches`, and unanchored. A literal pattern that does not compile, or
+a `group=` it has no group for, is `pattern-invalid` at vet; a pattern
+that interpolates is judged when the step runs. The list modes
+(`count-eq`, `contains-any`) and `in` are refused (`list-compare-mode`)
+since each match is a scalar, and `tol=` beside any other operator than
+`approx` is `tol-without-approx`. `text` and `pattern` are scalars: a
+list-typed reference is an error.
 
 ## Locators
 
