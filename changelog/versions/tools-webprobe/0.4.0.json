@@ -1,0 +1,260 @@
+{
+  "artifacts": [
+    "webprobe-archive"
+  ],
+  "bump": "minor",
+  "changes": [
+    {
+      "commits": [
+        "1ae2d95b9fc2c5b079b25ec2f469878b5f24678a",
+        "8c1ab952929dacf5ce883692477e74b2212197dc",
+        "9b967b3f506a4e2361d5843ff1cda18e42435889"
+      ],
+      "id": "capsolver-by-default",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "c7ecf9fb6f50293c51e92684dbbc1350b8a91627"
+      ],
+      "id": "child-mask-step-end-fetch-origin",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "da693fb556ecae11f770d9503901ae09def920c6"
+      ],
+      "id": "each-over-json-data",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "da693fb556ecae11f770d9503901ae09def920c6"
+      ],
+      "id": "eval-awaits-promise",
+      "via": [
+        "pkg/rs/driver",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "f49ce3240aaaa94eab4a78dcf3949fd9b97a5447"
+      ],
+      "id": "expect-all-matches",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "2851530c00fed725175d56d864fb9f492a104e44"
+      ],
+      "id": "expect-matches-pattern-vet",
+      "via": [
+        "pkg/rs/plan",
+        "build",
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "da693fb556ecae11f770d9503901ae09def920c6"
+      ],
+      "id": "expect-no-request",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "becf97869b40cd511a6200ac4ca663c365dcbc98",
+        "cc45d554d13819b2da33a3146658349bd6074931"
+      ],
+      "id": "fetch-file",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "001dd171291bdb784366fa54c01a4014e7900798",
+        "25ba3d2458e529c628abe9890d1443ad0598d027",
+        "4293eeee6acf0cf37d44c18663bc13e920ed6467"
+      ],
+      "id": "fetch-repair",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "da693fb556ecae11f770d9503901ae09def920c6"
+      ],
+      "id": "http-redirect-and-binary",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "da693fb556ecae11f770d9503901ae09def920c6"
+      ],
+      "id": "label-interpolated",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "f2ed99d74c4946860f732ad520b41635ace42ce1"
+      ],
+      "id": "let-default-absent-key",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "478eb64641612e63e7e0fb05c490d834afa0ec8f"
+      ],
+      "id": "list-operand-under-path",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ec3d6ab9116b171b8ece025f667779275f3e6c0b"
+      ],
+      "id": "managed-browser-missing-names-install",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "b654ae90efba8307c545b666d94e75c3001035e3"
+      ],
+      "id": "matrix-axis-from",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "a8836478d38ca5eced5a7d88f08148ee72908582"
+      ],
+      "id": "path-quoted-keys-json-path",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "da693fb556ecae11f770d9503901ae09def920c6"
+      ],
+      "id": "response-headers-and-json",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "da693fb556ecae11f770d9503901ae09def920c6"
+      ],
+      "id": "route-latest-method-body",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "ac56d3c0067a3348e1744cac90ae290723047496"
+      ],
+      "id": "secret-whole-answer",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "44d9c3576b61692bdba068b37984b372b2a7aaf4",
+        "7d2cb4926b358b9fdb97f7cef051ce234d369622"
+      ],
+      "id": "secrets-by-reference",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "2eee931cb52076f6e9a64fef499d27522b5b0a12",
+        "67c62c23359726bd4eeb33b66db8ce83805c3a73",
+        "73d0bf4bcd3871a3174a1d56b97ebed5a490f1e9"
+      ],
+      "id": "secrets-fail-closed",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "259cdbeb2dbcc64aa8202873770c1b0ed6d8357a",
+        "2f78413f5fa8f3335ca83cc991f95629cd82fc68"
+      ],
+      "id": "secrets-signal-mask-and-ceiling",
+      "via": [
+        "tools/webprobe"
+      ]
+    },
+    {
+      "commits": [
+        "846f39665d83fb1099d1591dfe3136aeb977b9b2"
+      ],
+      "id": "session-reader-types-fields",
+      "via": [
+        "tools/webprobe"
+      ]
+    }
+  ],
+  "channel": "stable",
+  "component": "tools-webprobe",
+  "evidence": "blake3:4b3fb7ffede177e033828e526b3788c2040c7b9b2eb321e12785f08bc35ae2ce",
+  "heads": [
+    "2851530c00fed725175d56d864fb9f492a104e44"
+  ],
+  "id": "webprobe",
+  "identity": "blake3:8d77b312e11d60753ebf69f262d6ac0776452fa4573919a2e6a92f527584af0d",
+  "library": {
+    "core-changelog": "blake3:b8f525bac9ed09c5809b979d6596a7ab6c14240eb1acdfbd3a2ab4d2d8956f22"
+  },
+  "limits": {
+    "change-summary": {
+      "max": 72
+    },
+    "release-paragraph": {
+      "max": 249
+    },
+    "release-summary": {
+      "max": 49
+    },
+    "unit": "graphemes"
+  },
+  "line": "webprobe",
+  "notes": null,
+  "path": "tools/webprobe",
+  "promotes": null,
+  "reason": "affected",
+  "rebuilt_at": "2851530c00fed725175d56d864fb9f492a104e44",
+  "release": "changelog/releases/2026/12/13/webprobe-0.4.0.kdl",
+  "schema": 2,
+  "version": "0.4.0"
+}

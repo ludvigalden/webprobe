@@ -43,6 +43,46 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.4.0 (2026-12-13)
+
+Fetch to file, secrets by reference, more checks
+
+Fetch a response body to a file byte-exact; name secrets by reference, failing
+closed; check regex matches, absent requests, response headers and JSON; iterate
+JSON with each; take matrix axes from a host file.
+
+#### Added
+
+- Check that every regex match in a text satisfies a comparison
+- Bind a default for a let whose reference names an absent key
+- Take a matrix axis's values from a host file read before the lease
+- Quote field names in references and filter or interpolate json-paths
+- each iterates JSON records and objects, with addressable fields
+- eval awaits a promise on full and refuses one by name on light
+- expect-no-request checks that no matching request is sent
+- http binds a manual redirect's 3xx and a binary answer's bytes and head
+- A response read-back binds the browser's headers and JSON body fields
+- The latest matching route wins, and route takes method= and body=
+- Fetch a response body to a file byte-exact, whole and within a ceiling
+- Name a secret by reference: from op, the environment or a command
+- Solve challenges and CAPTCHAs by default when a CapSolver key is set
+
+#### Changed
+
+- A step's label takes its references' values when it runs
+
+#### Fixed
+
+- Refuse a bad literal matches pattern at vet; describe it as unanchored
+- A run with no managed browser names the install command
+- Children take signals, a step ends what it left, a fetch by origin
+- Fetch keeps its session on its site, bounds waits, checks body length
+- A list a path names compares under count-eq and contains-any at run time
+- A secret binds only a whole answer, never one the step cut short
+- Secrets by reference fail closed on a source's status and answer
+- Secret sources take SIGTERM, refuse huge answers, resolve each ref once
+- The session reader refuses every field the wire contract types wrongly
+
 ### 0.3.0 (2026-12-09)
 
 Schema v2 (breaking), cookie jars, HTML capture
@@ -141,6 +181,3 @@ version.
 ### 0.1.0 (2026-11-15)
 
 Baseline of the webprobe command line
-
-webprobe runs KDL probe documents against a leased browser. This pre-1.0
-baseline marks where relmap adoption starts; nothing was published.
