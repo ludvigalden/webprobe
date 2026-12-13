@@ -38,9 +38,11 @@ fetch-twice.ndjson         0     -      verb=session wire=fetch-twice.wire light
 # leaves a server listening (`../secrets/bin/listener*/`), and the second
 # command, in the same session, asks for it: refused, so the step fails
 # by name (`pass,error`). The server stays in the group (`leftover-plain`),
-# holds the output (`leftover-pipe`, whose step used to run to its bound)
-# or leaves for a session of its own (`leftover-session`). `pid-gone=`
+# holds the output (`leftover-pipe`) or leaves for a session of its own
+# (`leftover-session`). A server left holding the output means the first
+# command's answer is not whole: `leftover-pipe` is `error,error`, its
+# first command `secret-unresolved`. `pid-gone=`
 # then reads it gone from `/proc`.
 leftover-plain.ndjson       3    http-failed  verb=session wire=leftover-plain.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 path=../secrets/bin/listener pid-gone=../secrets/bin/listener/pids file-has=../secrets/bin/listener/hits.log~listener%20asked
-leftover-pipe.ndjson        3    http-failed  verb=session wire=leftover-pipe.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 path=../secrets/bin/listener-pipe pid-gone=../secrets/bin/listener-pipe/pids file-has=../secrets/bin/listener-pipe/hits.log~listener-pipe%20asked
+leftover-pipe.ndjson        3    http-failed,secret-unresolved  verb=session wire=leftover-pipe.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 path=../secrets/bin/listener-pipe pid-gone=../secrets/bin/listener-pipe/pids file-has=../secrets/bin/listener-pipe/hits.log~listener-pipe%20asked
 leftover-session.ndjson     3    http-failed  verb=session wire=leftover-session.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 path=../secrets/bin/listener-session pid-gone=../secrets/bin/listener-session/pids file-has=../secrets/bin/listener-session/hits.log~listener-session%20asked

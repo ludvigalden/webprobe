@@ -1,6 +1,8 @@
-# A source of the first command leaves a server running. The session
-# stays open and the second command asks for it: it must be gone, so
-# the step fails by name, while the session itself lives on.
-statuses pass,error
+# A source of the first command leaves a server running, holding the
+# output. The step ends the server still holding it, so the answer is not
+# whole and the first command is refused; the session stays open and the
+# second command asks for the server: it must be gone, so that step fails
+# by name, while the session itself lives on.
+statuses error,error
 secret fixture-op-sentinel-copper-lantern
 summary end="close"

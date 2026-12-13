@@ -1787,14 +1787,15 @@ impl Interp<'_, '_> {
                         }
                     ),
                     // The source exited before its answer was whole: a
-                    // process it left still held the output, the step
-                    // ended that process, and what had been printed did
-                    // not end its line. The front of a line is no value.
+                    // process it left still held the output when the step
+                    // ended it. What had been printed by then may be all
+                    // the answer or the front of more, and the two cannot
+                    // be told apart, so none of it is a value.
                     Some(_) if cut => format!(
                         "the {kind} source answered no value for `{reference}`: its command \
-                         exited 0 before its answer was whole — a process it left still held \
-                         the output, the step ended that process, and what had been printed \
-                         did not end its line; none of it is bound"
+                         exited 0 before its answer was whole — a process it left still held the \
+                         output when the step ended it, so what had been printed may have been \
+                         only part of the answer; none of it is bound"
                     ),
                     Some(_) => format!(
                         "the {kind} source answered no value for `{reference}`: its command \

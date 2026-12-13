@@ -38,9 +38,9 @@ pub enum Outcome {
     /// The source ran and did not answer: it exited with a status other
     /// than zero, whatever it printed, or exited zero having printed
     /// nothing. An execution error. `cut` says that what it had printed
-    /// was not its whole output: a process it left still held the output
-    /// when the step ended that process, and what had been printed did
-    /// not end its line — with exit zero, that is the refusal's reason.
+    /// is not known to be its whole output: a process it left still held
+    /// the output when the step ended that process — with exit zero, that
+    /// is the refusal's reason.
     Refused { exit: Option<i32>, cut: bool },
     /// The source exited zero and printed something that is not a
     /// secret: why, never what. Deterministic, so never retryable.
@@ -181,11 +181,14 @@ fn pipe_of(stream: &std::process::ChildStdout) -> Option<u64> {
 /// Whether what a source printed can be its whole answer. A line is
 /// ended by its own ending or by the end of the output. The step's end
 /// is neither: when the step itself ended a process that still held the
-/// output, what had been printed by then is all there is, and without
-/// its line ending it is the front of a line — a value cut short, which
-/// reads as no answer at all.
-fn whole(answer: &[u8], left: &Left) -> bool {
-    !(left.holders > 0 && !answer.ends_with(b"\n"))
+/// output, what had been printed by then may be all the answer or the
+/// front of more, and nothing tells the two apart. So the answer is not
+/// whole whatever its last line looks like: between binding a value that
+/// may be cut and refusing one that may be whole, the step refuses. It is
+/// judged from the bytes that exist when the source exits, never by
+/// guessing what a child was going to print.
+fn whole(left: &Left) -> bool {
+    left.holders == 0
 }
 
 /// Run one source and read its answer. The child starts under the
@@ -197,8 +200,9 @@ fn whole(answer: &[u8], left: &Left) -> bool {
 /// its group, and any process it put in a session of its own — is ended
 /// before this returns, and [`Answer::left`] says how that went. So a
 /// process holding the pipe holds nothing: it is ended with the rest.
-/// What it still had to print is lost with it, so an answer is bound
-/// only when it is whole ([`whole`]): one the step cut is refused.
+/// What it still had to print is lost with it, and nothing is guessed
+/// about that: an answer is bound only when the step ended no process
+/// still holding the output ([`whole`]), and one it cut is refused.
 /// The exit status is read whatever the output holds: a source that
 /// exits with anything but zero has refused, and nothing it printed is
 /// an answer.
@@ -280,8 +284,9 @@ pub fn answer(launcher: &dyn Launcher, request: Request<'_>, bound: Duration) ->
     };
     // What a source that did not exit zero printed is its error, never
     // its answer, whole or cut; a cut one is said to be. One that exited
-    // zero having printed only the front of a line has not answered.
-    let cut = !whole(&answer, &left);
+    // zero with a process it left still holding the output has not
+    // answered, whatever was printed.
+    let cut = !whole(&left);
     if code != Some(0) || cut {
         return Answer {
             outcome: Outcome::Refused { exit: code, cut },

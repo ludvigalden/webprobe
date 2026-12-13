@@ -122,9 +122,8 @@ pub struct Left {
     pub held: bool,
     /// The processes the step ended that held the step's output open
     /// when it ended them, or could not be shown not to (see
-    /// [`Watch::retire`]): with the last of them gone the output can
-    /// grow no more, so what was printed by then is all the answer
-    /// there is.
+    /// [`Watch::retire`]): such an answer is not whole, since what had
+    /// been printed by then may be all of it or the front of more.
     pub holders: usize,
 }
 
