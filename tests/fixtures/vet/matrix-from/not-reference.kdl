@@ -1,0 +1,11 @@
+// `from=` is one reference to a read, not a string with text around it.
+probe "not-reference" {
+    read-file "data/routes.json" format=json as=routes
+    matrix {
+        axis id from="ids-${routes.name}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

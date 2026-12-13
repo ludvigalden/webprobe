@@ -33,6 +33,9 @@ schema webprobe version="2" {
 
         object Axis {
             field name VarName
+            // `from="${name.path}"` takes the values from a host read vet
+            // performs, in place of literal values.
+            field from "optional<Template>"
             field values "list<ValueExpr>"
         }
 
@@ -645,6 +648,7 @@ schema webprobe version="2" {
 
     node axis type=Axis parent=matrix {
         field name arg=0
+        field from property=from
         field values {
             from {
                 args

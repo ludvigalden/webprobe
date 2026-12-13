@@ -13,3 +13,4 @@ root/fragment-imports.kdl                  2    KDLITH-BND001                  r
 root/import-from-fragment-body.kdl         2    KDLITH-BND001,KDLITH-REF001    root=root
 root/import-not-fragment.kdl               2    import-not-fragment            root=root
 root/import-count.kdl                      2    import-count                   root=root
+root/matrix-from-symlink-escape.kdl        2    path-escapes-root              root=root

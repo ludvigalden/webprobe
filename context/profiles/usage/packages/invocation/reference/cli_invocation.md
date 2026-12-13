@@ -396,7 +396,9 @@ A run delivers the bytes vet read; an `upload` hands the browser the
 file by path, so a file whose bytes changed after vet fails the run as
 infrastructure (exit 4). A host path may interpolate
 only values known before the lease: params (their default or
-`--set`), plain `let` values and matrix axes. One built from a capture,
+`--set`), plain `let` values and matrix axes (including an axis whose
+values come from a host read, `axis id from="${routes.ids}"`, which vet
+reads and counts before the lease; see `document_anatomy.md`). One built from a capture,
 an `env` read, a provider answer, a loop variable or a secret is
 refused (`host-path-unresolved`). Under `webprobe session` each
 segment's host reads are vetted with it, and a refusal answers that

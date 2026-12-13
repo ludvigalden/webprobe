@@ -1,0 +1,12 @@
+// The axis takes its values from a `read-file` vet performs: the file
+// holds three ids, so the matrix is three cells, counted before the lease.
+probe "from-file" {
+    read-file "data/routes.json" format=json as=routes
+    matrix {
+        axis id from="${routes.ids}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

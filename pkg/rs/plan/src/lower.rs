@@ -910,13 +910,42 @@ impl<'r> Lowering<'_, 'r> {
         Ok(at)
     }
 
-    /// Every axis value must be a literal: the cells are fanned out
-    /// before the lease, so a `${…}` in an axis is not a value the run
-    /// could know then.
+    /// Every axis value must be known before the lease, where the cells
+    /// are fanned out and counted: a literal, or, for `from=`, one
+    /// reference to a host read vet performs (resolved and counted by
+    /// vet's host reads, which know what the file holds). A `${…}` among
+    /// the written values is no such value.
     fn axes(&mut self, expanded: &[At]) {
         for at in expanded {
             let node = self.forest.node(*at);
             if node.name != "axis" {
+                continue;
+            }
+            let name = node
+                .arg(0)
+                .and_then(crate::tree::Scalar::text)
+                .unwrap_or("")
+                .to_owned();
+            if let Some(from) = node.prop("from") {
+                let written = from.text().unwrap_or("").to_owned();
+                if node.args.len() > 1 {
+                    self.refuse(
+                        Code::AxisNotLiteral,
+                        *at,
+                        format!(
+                            "`axis {name}` writes `from=` and literal values; an axis takes one or the other"
+                        ),
+                    );
+                } else if !is_one_reference(&written) {
+                    self.refuse(
+                        Code::AxisNotLiteral,
+                        *at,
+                        format!(
+                            "`axis {name} from={written:?}` is not one `${{name}}` or `${{name.path}}` reference \
+                             to a host read"
+                        ),
+                    );
+                }
                 continue;
             }
             for value in node.args.iter().skip(1) {
@@ -925,11 +954,9 @@ impl<'r> Lowering<'_, 'r> {
                         Code::AxisNotLiteral,
                         *at,
                         format!(
-                            "`axis {}` writes a ${{…}} value, so the cell set is not known \
-                             before the lease",
-                            node.arg(0)
-                                .and_then(crate::tree::Scalar::text)
-                                .unwrap_or("")
+                            "`axis {name}` writes a ${{…}} value, so the cell set is not known \
+                             before the lease; take the values from a host read with \
+                             `from=\"${{name.path}}\"`"
                         ),
                     );
                 }
@@ -1258,4 +1285,12 @@ fn is_capture_site(forest: &Forest<'_>, at: At) -> bool {
         "list" if named("append-to") => true,
         name => named("as") && crate::program::CAPTURE_READS.contains(&name),
     }
+}
+
+/// Whether `text` is exactly one `${name}` or `${name.path}` reference,
+/// unfiltered and with nothing around it.
+fn is_one_reference(text: &str) -> bool {
+    crate::template::next_interpolation(text, 0).is_some_and(|reference| {
+        reference.open == 0 && reference.close == text.len() && reference.filter.is_none()
+    })
 }

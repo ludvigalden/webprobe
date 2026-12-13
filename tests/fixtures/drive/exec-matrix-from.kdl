@@ -1,0 +1,15 @@
+// A matrix whose axis takes its values from a host read: vet read the
+// file before the lease and counted three cells, and the run fans out
+// the same three from the same read.
+probe "exec-matrix-from" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        read-file "tests/fixtures/drive/data/ids.json" format=json as=ids
+        matrix label="cells" {
+            axis id from="${ids.ids}"
+            expect "${id}" matches "^(one|two|three)$" label="a cell's id is one of the file's"
+        }
+    }
+}

@@ -81,6 +81,12 @@ impl Walk {
                     .map(|child| &lowering.forest.docs[at.doc].nodes[*child])
                     .filter(|child| child.name == "axis")
                     .fold(1u64, |cells, axis| {
+                        // An axis with `from=` takes its values from a host
+                        // read: its size is not known here, and vet counts
+                        // the cells it reads against the same ceiling.
+                        if axis.prop("from").is_some() {
+                            return cells;
+                        }
                         cells.saturating_mul(axis.args.len().saturating_sub(1) as u64)
                     });
                 Some((cells, format!("`matrix` of {cells} cells ({place})")))

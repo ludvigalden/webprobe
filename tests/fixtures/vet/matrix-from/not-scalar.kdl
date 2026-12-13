@@ -1,0 +1,11 @@
+// The list holds objects: an axis value is a scalar.
+probe "not-scalar" {
+    read-file "data/routes.json" format=json as=routes
+    matrix {
+        axis id from="${routes.records}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

@@ -1,0 +1,14 @@
+// Two axes: a literal one of two values and a file's two sizes, four
+// cells, whatever order the axes are written in.
+probe "from-two-axes" {
+    read-file "data/routes.json" format=json as=routes
+    matrix {
+        axis scheme "light" "dark"
+        axis width from="${routes.sizes}"
+        page {
+            goto "https://a.test/"
+            viewport "${width}" 900
+            expect "${scheme}" ne ""
+        }
+    }
+}

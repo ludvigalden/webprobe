@@ -190,6 +190,8 @@ exec-set-var-full              mode=exec doc=set-var class=full exit=0
 exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
 exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
 exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
+# A matrix axis from a host read: the cells are the file's values, three.
+exec-matrix-from                 mode=exec doc=matrix-from class=light exit=0 cells=3 cells-skipped=0
 # A bounded loop whose `until` never holds inside its count bound:
 # the bound exhausts, exit 3, the named `bound-exhausted` — one row
 # per loop form (`repeat … until`, `retry-until`).
