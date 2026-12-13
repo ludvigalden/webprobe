@@ -5,7 +5,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use webprobe_lease::{Error, HostProbe, ProcRoots, Source};
+use webprobe_lease::{
+    ENV_BUDGET_CPU_PERCENT, ENV_BUDGET_MEMORY_PERCENT, Error, HostProbe, ProcRoots, Source,
+};
 
 use crate::{Report, Scratch, child, locate_shape};
 
@@ -58,7 +60,93 @@ pub(crate) fn run(report: &mut Report, scratch: &Scratch) {
         "probe-once-per-fence-round",
         once_per_round(&dir, &base.join("fence-round")),
     );
+    report.check(
+        "probe-budget-overrides",
+        budget_overrides(&dir, &base.join("budget")),
+    );
     report.check("probe-live-host", live_host(&base.join("live")));
+}
+
+/// The budget share overrides, each probed by a child whose environment
+/// holds only the row's variables, so the suite's own environment never
+/// leaks into a row.
+fn budget_overrides(dir: &Path, tree: &Path) -> Result<(), String> {
+    let rows = manifest(&dir.join("budget.txt"))?;
+    for needed in ["ok", "budget-override-invalid"] {
+        if !rows.iter().any(|r| r.outcome == needed) {
+            return Err(format!("budget.txt has no {needed} case"));
+        }
+    }
+    copy_tree(&dir.join("base"), tree)?;
+    let tree_s = tree.to_string_lossy().into_owned();
+    let mut problems = Vec::new();
+    for row in &rows {
+        let mut env = Vec::new();
+        let mut want = Vec::new();
+        for (k, v) in &row.expect {
+            match k.as_str() {
+                "cpu" => env.push((ENV_BUDGET_CPU_PERCENT, v.as_str())),
+                "memory" => env.push((ENV_BUDGET_MEMORY_PERCENT, v.as_str())),
+                _ => want.push(format!("{k}={v}")),
+            }
+        }
+        let out = child(&["__probe-budget", &tree_s], &env, None);
+        let got = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
+        let expected = match row.outcome.as_str() {
+            "ok" => format!("probed {} bodies=1", want.join(" ")),
+            code => {
+                let var = row.get("var").ok_or("a refusal row names no var=")?;
+                format!("err {code} {var} bodies=0")
+            }
+        };
+        if got == expected {
+            println!("  budget {}: {got}", row.case);
+        } else {
+            problems.push(format!("{}: got {got:?}, want {expected:?}", row.case));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
+/// The child side of [`budget_overrides`]: one fenced probe of `<tree>`
+/// under this process's environment, printing the budget and shares or
+/// the refusal's code and the variable it names.
+pub(crate) fn child_probe_budget(args: &[String]) -> std::process::ExitCode {
+    let [tree] = args else {
+        eprintln!("__probe-budget <tree>");
+        return std::process::ExitCode::from(crate::TOOL_FAILURE);
+    };
+    let tree = PathBuf::from(tree);
+    let mut bodies = 0;
+    let result =
+        locate_shape(&tree.join("ledger").to_string_lossy(), "nested").and_then(|ledger| {
+            ledger.fence_probed("fixture-budget", &roots(&tree), |_, probe| {
+                bodies += 1;
+                Ok(probe.clone())
+            })
+        });
+    match result {
+        Ok(probe) => println!(
+            "probed budget={}/{} shares={}/{} bodies={bodies}",
+            probe.admission.budget.memory_bytes,
+            probe.admission.budget.millicores,
+            probe.shares.memory_percent,
+            probe.shares.cpu_percent,
+        ),
+        Err(e) => {
+            let text = e.to_string();
+            let var = [ENV_BUDGET_CPU_PERCENT, ENV_BUDGET_MEMORY_PERCENT]
+                .into_iter()
+                .find(|v| text.contains(v))
+                .unwrap_or("-");
+            println!("err {} {var} bodies={bodies}", e.code());
+        }
+    }
+    std::process::ExitCode::SUCCESS
 }
 
 fn manifest(path: &Path) -> Result<Vec<Row>, String> {
@@ -391,14 +479,22 @@ fn live_host(tree: &Path) -> Result<(), String> {
     {
         return Err("effective totals are not the tightest of host and cgroups".to_string());
     }
-    if u128::from(a.budget.memory_bytes) != u128::from(a.effective.memory_bytes) * 20 / 100 {
+    let shares = probe.shares;
+    if u128::from(a.budget.memory_bytes)
+        != u128::from(a.effective.memory_bytes) * u128::from(shares.memory_percent) / 100
+    {
         return Err(format!(
-            "memory budget {} is not 20%",
-            a.budget.memory_bytes
+            "memory budget {} is not {}%",
+            a.budget.memory_bytes, shares.memory_percent
         ));
     }
-    if u128::from(a.budget.millicores) != u128::from(a.effective.millicores) * 40 / 100 {
-        return Err(format!("cpu budget {} is not 40%", a.budget.millicores));
+    if u128::from(a.budget.millicores)
+        != u128::from(a.effective.millicores) * u128::from(shares.cpu_percent) / 100
+    {
+        return Err(format!(
+            "cpu budget {} is not {}%",
+            a.budget.millicores, shares.cpu_percent
+        ));
     }
     let gib = |b: u64| format!("{}.{:02}", b >> 30, ((b % (1 << 30)) * 100) >> 30);
     let cores = |m: u64| format!("{}.{:03}", m / 1000, m % 1000);

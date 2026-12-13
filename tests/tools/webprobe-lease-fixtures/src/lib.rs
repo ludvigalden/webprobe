@@ -140,6 +140,7 @@ pub fn main() -> ExitCode {
         Some("__claim") => child_claim(&args[1..]),
         Some("__fresh") => mint_cases::child_fresh(&args[1..]),
         Some("__probe") => probe_cases::child_probe(&args[1..]),
+        Some("__probe-budget") => probe_cases::child_probe_budget(&args[1..]),
         Some("__learn") => learn_cases::child_learn(&args[1..]),
         Some("__survey-hold") => ExitCode::from(survey_cases::holder_child(&args[1..])),
         Some("__queue") => queue_cases::child_queue(&args[1..]),

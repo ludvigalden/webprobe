@@ -1,0 +1,25 @@
+# Budget share overrides. Each case probes `base/` once in a child
+# process whose environment holds only the listed variables: `cpu=` sets
+# WEBPROBE_BUDGET_CPU_PERCENT and `memory=` sets
+# WEBPROBE_BUDGET_MEMORY_PERCENT (an empty value sets the variable to the
+# empty string). Base totals are 16384000000 B and 8000 millicores; the
+# budget is each share of them, rounded down. A refusal row must refuse
+# `budget-override-invalid` naming its `var=`, with no fenced body run.
+#
+# case                 outcome                  environment and expectations
+default                ok                       budget=3276800000/3200 shares=20/40
+cpu-full               ok                       cpu=100 budget=3276800000/8000 shares=20/100
+cpu-ci                 ok                       cpu=80 budget=3276800000/6400 shares=20/80
+cpu-least              ok                       cpu=1 budget=3276800000/80 shares=20/1
+memory-half            ok                       memory=50 budget=8192000000/3200 shares=50/40
+both                   ok                       memory=100 cpu=100 budget=16384000000/8000 shares=100/100
+leading-zero           ok                       cpu=080 budget=3276800000/6400 shares=20/80
+cpu-zero               budget-override-invalid  cpu=0 var=WEBPROBE_BUDGET_CPU_PERCENT
+cpu-over               budget-override-invalid  cpu=101 var=WEBPROBE_BUDGET_CPU_PERCENT
+cpu-empty              budget-override-invalid  cpu= var=WEBPROBE_BUDGET_CPU_PERCENT
+cpu-percent-sign       budget-override-invalid  cpu=40% var=WEBPROBE_BUDGET_CPU_PERCENT
+cpu-fraction           budget-override-invalid  cpu=0.8 var=WEBPROBE_BUDGET_CPU_PERCENT
+cpu-signed             budget-override-invalid  cpu=+80 var=WEBPROBE_BUDGET_CPU_PERCENT
+cpu-huge               budget-override-invalid  cpu=18446744073709551616 var=WEBPROBE_BUDGET_CPU_PERCENT
+memory-word            budget-override-invalid  memory=half var=WEBPROBE_BUDGET_MEMORY_PERCENT
+memory-bad-cpu-good    budget-override-invalid  memory=0 cpu=80 var=WEBPROBE_BUDGET_MEMORY_PERCENT

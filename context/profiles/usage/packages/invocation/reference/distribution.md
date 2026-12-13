@@ -80,6 +80,12 @@ tool) needs to know, in one place. Read it from the host with
   `capabilities` then reports `lease.supported: false` with the cause
   under `lease.cause` and that remedy under `lease.remedy`, and a host
   must not advertise `browser`.
+- **The budget is a share of the host.** Everything webprobe spawns
+  stays within 20% of RAM and 40% of CPU, so a host with fewer than 4
+  cores cannot fit a full browser's 1.25-core reservation by default
+  (`request-will-not-fit`). A single-tenant host such as a CI runner
+  raises the shares with `WEBPROBE_BUDGET_CPU_PERCENT` and
+  `WEBPROBE_BUDGET_MEMORY_PERCENT` (`queueing_and_leases.md`).
   The host probe also reads `/proc/pressure/memory`; a kernel without
   it is unsupported for the same reason. cgroup v1 hosts work.
 - **Release archives are glibc, x86_64 and aarch64 only**

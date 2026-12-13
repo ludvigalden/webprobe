@@ -40,8 +40,9 @@ pub use location::{
     locate_with, open_present, open_present_with,
 };
 pub use probe::{
-    Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, Hierarchy, HostProbe,
-    Pressure, ProcRoots, Reported, Source, Totals, pid_cgroup, probe_host,
+    Admission, BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, CgroupLimit, ENV_BUDGET_CPU_PERCENT,
+    ENV_BUDGET_MEMORY_PERCENT, Hierarchy, HostProbe, Pressure, ProcRoots, Reported, Shares, Source,
+    Totals, pid_cgroup, probe_host,
 };
 pub use progress::{
     BACKOFF_POLL_MS, Cadence, HEAD_POLL_MS, HOLDER_POLL_MS, LeaseEvent, Progress, QueueEvent,
@@ -66,6 +67,9 @@ use std::path::PathBuf;
 pub enum Error {
     /// `$WEBPROBE_LEDGER` is set but is not an absolute path.
     OverrideInvalid { value: String },
+    /// A budget share override is set but is not a whole number of
+    /// percent from 1 to 100.
+    BudgetOverrideInvalid { var: &'static str, value: String },
     /// A candidate root cannot serve as the ledger; never a fall-through.
     Unusable { path: PathBuf, why: String },
     /// The fence could not be taken within the bounded wait.
@@ -137,6 +141,7 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Error::OverrideInvalid { .. } => "ledger-override-invalid",
+            Error::BudgetOverrideInvalid { .. } => "budget-override-invalid",
             Error::Unusable { .. } => "ledger-unusable",
             Error::FenceTimeout { .. } => "ledger-fence-timeout",
             Error::LockBusy { .. } => "lock-held",
@@ -168,6 +173,7 @@ impl Error {
     pub fn path(&self) -> Option<&std::path::Path> {
         match self {
             Error::OverrideInvalid { .. }
+            | Error::BudgetOverrideInvalid { .. }
             | Error::FenceTimeout { .. }
             | Error::InvalidId { .. }
             | Error::IdReuse { .. }
@@ -202,6 +208,11 @@ impl std::fmt::Display for Error {
             Error::OverrideInvalid { value } => write!(
                 f,
                 "{}: {ENV_OVERRIDE} must be an absolute path (got {value:?})",
+                self.code()
+            ),
+            Error::BudgetOverrideInvalid { var, value } => write!(
+                f,
+                "{}: {var} must be a whole number of percent from 1 to 100 (got {value:?})",
                 self.code()
             ),
             Error::Unusable { path, why } => {

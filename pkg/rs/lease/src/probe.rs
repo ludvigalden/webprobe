@@ -15,10 +15,57 @@ use crate::Error;
 use crate::fence::Fence;
 use crate::location::Ledger;
 
-/// The budget's share of effective RAM, in percent (decision 12).
+/// The budget's default share of effective RAM, in percent (decision 12).
 pub const BUDGET_MEMORY_PERCENT: u64 = 20;
-/// The budget's share of effective CPU, in percent (decision 12).
+/// The budget's default share of effective CPU, in percent (decision 12).
 pub const BUDGET_CPU_PERCENT: u64 = 40;
+
+/// Overrides [`BUDGET_CPU_PERCENT`] for a single-tenant host, such as a
+/// CI runner, where webprobe's browsers are the work: a whole number of
+/// percent from 1 to 100.
+pub const ENV_BUDGET_CPU_PERCENT: &str = "WEBPROBE_BUDGET_CPU_PERCENT";
+/// Overrides [`BUDGET_MEMORY_PERCENT`] the same way.
+pub const ENV_BUDGET_MEMORY_PERCENT: &str = "WEBPROBE_BUDGET_MEMORY_PERCENT";
+
+/// The shares of effective RAM and CPU the budget takes, in percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Shares {
+    pub memory_percent: u64,
+    pub cpu_percent: u64,
+}
+
+impl Shares {
+    /// The defaults of decision 12.
+    pub const DEFAULT: Shares = Shares {
+        memory_percent: BUDGET_MEMORY_PERCENT,
+        cpu_percent: BUDGET_CPU_PERCENT,
+    };
+
+    /// The defaults, each replaced by its override variable when set. A
+    /// set value that is not a whole number from 1 to 100 refuses as
+    /// `budget-override-invalid`; it never falls back to the default.
+    pub fn from_env() -> Result<Self, Error> {
+        Ok(Shares {
+            memory_percent: share(ENV_BUDGET_MEMORY_PERCENT, BUDGET_MEMORY_PERCENT)?,
+            cpu_percent: share(ENV_BUDGET_CPU_PERCENT, BUDGET_CPU_PERCENT)?,
+        })
+    }
+}
+
+fn share(var: &'static str, default: u64) -> Result<u64, Error> {
+    let Some(raw) = std::env::var_os(var) else {
+        return Ok(default);
+    };
+    raw.to_str()
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| (1..=100).contains(n))
+        .ok_or_else(|| Error::BudgetOverrideInvalid {
+            var,
+            value: raw.to_string_lossy().into_owned(),
+        })
+}
 
 /// Larger than any real proc or cgroup file the probe reads; a bigger
 /// one is refused before it is buffered.
@@ -163,7 +210,8 @@ pub struct Admission {
     pub host: Totals,
     /// The host totals capped by the tightest enclosing cgroup limits.
     pub effective: Totals,
-    /// 20% of effective RAM and 40% of effective CPU.
+    /// [`HostProbe::shares`] of effective RAM and CPU: 20% and 40%
+    /// unless overridden.
     pub budget: Totals,
     pub mem_available_bytes: u64,
     /// Memory PSI `full avg10`.
@@ -184,6 +232,9 @@ pub struct Reported {
 pub struct HostProbe {
     pub admission: Admission,
     pub reported: Reported,
+    /// The shares the budget was taken at: the defaults or their
+    /// overrides.
+    pub shares: Shares,
     /// Every cgroup from the hierarchy root's child down to the probing
     /// cgroup itself, outermost first.
     pub cgroups: Vec<CgroupLimit>,
@@ -218,6 +269,7 @@ pub fn probe_host(source: &Source) -> Result<HostProbe, Error> {
 }
 
 fn probe_proc(roots: &ProcRoots) -> Result<HostProbe, Error> {
+    let shares = Shares::from_env()?;
     let meminfo = roots.proc.join("meminfo");
     let (mem_total_kib, mem_available_kib) = meminfo_fields(&meminfo)?;
     let status = roots.proc.join("self/status");
@@ -250,8 +302,8 @@ fn probe_proc(roots: &ProcRoots) -> Result<HostProbe, Error> {
             .fold(host.millicores, u64::min),
     };
     let budget = Totals {
-        memory_bytes: percent(effective.memory_bytes, BUDGET_MEMORY_PERCENT),
-        millicores: percent(effective.millicores, BUDGET_CPU_PERCENT),
+        memory_bytes: percent(effective.memory_bytes, shares.memory_percent),
+        millicores: percent(effective.millicores, shares.cpu_percent),
     };
     Ok(HostProbe {
         admission: Admission {
@@ -262,6 +314,7 @@ fn probe_proc(roots: &ProcRoots) -> Result<HostProbe, Error> {
             mem_full_avg10,
         },
         reported: Reported { cpu_some_avg60 },
+        shares,
         cgroups,
     })
 }
