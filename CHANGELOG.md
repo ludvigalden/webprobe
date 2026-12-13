@@ -43,6 +43,18 @@ Baseline of the TypeScript packages
 
 ## webprobe
 
+### 0.6.0 (2026-12-13)
+
+Budget shares for single-tenant hosts
+
+A single-tenant host such as a CI runner sets the lease budget's shares of its
+memory and CPU with WEBPROBE_BUDGET_MEMORY_PERCENT and
+WEBPROBE_BUDGET_CPU_PERCENT, so a 2-core runner fits a full browser.
+
+#### Added
+
+- Set the lease budget's shares of a single-tenant host
+
 ### 0.5.0 (2026-12-13)
 
 Text waits, history commit, luminance, captures
@@ -107,16 +119,7 @@ JSON with each; take matrix axes from a host file.
 
 Schema v2 (breaking), cookie jars, HTML capture
 
-Breaking: schema version 2 refuses a scalar compare of a record or list read;
-compare a list with count-eq. Also: cookie jars carried between runs, captures
-saved as files, html capture, and session reset, cancel and deadlines.
-
-#### Breaking
-
 - Refuse a scalar compare of a record or list read under schema version 2
-
-#### Added
-
 - Save captures as files with digests, listed in a manifest
 - Capture the rendered document, element parts or the source as html
 - Accept a capture-only document that declares purpose extract
@@ -144,17 +147,11 @@ saved as files, html capture, and session reset, cancel and deadlines.
 - Report a session's run directory as run_dir in ready
 - Keep a session's redacted wire log; a secret it showed fails the command
 - Publish the session protocol as a JSON Schema in contracts/
-
-#### Changed
-
 - Number the document schema; within one version it only grows
 - Run the light class on lightpanda 1.0.7, up from 1.0.4
 - Refuse out-of-range session time bounds instead of defaulting them
 - Name the git commit a webprobe build was made from in --version
 - Name why a browser install's version probe failed
-
-#### Fixed
-
 - Fail goto on an HTTP error page that carries a body, on the full class
 - Read an element's html as its inner markup on the light class too
 - Scroll a target into view, and a container to its end, on both classes
@@ -169,9 +166,6 @@ saved as files, html capture, and session reset, cancel and deadlines.
 - Redact a session's saved command documents against every secret
 - Stop a session hanging on an event its level keeps off the wire
 - Read stdin documents in memory; run.json drops read_copy
-
-#### Security
-
 - Redact a number equal to a secret in every record a run writes
 
 ### 0.2.0 (2026-11-24)

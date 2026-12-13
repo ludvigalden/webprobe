@@ -1,0 +1,9 @@
+release webprobe version="0.6.0" channel=stable {
+    summary "Budget shares for single-tenant hosts"
+    paragraph """
+        A single-tenant host such as a CI runner sets the lease budget's shares of its \
+        memory and CPU with WEBPROBE_BUDGET_MEMORY_PERCENT and \
+        WEBPROBE_BUDGET_CPU_PERCENT, so a 2-core runner fits a full browser.
+        """
+    includes budget-share-overrides
+}
