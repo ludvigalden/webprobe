@@ -1,0 +1,17 @@
+release webprobe version="0.4.0" channel=stable {
+    summary "Fetch to file, secrets by reference, more checks"
+    paragraph """
+        Fetch a response body to a file byte-exact; name secrets by reference, failing \
+        closed; check regex matches, absent requests, response headers and JSON; \
+        iterate JSON with each; take matrix axes from a host file.
+        """
+    includes capsolver-by-default child-mask-step-end-fetch-origin \
+            each-over-json-data eval-awaits-promise expect-all-matches \
+            expect-matches-pattern-vet expect-no-request fetch-file fetch-repair \
+            http-redirect-and-binary label-interpolated let-default-absent-key \
+            list-operand-under-path managed-browser-missing-names-install matrix-axis-from \
+            path-quoted-keys-json-path response-headers-and-json route-latest-method-body \
+            secret-whole-answer secrets-by-reference secrets-fail-closed \
+            secrets-signal-mask-and-ceiling session-reader-types-fields
+    sealed at="bffed41cf3d35903ba6cf01e20403fde1c7c04c7"
+}
