@@ -1,0 +1,19 @@
+change budget-share-overrides {
+    summary "Set the lease budget's shares of a single-tenant host"
+    category added
+    impact public
+    touches "context" "pkg/rs/lease" "tests/tools/webprobe-lease-fixtures" \
+            "tools/webprobe"
+    commit "48d6e800d54650a17477751aefdcbc6437ea6902"
+    detail """
+        The lease budget is 20% of a host's memory and 40% of its CPU, so a host with \
+        fewer than 4 cores could never fit a full browser's 1.25-core reservation and \
+        every full run was refused request-will-not-fit. A single-tenant host, such as \
+        a CI runner whose job is the browser work, now sets those shares with \
+        WEBPROBE_BUDGET_CPU_PERCENT and WEBPROBE_BUDGET_MEMORY_PERCENT, each a whole \
+        number of percent from 1 to 100. A set value that is anything else refuses \
+        budget-override-invalid (exit 4) and never falls back to the default.
+        """
+    note "tools/webprobe" \
+            "status prints the shares in effect, and capabilities the budget they give."
+}
