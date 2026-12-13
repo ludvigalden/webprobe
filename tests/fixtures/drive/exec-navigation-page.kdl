@@ -1,0 +1,14 @@
+// A page link's document request is captured on both classes; the
+// external protocols are full-only (see `exec-navigation-external-light`).
+probe "navigation-page" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "mailto.html"
+        navigation "**/child.html*" as=doc timeout-ms=5000 {
+            click "css=#doc"
+        }
+        expect "${doc}" ends-with "/child.html?via=doc" label="a page link's document request was captured"
+    }
+}

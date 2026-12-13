@@ -1,0 +1,15 @@
+// The light engine hands a `mailto:` link to nothing and reports no
+// request for it, so a capture of it times out: external protocols are
+// captured on the full class only.
+probe "navigation-external" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "mailto.html"
+        navigation "mailto:**" as=mail timeout-ms=2000 {
+            click "css=#mail"
+        }
+        expect "1" eq 1
+    }
+}

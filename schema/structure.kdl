@@ -187,6 +187,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children navigation
         children expect-no-request
         children group
         children if
@@ -315,6 +316,7 @@ schema webprobe version="2" {
         children http
         children fetch
         children response
+        children navigation
         children expect-no-request
         children group
         children if

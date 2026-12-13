@@ -81,6 +81,26 @@ schema webprobe version="2" {
             field method "optional<Method>"
         }
 
+        // `navigation "<pattern>" as=name { … }`: the first main-document
+        // request the page sends to a URL matching the pattern while the
+        // children run, including a link the browser hands to another
+        // application (`mailto:`, `tel:`). It binds that URL.
+        object Navigation {
+            field label "optional<Label>"
+            field optional Bool {
+                fallback #false
+            }
+            field timeout-ms "optional<U64>"
+            field as "optional<VarName>"
+            field secret Bool {
+                fallback #false
+            }
+            field show Show {
+                fallback none
+            }
+            field pattern Template
+        }
+
         // `expect-no-request "<pattern>"`: a counted check that no
         // request matching the pattern (and `method`, and `type`, when
         // written) is sent while the children run and for `within-ms`
@@ -165,6 +185,46 @@ schema webprobe version="2" {
         field show property=show
         field pattern arg=0
         field method property=method
+        children goto
+        children reload
+        children back
+        children forward
+        children click
+        children fill
+        children press
+        children hover
+        children focus
+        children blur
+        children scroll
+        children select
+        children check
+        children uncheck
+        children upload
+        children mouse-path
+        children tap
+        children wheel
+        children viewport
+        children emulate
+        children remove
+        children hide
+        children set-attr
+        children remove-attr
+        children clear-cookies
+        children set-cookie
+        children load-cookies
+        children extra-headers
+        children route
+    }
+
+    node navigation role=container type=Navigation {
+        parents page group if else each repeat fragment in-frame matrix
+        field label property=label
+        field optional property=optional
+        field timeout-ms property=timeout-ms
+        field as property=as
+        field secret property=secret
+        field show property=show
+        field pattern arg=0
         children goto
         children reload
         children back

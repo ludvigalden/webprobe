@@ -354,7 +354,7 @@ A popup no block wraps is closed as soon as it is seen and recorded as a
 | Audits        | `axe [<scope>] tags=`, `lighthouse <url> categories= threshold=`                                                                                                                            |
 | Checks        | `expect`, `expect-fields`, `expect-focused`, `expect-ordered`, `expect-same-set`, `expect-all-matches`, `expect-no-request`                                                                |
 | Evidence      | `screenshot` (optionally `animations=disabled`), `pixels`, `download`, `popup`                                                                                                              |
-| Network       | `http`, `fetch`, `response`                                                                                                                                                                 |
+| Network       | `http`, `fetch`, `response`, `navigation`                                                                                                                                                               |
 | Values        | `let`, `set`, `const-from`, `read-file`, `glob`, `env`, `secret`, `provider`                                                                                                                          |
 | Control       | `if` / `else`, `each … limit=`, `repeat <n>` with `until`, `matrix` with `axis`, `group`, `in-frame`, `include`, `print`                                                                    |
 | Opaque script | `eval`, `init-script`                                                                                                                                                                       |
@@ -641,6 +641,33 @@ is the request's kind as the browser reports it: `document`, `xhr`,
 around a link's click is a check that the click loaded no document
 (client-side navigation). Its steps are those of a `response` block.
 It needs network events, so it runs where `response` does.
+
+`navigation "<pattern>" as=<name> [timeout-ms=<ms>] { <steps> }` binds
+the URL of the first main-document request its steps make that matches
+the glob, within the step's bound; a click that navigates nowhere
+matching is `step-timeout` (exit 3). It sees what no `response` can: a
+link the browser hands to another application. A `mailto:` or `tel:` link
+loads no page and returns no response, but the browser still reports the
+request, so
+
+```kdl
+navigation "mailto:**" as=mail {
+    click "role=link[name=\"Write to us\"]"
+}
+expect "${mail}" starts-with "mailto:hello@"
+```
+
+checks where the contact link points, and the page stays where it was.
+The pattern is the glob of `expect-no-request`, where `*` stops at `/`
+and `**` does not, so a `mailto:` pattern whose address or query holds a
+`/` needs `**`. An ordinary link's document request is captured the same
+way (`navigation "**/pricing" as=to`). External protocols are captured on
+the full class only: the light engine reports no request for them, so the
+capture times out. Observed on headless chromium: after a click that
+launched an external protocol, a later pointer click on a link that
+navigates the same page does nothing until the page is loaded again, so
+capture a page link before an external one, or `goto` the page again.
+Its steps are those of a `response` block, and it needs network events.
 
 A paginated list accumulates with `list "<locator>" append-to=<name>
 append-limit=<n> [append-overflow=fail|elide] { field ... }` inside a

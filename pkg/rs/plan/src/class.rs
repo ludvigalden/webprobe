@@ -241,6 +241,7 @@ const NEEDS: &[(&str, Need)] = &[
     ("fetch", Need::None),
     ("header", Need::None),
     ("response", Need::Flags(NETWORK_EVENTS)),
+    ("navigation", Need::Flags(NETWORK_EVENTS)),
     ("expect-no-request", Need::Flags(NETWORK_EVENTS)),
     // Escape hatches.
     ("eval", Need::Flags(DOM_JS.union(EVAL_SCRIPT))),

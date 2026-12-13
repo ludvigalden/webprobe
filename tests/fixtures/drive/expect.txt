@@ -663,6 +663,17 @@ exec-list-operand-required-light  mode=exec doc=list-operand-required exit=3 cod
 exec-each-json-light              mode=exec doc=each-json exit=0 page=list-modes.html
 exec-each-json-full               mode=exec doc=each-json class=full exit=0 page=list-modes.html
 exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot.html
+# `navigation` binds the URL of the first main-document request its steps
+# made that matches the glob: a `mailto:` or `tel:` link, handed to another
+# application (full class only: the light engine reports no request for
+# one), and an ordinary page link (both classes). One that matches nothing
+# is `step-timeout`.
+exec-navigation-full              mode=exec doc=navigation class=full exit=0 serves=1
+exec-navigation-page-light        mode=exec doc=navigation-page exit=0 serves=1
+exec-navigation-page-full         mode=exec doc=navigation-page class=full exit=0 serves=1
+exec-navigation-external-light    mode=exec doc=navigation-external exit=3 codes=step-timeout serves=1
+exec-navigation-miss-light        mode=exec doc=navigation-miss exit=3 codes=step-timeout serves=1
+exec-navigation-miss-full         mode=exec doc=navigation-miss class=full exit=3 codes=step-timeout serves=1
 # `pixels luminance` reads the relative luminance of a point, a region's
 # mean, the whole shot's mean, or a named colour; a region past the shot
 # is `pixels-out-of-range`.

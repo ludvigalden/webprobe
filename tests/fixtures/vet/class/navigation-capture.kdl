@@ -1,0 +1,9 @@
+probe "navigation-capture" {
+    page {
+        goto "https://a.test/"
+        navigation "mailto:**" as=mail timeout-ms=3000 {
+            click "css=a#mail"
+        }
+        expect "${mail}" starts-with "mailto:"
+    }
+}

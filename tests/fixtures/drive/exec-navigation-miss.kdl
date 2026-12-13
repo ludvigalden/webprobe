@@ -1,0 +1,14 @@
+// A click that navigates nowhere matching the pattern is a timed-out
+// step (exit 3), never a pass.
+probe "navigation-miss" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "mailto.html"
+        navigation "mailto:**" as=mail timeout-ms=1500 {
+            click "css=#nothing"
+        }
+        expect "1" eq 1
+    }
+}

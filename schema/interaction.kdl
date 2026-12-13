@@ -324,7 +324,7 @@ schema webprobe version="2" {
 
     node click role=record type=Click {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -343,7 +343,7 @@ schema webprobe version="2" {
 
     node fill role=record type=Fill {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -353,7 +353,7 @@ schema webprobe version="2" {
 
     node press role=record type=Press {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -367,7 +367,7 @@ schema webprobe version="2" {
 
     node hover role=record type=Target {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -376,7 +376,7 @@ schema webprobe version="2" {
 
     node focus role=record type=Target {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -385,7 +385,7 @@ schema webprobe version="2" {
 
     node check role=record type=Target {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -394,7 +394,7 @@ schema webprobe version="2" {
 
     node uncheck role=record type=Target {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -403,7 +403,7 @@ schema webprobe version="2" {
 
     node tap role=record type=Target {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -412,7 +412,7 @@ schema webprobe version="2" {
 
     node blur role=record type=Blur {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -420,7 +420,7 @@ schema webprobe version="2" {
 
     node scroll role=record type=Scroll {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -432,7 +432,7 @@ schema webprobe version="2" {
 
     node select role=record type=Select {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -443,7 +443,7 @@ schema webprobe version="2" {
 
     node upload role=record type=Upload {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -457,7 +457,7 @@ schema webprobe version="2" {
 
     node mouse-path role=record type=MousePath {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -467,7 +467,7 @@ schema webprobe version="2" {
 
     node wheel role=record type=Wheel {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download popup
+                navigation expect-no-request download popup
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -478,7 +478,7 @@ schema webprobe version="2" {
 
     node viewport role=record type=Viewport {
         parents context page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field width arg=0
         field height arg=1
@@ -491,7 +491,7 @@ schema webprobe version="2" {
     // the unaugmented size. Full-only: reflow needs a layout engine.
     node emulate role=record type=Emulate {
         parents context page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field color-scheme property=color-scheme
         field reduced-motion property=reduced-motion
@@ -505,7 +505,7 @@ schema webprobe version="2" {
 
     node remove role=record type=Targets {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -518,7 +518,7 @@ schema webprobe version="2" {
 
     node hide role=record type=Targets {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -531,7 +531,7 @@ schema webprobe version="2" {
 
     node set-attr role=record type=SetAttr {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -542,7 +542,7 @@ schema webprobe version="2" {
 
     node remove-attr role=record type=RemoveAttr {
         parents page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field optional property=optional
         field timeout-ms property=timeout-ms
@@ -553,14 +553,14 @@ schema webprobe version="2" {
     // The cookie name is positional, as on `cookies`.
     node clear-cookies role=record type=ClearCookies {
         parents context page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field name arg=0
     }
 
     node set-cookie role=record type=SetCookie {
         parents context page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field name arg=0
         field value arg=1
@@ -576,14 +576,14 @@ schema webprobe version="2" {
     // the context's jar with its scope, flags and expiry.
     node load-cookies role=record type=LoadCookies {
         parents context page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field path arg=0
     }
 
     node extra-headers role=record type=ExtraHeaders {
         parents context page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field headers {
             from {
@@ -596,7 +596,7 @@ schema webprobe version="2" {
 
     node route role=record type=Route {
         parents context page group if else each repeat fragment in-frame matrix response \
-                expect-no-request download
+                navigation expect-no-request download
         field label property=label
         field pattern arg=0
         field action arg=1
