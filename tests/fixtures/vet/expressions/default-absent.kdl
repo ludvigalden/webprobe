@@ -1,0 +1,25 @@
+// `default=` stands in for a value whose reference names an entry the
+// data lacks: an absent key, a quoted one, an index past the end, or
+// any one such reference inside a longer string. What is there is
+// bound as it is.
+probe "default-absent" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=m
+        let flag "${m.json.missing}" default=#false
+        let quoted #"${m.json["no such key"]}"# default="fallback"
+        let index "${m.json.items[9].url}" default="none"
+        let number "${m.json.missing}" default=0
+        let embedded "https://${m.json.missing}/x" default="https://fallback/x"
+        let present "${m.json.present}" default="unused"
+        set carried "${m.json.missing}" default="kept"
+        expect "${flag}" eq #false
+        expect "${quoted}" eq "fallback"
+        expect "${index}" eq "none"
+        expect "${number}" eq "0"
+        expect "${embedded}" eq "https://fallback/x"
+        expect "${present}" eq "here" label="a present entry is not replaced"
+        expect "${carried}" eq "kept"
+    }
+}

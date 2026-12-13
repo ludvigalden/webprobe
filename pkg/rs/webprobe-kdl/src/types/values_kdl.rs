@@ -13,6 +13,7 @@ object_type! {
         "value" => value: ::kdlith_engine::ValueExpr,
         "secret" => secret: bool,
         "optional" => optional: bool,
+        "default" => default: ::core::option::Option<::kdlith_engine::ValueExpr>,
     }
 }
 

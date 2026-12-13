@@ -1,0 +1,16 @@
+change let-default-absent-key {
+    summary "Bind a default for a let whose reference names an absent key"
+    category added
+    impact public
+    touches "context" "pkg/rs/plan" "pkg/rs/webprobe-kdl" "tools/webprobe"
+    commit "f2ed99d74c4946860f732ad520b41635ace42ce1"
+    detail """
+        let and set take default=<literal>, bound in place of the value when a \
+        reference in it names an object key that is not there or an index past the end \
+        of a list: let flag "${d.json.flag}" default=#false. An explicit null is a \
+        value and is bound as null; an unbound name, a path through a scalar and a \
+        malformed path stay unset-variable. A default beside secret=#true is refused \
+        as secret-literal, and one on a value with no path reference as \
+        optional-not-applicable.
+        """
+}

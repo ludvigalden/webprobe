@@ -11,6 +11,10 @@ schema webprobe version="2" {
             field optional Bool {
                 fallback #false
             }
+            // Bound in place of the value when a reference in it names
+            // an entry the data does not hold (an absent key or index);
+            // an explicit null is a value and is never replaced.
+            field default "optional<ValueExpr>"
         }
 
         object ConstFrom {
@@ -98,6 +102,7 @@ schema webprobe version="2" {
         field value arg=1
         field secret property=secret
         field optional property=optional
+        field default property=default
     }
 
     // `set` binds like `let`, and in a session its name outlives the
@@ -108,6 +113,7 @@ schema webprobe version="2" {
         field value arg=1
         field secret property=secret
         field optional property=optional
+        field default property=default
     }
 
     node const-from role=record type=ConstFrom {

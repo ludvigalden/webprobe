@@ -276,6 +276,10 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
         Item::Set(binding) if binding.optional && !binding.secret => {
             secret_only(lowering, at, "set");
         }
+        Item::Let(binding) | Item::Set(binding) if binding.default.is_some() => {
+            let name = lowering.forest.node(at).name.clone();
+            default_form(lowering, at, &name, binding);
+        }
         Item::ProviderCall(call) if call.optional => {
             not_applicable(lowering, at, "provider");
         }
@@ -554,6 +558,44 @@ fn secret_only(lowering: &mut Lowering<'_, '_>, at: At, name: &str) {
              `optional=#true` needs `secret=#true`"
         ),
     );
+}
+
+/// `default=` on `let` and `set`: a literal beside no secret, standing
+/// in for a reference that can name an absent entry.
+fn default_form(
+    lowering: &mut Lowering<'_, '_>,
+    at: At,
+    name: &str,
+    binding: &webprobe_kdl::types::Let,
+) {
+    if binding.secret {
+        lowering.refuse(
+            Code::SecretLiteral,
+            at,
+            format!(
+                "`{name}` marked `secret=#true` has a `default=`, which would sit verbatim in \
+                 the document"
+            ),
+        );
+    }
+    let mut paths = false;
+    if let webprobe_kdl::Value::String(text) = &binding.value {
+        let mut from = 0;
+        while let Some(reference) = crate::next_interpolation(text, from) {
+            paths |= !reference.path.is_empty();
+            from = reference.close;
+        }
+    }
+    if !paths {
+        lowering.refuse(
+            Code::OptionalNotApplicable,
+            at,
+            format!(
+                "`{name}` has a `default=` but its value names no `${{name.path}}` or \
+                 `${{name[index]}}` entry, so there is no absence for it to absorb"
+            ),
+        );
+    }
 }
 
 fn interpolates(value: &webprobe_kdl::Value) -> bool {

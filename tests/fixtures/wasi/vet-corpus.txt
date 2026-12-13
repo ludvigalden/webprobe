@@ -100,6 +100,12 @@ expressions/json-path-bare-literal.kdl exit=2 | host-read-unmatched <stdin>:4:5 
 expressions/json-path-not-array.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.theme_color[?(@.x)]` filters a value that is not an array | needs [const-from:data/site.json]
 expressions/json-path-absent.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.items[0].nope` selects no `nope` | needs [const-from:data/site.json]
 expressions/json-path-run-only.kdl exit=2 | host-path-unresolved <stdin>:8:9 `const-from json-path=\"$.n[${answer.status}]\"` interpolates `${answer.status}`, known only once the run executes; a json-path may use literals, params, plain `let` values and matrix axes, all known before the lease | needs []
+expressions/default-absent exit=0 | needs []
+expressions/default-null exit=0 | needs []
+expressions/default-null-replaced exit=0 | needs []
+expressions/default-not-absence exit=0 | needs []
+expressions/default-without-path.kdl exit=2 | optional-not-applicable <stdin>:5:9 `let` has a `default=` but its value names no `${name.path}` or `${name[index]}` entry, so there is no absence for it to absorb | needs []
+expressions/default-secret.kdl exit=2 | secret-literal <stdin>:7:9 `let` marked `secret=#true` has a `default=`, which would sit verbatim in the document | needs []
 fault/mint-entropy.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/mint-clock.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/probe-pressure.kdl ELIDED the binary's reservation probe failing in a private mount namespace: the library takes its budget from the host

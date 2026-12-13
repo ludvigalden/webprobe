@@ -518,6 +518,26 @@ const EVAL_RETURN_MAX_BYTES: usize = 64 * 1024;
 /// the run's interruption again.
 const SLEEP_SLICE: Duration = Duration::from_millis(50);
 
+/// Why a reference did not resolve, and whether the cause is an entry
+/// the data lacks (a key or an index past the end) rather than a name
+/// nothing bound or a path that does not fit the value.
+struct Miss {
+    why: String,
+    absent: bool,
+}
+
+impl Miss {
+    fn absent(why: String) -> Self {
+        Miss { why, absent: true }
+    }
+}
+
+impl From<String> for Miss {
+    fn from(why: String) -> Self {
+        Miss { why, absent: false }
+    }
+}
+
 /// A captured value: one scalar, the rows of a list read, one row a
 /// loop variable holds, or the bindings a fragment exports.
 #[derive(Clone, Debug)]
@@ -5365,8 +5385,9 @@ impl Interp<'_, '_> {
                 value,
                 secret,
                 persist,
+                default,
                 ..
-            } => match self.operand(value) {
+            } => match self.operand_or_default(value, default.as_ref()) {
                 Ok(value) => {
                     if *persist {
                         // A `set` binds at the walk's top level, past any
@@ -6517,11 +6538,39 @@ impl Interp<'_, '_> {
         self.vault.taint(name, &derived);
     }
 
+    /// Whether `text` holds a reference to an entry the data lacks: a
+    /// path whose field or index is not there. A name nothing bound, a
+    /// path through a scalar and a null are not absences: only a key or
+    /// an index that is missing from a value that has the others is.
+    fn absent(&self, text: &str) -> bool {
+        let mut at = 0;
+        while let Some(reference) = next_reference(text, at) {
+            at = reference.close;
+            if reference.path.is_empty() || self.lookup(reference.name).is_none() {
+                continue;
+            }
+            if self
+                .try_resolve(reference.name, reference.path)
+                .is_err_and(|miss| miss.absent)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// One `${name.path}` against the scope stack.
     fn resolve(&self, name: &str, path: &str) -> Result<Val, String> {
-        let value = self
-            .lookup(name)
-            .ok_or_else(|| format!("`${{{name}}}` is not bound at this point in the run"))?;
+        self.try_resolve(name, path).map_err(|miss| miss.why)
+    }
+
+    /// [`Self::resolve`], saying whether a miss is an absent entry.
+    fn try_resolve(&self, name: &str, path: &str) -> Result<Val, Miss> {
+        let value = self.lookup(name).ok_or_else(|| {
+            Miss::from(format!(
+                "`${{{name}}}` is not bound at this point in the run"
+            ))
+        })?;
         let mut value = value.clone();
         let mut rest = path;
         // Field and index segments interleave — `${rows[0].name}` is one
@@ -6540,7 +6589,7 @@ impl Interp<'_, '_> {
                     match self.interp(field) {
                         Ok(resolved) => resolved,
                         Err(why) => {
-                            return Err(format!("`${{{name}}}` names its field by {why}"));
+                            return Err(format!("`${{{name}}}` names its field by {why}").into());
                         }
                     }
                 } else {
@@ -6559,47 +6608,47 @@ impl Interp<'_, '_> {
                     Val::Namespace(fields) => fields
                         .get(field.as_str())
                         .cloned()
-                        .ok_or_else(|| format!("`${{{name}}}` binds no `{field}`"))?,
+                        .ok_or_else(|| Miss::absent(format!("`${{{name}}}` binds no `{field}`")))?,
                     Val::Row(row) => row
                         .field(field.as_str())
                         .map(|text| Val::Scalar(Scalar::Str(text.to_owned())))
-                        .ok_or_else(|| format!("`${{{name}}}` binds no `{field}` field"))?,
+                        .ok_or_else(|| {
+                            Miss::absent(format!("`${{{name}}}` binds no `{field}` field"))
+                        })?,
                     Val::List(rows) if field == "count" => {
                         Val::Scalar(Scalar::Str(rows.len().to_string()))
                     }
                     _ => {
                         return Err(format!(
                             "`${{{name}}}` is a scalar, so `.{field}` names nothing"
-                        ));
+                        )
+                        .into());
                     }
                 };
                 rest = next;
                 continue;
             } else if let Some(after) = rest.strip_prefix('[') {
-                let end = after
-                    .find(']')
-                    .ok_or_else(|| format!("`${{{name}}}` opens an index it never closes"))?;
+                let end = after.find(']').ok_or_else(|| {
+                    Miss::from(format!("`${{{name}}}` opens an index it never closes"))
+                })?;
                 let at: usize = after[..end]
                     .parse()
-                    .map_err(|_| format!("`${{{name}}}` indexes with a non-number"))?;
+                    .map_err(|_| Miss::from(format!("`${{{name}}}` indexes with a non-number")))?;
                 value = match value {
-                    Val::List(rows) => {
-                        rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
-                            format!("`${{{name}}}` holds fewer than {} rows", at + 1)
-                        })?
-                    }
+                    Val::List(rows) => rows.into_iter().nth(at).map(Val::Row).ok_or_else(|| {
+                        Miss::absent(format!("`${{{name}}}` holds fewer than {} rows", at + 1))
+                    })?,
                     _ => {
                         return Err(format!(
                             "`${{{name}}}` is not a list, so `[{at}]` names nothing"
-                        ));
+                        )
+                        .into());
                     }
                 };
                 rest = &after[end + 1..];
                 continue;
             }
-            return Err(format!(
-                "`${{{name}{rest}}}` is not a name with an optional path"
-            ));
+            return Err(format!("`${{{name}{rest}}}` is not a name with an optional path").into());
         }
         Ok(value)
     }
@@ -6646,6 +6695,23 @@ impl Interp<'_, '_> {
             KdlValue::Bool(flag) => Ok(Val::Scalar(Scalar::Bool(*flag))),
             KdlValue::Null => Ok(Val::Scalar(Scalar::Null)),
             _ => Err("the operand is not a scalar".to_owned()),
+        }
+    }
+
+    /// A `let` or `set` value: the operand, or the `default=` in its
+    /// place when a reference in it names an entry the data lacks. Only
+    /// that: a name nothing bound, a path that does not fit the value
+    /// and a null that is there are the errors and the value they were.
+    fn operand_or_default(
+        &self,
+        value: &KdlValue,
+        default: Option<&KdlValue>,
+    ) -> Result<Val, String> {
+        match (self.operand(value), default) {
+            (Err(_), Some(default)) if matches!(value, KdlValue::String(text) if self.absent(text)) => {
+                self.operand(default)
+            }
+            (bound, _) => bound,
         }
     }
 

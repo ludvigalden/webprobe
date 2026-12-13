@@ -736,6 +736,23 @@ probe's own scope. In a one-shot run that is the only difference. In a
 `webprobe session` a `set` name is the one binding that outlives its
 segment, and a later `set` may replace it (see `js_packages.md`).
 
+`let` and `set` take `default=<literal>`, bound in place of the value
+when a reference in it names an entry the data lacks, so a JSON field
+that may be absent has a value: `let flag "${d.json.flag}" default=#false`.
+The default replaces the whole value when any one reference in it —
+`"https://${d.json.host}/x"` included — names a key an object does not
+hold or an index past the end of a list. It does not absorb anything
+else: a name nothing bound, a path through a scalar (`${d.json.name.x}`
+where `name` is a string) and a malformed path stay `unset-variable`,
+since they are mistakes in the document and not a missing datum. An
+explicit `null` is a value the data holds, so it is bound as null and
+the default is not used; tell the two apart with `eq #null`. The
+default is a literal (a string may interpolate; it is read only when
+used) and is refused beside `secret=#true` (`secret-literal`) and on a
+value that names no `${name.path}` or `${name[index]}` entry
+(`optional-not-applicable`: nothing there can be absent). Vet does not
+treat the name as known to host paths because of its default.
+
 A reference may end in the `url` filter, `${name|url}`, which
 percent-encodes the rendered value as one URL component (every byte
 outside `A–Z a–z 0–9 - . _ ~`), so a query value carrying `+`, `&`, a

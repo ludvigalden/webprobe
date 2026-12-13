@@ -1,0 +1,11 @@
+// The same read, asserting the default took the null's place: it did
+// not, so the check fails (exit 1).
+probe "default-null-replaced" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=m
+        let flag "${m.json.flag}" default="replaced"
+        expect "${flag}" eq "replaced"
+    }
+}
