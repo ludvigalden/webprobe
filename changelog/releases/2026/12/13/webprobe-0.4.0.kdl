@@ -13,4 +13,5 @@ release webprobe version="0.4.0" channel=stable {
             path-quoted-keys-json-path response-headers-and-json route-latest-method-body \
             secret-whole-answer secrets-by-reference secrets-fail-closed \
             secrets-signal-mask-and-ceiling session-reader-types-fields
+    sealed at="bffed41cf3d35903ba6cf01e20403fde1c7c04c7"
 }
