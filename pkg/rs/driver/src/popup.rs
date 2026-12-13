@@ -36,11 +36,15 @@ fn auto_attach(on: bool) -> Json {
 
 /// The release thread: the first page the opener opens is set up while
 /// paused and handed to the bind; every other paused page is released
-/// at once, since a paused page holds the input that opened it.
+/// at once, since a paused page holds the input that opened it. A page
+/// the opener opens with a modifier held (a Ctrl or Meta click on a
+/// link) is a new tab the browser itself opens: it names no opener, so
+/// it is the opener's when it is a page of the opener's own context.
 fn release(
     transport: &Transport,
     attached: &Receiver<Event>,
     opener: &str,
+    context: Option<&str>,
     setup: &PageSetup,
     answer: &mpsc::Sender<Result<Prepared, PageError>>,
     stop: &AtomicBool,
@@ -65,7 +69,19 @@ fn release(
         let info = params.get("targetInfo");
         let field = |key: &str| info.and_then(|info| info.get(key)).and_then(Json::as_str);
         let paused = params.get("waitingForDebugger").and_then(Json::as_bool) == Some(true);
-        if !bound && field("type") == Some("page") && field("openerId") == Some(opener) {
+        let theirs = match field("openerId") {
+            Some(id) if !id.is_empty() => id == opener,
+            // Auto-attach also reports the pages that already exist, and
+            // those are not paused: only a page created since the block
+            // armed waits for the debugger.
+            _ => {
+                paused
+                    && context.is_some()
+                    && field("browserContextId") == context
+                    && field("targetId") != Some(opener)
+            }
+        };
+        if !bound && field("type") == Some("page") && theirs {
             bound = true;
             let target = field("targetId").unwrap_or_default().to_owned();
             let session = Session::new(transport.clone(), session_id.to_owned(), target);
@@ -176,9 +192,34 @@ impl CdpPage {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let theirs = opener.clone();
+        // The context the opener lives in, which an opener-less new tab
+        // shares with it.
+        let context = transport
+            .call(
+                "Target.getTargetInfo",
+                json!({ "targetId": opener }),
+                None,
+                CALL_TIMEOUT,
+            )
+            .ok()
+            .and_then(|info| {
+                info.pointer("/targetInfo/browserContextId")
+                    .and_then(Json::as_str)
+                    .map(str::to_owned)
+            });
         std::thread::Builder::new()
             .name("webprobe-popup".to_owned())
-            .spawn(move || release(&transport, &attached, &theirs, &setup, &answer, &stopped))
+            .spawn(move || {
+                release(
+                    &transport,
+                    &attached,
+                    &theirs,
+                    context.as_deref(),
+                    &setup,
+                    &answer,
+                    &stopped,
+                )
+            })
             .map_err(|error| {
                 PageError::Backend(Error::Protocol(format!("the popup thread: {error}")))
             })?;

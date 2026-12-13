@@ -1,0 +1,13 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>modclick</title>
+  </head>
+  <body>
+    <h1>Modifier click</h1>
+    <a id="plain" href="/child.html?via=ctrl">Plain link</a>
+    <button id="keys" onclick="document.getElementById('status').textContent = [event.ctrlKey, event.metaKey, event.shiftKey, event.altKey].map(Number).join('')">Keys</button>
+    <p id="status">idle</p>
+  </body>
+</html>

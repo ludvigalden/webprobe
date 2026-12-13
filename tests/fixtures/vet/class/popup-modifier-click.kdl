@@ -1,0 +1,13 @@
+probe "popup-modifier-click" {
+    page {
+        goto "https://a.test/"
+        popup "tab" {
+            click "css=a" {
+                modifiers "Control"
+            }
+            page "tab" {
+                expect "1" eq 1
+            }
+        }
+    }
+}

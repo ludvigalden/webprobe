@@ -1,0 +1,21 @@
+change popup-modifier-click {
+    summary "a popup block binds the tab a Ctrl-click opens; click modifiers apply"
+    category fixed
+    impact public
+    touches "@repo" "context" "pkg/rs/driver"
+    commit "68cde4a6520de654f0b92ac1d1cbafae13917b02"
+    commit "d7d3753dd06a0f256307ea8413f2009a2134f625"
+    detail """
+        A `popup` block now binds the new tab a Ctrl-click on a link opens. The browser creates
+        that tab itself and names no opener, so the block took it for nothing and timed out
+        (`step-timeout`); a page that appears in the opener's own context while the block is
+        armed is now the block's popup. On Linux chromium Ctrl and Shift open a tab or window,
+        while Meta does not, as the platform's command key is not Meta there.
+
+        A click's `modifiers` given as a bare name (`modifiers "Control"`) validated but held
+        nothing, because only the prefixes of a key chord were read. Every segment of a click's
+        modifier that names `Control`, `Shift`, `Alt` or `Meta` is now held, so `"Control"`,
+        `"Shift+Alt"` and `"Control+Click"` reach the page's click event as ctrlKey, shiftKey
+        and altKey.
+        """
+}

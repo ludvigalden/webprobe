@@ -308,6 +308,33 @@ block's name (`popup-page-name`), and that name may not also name
 another page of the document (`popup-name-taken`); both are refused at
 vet.
 
+A Ctrl-click on a link opens a new tab, which the browser itself
+creates and which names no opener. The block binds it too: a page that
+appears in the opener's context while the block is armed is the block's
+popup. Write the click with its modifier,
+
+```kdl
+popup "tab" {
+    click "css=a#docs" {
+        modifiers "Control"
+    }
+    page "tab" {
+        url as=tab-url
+    }
+}
+```
+
+A click's `modifiers` name the keys held for it: a bare `Control`,
+`Shift`, `Alt` or `Meta`, or several joined with `+` (`Meta+Shift`);
+they reach the page's own click event as `ctrlKey`, `metaKey`,
+`shiftKey` and `altKey`. Modifiers are full-only (see
+`browser_classes.md`).
+
+On Linux and Windows chromium a held Ctrl opens the tab (and a held
+Shift opens a window, bound the same way); a held Meta opens one only
+where Meta is the platform's command key, so a Meta-click is not a way
+to open a tab on Linux.
+
 The popup is attached paused, before its first document loads, so its
 context's setup — `init-script`, `route`, `extra-headers`, viewport,
 `service-workers block`, `ignore-https-errors` — and its guards hold

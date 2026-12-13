@@ -608,6 +608,15 @@ exec-popup-closed-full            mode=exec doc=popup-closed class=full exit=1 s
 exec-popup-stray-full             mode=exec doc=popup-stray class=full exit=0 serves=1 stdout=guard/popup
 exec-popup-setup-full             mode=exec doc=popup-setup class=full exit=0 serves=1
 exec-popup-light-limit            mode=exec doc=popup-light exit=0 serves=1 limits=popups-unobservable-on-light
+# A Ctrl-click opens a tab the browser creates with no opener, in the
+# opener's own context: the `popup` block binds it all the same, and a
+# click that opens nothing still fails `step-timeout`. (A Meta-click
+# opens a tab only where Meta is the platform's command key, not on
+# Linux, so no row asserts it.)
+exec-popup-modifier-full          mode=exec doc=popup-modifier class=full exit=0 serves=1 stdout-lacks=guard/popup
+exec-popup-modifier-none-full     mode=exec doc=popup-modifier-plain class=full exit=3 codes=step-timeout serves=1
+# The modifiers of a click reach the page's own event, bare or chorded.
+exec-click-modifiers-full         mode=exec doc=click-modifiers class=full exit=0 serves=1
 exec-emulate-full                 mode=exec doc=emulate class=full exit=0 serves=1
 # The emulated time zone, read back through the page's own
 # Intl.DateTimeFormat().resolvedOptions().timeZone on both classes:

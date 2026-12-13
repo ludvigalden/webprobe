@@ -1,0 +1,17 @@
+// A plain click on a same-tab link opens no popup, so the block fails
+// `step-timeout` instead of binding the opener's own navigation.
+probe "popup-modifier-plain" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "modclick.html"
+        popup "tab" timeout-ms=1500 {
+            click "css=#status"
+            page "tab" {
+                url as=tab-url
+            }
+        }
+        expect "1" eq 1
+    }
+}
