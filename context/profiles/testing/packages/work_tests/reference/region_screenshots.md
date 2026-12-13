@@ -41,13 +41,24 @@ screenshot as=shot show=path {
 
 ## Pixel reads
 
-`pixels <image> sample|contrast|dominant` analyses a captured shot:
-`sample` reads a colour, `contrast` computes a WCAG contrast ratio,
-and `dominant` finds the most common colour. `at=` is the sampled
-point as `x,y` in CSS pixels; `fg=` and `bg=` (for `contrast`) are
-colours spelled `#rgb`, `#rrggbb` or `rgb(r, g, b)`. Assert on the
-result with `expect` — `sample` answers `rgb(r, g, b)`, `contrast` the
-ratio. A `pixels` step over a shot that was not produced is an
+`pixels <image> sample|contrast|dominant|luminance` analyses a captured
+shot: `sample` reads a colour, `contrast` computes a WCAG contrast ratio,
+`dominant` finds the most common colour, and `luminance` reads the WCAG
+relative luminance (0 black to 1 white). `at=` is the sampled point as
+`x,y` in CSS pixels; `fg=` and `bg=` (for `contrast`) are colours spelled
+`#rgb`, `#rrggbb` or `rgb(r, g, b)`. Assert on the result with `expect` —
+`sample` answers `rgb(r, g, b)`, `contrast` the ratio, `luminance` a
+number with four decimals.
+
+`luminance` answers for what it is given: with `fg=` it is that colour's
+luminance (the image must still decode); with `at="x,y"` it is that
+pixel's; with `at="x,y,width,height"` it is the mean of the region's
+pixel luminances; with neither it is the whole shot's mean. The mean is
+the effective background of text over a canvas or an image, where no
+computed style names it: screenshot the region with the text hidden
+(`hide` the text element), read its `luminance`, and `expect` a bound on
+it (`lt "0.18"` for a dark ground that light text reads on). A point or region
+past the shot is `pixels-out-of-range`. A `pixels` step over a shot that was not produced is an
 execution error, never a no-op.
 
 Visual diffing against stored baseline images is not part of the first

@@ -1,0 +1,27 @@
+// `pixels <image> luminance` is the WCAG relative luminance (0 black to 1
+// white) of the shot's own pixels: a point, the mean of a region (what
+// text over a canvas sits on) or the whole shot's mean, and of a
+// colour the document names with `fg=`. The shot has a white left
+// swatch of 240 of 400 columns and a black right one, and a
+// striped band along the bottom the point and region reads stay clear of.
+probe "exec-luminance" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 400 300
+        goto "shot.html"
+        wait "css=#stack" visible timeout-ms=5000
+        screenshot as=vp scope=viewport
+        pixels "${vp}" luminance as=lum-white at="50,150"
+        expect "${lum-white}" eq "1.0000" label="a white pixel has luminance 1"
+        pixels "${vp}" luminance as=lum-black at="350,150"
+        expect "${lum-black}" eq "0.0000" label="a black pixel has luminance 0"
+        pixels "${vp}" luminance as=lum-region at="0,0,240,280"
+        expect "${lum-region}" eq "1.0000" label="the white swatch's mean is 1"
+        pixels "${vp}" luminance as=lum-mean
+        expect "${lum-mean}" gt 0.5 label="the whole shot's mean carries the white swatch"
+        expect "${lum-mean}" lt 0.7 label="the whole shot's mean carries the black swatch"
+        pixels "${vp}" luminance as=lum-grey fg="#777777"
+        expect "${lum-grey}" eq "0.1845" label="a colour's own luminance, no pixel read"
+    }
+}

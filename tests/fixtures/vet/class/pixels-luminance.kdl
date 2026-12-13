@@ -1,0 +1,10 @@
+probe "pixels-luminance" {
+    page {
+        goto "https://a.test/"
+        screenshot as=vp scope=viewport
+        pixels "${vp}" luminance as=mean
+        pixels "${vp}" luminance as=under-text at="10,10,200,40"
+        pixels "${vp}" luminance as=grey fg="#777777"
+        expect "${mean}" eq "1.0000"
+    }
+}

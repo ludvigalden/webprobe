@@ -55,6 +55,7 @@ enum_type! {
         "sample" => Sample,
         "contrast" => Contrast,
         "dominant" => Dominant,
+        "luminance" => Luminance,
     }
 }
 

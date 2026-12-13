@@ -1,7 +1,6 @@
 //! Host-side pixel reads over a captured shot, and the PNG validity
 //! gate every written shot passes: decode, non-zero dimensions. The
-//! narrow set — sample, contrast, dominant — is all the first release
-//! ships.
+//! narrow set — sample, contrast, dominant, luminance — is what ships.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -131,6 +130,63 @@ pub fn contrast(fg: &str, bg: &str) -> Result<String, PixelsError> {
     };
     let ratio = (lighter + 0.05) / (darker + 0.05);
     Ok(format!("{ratio:.2}"))
+}
+
+/// The WCAG relative luminance, 0 (black) to 1 (white), to four
+/// decimals, of one colour a document names.
+pub fn colour_luminance(spelled: &str) -> Result<String, PixelsError> {
+    Ok(format!("{:.4}", luminance(colour(spelled)?)))
+}
+
+/// The WCAG relative luminance of a shot's background: of one `x,y`
+/// point, of the `x,y,width,height` region's mean (each pixel's own
+/// luminance, averaged), or of the whole shot's mean when no `at` is
+/// named. The mean is what text over a canvas sits on, where no one
+/// computed style names it.
+pub fn region_luminance(image: &Image, at: Option<&str>) -> Result<String, PixelsError> {
+    let (x, y, width, height) = match at {
+        None => (0, 0, image.width, image.height),
+        Some(at) => region(at)
+            .ok_or_else(|| PixelsError::OutOfRange(at.to_owned(), image.width, image.height))?,
+    };
+    let out = |at: &str| PixelsError::OutOfRange(at.to_owned(), image.width, image.height);
+    if width == 0
+        || height == 0
+        || x.saturating_add(width) > image.width
+        || y.saturating_add(height) > image.height
+    {
+        return Err(out(at.unwrap_or("0,0")));
+    }
+    let mut sum = 0.0;
+    for row in y..y + height {
+        for column in x..x + width {
+            let pixel = image
+                .pixel(column, row)
+                .ok_or_else(|| out(at.unwrap_or("0,0")))?;
+            // A grey shot carries one channel (two with alpha).
+            let (r, g, b) = if image.channels >= 3 {
+                (pixel[0], pixel[1], pixel[2])
+            } else {
+                (pixel[0], pixel[0], pixel[0])
+            };
+            sum += luminance((r, g, b));
+        }
+    }
+    Ok(format!("{:.4}", sum / (width * height) as f64))
+}
+
+/// One `x,y` point, or an `x,y,width,height` region, as `at=` spells it;
+/// a point is a region of one pixel.
+fn region(at: &str) -> Option<(u64, u64, u64, u64)> {
+    let numbers: Vec<u64> = at
+        .split(',')
+        .map(|number| number.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    match numbers.as_slice() {
+        [x, y] => Some((*x, *y, 1, 1)),
+        [x, y, width, height] => Some((*x, *y, *width, *height)),
+        _ => None,
+    }
 }
 
 /// The most common colour of a shot, exact pixel counting.

@@ -663,6 +663,11 @@ exec-list-operand-required-light  mode=exec doc=list-operand-required exit=3 cod
 exec-each-json-light              mode=exec doc=each-json exit=0 page=list-modes.html
 exec-each-json-full               mode=exec doc=each-json class=full exit=0 page=list-modes.html
 exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot.html
+# `pixels luminance` reads the relative luminance of a point, a region's
+# mean, the whole shot's mean, or a named colour; a region past the shot
+# is `pixels-out-of-range`.
+exec-luminance-full               mode=exec doc=luminance class=full exit=0 page=shot.html
+exec-luminance-range-full         mode=exec doc=luminance-range class=full exit=3 codes=pixels-out-of-range page=shot.html
 # The emulation and screenshot parity verbs: text-zoom is the
 # injected-sheet form — a rem-sized box doubles at 200%, survives a
 # navigation (the sheet is a document's own, so the driver re-applies

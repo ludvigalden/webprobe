@@ -44,6 +44,10 @@ schema webprobe version="2" {
             member sample
             member contrast
             member dominant
+            member luminance description="""
+                WCAG relative luminance, 0 to 1, of fg=, of the point or region at=, or of the \
+                whole shot's mean
+                """
         }
 
         object Pixels {

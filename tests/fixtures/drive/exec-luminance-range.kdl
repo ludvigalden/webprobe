@@ -1,0 +1,13 @@
+// A point or region outside the shot is an error naming it, never a clamp.
+probe "exec-luminance-range" {
+    class full
+    base "{{BASE}}"
+    page {
+        viewport 400 300
+        goto "shot.html"
+        wait "css=#stack" visible timeout-ms=5000
+        screenshot as=vp scope=viewport
+        pixels "${vp}" luminance as=out at="300,100,200,100"
+        expect "1" eq 1
+    }
+}

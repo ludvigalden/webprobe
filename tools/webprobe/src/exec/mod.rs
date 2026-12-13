@@ -4662,6 +4662,23 @@ impl Interp<'_, '_> {
                 webprobe_ext::pixels::decode(&path)
                     .and_then(|_| webprobe_ext::pixels::contrast(&fg, &bg))
             }
+            "luminance" => {
+                // The colour `fg=` names, else the point or region `at=`
+                // names, else the whole shot's mean.
+                let (fg, at) = match (
+                    fg.as_ref().map(|fg| self.interp(fg)).transpose(),
+                    at.as_ref().map(|at| self.interp(at)).transpose(),
+                ) {
+                    (Ok(fg), Ok(at)) => (fg, at),
+                    (Err(why), _) | (_, Err(why)) => {
+                        return self.error_flow(detail, &info, Code::UnsetVariable, why);
+                    }
+                };
+                webprobe_ext::pixels::decode(&path).and_then(|image| match fg {
+                    Some(fg) => webprobe_ext::pixels::colour_luminance(&fg),
+                    None => webprobe_ext::pixels::region_luminance(&image, at.as_deref()),
+                })
+            }
             _ => webprobe_ext::pixels::decode(&path)
                 .map(|image| webprobe_ext::pixels::dominant(&image)),
         };

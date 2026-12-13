@@ -1,0 +1,17 @@
+change pixels-luminance {
+    summary "pixels luminance reads the relative luminance of a shot or colour"
+    category added
+    impact public
+    touches "@repo" "context" "pkg/rs/ext" "pkg/rs/plan" "pkg/rs/webprobe-kdl" \
+            "tools/webprobe"
+    commit "57c0b8e640399bc44d1ccb50135e03cc40d7feb2"
+    detail """
+        `pixels <image> luminance` answers the WCAG relative luminance, 0 (black) to 1 (white),
+        to four decimals: of one pixel (`at="x,y"`), of the mean over a region
+        (`at="x,y,width,height"`), of the whole shot's mean when no `at` is given, or of a
+        colour the document names (`fg=`). The region mean is the effective background of text
+        over a canvas or an image, which no computed style names, so a document can check the
+        contrast of text over a canvas without `eval`. A point or region past the shot is
+        `pixels-out-of-range`.
+        """
+}
