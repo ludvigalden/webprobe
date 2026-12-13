@@ -711,9 +711,8 @@ struct Case {
     /// The TLS origin also demands and verifies a client certificate
     /// the run's policy selects; the case audits `/etc` around it.
     mtls: bool,
-    /// Run a first copy of the judged document in the background, wait
-    /// for the install's policy lock to be held, and judge the second
-    /// run's `mtls-install-busy` refusal against the first's green.
+    /// Hold the install's policy lock from the harness while the judged
+    /// run is made, and judge its `mtls-install-busy` refusal.
     concurrent_mtls: bool,
     /// Pack the committed extension into a CRX, serve its update
     /// manifest over plain http, and reach both as `{{EXTID}}` and
@@ -2595,36 +2594,14 @@ fn exec_case(
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         Ok((output, stderr))
     };
-    // A concurrency case holds one full copy of the judged document in
-    // the background: the install's policy lock stands held while the
-    // judged run refuses `mtls-install-busy` by name, and the
-    // background run must still finish green.
+    // A concurrency case holds the install's policy lock itself, with
+    // `flock`, while the judged run refuses `mtls-install-busy` by name.
+    // The refusal is taken before the run queues for a lease, so what it
+    // judges is the lock, and no second leased run is needed to hold it:
+    // a host whose free budget fits one full lease and not two judges
+    // the same row as any other.
     let holder = if case.concurrent_mtls {
-        let holder_doc = doc.clone();
-        let holder_binary = binary.to_owned();
-        let holder_args = extra_args
-            .iter()
-            .map(|arg| arg.to_owned())
-            .collect::<Vec<String>>();
-        let holder_root = root.to_string_lossy().into_owned();
-        let holder_home = home.to_string_lossy().into_owned();
-        let holder_state = state.to_string_lossy().into_owned();
-        let holder_format = case.format.clone();
-        let holder_light = light.to_owned();
-        let run = std::thread::spawn(move || {
-            hold_policy_run(
-                &holder_binary,
-                &holder_doc,
-                &holder_args,
-                &holder_root,
-                &holder_home,
-                &holder_state,
-                &holder_format,
-                &holder_light,
-            )
-        });
-        wait_policy_lock_held()?;
-        Some(run)
+        Some(hold_policy_lock()?)
     } else {
         None
     };
@@ -2659,17 +2636,7 @@ fn exec_case(
     {
         return Err("/etc/hosts changed across the run".to_owned());
     }
-    if let Some(holder) = holder {
-        let (held, held_err) = holder
-            .join()
-            .map_err(|_| "the background run's thread panicked".to_string())??;
-        match held.status.code() {
-            Some(0) => {}
-            other => {
-                return Err(format!("the background run exited {other:?}: {held_err}"));
-            }
-        }
-    }
+    drop(holder);
     drop(ext_force);
     drop(tls);
     if let Some(audit) = audit {
@@ -5627,88 +5594,33 @@ fn serve_updates(
     }
 }
 
-/// Wait, bounded, until the install's policy lock stands held by the
-/// background run: the lock is the run's `mtls.lock`, probed with
-/// `flock -n`, which never takes it.
-fn wait_policy_lock_held() -> Result<(), String> {
+/// Take the install's policy lock, `mtls.lock` of the managed chromium
+/// the run resolves, and hold it until the returned file drops. It is
+/// taken as the product takes it, an exclusive `flock` that never waits,
+/// so a run that reaches its policy finds the install busy.
+fn hold_policy_lock() -> Result<std::fs::File, String> {
+    use std::os::fd::AsRawFd;
     let (_, version) = managed("chromium")?;
     let lock = browsers_home()?
         .join("chromium")
         .join(&version)
         .join("mtls.lock");
-    let started = std::time::Instant::now();
-    loop {
-        let probed = Command::new("/usr/bin/flock")
-            .arg("-n")
-            .arg(&lock)
-            .arg("-c")
-            .arg("true")
-            .status()
-            .map_err(|e| format!("flock {}: {e}", lock.display()))?;
-        match probed.code() {
-            Some(1) => return Ok(()),
-            Some(0) => {}
-            other => {
-                return Err(format!(
-                    "flock -n {} exited {other:?}, not 0 or 1",
-                    lock.display()
-                ));
-            }
-        }
-        if started.elapsed() >= Duration::from_secs(60) {
-            return Err(format!(
-                "{} was never held: the background run never reached its policy",
-                lock.display()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(250));
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock)
+        .map_err(|e| format!("{}: {e}", lock.display()))?;
+    // SAFETY: a valid open descriptor and a constant operation.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(format!(
+            "{} is held already: {}",
+            lock.display(),
+            std::io::Error::last_os_error()
+        ));
     }
-}
-
-/// The background copy of a concurrency case's judged document: the
-/// same command shape the judged run uses, on its own thread, so the
-/// install's policy lock stands held while the judged run refuses.
-#[allow(clippy::too_many_arguments)]
-fn hold_policy_run(
-    binary: &str,
-    doc: &str,
-    extra_args: &[String],
-    root: &str,
-    home: &str,
-    state: &str,
-    format: &str,
-    light: &str,
-) -> Result<(std::process::Output, String), String> {
-    let mut command = Command::new(binary);
-    command.arg("run").arg("--format").arg(format);
-    for arg in extra_args {
-        command.arg(arg);
-    }
-    command.arg("--root").arg(root);
-    if !light.is_empty() {
-        command.arg("--light-binary").arg(light);
-    }
-    command
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("HOME", home)
-        .env("XDG_STATE_HOME", state)
-        .env("WEBPROBE_BROWSERS_HOME", browsers_home()?)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|e| format!("{binary}: {e}"))?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or("the background run's stdin is not piped")?;
-    let text = doc.to_owned();
-    std::thread::spawn(move || stdin.write_all(text.as_bytes()).map(|_| ()));
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("{binary}: {e}"))?;
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    Ok((output, stderr))
+    Ok(file)
 }
 
 /// Whether a variable names a proxy or the hosts that bypass one.
