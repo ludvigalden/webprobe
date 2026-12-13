@@ -1,0 +1,16 @@
+change navigation-capture {
+    summary "navigation captures the URL of a document request, mailto: included"
+    category added
+    impact public
+    touches "@repo" "context" "pkg/rs/plan" "pkg/rs/webprobe-kdl" "tools/webprobe"
+    commit "e08d6ce5998afea9dfcc48b7ad48e643b3ad2913"
+    detail """
+        `navigation "<pattern>" as=<name> [timeout-ms=<ms>] { <steps> }` binds the URL of the
+        first main-document request its steps make that matches the glob, which `response` could
+        not see: a link the browser hands to another application. A click on a `mailto:` or `tel:`
+        link loads no page and returns no response, but the browser reports the request, so a
+        document can check where a contact link points. A click that navigates nowhere
+        matching is `step-timeout`. External protocols are captured on the full class only;
+        an ordinary link's document request is captured on both.
+        """
+}
