@@ -6,4 +6,5 @@ release webprobe version="0.6.0" channel=stable {
         WEBPROBE_BUDGET_CPU_PERCENT, so a 2-core runner fits a full browser.
         """
     includes budget-share-overrides
+    sealed at="f4fab7891b9bad90db5984bc7fed413d38373814"
 }
