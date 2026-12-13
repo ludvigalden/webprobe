@@ -1,0 +1,16 @@
+// A quoted segment `["key"]` names any field the unquoted spelling
+// cannot: an underscore, a space, a dot, a capital. It reads the same
+// entry `.key` would, on an answer's `json` and on a file's json.
+probe "quoted-name" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=m
+        expect #"${m.json["theme_color"]}"# eq "#112233"
+        expect #"${m.json["Odd Key"]}"# eq "spaced"
+        expect #"${m.json["a.b"]}"# eq "dotted"
+        expect #"${m.json["a-b"]}"# eq "hyphenated"
+        expect #"${m.json.present}"# eq "here"
+        expect #"${m.json["items"][0].url}"# eq "/c1" label="a quoted segment beside an index"
+    }
+}

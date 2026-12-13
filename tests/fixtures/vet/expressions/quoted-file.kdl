@@ -1,0 +1,15 @@
+// A quoted key reads a `read-file` json value as well, and names the
+// values a matrix axis takes from it.
+probe "quoted-file" {
+    class light
+    param origin "http://127.0.0.1:9"
+    read-file "data/site.json" format=json as=site
+    context site {
+        http GET "${origin}/site.json" as=ping
+        expect #"${site["Odd Key"]["a.b"]}"# eq "nested"
+        matrix {
+            axis n from=#"${site["n"]}"#
+            expect "${n}" ne "0"
+        }
+    }
+}

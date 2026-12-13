@@ -744,6 +744,23 @@ filtered reference always renders text, never the bound value itself,
 and any other filter name is refused at vet (`interpolation-malformed`).
 An encoded secret stays redacted like its literal form.
 
+A path segment is a field name written `.name` (lowercase words joined
+by hyphens, `[a-z][a-z0-9]*(-[a-z0-9]+)*`), an index `[n]`, or a quoted
+key `["any key"]`. The quoted form reads a field the plain spelling
+cannot name — `${m.json["theme_color"]}`, `${site["Odd Key"]}`,
+`${m.json["a.b"]}` — and reads the same entry `.name` would, on an
+answer's `json`, a `read-file` or `const-from` json value and a record.
+A key is one or more characters but `"`, `\`, `{`, `}`, `|` and control
+characters, since the reference's own scanning reads those; an empty,
+unclosed or such a key is `interpolation-malformed` at vet. A key that
+is no such field is the `unset-variable` step error, naming it. The
+plain spelling stays closed to underscores and capitals on purpose: it
+is the one grammar of variable names (`VarName`), of `${name.path}`
+locators and of `--set` params, where `_` and `-` would be two spellings
+of one name; a JSON field is another system's name, so it is quoted,
+whatever its characters. `["…"]` takes no `${…}` inside; a field named by
+a bound value is still `.${name}`.
+
 `each "${list}" as=item limit=N` iterates a captured list, or data a
 read holds under a path: a JSON array of objects iterates as records
 whose fields address (`each "${m.json.icons}" as=icon` reads
@@ -768,6 +785,46 @@ not a non-empty list is refused as any host read is
 (`host-file-missing`, `path-escapes-root`, `host-read-unmatched`), and
 a name only the run binds (a page read, a `fetch`, a loop variable, an
 `include` input) is refused as `axis-not-literal`, naming it.
+
+### `const-from json-path=`
+
+`const-from "<file>" json-path="<path>" as=<name>` binds what the path
+selects in one JSON file; vet reads it before the lease. The grammar is
+this subset of JSONPath and no more:
+
+```text
+path    = "$" step*
+step    = "." name | "[" quoted "]" | "[" digits "]" | filter
+quoted  = '"' key '"'                 key: any characters but '"'
+filter  = "[?(" "@" member [ op literal ] ")]"
+member  = "." name | "[" quoted "]"
+op      = "==" | "!="                 spaces around it are allowed
+literal = a JSON string, number, true, false or null
+```
+
+A `.name` or quoted step takes one entry of an object, a `[n]` step the
+nth element of an array, and a filter keeps, in order, the elements of
+an array for which its test holds, so it selects an array: `$.items[?(@.type=="contact")]`
+is the list of the contact items, which `each` iterates and
+`${contacts.count}`, `${contacts[0].url}` read. A step after a filter
+applies to that array (`[0]` takes its first match); there is no
+projection over the matches, no wildcard, no recursive descent, no
+`&&` or `||` and no function. `@.name` is the field of the element
+under test: an element that is not an object, or lacks the field, has
+no value to compare, so it fails `==` and `[?(@.name)]` and passes
+`!=`; `[?(@.name)]` holds when the field is there, even as `null`.
+Numbers compare by value (`2` equals `2.0`). A filter that keeps nothing
+selects an empty list, a value; a step that names a field or index
+the value lacks, a filter over a value that is not an array, and any
+text outside the grammar are `host-read-unmatched` at vet, naming the
+step.
+
+The path may carry `${…}` references, rendered as the file's path is,
+from what is known before the lease (params, plain `let` values and
+matrix axes): `$.n[${at}]`, `$.items[?(@.type=="${kind}")]`. The text
+is spliced as written, so a value holding `"` breaks the literal it
+stands in. A reference only the run knows is `host-path-unresolved`. A
+matrix whose axis varies the path reads the file once per selection.
 
 There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
 a count. Vet multiplies the bounds of nested loops along every nesting

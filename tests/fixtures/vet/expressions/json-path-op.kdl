@@ -1,0 +1,8 @@
+// A filter has `==`, `!=` and existence, and no other operator.
+probe "json-path-op" {
+    class light
+    const-from "data/site.json" json-path="$.items[?(@.rank < 2)]" as=low
+    page {
+        expect "${low.count}" eq "0"
+    }
+}

@@ -1,0 +1,8 @@
+// A quoted key closes with `"]`.
+probe "quoted-unclosed" {
+    class light
+    page {
+        let m "x"
+        expect #"${m["a"}"# eq "x"
+    }
+}

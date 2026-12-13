@@ -1,0 +1,26 @@
+# The expression paths of `${…}` and of `const-from json-path=`.
+#
+# A quoted segment `["key"]` reads one field whatever its spelling; the
+# unquoted spelling stays `[a-z][a-z0-9]*(-…)*`. The run cases read an
+# answer the stub server (`server.py`) serves, or a file under the
+# root, and check the values as a document would; the refusals are vet's.
+#
+# A json-path is `$` and steps: `.name`, `["name"]`, `[n]`, and a filter
+# `[?(@.name)]`, `[?(@.name == LITERAL)]`, `[?(@.name != LITERAL)]` over an
+# array. Its `${…}` references are rendered with the path's, from what is
+# known before the lease, and each distinct selection is its own read.
+# case                        exit  codes                 options
+quoted-name                    0    -                     doc=quoted-name.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py file-has=hits.log~GET%20/site.json
+quoted-absent                  3    unset-variable        args="run --format ndjson" doc=quoted-absent.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+quoted-empty.kdl               2    interpolation-malformed
+quoted-unclosed.kdl            2    interpolation-malformed
+quoted-brace.kdl               2    interpolation-malformed
+quoted-file                    0    -                     doc=quoted-file.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+json-path-filter               0    -                     doc=json-path-filter.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+json-path-interp               0    -                     doc=json-path-interp.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+json-path-op.kdl               2    host-read-unmatched
+json-path-unclosed.kdl         2    host-read-unmatched
+json-path-bare-literal.kdl     2    host-read-unmatched
+json-path-not-array.kdl        2    host-read-unmatched
+json-path-absent.kdl           2    host-read-unmatched
+json-path-run-only.kdl         2    host-path-unresolved

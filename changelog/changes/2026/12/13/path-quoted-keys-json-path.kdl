@@ -1,0 +1,18 @@
+change path-quoted-keys-json-path {
+    summary "Quote field names in references and filter or interpolate json-paths"
+    category added
+    impact public
+    touches "context" "pkg/rs/plan" "pkg/rs/vet" "tools/webprobe"
+    commit "a8836478d38ca5eced5a7d88f08148ee72908582"
+    detail """
+        A reference path may name a field in quotes, ${m.json["theme_color"]}, which \
+        reads a field the plain spelling (lowercase words joined by hyphens) cannot \
+        name: an underscore, a capital, a space, a dot. A key holds no quote, \
+        backslash, brace or bar; a malformed one is interpolation-malformed. The plain \
+        spelling is unchanged, so underscores stay refused unquoted. A const-from \
+        json-path takes ${...} references to params, lets and matrix axes, rendered \
+        before the lease, and a filter over an array, [?(@.type=="contact")], \
+        [?(@.type!="x")] or [?(@.field)], which keeps the elements the test holds for. \
+        No other JSONPath is accepted.
+        """
+}

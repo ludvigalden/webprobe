@@ -86,6 +86,20 @@ contract/report-codes-rename ELIDED not a vet row: compares the build's own code
 contract/report-codes-truncate ELIDED not a vet row: compares the build's own code tables with the committed lists
 contract/exit-codes-rename ELIDED not a vet row: compares the build's own code tables with the committed lists
 contract/next-page-copy ELIDED not a vet row: compares the build's own code tables with the committed lists
+expressions/quoted-name exit=0 | needs []
+expressions/quoted-absent exit=0 | needs []
+expressions/quoted-empty.kdl exit=2 | interpolation-malformed <stdin>:6:9 `${m[\"\"]}` in \"${m[\\\"\\\"]}\" is not a name with an optional path | needs []
+expressions/quoted-unclosed.kdl exit=2 | interpolation-malformed <stdin>:6:9 `${m[\"a\"}` in \"${m[\\\"a\\\"}\" is not a name with an optional path | needs []
+expressions/quoted-brace.kdl exit=2 | interpolation-malformed <stdin>:7:9 `|b\"]` in \"${m[\\\"a|b\\\"]}\" is no filter; the filters are url | needs []
+expressions/quoted-file exit=0 | needs [read-file:data/site.json]
+expressions/json-path-filter exit=0 | needs [const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json]
+expressions/json-path-interp exit=0 | needs [const-from:data/site.json,const-from:data/site.json,const-from:data/site.json]
+expressions/json-path-op.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.items[?(@.rank < 2)]`: a filter tests existence, `==` or `!=` against one literal; no other operator, and no `&&`, `||` or nested path | needs [const-from:data/site.json]
+expressions/json-path-unclosed.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.items[?(@.type==\"contact\")`: a filter ends at its literal\'s `)]` | needs [const-from:data/site.json]
+expressions/json-path-bare-literal.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.items[?(@.type==contact)]`: a filter\'s literal is a json string in double quotes, a number, true, false or null | needs [const-from:data/site.json]
+expressions/json-path-not-array.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.theme_color[?(@.x)]` filters a value that is not an array | needs [const-from:data/site.json]
+expressions/json-path-absent.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.items[0].nope` selects no `nope` | needs [const-from:data/site.json]
+expressions/json-path-run-only.kdl exit=2 | host-path-unresolved <stdin>:8:9 `const-from json-path=\"$.n[${answer.status}]\"` interpolates `${answer.status}`, known only once the run executes; a json-path may use literals, params, plain `let` values and matrix axes, all known before the lease | needs []
 fault/mint-entropy.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/mint-clock.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/probe-pressure.kdl ELIDED the binary's reservation probe failing in a private mount namespace: the library takes its budget from the host

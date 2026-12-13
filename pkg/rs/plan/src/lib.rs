@@ -39,4 +39,4 @@ pub use secret::{
     ENV_PREFIX, ONEPASSWORD_PREFIX, SecretReference, SecretSource, parse as parse_secret,
 };
 pub use segment::{FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, lower_op, quoted, wrap};
-pub use template::{FILTERS, Interpolation, next_interpolation, split_filter};
+pub use template::{FILTERS, Interpolation, next_interpolation, quoted_field, split_filter};

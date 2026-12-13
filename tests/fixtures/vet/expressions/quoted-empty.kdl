@@ -1,0 +1,8 @@
+// A quoted key is not empty.
+probe "quoted-empty" {
+    class light
+    page {
+        let m "x"
+        expect #"${m[""]}"# eq "x"
+    }
+}

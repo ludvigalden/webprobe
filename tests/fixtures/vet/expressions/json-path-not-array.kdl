@@ -1,0 +1,8 @@
+// A filter tests the elements of an array, nothing else.
+probe "json-path-not-array" {
+    class light
+    const-from "data/site.json" json-path="$.theme_color[?(@.x)]" as=c
+    page {
+        expect "${c.count}" eq "0"
+    }
+}

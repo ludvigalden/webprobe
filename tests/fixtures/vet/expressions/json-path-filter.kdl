@@ -1,0 +1,25 @@
+// A json-path filter keeps the array elements a test holds for, in
+// order: `==` and `!=` against one literal, or a field's existence.
+// The elements that are not objects have no field to compare.
+probe "json-path-filter" {
+    class light
+    param origin "http://127.0.0.1:9"
+    const-from "data/site.json" json-path=#"$.items[?(@.type=="contact")]"# as=contacts
+    const-from "data/site.json" json-path=#"$.items[?(@.type!="contact")]"# as=others
+    const-from "data/site.json" json-path="$.items[?(@.rank)]" as=ranked
+    const-from "data/site.json" json-path="$.items[?(@.rank == 2)]" as=second
+    const-from "data/site.json" json-path=#"$.items[?(@.type == "none")]"# as=none
+    const-from "data/site.json" json-path=#"$.items[?(@.type==null)]"# as=null-typed
+    const-from "data/site.json" json-path=#"$.items[?(@["type"]=="page")][0].url"# as=page-url
+    context site {
+        http GET "${origin}/site.json" as=ping
+        expect "${contacts.count}" eq "2"
+        expect "${contacts[1].url}" eq "/c2"
+        expect "${others.count}" eq "3" label="`!=` keeps what lacks the field or is not an object"
+        expect "${ranked.count}" eq "2"
+        expect "${second.count}" eq "1" label="numbers compare by value: 2.0 is 2"
+        expect "${none.count}" eq "0" label="no match is an empty list, a value"
+        expect "${null-typed.count}" eq "1"
+        expect "${page-url}" eq "/p1"
+    }
+}

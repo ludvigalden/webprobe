@@ -1,0 +1,11 @@
+// A json-path reference is known before the lease or refused: a value
+// only the run knows (a page read, an answer) cannot select.
+probe "json-path-run-only" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=answer
+        const-from "data/site.json" json-path="$.n[${answer.status}]" as=c
+        expect "${c}" eq "5"
+    }
+}
