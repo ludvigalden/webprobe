@@ -391,12 +391,18 @@ child (in the group, holding the output, in a session of its own), and
 `pid-gone=` reads the child gone from `/proc` once the run has ended;
 `listener*` do the same with a listening server, which the session
 suite's `leftover-*.ndjson` then ask for in a second command of the same
-session and find refused. An answer binds only when it is whole:
-`torn`, `torn-fail` and `torn-late` print the front of a line and leave
-a child to print the rest, which the step ends before it can — the front
-is `secret-unresolved`, found in no stream, record or file, and the
-record says the answer was cut; `whole-child` has a child it leaves
-print the whole answer, which binds.
+session and find refused. An answer binds only when it is whole: when
+the step ends a process still holding the output, nothing is bound,
+whatever the last line looks like. `torn`, `torn-fail` and `torn-late`
+print the front of a line and leave a child to print the rest; `staged`
+prints a whole first line and leaves the second to a child,
+`staged-crlf` ends that first line with CRLF, `staged-three` prints two
+of three lines — each is `secret-unresolved`, found in no stream, record
+or file, and the record says the source exited before its answer was
+whole. `leaver-pipe`, and the session suite's `leftover-pipe`, leave a
+holder behind a complete answer and are refused the same way.
+`whole-child` has a child it leaves print the whole answer and then
+close the output, which binds.
 
 `children/` is the suite of the signal mask. webprobe blocks SIGINT and
 SIGTERM in its own threads, and a child that inherited that mask could
@@ -505,7 +511,7 @@ golden and is counted, never skipped silently: usage errors (exit 6)
 that show no vet, signals, injected faults, persistence and ledger
 failures, rows that are not documents (`contract`, `jar`, `publication`,
 `session`), a document that is not UTF-8, and a header root the binary
-refuses. 107 of the 722 rows are elided. One divergence is per target:
+refuses. 107 of the 725 rows are elided. One divergence is per target:
 `accept/serve-command` turns on an execute bit, which WASI's `std`
 cannot read, so there the library refuses `serve command=` as
 `serve-command-missing`; the golden holds the native observation and the
