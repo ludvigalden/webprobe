@@ -1,0 +1,10 @@
+probe "light-navigation-capture" {
+    class light
+    page {
+        goto "https://a.test/"
+        navigation "**/next" as=to timeout-ms=3000 {
+            click "css=a#next"
+        }
+        expect "${to}" ends-with "/next"
+    }
+}

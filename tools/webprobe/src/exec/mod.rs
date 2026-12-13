@@ -2307,6 +2307,7 @@ impl Interp<'_, '_> {
             Step::Http { .. } => self.http(step),
             Step::Fetch { .. } => self.fetch(step),
             Step::Response { .. } => self.response(step),
+            Step::Navigation { .. } => self.navigation_capture(step),
             Step::NoRequest { .. } => self.no_request(step),
             Step::Download { .. } => self.download(step),
             Step::Popup { .. } => self.popup(step),
@@ -4086,6 +4087,81 @@ impl Interp<'_, '_> {
             Err(error @ PageError::ResponseUnmatched(_)) => {
                 self.failed(error, &info, detail, started)
             }
+            Err(error) => self.failed(error, &strict, detail, started),
+        }
+    }
+
+    /// `navigation`: arm a request watch, run the children, then take
+    /// the first main-document request that matches the pattern, which
+    /// is how a click on a `mailto:` link, handed to another
+    /// application, is seen. It binds the URL.
+    fn navigation_capture(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let Step::Navigation {
+            pattern, children, ..
+        } = step
+        else {
+            return Ok(Flow::Next);
+        };
+        let started = Instant::now();
+        let info = info(step);
+        let detail = self.detail(&info);
+        self.ensure_open()?;
+        let pattern = match self.interp(pattern) {
+            Ok(pattern) => pattern,
+            Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
+        };
+        let strict = Info {
+            optional: false,
+            ..info.clone()
+        };
+        if let Err(error) = self.driver.arm_requests() {
+            return self.failed(error, &strict, detail, started);
+        }
+        let flow = self.sequence(children);
+        if !matches!(flow, Ok(Flow::Next)) {
+            return flow;
+        }
+        let timeout = self.step_bound(&info);
+        match self
+            .driver
+            .watch_requests(&pattern, None, Some("document"), timeout)
+        {
+            Ok(Some(request)) => {
+                let mut detail = detail;
+                detail.observed = Some(request.url.clone());
+                if let Some(into) = info.capture.as_deref() {
+                    detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
+                    let source = info.secret.then_some(SecretSource::Capture);
+                    let value = Val::Scalar(Scalar::Str(request.url));
+                    if let Some(why) = source.and_then(|_| below_floor(into, &value)) {
+                        detail.capture = None;
+                        return self.short_secret(detail, &info, started, why);
+                    }
+                    self.bind(into, value, source);
+                }
+                detail.duration_ms = Some(elapsed_ms(started));
+                let reporting = info.show != SchemaShow::None;
+                if reporting {
+                    detail.show = Some(show_report(info.show));
+                }
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if reporting {
+                    record = record.reporting();
+                }
+                self.record(record);
+                Ok(Flow::Next)
+            }
+            // No main-document request matched within the bound: the
+            // verb's own miss, as a popup that never opened is.
+            Ok(None) => self.failed(
+                PageError::TimedOut(
+                    format!("a navigation to {pattern}"),
+                    timeout.as_millis() as u64,
+                ),
+                &info,
+                detail,
+                started,
+            ),
             Err(error) => self.failed(error, &strict, detail, started),
         }
     }
@@ -7163,6 +7239,7 @@ fn site_of(step: &Step) -> &Site {
         | Step::Http { site, .. }
         | Step::Fetch { site, .. }
         | Step::Response { site, .. }
+        | Step::Navigation { site, .. }
         | Step::NoRequest { site, .. }
         | Step::Download { site, .. }
         | Step::Popup { site, .. }
@@ -7261,6 +7338,7 @@ fn name_of(step: &Step) -> &str {
         Step::Http { .. } => "http",
         Step::Fetch { .. } => "fetch",
         Step::Response { .. } => "response",
+        Step::Navigation { .. } => "navigation",
         Step::NoRequest { .. } => "expect-no-request",
         Step::Download { .. } => "download",
         Step::Popup { .. } => "popup",
@@ -7411,6 +7489,7 @@ fn label_of(step: &Step) -> Option<&str> {
         | Step::Http { label, .. }
         | Step::Fetch { label, .. }
         | Step::Response { label, .. }
+        | Step::Navigation { label, .. }
         | Step::NoRequest { label, .. }
         | Step::Download { label, .. }
         | Step::Popup { label, .. }
@@ -7487,6 +7566,7 @@ fn optional_of(step: &Step) -> bool {
         | Step::ConsoleRead { optional, .. }
         | Step::Http { optional, .. }
         | Step::Response { optional, .. }
+        | Step::Navigation { optional, .. }
         | Step::Download { optional, .. }
         | Step::StorageRead { optional, .. }
         | Step::CookiesRead { optional, .. }
@@ -7541,6 +7621,7 @@ fn timeout_of(step: &Step) -> Option<u64> {
         | Step::Http { timeout_ms, .. }
         | Step::Fetch { timeout_ms, .. }
         | Step::Response { timeout_ms, .. }
+        | Step::Navigation { timeout_ms, .. }
         | Step::Download { timeout_ms, .. }
         | Step::Popup { timeout_ms, .. }
         | Step::StorageRead { timeout_ms, .. }
@@ -7574,6 +7655,7 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::Eval { capture, .. }
         | Step::Http { capture, .. }
         | Step::Response { capture, .. }
+        | Step::Navigation { capture, .. }
         | Step::Download { capture, .. }
         | Step::StorageRead { capture, .. }
         | Step::CookiesRead { capture, .. }
@@ -7615,6 +7697,7 @@ fn secret_of(step: &Step) -> bool {
         | Step::Eval { secret, .. }
         | Step::Http { secret, .. }
         | Step::Response { secret, .. }
+        | Step::Navigation { secret, .. }
         | Step::Download { secret, .. }
         | Step::StorageRead { secret, .. }
         | Step::CookiesRead { secret, .. }
@@ -7648,6 +7731,7 @@ fn show_of(step: &Step) -> SchemaShow {
         | Step::Eval { show, .. }
         | Step::Http { show, .. }
         | Step::Response { show, .. }
+        | Step::Navigation { show, .. }
         | Step::Download { show, .. }
         | Step::StorageRead { show, .. }
         | Step::CookiesRead { show, .. }

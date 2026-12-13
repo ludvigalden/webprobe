@@ -28,6 +28,10 @@ pub(crate) const NODES: &[NodeShape] = &[
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .container()
         .ty("Response"),
+    NodeShape::new("navigation")
+        .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
+        .container()
+        .ty("Navigation"),
     NodeShape::new("expect-no-request")
         .under(PAGE_GROUP_IF_ELSE_EACH_REPEAT_FRAGMENT_IN_FRAME_MATRIX_PARENTS)
         .container()

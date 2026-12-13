@@ -1,0 +1,34 @@
+// `navigation "<pattern>" as=name { steps }` binds the URL of the first
+// main-document request its steps made that matches the glob: an
+// ordinary link whose document loads, and a link the browser hands to
+// another application (`mailto:`, `tel:`), which loads no page and
+// leaves the document where it was. Headless chromium takes no later
+// pointer click on a navigating link after one that launched an external
+// protocol, so the page link is captured first and the page is loaded
+// again before the second external link.
+probe "navigation" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "mailto.html"
+        navigation "**/child.html*" as=doc timeout-ms=5000 {
+            click "css=#doc"
+        }
+        expect "${doc}" ends-with "/child.html?via=doc" label="a page link's document request was captured"
+        back
+        navigation "mailto:**" as=mail timeout-ms=5000 {
+            click "css=#mail"
+        }
+        expect "${mail}" eq "mailto:hello@example.com?subject=Hi%20there" \
+                label="the mailto link's target was captured"
+        expect "${mail}" starts-with "mailto:hello@" label="the address is the contact's"
+        title as=still
+        expect "${still}" eq "mailto" label="an external link leaves the page where it was"
+        goto "mailto.html"
+        navigation "tel:*" as=call timeout-ms=5000 {
+            click "css=#call"
+        }
+        expect "${call}" eq "tel:+46701234567" label="the tel link's target was captured"
+    }
+}

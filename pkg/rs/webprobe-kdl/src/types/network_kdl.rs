@@ -74,6 +74,19 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct Navigation {
+        "label" => label: ::core::option::Option<Label>,
+        "optional" => optional: bool,
+        "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
+        "as" => r#as: ::core::option::Option<VarName>,
+        "secret" => secret: bool,
+        "show" => show: Show,
+        "pattern" => pattern: Template,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct ExpectNoRequest {
         "label" => label: ::core::option::Option<Label>,
         "pattern" => pattern: Template,
@@ -103,6 +116,7 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Redirect as ::kdlith_engine::Shaped>::SHAPE,
     <Fetch as ::kdlith_engine::Shaped>::SHAPE,
     <Response as ::kdlith_engine::Shaped>::SHAPE,
+    <Navigation as ::kdlith_engine::Shaped>::SHAPE,
     <ExpectNoRequest as ::kdlith_engine::Shaped>::SHAPE,
     <RequestType as ::kdlith_engine::Shaped>::SHAPE,
 ];

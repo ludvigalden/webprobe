@@ -661,6 +661,19 @@ pub enum Step {
         timezone: Option<String>,
         text_zoom: Option<u64>,
     },
+    /// `navigation "<pattern>"`: run its children, then bind the URL of
+    /// the first main-document request they sent that matches.
+    Navigation {
+        site: Site,
+        label: Option<String>,
+        optional: bool,
+        timeout_ms: Option<u64>,
+        capture: Option<String>,
+        secret: bool,
+        show: Show,
+        pattern: String,
+        children: Vec<Step>,
+    },
     /// `download`: run its children, then take the download they began.
     Download {
         site: Site,
@@ -979,6 +992,7 @@ impl Step {
             | Step::RetryUntil { children, .. }
             | Step::InFrame { children, .. }
             | Step::Response { children, .. }
+            | Step::Navigation { children, .. }
             | Step::NoRequest { children, .. }
             | Step::Download { children, .. }
             | Step::Popup { children, .. } => Some(children),
@@ -1374,6 +1388,7 @@ const EXECUTORS: &[&str] = &[
     "http",
     "fetch",
     "response",
+    "navigation",
     "expect-no-request",
     // Escape hatches.
     "eval",
@@ -2397,6 +2412,23 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             method: prop_text(lowering.forest.node(at), "method"),
             kind: prop_text(lowering.forest.node(at), "type"),
             within_ms: prop_u64(lowering, at, "within-ms").unwrap_or(NO_REQUEST_WINDOW_MS),
+            children: children(lowering, at),
+        },
+        ("navigation", _) => Step::Navigation {
+            site,
+            label: prop_label(lowering, at),
+            optional: prop_bool(lowering, at, "optional"),
+            timeout_ms: prop_u64(lowering, at, "timeout-ms"),
+            capture: prop_text(lowering.forest.node(at), "as"),
+            secret: prop_bool(lowering, at, "secret"),
+            show: show_of_node(lowering, at),
+            pattern: lowering
+                .forest
+                .node(at)
+                .arg(0)
+                .and_then(Scalar::text)
+                .map(str::to_owned)
+                .unwrap_or_default(),
             children: children(lowering, at),
         },
         ("response", _) => Step::Response {
