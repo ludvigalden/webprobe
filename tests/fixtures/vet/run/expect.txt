@@ -40,6 +40,7 @@ granted-sigterm        143   -      doc=light.kdl verb=run light=stub signal=TER
 ledger-is-file         4     -      doc=light.kdl verb=run ledger=file granted=no outcome=none runs=0 stderr="ledger-unusable"
 ledger-relative        4     -      doc=light.kdl verb=run ledger=relative granted=no outcome=none runs=0 stderr="ledger-override-invalid"
 ledger-id-reused       4     -      doc=light.kdl verb=run ledger=reused granted=no outcome=none runs=0 stderr="id-reuse"
+budget-share-invalid   4     -      doc=light.kdl verb=run light=stub env=WEBPROBE_BUDGET_CPU_PERCENT=abc granted=no outcome=none stderr="budget-override-invalid"
 
 # The interaction boundary. A full-only verb over a stand-in whose
 # version line names the verified light build: the plan accepts the

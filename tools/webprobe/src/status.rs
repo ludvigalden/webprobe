@@ -3,7 +3,7 @@
 //! answer rides the verdict, printed before any non-zero exit.
 
 use clap::Args;
-use webprobe_lease::{BUDGET_CPU_PERCENT, BUDGET_MEMORY_PERCENT, LearnState, Probed, Survey};
+use webprobe_lease::{LearnState, Probed, Survey};
 use webprobe_report::{Exit, Format, Value, VerdictRecord};
 
 use crate::interrupt::Shared;
@@ -193,8 +193,8 @@ fn answer() -> crate::Vetted {
             };
             lines.push(format!(
                 "budget {}% of host memory and {}% of host CPU, {} MiB and {} mc; psi mem {} cpu {}",
-                BUDGET_MEMORY_PERCENT,
-                BUDGET_CPU_PERCENT,
+                probe.shares.memory_percent,
+                probe.shares.cpu_percent,
                 a.budget.memory_bytes >> 20,
                 a.budget.millicores,
                 a.mem_full_avg10,

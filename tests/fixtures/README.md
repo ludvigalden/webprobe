@@ -322,7 +322,9 @@ policy into the browser's private mount namespace and leases; a light
 run presenting one stays refused at vet. A refusal never leases, a queue timeout exits 4
 `lease-timeout`, a bad `--lease-timeout` is usage, and a ledger that
 is a file, a relative override or a log with a reused id stops the run
-with exit 4 `ledger-unusable`, `ledger-override-invalid` or `id-reuse`. SIGINT and
+with exit 4 `ledger-unusable`, `ledger-override-invalid` or `id-reuse`, as a
+budget share override that is not a percentage stops it with exit 4
+`budget-override-invalid`. SIGINT and
 SIGTERM while queued exit 130 and 143 with the ticket record gone and
 its lock kept; while granted (held at the `queue granted` line, which
 is written only once the grant and its scope stand) they exit 130 and
@@ -848,7 +850,12 @@ only the reported reading, never an admission input; one fenced round
 from a second process takes exactly one probe (one fencestats line,
 also when the probe refuses); and one probe of the live host is checked
 against an independent `MemTotal` read and `sched_getaffinity`, and its
-values are printed.
+values are printed. `budget.txt` drives the budget share overrides: each
+row probes `base/` in a child whose environment holds only the row's
+`WEBPROBE_BUDGET_CPU_PERCENT` and `WEBPROBE_BUDGET_MEMORY_PERCENT`, and
+either lists the budget and shares or refuses `budget-override-invalid`
+naming the variable with no fenced body run (0, 101, empty, a sign, a
+fraction, a percent sign, a word, a number past u64).
 
 `lease/admit/` drives admission. Each row of `expect.txt` copies
 `lease/probe/base`, adjusts it (`MemAvailable`, memory pressure, the

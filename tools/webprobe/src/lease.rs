@@ -20,6 +20,7 @@ use crate::interrupt::{self, Run, Shared};
 /// holds every lease spelling to exactly one of the table or this list.
 pub(crate) const UNCODED: &[&str] = &[
     "ledger-override-invalid",
+    "budget-override-invalid",
     "ledger-fence-timeout",
     "lock-held",
     "ledger-never-unlink",
