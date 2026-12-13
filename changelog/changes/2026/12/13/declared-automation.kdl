@@ -1,0 +1,21 @@
+change declared-automation {
+    summary "Breaking: --declared-automation replaces the flag's earlier name"
+    category breaking
+    impact public
+    touches "@repo" "context" "context.internal" "pkg/rs/driver" "pkg/rs/plan" \
+            "pkg/rs/solver" "tools/webprobe" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-solver-fixtures"
+    commit "38ea5bc9f66dface0b09666f8198a5127c0258da"
+    detail """
+        Breaking. `run` and `session` take `--declared-automation`, off by default and left out
+        of the help listing. When it is on, webprobe makes clear to the site's owner that it is
+        automation and follows the owner's instructions for automation. It replaces the flag's
+        earlier name, which is refused as an unknown argument and has no alias: the callers in
+        the other repositories are changed in the same round. How a browser presents automation
+        is read from one named predicate in the solver crate, where it was derived three ways;
+        every existing case gives the same result as before. The step's log lines begin
+        `solving:`, and the key is bound as `solving-key`. The author-guidance note on load and
+        scope is retired with the links to it, and the documents that restated the switch follow
+        the new wording. No release is cut.
+        """
+}
