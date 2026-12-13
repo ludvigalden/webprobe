@@ -1,0 +1,29 @@
+// A click's `modifiers` are the modifier keys held for it: a bare name,
+// or several joined with `+`, reach the page's own click event as
+// ctrlKey, metaKey, shiftKey and altKey (in that order below).
+probe "click-modifiers" {
+    class full
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    page {
+        goto "modclick.html"
+        click "css=#keys"
+        text "css=#status" as=none
+        expect "${none}" eq "0000" label="a plain click holds no modifier"
+        click "css=#keys" {
+            modifiers "Control"
+        }
+        text "css=#status" as=ctrl
+        expect "${ctrl}" eq "1000" label="a bare Control is held"
+        click "css=#keys" {
+            modifiers "Meta+Shift"
+        }
+        text "css=#status" as=meta-shift
+        expect "${meta-shift}" eq "0110" label="a Meta+Shift chord holds both"
+        click "css=#keys" {
+            modifiers "Alt"
+        }
+        text "css=#status" as=alt
+        expect "${alt}" eq "0001" label="a bare Alt is held"
+    }
+}

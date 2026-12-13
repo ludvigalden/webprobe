@@ -324,6 +324,12 @@ popup "tab" {
 }
 ```
 
+A click's `modifiers` name the keys held for it: a bare `Control`,
+`Shift`, `Alt` or `Meta`, or several joined with `+` (`Meta+Shift`);
+they reach the page's own click event as `ctrlKey`, `metaKey`,
+`shiftKey` and `altKey`. Modifiers are full-only (see
+`browser_classes.md`).
+
 On Linux and Windows chromium a held Ctrl opens the tab (and a held
 Shift opens a window, bound the same way); a held Meta opens one only
 where Meta is the platform's command key, so a Meta-click is not a way

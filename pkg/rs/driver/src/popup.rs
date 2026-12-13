@@ -71,7 +71,15 @@ fn release(
         let paused = params.get("waitingForDebugger").and_then(Json::as_bool) == Some(true);
         let theirs = match field("openerId") {
             Some(id) if !id.is_empty() => id == opener,
-            _ => context.is_some() && field("browserContextId") == context,
+            // Auto-attach also reports the pages that already exist, and
+            // those are not paused: only a page created since the block
+            // armed waits for the debugger.
+            _ => {
+                paused
+                    && context.is_some()
+                    && field("browserContextId") == context
+                    && field("targetId") != Some(opener)
+            }
         };
         if !bound && field("type") == Some("page") && theirs {
             bound = true;

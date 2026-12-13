@@ -60,7 +60,7 @@ impl CdpPage {
             Button::Middle => "middle",
             _ => "right",
         };
-        let bits = modifier_bits(modifiers)?;
+        let bits = click_modifier_bits(modifiers)?;
         // One press/release pair per click, the Nth carrying clickCount
         // N: a double click is two events, not one event with detail 2.
         for at in 1..=count.max(1) {
@@ -207,6 +207,27 @@ fn chord_bits(chord: &str) -> Result<i64, PageError> {
             "Meta" => 4,
             "Shift" => 8,
             other => return Err(PageError::KeyUnknown(other.to_owned())),
+        };
+    }
+    Ok(bits)
+}
+
+/// The CDP modifier bits a click's `modifiers` name. A chord of a key
+/// press is modifiers and then the key typed, but a click types no key,
+/// so every segment of a click's chord that names a modifier is held:
+/// `Control`, `Shift+Alt` and `Control+Click` all hold what they name.
+pub(crate) fn click_modifier_bits(modifiers: &[String]) -> Result<i64, PageError> {
+    let mut bits = 0i64;
+    for chord in modifiers {
+        let parts: Vec<&str> = chord.split('+').collect();
+        let last = parts.last().copied().unwrap_or_default();
+        bits |= chord_bits(chord)?;
+        bits |= match last {
+            "Alt" => 1,
+            "Control" => 2,
+            "Meta" => 4,
+            "Shift" => 8,
+            _ => 0,
         };
     }
     Ok(bits)

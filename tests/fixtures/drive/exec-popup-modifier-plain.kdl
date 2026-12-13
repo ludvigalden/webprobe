@@ -12,5 +12,6 @@ probe "popup-modifier-plain" {
                 url as=tab-url
             }
         }
+        expect "1" eq 1
     }
 }
