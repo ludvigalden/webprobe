@@ -199,8 +199,8 @@ pub(crate) struct RunPolicy {
     pub(crate) bail: bool,
     pub(crate) host_map: Vec<webprobe_driver::HostRule>,
     pub(crate) tls_hosts: Vec<String>,
-    /// What the launched browser solves challenges with: `None` when
-    /// blocks are respected.
+    /// The solving step the launched browser is given: `None` when
+    /// automation is declared.
     pub(crate) solver: Option<webprobe_driver::SolverLaunch>,
 }
 
@@ -302,9 +302,9 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
             return Exit::Usage;
         }
     };
-    // The CapSolver key is read once, here, and bound as a secret of
-    // the run; like `--set-env` values it reaches nothing but this
-    // process and the solver it drives.
+    // The key is read once, here, and bound as a secret of the run;
+    // like `--set-env` values it reaches nothing but this
+    // process and the step it drives.
     let key = match args.solver.key(shared) {
         Ok(key) => key,
         Err(message) => {
@@ -313,7 +313,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
             return Exit::Usage;
         }
     };
-    let solver = args.solver.launch(key);
+    let solver = args.solver.step(key);
     // The terminal is built once the key is bound, so its redaction
     // knows every secret of the run.
     let mut emitter = crate::terminal(

@@ -284,7 +284,7 @@ pub(super) fn challenge_asking(browser: &Browser, dir: &Path) -> Result<(), Stri
     if log.len() != 3
         || !log[0].contains(": attempt 1 for ")
         || !log[1].contains(": attempt 2 for ")
-        || log[2] != format!("capsolver: {stop}")
+        || log[2] != format!("solving: {stop}")
     {
         return Err(format!(
             "the log is {log:?}, not a line per attempt and one stop line"
@@ -328,7 +328,7 @@ fn marker(page: &mut CdpPage, url: &str) -> Result<String, String> {
 
 /// The automation marker on a real chromium: `navigator.webdriver` is
 /// `undefined` with the solver armed, as the launch switch and the init
-/// script make it, and `true` under `--respect-blocks`, where neither
+/// script make it, and `true` with automation declared, where neither
 /// is applied.
 pub(super) fn webdriver_marker(browser: &Browser, dir: &Path) -> Result<(), String> {
     let vendor = vendor();
@@ -341,13 +341,13 @@ pub(super) fn webdriver_marker(browser: &Browser, dir: &Path) -> Result<(), Stri
             "with the solver armed navigator.webdriver reads {armed}"
         ));
     }
-    // Under --respect-blocks: the launch reports the browser as
+    // With automation declared: the launch reports the browser as
     // automated and no solver is armed.
     let (grant, scope) = granted(dir, Class::Full)?;
     let home = home(dir)?;
     // Its own profile: the first launch's still names its debug port.
-    let respected = (|| -> Result<String, String> {
-        let profile = home.join("profile-respected");
+    let declared = (|| -> Result<String, String> {
+        let profile = home.join("profile-declared");
         let mut cfg = launch_cfg(browser, &home, &profile);
         cfg.automation_reported = true;
         let who = identity(&grant, browser)?;
@@ -369,7 +369,7 @@ pub(super) fn webdriver_marker(browser: &Browser, dir: &Path) -> Result<(), Stri
     })();
     let count = witnessed(&grant)?;
     let release = grant.release(&mut |_| {});
-    let marker = respected?;
+    let marker = declared?;
     release.map_err(|e| format!("the release: {e}"))?;
     if scope.exists() {
         return Err(format!("scope {} outlived the release", scope.display()));
@@ -378,12 +378,12 @@ pub(super) fn webdriver_marker(browser: &Browser, dir: &Path) -> Result<(), Stri
     drop(pages);
     if marker != "[\"boolean\",true]" {
         return Err(format!(
-            "under --respect-blocks navigator.webdriver reads {marker}"
+            "with automation declared navigator.webdriver reads {marker}"
         ));
     }
     println!(
-        "  solver: navigator.webdriver is undefined with the launch unmasked, true under \
-         --respect-blocks; {count} pid(s) in scope"
+        "  solver: navigator.webdriver is undefined with the launch unmasked, true with \
+         automation declared; {count} pid(s) in scope"
     );
     Ok(())
 }

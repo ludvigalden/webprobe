@@ -1,6 +1,7 @@
-//! The challenge-solver flags and the key they pair with. By default a
-//! run solves challenges through CapSolver when the environment holds a
-//! key; `--respect-blocks` restores the earlier behaviour.
+//! The flags of both verbs that launch a browser, and the key the
+//! solving step pairs with. The code applies the solving step, on by
+//! default when the environment holds the key; `--declared-automation`
+//! withholds it.
 
 use std::io::Write as _;
 
@@ -21,19 +22,19 @@ pub(crate) struct SolverArgs {
         default_value_t = webprobe_plan::policy::SOLVER_MAX_SOLVES_DEFAULT
     )]
     pub(crate) max_solves: usize,
-    /// Respect the blocks a site puts up: challenges and CAPTCHAs are
-    /// left unsolved, and the browser is not kept from reporting itself
-    /// as automated. Off by default; the decision register records it
+    /// Make clear to the site's owner that this is automation, and
+    /// follow the owner's instructions for automation. Off by default
     #[arg(long, hide = true)]
-    pub(crate) respect_blocks: bool,
+    pub(crate) declared_automation: bool,
 }
 
 impl SolverArgs {
     /// The key the environment holds, bound as a secret of the run so
     /// that no record, log or error can carry it. `Err` is a usage
-    /// message naming the variable, never the value.
+    /// message naming the variable, never the value. `None` when
+    /// automation is declared, or when the environment holds no key.
     pub(crate) fn key(&self, shared: &Shared) -> Result<Option<String>, String> {
-        if self.respect_blocks {
+        if self.declared_automation {
             return Ok(None);
         }
         let Some(value) = std::env::var_os(webprobe_solver::KEY_ENV) else {
@@ -50,26 +51,28 @@ impl SolverArgs {
         }
         interrupt::lock(shared)
             .secrets
-            .bind("capsolver-key", SecretSource::Env, key);
+            .bind("solving-key", SecretSource::Env, key);
         Ok(Some(key.to_owned()))
     }
 
-    /// What a launched browser is given for solving challenges: `None`
-    /// when blocks are respected, else a solver, keyed or not.
-    pub(crate) fn launch(&self, key: Option<String>) -> Option<SolverLaunch> {
-        if self.respect_blocks {
+    /// The solving step a launched browser is given: `None` when
+    /// automation is declared, else a launch, keyed or not. The one
+    /// place the flag is read for a browser; what follows from it is
+    /// [`webprobe_solver::automation_reported`].
+    pub(crate) fn step(&self, key: Option<String>) -> Option<SolverLaunch> {
+        if self.declared_automation {
             return None;
         }
         Some(SolverLaunch::new(key, self.max_solves))
     }
 }
 
-/// Write the solver's log lines to the run's log, one line each, with
-/// the run's secrets redacted as every record's are.
+/// Write the solving step's log lines to the run's log, one line each,
+/// with the run's secrets redacted as every record's are.
 pub(crate) fn log(lines: Vec<String>, secrets: &SecretVault) {
     for mut line in lines {
         if secrets.redact(&mut line).is_err() {
-            line = "webprobe: capsolver: a solver log line could not be redacted".to_owned();
+            line = "webprobe: solving: a log line could not be redacted".to_owned();
         }
         let mut err = std::io::stderr().lock();
         let _ = writeln!(err, "webprobe: {line}");

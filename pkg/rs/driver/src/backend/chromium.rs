@@ -68,8 +68,8 @@ pub(crate) fn argv(
     }
     // Ported from fetchx: this launch answers navigator.webdriver true
     // without the switch (drive case solver-webdriver-marker); the
-    // switch turns Blink's AutomationControlled off. A respected block
-    // gets neither it nor challenge.rs's patch.
+    // switch turns Blink's AutomationControlled off. A launch that
+    // reports automation gets neither it nor challenge.rs's patch.
     if !automation_reported {
         argv.push("--disable-blink-features=AutomationControlled".to_owned());
     }

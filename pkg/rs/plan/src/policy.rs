@@ -43,10 +43,9 @@ pub const CAPTURE_MIN_BYTES_MAX: u64 = 1_048_576;
 pub const BROWSER_LOG_MAX_BYTES: u64 = 256 * 1024;
 
 /// How many solves one process starts at most when the caller names no
-/// ceiling (`--max-solves`). Small on purpose: at CapSolver's list
-/// prices ($0.80 to $1.20 per thousand solves) five cost at most
-/// six-tenths of a cent, and a site that needs more than this is not
-/// being solved, it is asking again. `0` sends nothing, ever.
+/// ceiling (`--max-solves`). Small on purpose: each one is spent, and a
+/// site that needs more than this is not being solved, it is asking
+/// again. `0` sends nothing, ever.
 pub const SOLVER_MAX_SOLVES_DEFAULT: usize = 5;
 
 /// The most solve attempts one host gets in a process, however they are
@@ -60,11 +59,11 @@ pub const SOLVER_TARGET_ATTEMPTS: usize = 2;
 pub const SOLVER_REPEATS_ALLOWED: usize = 1;
 
 /// How often the solver's result is polled, in milliseconds: the
-/// vendor's own samples poll every second, and a solve takes it one to
+/// service's own samples poll every second, and a solve takes it one to
 /// twenty seconds by its account.
 pub const SOLVER_POLL_MS: u64 = 1000;
 
-/// How long one request to the solver's vendor may take, in
+/// How long one request to the solving service may take, in
 /// milliseconds.
 pub const SOLVER_REQUEST_TIMEOUT_MS: u64 = 30_000;
 

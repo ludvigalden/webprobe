@@ -4,8 +4,8 @@ title: webprobe - Extraction
 description: >-
   Scraping and content extraction with webprobe documents: text,
   attribute and list reads, list-to-detail loops, counting and absent
-  targets, light-class choice, rendering-model detection, and
-  politeness. `webprobe run` executes these documents on both classes.
+  targets, light-class choice and rendering-model detection.
+  `webprobe run` executes these documents on both classes.
 packages:
   add:
     - scraping

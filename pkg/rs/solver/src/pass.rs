@@ -5,13 +5,14 @@
 use std::time::{Duration, Instant};
 
 use crate::TARGET_ATTEMPTS;
-use crate::capsolver::{Client, Solution, Task};
 use crate::ledger::{Kind, Ledger, Stop, Target};
+use crate::service::{Client, Solution, Task};
 
 /// What a launched browser is given for solving challenges: whether the
-/// environment holds a CapSolver key, the per-process ceiling, the
-/// client (absent when no key is held) and the proxy the browser
-/// process runs through, when the run declared one.
+/// environment holds the key, the per-process ceiling, the client
+/// (absent when no key is held) and the proxy the browser process runs
+/// through, when the run declared one. A browser launched without one
+/// reports itself as automation ([`crate::automation_reported`]).
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct SolverLaunch {
@@ -61,7 +62,7 @@ impl Found {
     }
 }
 
-/// The solving state of one launched browser: its ledger, the vendor
+/// The solving state of one launched browser: its ledger, the service
 /// client, and the lines the tool's log takes.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -69,6 +70,9 @@ pub struct Solver {
     ledger: Ledger,
     client: Option<Client>,
     proxy: Option<String>,
+    /// The launch this browser was given, kept so that what it decides
+    /// for the browser is read from one place.
+    launch: SolverLaunch,
     pub log: Vec<String>,
 }
 
@@ -92,13 +96,19 @@ impl Solver {
         let keyed = launch.keyed && launch.client.is_some();
         Self {
             ledger: Ledger::new(keyed, launch.max_solves),
-            client: launch.client,
-            proxy: launch.proxy,
+            client: launch.client.clone(),
+            proxy: launch.proxy.clone(),
+            launch,
             log: Vec::new(),
         }
     }
 
-    /// Whether a CapSolver key is held.
+    /// The launch this browser was given.
+    pub fn launch(&self) -> &SolverLaunch {
+        &self.launch
+    }
+
+    /// Whether a key is held.
     pub fn keyed(&self) -> bool {
         self.ledger.keyed()
     }
@@ -117,7 +127,7 @@ impl Solver {
     /// error when the challenge blocks the page. A widget is the real
     /// page's own: the navigation stands.
     fn stop<E: From<Stop>>(&mut self, stop: Stop, blocking: bool) -> Result<(), E> {
-        self.log.push(format!("capsolver: {stop}"));
+        self.log.push(format!("solving: {stop}"));
         if blocking {
             return Err(stop.into());
         }
@@ -175,8 +185,8 @@ impl Solver {
                             unsolvable(
                                 &host,
                                 kind,
-                                "CapSolver solves the Cloudflare challenge page only through a \
-                                 proxy, since the clearance it returns is bound to the proxy's \
+                                "the Cloudflare challenge page is solved only through a proxy, \
+                                 since the clearance a solve returns is bound to the proxy's \
                                  address, and this browser was launched without one; a \
                                  document's `proxy` has it solved, and a session's browser \
                                  cannot be given one",
@@ -186,12 +196,12 @@ impl Solver {
                     };
                     site.challenge_task(&found, &proxy)?
                 }
-                Kind::Hcaptcha => {
+                Kind::HWidget => {
                     return self.stop(
                         unsolvable(
                             &host,
                             kind,
-                            "CapSolver's documentation lists no task that solves hCaptcha",
+                            "the solving service takes no task for this kind of widget",
                         ),
                         blocking,
                     );
@@ -200,7 +210,7 @@ impl Solver {
                     website_url: found.url.clone(),
                     website_key: found.sitekey.clone(),
                 },
-                Kind::RecaptchaV2 if !found.sitekey.is_empty() => Task::RecaptchaV2 {
+                Kind::GWidget if !found.sitekey.is_empty() => Task::GWidget {
                     website_url: found.url.clone(),
                     website_key: found.sitekey.clone(),
                 },
@@ -267,7 +277,7 @@ impl Solver {
             (solved, self.ledger.spent(), self.ledger.max_solves())
         };
         let head = format!(
-            "capsolver: solve {index} of at most {max_solves}: attempt {attempt} for {host}: {}",
+            "solving: solve {index} of at most {max_solves}: attempt {attempt} for {host}: {}",
             kind.noun()
         );
         let solved = match solved {
@@ -299,7 +309,7 @@ impl Solver {
     }
 }
 
-/// The stop for a challenge no documented task can solve here.
+/// The stop for a challenge no task can solve here.
 fn unsolvable(host: &str, kind: Kind, why: &str) -> Stop {
     Stop::Unsolvable {
         host: host.to_owned(),
