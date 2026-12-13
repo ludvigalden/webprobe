@@ -1,0 +1,11 @@
+// A path through a scalar fits no value, which is no absence: the
+// default does not absorb it.
+probe "default-not-absence" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=m
+        let deep "${m.json.present.deeper}" default="x"
+        expect "${deep}" eq "x"
+    }
+}

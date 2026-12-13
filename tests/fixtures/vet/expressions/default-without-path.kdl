@@ -1,0 +1,8 @@
+// A default needs a reference that can name an absent entry.
+probe "default-without-path" {
+    class light
+    page {
+        let plain "text" default="other"
+        expect "${plain}" eq "text"
+    }
+}

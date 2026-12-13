@@ -767,6 +767,9 @@ pub enum Step {
         value: Value,
         secret: bool,
         optional: bool,
+        /// Bound instead of `value` when a reference in it names an
+        /// entry the data lacks; never for an unbound name or a null.
+        default: Option<Value>,
         persist: bool,
     },
     ConstFrom {
@@ -2219,6 +2222,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
             value: let_.value.clone(),
             secret: let_.secret,
             optional: let_.optional,
+            default: let_.default.clone(),
             persist: name == "set",
         },
         ("const-from", Some(Item::ConstFrom(from))) => Step::ConstFrom {

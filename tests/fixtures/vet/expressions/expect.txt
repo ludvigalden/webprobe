@@ -24,3 +24,16 @@ json-path-bare-literal.kdl     2    host-read-unmatched
 json-path-not-array.kdl        2    host-read-unmatched
 json-path-absent.kdl           2    host-read-unmatched
 json-path-run-only.kdl         2    host-path-unresolved
+
+#
+# `let NAME "${ref.path}" default=LITERAL` (and `set`) binds the default
+# when a reference in the value names an entry the data lacks: an absent
+# key, a missing index, in any of the value's references. A name nothing
+# bound, a path through a scalar and an explicit null are not absences:
+# a null is bound as null, never replaced.
+default-absent                 0    -                     doc=default-absent.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+default-null                   0    -                     doc=default-null.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+default-null-replaced          1    -                     doc=default-null-replaced.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+default-not-absence            3    unset-variable        args="run --format ndjson" doc=default-not-absence.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+default-without-path.kdl       2    optional-not-applicable
+default-secret.kdl             2    secret-literal

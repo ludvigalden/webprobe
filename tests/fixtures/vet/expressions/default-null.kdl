@@ -1,0 +1,12 @@
+// An explicit null is a value the data holds: it is bound as null, and
+// the default does not replace it. `eq #null` tells it from a default.
+probe "default-null" {
+    class light
+    param origin "http://127.0.0.1:9"
+    context site {
+        http GET "${origin}/site.json" as=m
+        let flag "${m.json.flag}" default="replaced"
+        expect "${flag}" eq #null label="null stays null"
+        expect "${flag}" ne "replaced"
+    }
+}
