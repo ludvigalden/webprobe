@@ -699,7 +699,7 @@ pub enum Step {
         mask: Vec<String>,
         animations: String,
     },
-    /// `pixels <image> sample|contrast|dominant`: a host-side read over
+    /// `pixels <image> sample|contrast|dominant|luminance`: a host-side read over
     /// a captured shot.
     Pixels {
         site: Site,
@@ -2662,6 +2662,7 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                 webprobe_kdl::types::PixelOp::Sample => "sample".to_owned(),
                 webprobe_kdl::types::PixelOp::Contrast => "contrast".to_owned(),
                 webprobe_kdl::types::PixelOp::Dominant => "dominant".to_owned(),
+                webprobe_kdl::types::PixelOp::Luminance => "luminance".to_owned(),
             },
             fg: pixels.fg.clone(),
             bg: pixels.bg.clone(),
