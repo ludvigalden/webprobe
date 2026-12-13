@@ -1,0 +1,11 @@
+release webprobe version="0.5.0" channel=stable {
+    summary "Text waits, history commit, luminance, captures"
+    paragraph """
+        Wait on an element's text; back and forward honour wait-until=commit; a \
+        Ctrl-click tab binds to popup and bare click modifiers are held; read a shot's \
+        relative luminance; capture a document navigation, mailto and tel included.
+        """
+    includes history-wait-until-commit navigation-capture pixels-luminance \
+            popup-modifier-click secret-holder-not-whole wait-text
+    sealed at="0f01456e422b7c7e669f8e15ed2c1fed42b7220b"
+}
