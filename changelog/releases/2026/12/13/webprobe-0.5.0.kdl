@@ -7,4 +7,5 @@ release webprobe version="0.5.0" channel=stable {
         """
     includes history-wait-until-commit navigation-capture pixels-luminance \
             popup-modifier-click secret-holder-not-whole wait-text
+    sealed at="0f01456e422b7c7e669f8e15ed2c1fed42b7220b"
 }
