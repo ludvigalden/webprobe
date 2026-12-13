@@ -78,3 +78,38 @@ pub(crate) fn json_select(text: &str, path: &str) -> Result<serde_json::Value, S
     }
     Ok(value)
 }
+
+/// The value a reference's path selects in a parsed document: `.field`
+/// steps over objects and `[index]` steps over arrays, as the run
+/// resolves the same path.
+pub(crate) fn select<'a>(
+    document: &'a serde_json::Value,
+    path: &str,
+) -> Result<&'a serde_json::Value, String> {
+    let mut value = document;
+    let mut rest = path;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('.') {
+            let end = after.find(['.', '[']).unwrap_or(after.len());
+            let field = &after[..end];
+            value = value
+                .get(field)
+                .ok_or_else(|| format!("the file holds no `{field}`"))?;
+            rest = &after[end..];
+        } else if let Some(after) = rest.strip_prefix('[') {
+            let end = after
+                .find(']')
+                .ok_or_else(|| format!("`{path}` opens an index it never closes"))?;
+            let at: usize = after[..end]
+                .parse()
+                .map_err(|_| format!("`{path}` indexes with a non-number"))?;
+            value = value
+                .get(at)
+                .ok_or_else(|| format!("the list holds fewer than {} values", at + 1))?;
+            rest = &after[end + 1..];
+        } else {
+            return Err(format!("`{rest}` is not a path step"));
+        }
+    }
+    Ok(value)
+}

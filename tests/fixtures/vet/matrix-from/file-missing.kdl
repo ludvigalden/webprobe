@@ -1,0 +1,11 @@
+// The file the axis reads is not there: refused at vet, as any host read.
+probe "file-missing" {
+    read-file "data/absent.json" format=json as=routes
+    matrix {
+        axis id from="${routes.ids}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

@@ -1,0 +1,11 @@
+// `from=` and literal values on one axis: one or the other.
+probe "both" {
+    read-file "data/routes.json" format=json as=routes
+    matrix {
+        axis id "x" from="${routes.ids}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

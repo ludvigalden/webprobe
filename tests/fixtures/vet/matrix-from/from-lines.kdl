@@ -1,0 +1,12 @@
+// A `format=lines` read is a list too: its four non-blank lines are the
+// cells.
+probe "from-lines" {
+    read-file "data/ids.txt" format=lines as=ids
+    matrix {
+        axis id from="${ids}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

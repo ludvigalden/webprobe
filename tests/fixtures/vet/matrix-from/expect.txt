@@ -1,0 +1,18 @@
+# A matrix axis may take its values from a host read vet performs:
+# `axis NAME from="${read.path}"`. Vet reads the file under the root,
+# fans the cells out and counts them against the loop ceiling; the run
+# takes the values from the same read. A value only the run can know is
+# refused.
+# case               exit  codes                options
+from-file.kdl         0    -                    stdout="3 loop iterations at most"
+from-two-axes.kdl     0    -                    stdout="4 loop iterations at most"
+from-lines.kdl        0    -                    stdout="4 loop iterations at most"
+from-const.kdl        0    -                    stdout="3 loop iterations at most"
+file-missing.kdl      2    host-file-missing
+not-array.kdl         2    host-read-unmatched
+not-scalar.kdl        2    host-read-unmatched
+empty.kdl             2    host-read-unmatched
+run-only.kdl          2    axis-not-literal
+both.kdl              2    axis-not-literal
+not-reference.kdl     2    axis-not-literal
+ceiling.kdl           2    loop-ceiling-exceeded

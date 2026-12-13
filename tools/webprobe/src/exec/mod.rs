@@ -16,7 +16,7 @@ use webprobe_kdl::Value as KdlValue;
 use webprobe_kdl::types::{ElementState, ExternalMode, GuardMode, Op, Show as SchemaShow};
 use webprobe_plan::policy::EVAL_TIMEOUT_MAX_MS;
 use webprobe_plan::{
-    Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb, cells,
+    Axis, Cond, ElementKind, Guards, History, Program, Site, Step, TargetVerb, cells,
     next_interpolation as next_reference,
 };
 use webprobe_report::{
@@ -5783,7 +5783,8 @@ impl Interp<'_, '_> {
             prefix = format!("{label}/");
         }
         let mut bailed = false;
-        for coords in cells(axes) {
+        let axes = self.axis_values(step, axes)?;
+        for coords in cells(&axes) {
             if bailed {
                 self.report
                     .add_cell(Cell::new(coords).skipped(SkipReason::Bail));
@@ -5809,6 +5810,45 @@ impl Interp<'_, '_> {
             }
         }
         Ok(Flow::Next)
+    }
+
+    /// A matrix's axes with the values of each `from=` axis filled in.
+    /// Vet read the file before the lease, counted the cells and kept the
+    /// read; the name this resolves is that read's own binding, so the
+    /// run fans out the cells vet counted. A miss is the plan and the
+    /// run disagreeing, never a document error.
+    fn axis_values(&self, step: &Step, axes: &[Axis]) -> Result<Vec<Axis>, Failure> {
+        let site = site_of(step);
+        let mut resolved = Vec::with_capacity(axes.len());
+        for axis in axes {
+            let mut axis = axis.clone();
+            if let Some(written) = &axis.from {
+                let disagree = |why: String| {
+                    Failure::infra(format!(
+                        "`axis {}` at line {} reads {written:?}, which vet resolved before the \
+                         lease: {why}",
+                        axis.name, site.line
+                    ))
+                };
+                let reference = next_reference(written, 0)
+                    .ok_or_else(|| disagree("it is not a reference".to_owned()))?;
+                let Val::List(rows) = self
+                    .resolve(reference.name, reference.path)
+                    .map_err(disagree)?
+                else {
+                    return Err(disagree("it is not a list".to_owned()));
+                };
+                axis.values = rows
+                    .iter()
+                    .map(|row| match row {
+                        Row::Item(scalar) => Ok(scalar.render()),
+                        Row::Record(_) => Err(disagree("a value is a record".to_owned())),
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+            resolved.push(axis);
+        }
+        Ok(resolved)
     }
 
     /// Whether any step of the cell at `index` failed or errored.

@@ -52,6 +52,7 @@ object_type! {
     exhaustive;
     pub struct Axis {
         "name" => name: VarName,
+        "from" => from: ::core::option::Option<Template>,
         "values" => values: ::std::vec::Vec<::kdlith_engine::ValueExpr>,
     }
 }

@@ -93,7 +93,7 @@ codes! {
     DeadAxis => "dead-axis",
         "a matrix axis that no step in the matrix reads";
     AxisNotLiteral => "axis-not-literal",
-        "a matrix axis value that is not a literal, so the cell set is not known before the lease";
+        "a matrix axis value that is neither a literal nor a `from=` reference to a host read vet performs, so the cell set is not known before the lease";
     IncludeInputMissing => "include-input-missing",
         "an `include` that does not supply a name the fragment reads";
     IncludeInputExtra => "include-input-extra",

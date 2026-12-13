@@ -1,0 +1,11 @@
+// `routes.name` selects a string, not a list: an axis takes a list.
+probe "not-array" {
+    read-file "data/routes.json" format=json as=routes
+    matrix {
+        axis id from="${routes.name}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

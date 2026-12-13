@@ -1123,7 +1123,13 @@ pub(crate) fn vet_document(
         Err(webprobe_vet::Fault::Infra(message)) => return Err(Failure::infra(message)),
         Err(fault) => return Err(Failure::infra(format!("vet: {fault:?}"))),
     };
-    let Some(webprobe_vet::Accepted { plan, hosts, .. }) = report.accepted else {
+    let Some(webprobe_vet::Accepted {
+        plan,
+        hosts,
+        loop_iterations,
+        ..
+    }) = report.accepted
+    else {
         if report
             .refusals
             .iter()
@@ -1146,16 +1152,17 @@ pub(crate) fn vet_document(
     if let Some(provenance) = interrupt::lock(shared).provenance.as_mut() {
         provenance.set_class(&class, source);
         provenance.set_purpose(plan.purpose().spelling());
-        provenance.set_loop_iterations(plan.loop_iterations());
+        provenance.set_loop_iterations(loop_iterations);
         provenance.add_host_files(host_files(&hosts));
     }
     let events = vec![Event::note(NoteKind::Class, format!("{class} ({source})"))];
     let mut verdict = VerdictRecord::new(Exit::Pass)
         .with_reason(format!(
-            "accepted: {} check sites, {} imports, wait cap {} ms",
+            "accepted: {} check sites, {} imports, wait cap {} ms, {} loop iterations at most",
             plan.check_sites(),
             plan.imports(),
-            plan.wait_cap_ms()
+            plan.wait_cap_ms(),
+            loop_iterations
         ))
         .with_field("verb", Value::str(verb))
         .with_field("runid", Value::str(runid.clone()))

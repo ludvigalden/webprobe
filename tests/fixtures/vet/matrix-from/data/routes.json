@@ -1,0 +1,7 @@
+{
+  "ids": ["home", "about", "pricing"],
+  "sizes": [320, 768],
+  "name": "site",
+  "records": [{"id": "home"}, {"id": "about"}],
+  "none": []
+}

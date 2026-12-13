@@ -411,6 +411,10 @@ pub struct Accepted {
     /// and positions as read, not placed): the sites the plan's steps
     /// carry, so the interpreter finds each step's read by its site.
     pub hosts: HostReads,
+    /// The worst-case iteration count of the document's nested loops:
+    /// the plan's, raised by the cells of a matrix whose axes took their
+    /// values from a host read, which only the host reads could count.
+    pub loop_iterations: u64,
 }
 
 impl std::fmt::Debug for Accepted {
@@ -596,9 +600,14 @@ pub fn vet(request: &VetRequest<'_>) -> Result<VetReport, Fault> {
         refusals.push(place.refusal(&refusal.site, refusal.code, &refusal.message));
     }
     if refusals.is_empty() {
+        let loop_iterations = plan.loop_iterations().max(pass.loop_iterations);
+        if let Some(facts) = report.facts.as_mut() {
+            facts.loop_iterations = loop_iterations;
+        }
         report.accepted = Some(Accepted {
             plan,
             hosts: pass.reads,
+            loop_iterations,
         });
     } else {
         report.refusals = refusals;

@@ -1,0 +1,11 @@
+// An empty list would make a matrix of no cell, which checks nothing.
+probe "empty" {
+    read-file "data/routes.json" format=json as=routes
+    matrix {
+        axis id from="${routes.none}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

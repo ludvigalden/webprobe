@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use webprobe_kdl::Value as KdlValue;
-use webprobe_plan::{Code, HostFs, Program, Site, Step, cells, next_interpolation};
+use webprobe_plan::policy::LOOP_ITERATIONS_MAX;
+use webprobe_plan::{Axis, Code, HostFs, Program, Site, Step, cells, next_interpolation};
 
 /// One file a host read took in: its path under the root and its digest.
 #[derive(Clone, Debug)]
@@ -168,6 +169,12 @@ pub struct HostRefusal {
 /// `None` when it is bound but only known once the run executes.
 type Known = BTreeMap<String, Option<String>>;
 
+/// The names a host read bound in the scope being walked, each with the
+/// value the read took, or `None` when the read was refused and said so:
+/// what a matrix axis `from=` may name. A name any other step binds is
+/// not here, since only the run knows what it holds.
+type Bound = BTreeMap<String, Option<HostValue>>;
+
 /// One host read the document makes: its verb, its site and the path
 /// it renders to under the root, whether or not it could be read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,7 +185,7 @@ pub struct HostNeed {
 }
 
 /// Everything one pass over a program's host reads found.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct HostPass {
     /// What was read.
     pub reads: HostReads,
@@ -187,6 +194,21 @@ pub struct HostPass {
     /// Every read that rendered to a path under the root, in program
     /// order, once per site and path.
     pub needs: Vec<HostNeed>,
+    /// The most iterations any nesting path of loops reaches through a
+    /// matrix whose axes take their values from a host read, which
+    /// lowering could not count; 1 when there is none.
+    pub loop_iterations: u64,
+}
+
+impl Default for HostPass {
+    fn default() -> Self {
+        HostPass {
+            reads: HostReads::default(),
+            refusals: Vec::new(),
+            needs: Vec::new(),
+            loop_iterations: 1,
+        }
+    }
 }
 
 /// Resolve and read every host read `program` holds under `root`,
@@ -220,6 +242,7 @@ pub fn pass(
         fs,
         root: fs.canonicalize(root).unwrap_or_else(|| root.to_path_buf()),
         found: HostPass::default(),
+        outer: 1,
     };
     let mut known = Known::new();
     for param in &program.params {
@@ -230,7 +253,7 @@ pub fn pass(
             .or_else(|| param.default.as_ref().and_then(literal));
         known.insert(param.name.clone(), value.filter(|_| !param.secret));
     }
-    pass.walk(&program.body, &mut known);
+    pass.walk(&program.body, &mut known, &mut Bound::new());
     pass.found
 }
 
@@ -238,10 +261,12 @@ struct Pass<'f> {
     fs: &'f dyn HostFs,
     root: PathBuf,
     found: HostPass,
+    /// The product of the loop bounds around the steps being walked.
+    outer: u64,
 }
 
 impl Pass<'_> {
-    fn walk(&mut self, steps: &[Step], known: &mut Known) {
+    fn walk(&mut self, steps: &[Step], known: &mut Known, bound: &mut Bound) {
         for step in steps {
             match step {
                 Step::Let {
@@ -254,20 +279,22 @@ impl Pass<'_> {
                         .filter(|_| !*secret)
                         .and_then(|text| render(&text, known).ok());
                     known.insert(name.clone(), rendered);
+                    bound.remove(name);
                 }
                 Step::ConstFrom { into, .. }
                 | Step::ReadFile { into, .. }
                 | Step::Glob { into, .. } => {
                     self.host(step, known);
+                    bound.insert(into.clone(), self.value_of(step, known));
                     known.insert(into.clone(), None);
                 }
                 Step::If {
                     then, otherwise, ..
                 } => {
                     let mut taken = known.clone();
-                    self.walk(then, &mut taken);
+                    self.walk(then, &mut taken, &mut bound.clone());
                     let mut untaken = known.clone();
-                    self.walk(otherwise, &mut untaken);
+                    self.walk(otherwise, &mut untaken, &mut bound.clone());
                     // A name both branches bound to one value keeps it;
                     // anything else is known only once the run decides.
                     for (name, value) in taken.iter().chain(untaken.iter()) {
@@ -276,13 +303,20 @@ impl Pass<'_> {
                     }
                 }
                 Step::Matrix { axes, children, .. } => {
-                    for cell in cells(axes) {
+                    let Some(axes) = self.axes(axes, bound) else {
+                        continue;
+                    };
+                    let cells = cells(&axes);
+                    let outer = self.outer;
+                    self.outer = outer.saturating_mul(cells.len() as u64);
+                    for cell in cells {
                         let mut inner = known.clone();
                         for (name, value) in cell {
                             inner.insert(name, Some(value));
                         }
-                        self.walk(children, &mut inner);
+                        self.walk(children, &mut inner, &mut bound.clone());
                     }
+                    self.outer = outer;
                 }
                 Step::Include {
                     inputs,
@@ -299,7 +333,7 @@ impl Pass<'_> {
                             (name.clone(), rendered)
                         })
                         .collect();
-                    self.walk(children, &mut inner);
+                    self.walk(children, &mut inner, &mut Bound::new());
                     if let Some(export) = export {
                         known.insert(export.clone(), None);
                     }
@@ -307,6 +341,7 @@ impl Pass<'_> {
                 Step::Each {
                     item,
                     index,
+                    limit,
                     children,
                     ..
                 } => {
@@ -315,29 +350,111 @@ impl Pass<'_> {
                     if let Some(index) = index {
                         inner.insert(index.clone(), None);
                     }
-                    self.walk(children, &mut inner);
+                    let mut within = bound.clone();
+                    within.remove(item);
+                    let outer = self.outer;
+                    self.outer = outer.saturating_mul(*limit);
+                    self.walk(children, &mut inner, &mut within);
+                    self.outer = outer;
                 }
                 Step::Repeat {
-                    index, children, ..
+                    index,
+                    times,
+                    children,
+                    ..
                 } => {
                     let mut inner = known.clone();
                     if let Some(index) = index {
                         inner.insert(index.clone(), None);
                     }
-                    self.walk(children, &mut inner);
+                    let outer = self.outer;
+                    self.outer = outer.saturating_mul(*times);
+                    self.walk(children, &mut inner, &mut bound.clone());
+                    self.outer = outer;
                 }
                 Step::Upload { .. }
                 | Step::Route { .. }
                 | Step::Http { .. }
                 | Step::InitScript { .. }
                 | Step::LoadCookies { .. } => self.files(step, known),
+                Step::RetryUntil { max, children, .. } => {
+                    let outer = self.outer;
+                    self.outer = outer.saturating_mul(*max);
+                    self.walk(children, known, bound);
+                    self.outer = outer;
+                }
                 other => {
                     if let Some(children) = other.children() {
-                        self.walk(children, known);
+                        self.walk(children, known, bound);
                     }
                 }
             }
         }
+    }
+
+    /// The value the read `step` took, when it was read.
+    fn value_of(&self, step: &Step, known: &Known) -> Option<HostValue> {
+        let (site, path) = match step {
+            Step::ConstFrom { site, path, .. } | Step::ReadFile { site, path, .. } => (site, path),
+            Step::Glob { site, pattern, .. } => (site, pattern),
+            _ => return None,
+        };
+        let rendered = render(path, known).ok()?;
+        self.found.reads.value(site, &rendered).cloned()
+    }
+
+    /// A matrix's axes with the values of each `from=` axis filled in
+    /// from the host read it names, or `None` once one is refused. The
+    /// cells are counted here, against the same ceiling lowering holds
+    /// every loop to: the run takes the same values from the same
+    /// read, never a second one.
+    fn axes(&mut self, axes: &[Axis], bound: &Bound) -> Option<Vec<Axis>> {
+        let mut resolved = Vec::with_capacity(axes.len());
+        let mut from = false;
+        let mut failed = false;
+        for axis in axes {
+            let mut axis = axis.clone();
+            if let Some(reference) = &axis.from {
+                from = true;
+                match axis_values(&axis.name, reference, bound) {
+                    Ok(Some(values)) => axis.values = values,
+                    // The read behind it was refused, and said why.
+                    Ok(None) => failed = true,
+                    Err((code, message)) => {
+                        self.refuse(&axis.site, code, message);
+                        failed = true;
+                    }
+                }
+            }
+            resolved.push(axis);
+        }
+        if failed {
+            return None;
+        }
+        if from {
+            let count = resolved.iter().fold(1u64, |cells, axis| {
+                cells.saturating_mul(axis.values.len() as u64)
+            });
+            let total = self.outer.saturating_mul(count);
+            self.found.loop_iterations = self.found.loop_iterations.max(total);
+            if total > LOOP_ITERATIONS_MAX {
+                let site = resolved
+                    .iter()
+                    .find(|axis| axis.from.is_some())
+                    .map(|axis| axis.site.clone())?;
+                self.refuse(
+                    &site,
+                    Code::LoopCeilingExceeded,
+                    format!(
+                        "the matrix fans out {count} cells from its axes, and with the loops around it \
+                         that makes {total} iterations, above the fixed ceiling of \
+                         {LOOP_ITERATIONS_MAX}"
+                    ),
+                );
+                return None;
+            }
+        }
+        Some(resolved)
     }
 
     /// Read the files one `upload`, `route`, `http` or `init-script`
@@ -689,4 +806,82 @@ fn render(text: &str, known: &Known) -> Result<String, String> {
     }
     out.push_str(&text[at..]);
     Ok(out)
+}
+
+/// The values one axis `from=` reference takes from the host read it
+/// names: a list of scalars, never empty, since a matrix of no cells
+/// passes without checking anything.
+fn axis_values(
+    name: &str,
+    written: &str,
+    bound: &Bound,
+) -> Result<Option<Vec<String>>, (Code, String)> {
+    let at = format!("`axis {name} from={written:?}`");
+    let reference = next_interpolation(written, 0)
+        .filter(|reference| {
+            reference.open == 0 && reference.close == written.len() && reference.filter.is_none()
+        })
+        .ok_or_else(|| {
+            (
+                Code::AxisNotLiteral,
+                format!("{at} is not one `${{name}}` or `${{name.path}}` reference"),
+            )
+        })?;
+    let Some(value) = bound.get(reference.name) else {
+        return Err((
+            Code::AxisNotLiteral,
+            format!(
+                "{at} names `{}`, which no `read-file`, `const-from` or `glob` before the matrix \
+                 binds: a value only the run can know (a page read, a fetch, a loop variable, an \
+                 include's input) cannot fan the cells out before the lease",
+                reference.name
+            ),
+        ));
+    };
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let unmatched = |why: String| (Code::HostReadUnmatched, format!("{at}: {why}"));
+    let values: Vec<String> = match value {
+        HostValue::Lines(items) | HostValue::Paths(items) if reference.path.is_empty() => {
+            items.clone()
+        }
+        HostValue::Json(document) => {
+            let selected = crate::values::select(document, reference.path).map_err(unmatched)?;
+            match selected {
+                serde_json::Value::Array(items) => items
+                    .iter()
+                    .map(|item| match item {
+                        serde_json::Value::String(text) => Ok(text.clone()),
+                        serde_json::Value::Number(number) => Ok(number.to_string()),
+                        serde_json::Value::Bool(flag) => Ok(flag.to_string()),
+                        _ => Err(unmatched(
+                            "an axis value is a string, a number or a boolean; the list holds \
+                             an object, a list or a null"
+                                .to_owned(),
+                        )),
+                    })
+                    .collect::<Result<_, _>>()?,
+                _ => {
+                    return Err(unmatched(
+                        "it selects a value that is not a list; an axis takes a json array"
+                            .to_owned(),
+                    ));
+                }
+            }
+        }
+        _ => {
+            return Err(unmatched(
+                "the read binds text or a path into a list; an axis takes a json array, \
+                 `format=lines` lines or a `glob`"
+                    .to_owned(),
+            ));
+        }
+    };
+    if values.is_empty() {
+        return Err(unmatched(
+            "it selects no value, so the matrix would have no cell and check nothing".to_owned(),
+        ));
+    }
+    Ok(Some(values))
 }

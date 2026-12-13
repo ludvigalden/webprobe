@@ -1,0 +1,12 @@
+// An axis reads its values through a symlink that leaves the root:
+// refused as any host path is.
+probe "b" {
+    read-file "frags/link/routes.json" format=json as=routes
+    matrix {
+        axis id from="${routes.ids}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

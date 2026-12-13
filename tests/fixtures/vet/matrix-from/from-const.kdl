@@ -1,0 +1,11 @@
+// A `const-from` json-path selecting an array is a source as well.
+probe "from-const" {
+    const-from "data/routes.json" json-path="$.ids" as=ids
+    matrix {
+        axis id from="${ids}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}

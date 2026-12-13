@@ -29,7 +29,16 @@ matrix label="widths" {
   pages; inside a page its body is steps.
 - **Cells are expanded before the lease.** The full set of cells is
   known at vet; `webprobe explain`, which will list it, is not built
-  yet.
+  yet. An axis writes literal values, so a `${…}` in it is refused
+  (`axis-not-literal`).
+- **An axis may read its values from a file.** `axis id
+  from="${routes.ids}"` takes them from a host read bound earlier
+  (`read-file "routes.json" format=json as=routes`, a `const-from` with
+  `json-path=`, a `format=lines` read or a `glob`): vet reads the file
+  under the root, fans the cells out and counts them against the loop
+  ceiling, and the run uses the same values from the same read. The
+  value must be a non-empty list of strings, numbers or booleans. A
+  value only the run can know (a page read, a `fetch`) is refused.
 - **All cells run.** A FAIL or an execution error ends only its own
   cell; the remaining cells still run, and the summary reports per
   cell. An infrastructure failure ends the whole run.

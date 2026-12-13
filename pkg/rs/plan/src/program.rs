@@ -26,12 +26,18 @@ pub struct Cond {
     pub label: Option<String>,
 }
 
-/// One `matrix` axis: its bound name and its literal values, as each
-/// cell's coordinates spell them.
+/// One `matrix` axis: its bound name and its values, as each cell's
+/// coordinates spell them. The values are the literals the axis writes,
+/// or, for an axis with `from=`, empty here and read from a host file
+/// before the lease: `from` is the reference as written
+/// (`${routes.ids}`), which vet resolves against the host reads and
+/// the run resolves against the same read.
 #[derive(Clone, Debug)]
 pub struct Axis {
+    pub site: Site,
     pub name: String,
     pub values: Vec<String>,
+    pub from: Option<String>,
 }
 
 /// One header `param`, bound before the first step from `--set` or its
@@ -2540,6 +2546,8 @@ fn step(lowering: &Lowering<'_, '_>, at: At, name: &str, item: Option<&Item>) ->
                     continue;
                 }
                 axes.push(Axis {
+                    site: axis.site.clone(),
+                    from: axis.prop("from").and_then(Scalar::text).map(str::to_owned),
                     name: axis
                         .arg(0)
                         .and_then(Scalar::text)

@@ -750,14 +750,34 @@ whose fields address (`each "${m.json.icons}" as=icon` reads
 `${icon.src}`), and a JSON object iterates as its entries in key order,
 each a record of `key` and `value` (a nested value is its JSON text).
 
+A `matrix` is a cross product of axes (`axis width 320 768 1280`), each
+binding its name in every cell. The cells are fanned out and counted
+before the lease, so an axis writes literal values; a `${…}` among them
+is refused (`axis-not-literal`). An axis may instead take its values
+from a host read vet performs: `axis id from="${routes.ids}"`, where
+`routes` was bound earlier by a `read-file` (`format=json` or
+`format=lines`), a `const-from` with `json-path=` or a `glob`, and the
+reference is the whole value of `from=`. Vet reads the file under the
+root, as any host read, takes the values from a JSON array of strings,
+numbers or booleans (or the lines or paths a read holds), fans the
+cells out and counts them against the loop ceiling below. An axis has
+either `from=` or literal values. The run takes the same values from
+the same read, never a second one, so a file that changes after vet
+cannot change the cells. A file that is missing, outside the root or
+not a non-empty list is refused as any host read is
+(`host-file-missing`, `path-escapes-root`, `host-read-unmatched`), and
+a name only the run binds (a page read, a `fetch`, a loop variable, an
+`include` input) is refused as `axis-not-literal`, naming it.
+
 There are no unbounded loops: `each` needs `limit=`, and `repeat` takes
 a count. Vet multiplies the bounds of nested loops along every nesting
 path — each `each limit=`, `repeat` count, `retry-until max=` and
-matrix cell count, through included fragments at every place they are
+matrix cell count (a `from=` axis counted from the file vet read), through included fragments at every place they are
 included — and refuses a document whose worst case exceeds 10,000
 iterations (`loop-ceiling-exceeded`, naming the path and the product).
 The ceiling is fixed; no header raises it. `run.json` records the
-worst case as `loop_iterations`. `if` takes one comparison; nest `if`
+worst case as `loop_iterations`, and the accepted verdict of `vet`
+states it. `if` takes one comparison; nest `if`
 blocks to combine conditions. Reuse comes from fragments: `include <alias>.<fragment>`,
 with `input` children supplying the fragment's values.
 

@@ -1,0 +1,15 @@
+// A value only the run can know: a page read binds `ids`, which vet
+// cannot read before the lease, so it cannot size the cells.
+probe "run-only" {
+    page {
+        goto "https://a.test/"
+        text "css=h1" as=ids
+    }
+    matrix {
+        axis id from="${ids}"
+        page {
+            goto "https://a.test/r/${id}"
+            expect "${id}" ne ""
+        }
+    }
+}
