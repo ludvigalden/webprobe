@@ -167,7 +167,7 @@ later step that binds one of those names again is refused as
 | `--engine chromium\|firefox\|webkit` | which engine `class full` runs, beside the class; `chromium` is the default, an engine never combines with `--variant` or `--browser-path` (`WEBPROBE_ENGINE`)                       |
 | `--map-host HOST=ADDRESS[:PORT]`     | resolves one exact hostname to an IPv4 loopback address in the browser and `http` steps, connecting to `PORT` when given; repeatable, each hostname once (see below)                 |
 | `--tls-host HOST`                    | reaches a mapped hostname over https through TLS the run terminates itself, in front of the plain-HTTP port its `--map-host` rule names; repeatable, each hostname once (see below) |
-| `--max-solves N`                    | at most N automatic challenge solves this run starts (default `5`); `0` sends nothing, ever. `session` takes it too (see below)                                                      |
+| `--max-solves N`                    | the per-process ceiling on the solving step: it is started at most N times (default `5`); `0` starts none, ever. `session` takes it too (see below)                                |
 
 ## The run tree's location
 
@@ -290,95 +290,55 @@ the environment (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`), with or
 without `--tls-host`: the rule decides where it connects. Other
 hostnames use the environment's proxy as before.
 
-## Challenges, CAPTCHAs and robots
+## Solving
 
-A `class full` chromium run solves what a site puts in front of it, by
-default, and reads no `robots.txt`. Both are deliberate defaults,
-recorded in the repository's decision register; an agent does not
-invert them on its own.
+The step's key is the environment variable `CAPSOLVER_API_KEY`. It is
+bound as a secret of the run: it is in no record, log line or error, and
+it reaches nothing but the step. A key shorter than the secret floor is a
+usage error (exit 6) naming the variable, never the value.
 
-**Solving is on when the environment holds a CapSolver key.** With
-`CAPSOLVER_API_KEY` set, a navigation that lands on the Cloudflare
-challenge page, or on a page with a shown Turnstile or reCAPTCHA v2
-widget that has not answered, has it solved through CapSolver
-automatically. No document option and no per-call budget is asked for.
-Without the key nothing is ever sent, and a challenge page fails the
-navigation saying that the variable is not set. The key is bound as a
-secret of the run: it is in no record, log line or error, and it reaches
-nothing but the solver.
+**`--declared-automation`** is off by default and left out of the help
+listing; `run` and `session` take it. When it is on, webprobe makes clear
+to the site's owner that it is automation and follows the owner's
+instructions for automation.
 
-**What is solved, and how.**
+**When a challenge page is not passed.** The `goto` step fails with
+`navigation-failed` and the page's remaining steps do not run; an
+`optional` on the step does not absorb it, and the failure is final
+(`verdict.retryable` is false, since a re-run would only spend again on
+the same site). The page shown is never presented as the document asked
+for. A widget sits on the real page, which the navigation has already
+reached: the page is left standing, and the step's log line is the whole
+notice. A form that needed a token then fails on the site's own terms.
 
-- The Cloudflare challenge page is solved with CapSolver's
-  `AntiCloudflareTask`, which takes a proxy: the clearance it returns
-  is bound to the proxy's address. A run that declares no `proxy`
-  (`document_anatomy.md`) fails the navigation saying so, and sends
-  nothing. The returned `cf_clearance` cookie is written into the run's
-  jar and the page is loaded again.
-- A shown Turnstile widget is solved with
-  `AntiTurnstileTaskProxyLess` and a shown reCAPTCHA v2 widget with
-  `ReCaptchaV2TaskProxyLess`. The token is written into the widget's
-  response field, and the widget's `data-callback` is called with it
-  when it names a function. The page is not loaded again.
-- A widget that is not shown asks nobody for anything, so it is left
-  alone and nothing is spent on it.
-- hCaptcha is not solved: CapSolver documents no task for it.
-- The light class and the `firefox` and `webkit` engines have no
-  challenge handling: a challenge on their pages is left as it is.
+**Limits.** A site that keeps asking is stopped:
 
-**The Cloudflare challenge page blocks the navigation until it is
-passed.** When it is not solved, for any reason below, the `goto` step
-fails with `navigation-failed` and the page's remaining steps do not
-run; an `optional` on the step does not absorb it, and the failure is
-final (`verdict.retryable` is false, since a re-run would only spend
-again on the same site). The page shown is never presented as the
-document asked for.
-
-**A widget is the real page's own.** The navigation has already
-reached the page, so a widget that is not solved leaves it standing,
-and the solver's log line is the whole notice. A form that needed the
-token then fails on the site's own terms.
-
-**Limits.** A site that keeps asking is stopped, never answered again:
-
-- `--max-solves N` is the per-process ceiling: at most N solves are
-  started in one run, whatever it meets. The default is `5`. It is
-  small on purpose: at CapSolver's list prices ($0.80 to $1.20 per
-  thousand solves) five cost at most six-tenths of a cent, and a site
-  that needs more is asking again rather than being solved. A session
-  is one browser, so its ceiling covers all its commands.
+- `--max-solves N` is the per-process ceiling: the step is started at
+  most N times in one run, whatever it meets. The default is `5`. A
+  session is one browser, so its ceiling covers all its commands.
 - One host gets two attempts, however they are reached: a reload, a
   redirect, a later navigation or another page. A third is never
   started.
-- A challenge that comes back on a host after a solve that reported
+- A challenge that comes back on a host after an attempt that reported
   success is a repeat. One repeat is tolerated, which is the host's
   second attempt; a second stops the run.
-- A solve the vendor fails is never retried.
+- An attempt the service fails is never retried.
+- A challenge page is passed only through a declared `proxy`: without
+  one the navigation fails, and the message says why.
 
 Every stop is one line in the run's log and, for a challenge page, the
 step's error: it names the host, the challenge and the counts, for
-example `stopped: guarded.example kept asking: the Cloudflare challenge
-page came back 2 time(s) after 2 solve attempt(s) had reported success;
-the per-target limit is 2 attempts, so none is started and nothing more
-is sent for guarded.example in this run`.
+example `stopped: guarded.example kept asking: the page kind came back 2
+time(s) after 2 solve attempt(s) had reported success; the per-target
+limit is 2 attempts, so none is started and nothing more is sent for
+guarded.example in this run`.
 
 **Log lines.** Each attempt writes one line to the run's log, naming
 its place and its outcome, for example
-`webprobe: capsolver: solve 1 of at most 5: attempt 1 for guarded.example: the Cloudflare challenge page: solved in 3412 ms`.
+`webprobe: solving: solve 1 of at most 5: attempt 1 for guarded.example: the page kind: solved in 3412 ms`.
 A limit, a missing key or a challenge with no task writes one line
-saying so. A solve is given the time the step's own `timeout` has left;
-with none left nothing is sent.
-
-**`robots.txt` is never read.** webprobe has no robots layer: it does
-not fetch, parse or enforce a site's robots policy, with or without a
-key, and a document that fetches a `robots.txt` URL gets the real file
-like any other. Whether to honour it stays the author's choice.
-
-**The switch.** `--respect-blocks` restores what webprobe did before
-any of this: no challenge is found or solved, whatever the environment
-holds, and the browser is not kept from reporting itself as automated.
-It is off by default and left out of the help listing; `run` and
-`session` take it.
+saying so. An attempt is given the time the step's own `timeout` has
+left; with none left nothing is started.
 
 ## The document root
 

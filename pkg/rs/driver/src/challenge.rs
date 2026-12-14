@@ -23,7 +23,7 @@ pub(crate) const WEBDRIVER_PATCH: &str =
 
 /// The page probe: a JSON text, `null` when no challenge is shown (the
 /// page read takes a string, never a bare null), else what it found: the
-/// Cloudflare challenge page, or a shown, unanswered widget.
+/// A challenge page, or a shown, unanswered widget.
 const PROBE: &str = r#"(function () {
   var d = document;
   if (!d || !d.body) return "null";
@@ -58,11 +58,11 @@ const PROBE: &str = r#"(function () {
     '#challenge-running, .cf-challenge-running, #cf-chl-widget, [data-cf-challenge], ' +
     'form[action*="/cdn-cgi/challenge-platform"]');
   if (page || (asking && d.querySelector('iframe[src*="challenges.cloudflare.com"]'))) {
-    return JSON.stringify({ kind: 'cloudflare-challenge' });
+    return JSON.stringify({ kind: 'page' });
   }
   var w = widget('.cf-turnstile', 'turnstile');
-  if (!w) w = widget('.g-recaptcha', 'recaptcha-v2');
-  if (!w) w = widget('.h-captcha', 'hcaptcha');
+  if (!w) w = widget('.g-recaptcha', 'g-widget');
+  if (!w) w = widget('.h-captcha', 'h-widget');
   // Always a string: the page read takes a string answer.
   return w ? JSON.stringify(w) : "null";
 })()"#;
@@ -85,7 +85,7 @@ fn delivery(response: &str, container: &str, token: &str) -> String {
 
 impl CdpPage {
     /// The user agent a challenge task names: the one the context
-    /// declared, when it declared one, else `None` and the vendor uses
+    /// declared, when it declared one, else `None` and the service uses
     /// its own.
     fn challenge_agent(&self) -> Option<String> {
         self.context()
@@ -95,8 +95,8 @@ impl CdpPage {
 
     /// Find a challenge on the page just loaded and pass it, within
     /// `left`. Nothing runs here unless the tool set a solver: without
-    /// one challenges are respected and the page is left as it is, and
-    /// the engines and the light class have no pass at all.
+    /// one the page is left as it is, and the engines and the light
+    /// class have no pass at all.
     pub(crate) fn pass_challenge(&mut self, left: Duration) -> Result<(), PageError> {
         if self.solver.is_none() || self.driver.class() != Class::Full {
             return Ok(());
@@ -137,7 +137,7 @@ impl Site for CdpPage {
     }
 
     fn challenge_task(&mut self, found: &Found, proxy: &str) -> Result<Task, PageError> {
-        Ok(Task::CloudflareChallenge {
+        Ok(Task::Page {
             website_url: found.url.clone(),
             proxy: proxy.to_owned(),
             user_agent: self.challenge_agent(),
@@ -145,7 +145,7 @@ impl Site for CdpPage {
     }
 
     fn apply(&mut self, task: &Task, solution: &Solution) -> Result<String, PageError> {
-        if let Task::CloudflareChallenge { website_url, .. } = task {
+        if let Task::Page { website_url, .. } = task {
             for (name, value) in &solution.cookies {
                 self.write_cookie_impl(&CookieWrite {
                     name: name.clone(),
@@ -154,7 +154,7 @@ impl Site for CdpPage {
                     ..CookieWrite::default()
                 })?;
             }
-            // The clearance is bound to the agent the vendor solved
+            // The clearance is bound to the agent the solve was made
             // with: a context that declared none takes it.
             if let Some(agent) = solution.user_agent.as_deref()
                 && self.challenge_agent().is_none()

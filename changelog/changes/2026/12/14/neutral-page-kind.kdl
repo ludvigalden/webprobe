@@ -1,0 +1,18 @@
+change neutral-page-kind {
+    summary "The page kind and the embedded widget kinds carry neutral names"
+    category changed
+    impact public
+    touches "@repo" "context" "context.internal" "pkg/rs/driver" "pkg/rs/solver" \
+            "tools/webprobe" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-solver-fixtures"
+    commit "8dae415b7031dcd181efcf453e439ce32b23df1f"
+    detail """
+        A challenge page's kind and the two kinds of embedded widget a page can carry are named
+        neutrally in webprobe's own code, errors, log lines and documents: the page kind, a g
+        widget, an h widget. The page probe's own label for the page kind follows, and so does
+        one case name of the solver suite. The service's task type, the site's markup names and
+        the key's variable are external names and are unchanged. The documents also follow the
+        operator's addition to the terms direction: they no longer state whether a challenge is
+        answered, while every limit, stop rule and record stays beside those sentences.
+        """
+}

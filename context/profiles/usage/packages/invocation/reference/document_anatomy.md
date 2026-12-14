@@ -151,14 +151,12 @@ probe "self-signed" {
 
 ### Identity, proxy and tokens
 
-webprobe passes these through and judges none of them: whether to honour
-a site's `robots.txt`, which identity to present and which proxy to use
-are the author's choice, and webprobe has no robots layer (it never
-reads `robots.txt`). Each is opt-in and declared in
-the document, and a run that cannot carry one is refused rather than run
-without it. Challenges are different: a run solves them by default when
-the environment holds a CapSolver key (`cli_invocation.md`), and a
-Cloudflare challenge page can be solved only through a declared `proxy`.
+webprobe passes these through and judges none of them: which identity
+to present and which proxy to use are the author's choice. Each is
+opt-in and declared in the document, and a run that cannot carry one is
+refused rather than run without it. A challenge page is passed only with
+a declared `proxy`: without one the navigation fails, and the message
+says why (`cli_invocation.md`).
 
 `identity user-agent="…" accept-language="…"` is a context option; at
 least one property is required. It is sent with

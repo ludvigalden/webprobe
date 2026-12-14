@@ -2,8 +2,8 @@
 description: >-
   Scraping and content extraction with webprobe documents — text,
   attribute and list reads, list-to-detail loops, counting and absent
-  targets, light-class choice, rendering-model detection, and
-  politeness. `webprobe run` executes these documents on both classes.
+  targets, light-class choice and rendering-model detection.
+  `webprobe run` executes these documents on both classes.
 binds_to_depth: main...
 agents:
   webprobe_extractor:
@@ -48,7 +48,6 @@ Read on demand:
 - counting, text reads and absent targets — `reference/counting_and_text.md`
 - when to declare light and when a read needs full — `reference/light_class_preference.md`
 - detecting how a page renders and waiting for its content — `reference/rendering_models.md`
-- load, scope and secret etiquette — `reference/politeness.md`
 
 The pattern document `examples/list_to_detail.kdl` accepts at
 `webprobe vet` and runs against any origin bound with

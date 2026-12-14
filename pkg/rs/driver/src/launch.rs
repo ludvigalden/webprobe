@@ -63,7 +63,7 @@ pub struct LaunchConfig<'a> {
     pub output: Option<&'a std::fs::File>,
     /// Whether the browser is left to report itself as automated: the
     /// launch then adds no switch that hides it, which is what a run
-    /// that respects blocks asks for. `false` adds
+    /// with `--declared-automation` asks for. `false` adds
     /// `--disable-blink-features=AutomationControlled`.
     pub automation_reported: bool,
 }

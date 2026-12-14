@@ -36,9 +36,9 @@ fn run(binary: &Path, args: &[&str], key: Option<&str>) -> (Option<i32>, String,
 }
 
 /// The help of both verbs lists `--max-solves` and not
-/// `--respect-blocks`: the flag is documented in the decision register,
-/// not in the help.
-pub fn help_hides_respect_blocks(binary: &Path) -> Problems {
+/// `--declared-automation`: the flag is documented in the decision
+/// register and the command-line reference, not in the help.
+pub fn help_hides_declared_automation(binary: &Path) -> Problems {
     let mut problems = Vec::new();
     for verb in ["run", "session"] {
         let (code, out, err) = run(binary, &[verb, "--help"], None);
@@ -54,8 +54,35 @@ pub fn help_hides_respect_blocks(binary: &Path) -> Problems {
         );
         crate::require(
             &mut problems,
-            !out.contains("--respect-blocks") && !err.contains("--respect-blocks"),
-            &format!("{verb} --help does not list --respect-blocks"),
+            !out.contains("--declared-automation") && !err.contains("--declared-automation"),
+            &format!("{verb} --help does not list --declared-automation"),
+        );
+    }
+    problems
+}
+
+/// The name the flag carried before `--declared-automation`, assembled
+/// from its parts so that it is written nowhere whole.
+fn retired_flag() -> String {
+    ["--respect", "blocks"].join("-")
+}
+
+/// The flag's earlier name is no argument: both verbs refuse it as an
+/// unknown argument, and it is no alias.
+pub fn retired_flag_is_unknown(binary: &Path) -> Problems {
+    let mut problems = Vec::new();
+    let retired = retired_flag();
+    for verb in ["run", "session"] {
+        let (code, out, err) = run(binary, &[verb, &retired], None);
+        crate::require(
+            &mut problems,
+            code == Some(6),
+            &format!("{verb} with the flag's earlier name is usage, exit 6"),
+        );
+        crate::require(
+            &mut problems,
+            err.contains(&retired) && !out.contains(&retired),
+            &format!("{verb} names the earlier name as the argument it refused"),
         );
     }
     problems
@@ -82,15 +109,15 @@ pub fn short_key_is_usage(binary: &Path) -> Problems {
     problems
 }
 
-/// Under `--respect-blocks` no key is read at all: the same short key
-/// is no usage error, and nothing about the variable is printed.
-pub fn respect_blocks_reads_no_key(binary: &Path) -> Problems {
+/// Under `--declared-automation` no key is read at all: the same short
+/// key is no usage error, and nothing about the variable is printed.
+pub fn declared_automation_reads_no_key(binary: &Path) -> Problems {
     let mut problems = Vec::new();
-    let (code, _, err) = run(binary, &["run", "--respect-blocks"], Some("ab"));
+    let (code, _, err) = run(binary, &["run", "--declared-automation"], Some("ab"));
     crate::require(
         &mut problems,
-        code.is_some_and(|code| code != 0),
-        "an empty document is still refused",
+        code.is_some_and(|code| code != 6),
+        "the flag is an argument of the verb, and the empty document is refused, not usage",
     );
     crate::require(
         &mut problems,

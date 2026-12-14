@@ -27,7 +27,7 @@ pkg/rs/webprobe-kdl/              the reader crate kdlith generates from
                                   the schema (never edited by hand)
 pkg/rs/{plan,driver,lease,report,provider,ext}/
                                   the library crates
-pkg/rs/solver/                    the challenge solver: the CapSolver
+pkg/rs/solver/                    the solving step: the service
                                   client, the solve ledger and the pass
 pkg/rs/driver/protocol/           the vendored CDP subset the driver's
                                   protocol module was generated from

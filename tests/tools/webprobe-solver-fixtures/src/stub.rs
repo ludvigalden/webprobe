@@ -120,7 +120,7 @@ pub fn refused(code: &str, description: &str) -> Json {
     json!({ "errorId": 1, "errorCode": code, "errorDescription": description })
 }
 
-/// A Cloudflare challenge solution as the vendor documents it.
+/// A challenge page's solution as the service documents it.
 pub fn clearance() -> Json {
     json!({
         "token": "clearance-token",

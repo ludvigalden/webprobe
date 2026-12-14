@@ -730,8 +730,8 @@ pub(crate) struct Execution<'a> {
     /// Where a saveable capture lands: the document's `capture-storage`,
     /// or a session's `init` one.
     pub(crate) capture_storage: webprobe_plan::CaptureStorage,
-    /// What the browser solves challenges with; `None` when blocks are
-    /// respected, and for an engine, which declares no challenge
+    /// What the browser solves challenges with; `None` when automation
+    /// is declared, and for an engine, which declares no challenge
     /// handling.
     pub(crate) solver: Option<&'a webprobe_driver::SolverLaunch>,
 }
@@ -1214,7 +1214,7 @@ struct Interp<'a, 'p> {
     /// The document's (or session's) `capture-storage`.
     capture_storage: webprobe_plan::CaptureStorage,
     /// The browser's challenge solver, armed once before the first
-    /// context; `None` when blocks are respected.
+    /// context; `None` when automation is declared.
     solver: Option<&'a webprobe_driver::SolverLaunch>,
     /// The bytes of the inline captures this walk has held so far.
     inline_total: u64,
@@ -1278,7 +1278,7 @@ impl Interp<'_, '_> {
     }
 
     /// Arm the challenge solver, once, before the first context. A
-    /// run's proxy, with its credential, is what a Cloudflare challenge
+    /// run's proxy, with its credential, is what a challenge
     /// task names; neither is ever printed.
     fn arm_solver(&mut self, program: &Program) -> Result<(), Failure> {
         let Some(mut launch) = self.solver.cloned() else {

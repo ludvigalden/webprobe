@@ -10,33 +10,30 @@ use crate::{DEFAULT_MAX_SOLVES, KEY_ENV, REPEATS_ALLOWED, TARGET_ATTEMPTS};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Kind {
-    /// Cloudflare's full-page challenge: the interstitial that holds
+    /// the page kind, a site's full-page challenge: the interstitial that holds
     /// the document until the visitor is cleared.
-    CloudflareChallenge,
-    /// A Cloudflare Turnstile widget on a page.
+    Page,
+    /// A Turnstile widget on a page.
     Turnstile,
-    /// A Google reCAPTCHA v2 widget on a page.
-    RecaptchaV2,
-    /// An hCaptcha widget on a page.
-    Hcaptcha,
+    /// An embedded challenge widget of the kind a page marks with a
+    /// class beginning `g-`.
+    GWidget,
+    /// An embedded challenge widget of the kind a page marks with a
+    /// class beginning `h-`.
+    HWidget,
 }
 
 impl Kind {
     /// Every kind, in the order the page probe reports them.
-    pub const ALL: [Kind; 4] = [
-        Kind::CloudflareChallenge,
-        Kind::Turnstile,
-        Kind::RecaptchaV2,
-        Kind::Hcaptcha,
-    ];
+    pub const ALL: [Kind; 4] = [Kind::Page, Kind::Turnstile, Kind::GWidget, Kind::HWidget];
 
     /// The kind as printed in log lines and errors.
     pub fn spelling(self) -> &'static str {
         match self {
-            Kind::CloudflareChallenge => "cloudflare-challenge",
+            Kind::Page => "page",
             Kind::Turnstile => "turnstile",
-            Kind::RecaptchaV2 => "recaptcha-v2",
-            Kind::Hcaptcha => "hcaptcha",
+            Kind::GWidget => "g-widget",
+            Kind::HWidget => "h-widget",
         }
     }
 
@@ -45,13 +42,13 @@ impl Kind {
         Self::ALL.into_iter().find(|kind| kind.spelling() == word)
     }
 
-    /// The kind as a sentence names it: "the Cloudflare challenge page".
+    /// The kind as a sentence names it: "the page kind".
     pub fn noun(self) -> &'static str {
         match self {
-            Kind::CloudflareChallenge => "the Cloudflare challenge page",
+            Kind::Page => "the page kind",
             Kind::Turnstile => "a Turnstile widget",
-            Kind::RecaptchaV2 => "a reCAPTCHA v2 widget",
-            Kind::Hcaptcha => "an hCaptcha widget",
+            Kind::GWidget => "an embedded g widget",
+            Kind::HWidget => "an embedded h widget",
         }
     }
 }
@@ -81,11 +78,11 @@ pub struct Ticket {
 /// Why nothing was solved, or why solving stopped. Each message is
 /// whole on its own: it names the host, the challenge and the count,
 /// so a reader knows the site kept asking and that nothing more is
-/// spent. The CapSolver key is never part of one.
+/// spent. The key is never part of one.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Stop {
-    /// The environment holds no CapSolver key, so nothing was sent.
+    /// The environment holds no key, so nothing was sent.
     #[error(
         "{noun} is on {host} and it was not solved: {KEY_ENV} is not in the environment, \
          so no solve was sent"
@@ -136,7 +133,7 @@ pub enum Stop {
         attempts: usize,
         limit: usize,
     },
-    /// The vendor failed the attempt. A failed solve is never retried.
+    /// The service failed the attempt. A failed solve is never retried.
     #[error(
         "the solve of {noun} on {host} failed (attempt {attempt} of at most {max_solves} in \
          this run): {why}; a failed solve is never retried"
@@ -149,8 +146,8 @@ pub enum Stop {
         max_solves: usize,
         why: String,
     },
-    /// Nothing is sent, because no documented CapSolver task can solve
-    /// this challenge here; `why` says what is missing.
+    /// Nothing is sent, because no task of the service can solve this
+    /// challenge here; `why` says what is missing.
     #[error("{noun} is on {host} and it was not solved: {why}")]
     Unsolvable {
         host: String,
@@ -227,7 +224,7 @@ pub struct Ledger {
 
 impl Ledger {
     /// A ledger for a process: `keyed` says whether the environment
-    /// holds a CapSolver key; `max_solves` is the per-process ceiling.
+    /// holds the key; `max_solves` is the per-process ceiling.
     pub fn new(keyed: bool, max_solves: usize) -> Self {
         Self {
             keyed,
@@ -242,7 +239,7 @@ impl Ledger {
         Self::new(keyed, DEFAULT_MAX_SOLVES)
     }
 
-    /// Whether the environment holds a CapSolver key.
+    /// Whether the environment holds the key.
     pub fn keyed(&self) -> bool {
         self.keyed
     }
@@ -259,7 +256,7 @@ impl Ledger {
 
     /// Admit one solve attempt for `target`, or say what stops it.
     /// Nothing is sent here; an admitted attempt is counted as spent
-    /// from here on, whatever the vendor then answers. A challenge
+    /// from here on, whatever the service then answers. A challenge
     /// observed again after a solve that reported success is counted as
     /// a repeat before anything else is judged.
     pub fn admit(&mut self, target: &Target) -> Result<Ticket, Stop> {
@@ -313,7 +310,7 @@ impl Ledger {
     }
 
     /// Record how an admitted attempt on `host` ended: `solved` says
-    /// whether the vendor reported success.
+    /// whether the service reported success.
     pub fn settle(&mut self, host: &str, kind: Kind, solved: bool) {
         if let Some(tally) = self.targets.get_mut(host) {
             tally.last = Some((kind, solved));

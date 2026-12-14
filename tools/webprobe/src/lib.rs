@@ -46,7 +46,7 @@ compile_error!("webprobe must be built with panic = \"unwind\"");
 
 /// The environment default below `--level`: it changes only which
 /// events print, never the verdict. The one environment input that
-/// changes what a run does is the CapSolver key (`solver`).
+/// changes what a run does is the solving step's key (`solver`).
 const LEVEL_ENV: &str = "WEBPROBE_LEVEL";
 
 /// The files every run tree declares: each is present or the run is not

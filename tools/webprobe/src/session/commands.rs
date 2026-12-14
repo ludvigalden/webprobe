@@ -132,8 +132,8 @@ pub(super) struct Runner<'a> {
     /// Where a saveable capture lands: the session's `init` choice.
     pub(super) capture_storage: webprobe_plan::CaptureStorage,
     /// What the session's browser solves challenges with, for every
-    /// command alike: one browser, so one ledger. `None` when blocks
-    /// are respected.
+    /// command alike: one browser, so one ledger. `None` when automation
+    /// is declared.
     pub(super) solver: Option<webprobe_driver::SolverLaunch>,
     /// Required captures that executed across the whole session.
     pub(super) captures_executed: usize,

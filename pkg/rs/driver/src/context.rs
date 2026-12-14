@@ -474,11 +474,15 @@ impl CdpPage {
                     identity_param(identity, own)
                 }),
                 proxy_auth: self.proxy_auth.clone(),
-                webdriver_patch: self.solver.is_some(),
+                webdriver_patch: !webprobe_solver::automation_reported(
+                    self.solver.as_ref().map(webprobe_solver::Solver::launch),
+                ),
             },
             None => PageSetup {
                 layout,
-                webdriver_patch: self.solver.is_some(),
+                webdriver_patch: !webprobe_solver::automation_reported(
+                    self.solver.as_ref().map(webprobe_solver::Solver::launch),
+                ),
                 ..PageSetup::default()
             },
         }
@@ -1866,7 +1870,7 @@ pub(crate) struct PageSetup {
     /// The credential the proxy's challenge is answered with.
     proxy_auth: Option<Arc<crate::page::ProxyCredentials>>,
     /// Whether every document of the page answers `undefined` to
-    /// `navigator.webdriver`: so unless challenges are respected.
+    /// `navigator.webdriver`: so unless the browser reports itself as automation.
     webdriver_patch: bool,
 }
 

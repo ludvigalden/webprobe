@@ -441,7 +441,7 @@ fn run_session(
             return Exit::Usage;
         }
     };
-    // The CapSolver key, read once and bound as a secret of the
+    // The key, read once and bound as a secret of the
     // session, as a run reads it.
     let key = match args.solver.key(shared) {
         Ok(key) => key,
@@ -451,7 +451,7 @@ fn run_session(
             return Exit::Usage;
         }
     };
-    let solver = args.solver.launch(key);
+    let solver = args.solver.step(key);
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
@@ -507,7 +507,7 @@ fn run_session(
         Err(failure) => return infra(shared, &failure),
     };
     // The browser, launched once for the session's life.
-    let launched = launch(&resolved, &tree, shared, args.solver.respect_blocks);
+    let launched = launch(&resolved, &tree, shared, solver.as_ref());
     let (mut page, sampler) = match launched {
         Ok(launched) => launched,
         Err(failure) => return infra(shared, &failure),
@@ -1041,12 +1041,15 @@ fn stop_placed(placed: Vec<webprobe_ext::serve::Handle>) {
 }
 
 /// Launch the session's browser once: one private home and profile,
-/// under the held grant, proven over CDP.
+/// under the held grant, proven over CDP. `step` is the solving step
+/// the session's commands give the browser, `None` when automation is
+/// declared; how the browser presents automation follows from it by
+/// the solver crate's one predicate, as a run's does.
 fn launch(
     resolved: &resolve::Resolved,
     tree: &RunTree,
     shared: &Shared,
-    respect_blocks: bool,
+    step: Option<&webprobe_driver::SolverLaunch>,
 ) -> Result<(CdpPage, Result<Sampler, Failure>), Failure> {
     let root = crate::launch::profile_root(tree.id(), shared)?;
     let cfg = LaunchConfig {
@@ -1061,7 +1064,7 @@ fn launch(
         tls: None,
         proxy: None,
         output: None,
-        automation_reported: respect_blocks,
+        automation_reported: webprobe_solver::automation_reported(step),
     };
     let outcome = launch_within(resolved, &cfg, shared);
     // The staged tree goes on every way out.

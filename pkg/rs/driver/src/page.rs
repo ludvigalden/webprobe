@@ -286,8 +286,8 @@ pub trait BrowserDriver {
     /// context.
     fn set_proxy_credentials(&mut self, credentials: ProxyCredentials);
     /// The automatic challenge solver the page's navigations use, set
-    /// once, before the first context. Without one challenges are
-    /// respected: none is found and none is solved.
+    /// once, before the first context. Without one none is found and
+    /// none is solved.
     fn set_challenge_solver(&mut self, solver: crate::SolverLaunch);
     /// The solver's log lines since the last take, oldest first: one
     /// per solve attempt with its outcome, and one whenever a limit or
@@ -696,7 +696,7 @@ pub struct CdpPage {
     /// source trips it. One-shot runs keep the fresh cell.
     pub(crate) cancel: crate::cancel::Cancel,
     /// The automatic challenge solver, when the tool set one; `None`
-    /// means challenges are respected and never solved.
+    /// means none is found and none is solved.
     pub(crate) solver: Option<webprobe_solver::Solver>,
 }
 

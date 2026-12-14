@@ -75,8 +75,8 @@ pub fn run() -> ExitCode {
         ("failed-solve-is-never-retried", failed_solve),
         ("vendor-failed-task-is-named", vendor_failed),
         ("key-never-reaches-a-log-line-or-error", key_redacted),
-        ("cloudflare-challenge-needs-a-proxy", no_proxy),
-        ("hcaptcha-has-no-task", hcaptcha),
+        ("page-kind-needs-a-proxy", no_proxy),
+        ("h-widget-has-no-task", h_widget_has_no_task),
         ("widget-solved-once-without-reload", widget_once),
         ("widget-limit-is-a-line-not-a-failure", widget_limit),
         ("widget-without-sitekey-is-not-sent", widget_no_sitekey),
@@ -85,13 +85,17 @@ pub fn run() -> ExitCode {
         ("host-of-a-page-url", host_of),
         ("proxy-string-for-the-vendor", proxy_string),
         (
-            "binary-help-hides-respect-blocks",
-            binary::help_hides_respect_blocks,
+            "binary-help-hides-declared-automation",
+            binary::help_hides_declared_automation,
         ),
         ("binary-short-key-is-usage", binary::short_key_is_usage),
         (
-            "binary-respect-blocks-reads-no-key",
-            binary::respect_blocks_reads_no_key,
+            "binary-declared-automation-reads-no-key",
+            binary::declared_automation_reads_no_key,
+        ),
+        (
+            "binary-earlier-flag-name-is-unknown",
+            binary::retired_flag_is_unknown,
         ),
         (
             "binary-max-solves-takes-a-number",
@@ -152,7 +156,7 @@ fn answering(create: serde_json::Value, result: serde_json::Value) -> stub::Stub
 }
 
 /// A clearing stub: every task is created and every result is the
-/// Cloudflare clearance.
+/// The clearance a challenge page sets.
 fn clearing() -> stub::Stub {
     answering(stub::created("task-1"), stub::ready(stub::clearance()))
 }
@@ -180,8 +184,8 @@ impl MustStop for Result<Stop, String> {
                 problems.push(why);
                 Stop::Unsolvable {
                     host: String::new(),
-                    kind: Kind::CloudflareChallenge,
-                    noun: Kind::CloudflareChallenge.noun(),
+                    kind: Kind::Page,
+                    noun: Kind::Page.noun(),
                     why: String::new(),
                 }
             }
@@ -217,7 +221,7 @@ fn key_absent(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::NoKey {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
         }
     });
@@ -225,8 +229,8 @@ fn key_absent(_: &std::path::Path) -> Problems {
         &mut problems,
         stop == Stop::NoKey {
             host: "guarded.example".to_owned(),
-            kind: Kind::CloudflareChallenge,
-            noun: Kind::CloudflareChallenge.noun(),
+            kind: Kind::Page,
+            noun: Kind::Page.noun(),
         },
         "a challenge without a key is the NoKey stop for guarded.example",
     );
@@ -248,7 +252,7 @@ fn key_absent(_: &std::path::Path) -> Problems {
     require(&mut problems, page.reloads == 0, "the page is not reloaded");
     require(
         &mut problems,
-        solver.take_log() == vec![format!("capsolver: {stop}")],
+        solver.take_log() == vec![format!("solving: {stop}")],
         "exactly one log line, the stop",
     );
     problems
@@ -273,7 +277,7 @@ fn key_present(_: &std::path::Path) -> Problems {
         require(
             &mut problems,
             body.pointer("/task/type").and_then(|v| v.as_str()) == Some("AntiCloudflareTask"),
-            "the task is the Cloudflare challenge one",
+            "the task is the page kind's",
         );
         require(
             &mut problems,
@@ -302,8 +306,8 @@ fn key_present(_: &std::path::Path) -> Problems {
         &mut problems,
         log.len() == 1
             && log[0].starts_with(
-                "capsolver: solve 1 of at most 5: attempt 1 for guarded.example: the Cloudflare \
-                 challenge page: solved in ",
+                "solving: solve 1 of at most 5: attempt 1 for guarded.example: the page kind: \
+                 solved in ",
             )
             && log[0].ends_with(" ms"),
         "one line names the attempt and its outcome",
@@ -326,7 +330,7 @@ fn no_key_before_nothing_else(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::NoKey {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
         }
     });
@@ -359,7 +363,7 @@ fn ceiling(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::Ceiling {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
             attempts: 0,
             max_solves: 0,
@@ -392,7 +396,7 @@ fn ceiling_zero(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::Ceiling {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
             attempts: 0,
             max_solves: 0,
@@ -486,7 +490,7 @@ fn target_limit(_: &std::path::Path) -> Problems {
     );
     require(
         &mut problems,
-        solver.take_log() == vec![format!("capsolver: {text}")],
+        solver.take_log() == vec![format!("solving: {text}")],
         "one summary line names the stop",
     );
     problems
@@ -537,7 +541,7 @@ fn ask_again_across_navigations(_: &std::path::Path) -> Problems {
     );
     require(
         &mut problems,
-        solver.take_log() == vec![format!("capsolver: {text}")],
+        solver.take_log() == vec![format!("solving: {text}")],
         "one summary line names the stop",
     );
     problems
@@ -557,7 +561,7 @@ fn repeat(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::Repeat {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
             attempts: 0,
             repeats: 0,
@@ -582,7 +586,7 @@ fn repeat(_: &std::path::Path) -> Problems {
         &mut problems,
         text.contains("guarded.example kept asking")
             && text.contains(
-                "the Cloudflare challenge page came back 2 time(s) after 2 solve \
+                "the page kind came back 2 time(s) after 2 solve \
                              attempt(s) had reported success",
             )
             && text.contains("nothing more is sent for guarded.example in this run"),
@@ -604,7 +608,7 @@ fn repeat(_: &std::path::Path) -> Problems {
         log.len() == 3
             && log[0].contains(": attempt 1 for guarded.example:")
             && log[1].contains(": attempt 2 for guarded.example:")
-            && log[2] == format!("capsolver: {text}"),
+            && log[2] == format!("solving: {text}"),
         "one line per attempt with its outcome, then one summary line",
     );
     problems
@@ -625,7 +629,7 @@ fn failed_solve(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::SolverFailed {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
             attempt: 0,
             max_solves: 0,
@@ -636,8 +640,8 @@ fn failed_solve(_: &std::path::Path) -> Problems {
     require(
         &mut problems,
         text.contains(
-            "the solve of the Cloudflare challenge page on guarded.example failed (attempt 1 of \
-             at most 5 in this run): CapSolver refused the task: ERROR_ZERO_BALANCE: Insufficient \
+            "the solve of the page kind on guarded.example failed (attempt 1 of \
+             at most 5 in this run): the solving service refused the task: ERROR_ZERO_BALANCE: Insufficient \
              account balance; a failed solve is never retried",
         ),
         "a refused task is the solver-failed stop, naming the vendor's reason",
@@ -679,7 +683,7 @@ fn vendor_failed(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::SolverFailed {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
             attempt: 0,
             max_solves: 0,
@@ -689,7 +693,7 @@ fn vendor_failed(_: &std::path::Path) -> Problems {
     require(
         &mut problems,
         stop.to_string()
-            .contains("CapSolver failed the task: ERROR_TASK_TIMEOUT"),
+            .contains("the solving service failed the task: ERROR_TASK_TIMEOUT"),
         "an error from getTaskResult is a task that failed, never one refused",
     );
     problems
@@ -738,7 +742,7 @@ fn no_proxy(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::Unsolvable {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
             why: String::new(),
         }
@@ -746,10 +750,10 @@ fn no_proxy(_: &std::path::Path) -> Problems {
     require(
         &mut problems,
         stop.to_string().contains(
-            "the Cloudflare challenge page is on guarded.example and it was not solved: CapSolver \
-             solves the Cloudflare challenge page only through a proxy",
+            "the page kind is on guarded.example and it was not solved: the page \
+             kind is solved only through a proxy",
         ),
-        "a Cloudflare challenge without a proxy says why nothing is sent",
+        "the page kind without a proxy says why nothing is sent",
     );
     require(
         &mut problems,
@@ -759,12 +763,12 @@ fn no_proxy(_: &std::path::Path) -> Problems {
     problems
 }
 
-fn hcaptcha(_: &std::path::Path) -> Problems {
+fn h_widget_has_no_task(_: &std::path::Path) -> Problems {
     let stub = clearing();
     let mut problems = Vec::new();
     let mut solver = solver(&stub, true, 5, None);
     let mut page = FakePage {
-        probes: vec![site::widget(GUARDED, Kind::Hcaptcha, "site-key")],
+        probes: vec![site::widget(GUARDED, Kind::HWidget, "site-key")],
         ..FakePage::default()
     };
     let outcome = solver.pass(&mut page, Duration::from_secs(30));
@@ -777,17 +781,17 @@ fn hcaptcha(_: &std::path::Path) -> Problems {
     require(
         &mut problems,
         log.len() == 1
-            && log[0].contains("an hCaptcha widget")
+            && log[0].contains("an embedded h widget")
             && log[0].contains(
-                "no task that \
-             solves hCaptcha",
+                "the solving service \
+             takes no task for this kind of widget",
             ),
-        "the line says no task solves hCaptcha",
+        "the line says the service takes no task for this widget",
     );
     require(
         &mut problems,
         stub.requests().is_empty(),
-        "nothing is sent for hCaptcha",
+        "nothing is sent for this widget",
     );
     problems
 }
@@ -848,7 +852,7 @@ fn widget_limit(_: &std::path::Path) -> Problems {
     let host = "https://forms.example/login";
     for _ in 0..2 {
         let mut page = FakePage {
-            probes: vec![site::widget(host, Kind::RecaptchaV2, "site-key")],
+            probes: vec![site::widget(host, Kind::GWidget, "site-key")],
             ..FakePage::default()
         };
         if let Err(why) = solver.pass(&mut page, Duration::from_secs(30)) {
@@ -857,7 +861,7 @@ fn widget_limit(_: &std::path::Path) -> Problems {
     }
     solver.take_log();
     let mut third = FakePage {
-        probes: vec![site::widget(host, Kind::RecaptchaV2, "site-key")],
+        probes: vec![site::widget(host, Kind::GWidget, "site-key")],
         ..FakePage::default()
     };
     if let Err(why) = solver.pass(&mut third, Duration::from_secs(30)) {
@@ -871,7 +875,7 @@ fn widget_limit(_: &std::path::Path) -> Problems {
     );
     require(
         &mut problems,
-        log.len() == 1 && log[0].starts_with("capsolver: stopped: forms.example kept asking"),
+        log.len() == 1 && log[0].starts_with("solving: stopped: forms.example kept asking"),
         "the limit is one summary line, never a failure of the navigation",
     );
     problems
@@ -884,7 +888,7 @@ fn widget_no_sitekey(_: &std::path::Path) -> Problems {
     let mut page = FakePage {
         probes: vec![site::widget(
             "https://forms.example/login",
-            Kind::RecaptchaV2,
+            Kind::GWidget,
             "",
         )],
         ..FakePage::default()
@@ -914,7 +918,7 @@ fn no_time(_: &std::path::Path) -> Problems {
         problems.push(why);
         Stop::SolverFailed {
             host: String::new(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun: "",
             attempt: 0,
             max_solves: 0,
@@ -938,23 +942,23 @@ fn no_time(_: &std::path::Path) -> Problems {
 fn stop_text(_: &std::path::Path) -> Problems {
     let mut problems = Vec::new();
     let host = "kept.example";
-    let noun = Kind::CloudflareChallenge.noun();
+    let noun = Kind::Page.noun();
     let stops = [
         Stop::NoKey {
             host: host.to_owned(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun,
         },
         Stop::Ceiling {
             host: host.to_owned(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun,
             attempts: 5,
             max_solves: 5,
         },
         Stop::Repeat {
             host: host.to_owned(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun,
             attempts: 2,
             repeats: 2,
@@ -962,14 +966,14 @@ fn stop_text(_: &std::path::Path) -> Problems {
         },
         Stop::TargetLimit {
             host: host.to_owned(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun,
             attempts: 2,
             limit: 2,
         },
         Stop::SolverFailed {
             host: host.to_owned(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun,
             attempt: 2,
             max_solves: 5,
@@ -977,7 +981,7 @@ fn stop_text(_: &std::path::Path) -> Problems {
         },
         Stop::Unsolvable {
             host: host.to_owned(),
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             noun,
             why: "why".to_owned(),
         },
@@ -986,12 +990,12 @@ fn stop_text(_: &std::path::Path) -> Problems {
         let text = stop.to_string();
         require(
             &mut problems,
-            text.contains(host) && text.contains("Cloudflare challenge page"),
+            text.contains(host) && text.contains("the page kind"),
             "every stop names the host and the challenge",
         );
         require(
             &mut problems,
-            stop.host() == host && stop.kind() == Kind::CloudflareChallenge,
+            stop.host() == host && stop.kind() == Kind::Page,
             "every stop gives up its host and kind",
         );
     }

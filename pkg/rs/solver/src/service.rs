@@ -1,5 +1,5 @@
-//! The CapSolver client: one task in, one solution or one named
-//! failure, over the vendor's documented `createTask` and
+//! The solving service's client: one task in, one solution or one named
+//! failure, over the service's documented `createTask` and
 //! `getTaskResult`. The key is in no error, solution or log line.
 
 use std::time::{Duration, Instant};
@@ -9,39 +9,39 @@ use thiserror::Error;
 
 use crate::ledger::Kind;
 
-/// CapSolver's API, the only endpoint the production client talks to.
+/// The service's API, the only endpoint the production client talks to.
 pub const PRODUCTION: &str = "https://api.capsolver.com";
 
 /// How often `getTaskResult` is polled (the limit table's
 /// `SOLVER_POLL_MS`).
 const POLL: Duration = Duration::from_millis(crate::POLL_MS);
 
-/// How long one request to the vendor may take (the limit table's
+/// How long one request to the service may take (the limit table's
 /// `SOLVER_REQUEST_TIMEOUT_MS`).
 const REQUEST: Duration = Duration::from_millis(crate::REQUEST_TIMEOUT_MS);
 
-/// One solve task, as the vendor's documentation names its type. A
-/// kind without a documented task has no variant here.
+/// One solve task, as the service's API names its type. A kind without
+/// a task has no variant here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Task {
-    /// `AntiCloudflareTask`: Cloudflare's full-page challenge. The
-    /// vendor documents no proxyless form, because the clearance it
-    /// returns is bound to the proxy's address.
-    CloudflareChallenge {
+    /// the page kind, a site's full-page challenge. The service documents no
+    /// proxyless form for it, because the clearance it returns is bound
+    /// to the proxy's address.
+    Page {
         website_url: String,
         /// `ip:port:user:pass`, `http:ip:port:user:pwd` or
         /// `http://user:pwd@ip:port`.
         proxy: String,
         user_agent: Option<String>,
     },
-    /// `AntiTurnstileTaskProxyLess`: a Turnstile widget.
+    /// A Turnstile widget.
     Turnstile {
         website_url: String,
         website_key: String,
     },
-    /// `ReCaptchaV2TaskProxyLess`: a reCAPTCHA v2 widget.
-    RecaptchaV2 {
+    /// An embedded G widget.
+    GWidget {
         website_url: String,
         website_key: String,
     },
@@ -51,25 +51,26 @@ impl Task {
     /// The challenge kind the task solves.
     pub fn kind(&self) -> Kind {
         match self {
-            Task::CloudflareChallenge { .. } => Kind::CloudflareChallenge,
+            Task::Page { .. } => Kind::Page,
             Task::Turnstile { .. } => Kind::Turnstile,
-            Task::RecaptchaV2 { .. } => Kind::RecaptchaV2,
+            Task::GWidget { .. } => Kind::GWidget,
         }
     }
 
-    /// The vendor's name for the task's type, for log lines.
+    /// The service's name for the task's type.
     pub fn type_name(&self) -> &'static str {
         match self {
-            Task::CloudflareChallenge { .. } => "AntiCloudflareTask",
+            Task::Page { .. } => "AntiCloudflareTask",
             Task::Turnstile { .. } => "AntiTurnstileTaskProxyLess",
-            Task::RecaptchaV2 { .. } => "ReCaptchaV2TaskProxyLess",
+            Task::GWidget { .. } => "ReCaptchaV2TaskProxyLess",
         }
     }
 
-    /// The `task` object of a `createTask` request.
+    /// The `task` object of a `createTask` request, in the service's
+    /// own names.
     fn body(&self) -> Json {
         match self {
-            Task::CloudflareChallenge {
+            Task::Page {
                 website_url,
                 proxy,
                 user_agent,
@@ -87,7 +88,7 @@ impl Task {
                 "websiteURL": website_url,
                 "websiteKey": website_key,
             }),
-            Task::RecaptchaV2 {
+            Task::GWidget {
                 website_url,
                 website_key,
             } => json!({
@@ -99,9 +100,9 @@ impl Task {
     }
 }
 
-/// What the vendor solved: the token, the cookies a challenge task
+/// What the service solved: the token, the cookies a challenge task
 /// returns (`cf_clearance`), and the user agent the solution is bound
-/// to, when the vendor names one.
+/// to, when the service names one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Solution {
@@ -114,19 +115,19 @@ pub struct Solution {
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum SolveError {
-    /// The vendor refused to create the task: a wrong key, no balance,
+    /// The service refused to create the task: a wrong key, no balance,
     /// a task it does not support.
-    #[error("CapSolver refused the task: {code}: {description}")]
+    #[error("the solving service refused the task: {code}: {description}")]
     Refused { code: String, description: String },
-    /// The vendor accepted the task and then failed it.
-    #[error("CapSolver failed the task: {code}: {description}")]
+    /// The service accepted the task and then failed it.
+    #[error("the solving service failed the task: {code}: {description}")]
     Failed { code: String, description: String },
     /// A request did not complete, or answered a status that is not
     /// success.
-    #[error("CapSolver could not be reached: {0}")]
+    #[error("the solving service could not be reached: {0}")]
     Transport(String),
-    /// The vendor answered a shape its API does not document.
-    #[error("CapSolver answered a shape its API does not document: {0}")]
+    /// The service answered a shape its API does not document.
+    #[error("the solving service answered a shape its API does not document: {0}")]
     Response(String),
     /// The step's time ran out: nothing was sent when none was left
     /// when the solve started.
@@ -134,7 +135,7 @@ pub enum SolveError {
     Timeout(u64),
 }
 
-/// A client of one CapSolver-compatible API with one key.
+/// A client of the solving service's API with one key.
 #[derive(Clone)]
 pub struct Client {
     http: ureq::Agent,
@@ -152,13 +153,13 @@ impl std::fmt::Debug for Client {
 }
 
 impl Client {
-    /// The client of CapSolver's API, with the key from the
+    /// The client of the service's API, with the key from the
     /// environment.
     pub fn production(key: impl Into<String>) -> Self {
         Self::at(PRODUCTION, key)
     }
 
-    /// A client of the API at `base`: CapSolver's, or a stub a test
+    /// A client of the API at `base`: the service's, or a stub a test
     /// runs on loopback. No trailing slash.
     pub fn at(base: &str, key: impl Into<String>) -> Self {
         let http: ureq::Agent = ureq::Agent::config_builder()
@@ -175,7 +176,7 @@ impl Client {
     }
 
     /// `text` with every occurrence of the key replaced, for whatever
-    /// the vendor answered and is about to be shown.
+    /// the service answered and is about to be shown.
     pub fn redact(&self, text: &str) -> String {
         if self.key.is_empty() {
             text.to_owned()
@@ -264,7 +265,7 @@ impl Client {
         }
     }
 
-    /// One POST to the API: the answer, and the vendor's error envelope
+    /// One POST to the API: the answer, and the service's error envelope
     /// (`errorCode`, `errorDescription`) when it carried one. The key is
     /// redacted out of any text kept.
     fn post(
@@ -283,7 +284,7 @@ impl Client {
         let status = request.status().as_u16();
         if !(200..300).contains(&status) {
             return Err(SolveError::Transport(match status {
-                401 => "HTTP 401: the CapSolver key is not accepted".to_owned(),
+                401 => "HTTP 401: the key is not accepted".to_owned(),
                 _ => format!("HTTP {status}"),
             }));
         }
@@ -310,7 +311,7 @@ impl Client {
     }
 }
 
-/// A JSON string, or `None`; the vendor writes `null` and `""` for an
+/// A JSON string, or `None`; the service writes `null` and `""` for an
 /// absent field alike.
 fn word(value: Option<&Json>) -> Option<String> {
     value
@@ -320,8 +321,8 @@ fn word(value: Option<&Json>) -> Option<String> {
 }
 
 /// The solution object of a ready task. The token is `token` for a
-/// Turnstile or challenge task and `gRecaptchaResponse` for a reCAPTCHA
-/// one; a challenge task's `cookies` is an object.
+/// Turnstile or challenge task and the G widget task's own field for
+/// that one; a challenge task's `cookies` is an object.
 fn solution_of(solution: &Json) -> Result<Solution, SolveError> {
     let token = word(solution.get("token"))
         .or_else(|| word(solution.get("gRecaptchaResponse")))
