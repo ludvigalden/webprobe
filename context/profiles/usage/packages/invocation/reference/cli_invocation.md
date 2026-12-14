@@ -51,6 +51,11 @@ randomness plus a timestamp and records nothing. `run` does need a
 usable ledger location and exits 4 (`ledger-unusable`) without one.
 The ledger root is `WEBPROBE_LEDGER` when set, else `/run/webprobe`,
 else `/tmp/webprobe`.
+The lease budget's shares of the host are 20% of memory and 40% of
+CPU unless `WEBPROBE_BUDGET_MEMORY_PERCENT` or
+`WEBPROBE_BUDGET_CPU_PERCENT` replaces them (1 to 100; anything else
+exits 4 `budget-override-invalid`), for a single-tenant host such as a
+CI runner (`queueing_and_leases.md`).
 
 ## The schema and its compatibility
 

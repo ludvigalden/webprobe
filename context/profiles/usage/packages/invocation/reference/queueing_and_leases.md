@@ -12,6 +12,17 @@ resource budget, not by a fixed count.
   static servers, provider processes — together stays within **20% of
   RAM and 40% of CPU**. "The host" means the tighter of the machine and
   any enclosing container limit.
+- A single-tenant host, such as a CI runner whose job is the browser
+  work, may raise or lower those shares: `WEBPROBE_BUDGET_CPU_PERCENT`
+  and `WEBPROBE_BUDGET_MEMORY_PERCENT` each take a whole number of
+  percent from 1 to 100 and replace the 40% and 20%. A full browser
+  reserves 1.25 cores, so a 2-core runner needs at least 63% of its CPU
+  (`WEBPROBE_BUDGET_CPU_PERCENT=80` leaves room for learned peaks). A
+  set value that is anything else refuses `budget-override-invalid`
+  (exit 4); it never falls back to the default. The shares are read by
+  each invocation, so every webprobe sharing a host's queue should run
+  with the same values. `webprobe status` prints the shares in effect,
+  and `capabilities` the budget they give.
 - A new browser is also admitted only while the machine has its
   reservation plus 1 GiB of memory available and memory pressure is
   low. A machine that is short of memory delays the run instead of
