@@ -1,0 +1,16 @@
+change merge-with-signal-mask {
+    summary "The merge of main carries the signal-mask repair"
+    category changed
+    impact internal
+    touches "@repo" "context" "context.internal" "pkg/rs/lease" "tools/webprobe" \
+            "tests/tools/webprobe-fixtures" "tests/tools/webprobe-lease-fixtures"
+    commit "6a466f1f4747d85d2bcd3834f7a584c897a1d32d"
+    detail """
+        Main was merged into the branch after the signal-mask repair landed there. The merge
+        resolved one conflict, in the architecture table: the lease row is main's, with the one
+        tool start before a grant, and the solver row is this branch's, naming the solving step
+        and the one predicate for how a browser presents automation; one row from each side and
+        no third text. The two other files both sides had changed, the decision register and the
+        document anatomy, merged by themselves with both texts kept. No behaviour changes.
+        """
+}
