@@ -1,0 +1,48 @@
+// expect-invalid: grant-seam
+// `CommandExt` is the trait whose methods replace the process image
+// and hook its start: a file that brings it in outside the two
+// launches can start a process.
+use std::os::unix::process::CommandExt;
+
+#[derive(Debug)]
+pub struct Grant<'l> {
+    ledger: &'l Ledger,
+    id: Ulid,
+}
+
+impl<'l> Grant<'l> {
+    pub(crate) fn new(ledger: &'l Ledger, id: Ulid) -> Self {
+        Self { ledger, id }
+    }
+
+    pub fn id(&self) -> Ulid {
+        self.id
+    }
+}
+
+impl Ledger {
+    pub fn request<'l>(&'l self, id: Ulid) -> Outcome<'l> {
+        Outcome::Granted(Grant::new(self, id))
+    }
+}
+
+pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<Child, Error> {
+    unsafe {
+        command.pre_exec(move || join(grant.id()));
+    }
+    command.spawn().map_err(Error::from)
+}
+pub fn launch_tool(program: &std::ffi::OsStr) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    unsafe {
+        command.pre_exec(default_mask);
+    }
+    command
+}
+fn helper(command: &mut Cmd) {
+    let _ = command.exec();
+}
+
+fn watcher() {
+    std::thread::Builder::new().spawn(move || watch());
+}

@@ -1,6 +1,8 @@
-//! The one way a process is started: under a grant, inside the grant's
-//! budget before the program runs. Browsers and providers both come
-//! through here.
+//! The two ways a process is started, and the only ones the product
+//! has: under a grant, inside the grant's budget before the program
+//! runs ([`launch`]), and before any grant exists, for a tool the binary
+//! runs first ([`launch_tool`]). Browsers, providers and those tools
+//! all come through here.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
