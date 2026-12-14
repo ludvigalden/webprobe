@@ -54,8 +54,16 @@ const REQUEST: &str = "request";
 const LAUNCH: &str = "launch";
 /// The lease's one start for a tool that runs before any grant exists:
 /// the NSS provisioning helpers, and the served source's request to
-/// relmap for a browser build.
+/// relmap for a browser build. It names no grant at all — not `&`, not
+/// `&mut`, not by value, not behind a pointer — and is called only from
+/// the pinned callers below, each once, with the program alone.
 const TOOL_LAUNCH: &str = "launch_tool";
+/// The files that may call [`TOOL_LAUNCH`], each exactly once. A call
+/// anywhere else, in any crate, is a start the contract did not admit.
+const TOOL_LAUNCH_CALLERS: &[&str] = &[
+    "tools/webprobe/src/browsers/realize.rs",
+    "tools/webprobe/src/browsers/served.rs",
+];
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image, each matched
@@ -219,7 +227,7 @@ pub(crate) fn run(report: &mut Report) {
             let scanned = found.scanned();
             report.check(
                 "grant-seam-scan",
-                grant_seam(&sources, &scanned, &found.crates).map(|census| {
+                grant_seam(&sources, &scanned, &found.crates, TOOL_LAUNCH_CALLERS).map(|census| {
                     println!("  grant-seam: {census}");
                 }),
             );
@@ -636,7 +644,7 @@ fn planted(report: &mut Report) {
         let result = match declared.as_deref() {
             Some("never-unlink") => expect_fail(never_unlink(one(src)), fence_io_only(one(src))),
             Some("fence-io-only") => expect_fail(fence_io_only(one(src)), never_unlink(one(src))),
-            Some("grant-seam") => expect_fail(seam(src), never_unlink(one(src)))
+            Some("grant-seam") => expect_fail(seam(src, &[]), never_unlink(one(src)))
                 .and_then(|()| expect_fail_quiet(fence_io_only(one(src)))),
             Some("no-namespace") => expect_fail(no_namespace(one(src)), never_unlink(one(src)))
                 .and_then(|()| expect_fail_quiet(fence_io_only(one(src)))),
@@ -652,7 +660,7 @@ fn planted(report: &mut Report) {
             .find_map(|l| l.trim().strip_prefix("// control:"))
             .map(|s| s.trim().to_string());
         let result = match declared.as_deref() {
-            Some("grant-seam") => seam(src)
+            Some("grant-seam") => seam(src, &[])
                 .map(drop)
                 .map_err(|e| format!("a control file failed: {e}")),
             Some("no-namespace") => no_namespace(one(src))
@@ -668,15 +676,16 @@ fn planted(report: &mut Report) {
 }
 
 /// One source as the single file of a single crate, both the lease and
-/// what the binary links.
-fn seam(src: &Source) -> Result<String, String> {
+/// what the binary links, with `pinned` callers of the tool launch: a
+/// planted file names no pinned caller, so any call of it is refused.
+fn seam(src: &Source, pinned: &[&str]) -> Result<String, String> {
     let file = Scanned {
         source: src,
         linked: true,
         krate: 0,
     };
     let crates = [Krate::of(one(src))];
-    grant_seam(one(src), &[file], &crates)
+    grant_seam(one(src), &[file], &crates, pinned)
 }
 
 /// One source, as the functions that take a slice want it.
@@ -939,14 +948,16 @@ fn visibility(src: &Source, f: &Func) -> String {
 }
 
 /// The grant-seam contract: a `Grant` that only the crate can make, in
-/// one place reached from the one request, and every process launch in
-/// the product inside the one `launch` that takes `&Grant`. A start is
-/// read by what it does in every crate of the workspace. Returns a
+/// one place reached from the one request; one process launch in the
+/// product inside the one `launch` that takes `&Grant`, and one tool
+/// launch that names no grant and is called only where pinned. A start
+/// is read by what it does in every crate of the workspace. Returns a
 /// census line on success.
 fn grant_seam(
     lease: &[Source],
     scanned: &[Scanned<'_>],
     crates: &[Krate],
+    pinned: &[&str],
 ) -> Result<String, String> {
     let mut problems = Vec::new();
     // The struct: fields private, no copying or defaulting derive.
@@ -1142,24 +1153,25 @@ fn grant_seam(
             launches.len()
         ));
     }
-    // The tool launch: at most one, public, and taking no `&Grant`,
-    // since it is what a tool runs under before any grant exists. The
-    // only other place a process may start.
+    // The tool launch: at most one, public, and naming no `Grant` at all
+    // — not `&`, not `&mut`, not by value, not behind a pointer, in its
+    // signature or its body. It is what a tool runs under before any
+    // grant exists, so a grant in any form would make it a second
+    // launch. The only other place a process may start.
     let mut tool_launches = Vec::new();
     for src in lease {
         for f in functions(src).into_iter().filter(|f| f.name == TOOL_LAUNCH) {
-            let (head, _) = whole_fn(src, &f);
-            let sig = &src.code[head..f.body.0];
+            let whole = whole_fn(src, &f);
             if !visibility(src, &f).starts_with("pub")
-                || sig.replace(char::is_whitespace, "").contains("&Grant")
+                || !words(&src.code, GRANT, whole.0, whole.1).is_empty()
             {
                 problems.push(format!(
-                    "{}:{}: {TOOL_LAUNCH} is not a public function taking no &{GRANT}",
+                    "{}:{}: {TOOL_LAUNCH} is not a public function that names no {GRANT}",
                     src.name,
-                    src.line(f.body.0)
+                    src.line(whole.0)
                 ));
             }
-            tool_launches.push((src.name.clone(), whole_fn(src, &f)));
+            tool_launches.push((src.name.clone(), whole));
         }
     }
     if tool_launches.len() > 1 {
@@ -1167,6 +1179,59 @@ fn grant_seam(
             "expected at most one {TOOL_LAUNCH}, found {}",
             tool_launches.len()
         ));
+    }
+    // The tool launch's callers: the lease crate alone re-exports it,
+    // and only the pinned files call it, each once, with the program
+    // alone. Any other file that names it is a start nobody admitted.
+    let mut pinned_calls: BTreeMap<&str, usize> = pinned.iter().map(|file| (*file, 0)).collect();
+    for file in scanned {
+        let src = file.source;
+        let in_lease = lease.iter().any(|l| l.name == src.name);
+        for at in words(&src.code, TOOL_LAUNCH, 0, src.code.len()) {
+            if is_definition(&src.code, at) {
+                continue;
+            }
+            if in_use(&src.code, at) {
+                if !in_lease {
+                    problems.push(format!(
+                        "{}:{}: {TOOL_LAUNCH} is imported outside the lease crate",
+                        src.name,
+                        src.line(at)
+                    ));
+                }
+                continue;
+            }
+            let Some(count) = pinned_calls.get_mut(src.name.as_str()) else {
+                problems.push(format!(
+                    "{}:{}: {TOOL_LAUNCH} is called outside its pinned callers ({})",
+                    src.name,
+                    src.line(at),
+                    pinned.join(", ")
+                ));
+                continue;
+            };
+            *count += 1;
+            let args = call_arguments(&src.code, at + TOOL_LAUNCH.len());
+            match args.as_deref() {
+                Some([argument]) if words(argument, GRANT, 0, argument.len()).is_empty() => {}
+                found => problems.push(format!(
+                    "{}:{}: {TOOL_LAUNCH} is called with {}, not the program alone",
+                    src.name,
+                    src.line(at),
+                    match found {
+                        None => "no argument list".to_string(),
+                        Some(found) => format!("{} argument(s)", found.len()),
+                    }
+                )),
+            }
+        }
+    }
+    for (file, count) in &pinned_calls {
+        if *count != 1 {
+            problems.push(format!(
+                "expected exactly one {TOOL_LAUNCH} call in {file}, found {count}"
+            ));
+        }
     }
     let in_launch = |src: &Source, at: usize| {
         launches
@@ -1248,12 +1313,13 @@ fn grant_seam(
     if problems.is_empty() {
         Ok(format!(
             "one {GRANT} (private, no {}), one crate-private {ctor} called beside the one {REQUEST}, \
-             one {LAUNCH}(&{GRANT}) and {} {TOOL_LAUNCH} holding all {sited} launch primitive(s) \
-             in {linked_files} file(s) of {} crate(s) the binary links; \
+             one {LAUNCH}(&{GRANT}) and {} {TOOL_LAUNCH} naming no {GRANT}, each pinned caller calling it once ({}); \
+             holding all {sited} launch primitive(s) in {linked_files} file(s) of {} crate(s) the binary links; \
              {} crate(s) of the workspace scanned in {} file(s), {unlinked_starts} start(s) counted \
              in {unlinked_files} file(s) of {} crate(s) it does not link; {threads} thread spawn(s) elsewhere",
             FORBIDDEN_TRAITS.join("/"),
             tool_launches.len(),
+            pinned.len(),
             linked_crates.len(),
             crates.len(),
             scanned.len(),
@@ -1262,6 +1328,55 @@ fn grant_seam(
     } else {
         Err(problems.join("; "))
     }
+}
+
+/// Whether a word at `at` sits in a `use` item: the item's head is all
+/// that stands between it and the previous item.
+fn in_use(code: &str, at: usize) -> bool {
+    let start = code[..at].rfind([';', '}']).map_or(0, |p| p + 1);
+    let head = code[start..at].trim_start();
+    let head = head.strip_prefix("pub").unwrap_or(head);
+    let head = match head.strip_prefix('(') {
+        Some(rest) => rest.split_once(')').map_or(head, |(_, after)| after),
+        None => head,
+    };
+    head.trim_start().starts_with("use")
+}
+
+/// The arguments of the call whose callee ends at `from`, each at
+/// depth zero; `None` where no argument list follows.
+fn call_arguments(code: &str, from: usize) -> Option<Vec<&str>> {
+    let rest = &code[from..];
+    let open = from + rest.len() - rest.trim_start().len();
+    if code.as_bytes().get(open) != Some(&b'(') {
+        return None;
+    }
+    let close = crate::scan::matching(code, open)?;
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = open + 1;
+    for (at, byte) in code
+        .as_bytes()
+        .iter()
+        .enumerate()
+        .take(close - 1)
+        .skip(open + 1)
+    {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => {
+                out.push(&code[start..at]);
+                start = at + 1;
+            }
+            _ => {}
+        }
+    }
+    let last = &code[start..close - 1];
+    if !out.is_empty() || !last.trim().is_empty() {
+        out.push(last);
+    }
+    Some(out)
 }
 
 /// Offsets where a source names the process `Command` or its

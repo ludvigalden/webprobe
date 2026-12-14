@@ -1,0 +1,42 @@
+// expect-invalid: grant-seam
+// The tool launch takes the grant by value: a grant in any form
+// makes it a second launch.
+#[derive(Debug)]
+pub struct Grant<'l> {
+    ledger: &'l Ledger,
+    id: Ulid,
+}
+
+impl<'l> Grant<'l> {
+    pub(crate) fn new(ledger: &'l Ledger, id: Ulid) -> Self {
+        Self { ledger, id }
+    }
+
+    pub fn id(&self) -> Ulid {
+        self.id
+    }
+}
+
+impl Ledger {
+    pub fn request<'l>(&'l self, id: Ulid) -> Outcome<'l> {
+        Outcome::Granted(Grant::new(self, id))
+    }
+}
+
+pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<Child, Error> {
+    unsafe {
+        command.pre_exec(move || join(grant.id()));
+    }
+    command.spawn().map_err(Error::from)
+}
+pub fn launch_tool(grant: Grant<'_>, program: &std::ffi::OsStr) -> std::process::Command {
+    let _ = grant;
+    let mut command = std::process::Command::new(program);
+    unsafe {
+        command.pre_exec(default_mask);
+    }
+    command
+}
+fn watcher() {
+    std::thread::Builder::new().spawn(move || watch());
+}
