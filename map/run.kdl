@@ -373,7 +373,11 @@ repo webprobe {
         // does not let it reach.
         env TMPDIR "/tmp"
         attach "pkg/rs/lease" "tests/tools/webprobe-lease-fixtures"
-        inputs "tests/fixtures/lease/**"
+        // The suite's structural scan reads every crate the workspace
+        // manifest lists, its sources and its manifest, so a change in
+        // any of them is a change to what it judges.
+        inputs "tests/fixtures/lease/**" "Cargo.toml" "**/Cargo.toml" "pkg/rs/**/*.rs" \
+                "tools/**/*.rs" "tests/tools/**/*.rs"
         run "{capture.build.webprobe-lease-fixtures}" "run" {
             ok 0
             findings 1
