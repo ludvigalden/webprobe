@@ -154,9 +154,9 @@ probe "self-signed" {
 webprobe passes these through and judges none of them: which identity
 to present and which proxy to use are the author's choice. Each is
 opt-in and declared in the document, and a run that cannot carry one is
-refused rather than run without it. The solving step is applied by
-default when its api key is available (`cli_invocation.md`), and a
-Cloudflare challenge page can be solved only through a declared `proxy`.
+refused rather than run without it. A challenge page is passed only with
+a declared `proxy`: without one the navigation fails, and the message
+says why (`cli_invocation.md`).
 
 `identity user-agent="…" accept-language="…"` is a context option; at
 least one property is required. It is sent with
