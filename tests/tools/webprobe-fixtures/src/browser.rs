@@ -40,6 +40,8 @@ pub(crate) struct Relmap {
     stdin: PathBuf,
     /// The served entry's hold file.
     hold: PathBuf,
+    /// The `SigBlk` it started with, one line.
+    mask: PathBuf,
 }
 
 /// Arrange the case's binaries and add the environment and flags that
@@ -224,6 +226,7 @@ pub(crate) fn arrange(
             args: dir.join("args"),
             stdin: dir.join("stdin"),
             hold: dir.join("served.hold"),
+            mask: dir.join("relmap.mask"),
         });
     }
     command.env("PATH", path);
@@ -321,6 +324,15 @@ fn relmap(
         }
     }
     let mut script = String::from("#!/bin/sh\n");
+    // The mask the stand-in starts with, read as its first act and in a
+    // command substitution: the shell clears its own mask once it forks
+    // a plain command, so a child forked for one would read a clear
+    // mask whatever the stand-in was handed. A child forked for the
+    // substitution has the mask the stand-in began with.
+    script.push_str(&format!(
+        "printf '%s\\n' \"$(sed -n 's/^SigBlk:[[:space:]]*//p' /proc/self/status)\" > {}\n",
+        dir.join("relmap.mask").display()
+    ));
     script.push_str(&format!(
         "for a in \"$@\"; do printf '%s\\n' \"$a\"; done > {}\n",
         dir.join("args").display()
@@ -600,6 +612,7 @@ pub(crate) fn check(case: &Case, arranged: &Arranged, state: &Path, problems: &m
         cdp_trace(case, path, problems);
     }
     relmap_asked(case, arranged, problems);
+    relmap_mask(case, arranged, problems);
     if source.is_none() && launched.is_none() && inuse.is_none() {
         return;
     }
@@ -674,6 +687,36 @@ fn relmap_asked(case: &Case, arranged: &Arranged, problems: &mut Vec<String>) {
             }
         }
         (other, _) => problems.push(format!("relmap-called={other} is not yes or no")),
+    }
+}
+
+/// `relmap-mask=clear`: the stand-in relmap started with the default
+/// signal mask. It is a tool webprobe starts before any grant exists;
+/// the mask it began with is the mask webprobe handed it. The stand-in
+/// reads it as its first act, in a command substitution.
+fn relmap_mask(case: &Case, arranged: &Arranged, problems: &mut Vec<String>) {
+    if case.option("relmap-mask") != Some("clear") {
+        return;
+    }
+    let Some(relmap) = &arranged.relmap else {
+        problems.push("relmap-mask= needs relmap=".to_owned());
+        return;
+    };
+    let read = fs::read_to_string(&relmap.mask);
+    let masks: Vec<&str> = match &read {
+        Ok(held) => held.lines().collect(),
+        Err(error) => {
+            problems.push(format!("{}: {error}", relmap.mask.display()));
+            return;
+        }
+    };
+    if masks.is_empty() {
+        problems.push("relmap recorded no signal mask".to_owned());
+    }
+    for mask in masks {
+        if mask != "0000000000000000" {
+            problems.push(format!("relmap started with a blocked mask, SigBlk {mask}"));
+        }
     }
 }
 

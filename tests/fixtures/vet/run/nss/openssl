@@ -1,0 +1,19 @@
+#!/usr/bin/python3
+# A stand-in first on PATH for `openssl`, which provisions a client
+# certificate beside the NSS tools: a tool webprobe starts before any
+# grant exists, so nothing on the child's side clears a signal mask for
+# it. It reads the mask it started with from its own
+# `/proc/self/status` — this interpreter's, with no shell in between,
+# since a shell clears its mask once it forks a plain command — records
+# it, one line per start, and then runs the real tool.
+import os
+import pathlib
+import sys
+
+here = pathlib.Path(__file__).resolve().parent
+me = os.path.basename(sys.argv[0])
+with open("/proc/self/status") as status:
+    mask = [line.split()[1] for line in status if line.startswith("SigBlk:")][0]
+with open(here / "mask.log", "a") as held:
+    held.write(f"{me} {mask}\n")
+os.execv(f"/usr/bin/{me}", [me, *sys.argv[1:]])

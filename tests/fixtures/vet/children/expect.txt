@@ -4,7 +4,11 @@
 # signal, so the lease's grace is for it a wait and then a kill. The one
 # launch (`webprobe_lease::launch`) now clears the mask for every
 # program it starts, and no caller asks for it: a path that forgot to
-# ask would hand its child the blocked mask unseen.
+# ask would hand its child the blocked mask unseen. The tools the binary
+# starts before any grant exists — the NSS tools that provision a client
+# certificate, and the request to relmap — go through the lease's one
+# `launch_tool`, which clears it the same way; their cases are the
+# `cert-tool-mask*` and `served-relmap-mask*` rows of the `run` suite.
 # Each stand-in here reads its own `/proc/self/status` and records the
 # `SigBlk` it started with, then sends itself SIGINT, SIGHUP and SIGTERM
 # with a handler set and records whether each reached it at once

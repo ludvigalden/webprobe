@@ -8,7 +8,6 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use webprobe_plan::{ClientCertRecord, ForcedExtensionRecord};
 use webprobe_report::Code;
@@ -437,7 +436,8 @@ fn run(
         "pk12util" => &tools[1],
         _ => &tools[2],
     };
-    let mut command = Command::new(binary);
+    // Started through the lease, so it takes the default signal mask.
+    let mut command = webprobe_lease::launch_tool(binary);
     command.args(rest).current_dir(home);
     for (key, value) in env {
         command.env(key, value);

@@ -1,0 +1,22 @@
+change pre-grant-tools-default-mask {
+    summary "Tools webprobe starts before a grant begin with the default mask"
+    category fixed
+    impact public
+    touches "@repo" "context" "context.internal" "pkg/rs/lease" "tools/webprobe" \
+            "tests/tools/webprobe-fixtures" "tests/tools/webprobe-lease-fixtures"
+    commit "13bb82b5ae787c5a9df3cf2ef582897658248a69"
+    detail """
+        webprobe blocks SIGINT and SIGTERM in every thread of its own, and a blocked mask
+        survives exec. The lease's launch clears it for every child it starts under a grant, but
+        two tools the binary starts before any grant exists went around it: the NSS tools that
+        provision a client certificate (`certutil`, `openssl`, `pk12util`) and the request to relmap
+        for a browser build. Both began with `SigBlk 0000000000004002`, and passed on whatever
+        webprobe itself had inherited — started by a caller with nearly every signal blocked,
+        webprobe handed them that mask whole. The lease now exposes one more start, `launch_tool`,
+        for a tool that runs before any grant exists; it sets the default mask in its child between
+        fork and exec, as the launch does. The two helpers go through it, and the structural
+        contract admits no process start outside the launch and the tool launch. Four rows of the
+        run suite hold the mask the tools began with, two of them with the binary itself started
+        with every signal blocked.
+        """
+}
