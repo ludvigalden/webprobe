@@ -88,6 +88,7 @@ const LAUNCHERS: &[&str] = &[
     "execlp",
     "execle",
     "fexecve",
+    "forkpty",
     "CLONE_INTO_CGROUP",
 ];
 /// The libc starts whose names are ordinary words in a program — a
@@ -770,8 +771,11 @@ struct Krate {
     aliases: BTreeMap<String, Vec<String>>,
     /// The names of the free functions it declares, outside every `impl`.
     free_fns: BTreeSet<String>,
-    /// The names of the methods it declares, inside an `impl`.
-    methods: BTreeSet<String>,
+    /// For each method it declares inside an `impl`, the head of the
+    /// type the `impl` is written for.
+    methods: BTreeMap<String, BTreeSet<String>>,
+    /// Each type alias it declares, with the path of what it names.
+    type_aliases: BTreeMap<String, Vec<String>>,
     /// For each field of a type it declares, the field's type as written.
     fields: BTreeMap<(String, String), String>,
 }
@@ -954,13 +958,28 @@ impl Krate {
         let mut krate = Self::default();
         for src in sources {
             type_names(&src.code, &mut krate.types);
-            let impls = impl_spans(&src.code);
+            let impls = impl_heads(&src.code);
             for f in crate::scan::functions(src) {
                 let name = f.name.clone();
-                if impls.iter().any(|span| inside(*span, f.body.0)) {
-                    krate.methods.insert(name);
-                } else {
+                let owner = impls
+                    .iter()
+                    .find(|(from, to, _)| inside((*from, *to), f.body.0))
+                    .map(|(_, _, head)| head.clone());
+                let Some(owner) = owner else {
                     krate.free_fns.insert(name);
+                    continue;
+                };
+                krate.methods.entry(name).or_default().insert(owner);
+            }
+            for at in words(&src.code, "type", 0, src.code.len()) {
+                let name = ident_at(&src.code, at + 4);
+                if name.is_empty() {
+                    continue;
+                }
+                let rest = &src.code[at + 4 + name.len()..];
+                if let Some((_, target)) = rest.trim_start().split_once('=') {
+                    let target = target.split(';').next().unwrap_or("").trim();
+                    krate.type_aliases.insert(name.to_string(), path_of(target));
                 }
             }
             field_types(&src.code, &mut krate.fields);
@@ -1612,21 +1631,27 @@ fn names_process(path: &[String], bound: bool, krate: &Krate) -> bool {
 }
 
 /// Offsets where a source names a libc start — a word of [`LIBC_CALLS`],
-/// or `clone` through `libc` — by what the name resolves to, so the
-/// crate's own of the same name is no start:
+/// or `clone` through `libc` — wherever the name is a start and by what
+/// it resolves to, so the crate's own of the same name is no start:
 ///
 /// - an import of one, whatever name it is bound to, and a call of the
 ///   name an import bound it to; an import of the crate's own free
 ///   function of that name is not one;
-/// - a call qualified by a path: refused unless the head is `Self`,
-///   relative to the crate, or a type the crate declares — `S::system(s)`
-///   and `Self::system(self)` pass, `libc::system(..)` does not;
+/// - a name qualified by a path, called or not, `libc::system` taken as
+///   a value and `subprocess::Popen::new(..)` alike: refused unless the
+///   head is a type the crate declares — a type alias followed to what it
+///   names — or the `impl`'s own type behind `Self`, and the crate
+///   declares that method for that type: `S::system(s)` passes where some
+///   `impl S` or `impl Trait for S` of the crate declares `fn system`,
+///   `Local::system("x")` on a type the crate declares no such method
+///   for does not;
 /// - a free call, unless the file, or an import of the file to a path
 ///   relative to the crate, names a free function the crate declares;
 /// - a method call, unless the receiver's type is the crate's own and
-///   the crate declares a method of that name: the receiver is read from
-///   the `impl` the call sits in, a `let`, a parameter or a field, and a
-///   receiver the scan cannot read is not the crate's own.
+///   the crate declares that method for that type: the receiver is read
+///   from the `impl` the call sits in, a `let` in the call's own scope, a
+///   parameter or a field, past `Box`, `Rc` and `Arc`; a receiver the
+///   scan cannot read is not the crate's own.
 ///
 /// `clone` is read only where its path runs through `libc`, qualified or
 /// imported: everywhere else the word is the standard library's method.
@@ -1675,24 +1700,51 @@ fn libc_starts(src: &Source, krate: &Krate) -> Vec<(usize, String)> {
             }
             let before = code[..at].trim_end();
             let after = code[at + word.len()..].trim_start();
-            if !after.starts_with('(') {
+            // Read wherever the name is a start: called as a method, as a
+            // free function, qualified — `<T as Trait>::name(..)`,
+            // `Type::name(..)`, `subprocess::Popen::new(..)` — or taken as
+            // a value, `libc::system` without a call. A bare word that is
+            // none of these is a field's or a variable's name.
+            let method =
+                before.ends_with('.') && (after.starts_with('(') || after.starts_with("::<"));
+            // A field of that name, `self.system.resolve(..)`, is no call.
+            if before.ends_with('.') && !method {
+                continue;
+            }
+            let angle = before
+                .strip_suffix("::")
+                .is_some_and(|rest| rest.ends_with('>'));
+            let qualified = angle || before.ends_with("::");
+            if !qualified && !after.starts_with('(') {
                 continue;
             }
             let (path, _, _) = uses.resolve(&path_ending_at(code, at), krate);
-            if before.ends_with('.') {
+            // The type the path names, the method's own segment dropped.
+            let owner = path
+                .get(..path.len().saturating_sub(1))
+                .unwrap_or(&[])
+                .to_vec();
+            if method {
                 if word == "clone" {
                     continue;
                 }
-                if !krate.methods.contains(word) || !receiver_is_own(src, krate, at) {
+                if !declares_method(src, krate, at, word, None) {
                     out.push((at, word.to_string()));
                 }
-            } else if before.ends_with("::") {
+            } else if qualified {
                 if word == "clone" {
                     if is_start(&path) {
                         out.push((at, word.to_string()));
                     }
-                } else if !head_is_own(&path, krate) {
-                    out.push((at, word.to_string()));
+                } else {
+                    let head = if angle {
+                        qualified_head(code, at).unwrap_or_default()
+                    } else {
+                        owner
+                    };
+                    if !declares_method(src, krate, at, word, Some(&head)) {
+                        out.push((at, word.to_string()));
+                    }
                 }
             } else if word != "clone" {
                 let declared_here = crate::scan::functions(src)
@@ -1717,14 +1769,93 @@ fn libc_starts(src: &Source, krate: &Krate) -> Vec<(usize, String)> {
 
 /// Whether the head of a resolved path is the crate's own: `Self`,
 /// relative to the crate, or a type the crate declares.
-fn head_is_own(path: &[String], krate: &Krate) -> bool {
-    path.first().is_some_and(|head| {
-        head == "Self" || RELATIVE.contains(&head.as_str()) || krate.types.contains(head)
+/// The type a path names where that type is the crate's own: a type alias
+/// is followed to what it names, `Self` is the `impl`'s, a path relative
+/// to the crate is its last segment; `None` for anything else.
+fn own_type(path: &[String], krate: &Krate) -> Option<String> {
+    let head = path.first()?;
+    let followed: Vec<String> = match krate.type_aliases.get(head) {
+        Some(target) => target.iter().chain(&path[1..]).cloned().collect(),
+        None => path.to_vec(),
+    };
+    let head = followed.first()?;
+    if head == "Self" {
+        return Some("Self".to_string());
+    }
+    if RELATIVE.contains(&head.as_str()) {
+        return followed.last().cloned();
+    }
+    krate
+        .types
+        .contains(head)
+        .then(|| followed.last().cloned())
+        .flatten()
+}
+
+/// Whether the crate declares a method of `word` for the type a call
+/// names: the receiver of a method call (`path` `None`), or the head of
+/// an associated call. `Self` is the type of the `impl` the call sits in.
+fn declares_method(
+    src: &Source,
+    krate: &Krate,
+    at: usize,
+    word: &str,
+    path: Option<&[String]>,
+) -> bool {
+    let code = &src.code;
+    let named = match path {
+        Some(path) => own_type(path, krate),
+        None => receiver_type(src, krate, at),
+    };
+    let named = match named.as_deref() {
+        Some("Self") => {
+            impl_self_type(code, at).and_then(|found| own_type(&path_of(&found), krate))
+        }
+        other => other.map(str::to_string),
+    };
+    named.is_some_and(|ty| {
+        krate
+            .methods
+            .get(word)
+            .is_some_and(|owners| owners.contains(&ty))
     })
 }
 
-/// The spans of every `impl` block's body, from its `impl` to its close.
-fn impl_spans(code: &str) -> Vec<(usize, usize)> {
+/// The head of a call written `<T as Trait>::name(..)`: the path in the
+/// brackets' first half.
+fn qualified_head(code: &str, at: usize) -> Option<Vec<String>> {
+    let inner = code[..at].trim_end();
+    let brackets = inner.strip_suffix("::")?;
+    let close = brackets.len() - 1;
+    let bytes = code.as_bytes();
+    if bytes.get(close) != Some(&b'>') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut open = None;
+    for k in (0..close).rev() {
+        match bytes[k] {
+            b'>' => depth += 1,
+            b'<' => {
+                // The bracket that opens this one, past any nested.
+                if depth == 0 {
+                    open = Some(k);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    let inside = &code[open + 1..close];
+    let first = inside.split(" as ").next().unwrap_or(inside);
+    Some(path_of(first))
+}
+
+/// Every `impl` block: its span, from `impl` to its close, and the head
+/// of the type it is written for.
+fn impl_heads(code: &str) -> Vec<(usize, usize, String)> {
     let mut out = Vec::new();
     for at in words(code, "impl", 0, code.len()) {
         let before = code[..at].trim_end();
@@ -1738,16 +1869,58 @@ fn impl_spans(code: &str) -> Vec<(usize, usize)> {
         if code[at..open].contains(';') {
             continue;
         }
-        if let Some(end) = crate::scan::matching(code, open) {
-            out.push((at, end));
-        }
+        let Some(end) = crate::scan::matching(code, open) else {
+            continue;
+        };
+        let head = path_of(&impl_header_type(&code[at + 4..open]))
+            .last()
+            .cloned()
+            .unwrap_or_default();
+        out.push((at, end, head));
     }
     out
 }
 
+/// The type an `impl` header is written for: past its generics and past
+/// a trait's `for`.
+fn impl_header_type(header: &str) -> String {
+    let mut text = header.trim();
+    let bytes = text.as_bytes();
+    if bytes.first() == Some(&b'<') {
+        let mut depth = 0i32;
+        for (k, byte) in bytes.iter().enumerate() {
+            match byte {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        text = text[k + 1..].trim();
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    match top_level_for(text) {
+        Some((_, after)) => after.trim().to_string(),
+        None => text.to_string(),
+    }
+}
+
+/// The spans of every `impl` block's body, from its `impl` to its close.
+fn impl_spans(code: &str) -> Vec<(usize, usize)> {
+    impl_heads(code)
+        .into_iter()
+        .map(|(from, to, _)| (from, to))
+        .collect()
+}
+
 /// Whether an offset lies inside one of the source's `impl` blocks.
 fn inside_impl(code: &str, at: usize) -> bool {
-    impl_spans(code).iter().any(|span| inside(*span, at))
+    impl_heads(code)
+        .iter()
+        .any(|(from, to, _)| inside((*from, *to), at))
 }
 
 /// Whether the receiver of the method call whose name is at `at` has a
@@ -1755,35 +1928,36 @@ fn inside_impl(code: &str, at: usize) -> bool {
 /// name is read from the `impl` the call sits in (`self`), a `let`, a
 /// parameter or a closure's, and each further name from the field of
 /// that name in the type found. What cannot be read is not the crate's own.
-fn receiver_is_own(src: &Source, krate: &Krate, at: usize) -> bool {
+fn receiver_type(src: &Source, krate: &Krate, at: usize) -> Option<String> {
     let code = &src.code;
-    let Some(dot) = code[..at].trim_end().rfind('.') else {
-        return false;
-    };
-    let Some((start, chain)) = receiver_chain(code, dot) else {
-        return false;
-    };
-    let _ = start;
+    let dot = code[..at].trim_end().rfind('.')?;
+    let (_, chain) = receiver_chain(code, dot)?;
     let mut names = chain.iter().rev();
-    let Some(first) = names.next() else {
-        return false;
-    };
+    let first = names.next()?;
     let mut ty = if first == "self" {
         impl_self_type(code, dot)
     } else {
         binding_type(src, dot, first)
     };
     for field in names {
-        let Some(cur) = ty.as_deref() else {
-            return false;
-        };
-        ty = krate
-            .fields
-            .get(&(path_head(cur).to_string(), field.clone()))
-            .cloned();
+        let cur = ty.as_deref()?;
+        ty = krate.fields.get(&(path_head(cur), field.clone())).cloned();
     }
+    // `Box<S>`, `Rc<S>` and `Arc<S>` dereference to `S`.
     ty.as_deref()
-        .is_some_and(|found| head_is_own(&path_of(found), krate))
+        .map(smart_inner)
+        .and_then(|found| own_type(&path_of(found), krate))
+}
+
+/// A smart pointer's text with its pointer taken off.
+fn smart_inner(text: &str) -> &str {
+    let text = text.trim();
+    for pointer in ["Box<", "Rc<", "Arc<"] {
+        if let Some(rest) = text.strip_prefix(pointer) {
+            return rest.trim_end_matches('>').trim();
+        }
+    }
+    text
 }
 
 /// The names of a receiver read back from its last dot — `self`, a
@@ -1883,11 +2057,7 @@ fn top_level_for(text: &str) -> Option<(usize, &str)> {
             b'<' => depth += 1,
             b'>' => depth -= 1,
             b'f' if depth == 0 && text[k..].starts_with("for ") => {
-                let before = text[..k].trim_end();
-                if before.is_empty() || !before.ends_with(|c: char| c.is_alphanumeric() || c == '_')
-                {
-                    return Some((k, &text[k + 3..]));
-                }
+                return Some((k, &text[k + 3..]));
             }
             _ => {}
         }
@@ -1909,6 +2079,10 @@ fn binding_type(src: &Source, at: usize, name: &str) -> Option<String> {
     let region = &code[head..at];
     let mut found: Option<(usize, String)> = None;
     for at in words(region, "let", 0, region.len()) {
+        // Only a `let` whose block is still open at the call.
+        if !in_scope(code, head + at, head + region.len()) {
+            continue;
+        }
         let rest = region[at + 3..].trim_start();
         let rest = rest.strip_prefix("mut ").unwrap_or(rest);
         if !rest.starts_with(name) || !ident_at(rest, name.len()).is_empty() {
@@ -1946,6 +2120,28 @@ fn binding_type(src: &Source, at: usize, name: &str) -> Option<String> {
         }
     }
     found.map(|(_, ty)| ty).filter(|ty| !ty.is_empty())
+}
+
+/// Whether the block a binding at `binding` sits in is still open at
+/// `at`: the innermost brace that opens before the binding closes after.
+fn in_scope(code: &str, binding: usize, at: usize) -> bool {
+    let bytes = code.as_bytes();
+    let mut depth = 0i32;
+    let mut open = None;
+    for k in (0..binding).rev() {
+        match bytes[k] {
+            b'}' => depth += 1,
+            b'{' => {
+                if depth == 0 {
+                    open = Some(k);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    open.is_some_and(|open| crate::scan::matching(code, open).is_some_and(|close| close > at))
 }
 
 /// The type an initialiser builds, where it shows: `Type::new(..)`,
