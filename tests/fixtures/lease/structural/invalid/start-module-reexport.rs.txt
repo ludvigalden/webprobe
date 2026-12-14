@@ -1,0 +1,51 @@
+// expect-invalid: grant-seam
+// The process module re-exported by a crate the binary links: a
+// start reached through it is the type, whatever the path is spelled.
+pub use std::process as proc;
+use self::proc::Command as C;
+
+#[derive(Debug)]
+pub struct Grant<'l> {
+    ledger: &'l Ledger,
+    id: Ulid,
+}
+
+impl<'l> Grant<'l> {
+    pub(crate) fn new(ledger: &'l Ledger, id: Ulid) -> Self {
+        Self { ledger, id }
+    }
+
+    pub fn id(&self) -> Ulid {
+        self.id
+    }
+}
+
+impl Ledger {
+    pub fn request<'l>(&'l self, id: Ulid) -> Outcome<'l> {
+        Outcome::Granted(Grant::new(self, id))
+    }
+}
+
+pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<Child, Error> {
+    unsafe {
+        command.pre_exec(move || join(grant.id()));
+    }
+    command.spawn().map_err(Error::from)
+}
+
+// The one tool launch takes no grant, and is the only other place a
+// process may start.
+pub fn launch_tool(program: &std::ffi::OsStr) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    unsafe {
+        command.pre_exec(default_mask);
+    }
+    command
+}
+
+fn watcher() {
+    std::thread::Builder::new().spawn(move || watch());
+}
+fn helper() {
+    let _ = C::new("chromium").output();
+}
