@@ -1,7 +1,8 @@
 //! Structural contracts over the sources: never-unlink, file I/O only
-//! inside the fence, the grant seam (one grant constructor, one
-//! launch), and no namespace or mount in the product. Planted files
-//! prove each scan fires.
+//! inside the fence, the grant seam (one grant constructor, one launch
+//! under a grant and one tool launch before any, every process start
+//! inside them), and no namespace or mount in the product. Planted
+//! files prove each scan fires.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -10,19 +11,22 @@ use std::path::{Path, PathBuf};
 use crate::Report;
 use crate::scan::{Func, Source, call_args, called, functions, impl_blocks, words};
 
-/// The crate sources the contracts run over.
+/// The lease crate, a member of the workspace, and its sources, which
+/// the contracts run over.
+const LEASE_CRATE: &str = "pkg/rs/lease";
 const LEASE_SOURCES: &str = "pkg/rs/lease/src";
-/// Everything the webprobe binary links: no process starts here except
-/// through the lease crate's launch. Release tooling is not the product.
-const PRODUCT_SOURCES: &[&str] = &[
-    "pkg/rs/driver/src",
-    "pkg/rs/ext/src",
-    "pkg/rs/lease/src",
-    "pkg/rs/plan/src",
-    "pkg/rs/report/src",
-    "pkg/rs/webprobe-kdl/src",
-    "tools/webprobe/src",
-];
+/// The workspace manifest. Its member list is what the grant-seam scan
+/// reads: every crate in the workspace, so no list kept by hand can
+/// leave one out.
+const WORKSPACE: &str = "Cargo.toml";
+/// The crate whose binary is the product. The binary and every
+/// workspace crate its normal dependencies reach are linked into it: a
+/// process start in one of those, outside the two launches, is a
+/// violation. The other members — the fixture harnesses and the
+/// maintenance tool — and every build script are scanned as well, and
+/// the starts in them are counted in the census. Release tooling is
+/// not the product.
+const BINARY: &str = "tools/webprobe";
 /// The report code table, the only place the unreachable code may be
 /// named.
 const CODE_TABLE: &str = "pkg/rs/report/src/code.rs";
@@ -50,12 +54,15 @@ const REQUEST: &str = "request";
 const LAUNCH: &str = "launch";
 /// The lease's one start for a tool that runs before any grant exists:
 /// the NSS provisioning helpers, and the served source's request to
-/// relmap for a browser build. No product file names the process
-/// `Command` outside the two.
+/// relmap for a browser build.
 const TOOL_LAUNCH: &str = "launch_tool";
 /// Traits that would let a grant be copied or conjured.
 const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
-/// Ways to start a process or replace the process image.
+/// Ways to start a process or replace the process image, each matched
+/// as a whole word in the code, comments and literals excepted,
+/// whatever path reaches it: `libc::fork` and a glob-imported `execve`
+/// are one word. With [`LIBC_CALLS`], refused outside the two launches
+/// in every crate of the workspace: no harness needs one.
 const LAUNCHERS: &[&str] = &[
     "pre_exec",
     "fork",
@@ -72,6 +79,19 @@ const LAUNCHERS: &[&str] = &[
     "clone3",
     "CLONE_INTO_CGROUP",
 ];
+/// The libc starts whose names are ordinary words in a program — a
+/// resolver has a `system` of its own. Each is matched where it is
+/// called or qualified, `libc::system(..)` and a bare `syscall(..)` of
+/// the file's own alike, and an import of one under another name names
+/// the start as well.
+const LIBC_CALLS: &[&str] = &["system", "popen", "Popen", "syscall", "wordexp"];
+/// The starts that go through the standard library's `Command`: the
+/// type or its `CommandExt` named in a file, or a `.spawn(..)` that
+/// takes no closure. In a crate the binary does not link these are
+/// counted, since a harness starts the binary and host tools that way.
+const THROUGH_COMMAND: &[&str] = &["spawn", "process::Command", "process::CommandExt"];
+/// The path heads that stay inside the crate.
+const RELATIVE: &[&str] = &["crate", "self", "super"];
 
 /// The trees the no-namespace contract covers: the binary and every
 /// library crate. Nothing there may create or enter a namespace or
@@ -194,17 +214,23 @@ pub(crate) fn run(report: &mut Report) {
         }),
     );
     report.check("fence-stats-outside-fence", stats_outside(&sources));
-    match load_product() {
-        Ok(product) => {
+    match Workspace::read() {
+        Ok(found) => {
+            let scanned = found.scanned();
             report.check(
                 "grant-seam-scan",
-                grant_seam(&sources, &product).map(|census| {
+                grant_seam(&sources, &scanned, &found.crates).map(|census| {
                     println!("  grant-seam: {census}");
                 }),
             );
+            let linked: Vec<&Source> = scanned
+                .iter()
+                .filter(|file| file.linked)
+                .map(|file| file.source)
+                .collect();
             report.check(
                 "launch-without-grant-one-home",
-                no_grant_unreachable(&product).map(|note| {
+                no_grant_unreachable(&linked).map(|note| {
                     println!("  census note: {note}");
                 }),
             );
@@ -607,40 +633,55 @@ fn planted(report: &mut Report) {
             .lines()
             .find_map(|l| l.trim().strip_prefix("// expect-invalid:"))
             .map(|s| s.trim().to_string());
-        let one = std::slice::from_ref(src);
         let result = match declared.as_deref() {
-            Some("never-unlink") => expect_fail(never_unlink(one), fence_io_only(one)),
-            Some("fence-io-only") => expect_fail(fence_io_only(one), never_unlink(one)),
-            Some("grant-seam") => expect_fail(grant_seam(one, one), never_unlink(one))
-                .and_then(|()| expect_fail_quiet(fence_io_only(one))),
-            Some("no-namespace") => expect_fail(no_namespace(one), never_unlink(one))
-                .and_then(|()| expect_fail_quiet(fence_io_only(one))),
+            Some("never-unlink") => expect_fail(never_unlink(one(src)), fence_io_only(one(src))),
+            Some("fence-io-only") => expect_fail(fence_io_only(one(src)), never_unlink(one(src))),
+            Some("grant-seam") => expect_fail(seam(src), never_unlink(one(src)))
+                .and_then(|()| expect_fail_quiet(fence_io_only(one(src)))),
+            Some("no-namespace") => expect_fail(no_namespace(one(src)), never_unlink(one(src)))
+                .and_then(|()| expect_fail_quiet(fence_io_only(one(src)))),
             other => Err(format!("no or unknown expect-invalid header: {other:?}")),
         };
         report.check(&format!("planted-{name}"), result);
     }
     for src in &valid {
         let name = stem(&src.name);
-        let one = std::slice::from_ref(src);
         let declared = src
             .raw
             .lines()
             .find_map(|l| l.trim().strip_prefix("// control:"))
             .map(|s| s.trim().to_string());
         let result = match declared.as_deref() {
-            Some("grant-seam") => grant_seam(one, one)
+            Some("grant-seam") => seam(src)
                 .map(drop)
                 .map_err(|e| format!("a control file failed: {e}")),
-            Some("no-namespace") => no_namespace(one)
+            Some("no-namespace") => no_namespace(one(src))
                 .map(drop)
                 .map_err(|e| format!("a control file failed: {e}")),
-            _ => match (never_unlink(one), fence_io_only(one)) {
+            _ => match (never_unlink(one(src)), fence_io_only(one(src))) {
                 (Ok(_), Ok(_)) => Ok(()),
                 (a, b) => Err(format!("a control file failed: {a:?} {b:?}")),
             },
         };
         report.check(&format!("control-{name}"), result);
     }
+}
+
+/// One source as the single file of a single crate, both the lease and
+/// what the binary links.
+fn seam(src: &Source) -> Result<String, String> {
+    let file = Scanned {
+        source: src,
+        linked: true,
+        krate: 0,
+    };
+    let crates = [Krate::of(one(src))];
+    grant_seam(one(src), &[file], &crates)
+}
+
+/// One source, as the functions that take a slice want it.
+fn one(src: &Source) -> &[Source] {
+    std::slice::from_ref(src)
 }
 
 fn stem(name: &str) -> String {
@@ -684,16 +725,204 @@ fn expect_fail_quiet(other: Result<String, String>) -> Result<(), String> {
     }
 }
 
-fn load_product() -> Result<Vec<Source>, String> {
-    let mut all = Vec::new();
-    for dir in PRODUCT_SOURCES {
-        let found = load_dir(Path::new(dir), ".rs")?;
-        if found.is_empty() {
-            return Err(format!("no sources under {dir}"));
-        }
-        all.extend(found);
+/// One scanned source and how the binary stands to its crate.
+struct Scanned<'a> {
+    source: &'a Source,
+    /// The binary links the file: its crate is the binary or one its
+    /// normal dependencies reach, and the file is under the crate's
+    /// `src/`. A build script is under neither.
+    linked: bool,
+    /// The file's crate in the crate table.
+    krate: usize,
+}
+
+/// What one crate defines, read over all of its sources: so a `Command`
+/// that is the crate's own is told from the process `Command`.
+#[derive(Default)]
+struct Krate {
+    /// The names of the types it defines.
+    types: BTreeSet<String>,
+}
+
+/// The workspace as the scan reads it: every source of every member,
+/// each with whether the binary links it, and the crate table.
+struct Workspace {
+    /// Every source, in member order.
+    files: Vec<Source>,
+    /// For each file, whether the binary links it.
+    linked: Vec<bool>,
+    /// For each file, its crate in `crates`.
+    owner: Vec<usize>,
+    /// One entry per member, in member order.
+    crates: Vec<Krate>,
+}
+
+impl Workspace {
+    /// Every file as the scan takes it.
+    fn scanned(&self) -> Vec<Scanned<'_>> {
+        self.files
+            .iter()
+            .zip(&self.linked)
+            .zip(&self.owner)
+            .map(|((source, linked), krate)| Scanned {
+                source,
+                linked: *linked,
+                krate: *krate,
+            })
+            .collect()
     }
-    Ok(all)
+
+    /// Fails closed on a manifest the scan cannot read: a workspace read
+    /// wrong is no scan.
+    fn read() -> Result<Self, String> {
+        let members = members()?;
+        let linked = linked_crates(&members)?;
+        let mut workspace = Self {
+            files: Vec::new(),
+            linked: Vec::new(),
+            owner: Vec::new(),
+            crates: Vec::new(),
+        };
+        for (index, member) in members.iter().enumerate() {
+            let found = load_dir(member, ".rs")?;
+            if found.is_empty() {
+                return Err(format!(
+                    "no sources under {}: the scan would be vacuous",
+                    member.display()
+                ));
+            }
+            workspace.crates.push(Krate::of(&found));
+            let src = member.join("src");
+            let is_linked = linked.contains(member);
+            for source in found {
+                let in_src = Path::new(&source.name).starts_with(&src);
+                workspace.linked.push(is_linked && in_src);
+                workspace.owner.push(index);
+                workspace.files.push(source);
+            }
+        }
+        Ok(workspace)
+    }
+}
+
+/// The workspace members the root manifest lists, as repository-relative
+/// directories. A member pattern is refused: the scan reads crates,
+/// and would have to guess what a pattern names.
+fn members() -> Result<Vec<PathBuf>, String> {
+    let text = fs::read_to_string(WORKSPACE).map_err(|e| format!("{WORKSPACE}: {e}"))?;
+    let start = text
+        .lines()
+        .position(|line| line.trim_start().starts_with("members"))
+        .ok_or_else(|| format!("{WORKSPACE}: no members list"))?;
+    let mut list = Vec::new();
+    for line in text.lines().skip(start) {
+        let line = line.split('#').next().unwrap_or_default();
+        for quoted in line.split('"').skip(1).step_by(2) {
+            if quoted.contains('*') {
+                return Err(format!("{WORKSPACE}: a member pattern, {quoted:?}"));
+            }
+            list.push(PathBuf::from(quoted));
+        }
+        if line.contains(']') {
+            break;
+        }
+    }
+    list.sort();
+    list.dedup();
+    if list.is_empty() {
+        return Err(format!("{WORKSPACE}: an empty members list"));
+    }
+    for needed in [BINARY, LEASE_CRATE] {
+        if !list.iter().any(|m| m == Path::new(needed)) {
+            return Err(format!("{WORKSPACE}: {needed} is not a member"));
+        }
+    }
+    Ok(list)
+}
+
+/// The members the binary links: itself and every member its normal
+/// dependencies reach, by path, transitively. A dev or build dependency
+/// is not linked, so it is not followed.
+fn linked_crates(members: &[PathBuf]) -> Result<BTreeSet<PathBuf>, String> {
+    let mut linked = BTreeSet::new();
+    let mut queue = vec![PathBuf::from(BINARY)];
+    while let Some(dir) = queue.pop() {
+        if !linked.insert(dir.clone()) {
+            continue;
+        }
+        for path in path_dependencies(&dir)? {
+            if !members.contains(&path) {
+                return Err(format!(
+                    "{}: a dependency on {path:?}, which the workspace does not list",
+                    dir.display()
+                ));
+            }
+            queue.push(path);
+        }
+    }
+    if !linked.contains(Path::new(LEASE_CRATE)) {
+        return Err(format!(
+            "the binary does not link {LEASE_CRATE}: the dependency read is wrong"
+        ));
+    }
+    Ok(linked)
+}
+
+/// The workspace members a crate's normal dependencies name by path,
+/// resolved against the repository root.
+fn path_dependencies(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let manifest = dir.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    let mut out = Vec::new();
+    let mut normal = false;
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.starts_with('[') {
+            let table = line.trim_matches(['[', ']']);
+            normal = table == "dependencies"
+                || table.starts_with("dependencies.")
+                || table.ends_with(".dependencies")
+                || table.contains(".dependencies.");
+            continue;
+        }
+        if !normal {
+            continue;
+        }
+        if let Some((_, value)) = line.split_once("path") {
+            let value = value.trim_start_matches([' ', '=']).trim_start();
+            if let Some(value) = value.strip_prefix('"').and_then(|v| v.split('"').next()) {
+                out.push(normalize(&dir.join(value)));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A path with its `.` and `..` components resolved, as the members
+/// are written.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+impl Krate {
+    /// The crate's own type names, read over its sources.
+    fn of(sources: &[Source]) -> Self {
+        let mut krate = Self::default();
+        for src in sources {
+            type_names(&src.code, &mut krate.types);
+        }
+        krate
+    }
 }
 
 /// The byte span from a function's `fn` keyword to the end of its body.
@@ -711,9 +940,14 @@ fn visibility(src: &Source, f: &Func) -> String {
 
 /// The grant-seam contract: a `Grant` that only the crate can make, in
 /// one place reached from the one request, and every process launch in
-/// the product inside the one `launch` that takes `&Grant`. Returns a
+/// the product inside the one `launch` that takes `&Grant`. A start is
+/// read by what it does in every crate of the workspace. Returns a
 /// census line on success.
-fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
+fn grant_seam(
+    lease: &[Source],
+    scanned: &[Scanned<'_>],
+    crates: &[Krate],
+) -> Result<String, String> {
     let mut problems = Vec::new();
     // The struct: fields private, no copying or defaulting derive.
     let mut structs = Vec::new();
@@ -941,10 +1175,21 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
             .any(|(name, span)| *name == src.name && inside(*span, at))
     };
     // Every way to start a process sits inside the launch or the tool
-    // launch.
+    // launch, in every crate the binary links; a libc start or a raw
+    // syscall is refused in every crate of the workspace.
     let mut sited = 0usize;
     let mut threads = 0usize;
-    for src in product {
+    let mut linked_files = 0usize;
+    let mut linked_crates = BTreeSet::new();
+    let mut unlinked_starts = 0usize;
+    let mut unlinked_files = 0usize;
+    let mut unlinked_crates = BTreeSet::new();
+    for file in scanned {
+        let src = file.source;
+        if file.linked {
+            linked_files += 1;
+            linked_crates.insert(file.krate);
+        }
         let mut hits: Vec<(usize, String)> = Vec::new();
         for word in LAUNCHERS {
             hits.extend(
@@ -953,12 +1198,12 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
                     .map(|at| (at, (*word).to_string())),
             );
         }
-        let commands = process_commands(src);
         hits.extend(
-            commands
-                .iter()
-                .map(|&at| (at, "process::Command".to_string())),
+            process_commands(src, &crates[file.krate])
+                .into_iter()
+                .map(|(at, word)| (at, word.to_string())),
         );
+        hits.extend(libc_starts(src));
         for at in words(&src.code, "spawn", 0, src.code.len()) {
             let Some(args) = src.code[at + 5..].trim_start().strip_prefix('(') else {
                 continue;
@@ -971,12 +1216,15 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
                 hits.push((at, "spawn".to_string()));
             }
         }
+        let mut counted = 0usize;
         for (at, word) in hits {
             if is_definition(&src.code, at) {
                 continue;
             }
             if in_launch(src, at) {
                 sited += 1;
+            } else if !file.linked && THROUGH_COMMAND.contains(&word.as_str()) {
+                counted += 1;
             } else {
                 problems.push(format!(
                     "{}:{}: {word} outside {LAUNCH} and {TOOL_LAUNCH}",
@@ -985,6 +1233,14 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
                 ));
             }
         }
+        if counted > 0 {
+            unlinked_starts += counted;
+            unlinked_files += 1;
+            unlinked_crates.insert(file.krate);
+        }
+    }
+    if linked_files == 0 {
+        problems.push("no file of a crate the binary links: the scan is vacuous".to_string());
     }
     if sited == 0 && problems.is_empty() {
         problems.push(format!("{LAUNCH} starts nothing: the scan is vacuous"));
@@ -992,42 +1248,481 @@ fn grant_seam(lease: &[Source], product: &[Source]) -> Result<String, String> {
     if problems.is_empty() {
         Ok(format!(
             "one {GRANT} (private, no {}), one crate-private {ctor} called beside the one {REQUEST}, \
-             one {LAUNCH}(&{GRANT}) and {} {TOOL_LAUNCH} holding all {sited} launch primitive(s) in {} product file(s); \
-             {threads} thread spawn(s) elsewhere",
+             one {LAUNCH}(&{GRANT}) and {} {TOOL_LAUNCH} holding all {sited} launch primitive(s) \
+             in {linked_files} file(s) of {} crate(s) the binary links; \
+             {} crate(s) of the workspace scanned in {} file(s), {unlinked_starts} start(s) counted \
+             in {unlinked_files} file(s) of {} crate(s) it does not link; {threads} thread spawn(s) elsewhere",
             FORBIDDEN_TRAITS.join("/"),
             tool_launches.len(),
-            product.len()
+            linked_crates.len(),
+            crates.len(),
+            scanned.len(),
+            unlinked_crates.len()
         ))
     } else {
         Err(problems.join("; "))
     }
 }
 
-/// Offsets where a source names `std::process::Command`: a path to it,
-/// an import of it, or a `Command::new` in a file that imports it.
-fn process_commands(src: &Source) -> Vec<usize> {
+/// Offsets where a source names the process `Command` or its
+/// `CommandExt`, by what the name denotes and not by how it was
+/// imported: each with its class.
+///
+/// A `use` item is read into what it binds, so a name bound plainly,
+/// renamed, through a module's alias or nested in braces is followed to
+/// its path, and a path that runs through `process` is the type however
+/// it was spelled; an import of the module's whole content names it as
+/// well. A name nothing binds is the type too, unless the file itself
+/// declares it — a type, a variant or a field of that name — since a
+/// glob import never shadows what the file declares. A name not reached
+/// through `process` is the crate's own when its head is relative to
+/// the crate, is bound to something else, or sits three or more
+/// segments into another crate, which is a member of that crate's item.
+/// A path of two segments into another crate is not guessed at:
+/// `clap::Command` is refused like a re-export of the type.
+///
+/// Not seen: the type re-exported through another crate's module under
+/// a path without `process` — though the `use` that re-exports it inside
+/// a crate the binary links is refused itself — and a start through a
+/// third-party crate whose start type carries another name.
+fn process_commands(src: &Source, krate: &Krate) -> Vec<(usize, &'static str)> {
     let code = &src.code;
+    let uses = Uses::of(src);
     let mut out = Vec::new();
-    for at in words(code, "Command", 0, code.len()) {
-        let before = code[..at].trim_end();
-        if before.ends_with("process::") {
-            out.push(at);
-            continue;
-        }
-        // `use std::process::{.., Command, ..}`.
-        let stmt_start = code[..at].rfind(';').map_or(0, |p| p + 1);
-        let stmt = &code[stmt_start..at];
-        if stmt.trim_start().starts_with("use") && stmt.contains("process::") {
-            out.push(at);
+    for (_, path, at) in &uses.leaves {
+        if let Some(class) = class_of(path).filter(|_| through_process(path)) {
+            out.push((*at, class));
         }
     }
+    for (path, at) in &uses.globs {
+        if path.last().is_some_and(|last| last == "process") {
+            out.push((*at, "process::Command"));
+        }
+    }
+    for word in ["Command", "CommandExt"] {
+        let class = if word == "Command" {
+            "process::Command"
+        } else {
+            "process::CommandExt"
+        };
+        for at in words(code, word, 0, code.len()) {
+            if uses.items.iter().any(|span| inside(*span, at)) {
+                continue;
+            }
+            let before = code[..at].trim_end();
+            let after = code[at + word.len()..].trim_start();
+            if before.ends_with('.') || after.starts_with('!') {
+                continue;
+            }
+            let (path, bound) = uses.resolve(&path_ending_at(code, at));
+            let declared =
+                path.len() == 1 && (declares_name(code, at) || declares_type(code, word));
+            if !declared && names_process(&path, bound, krate) {
+                out.push((at, class));
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
     out
 }
 
+/// The class of a path that ends in the process `Command` or its
+/// `CommandExt`.
+fn class_of(path: &[String]) -> Option<&'static str> {
+    match path.last()?.as_str() {
+        "Command" => Some("process::Command"),
+        "CommandExt" => Some("process::CommandExt"),
+        _ => None,
+    }
+}
+
+/// Whether a path runs through `process` to its last segment.
+fn through_process(path: &[String]) -> bool {
+    path.windows(2)
+        .any(|pair| pair[0] == "process" && class_of(&pair[1..]).is_some())
+}
+
+/// Whether a path names the process `Command`: through `process`,
+/// whatever it was bound as; unbound and alone, unless the file declares
+/// it, which the caller has said; or unbound and two segments into
+/// another crate, which is not guessed at. Otherwise it is the crate's
+/// own: a relative or bound head, a type the crate defines, or a member
+/// three or more segments into another crate.
+fn names_process(path: &[String], bound: bool, krate: &Krate) -> bool {
+    if class_of(path).is_none() {
+        return false;
+    }
+    if through_process(path) {
+        return true;
+    }
+    let Some(head) = path.first() else {
+        return false;
+    };
+    if RELATIVE.contains(&head.as_str()) || bound || path.len() >= 3 {
+        return false;
+    }
+    path.len() == 1 || !krate.types.contains(head)
+}
+
+/// Offsets where a source names a libc start of [`LIBC_CALLS`]: the
+/// word where it is called or qualified — `libc::system(..)`, a bare
+/// `syscall(..)` of the file's own — the import of one, and a call of
+/// the name an import bound it to.
+fn libc_starts(src: &Source) -> Vec<(usize, String)> {
+    let code = &src.code;
+    let uses = Uses::of(src);
+    let mut out = Vec::new();
+    let in_use = |at: usize| uses.items.iter().any(|span| inside(*span, at));
+    for (name, path, at) in &uses.leaves {
+        let Some(last) = path.last() else {
+            continue;
+        };
+        if !LIBC_CALLS.contains(&last.as_str()) {
+            continue;
+        }
+        if *name != *last {
+            for call in words(code, name, 0, code.len()) {
+                if !in_use(call) && code[call + name.len()..].trim_start().starts_with('(') {
+                    out.push((call, last.clone()));
+                }
+            }
+        }
+        out.push((*at, last.clone()));
+    }
+    for word in LIBC_CALLS {
+        for at in words(code, word, 0, code.len()) {
+            let before = code[..at].trim_end();
+            let after = code[at + word.len()..].trim_start();
+            let called = before.ends_with("::") || after.starts_with('(');
+            if called && !in_use(at) && !is_definition(code, at) {
+                out.push((at, (*word).to_string()));
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The path a name at `at` ends, read back over `::` to its head.
+fn path_ending_at(code: &str, at: usize) -> Vec<String> {
+    let bytes = code.as_bytes();
+    let mut path = vec![code[at..at + ident_at(code, at).len()].to_string()];
+    let mut cursor = at;
+    loop {
+        let mut j = cursor;
+        while j > 0 && bytes[j - 1].is_ascii_whitespace() {
+            j -= 1;
+        }
+        if j < 2 || &code[j - 2..j] != "::" {
+            break;
+        }
+        let start = j - 2;
+        let mut head = start;
+        while head > 0 && bytes[head - 1].is_ascii_whitespace() {
+            head -= 1;
+        }
+        let name = head;
+        while head > 0 && (bytes[head - 1].is_ascii_alphanumeric() || bytes[head - 1] == b'_') {
+            head -= 1;
+        }
+        if head == name {
+            break;
+        }
+        path.insert(0, code[head..name].to_string());
+        cursor = head;
+    }
+    path
+}
+
+/// Whether the name at `at` is declared here rather than used: a
+/// variant of an enum or a field of a struct, which opens a braced
+/// item.
+fn declares_name(code: &str, at: usize) -> bool {
+    let bytes = code.as_bytes();
+    let mut j = at;
+    while j > 0 && bytes[j - 1].is_ascii_whitespace() {
+        j -= 1;
+    }
+    if j == 0 || !matches!(bytes[j - 1], b'{' | b',') {
+        return false;
+    }
+    let (mut braces, mut parens) = (0i32, 0i32);
+    for back in (0..j).rev() {
+        match bytes[back] {
+            b'}' => braces += 1,
+            b')' => parens += 1,
+            b'(' => parens -= 1,
+            b'{' => {
+                braces -= 1;
+                if braces < 0 && parens == 0 {
+                    let start = code[..back].rfind([';', '}']).map_or(0, |p| p + 1);
+                    let text = code[start..back].trim_start();
+                    return ["enum", "struct", "union"]
+                        .iter()
+                        .any(|keyword| !words(text, keyword, 0, text.len()).is_empty());
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether a source declares a type of `name`.
+fn declares_type(code: &str, name: &str) -> bool {
+    ["struct", "enum", "trait", "union", "type"]
+        .iter()
+        .any(|keyword| {
+            words(code, keyword, 0, code.len())
+                .iter()
+                .any(|&at| ident_at(code, at + keyword.len()) == name)
+        })
+}
+
+/// Adds to `names` every type a source declares.
+fn type_names(code: &str, names: &mut BTreeSet<String>) {
+    for keyword in ["struct", "enum", "trait", "union", "type"] {
+        for at in words(code, keyword, 0, code.len()) {
+            let name = ident_at(code, at + keyword.len());
+            if !name.is_empty() {
+                names.insert(name.to_string());
+            }
+        }
+    }
+}
+
+/// The identifier that starts at `from`, over leading whitespace.
+fn ident_at(code: &str, from: usize) -> &str {
+    let bytes = code.as_bytes();
+    let mut start = from;
+    while start < bytes.len() && bytes[start].is_ascii_whitespace() {
+        start += 1;
+    }
+    let mut end = start;
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
+    &code[start..end]
+}
+
+/// One source's `use` items, read into what they bind.
+struct Uses {
+    /// The spans of the `use` items.
+    items: Vec<(usize, usize)>,
+    /// Each leaf: the name it binds, the path it denotes and the
+    /// name's offset.
+    leaves: Vec<(String, Vec<String>, usize)>,
+    /// Each glob: the path it imports everything of, and the star's
+    /// offset.
+    globs: Vec<(Vec<String>, usize)>,
+}
+
+/// A token of a `use` item's tree; an identifier carries its offset.
+#[derive(Clone, Copy, PartialEq)]
+enum Token {
+    Ident(usize),
+    Colon,
+    Open,
+    Close,
+    Comma,
+    Star(usize),
+}
+
+impl Token {
+    fn lex(text: &str, base: usize) -> Vec<Self> {
+        let bytes = text.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b':' if bytes.get(i + 1) == Some(&b':') => {
+                    out.push(Self::Colon);
+                    i += 2;
+                }
+                b'{' => {
+                    out.push(Self::Open);
+                    i += 1;
+                }
+                b'}' => {
+                    out.push(Self::Close);
+                    i += 1;
+                }
+                b',' => {
+                    out.push(Self::Comma);
+                    i += 1;
+                }
+                b'*' => {
+                    out.push(Self::Star(base + i));
+                    i += 1;
+                }
+                byte if byte.is_ascii_alphanumeric() || byte == b'_' => {
+                    out.push(Self::Ident(base + i));
+                    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_')
+                    {
+                        i += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+        out
+    }
+}
+
+impl Uses {
+    fn of(src: &Source) -> Self {
+        let code = &src.code;
+        let mut uses = Self {
+            items: Vec::new(),
+            leaves: Vec::new(),
+            globs: Vec::new(),
+        };
+        for at in words(code, "use", 0, code.len()) {
+            let before = code[..at].trim_end();
+            // Item position: after another item, or opening one under
+            // `pub` or `pub(..)`. `impl Trait for ..` follows a `>`,
+            // which a return type's arrow does not.
+            let item = before.is_empty()
+                || before.ends_with([';', '{', '}'])
+                || before.ends_with(')')
+                || before.ends_with("pub")
+                || before.ends_with(">");
+            if !item {
+                continue;
+            }
+            let Some(len) = code[at..].find(';') else {
+                continue;
+            };
+            let end = at + len;
+            uses.items.push((at, end + 1));
+            uses.tree(code, &[], &Token::lex(&code[at + 3..end], at + 3));
+        }
+        uses
+    }
+
+    /// Binds one comma-free run of the tree, under `prefix`.
+    fn tree(&mut self, code: &str, prefix: &[String], tokens: &[Token]) {
+        let mut path = prefix.to_vec();
+        let mut offset = None;
+        let mut opened = false;
+        let mut i = 0;
+        loop {
+            match tokens.get(i) {
+                Some(Token::Ident(at)) => {
+                    let at = *at;
+                    let name = ident_at(code, at);
+                    if name == "self" {
+                        // `{ self, .. }` binds the prefix's own last segment.
+                        if let Some(last) = path.last().cloned() {
+                            self.leaves.push((last, path.clone(), at));
+                        }
+                        opened = true;
+                        i += 1;
+                        continue;
+                    }
+                    let renamed = tokens.get(i + 1).is_some_and(
+                        |next| matches!(next, Token::Ident(p) if ident_at(code, *p) == "as"),
+                    );
+                    if renamed {
+                        // `.. as rename`: the renamed leaf, at its own name.
+                        let rename = match tokens.get(i + 2) {
+                            Some(Token::Ident(p)) => ident_at(code, *p).to_string(),
+                            _ => name.to_string(),
+                        };
+                        let mut full = path.clone();
+                        full.push(name.to_string());
+                        self.leaves.push((rename, full, at));
+                        opened = true;
+                        i += 3;
+                        continue;
+                    }
+                    path.push(name.to_string());
+                    offset = Some(at);
+                    i += 1;
+                }
+                Some(Token::Open) => {
+                    // The group's own close, past any nested group, and
+                    // its members, split at the commas of its own depth.
+                    let mut depth = 1usize;
+                    let mut close = None;
+                    let mut start = i + 1;
+                    let mut members = Vec::new();
+                    for (k, token) in tokens.iter().enumerate().skip(i + 1) {
+                        match token {
+                            Token::Open => depth += 1,
+                            Token::Close => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    close = Some(k);
+                                    break;
+                                }
+                            }
+                            Token::Comma if depth == 1 => {
+                                members.push((start, k));
+                                start = k + 1;
+                            }
+                            _ => {}
+                        }
+                    }
+                    let Some(close) = close else {
+                        break;
+                    };
+                    if start < close {
+                        members.push((start, close));
+                    }
+                    for (from, to) in members {
+                        self.tree(code, &path, &tokens[from..to]);
+                    }
+                    opened = true;
+                    i = close + 1;
+                }
+                _ => break,
+            }
+            match tokens.get(i) {
+                Some(Token::Colon) => {
+                    i += 1;
+                    if let Some(Token::Star(at)) = tokens.get(i) {
+                        self.globs.push((path.clone(), *at));
+                        opened = true;
+                        break;
+                    }
+                }
+                _ => break,
+            }
+        }
+        if !opened {
+            if let (Some(last), Some(at)) = (path.last().cloned(), offset) {
+                self.leaves.push((last, path, at));
+            }
+        }
+    }
+
+    /// A path with its head followed through what the file's `use`
+    /// items bind it to, and whether any of them did.
+    fn resolve(&self, path: &[String]) -> (Vec<String>, bool) {
+        let mut path = path.to_vec();
+        let mut bound = false;
+        for _ in 0..8 {
+            let Some(head) = path.first() else {
+                break;
+            };
+            let Some((_, to, _)) = self.leaves.iter().find(|(name, _, _)| name == head) else {
+                break;
+            };
+            let mut full = to.clone();
+            full.extend_from_slice(&path[1..]);
+            path = full;
+            bound = true;
+        }
+        (path, bound)
+    }
+}
 /// The grantless-launch code keeps its one home: named only where the
 /// driver defines and raises it (a grant with no scope) and the binary
 /// maps it, never anywhere else.
-fn no_grant_unreachable(product: &[Source]) -> Result<String, String> {
+fn no_grant_unreachable(product: &[&Source]) -> Result<String, String> {
     let defined = webprobe_report::Code::ALL
         .iter()
         .any(|c| c.spelling() == NO_GRANT_CODE);
