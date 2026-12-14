@@ -988,23 +988,29 @@ itself is followed only where it is written `pub`), a `.spawn(..)` that
 takes no closure, the `CommandExt` hook `pre_exec`, and the libc and
 raw-syscall starts, which fail the scan in every crate of the workspace.
 Refused as whole words, each a function of the libc crate in the lock
-(0.2.191) on Linux: `fork`, `vfork`, `posix_spawn`, `posix_spawnp`,
-`execv`, `execve`, `execveat`, `execvp`, `execvpe`, `execl`, `execlp`,
-`execle`, `fexecve`; and the flag `CLONE_INTO_CGROUP`. Refused wherever
-called, as a free function or qualified: `system` and `syscall`, which
-that crate binds; `popen` and `wordexp`, which it does not bind on Linux
-but a file may declare itself; and `Popen`, the `subprocess` crate's
-constructor. `clone` is refused only where its path runs through `libc`.
-The crate's own is no start: a method of that name on a type the crate
-declares, when the crate declares that method — the receiver is read
-from the `impl` the call sits in, a `let`, a parameter or a field, and a
-receiver the scan cannot read is not the crate's own —; the same method
-called by its type's name or through `Self`; and a free function of the
-crate's own of that name. A method of that name on any other receiver is
-refused. Not refused, each for its reason: `clone3`, which the libc crate
-in the lock binds only as the number `SYS_clone3` — a raw `clone3` is a
-`syscall(..)` call, which is refused; and `daemon`, which that crate
-binds on no Linux target in the lock. `launch_tool` is called
+(0.2.191) on Linux: `fork`, `forkpty`, `vfork`, `posix_spawn`,
+`posix_spawnp`, `execv`, `execve`, `execveat`, `execvp`, `execvpe`, `execl`,
+`execlp`, `execle`, `fexecve`; and the flag `CLONE_INTO_CGROUP`. Refused
+wherever read — called as a free function, qualified,
+`subprocess::Popen::new(..)`, or taken as a value, `libc::system` without a
+call: `system` and `syscall`, which that crate binds; `popen` and
+`wordexp`, which it does not bind on Linux but a file may declare itself;
+and `Popen`, the `subprocess` crate's constructor. `clone` is refused only
+where its path runs through `libc`. The crate's own is no start: a method
+of that name on a type the crate declares, when the crate declares that
+method for that type, in an `impl` of it or of a trait for it — the
+receiver is read from the `impl` the call sits in, a `let` in the call's
+own scope, a parameter or a field, past `Box`, `Rc` and `Arc`, and a
+receiver the scan cannot read is not the crate's own; the same method
+called by its type's name, in the fully qualified `<S as Trait>::` form
+or through `Self`, where a type alias is followed to what it names and
+`Self` is the `impl`'s own type; and a free function of the crate's own
+of that name. A method of that name on any other receiver, and an
+associated call the crate declares no such method for, are refused. Not
+refused, each for its reason: `clone3`, which the libc crate in the lock
+binds only as the number `SYS_clone3` — a raw `clone3` is a `syscall(..)`
+call, which is refused; and `daemon`, which that crate binds on no Linux
+target in the lock. `launch_tool` is called
 only from the two files pinned in the scan,
 `tools/webprobe/src/browsers/realize.rs` and `served.rs`, each once with
 the program alone; the lease crate may not export it under another
