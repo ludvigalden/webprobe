@@ -44,7 +44,7 @@ impl Site for FakePage {
     }
 
     fn challenge_task(&mut self, found: &Found, proxy: &str) -> Result<Task, Fault> {
-        Ok(Task::CloudflareChallenge {
+        Ok(Task::Page {
             website_url: found.url.clone(),
             proxy: proxy.to_owned(),
             user_agent: None,
@@ -62,13 +62,9 @@ impl Site for FakePage {
     }
 }
 
-/// A Cloudflare challenge page at `url`.
+/// A challenge page at `url`.
 pub fn challenge(url: &str) -> Option<Found> {
-    Some(Found::new(
-        url,
-        webprobe_solver::Kind::CloudflareChallenge,
-        "",
-    ))
+    Some(Found::new(url, webprobe_solver::Kind::Page, ""))
 }
 
 /// A shown, unanswered widget of `kind` on the real page at `url`.

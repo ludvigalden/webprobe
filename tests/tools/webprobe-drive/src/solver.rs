@@ -24,7 +24,7 @@ const KEY: &str = "STUBkeyNotARealOne000000000";
 
 const CLEAR: &str = "<!doctype html><title>The page</title><body><h1>The page</h1></body>";
 
-/// Shaped as the page probe reads a Cloudflare challenge page: its own
+/// Shaped as the page probe reads a challenge page: its own
 /// element, and its title.
 const CHALLENGE: &str = "<!doctype html><title>Just a moment...</title>\
 <body><div id=\"challenge-running\">Verify you are human</div></body>";
@@ -105,7 +105,7 @@ impl Drop for Pages {
 }
 
 /// A clearing vendor: every task is created and every result is the
-/// Cloudflare clearance.
+/// The clearance a challenge page sets.
 fn vendor() -> stub::Stub {
     stub::Stub::start(Arc::new(|path, _| {
         if path.ends_with("/createTask") {
@@ -155,7 +155,7 @@ fn on_page<T>(
         let mut launch = SolverLaunch::new(None, webprobe_solver::DEFAULT_MAX_SOLVES);
         launch.keyed = keyed;
         launch.client = keyed.then(|| Client::at(vendor.base(), KEY));
-        // The Cloudflare challenge task takes a proxy; this one is
+        // The page kind's task takes a proxy; this one is
         // named to the stub alone and used by nothing.
         launch.proxy = Some("http:127.0.0.1:9".to_owned());
         page.set_challenge_solver(launch);
@@ -235,7 +235,7 @@ pub(super) fn challenge_passed(browser: &Browser, dir: &Path) -> Result<(), Stri
     }
     if log.len() != 1
         || !log[0].contains(": attempt 1 for 127.0.0.1:")
-        || !log[0].contains("the Cloudflare challenge page: solved in ")
+        || !log[0].contains("the page kind: solved in ")
     {
         return Err(format!(
             "the log is {log:?}, not one line for one solved attempt"
@@ -266,7 +266,7 @@ pub(super) fn challenge_asking(browser: &Browser, dir: &Path) -> Result<(), Stri
             attempts: 2,
             repeats: 2,
             limit: 2,
-            kind: Kind::CloudflareChallenge,
+            kind: Kind::Page,
             host: found,
             ..
         } if *found == host

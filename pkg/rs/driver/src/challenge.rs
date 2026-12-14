@@ -23,7 +23,7 @@ pub(crate) const WEBDRIVER_PATCH: &str =
 
 /// The page probe: a JSON text, `null` when no challenge is shown (the
 /// page read takes a string, never a bare null), else what it found: the
-/// Cloudflare challenge page, or a shown, unanswered widget.
+/// A challenge page, or a shown, unanswered widget.
 const PROBE: &str = r#"(function () {
   var d = document;
   if (!d || !d.body) return "null";
@@ -58,7 +58,7 @@ const PROBE: &str = r#"(function () {
     '#challenge-running, .cf-challenge-running, #cf-chl-widget, [data-cf-challenge], ' +
     'form[action*="/cdn-cgi/challenge-platform"]');
   if (page || (asking && d.querySelector('iframe[src*="challenges.cloudflare.com"]'))) {
-    return JSON.stringify({ kind: 'cloudflare-challenge' });
+    return JSON.stringify({ kind: 'page' });
   }
   var w = widget('.cf-turnstile', 'turnstile');
   if (!w) w = widget('.g-recaptcha', 'g-widget');
@@ -137,7 +137,7 @@ impl Site for CdpPage {
     }
 
     fn challenge_task(&mut self, found: &Found, proxy: &str) -> Result<Task, PageError> {
-        Ok(Task::CloudflareChallenge {
+        Ok(Task::Page {
             website_url: found.url.clone(),
             proxy: proxy.to_owned(),
             user_agent: self.challenge_agent(),
@@ -145,7 +145,7 @@ impl Site for CdpPage {
     }
 
     fn apply(&mut self, task: &Task, solution: &Solution) -> Result<String, PageError> {
-        if let Task::CloudflareChallenge { website_url, .. } = task {
+        if let Task::Page { website_url, .. } = task {
             for (name, value) in &solution.cookies {
                 self.write_cookie_impl(&CookieWrite {
                     name: name.clone(),

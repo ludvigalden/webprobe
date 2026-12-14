@@ -25,10 +25,10 @@ const REQUEST: Duration = Duration::from_millis(crate::REQUEST_TIMEOUT_MS);
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Task {
-    /// Cloudflare's full-page challenge. The service documents no
+    /// the page kind, a site's full-page challenge. The service documents no
     /// proxyless form for it, because the clearance it returns is bound
     /// to the proxy's address.
-    CloudflareChallenge {
+    Page {
         website_url: String,
         /// `ip:port:user:pass`, `http:ip:port:user:pwd` or
         /// `http://user:pwd@ip:port`.
@@ -51,7 +51,7 @@ impl Task {
     /// The challenge kind the task solves.
     pub fn kind(&self) -> Kind {
         match self {
-            Task::CloudflareChallenge { .. } => Kind::CloudflareChallenge,
+            Task::Page { .. } => Kind::Page,
             Task::Turnstile { .. } => Kind::Turnstile,
             Task::GWidget { .. } => Kind::GWidget,
         }
@@ -60,7 +60,7 @@ impl Task {
     /// The service's name for the task's type.
     pub fn type_name(&self) -> &'static str {
         match self {
-            Task::CloudflareChallenge { .. } => "AntiCloudflareTask",
+            Task::Page { .. } => "AntiCloudflareTask",
             Task::Turnstile { .. } => "AntiTurnstileTaskProxyLess",
             Task::GWidget { .. } => "ReCaptchaV2TaskProxyLess",
         }
@@ -70,7 +70,7 @@ impl Task {
     /// own names.
     fn body(&self) -> Json {
         match self {
-            Task::CloudflareChallenge {
+            Task::Page {
                 website_url,
                 proxy,
                 user_agent,

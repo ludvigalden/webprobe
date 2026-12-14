@@ -58,7 +58,7 @@ impl Found {
     /// on it until the challenge is passed. A widget sits on the real
     /// page, which the navigation has already reached.
     pub fn blocking(&self) -> bool {
-        self.kind == Kind::CloudflareChallenge
+        self.kind == Kind::Page
     }
 }
 
@@ -81,7 +81,7 @@ pub trait Site {
     type Error;
     /// Find the challenge on the page, when there is one.
     fn probe(&mut self) -> Result<Option<Found>, Self::Error>;
-    /// The task for the Cloudflare challenge page `found`, solved
+    /// The task for the page kind `found`, solved
     /// through `proxy`.
     fn challenge_task(&mut self, found: &Found, proxy: &str) -> Result<Task, Self::Error>;
     /// Apply what a solve returned to the page. Answers a note for the
@@ -140,9 +140,7 @@ impl Solver {
     fn admit<E: From<Stop>>(&mut self, host: &str, kind: Kind) -> Result<Option<usize>, E> {
         match self.ledger.admit(&Target::new(host, kind)) {
             Ok(ticket) => Ok(Some(ticket.attempt)),
-            Err(stop) => self
-                .stop(stop, kind == Kind::CloudflareChallenge)
-                .map(|()| None),
+            Err(stop) => self.stop(stop, kind == Kind::Page).map(|()| None),
         }
     }
 
@@ -157,7 +155,7 @@ impl Solver {
         let started = Instant::now();
         // The last challenge seen, for the stop that ends the pass if
         // the loop ever runs out of turns.
-        let (mut host, mut kind) = (String::new(), Kind::CloudflareChallenge);
+        let (mut host, mut kind) = (String::new(), Kind::Page);
         for _ in 0..=TARGET_ATTEMPTS {
             let Some(found) = site.probe()? else {
                 return Ok(());
@@ -179,13 +177,13 @@ impl Solver {
                 );
             }
             let task = match kind {
-                Kind::CloudflareChallenge => {
+                Kind::Page => {
                     let Some(proxy) = self.proxy.clone() else {
                         return self.stop(
                             unsolvable(
                                 &host,
                                 kind,
-                                "the Cloudflare challenge page is solved only through a proxy, \
+                                "the page kind is solved only through a proxy, \
                                  since the clearance a solve returns is bound to the proxy's \
                                  address, and this browser was launched without one; a \
                                  document's `proxy` has it solved, and a session's browser \
@@ -287,7 +285,7 @@ impl Solver {
                 // solve is not a limit stopping the run.
                 self.log.push(format!("{head}: failed: {why}"));
                 return match kind {
-                    Kind::CloudflareChallenge => Err(Stop::SolverFailed {
+                    Kind::Page => Err(Stop::SolverFailed {
                         host: host.to_owned(),
                         kind,
                         noun: kind.noun(),
@@ -305,7 +303,7 @@ impl Solver {
             "{head}: solved in {} ms{note}",
             started.elapsed().as_millis()
         ));
-        Ok(kind == Kind::CloudflareChallenge)
+        Ok(kind == Kind::Page)
     }
 }
 

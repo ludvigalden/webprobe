@@ -10,10 +10,10 @@ use crate::{DEFAULT_MAX_SOLVES, KEY_ENV, REPEATS_ALLOWED, TARGET_ATTEMPTS};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Kind {
-    /// Cloudflare's full-page challenge: the interstitial that holds
+    /// the page kind, a site's full-page challenge: the interstitial that holds
     /// the document until the visitor is cleared.
-    CloudflareChallenge,
-    /// A Cloudflare Turnstile widget on a page.
+    Page,
+    /// A Turnstile widget on a page.
     Turnstile,
     /// An embedded challenge widget of the kind a page marks with a
     /// class beginning `g-`.
@@ -25,17 +25,12 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order the page probe reports them.
-    pub const ALL: [Kind; 4] = [
-        Kind::CloudflareChallenge,
-        Kind::Turnstile,
-        Kind::GWidget,
-        Kind::HWidget,
-    ];
+    pub const ALL: [Kind; 4] = [Kind::Page, Kind::Turnstile, Kind::GWidget, Kind::HWidget];
 
     /// The kind as printed in log lines and errors.
     pub fn spelling(self) -> &'static str {
         match self {
-            Kind::CloudflareChallenge => "cloudflare-challenge",
+            Kind::Page => "page",
             Kind::Turnstile => "turnstile",
             Kind::GWidget => "g-widget",
             Kind::HWidget => "h-widget",
@@ -47,10 +42,10 @@ impl Kind {
         Self::ALL.into_iter().find(|kind| kind.spelling() == word)
     }
 
-    /// The kind as a sentence names it: "the Cloudflare challenge page".
+    /// The kind as a sentence names it: "the page kind".
     pub fn noun(self) -> &'static str {
         match self {
-            Kind::CloudflareChallenge => "the Cloudflare challenge page",
+            Kind::Page => "the page kind",
             Kind::Turnstile => "a Turnstile widget",
             Kind::GWidget => "an embedded g widget",
             Kind::HWidget => "an embedded h widget",

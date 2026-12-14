@@ -1278,7 +1278,7 @@ impl Interp<'_, '_> {
     }
 
     /// Arm the challenge solver, once, before the first context. A
-    /// run's proxy, with its credential, is what a Cloudflare challenge
+    /// run's proxy, with its credential, is what a challenge
     /// task names; neither is ever printed.
     fn arm_solver(&mut self, program: &Program) -> Result<(), Failure> {
         let Some(mut launch) = self.solver.cloned() else {
