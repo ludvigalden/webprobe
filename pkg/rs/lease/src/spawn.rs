@@ -176,8 +176,27 @@ impl Program {
     }
 }
 
-/// Starts `program` for the holder of `grant`, the crate's only
-/// launch. On Linux the child joins the grant's scope between fork and
+/// A command for a tool webprobe runs before any grant exists to start
+/// it under [`launch`]: the NSS tools that provision a client
+/// certificate, and the request to relmap for a browser build. It is
+/// the crate's other process start. Its child starts with the default
+/// signal mask like every child the launch starts — whatever webprobe
+/// blocks in its own threads, and whatever was left blocked for webprobe
+/// itself — so the caller only sets the arguments, the environment and
+/// the streams, and runs it.
+pub fn launch_tool(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    use std::os::unix::process::CommandExt as _;
+    let mut command = std::process::Command::new(program);
+    // SAFETY: the hook calls only the async-signal-safe mask
+    // functions and allocates nothing.
+    unsafe {
+        command.pre_exec(Program::default_signal_mask);
+    }
+    command
+}
+
+/// Starts `program` for the holder of `grant`: the crate's launch under
+/// a grant. On Linux the child joins the grant's scope between fork and
 /// exec, so nothing it runs is ever outside the budget, and a grant
 /// without a scope refuses. On darwin, which has no cgroups, the child
 /// is demoted to background QoS or killed. On both the child starts

@@ -96,6 +96,13 @@ light-noexec           4     -      doc=light.kdl verb=run light=noexec granted=
 # install resolve (managed-full above). A served build holds no per-run
 # policy, so a client certificate is refused on it, as on an override.
 served-full            4     -      doc=full.kdl verb=run relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
+# relmap is asked for a browser build before any grant exists, so it is
+# a tool the binary starts like the provisioning tools. The stand-in
+# records the `SigBlk` it started with, and `relmap-mask=clear` holds it
+# at the default mask; `-inherited` starts the binary with every signal
+# blocked (`blocked-mask=yes`).
+served-relmap-mask            4     -      doc=full.kdl verb=run relmap=served relmap-mask=clear granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
+served-relmap-mask-inherited  4     -      doc=full.kdl verb=run relmap=served relmap-mask=clear blocked-mask=yes granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
 served-light           4     -      doc=light.kdl verb=run relmap=served served-class=light granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
 served-on-path         4     -      doc=full.kdl verb=run relmap=served-path granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable"
 served-beats-managed   4     -      doc=full.kdl verb=run install=chromium relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable"
@@ -132,7 +139,17 @@ cache-light-xdg        4     -      doc=light.kdl verb=run light=in-xdg-cache gr
 # told the kernel switch that keeps it from a private mount namespace
 # and refuses by name. A light run presenting one is still refused at
 # vet.
+# The tools that provision the certificate are started before any
+# grant exists. `path=nss` puts stand-ins for them first on PATH: each
+# records the `SigBlk` it started with, one line per start, and then
+# runs the real tool; `file-has=` holds every tool at the default mask.
+# `cert-tool-mask` starts the binary as the harness starts any case.
+# `cert-tool-mask-inherited` starts it with every signal blocked
+# (`blocked-mask=yes`), as a wrapper of the caller's can leave it: the
+# mask survives exec, and the tools must still start clear.
 cert-realized-run      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox"
+cert-tool-mask                4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes path=nss granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox" file-has=nss/mask.log~certutil%200000000000000000,nss/mask.log~openssl%200000000000000000,nss/mask.log~pk12util%200000000000000000
+cert-tool-mask-inherited      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes path=nss blocked-mask=yes granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox" file-has=nss/mask.log~certutil%200000000000000000,nss/mask.log~openssl%200000000000000000,nss/mask.log~pk12util%200000000000000000
 cert-mtls-busy         4     -      doc=full-cert.kdl certs=1 verb=run install=chromium hold-mtls=yes granted=no outcome=none source=managed launched=no inuse=free policy=held stderr="mtls-install-busy"
 cert-runs-file         4     -      doc=full-cert.kdl certs=1 verb=run install=chromium pre-policy=file granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused" stderr-also="never reused"
 cert-runs-symlink      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium pre-policy=symlink granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused" stderr-also="never reused"

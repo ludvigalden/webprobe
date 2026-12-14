@@ -9,7 +9,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::{Value, json};
 use webprobe_report::Code;
@@ -143,7 +143,8 @@ pub(crate) fn ask_many(
 ) -> Vec<Result<Served, Unserved>> {
     let requests: Vec<String> = kinds.iter().map(|kind| request(*kind)).collect();
     let shown = relmap.path.display();
-    let mut command = Command::new(&relmap.path);
+    // Started through the lease, so it takes the default signal mask.
+    let mut command = webprobe_lease::launch_tool(&relmap.path);
     command.args(["tools", "path", "--json", "--library", "-"]);
     if no_install {
         command.arg("--no-install");

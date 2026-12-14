@@ -1,6 +1,7 @@
 // control: grant-seam
 // One private grant, made only beside the one request; one launch
-// taking it holds the only process start.
+// taking it holds every process start but the tool launch, which takes
+// no grant.
 #[derive(Debug)]
 pub struct Grant<'l> {
     ledger: &'l Ledger,
@@ -28,6 +29,16 @@ pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<C
         command.pre_exec(move || join(grant.id()));
     }
     command.spawn().map_err(Error::from)
+}
+
+// The one tool launch takes no grant, and is the only other place a
+// process may start.
+pub fn launch_tool(program: &std::ffi::OsStr) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    unsafe {
+        command.pre_exec(default_mask);
+    }
+    command
 }
 
 fn watcher() {
