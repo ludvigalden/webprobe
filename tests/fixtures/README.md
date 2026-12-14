@@ -965,25 +965,32 @@ no blocking flock, mutex or join, no re-entering the fence). The
 grant-seam scan requires one `Grant` with private fields and no
 `Clone`, `Copy` or `Default`, built only by a crate-private
 `Grant::new` called once, in the file of the one public `request`; one
-public `launch` taking `&Grant`; at most one public `launch_tool`, naming
-no `Grant` in its signature or its body, for the tools that run before
-any grant exists; and every process start in the sources the binary
-links inside that `launch` or that `launch_tool`. The scan reads every
-crate the root `Cargo.toml` lists: the binary and every workspace crate
-its normal dependencies reach, where a start outside the two fails the
-scan, and the rest — the fixture harnesses, the maintenance tool and
-every build script — where a start through the standard library's
-`Command` is counted in the census line instead. A start is read by what
-it does, not by how it is imported: the process `Command` and its
-`CommandExt` under any `use` shape (a plain path, a rename, a module's
-alias, a glob), a `.spawn(..)` that takes no closure, the `CommandExt`
-hook `pre_exec`, and the libc and raw-syscall starts (`fork`, the `exec`
-family, `posix_spawn`, `system`, `popen`, `syscall`), which fail the scan
-in every crate of the workspace. `launch_tool` is called only from the
-two files pinned in the scan, `tools/webprobe/src/browsers/realize.rs`
-and `served.rs`, each once with the program alone: any other file that
-imports or calls it fails the scan. The report code
-`launch-without-grant` is reachable only as the driver's refusal of a
+public `launch` taking `&Grant`, public as written `pub`, which `pub(crate)`
+is not; at most one public `launch_tool`, naming no `Grant` in its
+signature or its body, for the tools that run before any grant exists;
+and every process start in the sources the binary links inside that
+`launch` or that `launch_tool`. The scan reads every crate the root
+`Cargo.toml` lists: the binary and every workspace crate its normal
+dependencies reach, where a start outside the two fails the scan, and
+the rest — the fixture harnesses, the maintenance tool and every build
+script — where a start through the standard library's `Command` is
+counted in the census line instead. A start is read by what it does,
+not by how it is imported: the process `Command` and its `CommandExt`
+under any `use` shape (a plain path, a rename, a module's alias, a glob,
+and a module a file of the crate re-exports, so `crate::proc::Command`
+where some file holds `pub use std::process as proc`), a `.spawn(..)`
+that takes no closure, the `CommandExt` hook `pre_exec`, and the libc
+and raw-syscall starts, which fail the scan in every crate of the
+workspace: `fork`, `vfork`, `posix_spawn`, `posix_spawnp`, `execv`,
+`execve`, `execveat`, `execvp`, `execvpe`, `execl`, `execlp`, `fexecve`
+and `clone3` as whole words; `system`, `popen`, `Popen`, `syscall` and
+`wordexp` where called as a free function or qualified, so a method of
+the crate's own with such a name is no start. `launch_tool` is called
+only from the two files pinned in the scan,
+`tools/webprobe/src/browsers/realize.rs` and `served.rs`, each once with
+the program alone; the lease crate may not export it under another
+name; and any other file that imports or calls it fails the scan. The
+report code`launch-without-grant` is reachable only as the driver's refusal of a
 grant that never attached a scope: it may be named in the code table,
 the driver's error enum and launch, and the binary's mapping of it,
 and nowhere else. Each file in `invalid/` opens with
