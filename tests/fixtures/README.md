@@ -977,19 +977,39 @@ script — where a start through the standard library's `Command` is
 counted in the census line instead. A start is read by what it does,
 not by how it is imported: the process `Command` and its `CommandExt`
 under any `use` shape (a plain path, a rename, a module's alias, a glob,
-and a module a file of the crate re-exports, so `crate::proc::Command`
-where some file holds `pub use std::process as proc`), a `.spawn(..)`
-that takes no closure, the `CommandExt` hook `pre_exec`, and the libc
-and raw-syscall starts, which fail the scan in every crate of the
-workspace: `fork`, `vfork`, `posix_spawn`, `posix_spawnp`, `execv`,
-`execve`, `execveat`, `execvp`, `execvpe`, `execl`, `execlp`, `fexecve`
-and `clone3` as whole words; `system`, `popen`, `Popen`, `syscall` and
-`wordexp` where called as a free function or qualified, so a method of
-the crate's own with such a name is no start. `launch_tool` is called
+a path beginning with `::`, and a re-exported module, followed to any
+depth: `crate::proc::Command` where any file of the crate holds `pub use
+std::process as proc`, a re-export made inside a module, a re-export of
+that re-export in another module, and an alias of the crate itself,
+`extern crate self as me` and then `me::proc::Command`; the table of
+re-exports is the crate's and not the module's, so a name re-exported in
+one module is read as re-exported in all, and a re-export of the type
+itself is followed only where it is written `pub`), a `.spawn(..)` that
+takes no closure, the `CommandExt` hook `pre_exec`, and the libc and
+raw-syscall starts, which fail the scan in every crate of the workspace.
+Refused as whole words, each a function of the libc crate in the lock
+(0.2.191) on Linux: `fork`, `vfork`, `posix_spawn`, `posix_spawnp`,
+`execv`, `execve`, `execveat`, `execvp`, `execvpe`, `execl`, `execlp`,
+`execle`, `fexecve`; and the flag `CLONE_INTO_CGROUP`. Refused wherever
+called, as a free function or qualified: `system` and `syscall`, which
+that crate binds; `popen` and `wordexp`, which it does not bind on Linux
+but a file may declare itself; and `Popen`, the `subprocess` crate's
+constructor. `clone` is refused only where its path runs through `libc`.
+The crate's own is no start: a method of that name on a type the crate
+declares, when the crate declares that method — the receiver is read
+from the `impl` the call sits in, a `let`, a parameter or a field, and a
+receiver the scan cannot read is not the crate's own —; the same method
+called by its type's name or through `Self`; and a free function of the
+crate's own of that name. A method of that name on any other receiver is
+refused. Not refused, each for its reason: `clone3`, which the libc crate
+in the lock binds only as the number `SYS_clone3` — a raw `clone3` is a
+`syscall(..)` call, which is refused; and `daemon`, which that crate
+binds on no Linux target in the lock. `launch_tool` is called
 only from the two files pinned in the scan,
 `tools/webprobe/src/browsers/realize.rs` and `served.rs`, each once with
 the program alone; the lease crate may not export it under another
-name; and any other file that imports or calls it fails the scan. The
+name, though a module of it may re-export it under its own; and any other
+file that imports or calls it fails the scan. The
 report code`launch-without-grant` is reachable only as the driver's refusal of a
 grant that never attached a scope: it may be named in the code table,
 the driver's error enum and launch, and the binary's mapping of it,
