@@ -1,0 +1,65 @@
+// control: grant-seam
+// A method the crate declares in a trait `impl` for its own type,
+// called in the fully qualified form.
+#[derive(Debug)]
+pub struct Grant<'l> {
+    ledger: &'l Ledger,
+    id: Ulid,
+}
+
+impl<'l> Grant<'l> {
+    pub(crate) fn new(ledger: &'l Ledger, id: Ulid) -> Self {
+        Self { ledger, id }
+    }
+
+    pub fn id(&self) -> Ulid {
+        self.id
+    }
+}
+
+impl Ledger {
+    pub fn request<'l>(&'l self, id: Ulid) -> Outcome<'l> {
+        Outcome::Granted(Grant::new(self, id))
+    }
+}
+
+pub fn launch(grant: &Grant<'_>, mut command: std::process::Command) -> Result<Child, Error> {
+    unsafe {
+        command.pre_exec(move || join(grant.id()));
+    }
+    command.spawn().map_err(Error::from)
+}
+
+// The one tool launch takes no grant, and is the only other place a
+// process may start.
+pub fn launch_tool(program: &std::ffi::OsStr) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    unsafe {
+        command.pre_exec(default_mask);
+    }
+    command
+}
+
+fn watcher() {
+    std::thread::Builder::new().spawn(move || watch());
+}
+struct S {
+    system: u32,
+}
+
+trait Probe {
+    fn system(&self) -> u32;
+}
+
+impl Probe for S {
+    fn system(&self) -> u32 {
+        self.system
+    }
+}
+
+fn qualified(s: &S) -> u32 {
+    <S as Probe>::system(s)
+}
+fn watcher() {
+    std::thread::Builder::new().spawn(move || watch());
+}

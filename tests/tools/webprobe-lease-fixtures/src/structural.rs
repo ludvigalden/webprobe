@@ -69,8 +69,10 @@ const FORBIDDEN_TRAITS: &[&str] = &["Clone", "Copy", "Default"];
 /// Ways to start a process or replace the process image, each matched
 /// as a whole word in the code, comments and literals excepted,
 /// whatever path reaches it: `libc::fork` and a glob-imported `execve`
-/// are one word. With [`LIBC_CALLS`], refused outside the two launches
-/// in every crate of the workspace: no harness needs one.
+/// are one word. Each is a function of the libc crate in the lock for
+/// Linux, or its one flag, `CLONE_INTO_CGROUP`. With [`LIBC_CALLS`],
+/// refused outside the two launches in every crate of the workspace: no
+/// harness needs one.
 const LAUNCHERS: &[&str] = &[
     "pre_exec",
     "fork",
@@ -79,25 +81,32 @@ const LAUNCHERS: &[&str] = &[
     "posix_spawnp",
     "execv",
     "execve",
+    "execveat",
     "execvp",
     "execvpe",
     "execl",
     "execlp",
+    "execle",
     "fexecve",
-    "clone3",
+    "forkpty",
     "CLONE_INTO_CGROUP",
 ];
 /// The libc starts whose names are ordinary words in a program — a
-/// resolver has a `system` of its own. Each is matched where it is
-/// called or qualified, `libc::system(..)` and a bare `syscall(..)` of
-/// the file's own alike, and an import of one under another name names
-/// the start as well.
+/// resolver has a `system` of its own. `system` and `syscall` are
+/// functions of the libc crate in the lock; `popen` and `wordexp` it
+/// does not bind for Linux, but a file may declare them itself; `Popen`
+/// is the `subprocess` crate's constructor, refused like `popen`. Each
+/// is read wherever it is called, and [`libc_starts`] tells the crate's
+/// own from a start by what the name resolves to.
 const LIBC_CALLS: &[&str] = &["system", "popen", "Popen", "syscall", "wordexp"];
 /// The starts that go through the standard library's `Command`: the
 /// type or its `CommandExt` named in a file, or a `.spawn(..)` that
 /// takes no closure. In a crate the binary does not link these are
 /// counted, since a harness starts the binary and host tools that way.
-const THROUGH_COMMAND: &[&str] = &["spawn", "process::Command", "process::CommandExt"];
+fn through_command(word: &str) -> bool {
+    word == "spawn" || word.starts_with("process::")
+}
+
 /// The path heads that stay inside the crate.
 const RELATIVE: &[&str] = &["crate", "self", "super"];
 
@@ -746,11 +755,29 @@ struct Scanned<'a> {
 }
 
 /// What one crate defines, read over all of its sources: so a `Command`
-/// that is the crate's own is told from the process `Command`.
+/// that is the crate's own is told from the process `Command`, and a
+/// module it re-exports is followed to what it is.
 #[derive(Default)]
 struct Krate {
     /// The names of the types it defines.
     types: BTreeSet<String>,
+    /// Each name a file of the crate binds to the `process` module —
+    /// `pub use std::process as proc` — with the path it denotes, itself
+    /// followed through the others; each name publicly re-exported to a
+    /// path to the type; and each name bound to the crate's own root,
+    /// `extern crate self as me`. The table is the crate's, not the
+    /// module's: a name re-exported in one module is read as re-exported
+    /// in all.
+    aliases: BTreeMap<String, Vec<String>>,
+    /// The names of the free functions it declares, outside every `impl`.
+    free_fns: BTreeSet<String>,
+    /// For each method it declares inside an `impl`, the head of the
+    /// type the `impl` is written for.
+    methods: BTreeMap<String, BTreeSet<String>>,
+    /// Each type alias it declares, with the path of what it names.
+    type_aliases: BTreeMap<String, Vec<String>>,
+    /// For each field of a type it declares, the field's type as written.
+    fields: BTreeMap<(String, String), String>,
 }
 
 /// The workspace as the scan reads it: every source of every member,
@@ -924,11 +951,71 @@ fn normalize(path: &Path) -> PathBuf {
 }
 
 impl Krate {
-    /// The crate's own type names, read over its sources.
+    /// The crate's own type names, and the names bound to the process
+    /// module or to a path to the type, read over its sources until
+    /// following them adds nothing.
     fn of(sources: &[Source]) -> Self {
         let mut krate = Self::default();
         for src in sources {
             type_names(&src.code, &mut krate.types);
+            let impls = impl_heads(&src.code);
+            for f in crate::scan::functions(src) {
+                let name = f.name.clone();
+                let owner = impls
+                    .iter()
+                    .find(|(from, to, _)| inside((*from, *to), f.body.0))
+                    .map(|(_, _, head)| head.clone());
+                let Some(owner) = owner else {
+                    krate.free_fns.insert(name);
+                    continue;
+                };
+                krate.methods.entry(name).or_default().insert(owner);
+            }
+            for at in words(&src.code, "type", 0, src.code.len()) {
+                let name = ident_at(&src.code, at + 4);
+                if name.is_empty() {
+                    continue;
+                }
+                let rest = &src.code[at + 4 + name.len()..];
+                if let Some((_, target)) = rest.trim_start().split_once('=') {
+                    let target = target.split(';').next().unwrap_or("").trim();
+                    krate.type_aliases.insert(name.to_string(), path_of(target));
+                }
+            }
+            field_types(&src.code, &mut krate.fields);
+        }
+        let uses: Vec<Uses> = sources.iter().map(Uses::of).collect();
+        for _ in 0..4 {
+            let mut grew = false;
+            for file in &uses {
+                for (index, (name, path, _)) in file.leaves.iter().enumerate() {
+                    if name == "_" {
+                        continue;
+                    }
+                    // A type reached through a name is followed where the
+                    // name is a re-export another module can reach.
+                    let reexport = file.public.contains(&index);
+                    let (resolved, _, _) = file.resolve(path, &krate);
+                    // The crate's own root, `extern crate self as me`.
+                    let root = resolved.len() == 1 && RELATIVE.contains(&resolved[0].as_str());
+                    let module =
+                        resolved.len() > 1 && resolved.last().is_some_and(|last| last == "process");
+                    let target = if root {
+                        vec!["crate".to_string()]
+                    } else {
+                        resolved.clone()
+                    };
+                    if (root || module || reexport && through_process(&resolved))
+                        && krate.aliases.get(name) != Some(&target)
+                    {
+                        krate.aliases.insert(name.clone(), target);
+                        grew = true;
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
         }
         krate
     }
@@ -945,6 +1032,14 @@ fn visibility(src: &Source, f: &Func) -> String {
     let head = whole_fn(src, f).0;
     let line_start = src.code[..head].rfind('\n').map_or(0, |p| p + 1);
     src.code[line_start..head].trim().to_string()
+}
+
+/// Whether a function is written `pub`, which another crate can reach:
+/// `pub(crate)` and `pub(super)` stay inside.
+fn is_public(src: &Source, f: &Func) -> bool {
+    visibility(src, f)
+        .split_whitespace()
+        .any(|word| word == "pub")
 }
 
 /// The grant-seam contract: a `Grant` that only the crate can make, in
@@ -1103,7 +1198,7 @@ fn grant_seam(
         .filter(|src| {
             functions(src)
                 .iter()
-                .any(|f| f.name == REQUEST && visibility(src, f).starts_with("pub"))
+                .any(|f| f.name == REQUEST && is_public(src, f))
         })
         .collect();
     let ctor = format!("{GRANT}::{GRANT_CTOR}");
@@ -1137,7 +1232,7 @@ fn grant_seam(
             let (head, _) = whole_fn(src, &f);
             let sig = &src.code[head..f.body.0];
             let takes = sig.replace(char::is_whitespace, "").contains("&Grant");
-            if !visibility(src, &f).starts_with("pub") || !takes {
+            if !is_public(src, &f) || !takes {
                 problems.push(format!(
                     "{}:{}: {LAUNCH} is not a public function taking &{GRANT}",
                     src.name,
@@ -1162,9 +1257,7 @@ fn grant_seam(
     for src in lease {
         for f in functions(src).into_iter().filter(|f| f.name == TOOL_LAUNCH) {
             let whole = whole_fn(src, &f);
-            if !visibility(src, &f).starts_with("pub")
-                || !words(&src.code, GRANT, whole.0, whole.1).is_empty()
-            {
+            if !is_public(src, &f) || !words(&src.code, GRANT, whole.0, whole.1).is_empty() {
                 problems.push(format!(
                     "{}:{}: {TOOL_LAUNCH} is not a public function that names no {GRANT}",
                     src.name,
@@ -1181,8 +1274,9 @@ fn grant_seam(
         ));
     }
     // The tool launch's callers: the lease crate alone re-exports it,
-    // and only the pinned files call it, each once, with the program
-    // alone. Any other file that names it is a start nobody admitted.
+    // under its own name only, and only the pinned files call it, each
+    // once, with the program alone. Any other file that names it is a
+    // start nobody admitted.
     let mut pinned_calls: BTreeMap<&str, usize> = pinned.iter().map(|file| (*file, 0)).collect();
     for file in scanned {
         let src = file.source;
@@ -1195,6 +1289,13 @@ fn grant_seam(
                 if !in_lease {
                     problems.push(format!(
                         "{}:{}: {TOOL_LAUNCH} is imported outside the lease crate",
+                        src.name,
+                        src.line(at)
+                    ));
+                } else if let Some(name) = use_binds_as(&src.code, at) {
+                    problems.push(format!(
+                        "{}:{}: {TOOL_LAUNCH} is exported under another name, {name}, \
+                         inside the lease crate",
                         src.name,
                         src.line(at)
                     ));
@@ -1268,7 +1369,7 @@ fn grant_seam(
                 .into_iter()
                 .map(|(at, word)| (at, word.to_string())),
         );
-        hits.extend(libc_starts(src));
+        hits.extend(libc_starts(src, &crates[file.krate]));
         for at in words(&src.code, "spawn", 0, src.code.len()) {
             let Some(args) = src.code[at + 5..].trim_start().strip_prefix('(') else {
                 continue;
@@ -1288,7 +1389,7 @@ fn grant_seam(
             }
             if in_launch(src, at) {
                 sited += 1;
-            } else if !file.linked && THROUGH_COMMAND.contains(&word.as_str()) {
+            } else if !file.linked && through_command(&word) {
                 counted += 1;
             } else {
                 problems.push(format!(
@@ -1334,13 +1435,47 @@ fn grant_seam(
 /// that stands between it and the previous item.
 fn in_use(code: &str, at: usize) -> bool {
     let start = code[..at].rfind([';', '}']).map_or(0, |p| p + 1);
-    let head = code[start..at].trim_start();
-    let head = head.strip_prefix("pub").unwrap_or(head);
-    let head = match head.strip_prefix('(') {
-        Some(rest) => rest.split_once(')').map_or(head, |(_, after)| after),
-        None => head,
-    };
-    head.trim_start().starts_with("use")
+    let mut head = code[start..at].trim_start();
+    // `pub mod name { use ..`, a wrapper module: its brace opens the item.
+    for _ in 0..4 {
+        let rest = after_visibility(head);
+        let Some(rest) = rest
+            .strip_prefix("mod")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+        else {
+            break;
+        };
+        let rest = rest.trim_start();
+        let name = ident_at(rest, 0);
+        let Some((_, inner)) = rest[name.len()..].trim_start().split_once('{') else {
+            break;
+        };
+        if name.is_empty() {
+            break;
+        }
+        head = inner.trim_start();
+    }
+    after_visibility(head).starts_with("use")
+}
+
+/// An item's text past `pub` and `pub(..)`.
+fn after_visibility(text: &str) -> &str {
+    let rest = text.strip_prefix("pub").map_or(text, str::trim_start);
+    match rest.strip_prefix('(') {
+        Some(after) => after.split_once(')').map_or(rest, |(_, after)| after),
+        None => rest,
+    }
+    .trim_start()
+}
+
+/// The other name a `use` item at `at` binds `TOOL_LAUNCH` to, where
+/// it renames it.
+fn use_binds_as(code: &str, at: usize) -> Option<String> {
+    let rest = at + TOOL_LAUNCH.len();
+    let keyword = rest + code[rest..].len() - code[rest..].trim_start().len();
+    let name = ident_at(code, keyword + 2);
+    (ident_at(code, rest) == "as" && !name.is_empty() && name != TOOL_LAUNCH)
+        .then(|| name.to_string())
 }
 
 /// The arguments of the call whose callee ends at `from`, each at
@@ -1394,19 +1529,24 @@ fn call_arguments(code: &str, from: usize) -> Option<Vec<&str>> {
 /// the crate, is bound to something else, or sits three or more
 /// segments into another crate, which is a member of that crate's item.
 /// A path of two segments into another crate is not guessed at:
-/// `clap::Command` is refused like a re-export of the type.
+/// `clap::Command` is refused like a re-export of the type. A head
+/// relative to the crate has its next segment followed through what a
+/// file of the crate re-exports it as, so `crate::proc::Command` is the
+/// type where some file holds `pub use std::process as proc`.
 ///
 /// Not seen: the type re-exported through another crate's module under
-/// a path without `process` — though the `use` that re-exports it inside
-/// a crate the binary links is refused itself — and a start through a
-/// third-party crate whose start type carries another name.
+/// a path without `process`, and a start through a third-party crate
+/// whose start type carries another name.
 fn process_commands(src: &Source, krate: &Krate) -> Vec<(usize, &'static str)> {
     let code = &src.code;
     let uses = Uses::of(src);
     let mut out = Vec::new();
     for (_, path, at) in &uses.leaves {
-        if let Some(class) = class_of(path).filter(|_| through_process(path)) {
-            out.push((*at, class));
+        let (resolved, bound, via_module) = uses.resolve(path, krate);
+        if names_process(&resolved, bound, krate) {
+            if let Some(class) = class_of(&resolved) {
+                out.push((*at, reached(class, via_module)));
+            }
         }
     }
     for (path, at) in &uses.globs {
@@ -1429,11 +1569,11 @@ fn process_commands(src: &Source, krate: &Krate) -> Vec<(usize, &'static str)> {
             if before.ends_with('.') || after.starts_with('!') {
                 continue;
             }
-            let (path, bound) = uses.resolve(&path_ending_at(code, at));
+            let (path, bound, via_module) = uses.resolve(&path_ending_at(code, at), krate);
             let declared =
                 path.len() == 1 && (declares_name(code, at) || declares_type(code, word));
             if !declared && names_process(&path, bound, krate) {
-                out.push((at, class));
+                out.push((at, reached(class, via_module)));
             }
         }
     }
@@ -1452,6 +1592,16 @@ fn class_of(path: &[String]) -> Option<&'static str> {
     }
 }
 
+/// The class of a start, saying so where the type was reached through
+/// a module a crate re-exported.
+fn reached(class: &'static str, via_module: bool) -> &'static str {
+    match (class, via_module) {
+        ("process::Command", true) => "process::Command via a re-exported module",
+        ("process::CommandExt", true) => "process::CommandExt via a re-exported module",
+        _ => class,
+    }
+}
+
 /// Whether a path runs through `process` to its last segment.
 fn through_process(path: &[String]) -> bool {
     path.windows(2)
@@ -1459,11 +1609,11 @@ fn through_process(path: &[String]) -> bool {
 }
 
 /// Whether a path names the process `Command`: through `process`,
-/// whatever it was bound as; unbound and alone, unless the file declares
-/// it, which the caller has said; or unbound and two segments into
-/// another crate, which is not guessed at. Otherwise it is the crate's
-/// own: a relative or bound head, a type the crate defines, or a member
-/// three or more segments into another crate.
+/// whatever it was bound as, a re-exported module included; unbound and
+/// alone, unless the file declares it, which the caller has said; or
+/// unbound and two segments into another crate, which is not guessed at.
+/// Otherwise it is the crate's own: a relative or bound head, a type the
+/// crate defines, or a member three or more segments into another crate.
 fn names_process(path: &[String], bound: bool, krate: &Krate) -> bool {
     if class_of(path).is_none() {
         return false;
@@ -1480,44 +1630,575 @@ fn names_process(path: &[String], bound: bool, krate: &Krate) -> bool {
     path.len() == 1 || !krate.types.contains(head)
 }
 
-/// Offsets where a source names a libc start of [`LIBC_CALLS`]: the
-/// word where it is called or qualified — `libc::system(..)`, a bare
-/// `syscall(..)` of the file's own — the import of one, and a call of
-/// the name an import bound it to.
-fn libc_starts(src: &Source) -> Vec<(usize, String)> {
+/// Offsets where a source names a libc start — a word of [`LIBC_CALLS`],
+/// or `clone` through `libc` — wherever the name is a start and by what
+/// it resolves to, so the crate's own of the same name is no start:
+///
+/// - an import of one, whatever name it is bound to, and a call of the
+///   name an import bound it to; an import of the crate's own free
+///   function of that name is not one;
+/// - a name qualified by a path, called or not, `libc::system` taken as
+///   a value and `subprocess::Popen::new(..)` alike: refused unless the
+///   head is a type the crate declares — a type alias followed to what it
+///   names — or the `impl`'s own type behind `Self`, and the crate
+///   declares that method for that type: `S::system(s)` passes where some
+///   `impl S` or `impl Trait for S` of the crate declares `fn system`,
+///   `Local::system("x")` on a type the crate declares no such method
+///   for does not;
+/// - a free call, unless the file, or an import of the file to a path
+///   relative to the crate, names a free function the crate declares;
+/// - a method call, unless the receiver's type is the crate's own and
+///   the crate declares that method for that type: the receiver is read
+///   from the `impl` the call sits in, a `let` in the call's own scope, a
+///   parameter or a field, past `Box`, `Rc` and `Arc`; a receiver the
+///   scan cannot read is not the crate's own.
+///
+/// `clone` is read only where its path runs through `libc`, qualified or
+/// imported: everywhere else the word is the standard library's method.
+fn libc_starts(src: &Source, krate: &Krate) -> Vec<(usize, String)> {
     let code = &src.code;
     let uses = Uses::of(src);
     let mut out = Vec::new();
     let in_use = |at: usize| uses.items.iter().any(|span| inside(*span, at));
+    let is_start = |path: &[String]| {
+        path.last().is_some_and(|last| {
+            LIBC_CALLS.contains(&last.as_str())
+                || last == "clone"
+                    && path
+                        .first()
+                        .is_some_and(|head| head == "libc" && path.len() == 2)
+        })
+    };
     for (name, path, at) in &uses.leaves {
-        let Some(last) = path.last() else {
-            continue;
-        };
-        if !LIBC_CALLS.contains(&last.as_str()) {
+        let (resolved, _, _) = uses.resolve(path, krate);
+        if !is_start(&resolved) {
             continue;
         }
-        if *name != *last {
+        let last = resolved.last().cloned().unwrap_or_default();
+        let crate_own = *name == last
+            && resolved
+                .first()
+                .is_some_and(|head| RELATIVE.contains(&head.as_str()))
+            && krate.free_fns.contains(&last);
+        if !crate_own {
+            out.push((*at, last.clone()));
+        }
+        if *name != last {
             for call in words(code, name, 0, code.len()) {
-                if !in_use(call) && code[call + name.len()..].trim_start().starts_with('(') {
+                let after = code[call + name.len()..].trim_start().starts_with('(');
+                let method = code[..call].trim_end().ends_with('.');
+                if !in_use(call) && after && !method {
                     out.push((call, last.clone()));
                 }
             }
         }
-        out.push((*at, last.clone()));
     }
-    for word in LIBC_CALLS {
+    for word in LIBC_CALLS.iter().copied().chain(["clone"]) {
         for at in words(code, word, 0, code.len()) {
+            if in_use(at) || is_definition(code, at) {
+                continue;
+            }
             let before = code[..at].trim_end();
             let after = code[at + word.len()..].trim_start();
-            let called = before.ends_with("::") || after.starts_with('(');
-            if called && !in_use(at) && !is_definition(code, at) {
-                out.push((at, (*word).to_string()));
+            // Read wherever the name is a start: called as a method, as a
+            // free function, qualified — `<T as Trait>::name(..)`,
+            // `Type::name(..)`, `subprocess::Popen::new(..)` — or taken as
+            // a value, `libc::system` without a call. A bare word that is
+            // none of these is a field's or a variable's name.
+            let method =
+                before.ends_with('.') && (after.starts_with('(') || after.starts_with("::<"));
+            // A field of that name, `self.system.resolve(..)`, is no call.
+            if before.ends_with('.') && !method {
+                continue;
+            }
+            let angle = before
+                .strip_suffix("::")
+                .is_some_and(|rest| rest.ends_with('>'));
+            let qualified = angle || before.ends_with("::");
+            if !qualified && !after.starts_with('(') {
+                continue;
+            }
+            let (path, _, _) = uses.resolve(&path_ending_at(code, at), krate);
+            // The type the path names, the method's own segment dropped.
+            let owner = path
+                .get(..path.len().saturating_sub(1))
+                .unwrap_or(&[])
+                .to_vec();
+            if method {
+                if word == "clone" {
+                    continue;
+                }
+                if !declares_method(src, krate, at, word, None) {
+                    out.push((at, word.to_string()));
+                }
+            } else if qualified {
+                if word == "clone" {
+                    if is_start(&path) {
+                        out.push((at, word.to_string()));
+                    }
+                } else {
+                    let head = if angle {
+                        qualified_head(code, at).unwrap_or_default()
+                    } else {
+                        owner
+                    };
+                    if !declares_method(src, krate, at, word, Some(&head)) {
+                        out.push((at, word.to_string()));
+                    }
+                }
+            } else if word != "clone" {
+                let declared_here = crate::scan::functions(src)
+                    .iter()
+                    .any(|f| f.name == word && !inside_impl(code, f.body.0));
+                let imported = uses.leaves.iter().any(|(name, path, _)| {
+                    name == word
+                        && path
+                            .first()
+                            .is_some_and(|head| RELATIVE.contains(&head.as_str()))
+                });
+                if !(krate.free_fns.contains(word) && (declared_here || imported)) {
+                    out.push((at, word.to_string()));
+                }
             }
         }
     }
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// Whether the head of a resolved path is the crate's own: `Self`,
+/// relative to the crate, or a type the crate declares.
+/// The type a path names where that type is the crate's own: a type alias
+/// is followed to what it names, `Self` is the `impl`'s, a path relative
+/// to the crate is its last segment; `None` for anything else.
+fn own_type(path: &[String], krate: &Krate) -> Option<String> {
+    let head = path.first()?;
+    let followed: Vec<String> = match krate.type_aliases.get(head) {
+        Some(target) => target.iter().chain(&path[1..]).cloned().collect(),
+        None => path.to_vec(),
+    };
+    let head = followed.first()?;
+    if head == "Self" {
+        return Some("Self".to_string());
+    }
+    if RELATIVE.contains(&head.as_str()) {
+        return followed.last().cloned();
+    }
+    krate
+        .types
+        .contains(head)
+        .then(|| followed.last().cloned())
+        .flatten()
+}
+
+/// Whether the crate declares a method of `word` for the type a call
+/// names: the receiver of a method call (`path` `None`), or the head of
+/// an associated call. `Self` is the type of the `impl` the call sits in.
+fn declares_method(
+    src: &Source,
+    krate: &Krate,
+    at: usize,
+    word: &str,
+    path: Option<&[String]>,
+) -> bool {
+    let code = &src.code;
+    let named = match path {
+        Some(path) => own_type(path, krate),
+        None => receiver_type(src, krate, at),
+    };
+    let named = match named.as_deref() {
+        Some("Self") => {
+            impl_self_type(code, at).and_then(|found| own_type(&path_of(&found), krate))
+        }
+        other => other.map(str::to_string),
+    };
+    named.is_some_and(|ty| {
+        krate
+            .methods
+            .get(word)
+            .is_some_and(|owners| owners.contains(&ty))
+    })
+}
+
+/// The head of a call written `<T as Trait>::name(..)`: the path in the
+/// brackets' first half.
+fn qualified_head(code: &str, at: usize) -> Option<Vec<String>> {
+    let inner = code[..at].trim_end();
+    let brackets = inner.strip_suffix("::")?;
+    let close = brackets.len() - 1;
+    let bytes = code.as_bytes();
+    if bytes.get(close) != Some(&b'>') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut open = None;
+    for k in (0..close).rev() {
+        match bytes[k] {
+            b'>' => depth += 1,
+            b'<' => {
+                // The bracket that opens this one, past any nested.
+                if depth == 0 {
+                    open = Some(k);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    let open = open?;
+    let inside = &code[open + 1..close];
+    let first = inside.split(" as ").next().unwrap_or(inside);
+    Some(path_of(first))
+}
+
+/// Every `impl` block: its span, from `impl` to its close, and the head
+/// of the type it is written for.
+fn impl_heads(code: &str) -> Vec<(usize, usize, String)> {
+    let mut out = Vec::new();
+    for at in words(code, "impl", 0, code.len()) {
+        let before = code[..at].trim_end();
+        let item = before.is_empty() || before.ends_with([';', '}', '{', ']']);
+        if !item {
+            continue;
+        }
+        let Some(open) = code[at..].find('{').map(|p| at + p) else {
+            continue;
+        };
+        if code[at..open].contains(';') {
+            continue;
+        }
+        let Some(end) = crate::scan::matching(code, open) else {
+            continue;
+        };
+        let head = path_of(&impl_header_type(&code[at + 4..open]))
+            .last()
+            .cloned()
+            .unwrap_or_default();
+        out.push((at, end, head));
+    }
+    out
+}
+
+/// The type an `impl` header is written for: past its generics and past
+/// a trait's `for`.
+fn impl_header_type(header: &str) -> String {
+    let mut text = header.trim();
+    let bytes = text.as_bytes();
+    if bytes.first() == Some(&b'<') {
+        let mut depth = 0i32;
+        for (k, byte) in bytes.iter().enumerate() {
+            match byte {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        text = text[k + 1..].trim();
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    match top_level_for(text) {
+        Some((_, after)) => after.trim().to_string(),
+        None => text.to_string(),
+    }
+}
+
+/// The spans of every `impl` block's body, from its `impl` to its close.
+fn impl_spans(code: &str) -> Vec<(usize, usize)> {
+    impl_heads(code)
+        .into_iter()
+        .map(|(from, to, _)| (from, to))
+        .collect()
+}
+
+/// Whether an offset lies inside one of the source's `impl` blocks.
+fn inside_impl(code: &str, at: usize) -> bool {
+    impl_heads(code)
+        .iter()
+        .any(|(from, to, _)| inside((*from, *to), at))
+}
+
+/// Whether the receiver of the method call whose name is at `at` has a
+/// type the crate declares or a path relative to the crate: the leading
+/// name is read from the `impl` the call sits in (`self`), a `let`, a
+/// parameter or a closure's, and each further name from the field of
+/// that name in the type found. What cannot be read is not the crate's own.
+fn receiver_type(src: &Source, krate: &Krate, at: usize) -> Option<String> {
+    let code = &src.code;
+    let dot = code[..at].trim_end().rfind('.')?;
+    let (_, chain) = receiver_chain(code, dot)?;
+    let mut names = chain.iter().rev();
+    let first = names.next()?;
+    let mut ty = if first == "self" {
+        impl_self_type(code, dot)
+    } else {
+        binding_type(src, dot, first)
+    };
+    for field in names {
+        let cur = ty.as_deref()?;
+        ty = krate.fields.get(&(path_head(cur), field.clone())).cloned();
+    }
+    // `Box<S>`, `Rc<S>` and `Arc<S>` dereference to `S`.
+    ty.as_deref()
+        .map(smart_inner)
+        .and_then(|found| own_type(&path_of(found), krate))
+}
+
+/// A smart pointer's text with its pointer taken off.
+fn smart_inner(text: &str) -> &str {
+    let text = text.trim();
+    for pointer in ["Box<", "Rc<", "Arc<"] {
+        if let Some(rest) = text.strip_prefix(pointer) {
+            return rest.trim_end_matches('>').trim();
+        }
+    }
+    text
+}
+
+/// The names of a receiver read back from its last dot — `self`, a
+/// local, or a field chain — with the offset the receiver starts at;
+/// `None` where it is an expression the scan does not read.
+fn receiver_chain(code: &str, dot: usize) -> Option<(usize, Vec<String>)> {
+    let bytes = code.as_bytes();
+    let mut chain = Vec::new();
+    let mut cursor = dot;
+    loop {
+        let mut j = cursor;
+        while j > 0 && bytes[j - 1].is_ascii_whitespace() {
+            j -= 1;
+        }
+        // Past a method's own turbofish.
+        if j > 0 && bytes[j - 1] == b'>' {
+            let mut depth = 0i32;
+            while j > 0 {
+                j -= 1;
+                match bytes[j] {
+                    b'>' => depth += 1,
+                    b'<' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            while j > 0 && bytes[j - 1].is_ascii_whitespace() {
+                j -= 1;
+            }
+        }
+        let mut name = j;
+        while name > 0 && (bytes[name - 1].is_ascii_alphanumeric() || bytes[name - 1] == b'_') {
+            name -= 1;
+        }
+        if name == j {
+            return None;
+        }
+        chain.push(code[name..j].to_string());
+        let mut k = name;
+        while k > 0 && bytes[k - 1].is_ascii_whitespace() {
+            k -= 1;
+        }
+        if k > 0 && bytes[k - 1] == b'.' {
+            cursor = k - 1;
+            continue;
+        }
+        return Some((name, chain));
+    }
+}
+
+/// The type the `impl` block around `at` is written for, as its text.
+fn impl_self_type(code: &str, at: usize) -> Option<String> {
+    let spans = impl_spans(code);
+    let mut found = None;
+    for (from, to) in &spans {
+        if inside((*from, *to), at) && found.is_none_or(|(start, _)| *from > start) {
+            found = Some((*from, *to));
+        }
+    }
+    let (from, to) = found?;
+    let header = &code[from + 4..to];
+    let open = header.find('{')?;
+    let mut text = header[..open].trim();
+    if let Some((_, after)) = top_level_for(text) {
+        text = after.trim();
+    }
+    let bytes = text.as_bytes();
+    if bytes.first() == Some(&b'<') {
+        let mut depth = 0i32;
+        for (k, byte) in bytes.iter().enumerate() {
+            match byte {
+                b'<' => depth += 1,
+                b'>' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        text = text[k + 1..].trim();
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Some(text.to_string())
+}
+
+/// The header's text from its `for`, the trait's own part dropped.
+fn top_level_for(text: &str) -> Option<(usize, &str)> {
+    let bytes = text.as_bytes();
+    let mut depth = 0i32;
+    for (k, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'<' => depth += 1,
+            b'>' => depth -= 1,
+            b'f' if depth == 0 && text[k..].starts_with("for ") => {
+                return Some((k, &text[k + 3..]));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The type a local of `name` has where it is used at `at`, as its text:
+/// from the nearest `let` of that name in the enclosing function, its
+/// written type or, failing that, the type its initialiser builds; or
+/// else from `name: Type` among the parameters and the body before `at`.
+fn binding_type(src: &Source, at: usize, name: &str) -> Option<String> {
+    let code = &src.code;
+    let outer = crate::scan::functions(src)
+        .into_iter()
+        .filter(|f| inside(f.body, at))
+        .max_by_key(|f| f.body.0)?;
+    let head = code[..outer.body.0].rfind("fn")?;
+    let region = &code[head..at];
+    let mut found: Option<(usize, String)> = None;
+    for at in words(region, "let", 0, region.len()) {
+        // Only a `let` whose block is still open at the call.
+        if !in_scope(code, head + at, head + region.len()) {
+            continue;
+        }
+        let rest = region[at + 3..].trim_start();
+        let rest = rest.strip_prefix("mut ").unwrap_or(rest);
+        if !rest.starts_with(name) || !ident_at(rest, name.len()).is_empty() {
+            continue;
+        }
+        let after = rest[name.len()..].trim_start();
+        if let Some(ty) = after.strip_prefix(':') {
+            let ty = ty.split(['=', ';']).next().unwrap_or("").trim();
+            found = Some((at, ty.to_string()));
+        } else if let Some(rest) = after.strip_prefix('=') {
+            let init = rest.split(';').next().unwrap_or("").trim();
+            found = Some((at, initialiser_type(init)));
+        }
+    }
+    if let Some((_, ty)) = &found {
+        if !ty.is_empty() {
+            return Some(ty.clone());
+        }
+    }
+    for at in words(region, name, 0, region.len()) {
+        let after = region[at + name.len()..].trim_start();
+        if after.starts_with(':')
+            && region[..at]
+                .trim_end()
+                .ends_with(|c: char| c.is_whitespace() || "(),|".contains(c))
+        {
+            let ty = after[1..]
+                .split([',', ')', '|', '='])
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !ty.is_empty() {
+                return Some(ty.to_string());
+            }
+        }
+    }
+    found.map(|(_, ty)| ty).filter(|ty| !ty.is_empty())
+}
+
+/// Whether the block a binding at `binding` sits in is still open at
+/// `at`: the innermost brace that opens before the binding closes after.
+fn in_scope(code: &str, binding: usize, at: usize) -> bool {
+    let bytes = code.as_bytes();
+    let mut depth = 0i32;
+    let mut open = None;
+    for k in (0..binding).rev() {
+        match bytes[k] {
+            b'}' => depth += 1,
+            b'{' => {
+                if depth == 0 {
+                    open = Some(k);
+                    break;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    }
+    open.is_some_and(|open| crate::scan::matching(code, open).is_some_and(|close| close > at))
+}
+
+/// The type an initialiser builds, where it shows: `Type::new(..)`,
+/// `Type::default()`, a path into another crate, or a struct literal.
+fn initialiser_type(init: &str) -> String {
+    let init = init
+        .trim_start_matches(['&', ' '])
+        .trim_start_matches("mut ")
+        .trim_start();
+    let path = path_of(init);
+    if path.is_empty() {
+        return String::new();
+    }
+    path.join("::")
+}
+
+/// The leading path of a type's text: its identifiers over `::`, past
+/// references and lifetimes, up to its first generic.
+fn path_of(text: &str) -> Vec<String> {
+    let mut text = text.trim().trim_start_matches(['&', '*', ' ']);
+    for _ in 0..4 {
+        let rest = text.strip_prefix("mut ").unwrap_or(text);
+        let rest = rest.trim_start();
+        if rest.as_bytes().first() == Some(&39) {
+            // A lifetime: `'a`, dropped.
+            let lifetime = 1 + rest[1..]
+                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                .unwrap_or(0);
+            text = rest[lifetime..].trim_start();
+            continue;
+        }
+        text = rest;
+        break;
+    }
+    let mut out = Vec::new();
+    let mut k = 0;
+    loop {
+        let name = ident_at(text, k);
+        if name.is_empty() {
+            break;
+        }
+        out.push(name.to_string());
+        k += name.len();
+        let rest = text[k..].trim_start();
+        let skipped = text[k..].len() - rest.len();
+        if rest.starts_with("::") {
+            k += skipped + 2;
+            continue;
+        }
+        break;
+    }
+    out
+}
+
+/// The head of a type's text.
+fn path_head(text: &str) -> String {
+    path_of(text).first().cloned().unwrap_or_default()
 }
 
 /// The path a name at `at` ends, read back over `::` to its head.
@@ -1608,6 +2289,67 @@ fn type_names(code: &str, names: &mut BTreeSet<String>) {
     }
 }
 
+/// Records, for every braced struct a source declares, each field's
+/// type as written, under the struct's name and the field's.
+fn field_types(code: &str, fields: &mut BTreeMap<(String, String), String>) {
+    for at in words(code, "struct", 0, code.len()) {
+        let name = ident_at(code, at + 6);
+        if name.is_empty() {
+            continue;
+        }
+        let Some(open) = code[at..].find('{').map(|p| at + p) else {
+            continue;
+        };
+        // A tuple struct, or another item's brace: not a braced one.
+        if code[at + 6..open].contains([';', '(', ')']) {
+            continue;
+        }
+        let name = name.to_string();
+        let Some(close) = crate::scan::matching(code, open) else {
+            continue;
+        };
+        let body = &code[open + 1..close - 1];
+        let mut depth = 0i32;
+        let mut start = 0;
+        for (k, byte) in body.as_bytes().iter().enumerate() {
+            match byte {
+                b'(' | b'[' | b'<' | b'{' => depth += 1,
+                b')' | b']' | b'>' | b'}' => depth -= 1,
+                b',' if depth == 0 => {
+                    record_field(&body[start..k], &name, fields);
+                    start = k + 1;
+                }
+                _ => {}
+            }
+        }
+        if start < body.len() {
+            record_field(&body[start..], &name, fields);
+        }
+    }
+}
+
+/// Records one field of a struct literal's declaration, `name: Type`.
+fn record_field(text: &str, owner: &str, fields: &mut BTreeMap<(String, String), String>) {
+    let mut text = text.trim();
+    if text.starts_with('#') {
+        return;
+    }
+    if let Some(rest) = text.strip_prefix("pub")
+        && rest.starts_with(char::is_whitespace)
+    {
+        text = rest.trim_start();
+    }
+    let text = text.strip_prefix("(crate)").map_or(text, str::trim_start);
+    let name = ident_at(text, 0);
+    if name.is_empty() {
+        return;
+    }
+    let rest = text[name.len()..].trim_start();
+    if let Some(ty) = rest.strip_prefix(':') {
+        fields.insert((owner.to_string(), name.to_string()), ty.trim().to_string());
+    }
+}
+
 /// The identifier that starts at `from`, over leading whitespace.
 fn ident_at(code: &str, from: usize) -> &str {
     let bytes = code.as_bytes();
@@ -1629,6 +2371,9 @@ struct Uses {
     /// Each leaf: the name it binds, the path it denotes and the
     /// name's offset.
     leaves: Vec<(String, Vec<String>, usize)>,
+    /// The leaves bound by a public `use`, which another module of the
+    /// crate can reach by path: a re-export.
+    public: Vec<usize>,
     /// Each glob: the path it imports everything of, and the star's
     /// offset.
     globs: Vec<(Vec<String>, usize)>,
@@ -1692,6 +2437,7 @@ impl Uses {
         let mut uses = Self {
             items: Vec::new(),
             leaves: Vec::new(),
+            public: Vec::new(),
             globs: Vec::new(),
         };
         for at in words(code, "use", 0, code.len()) {
@@ -1712,7 +2458,35 @@ impl Uses {
             };
             let end = at + len;
             uses.items.push((at, end + 1));
+            let first = uses.leaves.len();
             uses.tree(code, &[], &Token::lex(&code[at + 3..end], at + 3));
+            if before.ends_with("pub") || before.ends_with(')') {
+                uses.public.extend(first..uses.leaves.len());
+            }
+        }
+        // `extern crate name;` and `extern crate name as other;`: the
+        // crate's name, bound under the other where there is one.
+        for at in words(code, "extern", 0, code.len()) {
+            let rest = &code[at + 6..];
+            let lead = rest.len() - rest.trim_start().len();
+            let Some(body) = rest[lead..].strip_prefix("crate") else {
+                continue;
+            };
+            let name = ident_at(body, 0);
+            if name.is_empty() {
+                continue;
+            }
+            let name_at = body.len() - body.trim_start().len();
+            let after = body[name_at + name.len()..].trim_start();
+            let bound = if after.starts_with("as") {
+                ident_at(after, 2)
+            } else {
+                name
+            };
+            if !bound.is_empty() {
+                uses.leaves
+                    .push((bound.to_string(), vec![name.to_string()], at + 6 + lead));
+            }
         }
         uses
     }
@@ -1722,14 +2496,16 @@ impl Uses {
         let mut path = prefix.to_vec();
         let mut offset = None;
         let mut opened = false;
-        let mut i = 0;
+        // A leading `::` names the root: nothing to bind.
+        let mut i = usize::from(tokens.first() == Some(&Token::Colon));
         loop {
             match tokens.get(i) {
                 Some(Token::Ident(at)) => {
                     let at = *at;
                     let name = ident_at(code, at);
-                    if name == "self" {
-                        // `{ self, .. }` binds the prefix's own last segment.
+                    if name == "self" && !path.is_empty() {
+                        // `{ self, .. }` binds the prefix's own last
+                        // segment; a path's own head it is not.
                         if let Some(last) = path.last().cloned() {
                             self.leaves.push((last, path.clone(), at));
                         }
@@ -1815,23 +2591,54 @@ impl Uses {
     }
 
     /// A path with its head followed through what the file's `use`
-    /// items bind it to, and whether any of them did.
-    fn resolve(&self, path: &[String]) -> (Vec<String>, bool) {
+    /// items bind it to and, for a path relative to the crate, every
+    /// segment through what any file of the crate re-exports it as — a
+    /// re-export in any module, of a re-export, to any depth: whether
+    /// any of them did, and whether a re-exported module did.
+    fn resolve(&self, path: &[String], krate: &Krate) -> (Vec<String>, bool, bool) {
         let mut path = path.to_vec();
-        let mut bound = false;
-        for _ in 0..8 {
-            let Some(head) = path.first() else {
+        let (mut bound, mut via_module) = (false, false);
+        for _ in 0..16 {
+            let Some(head) = path.first().cloned() else {
                 break;
             };
-            let Some((_, to, _)) = self.leaves.iter().find(|(name, _, _)| name == head) else {
+            if let Some((_, to, _)) = self.leaves.iter().find(|(name, _, _)| *name == head) {
+                let mut full = to.clone();
+                full.extend_from_slice(&path[1..]);
+                path = full;
+                bound = true;
+                continue;
+            }
+            // An alias of the crate's own root is the root.
+            if !RELATIVE.contains(&head.as_str())
+                && krate
+                    .aliases
+                    .get(&head)
+                    .is_some_and(|to| to.len() == 1 && to[0] == "crate")
+            {
+                path[0] = "crate".to_string();
+                bound = true;
+                continue;
+            }
+            if !RELATIVE.contains(&head.as_str()) {
+                break;
+            }
+            let reexported = (1..path.len()).find(|&k| {
+                krate
+                    .aliases
+                    .get(&path[k])
+                    .is_some_and(|to| to.as_slice() != &path[k..])
+            });
+            let Some(k) = reexported else {
                 break;
             };
-            let mut full = to.clone();
-            full.extend_from_slice(&path[1..]);
+            let mut full = krate.aliases[&path[k]].clone();
+            full.extend_from_slice(&path[k + 1..]);
             path = full;
             bound = true;
+            via_module = true;
         }
-        (path, bound)
+        (path, bound, via_module)
     }
 }
 /// The grantless-launch code keeps its one home: named only where the
