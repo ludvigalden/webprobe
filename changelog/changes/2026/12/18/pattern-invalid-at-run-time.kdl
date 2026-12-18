@@ -1,0 +1,13 @@
+change pattern-invalid-at-run-time {
+    summary "A run-time pattern that does not compile is now pattern-invalid"
+    category changed
+    impact public
+    touches "context" "pkg/rs/report" "tools/webprobe"
+    commit "8480e173cb1ef07f9f6a3acb6e165ae4c9f444c1"
+    detail """
+        An interpolated matches, not-matches or expect-all-matches pattern that fails to compile, or that
+        lacks the capture group asked for, now ends its step with the new report code pattern-invalid
+        instead of unset-variable. The exit code is unchanged (3). The code is appended to the code list
+        and the compat lock.
+        """
+}

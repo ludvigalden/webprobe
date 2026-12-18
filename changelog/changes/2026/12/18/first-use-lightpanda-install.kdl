@@ -1,0 +1,14 @@
+change first-use-lightpanda-install {
+    summary "A run can install a missing lightpanda on first use when asked"
+    category added
+    impact public
+    touches "context" "tools/webprobe"
+    commit "9892e6e96952dfafd15a75dcbd336956ac7413b6"
+    detail """
+        Setting WEBPROBE_INSTALL_ON_FIRST_USE=lightpanda makes a class-light run or session that finds
+        no managed lightpanda install the pinned build, with the checks of webprobe browsers install, and
+        resolve again. Without the variable nothing is downloaded and the run still fails with
+        lightpanda-missing. An override or a failed install is never replaced by a download. The install
+        writes a note on stderr and nothing on stdout, so a session's wire is untouched.
+        """
+}
