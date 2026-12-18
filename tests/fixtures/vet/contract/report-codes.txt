@@ -102,3 +102,4 @@ secret-timeout 4 retry
 fetch-too-large 3 final
 fetch-incomplete 3 retry
 secret-malformed 3 final
+pattern-invalid 3 final

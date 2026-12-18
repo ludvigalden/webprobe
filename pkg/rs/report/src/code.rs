@@ -258,6 +258,8 @@ codes! {
         "the connection ended before a `fetch` body's declared length had arrived";
     SecretMalformed => "secret-malformed", Error, final,
         "a secret source exited zero with an answer that is not one clean line";
+    PatternInvalid => "pattern-invalid", Error, final,
+        "a pattern known only at run time (an interpolated `matches`, `not-matches` or `expect-all-matches` operand) does not compile, or names a capture group it lacks";
 }
 
 pub(crate) const fn is_kebab(spelling: &str) -> bool {

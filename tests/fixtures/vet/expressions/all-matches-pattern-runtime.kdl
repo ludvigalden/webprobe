@@ -1,0 +1,11 @@
+// The same for `expect-all-matches`: an interpolated pattern naming a
+// capture group it lacks is `pattern-invalid` at run time.
+probe "all-matches-pattern-runtime" {
+    class light
+    param origin "http://127.0.0.1:9"
+    param pattern "<loc>[^<]*</loc>"
+    context site {
+        http GET "${origin}/site.json" as=m
+        expect-all-matches "${m.body}" "${pattern}" starts-with "<loc>" group=1 label="group 1 is not in the pattern"
+    }
+}
