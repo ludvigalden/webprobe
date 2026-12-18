@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"run-output"}
+{"v":1,"id":"c2","type":"run","output":"jar","kdl":"cookies as=jar\ncookies as=other\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c3","type":"run","kdl":"cookies as=jar\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"run","output":"never","kdl":"cookies as=jar\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c5","type":"close"}

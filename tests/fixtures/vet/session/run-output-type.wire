@@ -1,0 +1,5 @@
+# An `output` that is no string is a protocol violation, never a run
+# with no output named.
+types hello,ready,protocol-error,summary
+protocol-error reason="run output is no string"
+summary end="protocol-error"

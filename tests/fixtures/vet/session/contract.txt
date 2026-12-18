@@ -44,3 +44,7 @@ fetch-twice.ndjson          valid
 leftover-plain.ndjson       valid
 leftover-pipe.ndjson        valid
 leftover-session.ndjson     valid
+run-output.ndjson            valid
+run-output-type.ndjson       invalid=2 refused=violation
+run-output-empty.ndjson      invalid=2 refused=violation
+failed-step.ndjson           valid

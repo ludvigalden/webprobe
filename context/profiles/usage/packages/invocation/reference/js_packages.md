@@ -224,7 +224,7 @@ refuses there:
 | `webprobe` | the release version, such as `"0.2.0"` |
 | `schema_version` | the schema's version N: a document accepted under N stays accepted under every release of N |
 | `schema` | the schema's tree digest, `sha256:<hex>`: what `webprobe schema --digest` prints, and what the host records as the schema it vetted against |
-| `capabilities` | what this build's wire offers: `kdl`, `ops`, `providers.callback`, `meters`, `captures.artifacts`, `reset`, `purpose.extract`, `net.counters`, `cancel.queued`, `deadline`, `idle_timeout`, `cookies.inline` |
+| `capabilities` | what this build's wire offers: `kdl`, `ops`, `providers.callback`, `meters`, `captures.artifacts`, `reset`, `purpose.extract`, `net.counters`, `cancel.queued`, `deadline`, `idle_timeout`, `cookies.inline`, `run.output` |
 | `max_line_bytes` | 16 777 216: one command line past it ends the session `input-too-large` (exit 4) |
 | `max_document_bytes` | 1 048 576: a `run` segment past it is refused as `invalid` (`input-too-large`), as stdin past it is for `webprobe run` |
 | `max_session_ms` | 86 400 000: the most `init.timeout_ms`, `init.idle_timeout_ms` or a `deadline_ms` may be |
@@ -310,6 +310,31 @@ the session's exit. `cancelled` is `true` only on a result that is
 still `interrupted`: a cancelled command whose result the transcript
 turned into a failure says `false`.
 
+### Output capture and the failing step
+
+`"output": "<name>"` on a `run` (capability `run.output`) names the
+capture the host takes as that command's output: the `as=` name of a
+read, `screenshot` or `download` the segment makes. Every element of the
+result's `captures` with that name then carries `"output": true`, in
+manifest order, so a capture inside a loop marks every iteration; the
+other elements carry no `output` key. A segment that made no capture of
+that name (it failed first, or an `optional` read missed) marks none: the
+name is not checked against the segment, and an empty `output` or one
+that is not a string is a protocol violation (exit 6). `op` takes no
+`output`.
+
+A `result` whose `status` is `fail` or `error` carries `failed_step`
+when a step did it: the first step of the command that failed or
+errored, as `{"index", "path", "node", "line", "label", "status",
+"code"}`. `index` counts the command's step records from 0 in execution
+order, `path` is the address its `step` event carries (`cmd:<id>/…`),
+`node` the node it ran, `line` its 1-based line in the segment sent
+(not the `step` event's `line`, which counts the lines the session
+wraps around a segment; `null` for a step with no line), `label` its `label=`, `status` its
+step status (`FAIL` or `error`) and `code` the code naming the cause
+(`null` when it names none). A command that ended on a deadline, a
+cancel or infrastructure carries none: read its `reason`.
+
 `deadline_ms` on `run` and `op` bounds that command from the moment it
 starts: when webprobe takes it off the queue, so time spent queued
 behind another command does not count, and vetting does. Past it the
@@ -355,6 +380,8 @@ What changed for a host written against the earlier wire:
   `init.idle_timeout_ms` and `op load_cookies_json`; the
   `command-timeout` code.
 - A `run` segment over `max_document_bytes` is refused as `invalid`.
+- `run.output` (capability `run.output`) and `failed_step` on a result:
+  see "Output capture and the failing step".
 
 `{"v":1,"id":"j1","type":"op","op":"load_cookies_json","args":{"jar":{…}}}`
 loads a `webprobe-cookie-jar/1` object (the format `cookies save=`

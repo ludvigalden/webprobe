@@ -130,7 +130,10 @@ lines were already sent and cannot be recalled: they keep naming the
 file. A read-back that cannot read the directory or a file, or cannot
 delete a hit, fails by name (`persistence-failed`) instead of passing.
 Every `result` carries `captures`, an empty array when the command made
-none.
+none. A `run` that named an `output` (capability `run.output`) has
+`"output": true` on the elements of that name, and a failed command's
+result carries `failed_step` (see "Output capture and the failing step"
+in `js_packages.md`).
 
 A saved capture's step record carries a short preview in `observed`
 (at most 512 bytes, cut at a character boundary) with
