@@ -204,6 +204,82 @@ pub(crate) fn verb_label(second: Option<&std::ffi::OsStr>) -> &'static str {
     }
 }
 
+/// The environment variable that lets a run install a missing managed
+/// browser on first use instead of refusing it. Off unless set; the one
+/// value it knows is `lightpanda`, so a run never downloads anything
+/// else, and never downloads by default.
+pub(crate) const INSTALL_ON_FIRST_USE_ENV: &str = "WEBPROBE_INSTALL_ON_FIRST_USE";
+
+/// `resolve::resolve`, except that where `WEBPROBE_INSTALL_ON_FIRST_USE`
+/// names `lightpanda` and the class-light run found no managed
+/// lightpanda installed, the pinned build is installed first (the
+/// `webprobe browsers install --lightpanda` install, under its lock and
+/// verification) and the resolution is made again. Overrides, a build
+/// relmap serves and a broken install are never replaced by it: only
+/// the plain absence of an install is.
+pub(crate) fn resolve_installing(
+    class: webprobe_lease::Class,
+    overrides: &resolve::Overrides,
+    shared: &Shared,
+) -> Result<(resolve::Resolved, Option<resolve::InUse>), Failure> {
+    let first = resolve::resolve(class, overrides);
+    let Err(failure) = &first else {
+        return first;
+    };
+    let wanted = std::env::var(INSTALL_ON_FIRST_USE_ENV)
+        .is_ok_and(|value| value.split(',').any(|word| word.trim() == "lightpanda"));
+    if !wanted
+        || class != webprobe_lease::Class::Light
+        || failure.code != Some(Code::LightpandaMissing)
+        || !failure
+            .message
+            .contains(": no managed lightpanda is installed")
+    {
+        return first;
+    }
+    eprintln!(
+        "webprobe: no managed lightpanda is installed; installing the pinned build \
+         ({INSTALL_ON_FIRST_USE_ENV}=lightpanda)"
+    );
+    // The install reports to nowhere: stdout may be a run's own report
+    // or a session's wire, and the run's lease events still wait in
+    // `pending` for the run's emitter, so they are set aside and put
+    // back, and the install's own events are dropped.
+    let mut emitter = webprobe_report::Emitter::new(
+        Format::Text,
+        Level::DEFAULT,
+        std::io::sink(),
+        std::io::sink(),
+        webprobe_report::Secrets::new(),
+    );
+    let stashed = std::mem::take(&mut interrupt::lock(shared).pending);
+    let args = InstallArgs {
+        pinned: None,
+        lightpanda: true,
+        variant: None,
+        engine: Engine::Chromium,
+        manifest_file: None,
+        artifact: None,
+    };
+    let installed = install(&args, shared, &mut emitter);
+    {
+        let mut state = interrupt::lock(shared);
+        state.pending.clear();
+        state.pending.extend(stashed);
+    }
+    installed.map_err(|failure| {
+        Failure::coded(
+            Code::LightpandaMissing,
+            format!(
+                "{INSTALL_ON_FIRST_USE_ENV}=lightpanda asked for the missing lightpanda to be \
+                 installed, and the install failed: {}",
+                failure.message
+            ),
+        )
+    })?;
+    resolve::resolve(class, overrides)
+}
+
 pub(crate) fn browsers(args: BrowsersArgs, shared: &Shared) -> Exit {
     match args.command {
         BrowsersCommand::Install(install_args) => present(
@@ -367,10 +443,10 @@ fn select<'m>(manifest: &'m Manifest, args: &InstallArgs) -> Result<&'m Entry, F
     }
 }
 
-fn install(
+fn install<O: Write, E: Write>(
     args: &InstallArgs,
     shared: &Shared,
-    emitter: &mut crate::Terminal,
+    emitter: &mut webprobe_report::Emitter<O, E>,
 ) -> Result<VerdictRecord, Failure> {
     let manifest = load_manifest(args)?;
     let entry = select(&manifest, args)?;
@@ -438,14 +514,14 @@ fn install(
 /// Download or adopt, verify, extract, probe and record into `staging`,
 /// then publish the tree as `version_dir` with one rename and point
 /// `current` at it. Returns the record and whether `current` moved.
-fn stage_and_publish(
+fn stage_and_publish<O: Write, E: Write>(
     entry: &Entry,
     source: &Source<'_>,
     staging: &Path,
     kind_dir: &Path,
     version_dir: &Path,
     shared: &Shared,
-    emitter: &mut crate::Terminal,
+    emitter: &mut webprobe_report::Emitter<O, E>,
 ) -> Result<(Info, bool), Failure> {
     let artifact = staging.join("artifact");
     download(entry, source, &artifact)?;

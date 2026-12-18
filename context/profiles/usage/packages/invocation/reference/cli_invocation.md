@@ -496,6 +496,19 @@ the embedded one; it is refused unless `WEBPROBE_BROWSERS_HOME` points
 at a non-default root, so a local manifest can never replace the
 production pins.
 
+A run that finds no managed lightpanda fails with `lightpanda-missing`
+and installs nothing: a run never downloads by default. A host that
+wants the first light run to install the pinned build sets
+`WEBPROBE_INSTALL_ON_FIRST_USE=lightpanda` (a comma list, so other
+names can join it later; an unknown name is ignored). The run then
+performs `webprobe browsers install --lightpanda` as above, with the
+same pin, checksum and certificate rules, writes a note on stderr, and
+resolves again; an install that fails is `lightpanda-missing`, naming
+the cause. Only the `no managed lightpanda is installed` case installs:
+a binary given by `--light-binary` or `WEBPROBE_LIGHT_BINARY` that is
+missing or unusable is still refused, never replaced by a download. The
+variable has no flag form and is read by `run` and by `session`.
+
 ### Served builds
 
 When relmap is found — `RELMAP_BIN` (an absolute path to the

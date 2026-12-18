@@ -461,10 +461,11 @@ fn run_session(
     // The managed install's in-use lock, or a served build's hold,
     // outlives the grant: it drops only after the deciding release
     // below, when this function returns.
-    let (resolved, _inuse) = match resolve::resolve(lease_class, &overrides) {
-        Ok(resolved) => resolved,
-        Err(failure) => return infra(shared, &failure),
-    };
+    let (resolved, _inuse) =
+        match crate::browsers::resolve_installing(lease_class, &overrides, shared) {
+            Ok(resolved) => resolved,
+            Err(failure) => return infra(shared, &failure),
+        };
     if let Err(failure) = crate::run::record(shared, |provenance| {
         provenance.set_browser(resolved.record());
     }) {
