@@ -107,7 +107,8 @@
       "secret-reference",
       "secret-source-undeclared",
       "fetch-max-bytes-range",
-      "secret-timeout-zero"
+      "secret-timeout-zero",
+      "pattern-invalid"
     ],
     "report-codes": [
       "locator-zero 3 final",
@@ -207,7 +208,8 @@
       "secret-timeout 4 retry",
       "fetch-too-large 3 final",
       "fetch-incomplete 3 retry",
-      "secret-malformed 3 final"
+      "secret-malformed 3 final",
+      "pattern-invalid 3 final"
     ]
   },
   "contracts": {
@@ -365,7 +367,7 @@
           "type": "string"
         },
         "capability_known": {
-          "description": "The capabilities a /1 build has published, in the order `hello` lists them: `kdl` (`run` segments), `ops` (`op` commands), `providers.callback` (`provider_call` and `provide`), `meters` (per-command `meters`), `captures.artifacts` (`init.capture_storage` mode `artifacts`), `reset`, `purpose.extract` (`init.purpose`), `net.counters` (the build's network counter; whether the engine has it is `ready.browser.net_counters`), `cancel.queued` (`cancel` of a queued or finished command, with its own result), `deadline` (`deadline_ms`), `idle_timeout` (`init.idle_timeout_ms`), `cookies.inline` (`op load_cookies_json`). A new one is appended here in the change that adds it.",
+          "description": "The capabilities a /1 build has published, in the order `hello` lists them: `kdl` (`run` segments), `ops` (`op` commands), `providers.callback` (`provider_call` and `provide`), `meters` (per-command `meters`), `captures.artifacts` (`init.capture_storage` mode `artifacts`), `reset`, `purpose.extract` (`init.purpose`), `net.counters` (the build's network counter; whether the engine has it is `ready.browser.net_counters`), `cancel.queued` (`cancel` of a queued or finished command, with its own result), `deadline` (`deadline_ms`), `idle_timeout` (`init.idle_timeout_ms`), `cookies.inline` (`op load_cookies_json`), `run.output` (`run.output`, and `output` on the capture elements it marks). A new one is appended here in the change that adds it.",
           "enum": [
             "kdl",
             "ops",
@@ -378,7 +380,8 @@
             "cancel.queued",
             "deadline",
             "idle_timeout",
-            "cookies.inline"
+            "cookies.inline",
+            "run.output"
           ]
         },
         "capture": {
@@ -401,6 +404,10 @@
             },
             "name": {
               "type": "string"
+            },
+            "output": {
+              "description": "`true` on an element the command's `run.output` named; absent otherwise.",
+              "type": "boolean"
             },
             "rel": {
               "description": "The run-tree path of a saved capture; null when inline or withheld.",
@@ -752,11 +759,11 @@
               "$ref": "#/$defs/close"
             }
           ],
-          "description": "One command a host writes to the session's stdin. A line the reader cannot frame (not JSON, not an object, `v` other than 1, no `type` or an unknown one, no usable `id`, a bound out of range) is a protocol violation: the session ends `protocol-error` and exits 6. A line past `hello.max_line_bytes` ends it `input-too-large` (exit 4). This schema is stricter than the reader in two ways. It refuses shapes a command's own result refuses as `invalid` whatever the session's state, such as `reset` with `keep_jar: true` or a `load_cookies_json` jar of another format. And it types fields the reader does not yet check: the reader today ignores or defaults several wrongly typed fields (`init.class`, `init.label`, `init.root`, `init.level`, `init.providers` entries, `init.reserve` figures, `vars.names` entries, `op.children`) where this schema refuses them. A host validates every line against this schema before it sends it, so a mistyped field fails at the host instead of running with a default the host did not ask for. Each command pins its own `type`, so no line matches two branches; the branches are an `anyOf` for that reason, and a later /1 build appends a command at its end.",
+          "description": "One command a host writes to the session's stdin. A line the reader cannot frame (not JSON, not an object, `v` other than 1, no `type` or an unknown one, no usable `id`, a bound out of range) is a protocol violation: the session ends `protocol-error` and exits 6. A line past `hello.max_line_bytes` ends it `input-too-large` (exit 4). The reader types every field this schema types: a wrongly typed field (`init.class`, `init.label`, `init.root`, `init.level`, an `init.providers` entry, an `init.reserve` figure, a `vars.names` entry, `op.children`, a `set` envelope's `secret`) is a protocol violation, never read as absent. This schema is stricter than the reader in one way: it refuses shapes a command's own result refuses as `invalid` whatever the session's state, such as `reset` with `keep_jar: true` or a `load_cookies_json` jar of another format. A host validates every line against this schema before it sends it, so a refused line fails at the host instead of in the session. Each command pins its own `type`, so no line matches two branches; the branches are an `anyOf` for that reason, and a later /1 build appends a command at its end.",
           "title": "A line in"
         },
         "init": {
-          "description": "The first command. webprobe validates it, takes the lease, launches the browser once and answers with `ready`. A field the reader checks that has the wrong type or spelling is a protocol violation (exit 6); the reader still ignores or defaults some wrongly typed fields (see `#/$defs/in`), which this schema refuses all the same. A reservation the budget refuses, a `serve` directory outside the root and `guard.csp_violation: \"fail\"` on the light class are refused with a `result` of status `invalid` (exit 2), and no `ready` follows.",
+          "description": "The first command. webprobe validates it, takes the lease, launches the browser once and answers with `ready`. A field that has the wrong type or spelling is a protocol violation (exit 6). A reservation the budget refuses, a `serve` directory outside the root and `guard.csp_violation: \"fail\"` on the light class are refused with a `result` of status `invalid` (exit 2), and no `ready` follows.",
           "properties": {
             "capture_storage": {
               "additionalProperties": false,
@@ -1761,6 +1768,58 @@
               "description": "The exit table's name for `code`. Known values in `#/$defs/status_known`; a later /1 build may add one, which a reader treats as other.",
               "type": "string"
             },
+            "failed_step": {
+              "description": "The first step of the command that failed or errored, present when the command's `status` is `fail` or `error` and a step did it (a command that ended otherwise, on a deadline or a cancel for example, carries none). `index` is the step's 0-based position among the command's step records in execution order; `path` is its address as its `step` event carries it; `node` is the node it ran; `line` is its 1-based line in the segment sent, or null; `label` its `label=`, or null; `status` its `step.status` (`FAIL` or `error`); `code` the code that explains it, or null.",
+              "properties": {
+                "code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "index": {
+                  "$ref": "#/$defs/count_out"
+                },
+                "label": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "line": {
+                  "anyOf": [
+                    {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    {
+                      "$ref": "#/$defs/redacted"
+                    }
+                  ]
+                },
+                "node": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "path",
+                "node",
+                "line",
+                "label",
+                "status",
+                "code"
+              ],
+              "type": "object"
+            },
             "leaked_earlier": {
               "$ref": "#/$defs/count_out",
               "description": "How many earlier wire lines carried a form of a secret this command bound; above zero fails a passing command."
@@ -1844,6 +1903,11 @@
               "$ref": "#/$defs/id"
             },
             "kdl": {
+              "type": "string"
+            },
+            "output": {
+              "description": "The `as=` name of the capture the host takes as this command's output (capability `run.output`). Every element of the result's `captures` with this name carries `output: true`; none does when the segment made no capture of that name. The segment is not checked for the name.",
+              "minLength": 1,
               "type": "string"
             },
             "set": {
