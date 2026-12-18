@@ -60,6 +60,23 @@ export interface CommandCounts {
 	};
 }
 
+/** The step that failed or errored a command, as its result named it. */
+export interface FailedStep {
+	/** The step's 0-based position among the command's step records. */
+	readonly index: number;
+	/** The step's address, as its `step` event carries it. */
+	readonly path: string;
+	/** The node the step ran. */
+	readonly node: string;
+	/** The step's 1-based line in the segment sent, when it has one. */
+	readonly line: number | null;
+	readonly label: string | null;
+	/** `FAIL` or `error`. */
+	readonly status: string;
+	/** The code that explains the step, when it has one. */
+	readonly code: string | null;
+}
+
 /** What one session command decided. */
 export interface CommandResult {
 	readonly id: string;
@@ -76,6 +93,8 @@ export interface CommandResult {
 	readonly reason: string;
 	readonly durationMs: number;
 	readonly vars: Record<string, string> | null;
+	/** The first step that failed or errored; null when none did. */
+	readonly failedStep: FailedStep | null;
 	readonly steps: StepRecord[];
 }
 
@@ -138,6 +157,12 @@ export interface Session {
 		kdl: string,
 		options?: {
 			set?: Record<string, string | number | boolean | Secret>;
+			/**
+			 * The `as=` name of the capture to take as this command's
+			 * output: the result's capture elements of that name carry
+			 * `output: true` (capability `run.output`).
+			 */
+			output?: string;
 			timeoutMs?: number;
 			signal?: AbortSignal;
 		},
@@ -640,6 +665,7 @@ class LiveSession implements Session {
 		kdl: string,
 		options?: {
 			set?: Record<string, string | number | boolean | Secret>;
+			output?: string;
 			timeoutMs?: number;
 			signal?: AbortSignal;
 		},
@@ -650,7 +676,9 @@ class LiveSession implements Session {
 				? { secret: true, value: value.value }
 				: value;
 		}
-		return this.command({ type: "run", kdl, set }, options?.timeoutMs);
+		const message: Record<string, unknown> = { type: "run", kdl, set };
+		if (options?.output !== undefined) message["output"] = options.output;
+		return this.command(message, options?.timeoutMs);
 	}
 
 	op(
@@ -717,6 +745,7 @@ function commandResult(
 	const vars = fields["vars"];
 	return {
 		id,
+		failedStep: failedStepOf(fields["failed_step"]),
 		outcome,
 		checks:
 			typeof counts === "object" && counts !== null
@@ -742,6 +771,28 @@ function commandResult(
 					)
 				: null,
 		steps,
+	};
+}
+
+function failedStepOf(value: unknown): FailedStep | null {
+	if (typeof value !== "object" || value === null) return null;
+	const step = value as Record<string, unknown>;
+	if (
+		typeof step["index"] !== "number" ||
+		typeof step["path"] !== "string" ||
+		typeof step["node"] !== "string" ||
+		typeof step["status"] !== "string"
+	) {
+		return null;
+	}
+	return {
+		index: step["index"],
+		path: step["path"],
+		node: step["node"],
+		line: typeof step["line"] === "number" ? step["line"] : null,
+		label: typeof step["label"] === "string" ? step["label"] : null,
+		status: step["status"],
+		code: typeof step["code"] === "string" ? step["code"] : null,
 	};
 }
 

@@ -7,12 +7,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use webprobe_lease::{Class, LearnKey, LeaseRequest, Probes, Program, Request, Source, Stream};
-use webprobe_report::{Code, Event};
+use webprobe_report::{Code, Emitter, Event};
 
+use crate::Failure;
 use crate::interrupt::{self, Shared};
 use crate::lease::{self, Sampler, Slot};
 use crate::manifest::{Entry, Kind};
-use crate::{Failure, Terminal};
 
 /// What a version probe checks a binary against, and which verb leases
 /// for it.
@@ -64,12 +64,12 @@ pub(crate) struct Probed {
 /// check that the output names exactly the pinned version. A lease
 /// failure keeps its own code; a probe that fails or says anything else
 /// is `browser-install-unverifiable`.
-pub(crate) fn version(
+pub(crate) fn version<O: std::io::Write, E: std::io::Write>(
     entry: &Target<'_>,
     binary: &Path,
     staging: &Path,
     shared: &Shared,
-    emitter: &mut Terminal,
+    emitter: &mut Emitter<O, E>,
 ) -> Result<Probed, Failure> {
     let class = match entry.kind {
         Kind::Lightpanda => Class::Light,
@@ -134,12 +134,12 @@ pub(crate) fn version(
 
 /// Request a grant with the class reservation and attach its scope; the
 /// grant sits in the run's slot, so a signal or panic releases it.
-fn granted(
+fn granted<O: std::io::Write, E: std::io::Write>(
     entry: &Target<'_>,
     class: Class,
     staging: &Path,
     shared: &Shared,
-    emitter: &mut Terminal,
+    emitter: &mut Emitter<O, E>,
 ) -> Result<String, Failure> {
     // A leasing verb mints from the ledger, the same minter a grant
     // claims from.
@@ -285,7 +285,7 @@ fn run_probe(program: Program, shared: &Shared) -> Result<String, Failure> {
 
 /// Write the lease events recorded so far, outside the run lock: a
 /// blocked terminal never holds the lock a signal needs.
-fn flush(shared: &Shared, emitter: &mut Terminal) {
+fn flush<O: std::io::Write, E: std::io::Write>(shared: &Shared, emitter: &mut Emitter<O, E>) {
     let pending: Vec<Event> = std::mem::take(&mut interrupt::lock(shared).pending);
     let mut delivered = true;
     for event in pending {

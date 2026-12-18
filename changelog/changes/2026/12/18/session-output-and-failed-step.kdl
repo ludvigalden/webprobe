@@ -1,0 +1,14 @@
+change session-output-and-failed-step {
+    summary "Session commands name their output capture and report the failing step"
+    category added
+    impact public
+    touches "context" "pkg/es/core" "tools/webprobe"
+    commit "29b57309ce941268e21cfb2381a17c62af913cc9"
+    detail """
+        The session wire gains the run.output capability. A run command may name a capture with output;
+        that capture is marked output on its element in the result. A result whose status is fail or error
+        carries failed_step: the first failing step with its index, path, node, line, label, status and
+        code, the line counted in the segment's own text. The JavaScript package exposes both as the output
+        option and failedStep. The change is additive to webprobe-session/1.
+        """
+}

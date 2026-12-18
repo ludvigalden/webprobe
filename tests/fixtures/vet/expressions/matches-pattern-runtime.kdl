@@ -1,0 +1,13 @@
+// A pattern known only when the run reaches the step (an interpolated
+// operand) that does not compile ends the step `pattern-invalid`, the
+// report code of the vet refusal's name; it was `unset-variable`, a
+// code that says a variable was left unset.
+probe "matches-pattern-runtime" {
+    class light
+    param origin "http://127.0.0.1:9"
+    param pattern "<loc>([^<]*"
+    context site {
+        http GET "${origin}/site.json" as=m
+        expect "${m.body}" matches "${pattern}" label="the pattern is only known at run time"
+    }
+}

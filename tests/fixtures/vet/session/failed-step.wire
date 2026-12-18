@@ -1,0 +1,11 @@
+# A command that failed names the first step that did it: its position
+# among the command's step records, its address, node, line in the
+# segment, label and code. A command that passed carries none.
+statuses fail,pass
+result#1 failed_step.index=1
+result#1 failed_step.node="expect"
+result#1 failed_step.line=2
+result#1 failed_step.label="the jar holds nine"
+result#1 failed_step.status="FAIL"
+result#1 failed_step.path=~cmd:c2/
+result#2 failed_step=absent

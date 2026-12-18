@@ -41,6 +41,7 @@ export { run } from "./run";
 export type {
 	CommandCounts,
 	CommandResult,
+	FailedStep,
 	GrantInfo,
 	ProviderHandler,
 	Session,

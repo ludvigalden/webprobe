@@ -6366,16 +6366,12 @@ impl Interp<'_, '_> {
         let text = scalar(text, "text")?.render();
         let pattern = scalar(pattern, "pattern")?.render();
         let expected = scalar(expected, "expected operand")?;
-        let regex = regex::Regex::new(&pattern).map_err(|error| {
-            (
-                Code::UnsetVariable,
-                format!("the pattern {pattern:?} does not compile: {error}"),
-            )
-        })?;
+        let regex = regex::Regex::new(&pattern)
+            .map_err(|error| (Code::PatternInvalid, pattern_failure(&pattern, &error)))?;
         let group = group.unwrap_or(0) as usize;
         if group >= regex.captures_len() {
             return Err((
-                Code::UnsetVariable,
+                Code::PatternInvalid,
                 format!("the pattern {pattern:?} has no capture group {group}"),
             ));
         }
@@ -6385,7 +6381,7 @@ impl Interp<'_, '_> {
             let value = captures.get(group).map(|found| found.as_str());
             let held = match value {
                 Some(value) => compare(&Scalar::Str(value.to_owned()), op, &expected, tol)
-                    .map_err(|why| (Code::UnsetVariable, why))?,
+                    .map_err(|why| (comparison_code(&why), why))?,
                 None => false,
             };
             if !held && violating.is_none() {
@@ -8025,7 +8021,7 @@ fn compare_vals(
         }
         _ => match (actual, expected) {
             (Val::Scalar(left), Val::Scalar(right)) => {
-                compare(left, op, right, tol).map_err(|why| (Code::UnsetVariable, why))
+                compare(left, op, right, tol).map_err(|why| (comparison_code(&why), why))
             }
             (Val::Row(Row::Record(_)), Val::Scalar(_)) => Err((
                 Code::ListCompareMode,
@@ -8110,9 +8106,31 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
 
 fn regex_matches(text: &str, pattern: &str) -> Result<bool, String> {
     regex::Regex::new(pattern).map_or_else(
-        |error| Err(format!("the pattern {pattern:?} does not compile: {error}")),
+        |error| Err(pattern_failure(pattern, &error)),
         |regex| Ok(regex.is_match(text)),
     )
+}
+
+/// Where a pattern's text reads "does not compile", which
+/// [`comparison_code`] tells it by.
+const PATTERN_DOES_NOT_COMPILE: &str = " does not compile: ";
+
+/// What a pattern known only at run time says when it does not
+/// compile: the vet refusal `pattern-invalid` for a literal one, the
+/// report code of the same name for an interpolated one.
+fn pattern_failure(pattern: &str, error: &regex::Error) -> String {
+    format!("the pattern {pattern:?}{PATTERN_DOES_NOT_COMPILE}{error}")
+}
+
+/// The report code a failed comparison ends its step with: a pattern
+/// that does not compile is `pattern-invalid`, every other failure
+/// (a missing number, a variable left unset) `unset-variable`.
+fn comparison_code(why: &str) -> Code {
+    if why.starts_with("the pattern ") && why.contains(PATTERN_DOES_NOT_COMPILE) {
+        Code::PatternInvalid
+    } else {
+        Code::UnsetVariable
+    }
 }
 
 /// The value a host read bound, as the interpreter holds it.

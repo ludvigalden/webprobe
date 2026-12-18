@@ -86,6 +86,9 @@ pub(super) enum In {
         kdl: String,
         set: Vec<(String, String, bool)>,
         deadline_ms: Option<u64>,
+        /// The `as=` name of the capture the host takes as the
+        /// command's output; the result marks its manifest elements.
+        output: Option<String>,
     },
     Op {
         id: String,
@@ -381,6 +384,12 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
                 .to_owned(),
             set: set_of(object.get("set"))?,
             deadline_ms: positive_ms(object, "run", "deadline_ms")?,
+            output: match text_of(object, "run", "output")? {
+                Some(name) if name.is_empty() => {
+                    return Err("run output names no capture".to_owned());
+                }
+                other => other,
+            },
             id,
         },
         "op" => In::Op {

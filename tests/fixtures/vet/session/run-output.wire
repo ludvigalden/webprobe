@@ -1,0 +1,11 @@
+# A `run` that names an `output` marks every capture element of that
+# name with `output: true` and no other; a run that names none marks
+# nothing, and a name the segment never captures marks nothing, the
+# command passing all the same.
+statuses pass,pass,pass
+result#1 captures.0.name="jar"
+result#1 captures.0.output=true
+result#1 captures.1.name="other"
+result#1 captures.1.output=absent
+result#2 captures.0.output=absent
+result#3 captures.0.output=absent

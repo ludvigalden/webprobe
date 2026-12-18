@@ -124,6 +124,8 @@ expressions/matches-tol.kdl exit=2 | tol-without-approx <stdin>:7:9 `tol=` appli
 expressions/expect-matches-ok.kdl exit=0 | needs []
 expressions/expect-matches-invalid.kdl exit=2 | pattern-invalid <stdin>:8:9 the pattern \"<loc>([^<]*</loc>\" does not compile: regex parse error:\n    <loc>([^<]*</loc>\n         ^\nerror: unclosed group | needs []
 expressions/expect-not-matches-invalid.kdl exit=2 | pattern-invalid <stdin>:7:9 the pattern \"[\" does not compile: regex parse error:\n    [\n    ^\nerror: unclosed character class | needs []
+expressions/matches-pattern-runtime exit=0 | needs []
+expressions/all-matches-pattern-runtime exit=0 | needs []
 fault/mint-entropy.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/mint-clock.kdl ELIDED an infrastructure fault injected into the binary's run id mint: raised before the document is read
 fault/probe-pressure.kdl ELIDED the binary's reservation probe failing in a private mount namespace: the library takes its budget from the host
@@ -693,6 +695,10 @@ session/fetch-twice.ndjson ELIDED not a document row: an NDJSON command stream f
 session/leftover-plain.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/leftover-pipe.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/leftover-session.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-output.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-output-type.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-output-empty.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/failed-step.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 stdin-memory/vet-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/run-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/import-escape exit=2 | KDLITH-BND003 <stdin>:3:12 import.path expects HostPath, found string \"../outside/escaped.kdl\" | KDLITH-REF001 <stdin>:5:17 reference x.go in fragments held by include.fragment does not resolve | needs []

@@ -56,3 +56,5 @@ matches-tol.kdl                2    tol-without-approx
 expect-matches-ok.kdl            0    -
 expect-matches-invalid.kdl       2    pattern-invalid
 expect-not-matches-invalid.kdl   2    pattern-invalid
+matches-pattern-runtime         3    pattern-invalid       doc=matches-pattern-runtime.kdl args="run --format ndjson" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py
+all-matches-pattern-runtime     3    pattern-invalid       doc=all-matches-pattern-runtime.kdl args="run --format ndjson" verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1 server=server.py

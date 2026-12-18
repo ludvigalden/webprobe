@@ -1,0 +1,5 @@
+# An `output` that names nothing is a protocol violation, never a run
+# with no output named.
+types hello,ready,protocol-error,summary
+protocol-error reason="run output names no capture"
+summary end="protocol-error"

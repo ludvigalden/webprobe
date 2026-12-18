@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"failed-step"}
+{"v":1,"id":"c2","type":"run","kdl":"cookies as=jar\nexpect \"${jar.count}\" eq 9 label=\"the jar holds nine\"\nexpect \"1\" eq \"2\""}
+{"v":1,"id":"c3","type":"run","kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"close"}

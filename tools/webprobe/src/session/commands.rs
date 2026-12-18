@@ -179,6 +179,12 @@ pub(super) struct Runner<'a> {
     pub(super) command_secret: bool,
     pub(super) command_sets: Vec<(String, String)>,
     pub(super) command_key: Option<String>,
+    /// The `as=` name of the capture the command in hand named as its
+    /// output (`run.output`); its manifest elements carry `output`.
+    pub(super) command_output: Option<String>,
+    /// The lines the wrapper adds before the segment's first, which a
+    /// step's `line` counts and a host's segment does not.
+    pub(super) wrap_lines: u32,
     pub(super) is_run: bool,
     /// The command in hand's own `deadline_ms`, when it set one.
     pub(super) deadline_ms: Option<u64>,
@@ -243,12 +249,14 @@ impl Runner<'_> {
         kdl: &str,
         set: &[(String, String, bool)],
         deadline_ms: Option<u64>,
+        output: Option<&str>,
     ) -> Status {
         self.command_started = Some(Instant::now());
         self.vault_mark = self.vault().generation();
         self.deadline_ms = deadline_ms;
         self.is_run = true;
         self.command_key = None;
+        self.command_output = output.map(str::to_owned);
         self.command_secret = set.iter().any(|(_, _, secret)| *secret);
         self.command_sets = set
             .iter()
@@ -316,6 +324,7 @@ impl Runner<'_> {
         self.deadline_ms = deadline_ms;
         self.is_run = false;
         self.command_key = None;
+        self.command_output = None;
         if op == LOAD_COOKIES_JSON {
             return self.load_cookies_json(id, args, children);
         }
@@ -655,7 +664,11 @@ impl Runner<'_> {
             );
         }
         let implicit_page = top.iter().any(|name| !PROBE_LEVEL.contains(&name.as_str()));
-        let wrapper = webprobe_plan::wrap(text, &self.scope.names(), implicit_page);
+        let names = self.scope.names();
+        // The wrapper's lines before the segment's first: the `probe`
+        // line, a `param` line per bound name, and the implicit page.
+        self.wrap_lines = 1 + names.len() as u32 + u32::from(implicit_page);
+        let wrapper = webprobe_plan::wrap(text, &names, implicit_page);
         // The wrapped segment is read in memory as a file of the
         // session's root, shown as its persisted name, so its imports
         // resolve there and no read copy is written.
@@ -963,6 +976,13 @@ impl Runner<'_> {
                 };
                 let withheld = self.withhold_files();
                 let mut body = self.result_body(&vetted);
+                // A command that failed or errored names the step that
+                // did it, so a host reports it without reading text.
+                if matches!(status, Status::Fail | Status::Error)
+                    && let Some(failed) = failed_step(id, &vetted, self.wrap_lines)
+                {
+                    body["failed_step"] = failed;
+                }
                 // The files this command's read-back withheld, whichever
                 // command saved them; earlier `result` lines were already
                 // sent and cannot be recalled, so this names what they
@@ -1156,9 +1176,19 @@ impl Runner<'_> {
         let Some(summary) = vetted.verdict.summary() else {
             return json!({ "bindings": self.scope.names() });
         };
-        let captures: Value =
+        let mut captures: Value =
             serde_json::from_str(&webprobe_report::captures_array(&self.command_captures))
                 .unwrap_or_else(|_| json!([]));
+        // The capture the host named as the command's output: every
+        // element of that name is marked, so a loop's iterations all
+        // show, in manifest order.
+        if let (Some(output), Some(elements)) = (&self.command_output, captures.as_array_mut()) {
+            for element in elements {
+                if element.get("name").and_then(Value::as_str) == Some(output.as_str()) {
+                    element["output"] = json!(true);
+                }
+            }
+        }
         let checks = summary.counts.checks;
         let elisions = summary.elisions;
         json!({
@@ -1749,6 +1779,35 @@ fn refusals_of(reading: &Reading<Item>) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// The first step of a command's walk that failed or errored, as the
+/// `result`'s `failed_step`: its position among the command's step
+/// records (0-based, in execution order), its address, the node it ran,
+/// its line in the segment, and its code. `None` when no step did.
+fn failed_step(id: &str, vetted: &Vetted, wrap_lines: u32) -> Option<Value> {
+    use webprobe_report::Status as StepStatus;
+    let (index, step) = vetted
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Step(step) => Some(step),
+            _ => None,
+        })
+        .enumerate()
+        .find(|(_, step)| matches!(step.status(), StepStatus::Fail | StepStatus::Error))?;
+    let detail = step.detail();
+    Some(json!({
+        "index": index,
+        "path": format!("cmd:{id}/{}", detail.path),
+        "node": detail.node,
+        // A step's own `line` counts the wrapper's lines; the host's
+        // segment starts after them.
+        "line": detail.line.and_then(|line| line.checked_sub(wrap_lines)).filter(|line| *line > 0),
+        "label": detail.label,
+        "status": step.status().spelling(),
+        "code": step.code().map(Code::spelling),
+    }))
 }
 
 fn elapsed_ms(started: Instant) -> u64 {

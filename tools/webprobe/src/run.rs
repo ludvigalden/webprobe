@@ -534,7 +534,7 @@ fn launched(
             }
         })?;
     }
-    let resolved = match resolve::resolve(accepted.class, overrides) {
+    let resolved = match crate::browsers::resolve_installing(accepted.class, overrides, shared) {
         Ok((resolved, lock)) => {
             *inuse = lock;
             resolved

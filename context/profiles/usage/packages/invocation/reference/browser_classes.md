@@ -115,7 +115,8 @@ the managed install.
 - **light**: the `--light-binary` flag (or `WEBPROBE_LIGHT_BINARY`)
   when given, else the pinned lightpanda build relmap serves, else the
   managed `current` lightpanda build, else the run fails with
-  `lightpanda-missing`. Whichever build runs, it is launched with
+  `lightpanda-missing`, unless `WEBPROBE_INSTALL_ON_FIRST_USE` names
+  `lightpanda` (see Managed installs). Whichever build runs, it is launched with
   `LIGHTPANDA_DISABLE_TELEMETRY=true`, so it sends the vendor no usage
   report: the only requests a light run makes are the document's.
 
