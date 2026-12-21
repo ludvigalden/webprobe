@@ -1,0 +1,15 @@
+change idle-queue-reading {
+    summary "Stop an ended run's CPU reading from holding the queue shut"
+    category fixed
+    impact public
+    touches "pkg/rs/lease"
+    commit "56d6e5d286691cb8f77ae12d992717ed8ae4d72b"
+    detail """
+        Only a run that holds a lease refreshes the shared CPU reading. When the last \
+        one ended on a busy moment, that reading stood for up to 30 s and every new \
+        run queued behind it on an idle host. A waiter now trusts a reading for two \
+        holder rounds, 2 s, and then samples the budget's own CPU counter, so the old \
+        rate fades over the next few seconds. The faded rate reaches 0, so a run that \
+        asks for the whole CPU budget is granted too.
+        """
+}
