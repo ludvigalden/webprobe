@@ -1,0 +1,13 @@
+// `reload` onto a document that no longer answers as the `goto` found
+// it: the server now drops the connection, so the step fails as a
+// `goto` there would and never passes.
+probe "exec-history-reload-drop" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        set-cookie "turn" "drop" url="{{BASE}}/"
+        reload timeout-ms=20000
+        expect "1" eq 1
+    }
+}

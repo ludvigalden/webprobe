@@ -1,0 +1,14 @@
+// `reload` onto a document that no longer answers as the `goto` found
+// it: the page now redirects to a host `allow-hosts` refuses, so the step fails as a
+// `goto` there would and never passes.
+probe "exec-history-reload-hop" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        goto "/"
+        set-cookie "turn" "hop" url="{{BASE}}/"
+        reload timeout-ms=20000
+        expect "1" eq 1
+    }
+}

@@ -1598,14 +1598,36 @@ impl CdpPage {
     }
 }
 
+/// The rule that answers a request. The latest that matches wins, so a
+/// later `route` for the same pattern replaces the answer an earlier one
+/// gave.
+fn rule_for<'a>(rules: &'a [RouteRule], url: &str, method: &str) -> Option<&'a RouteRule> {
+    rules.iter().rev().find(|rule| {
+        glob_match(&rule.pattern, url)
+            && rule
+                .method
+                .as_deref()
+                .is_none_or(|wanted| wanted.eq_ignore_ascii_case(method))
+    })
+}
+
+/// Whether one of the context's routes aborts a page load of `url`.
+pub(crate) fn aborts(rules: &[RouteRule], url: &str) -> bool {
+    rule_for(rules, url, "GET").is_some_and(|rule| matches!(rule.action, RouteAction::Abort))
+}
+
 /// The router thread: answers every paused request of one page's session
-/// by the rules it shares with the driver. It ends with the transport,
-/// like every subscriber.
+/// by the rules it shares with the driver, a later `route`'s included.
+/// A session has one: a second would judge and answer every request
+/// again. It ends with the transport, like every subscriber.
 fn spawn_router(
     session: Session,
     rules: Arc<Mutex<Vec<RouteRule>>>,
     guard: Option<Arc<crate::hostguard::HostGuard>>,
 ) {
+    if !session.take_router_seat() {
+        return;
+    }
     // Subscribed before the thread runs: a page released from a start
     // pause can pause its first request before a late subscriber exists.
     let paused = session.subscribe("Fetch.requestPaused");
@@ -1651,21 +1673,7 @@ fn spawn_router(
                     continue;
                 }
             }
-            // The latest rule that matches wins, so a later `route` for
-            // the same pattern replaces the answer an earlier one gave.
-            let matched = rules
-                .lock()
-                .unwrap()
-                .iter()
-                .rev()
-                .find(|rule| {
-                    glob_match(&rule.pattern, url)
-                        && rule
-                            .method
-                            .as_deref()
-                            .is_none_or(|wanted| wanted.eq_ignore_ascii_case(method))
-                })
-                .cloned();
+            let matched = rule_for(&rules.lock().unwrap(), url, method).cloned();
             let answer = match &matched {
                 None => session.call("Fetch.continueRequest", json!({ "requestId": id })),
                 Some(rule) => match rule.action {
@@ -2125,10 +2133,11 @@ fn arm_routes_on(
     auth: bool,
     guard: Option<Arc<crate::hostguard::HostGuard>>,
 ) -> Result<(), PageError> {
-    session
-        .call("Fetch.enable", routes_param(&rules, auth, guard.is_some()))
-        .map_err(backend)?;
+    let params = routes_param(&rules, auth, guard.is_some());
+    // The router first: a live page can pause a request before the
+    // answer to the enable is read, and one nobody hears of never ends.
     spawn_router(session.clone(), rules, guard);
+    session.call("Fetch.enable", params).map_err(backend)?;
     Ok(())
 }
 

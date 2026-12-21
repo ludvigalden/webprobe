@@ -1,0 +1,12 @@
+// The document's own rule aborts the reload, as it would a `goto`: the
+// step fails and a re-run, which the same rule blocks, is not offered.
+probe "exec-history-reload-abort" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        route "**" abort
+        reload timeout-ms=20000
+        expect "1" eq 1
+    }
+}

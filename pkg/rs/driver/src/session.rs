@@ -2,6 +2,8 @@
 //! domains enabled by name, its commands wrapped in the session id
 //! (flat demux over one websocket).
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -27,6 +29,8 @@ pub struct Session {
     pub session_id: String,
     /// The target the session is attached to.
     pub target_id: TargetId,
+    /// Whether a router already answers the session's paused requests.
+    routed: Arc<AtomicBool>,
 }
 
 impl Session {
@@ -35,7 +39,14 @@ impl Session {
             transport,
             session_id,
             target_id,
+            routed: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Take the session's one router seat: `true` for the first caller,
+    /// `false` for every later one, whichever clone it asks through.
+    pub(crate) fn take_router_seat(&self) -> bool {
+        !self.routed.swap(true, Ordering::AcqRel)
     }
 
     /// The transport the session's commands ride.
