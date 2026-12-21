@@ -1,0 +1,8 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"run-reset"}
+{"v":1,"id":"c2","type":"run","kdl":"set-cookie \"kept\" \"run-reset-cookie\" url=\"http://127.0.0.1/\"\nset carried \"before\""}
+{"v":1,"id":"c3","type":"run","reset":true,"kdl":"no-such-step"}
+{"v":1,"id":"c4","type":"vars","names":["carried"]}
+{"v":1,"id":"c5","type":"run","kdl":"cookies as=jar\nexpect \"${jar.count}\" eq 1"}
+{"v":1,"id":"c6","type":"run","reset":true,"set":{"fresh":"after"},"kdl":"cookies as=jar\nexpect \"${jar.count}\" eq 0\nexpect \"${fresh}\" eq \"after\""}
+{"v":1,"id":"c7","type":"vars","names":["carried"]}
+{"v":1,"id":"c8","type":"close"}

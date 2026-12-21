@@ -1076,6 +1076,13 @@ session-capture-read-then-run-light mode=session doc=capture-read-then-run exit=
 # cache_key, and every result's meters partition the whole.
 session-reset-isolation-light mode=session doc=reset-isolation exit=3 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,invalid
 session-reset-isolation-full  mode=session doc=reset-isolation class=full exit=3 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,invalid
+# A `run`'s `headers` reach every page the command uses and end with it; its
+# `reset` starts it from clean state, and a refused one resets nothing.
+session-run-headers-light     mode=session doc=run-headers exit=0 statuses=pass,pass,pass,pass,pass stdout-lacks=run-headers-token-value
+session-run-headers-full      mode=session doc=run-headers class=full exit=0 statuses=pass,pass,pass,pass,pass stdout-lacks=run-headers-token-value
+session-run-headers-context-full mode=session doc=run-headers-context class=full exit=0 statuses=pass
+session-run-reset-light       mode=session doc=run-reset exit=3 statuses=pass,invalid,pass,pass
+session-run-reset-full        mode=session doc=run-reset class=full exit=3 statuses=pass,invalid,pass,pass
 session-meters-per-command-light mode=session doc=meters-per-command exit=0 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,pass meters=reset
 session-meters-per-command-full  mode=session doc=meters-per-command class=full exit=0 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,pass meters=reset
 # A cancel of the running command answers it interrupted and cancelled

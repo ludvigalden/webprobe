@@ -1,0 +1,8 @@
+# `"reset": true` on a `run` is a `reset` before it in one command: no
+# cookie and no name of an earlier command survives, its own `set` binds.
+# A segment refused by the vet never ran, so it resets nothing: what
+# stood before it still stands.
+statuses pass,invalid,pass,pass,pass,invalid
+result#3 vars.carried="before"
+result#6 refusals=["`carried` is not bound in this session"]
+summary end="close"

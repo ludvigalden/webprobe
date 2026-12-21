@@ -42,6 +42,7 @@ pub(crate) fn for_run(
         schema: &crate::session::schema_digest(),
         browser,
         sets: &policy.sets,
+        headers: &[],
         host_files: &host_files,
         secret_set,
         env_or_provider: reads_env_or_provider(&accepted.program.body),
@@ -91,6 +92,8 @@ pub(crate) struct CommandFacts<'a> {
     pub(crate) hosts: &'a webprobe_vet::host::HostReads,
     /// The command's own non-secret `set` pairs.
     pub(crate) sets: &'a [(String, String)],
+    /// The command's own request headers; a secret one sets `secret_set`.
+    pub(crate) headers: &'a [(String, String)],
     pub(crate) secret_set: bool,
     /// The browser's class, engine, version and variant, where known.
     pub(crate) browser: Option<&'a (String, String, String, Option<String>)>,
@@ -127,6 +130,7 @@ pub(crate) fn for_command(facts: &CommandFacts<'_>) -> Option<String> {
                 variant: variant.as_deref(),
             }),
         sets: facts.sets,
+        headers: facts.headers,
         host_files: &host_files,
         secret_set: facts.secret_set,
         env_or_provider: reads_env_or_provider(&facts.program.body),

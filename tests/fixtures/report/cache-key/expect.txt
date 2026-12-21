@@ -19,4 +19,5 @@ imports-sorted.outcome                   0  -      cache_key=sha256:ae7f3ff96399
 import-digest-in-key.outcome             0  -      cache_key=sha256:33eeae340a95276d1757a166aea4761ade564e28d143bec7895bb4fb253dbdb3
 init-in-key.outcome                      0  -      cache_key=sha256:53578dcc7e0e76c876e3d3f6b4d19b657dd3ed5c1f1ee7db42a2c55c3ab9bc3f
 init-differs.outcome                     0  -      cache_key=sha256:696ae48c6b72f2aa3992794c1daf44a9bcb0ca19565b2d572356451def856e2b
+headers-sorted.outcome                   0  -      cache_key=sha256:eb861933fb3f5f248367b14ecf2b43916f46da05f7232db32de790859b31d773
 null-served.outcome                      0  -      cache_key=null

@@ -515,7 +515,7 @@ fn code_of(word: &str) -> Result<Code, String> {
 
 /// The `cache-key` line: `version=`, `document=`, `schema=`,
 /// `browser=<class>/<engine>/<version>/<variant or ->` (or `none`),
-/// `set=NAME=VALUE`, `host-file=PATH:SHA256`, `import=PATH:SHA256`,
+/// `set=NAME=VALUE`, `header=NAME=VALUE`, `host-file=PATH:SHA256`, `import=PATH:SHA256`,
 /// `init=SHA256` and `withhold=<fact>`,
 /// each given as often as it applies.
 fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
@@ -524,6 +524,7 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
     let mut schema = None;
     let mut browser: Option<Option<Vec<&str>>> = None;
     let mut sets: Vec<(String, String)> = Vec::new();
+    let mut headers: Vec<(String, String)> = Vec::new();
     let mut files: Vec<(String, String)> = Vec::new();
     let mut imports: Vec<(String, String)> = Vec::new();
     let mut input = webprobe_report::CacheKeyInput {
@@ -532,6 +533,7 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
         schema: "",
         browser: None,
         sets: &[],
+        headers: &[],
         host_files: &[],
         secret_set: false,
         env_or_provider: false,
@@ -566,6 +568,12 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
                     .split_once('=')
                     .ok_or_else(|| format!("set {value:?} is not NAME=VALUE"))?;
                 sets.push((name.to_owned(), text.to_owned()));
+            }
+            "header" => {
+                let (name, text) = value
+                    .split_once('=')
+                    .ok_or_else(|| format!("header {value:?} is not NAME=VALUE"))?;
+                headers.push((name.to_owned(), text.to_owned()));
             }
             "host-file" => {
                 let (path, digest) = value
@@ -606,6 +614,7 @@ fn cache_key_of(options: &[&str]) -> Result<Option<String>, String> {
                 variant: (parts[3] != "-").then_some(parts[3]),
             });
     input.sets = &sets;
+    input.headers = &headers;
     input.host_files = &files;
     input.imports = &imports;
     Ok(webprobe_report::cache_key(&input))

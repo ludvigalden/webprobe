@@ -1,0 +1,6 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"run-reset"}
+{"v":1,"id":"before","type":"run","kdl":"goto \"{{BASE}}/\"\nset-cookie \"wp-reset\" \"before-the-reset\" url=\"{{BASE}}/\"\ncookies as=before\nexpect \"${before.count}\" eq 1"}
+{"v":1,"id":"refused","type":"run","reset":true,"kdl":"no-such-step"}
+{"v":1,"id":"kept","type":"run","kdl":"cookies as=kept\nexpect \"${kept.count}\" eq 1 label=\"a refused segment resets nothing\""}
+{"v":1,"id":"after","type":"run","reset":true,"kdl":"goto \"{{BASE}}/\"\ncookies as=after\nexpect \"${after.count}\" eq 0 label=\"no cookie survives\""}
+{"v":1,"id":"c9","type":"close"}

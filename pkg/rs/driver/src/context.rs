@@ -498,7 +498,7 @@ impl CdpPage {
             Some(context) => PageSetup {
                 init_scripts: context.init_scripts.clone(),
                 layout,
-                extra_headers: context.extra_headers.clone(),
+                extra_headers: self.sent_headers(context),
                 // A proxy credential rides the Fetch domain's auth
                 // handling, which pauses every request for the router
                 // to continue, so a run with one always routes.
@@ -941,7 +941,49 @@ impl CdpPage {
         let Some(context) = self.context() else {
             return Ok(());
         };
-        extra_headers_on(&session, &context.extra_headers)
+        extra_headers_on(&session, &self.sent_headers(context))
+    }
+
+    /// The extra headers a page of `context` sends: the session
+    /// command's own, then the context's `extra-headers`, which win a
+    /// name both give, in any case.
+    fn sent_headers(&self, context: &ContextState) -> Vec<(String, String)> {
+        self.command_headers
+            .iter()
+            .filter(|(name, _)| {
+                !context
+                    .extra_headers
+                    .iter()
+                    .any(|(own, _)| own.eq_ignore_ascii_case(name))
+            })
+            .chain(&context.extra_headers)
+            .cloned()
+            .collect()
+    }
+
+    /// The request headers a session's command gives every page it
+    /// uses, in every context, until the next call replaces them: on
+    /// the pages open now, and on each page opened from here on. Every
+    /// page is tried; the first failure answers.
+    pub fn set_command_headers(&mut self, headers: &[(String, String)]) -> Result<(), PageError> {
+        if self.command_headers == headers {
+            return Ok(());
+        }
+        self.gate(Capability::NetworkEvents)?;
+        self.command_headers = headers.to_vec();
+        let mut first = None;
+        for context in &self.contexts {
+            let sent = self.sent_headers(context);
+            for page in &context.parked {
+                if let Err(error) = extra_headers_on(&page.session, &sent) {
+                    first.get_or_insert(error);
+                }
+            }
+        }
+        if let Err(error) = self.apply_extra_headers() {
+            first.get_or_insert(error);
+        }
+        first.map_or(Ok(()), Err)
     }
 
     /// The current context's viewport, applied to every page it opens

@@ -149,6 +149,19 @@ export interface SessionOptions extends ResolveOptions {
 	onEvent?: (event: SessionEvent) => void;
 }
 
+/** Values as the wire binds them, each {@link Secret} in its envelope. */
+function enveloped(
+	values: Record<string, string | number | boolean | Secret>,
+): Record<string, unknown> {
+	const bound: Record<string, unknown> = {};
+	for (const [name, value] of Object.entries(values)) {
+		bound[name] = isSecret(value)
+			? { secret: true, value: value.value }
+			: value;
+	}
+	return bound;
+}
+
 /** A live session: one browser, one lease, serial commands. */
 export interface Session {
 	readonly grant: GrantInfo;
@@ -163,6 +176,17 @@ export interface Session {
 			 * `output: true` (capability `run.output`).
 			 */
 			output?: string;
+			/**
+			 * Request headers every page this command uses sends with every
+			 * request, to any origin, until the command ends (capability
+			 * `run.headers`). The segment's own `extra-headers` win.
+			 */
+			headers?: Record<string, string | number | boolean | Secret>;
+			/**
+			 * Start from clean state, as after a `reset` (capability
+			 * `run.reset`).
+			 */
+			reset?: boolean;
 			timeoutMs?: number;
 			signal?: AbortSignal;
 		},
@@ -666,18 +690,22 @@ class LiveSession implements Session {
 		options?: {
 			set?: Record<string, string | number | boolean | Secret>;
 			output?: string;
+			headers?: Record<string, string | number | boolean | Secret>;
+			reset?: boolean;
 			timeoutMs?: number;
 			signal?: AbortSignal;
 		},
 	): Promise<CommandResult> {
-		const set: Record<string, unknown> = {};
-		for (const [name, value] of Object.entries(options?.set ?? {})) {
-			set[name] = isSecret(value)
-				? { secret: true, value: value.value }
-				: value;
-		}
-		const message: Record<string, unknown> = { type: "run", kdl, set };
+		const message: Record<string, unknown> = {
+			type: "run",
+			kdl,
+			set: enveloped(options?.set ?? {}),
+		};
 		if (options?.output !== undefined) message["output"] = options.output;
+		if (options?.headers !== undefined) {
+			message["headers"] = enveloped(options.headers);
+		}
+		if (options?.reset !== undefined) message["reset"] = options.reset;
 		return this.command(message, options?.timeoutMs);
 	}
 

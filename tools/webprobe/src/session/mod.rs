@@ -39,7 +39,7 @@ pub(crate) const PROTOCOL: &str = "webprobe-session/1";
 /// What this build's wire offers, for a host to check at `hello`.
 /// `net.counters` names the build's counter; whether the launched
 /// engine declares it is `ready.browser.net_counters`.
-const CAPABILITIES: [&str; 13] = [
+const CAPABILITIES: [&str; 15] = [
     "kdl",
     "ops",
     "providers.callback",
@@ -53,6 +53,8 @@ const CAPABILITIES: [&str; 13] = [
     "idle_timeout",
     "cookies.inline",
     "run.output",
+    "run.headers",
+    "run.reset",
 ];
 
 /// How long the command loop waits on the reader between checks of the
@@ -683,6 +685,8 @@ fn run_session(
         command_sets: Vec::new(),
         command_key: None,
         command_output: None,
+        command_headers: Vec::new(),
+        command_reset: false,
         wrap_lines: 0,
         hosts: None,
         is_run: false,
@@ -746,13 +750,7 @@ fn run_session(
                         end = "protocol-error";
                         break;
                     }
-                    In::Run {
-                        id,
-                        kdl,
-                        set,
-                        deadline_ms,
-                        output,
-                    } => runner.run(&id, &kdl, &set, deadline_ms, output.as_deref()),
+                    In::Run { id, run } => runner.run(&id, &run),
                     In::Op {
                         id,
                         op,

@@ -187,6 +187,12 @@ pub(super) struct Runner<'a> {
     /// The `as=` name of the capture the command in hand named as its
     /// output (`run.output`); its manifest elements carry `output`.
     pub(super) command_output: Option<String>,
+    /// The request headers the command in hand gave its pages
+    /// (`run.headers`), ended with it.
+    pub(super) command_headers: Vec<(String, String)>,
+    /// The command in hand starts from clean state (`run.reset`): the
+    /// browser is reset once its segment is accepted.
+    pub(super) command_reset: bool,
     /// The lines the wrapper adds before the segment's first, which a
     /// step's `line` counts and a host's segment does not.
     pub(super) wrap_lines: u32,
@@ -201,6 +207,45 @@ pub(super) struct Runner<'a> {
     pub(super) ignore_https_errors: bool,
     /// The session names a `reset` keeps: each init `serve` origin.
     pub(super) serve_bindings: Vec<(String, String)>,
+}
+
+/// What a `run` command carries besides its id.
+#[derive(Clone, Debug)]
+pub(super) struct RunCommand {
+    pub(super) kdl: String,
+    pub(super) set: Vec<(String, String, bool)>,
+    pub(super) deadline_ms: Option<u64>,
+    /// The `as=` name of the capture the host takes as the command's
+    /// output; the result marks its manifest elements.
+    pub(super) output: Option<String>,
+    /// Request headers every page of the command sends, each with
+    /// whether its value is a secret.
+    pub(super) headers: Vec<(String, String, bool)>,
+    /// Start from clean state, as after a `reset`.
+    pub(super) reset: bool,
+}
+
+/// Why a `run` header is refused before anything runs, if it is.
+fn header_refusal((name, value, secret): &(String, String, bool)) -> Option<String> {
+    let token = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);
+    if name.is_empty() || !name.bytes().all(token) {
+        return Some(format!("headers {name:?} is no header name"));
+    }
+    if value
+        .bytes()
+        .any(|byte| byte != b'\t' && byte.is_ascii_control())
+    {
+        return Some(format!(
+            "headers {name:?} holds a control character, which no header value may"
+        ));
+    }
+    (*secret && value.len() < webprobe_report::SECRET_FLOOR).then(|| {
+        format!(
+            "headers {name:?} binds a secret of {} bytes; a secret needs at least {}",
+            value.len(),
+            webprobe_report::SECRET_FLOOR
+        )
+    })
 }
 
 /// How often a provider callback's wait looks for a cancel or a
@@ -246,32 +291,31 @@ impl Runner<'_> {
         self.events.push(event);
     }
 
-    /// One `run` command: bind its `set` values, then the segment
-    /// pipeline.
-    pub(super) fn run(
-        &mut self,
-        id: &str,
-        kdl: &str,
-        set: &[(String, String, bool)],
-        deadline_ms: Option<u64>,
-        output: Option<&str>,
-    ) -> Status {
+    /// One `run` command: bind its `set` values and its headers, then
+    /// the segment pipeline.
+    pub(super) fn run(&mut self, id: &str, run: &RunCommand) -> Status {
+        let RunCommand {
+            kdl,
+            set,
+            deadline_ms,
+            output,
+            headers,
+            reset,
+        } = run;
         self.command_started = Some(Instant::now());
         self.vault_mark = self.vault().generation();
-        self.deadline_ms = deadline_ms;
+        self.deadline_ms = *deadline_ms;
         self.is_run = true;
         self.command_key = None;
-        self.command_output = output.map(str::to_owned);
-        self.command_secret = set.iter().any(|(_, _, secret)| *secret);
+        self.command_output.clone_from(output);
+        self.command_headers.clear();
+        self.command_reset = false;
+        self.command_secret = set.iter().chain(headers).any(|(_, _, secret)| *secret);
         self.command_sets = set
             .iter()
             .filter(|(_, _, secret)| !secret)
             .map(|(name, value, _)| (name.clone(), value.clone()))
             .collect();
-        // A wire `set` binds like a document `set`: it persists, and it
-        // may replace a name an earlier command persisted. The scope as
-        // it stood comes back if the segment never ran.
-        let before = self.scope.clone();
         // A secret below the floor refuses the whole command before
         // anything binds, as `--set` refuses before the lease.
         let short: Vec<String> = set
@@ -284,6 +328,7 @@ impl Runner<'_> {
                     webprobe_report::SECRET_FLOOR
                 )
             })
+            .chain(headers.iter().filter_map(header_refusal))
             .collect();
         if !short.is_empty() {
             return self.invalid(id, &short);
@@ -300,6 +345,19 @@ impl Runner<'_> {
                 )],
             );
         }
+        // A `reset` on the command: the segment is vetted against the
+        // names a reset leaves, and as from clean state, but the browser
+        // is reset only once the segment is accepted, so a refused
+        // command changes nothing. What stood comes back if the segment
+        // never ran.
+        let before = (self.scope.clone(), self.hosts.clone());
+        if *reset {
+            self.command_reset = true;
+            self.reset_scope();
+            self.clean = true;
+        }
+        // A wire `set` binds like a document `set`: it persists, and it
+        // may replace a name an earlier command persisted.
         for (name, value, secret) in set {
             if *secret {
                 self.vault()
@@ -307,11 +365,57 @@ impl Runner<'_> {
             }
             self.scope.bind(name, value, *secret);
         }
+        for (name, value, secret) in headers {
+            if *secret {
+                self.vault().bind(
+                    &format!("header.{}", marker_safe(name)),
+                    webprobe_report::SecretSource::Param,
+                    value,
+                );
+            }
+            self.command_headers.push((name.clone(), value.clone()));
+        }
         let status = self.segment(id, kdl, None);
         if status == Status::Invalid {
-            self.scope = before;
+            (self.scope, self.hosts) = before;
         }
         status
+    }
+
+    /// The session's own names as a `reset` leaves them, the init
+    /// `serve` origins alone, and no `allow-hosts` fixed: the next
+    /// command to run fixes them afresh.
+    fn reset_scope(&mut self) {
+        self.hosts = None;
+        self.scope.reset();
+        for (name, origin) in &self.serve_bindings {
+            self.scope.bind(name, origin, false);
+        }
+    }
+
+    /// Close every page and context the browser holds, and open the
+    /// default context again where the init's certificate stance asks
+    /// for it.
+    fn reset_browser(&mut self) -> Result<(), String> {
+        let page = self
+            .page
+            .as_mut()
+            .ok_or_else(|| "the session's browser is gone".to_owned())?;
+        let closed = page.reset_contexts().map_err(|error| error.to_string());
+        // The next context opens under the init stance, as the
+        // first one did; an init that ignored certificate
+        // errors opens its default context again now.
+        page.set_context_policy(webprobe_driver::ContextPolicy {
+            ignore_https_errors: self.ignore_https_errors,
+            service_workers: None,
+            identity: None,
+        });
+        closed?;
+        if self.ignore_https_errors {
+            page.open_named_context(None)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
     /// One `op` command: lower the typed op to its KDL node, then the
@@ -330,13 +434,22 @@ impl Runner<'_> {
         self.is_run = false;
         self.command_key = None;
         self.command_output = None;
-        if op == LOAD_COOKIES_JSON {
-            return self.load_cookies_json(id, args, children);
+        self.command_headers.clear();
+        self.command_reset = false;
+        // An op the vet refuses never ran, so it fixes no `allow-hosts`.
+        let hosts = self.hosts.clone();
+        let status = if op == LOAD_COOKIES_JSON {
+            self.load_cookies_json(id, args, children)
+        } else {
+            match lower::op(&self.table, op, args, children) {
+                Ok(text) => self.segment(id, &text, None),
+                Err(error) => self.invalid(id, &[format!("op {op:?}: {error}")]),
+            }
+        };
+        if status == Status::Invalid {
+            self.hosts = hosts;
         }
-        match lower::op(&self.table, op, args, children) {
-            Ok(text) => self.segment(id, &text, None),
-            Err(error) => self.invalid(id, &[format!("op {op:?}: {error}")]),
-        }
+        status
     }
 
     /// `op load_cookies_json`: a `webprobe-cookie-jar/1` object given
@@ -533,38 +646,10 @@ impl Runner<'_> {
                 ],
             );
         }
-        // The next command fixes the session's `allow-hosts` afresh.
-        self.hosts = None;
-        let reopened = match self.page.as_mut() {
-            None => Err("the session's browser is gone".to_owned()),
-            Some(page) => {
-                let closed = page.reset_contexts().map_err(|error| error.to_string());
-                // The next context opens under the init stance, as the
-                // first one did; an init that ignored certificate
-                // errors opens its default context again now.
-                page.set_context_policy(webprobe_driver::ContextPolicy {
-                    ignore_https_errors: self.ignore_https_errors,
-                    service_workers: None,
-                    identity: None,
-                });
-                closed.and_then(|()| {
-                    if self.ignore_https_errors {
-                        page.open_named_context(None)
-                            .map(|_| ())
-                            .map_err(|error| error.to_string())
-                    } else {
-                        Ok(())
-                    }
-                })
-            }
-        };
-        if let Err(why) = reopened {
+        if let Err(why) = self.reset_browser() {
             return self.infra(id, Failure::infra(format!("reset: {why}")), started);
         }
-        self.scope.reset();
-        for (name, origin) in &self.serve_bindings {
-            self.scope.bind(name, origin, false);
-        }
+        self.reset_scope();
         // What the previous command captured is no longer this
         // command's: the reset's own result lists none.
         self.command_captures.clear();
@@ -800,6 +885,7 @@ impl Runner<'_> {
                 digest: &crate::input::sha256(text.as_bytes()),
                 hosts: &hosts,
                 sets: &self.command_sets,
+                headers: &self.command_headers,
                 secret_set: self.command_secret,
                 browser: self.cache_browser.as_ref(),
                 browser_overridden: self.browser_overridden,
@@ -886,6 +972,13 @@ impl Runner<'_> {
             if !undeclared.is_empty() {
                 return self.invalid(id, &undeclared);
             }
+        }
+        // The segment is accepted: a `reset` it carries is done now, and
+        // fails as a `reset` command does.
+        if self.command_reset
+            && let Err(why) = self.reset_browser()
+        {
+            return self.infra(id, Failure::infra(format!("reset: {why}")), started);
         }
         let (queued_ms, limits) = {
             let run = interrupt::lock(self.shared);
@@ -977,7 +1070,10 @@ impl Runner<'_> {
             }
         };
         let walked = match self.page.as_mut() {
-            Some(page) => exec::execute_segment(&mut execution, page, &mut self.scope),
+            Some(page) => page
+                .set_command_headers(&self.command_headers)
+                .map_err(|error| Failure::infra(format!("run headers: {error}")))
+                .and_then(|()| exec::execute_segment(&mut execution, page, &mut self.scope)),
             None => Err(Failure::infra("the session's browser is gone".to_owned())),
         };
         drop(watchdog);
@@ -1008,9 +1104,20 @@ impl Runner<'_> {
             Ok(_) if overran => Err(Failure::command_timeout(id)),
             other => other,
         };
+        // The command's headers end with it, on every page it leaves
+        // open. A page that may still send them cannot be trusted with
+        // the next command, so a failure ends the session.
+        let mut cleared = Ok(());
         if let Some(page) = self.page.as_mut() {
             page.park_current();
+            cleared = page.set_command_headers(&[]);
         }
+        let walked = match (walked, cleared) {
+            (Ok(_), Err(error)) => Err(Failure::infra(format!(
+                "run headers: a page kept them past the command: {error}"
+            ))),
+            (walked, _) => walked,
+        };
         let elapsed = elapsed_ms(started);
         match walked {
             Ok(vetted) => {

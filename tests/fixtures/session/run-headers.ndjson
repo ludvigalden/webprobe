@@ -1,0 +1,7 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"run-headers","serve":{"site":"tests/fixtures/drive/site"}}
+{"v":1,"id":"open","type":"run","kdl":"goto \"${site}/exec.html\""}
+{"v":1,"id":"sent","type":"run","headers":{"X-Webprobe-Marker":"from-the-run"},"kdl":"goto \"${site}/routed.html\"\nretry-until every-ms=100 max=50 {\n    text \"css=.echo\" as=echoed\n    until \"${echoed}\" eq \"from-the-run\" label=\"a page open before the command sends its headers\"\n}"}
+{"v":1,"id":"gone","type":"run","kdl":"goto \"${site}/_webprobe/echo\"\ntext \"css=body\" as=seen\nexpect \"${seen}\" contains \"user-agent\" label=\"the echo answers\"\nexpect \"${seen}\" not-contains \"webprobe-marker\" label=\"the headers ended with their command\""}
+{"v":1,"id":"own","type":"run","headers":{"X-Webprobe-Marker":"from-the-run"},"kdl":"extra-headers { header \"x-webprobe-marker\" \"from-the-document\"; }\ngoto \"${site}/routed.html\"\nretry-until every-ms=100 max=50 {\n    text \"css=.echo\" as=echoed\n    until \"${echoed}\" eq \"from-the-document\" label=\"the document wins a name both give\"\n}"}
+{"v":1,"id":"secret","type":"run","reset":true,"headers":{"X-Webprobe-Token":{"value":"run-headers-token-value","secret":true}},"kdl":"goto \"${site}/_webprobe/echo\"\ntext \"css=body\" as=seen\nexpect \"${seen}\" contains \"x-webprobe-token\""}
+{"v":1,"id":"c9","type":"close"}

@@ -704,6 +704,12 @@ session/run-output.ndjson ELIDED not a document row: an NDJSON command stream fo
 session/run-output-type.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/run-output-empty.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 session/failed-step.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-headers.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-headers-type.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-headers-twice.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-reset.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/run-reset-type.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
+session/refused-fixes-no-hosts.ndjson ELIDED not a document row: an NDJSON command stream for `webprobe session`, run against a browser stand-in
 stdin-memory/vet-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/run-import-host-read exit=0 | needs [read-file:data/note.txt]
 stdin-memory/import-escape exit=2 | KDLITH-BND003 <stdin>:3:12 import.path expects HostPath, found string \"../outside/escaped.kdl\" | KDLITH-REF001 <stdin>:5:17 reference x.go in fragments held by include.fragment does not resolve | needs []

@@ -50,3 +50,9 @@ run-output.ndjson          0     -      verb=session wire=run-output.wire light=
 run-output-type.ndjson     6     -      verb=session wire=run-output-type.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
 run-output-empty.ndjson    6     -      verb=session wire=run-output-empty.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
 failed-step.ndjson         1     -      verb=session wire=failed-step.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+run-headers.ndjson         3     -      verb=session wire=run-headers.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+run-headers-type.ndjson    6     -      verb=session wire=run-headers-type.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+run-headers-twice.ndjson   6     -      verb=session wire=run-headers-twice.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+run-reset.ndjson           3     -      verb=session wire=run-reset.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+run-reset-type.ndjson      6     -      verb=session wire=run-reset-type.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1
+refused-fixes-no-hosts.ndjson 3     -      verb=session wire=refused-fixes-no-hosts.wire light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none runs=1

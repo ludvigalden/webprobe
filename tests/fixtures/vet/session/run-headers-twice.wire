@@ -1,0 +1,5 @@
+# Two spellings of one header name: which would be sent is not the
+# session's to choose, so it is a protocol violation.
+types hello,ready,protocol-error,summary
+protocol-error reason="headers names \"x-a\" twice"
+summary end="protocol-error"

@@ -1,0 +1,9 @@
+# A `run`'s own request headers: a secret one never shows; a name or
+# value HTTP does not allow, and a secret too short to redact, refuse
+# the command.
+statuses pass,invalid,invalid,invalid,pass
+result#2 refusals=["headers \"X A\" is no header name"]
+result#3 refusals=["headers \"X-A\" holds a control character, which no header value may"]
+result#4 refusals=["headers \"X-A\" binds a secret of 3 bytes; a secret needs at least 4"]
+summary end="close"
+secret run-headers-secret-value
