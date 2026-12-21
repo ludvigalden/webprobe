@@ -342,6 +342,7 @@ fn lower_document(
     lowering.classes(&header, &expanded, light);
     lowering.engines(&header, &expanded, engine);
     lowering.forbidden(&header, &expanded);
+    lowering.allow_hosts(&header);
     steps::check(&mut lowering, &header);
     scope::check(&mut lowering)?;
     let check_sites = expanded
@@ -387,7 +388,7 @@ fn lower_document(
     if !lowering.refusals.is_empty() {
         return Err(LowerError::Refused(lowering.refusals.into_sorted()));
     }
-    let program = crate::program::build(
+    let mut program = crate::program::build(
         &lowering,
         header.base.clone(),
         serves,
@@ -396,6 +397,11 @@ fn lower_document(
         header.step_timeout_ms,
         header.capture_storage,
     );
+    program.allow_hosts = header
+        .allow_hosts
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
     Ok(Plan {
         class: header.class,
         class_source: header.class_source,
@@ -530,6 +536,8 @@ pub(crate) struct Header {
     pub(crate) guards: Guards,
     /// The `har` header's opt-in capture.
     pub(crate) har: bool,
+    /// The `allow-hosts` entries as written, each with its node.
+    pub(crate) allow_hosts: Vec<(At, String)>,
     /// The `capture-storage` header, `inline` unless written.
     pub(crate) capture_storage: crate::program::CaptureStorage,
     pub(crate) forbid_eval: bool,
@@ -598,6 +606,7 @@ impl<'r> Lowering<'_, 'r> {
             base: None,
             guards: Guards::default(),
             har: false,
+            allow_hosts: Vec::new(),
             capture_storage: crate::program::CaptureStorage::default(),
             forbid_eval: false,
             forbid_duration_waits: false,
@@ -735,6 +744,11 @@ impl<'r> Lowering<'_, 'r> {
                 }
                 Some(Item::Har(har)) => {
                     header.har = har.enabled;
+                }
+                Some(Item::AllowHosts(allow)) => {
+                    for host in &allow.hosts {
+                        header.allow_hosts.push((at, host.as_str().to_owned()));
+                    }
                 }
                 Some(Item::Forbid(forbid)) => {
                     use webprobe_kdl::types::Forbiddable;
@@ -1185,6 +1199,35 @@ impl<'r> Lowering<'_, 'r> {
                      facts, so the step runs on the default chromium engine or not at all"
                 ),
             );
+        }
+    }
+
+    /// The `allow-hosts` entries: at most [`crate::hosts::MAX_HOSTS`],
+    /// and each one written without a reference a host pattern or an
+    /// origin ([`crate::hosts::HostPattern::parse`]); one that
+    /// interpolates is judged once rendered, before the first page.
+    fn allow_hosts(&mut self, header: &Header) {
+        if let Some((at, _)) = header.allow_hosts.get(crate::hosts::MAX_HOSTS) {
+            self.refuse(
+                Code::AllowHostsPattern,
+                *at,
+                format!(
+                    "`allow-hosts` names more than {} hosts",
+                    crate::hosts::MAX_HOSTS
+                ),
+            );
+        }
+        for (at, text) in &header.allow_hosts {
+            if text.contains("${") {
+                continue;
+            }
+            if let Err(why) = crate::hosts::HostPattern::parse(text) {
+                self.refuse(
+                    Code::AllowHostsPattern,
+                    *at,
+                    format!("`allow-hosts {text:?}` is no host pattern or origin: {why}"),
+                );
+            }
         }
     }
 

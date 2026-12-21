@@ -1,0 +1,7 @@
+probe "b" {
+    allow-hosts "user@a.test"
+    page {
+        goto "https://a.test/"
+        expect "1" eq 1
+    }
+}

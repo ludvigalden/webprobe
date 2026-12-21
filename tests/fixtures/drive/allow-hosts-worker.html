@@ -1,0 +1,47 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>allow-hosts worker fixture</title>
+  </head>
+  <body>
+    <h1 id="marker">Worker fixture</h1>
+    <script>
+      // A dedicated worker fetches hosts the page's Fetch router never
+      // judges (a worker's requests do not pass it): the same loopback
+      // server under its other spelling, IPv6 loopback, a `.localhost`
+      // name, and the link-local metadata address. Each is `reached`
+      // (an opaque answer: the request left), `held` (a network error
+      // within 1.5 s: the context's proxy refused it), or `slow` (no
+      // answer in 3 s, which proves neither).
+      var port = location.port;
+      var alt = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+      var targets = [
+        ["alt", "http://" + alt + ":" + port + "/from-worker"],
+        ["v6", "http://[::1]:" + port + "/from-worker"],
+        ["dotlocal", "http://other.localhost:" + port + "/from-worker"],
+        ["linklocal", "http://169.254.169.254/from-worker"],
+      ];
+      var code =
+        "var targets = " + JSON.stringify(targets) + ";" +
+        "Promise.all(targets.map(function (t) {" +
+        "  var started = Date.now(); var abort = new AbortController();" +
+        "  var timer = setTimeout(function () { abort.abort(); }, 3000);" +
+        "  return fetch(t[1], {mode: 'no-cors', signal: abort.signal})" +
+        "    .then(function () { return t[0] + ' reached'; })" +
+        "    .catch(function () {" +
+        "      return t[0] + (Date.now() - started < 1500 ? ' held' : ' slow'); })" +
+        "    .finally(function () { clearTimeout(timer); });" +
+        "})).then(function (all) { postMessage(all.join(', ')); });";
+      var worker = new Worker(URL.createObjectURL(new Blob([code])));
+      function done(text) {
+        var p = document.createElement("p");
+        p.id = "done";
+        p.textContent = text;
+        document.body.appendChild(p);
+      }
+      worker.onmessage = function (event) { done(event.data); };
+      worker.onerror = function () { done("worker failed"); };
+    </script>
+  </body>
+</html>

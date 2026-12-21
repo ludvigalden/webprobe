@@ -114,6 +114,9 @@ const NEEDS: &[(&str, Need)] = &[
     // The run-wide capture rides the browser's network events; a class
     // or engine that cannot observe them refuses the header.
     ("har", Need::Flags(NETWORK_EVENTS)),
+    // The host guard pauses every request for the driver's router to
+    // judge: a class or engine that cannot route refuses the header.
+    ("allow-hosts", Need::Flags(FETCH_ROUTING)),
     ("timeout", Need::None),
     ("param", Need::None),
     ("serve", Need::None),

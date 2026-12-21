@@ -22,17 +22,17 @@ mod waits_kdl;
 use kdlith_engine::item_type;
 
 use crate::types::{
-    AttrRead, Axe, Base, Blur, BoxRead, CaptureStorage, ClassDecl, ClearCookies, Click, ClientCert,
-    ClosePage, ClsRead, Comparison, ConsoleRead, ConstFrom, CookiesRead, Count, ElementRead,
-    Emulate, EnvRead, Eval, ExpectAllMatches, ExpectFields, ExpectFocused, ExpectOrdered,
-    ExpectSameSet, ExtraHeaders, Fetch, Fill, Flag, Forbid, ForcedExtension, FragmentDef, Glob,
-    Goto, Guard, Har, HistoryNav, HitTest, HtmlRead, Http, Identity, Include, InitScript, Let,
-    Lighthouse, ListRead, LoadCookies, MousePath, OverflowRead, PageRead, Param, PathOpt, Pixels,
-    Press, Print, ProviderCall, ProviderDecl, Proxy, Purpose, ReadFile, RemoveAttr, Reserve, Root,
-    Route, Screenshot, Scroll, SecretRef, SecretSourceDecl, Select, Serve, SetAttr, SetCookie,
-    StabilityArm, StabilityRead, StorageRead, StyleRead, SwPolicy, Target, Targets, Timeouts,
-    Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts, WaitFor, WaitLoad,
-    WaitNetworkIdle, WaitText, WaitUrl, Wheel,
+    AllowHosts, AttrRead, Axe, Base, Blur, BoxRead, CaptureStorage, ClassDecl, ClearCookies, Click,
+    ClientCert, ClosePage, ClsRead, Comparison, ConsoleRead, ConstFrom, CookiesRead, Count,
+    ElementRead, Emulate, EnvRead, Eval, ExpectAllMatches, ExpectFields, ExpectFocused,
+    ExpectOrdered, ExpectSameSet, ExtraHeaders, Fetch, Fill, Flag, Forbid, ForcedExtension,
+    FragmentDef, Glob, Goto, Guard, Har, HistoryNav, HitTest, HtmlRead, Http, Identity, Include,
+    InitScript, Let, Lighthouse, ListRead, LoadCookies, MousePath, OverflowRead, PageRead, Param,
+    PathOpt, Pixels, Press, Print, ProviderCall, ProviderDecl, Proxy, Purpose, ReadFile,
+    RemoveAttr, Reserve, Root, Route, Screenshot, Scroll, SecretRef, SecretSourceDecl, Select,
+    Serve, SetAttr, SetCookie, StabilityArm, StabilityRead, StorageRead, StyleRead, SwPolicy,
+    Target, Targets, Timeouts, Upload, Viewport, WaitAnimations, WaitAtLeast, WaitCap, WaitFonts,
+    WaitFor, WaitLoad, WaitNetworkIdle, WaitText, WaitUrl, Wheel,
 };
 use crate::{bindings, contexts, types};
 
@@ -53,6 +53,7 @@ item_type! {
         Reserve => Reserve,
         Forbid => Forbid,
         Har => Har,
+        AllowHosts => AllowHosts,
         ClosePage => ClosePage,
         FragmentDef => FragmentDef,
         Let => Let | Set,

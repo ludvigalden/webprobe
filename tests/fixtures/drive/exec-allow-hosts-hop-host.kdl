@@ -1,0 +1,14 @@
+// A redirect may not leave the hosts `allow-hosts` names: the server
+// answers `/hop-host` with a 302 to its other loopback spelling (the
+// same port, another host), the router fails that request before it
+// is sent, the navigation fails (exit 3) and
+// `guard/allow-hosts` names the refused URL.
+probe "exec-allow-hosts-hop-host" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        goto "/hop-host"
+        expect "1" eq 1
+    }
+}

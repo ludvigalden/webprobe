@@ -100,3 +100,4 @@ secret-source-undeclared
 fetch-max-bytes-range
 secret-timeout-zero
 pattern-invalid
+allow-hosts-pattern

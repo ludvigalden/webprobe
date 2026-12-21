@@ -413,9 +413,29 @@ impl Driver {
         Ok(())
     }
 
-    /// Create a browser context and return its id.
-    pub fn create_context(&mut self) -> Result<String, Error> {
+    /// Whether the browser process was launched with a proxy of the
+    /// document's own.
+    pub fn launch_proxy(&self) -> bool {
+        self.argv
+            .iter()
+            .any(|word| word.starts_with("--proxy-server") || word == "--http-proxy")
+    }
+
+    /// Whether this is the full class's browser.
+    pub fn is_full(&self) -> bool {
+        matches!(self.class, Class::Full)
+    }
+
+    /// Create a browser context and return its id; `proxy`, a proxy
+    /// server and its bypass list, sends the context's network through it.
+    pub fn create_context(&mut self, proxy: Option<(String, String)>) -> Result<String, Error> {
+        let (proxy_server, proxy_bypass_list) = match proxy {
+            Some((server, bypass)) => (Some(server), Some(bypass)),
+            None => (None, None),
+        };
         let params = serde_json::to_value(&crate::protocol::target::CreateBrowserContextParams {
+            proxy_server,
+            proxy_bypass_list,
             ..Default::default()
         })
         .map_err(|error| Error::Protocol(format!("Target.createBrowserContext: {error}")))?;

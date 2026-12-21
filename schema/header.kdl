@@ -132,6 +132,15 @@ schema webprobe version="2" {
             field enabled Bool
         }
 
+        // `allow-hosts "en.wikipedia.org" "*.wikimedia.org"`: every
+        // request a page of the run makes goes only to these hosts, and a
+        // document request elsewhere (a navigation, a redirect hop, a
+        // frame) fails the step it happened under. Each entry may
+        // interpolate, as `base` does; the plan judges the rendered form.
+        object AllowHosts {
+            field hosts "list<Template>"
+        }
+
         object ImportReq {
             field path HostPath
             field namespace "optional<Ident>"
@@ -220,6 +229,15 @@ schema webprobe version="2" {
     node har role=record type=Har {
         parents probe
         field enabled arg=0
+    }
+
+    node allow-hosts role=record type=AllowHosts {
+        parents probe
+        field hosts {
+            from {
+                args
+            }
+        }
     }
 
     node import role=source-import type=ImportReq {

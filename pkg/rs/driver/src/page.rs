@@ -285,6 +285,22 @@ pub trait BrowserDriver {
     /// for every page opened from now on. Set once, before the first
     /// context.
     fn set_proxy_credentials(&mut self, credentials: ProxyCredentials);
+    /// The `allow-hosts` guard every page opened from now on routes
+    /// through: a request to a host it does not allow is failed before
+    /// it is sent; `None` opens pages with no guard. A page keeps the
+    /// guard it was opened under, so the caller sets one while no
+    /// context is live (before the first, or after a reset).
+    fn set_host_guard(&mut self, guard: Option<std::sync::Arc<crate::hostguard::HostGuard>>);
+    /// The guard pages open under now.
+    fn host_guard(&self) -> Option<std::sync::Arc<crate::hostguard::HostGuard>>;
+    /// Whether any browser context is open, the default or a named one:
+    /// a context keeps the guard it was opened under.
+    fn any_context_open(&self) -> bool {
+        self.context_live()
+    }
+    /// The requests the host guard failed since the last take, and how
+    /// many more it counted without keeping; none without a guard.
+    fn take_host_refusals(&mut self) -> (Vec<crate::hostguard::HostRefusal>, usize);
     /// The automatic challenge solver the page's navigations use, set
     /// once, before the first context. Without one none is found and
     /// none is solved.
@@ -626,6 +642,8 @@ pub struct CdpPage {
     /// The credential the browser's proxy challenge is answered with,
     /// when the run declared a proxy with one.
     pub(crate) proxy_auth: Option<std::sync::Arc<ProxyCredentials>>,
+    /// The `allow-hosts` guard, when the run declared one.
+    pub(crate) host_guard: Option<std::sync::Arc<crate::hostguard::HostGuard>>,
     /// The light browser's own user agent, read from a page before the
     /// first override: lightpanda's `Browser.getVersion` names a
     /// chromium agent it never sends, so a language-only identity sends
@@ -778,6 +796,7 @@ impl CdpPage {
             current: 0,
             pending_policy: ContextPolicy::default(),
             proxy_auth: None,
+            host_guard: None,
             own_agent: None,
             zone: None,
             light_zone: None,
@@ -1454,6 +1473,24 @@ impl BrowserDriver for CdpPage {
 
     fn set_proxy_credentials(&mut self, credentials: ProxyCredentials) {
         self.proxy_auth = Some(std::sync::Arc::new(credentials));
+    }
+
+    fn any_context_open(&self) -> bool {
+        !self.contexts.is_empty()
+    }
+
+    fn set_host_guard(&mut self, guard: Option<std::sync::Arc<crate::hostguard::HostGuard>>) {
+        self.host_guard = guard;
+    }
+
+    fn host_guard(&self) -> Option<std::sync::Arc<crate::hostguard::HostGuard>> {
+        self.host_guard.clone()
+    }
+
+    fn take_host_refusals(&mut self) -> (Vec<crate::hostguard::HostRefusal>, usize) {
+        self.host_guard
+            .as_ref()
+            .map_or_else(|| (Vec::new(), 0), |guard| guard.take())
     }
 
     fn set_challenge_solver(&mut self, solver: crate::SolverLaunch) {

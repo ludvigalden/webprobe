@@ -1,0 +1,17 @@
+// `allow-hosts` admits the base's own origin, and `|path` holds a
+// slot to one path segment: the space, the slash, the `@` and the
+// `../` in the title are percent-encoded, so the page stays on the
+// base and under `/docs/`.
+probe "exec-allow-hosts-pass" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        let title "../a b/c@d"
+        goto "/docs/${title|path}"
+        url as=at
+        expect "${at}" contains "/docs/..%2Fa%20b%2Fc%40d"
+        title as=page-title
+        expect "${page-title}" contains "exec fixture"
+    }
+}

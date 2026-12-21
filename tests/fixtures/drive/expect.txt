@@ -1145,3 +1145,20 @@ exec-append-elide-light            mode=exec doc=append-elide class=light exit=0
 exec-append-elide-full             mode=exec doc=append-elide class=full exit=0 serves=1 limits=append~truncated:~2~rows~past~limit
 exec-append-next-page-light        mode=exec doc=append-next-page class=light exit=0 serves=1
 exec-append-next-page-full         mode=exec doc=append-next-page class=full exit=0 serves=1
+# `allow-hosts`: the base's own origin passes and `|path` keeps a slot
+# to one segment; a 302 to another host or to a private address is
+# failed before it is sent (the navigation fails, exit 3, and the guard
+# names the refused URL); `|path` refuses `..`.
+exec-allow-hosts-pass-light      mode=exec doc=allow-hosts-pass exit=0 hops=1
+exec-allow-hosts-pass-full       mode=exec doc=allow-hosts-pass class=full exit=0 hops=1
+exec-allow-hosts-hop-host-light  mode=exec doc=allow-hosts-hop-host exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
+exec-allow-hosts-hop-host-full   mode=exec doc=allow-hosts-hop-host class=full exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
+exec-allow-hosts-hop-private-light mode=exec doc=allow-hosts-hop-private exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
+exec-allow-hosts-hop-private-full mode=exec doc=allow-hosts-hop-private class=full exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
+exec-path-dot-segment-light      mode=exec doc=path-dot-segment exit=3 codes=unset-variable
+exec-path-dot-segment-full       mode=exec doc=path-dot-segment class=full exit=3 codes=unset-variable
+exec-allow-hosts-subresource-light mode=exec doc=allow-hosts-subresource exit=0 page=external-leak.html stdout=guard/allow-hosts
+exec-allow-hosts-subresource-full mode=exec doc=allow-hosts-subresource class=full exit=0 page=external-leak.html stdout=guard/allow-hosts
+exec-allow-hosts-worker-full     mode=exec doc=allow-hosts-worker class=full exit=0 hops=1 page=allow-hosts-worker.html
+session-allow-hosts-light        mode=session doc=allow-hosts exit=3 hops=1 statuses=pass,pass,pass,invalid,invalid,error,pass,pass stdout=guard/allow-hosts
+session-allow-hosts-full         mode=session doc=allow-hosts class=full exit=3 hops=1 statuses=pass,pass,pass,invalid,invalid,error,pass,pass stdout=guard/allow-hosts

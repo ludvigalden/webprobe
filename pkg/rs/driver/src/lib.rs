@@ -14,6 +14,7 @@ pub mod engine;
 mod error;
 mod geometry;
 mod har;
+pub mod hostguard;
 pub mod hostmap;
 mod interact;
 pub mod launch;

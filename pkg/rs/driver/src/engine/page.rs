@@ -351,6 +351,19 @@ impl BrowserDriver for EnginePage {
         // credential never vetted.
     }
 
+    fn set_host_guard(&mut self, _guard: Option<std::sync::Arc<crate::hostguard::HostGuard>>) {
+        // The engines declare no request routing, so a document that
+        // declared `allow-hosts` never vetted.
+    }
+
+    fn host_guard(&self) -> Option<std::sync::Arc<crate::hostguard::HostGuard>> {
+        None
+    }
+
+    fn take_host_refusals(&mut self) -> (Vec<crate::hostguard::HostRefusal>, usize) {
+        (Vec::new(), 0)
+    }
+
     fn set_challenge_solver(&mut self, _solver: crate::SolverLaunch) {
         // The engines declare no challenge handling: a challenge on a
         // page of theirs is left as it is, and the solver is not kept.

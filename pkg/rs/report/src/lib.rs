@@ -44,7 +44,9 @@ pub use record::{
     EvalSource, Expected, INLINE_CAPTURE_MAX_BYTES, INLINE_TOTAL_MAX_BYTES, Limitation,
     NotRunCause, Show, SkipReason,
 };
-pub use secrets::{RedactionFailed, SECRET_FLOOR, SecretSource, SecretVault, Secrets, url_encode};
+pub use secrets::{
+    RedactionFailed, SECRET_FLOOR, SecretSource, SecretVault, Secrets, path_segment, url_encode,
+};
 pub use summary::{
     BrowserId, CaptureEntry, CellReport, Declared, ElisionCounts, Grant, LeakScan, NotRunCounts,
     RunMeta, Summary, Tally,

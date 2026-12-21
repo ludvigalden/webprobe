@@ -112,6 +112,11 @@ pub(super) struct Runner<'a> {
     pub(super) scope: exec::SessionScope,
     /// The init `guard` tripwires, armed for every segment.
     pub(super) guards: webprobe_plan::Guards,
+    /// The `allow-hosts` entries the session's first command since the
+    /// init or the last `reset` ran under (empty: none); `None` before
+    /// that command. A later command that names none runs under them,
+    /// and one that names others is refused until a `reset`.
+    pub(super) hosts: Option<Vec<String>>,
     pub(super) ordinal: u64,
     pub(super) records: Vec<CommandRecord>,
     /// Every step record the session ran, for its own summary.
@@ -528,6 +533,8 @@ impl Runner<'_> {
                 ],
             );
         }
+        // The next command fixes the session's `allow-hosts` afresh.
+        self.hosts = None;
         let reopened = match self.page.as_mut() {
             None => Err("the session's browser is gone".to_owned()),
             Some(page) => {
@@ -664,11 +671,17 @@ impl Runner<'_> {
             );
         }
         let implicit_page = top.iter().any(|name| !PROBE_LEVEL.contains(&name.as_str()));
+        // The leading `allow-hosts` nodes stay at the probe level.
+        let hoisted = match webprobe_plan::leading_allow_hosts(text) {
+            Ok(end) => end,
+            Err(why) => return self.invalid(id, &[why]),
+        };
         let names = self.scope.names();
         // The wrapper's lines before the segment's first: the `probe`
-        // line, a `param` line per bound name, and the implicit page.
-        self.wrap_lines = 1 + names.len() as u32 + u32::from(implicit_page);
-        let wrapper = webprobe_plan::wrap(text, &names, implicit_page);
+        // line, a `param` line per bound name, and the implicit page
+        // unless it opens on the hoisted nodes' last line.
+        self.wrap_lines = 1 + names.len() as u32 + u32::from(implicit_page && hoisted == 0);
+        let wrapper = webprobe_plan::wrap(text, &names, implicit_page, hoisted);
         // The wrapped segment is read in memory as a file of the
         // session's root, shown as its persisted name, so its imports
         // resolve there and no read copy is written.
@@ -711,6 +724,39 @@ impl Runner<'_> {
         };
         // A segment holds no `guard` header; it runs under the session's.
         program.guards = self.guards;
+        // Its `allow-hosts` are the session's: fixed by the first command
+        // and kept until a `reset`, so no command widens what a live
+        // page may reach.
+        match &self.hosts {
+            // An init that ignores certificate errors opens its context
+            // at once (and again at each `reset`), before any command,
+            // so no proxy of the guard's reaches it.
+            None if self.ignore_https_errors && !program.allow_hosts.is_empty() => {
+                return self.invalid(
+                    id,
+                    &[
+                        "`allow-hosts` cannot guard a session whose init ignores certificate \
+                       errors: its page opens before any command"
+                            .to_owned(),
+                    ],
+                );
+            }
+            None => self.hosts = Some(program.allow_hosts.clone()),
+            Some(fixed) if program.allow_hosts.is_empty() => {
+                program.allow_hosts = fixed.clone();
+            }
+            Some(fixed) if *fixed == program.allow_hosts => {}
+            Some(fixed) => {
+                let why = if fixed.is_empty() {
+                    "this command's `allow-hosts` comes after the session ran without one, and a \
+                     page keeps the hosts it was opened under: send `reset` first"
+                } else {
+                    "this command's `allow-hosts` differs from the session's, and a page keeps \
+                     the hosts it was opened under: send `reset` first"
+                };
+                return self.invalid(id, &[why.to_owned()]);
+            }
+        }
         // The segment's host reads, resolved and read before it runs:
         // the names the session carries are its params, known now
         // unless secret.
