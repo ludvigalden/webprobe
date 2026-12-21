@@ -1,0 +1,12 @@
+// The same for a redirect to a private address: `/hop-private`
+// answers a 302 to 10.255.255.1, which no entry names, so no request
+// is ever sent there.
+probe "exec-allow-hosts-hop-private" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        goto "/hop-private"
+        expect "1" eq 1
+    }
+}

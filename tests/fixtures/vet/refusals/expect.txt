@@ -48,6 +48,9 @@ include-missing.kdl                  2    include-input-missing
 interp-escape.kdl                    2    interpolation-escape
 interp-malformed.kdl                 2    interpolation-malformed
 interp-filter-unknown.kdl            2    interpolation-malformed
+allow-hosts-pattern.kdl              2    allow-hosts-pattern
+allow-hosts-userinfo.kdl             2    allow-hosts-pattern
+allow-hosts-wildcard-origin.kdl      2    allow-hosts-pattern                  stderr="never `*.`"
 in-frame-under-light.kdl             2    in-frame-unsupported-under-light
 cookie-scope.kdl                2    cookie-scope-missing
 literal-list.kdl                     2    literal-list

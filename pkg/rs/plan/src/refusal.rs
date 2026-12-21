@@ -230,6 +230,8 @@ codes! {
         "a `secret` step whose `timeout-ms` is zero, which would end its source before it can answer";
     PatternInvalid => "pattern-invalid",
         "a check's regular expression that does not compile, or whose `group=` it has no capture group for";
+    AllowHostsPattern => "allow-hosts-pattern",
+        "an `allow-hosts` entry that is no host pattern or origin, or more entries than the header holds";
 }
 
 impl fmt::Display for Code {

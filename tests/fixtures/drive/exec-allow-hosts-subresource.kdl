@@ -1,0 +1,15 @@
+// A subresource to a host `allow-hosts` does not name is failed before
+// it is sent and counted in one warning; the page itself loads, so the
+// run passes. The page fetches the same loopback server under its other
+// host spelling.
+probe "exec-allow-hosts-subresource" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        goto "external-leak.html"
+        wait-at-least 300 reason="the page's fetch is refused after load"
+        title as=page-title
+        expect "${page-title}" contains "external leak"
+    }
+}

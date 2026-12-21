@@ -903,6 +903,7 @@ pub(crate) fn execute(
     interp.report.set_purpose(*purpose);
     interp.seed(program, origins, sets);
     interp.arm_proxy_credentials(program)?;
+    interp.arm_host_guard(program)?;
     interp.arm_solver(program)?;
     // The external guard's allowed origins, after the seed so a `base`
     // written as a whole reference (`base "${site}"`) resolves: every
@@ -1066,6 +1067,7 @@ pub(crate) fn execute_segment(
     interp.report.set_purpose(*purpose);
     // The session's browser keeps the solver its first command armed.
     interp.arm_solver(program)?;
+    interp.arm_host_guard(program)?;
     for limit in limits {
         interp.report.declare(*limit);
     }
@@ -1274,6 +1276,51 @@ impl Interp<'_, '_> {
             )));
         };
         self.driver.set_proxy_credentials(credentials);
+        Ok(())
+    }
+
+    /// Arm the `allow-hosts` guard: each entry rendered (as `base` is)
+    /// and judged as a host pattern or origin, before the first page,
+    /// so every page the run opens routes every request through it. A
+    /// page keeps the guard it was opened under, so a session command
+    /// whose guard differs from the one its live pages were opened
+    /// under is refused: a `reset` first closes them.
+    fn arm_host_guard(&mut self, program: &Program) -> Result<(), Failure> {
+        use webprobe_plan::hosts::HostPattern;
+        let wanted = if program.allow_hosts.is_empty() {
+            None
+        } else {
+            let mut patterns = Vec::with_capacity(program.allow_hosts.len());
+            for written in &program.allow_hosts {
+                let rendered = self.interp(written).map_err(|why| {
+                    Failure::usage(format!("`allow-hosts {written:?}` does not render: {why}"))
+                })?;
+                let pattern = HostPattern::parse(&rendered).map_err(|why| {
+                    Failure::usage(format!(
+                        "`allow-hosts {written:?}` renders to no host pattern or origin: {why}"
+                    ))
+                })?;
+                patterns.push(pattern);
+            }
+            Some(patterns)
+        };
+        let current = self
+            .driver
+            .host_guard()
+            .map(|guard| guard.patterns().to_vec());
+        if wanted == current {
+            return Ok(());
+        }
+        if self.driver.any_context_open() {
+            return Err(Failure::usage(
+                "this command's `allow-hosts` differs from the guard the session's live pages were \
+                 opened under, and a page keeps its guard: send `reset` first"
+                    .to_owned(),
+            ));
+        }
+        self.driver.set_host_guard(wanted.map(|patterns| {
+            std::sync::Arc::new(webprobe_driver::hostguard::HostGuard::new(patterns))
+        }));
         Ok(())
     }
 
@@ -2664,6 +2711,7 @@ impl Interp<'_, '_> {
     /// The external guard rides the same boundary: a request outside
     /// the allowed origins fails the run.
     fn fire_guards(&mut self) -> Result<(), Failure> {
+        self.fire_host_guard();
         for observed in self.driver.drain_guard_events() {
             let mode = match &observed {
                 webprobe_driver::GuardEvent::ConsoleError { .. } => self.guards.console,
@@ -2727,6 +2775,57 @@ impl Interp<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The `allow-hosts` refusals since the last drain: each document
+    /// request it failed (a navigation, a redirect hop, a frame) is a
+    /// FAIL naming where it went; the other requests it failed are one
+    /// warn line with their count and the first of them.
+    fn fire_host_guard(&mut self) {
+        let (refused, more) = self.driver.take_host_refusals();
+        if refused.is_empty() && more == 0 {
+            return;
+        }
+        let record = |this: &mut Self, status: Status, observed: String| {
+            let mut detail = Detail::default();
+            detail.path = "guard/allow-hosts".to_owned();
+            detail.node = "guard".to_owned();
+            detail.label = Some("allow-hosts".to_owned());
+            detail.observed = Some(observed);
+            detail.class = Some(this.class.clone());
+            detail.started_ms = started_ms();
+            detail.duration_ms = Some(1);
+            let mut record = Record::new(status, Some(Check::FailGuard)).with_detail(detail);
+            if status == Status::Fail {
+                record = record.reporting();
+            }
+            this.record(record);
+        };
+        let (documents, others): (Vec<_>, Vec<_>) =
+            refused.into_iter().partition(|refusal| refusal.document);
+        for refusal in &documents {
+            record(
+                self,
+                Status::Fail,
+                format!(
+                    "allow-hosts: refused a document request to {}, a host the document does not allow",
+                    refusal.origin
+                ),
+            );
+        }
+        let count = others.len() + more;
+        if count > 0 {
+            let first = others.first().map_or_else(String::new, |refusal| {
+                format!(", the first to {}", refusal.origin)
+            });
+            record(
+                self,
+                Status::Warn,
+                format!(
+                    "allow-hosts: refused {count} other request(s) to hosts the document does not allow{first}"
+                ),
+            );
+        }
     }
 
     /// One more origin the external guard holds internal.
@@ -6769,6 +6868,12 @@ impl Interp<'_, '_> {
             let rendered = match reference.filter {
                 None => value.render(),
                 Some("url") => webprobe_report::url_encode(&value.render()),
+                Some("path") => webprobe_report::path_segment(&value.render()).ok_or_else(|| {
+                    format!(
+                        "`${{{}|path}}` is empty, `.` or `..`: as a path segment it would move the address",
+                        reference.name
+                    )
+                })?,
                 // Vet refuses any other filter; one reaching the run is
                 // never rendered as if it were absent.
                 Some(other) => return Err(format!("`|{other}` is no filter")),

@@ -108,7 +108,8 @@
       "secret-source-undeclared",
       "fetch-max-bytes-range",
       "secret-timeout-zero",
-      "pattern-invalid"
+      "pattern-invalid",
+      "allow-hosts-pattern"
     ],
     "report-codes": [
       "locator-zero 3 final",

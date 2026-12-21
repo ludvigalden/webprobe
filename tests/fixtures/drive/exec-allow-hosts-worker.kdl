@@ -1,0 +1,15 @@
+// A worker's request never passes the page's router: under
+// `allow-hosts`, the context's network refuses it instead (the full
+// class sends the context through a proxy that goes nowhere but to the
+// allowed hosts), so the worker's fetch to another host fails.
+probe "exec-allow-hosts-worker" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        goto "allow-hosts-worker.html"
+        wait "css=#done" visible timeout-ms=5000
+        text "css=#done" as=outcome
+        expect "${outcome}" eq "alt held, v6 held, dotlocal held, linklocal held"
+    }
+}

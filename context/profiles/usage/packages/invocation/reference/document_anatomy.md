@@ -51,10 +51,70 @@ fragment accept-terms {
 | `forbid eval\|duration-waits\|optional`               | turns those constructs into refusals for this document                                                                                                                                                                                                                                                                                                                                                       |
 | `guard console= page-error= csp-violation= external=` | background tripwires (`fail`, `warn`, `off`; `external` is `block`, `record` or `allow`)                                                                                                                                                                                                                                                                                                                     |
 | `har #true`                                           | opt-in capture of the run's browser network traffic as one HAR file in the run tree's `net/`; off unless written, refused at vet under an engine that cannot observe network events, and the captured bytes are redacted through the secret funnel like every text artifact                                                                                                                                  |
+| `allow-hosts "<host>"...`                            | the hosts every request of the run's pages may go to (see below); any other request is failed before it is sent |
 | `capture-storage inline\|artifacts [min-bytes=<n>]`   | where a capture's value goes: `inline` (the default) keeps it in the records; `artifacts` saves each saveable read of at least `min-bytes` bytes (default 4096, 0 to 1048576) as a file under `captures/`; an explicit `save=` on a read always wins; `min-bytes` outside its range is refused `capture-storage-min-bytes` |
 | `reserve memory-mib= cores=`                          | raises the lease reservation above the class default (never lowers it)                                                                                                                                                                                                                                                                                                                                       |
 | `serve "<dir>" as=<var>`                              | serves a static directory for the run on a port webprobe chooses                                                                                                                                                                                                                                                                                                                                             |
 | `serve command="<exe>" [health="<path>"] as=<var>`    | spawns an executable under the document root instead: env-cleared behind the provider allowlist, the derived port injected as `WEBPROBE_SERVE_PORT`, killed when the run ends; `health=` polls a path until it answers 2xx (bounded, the first-healthy duration recorded) — a command that dies or never turns healthy ends the run as infrastructure exit 4                                                 |
+
+`allow-hosts` names the only hosts a page of the run may send a
+request to: a host (`en.wikipedia.org`), a host with one more label
+(`*.wikimedia.org`), `localhost` or an IPv4 address, each with an
+optional `:port` (without one, http's 80 and https's 443), or an
+origin (`http://127.0.0.1:8080`, one trailing `/` allowed, so a
+`serve` binding or the base can be named as `"${site}"`). An entry is
+a template; written literally it is checked at vet, rendered at run
+time, and more than 64 entries, a path, a query, a user, a scheme other
+than http or https, or `*.` in an origin are refused
+`allow-hosts-pattern`. An entry rendered from a value the caller
+supplies is as wide as that value: keep entries literal, or bound
+from a `serve`, where the caller is not trusted.
+
+It is enforced twice:
+
+- **The router** judges every request the page's Fetch domain pauses,
+  redirect hops included, and fails one to another host before it is
+  sent (`BlockedByClient`). A refused document request is a `FAIL` on
+  `guard/allow-hosts` naming its origin (a `goto` it ends also fails
+  `navigation-failed`, so the run exits 3); refused subresources are
+  one warning with their count. A refusal names the origin alone,
+  never the path or query, which may carry what a page tried to send.
+- **The network**, on the full class: every browser context opened
+  under the list takes a proxy that goes nowhere (a loopback listener
+  of webprobe's own that drops each connection), bypassed only for the
+  allowed hosts on their ports and never for loopback by default. What
+  the router never sees (a WebSocket, a preconnect, a worker's or a
+  service worker's request, a cross-site frame, a popup) then fails at
+  the network, and no name outside the list is resolved. Service
+  workers never answer the page under the list.
+
+`data:`, `blob:` and `about:` URLs are always allowed. Unlike
+`guard external=block`, which judges a request after it was made and
+widens with each navigation, the list is fixed for the run. Under the
+`firefox` and `webkit` engines, which route no requests, a document
+with `allow-hosts` is refused at vet.
+
+What it does not cover: on the light class, and beside a `proxy` the
+document declares (whose place the network proxy would take), the
+router alone guards, so a request it never sees is not stopped;
+WebRTC's UDP, which takes no proxy, on either class; a name in the
+list that resolves to a private address (the list judges names, not
+addresses); and what an allowed host fetches or proxies itself. At
+the network the list is a little wider than at the router, for the
+requests the router never sees: a bypass rule takes `*.` at any depth
+(`*.a.test` also admits `b.c.a.test`) and any scheme on its port (an
+origin `http://h:8080` admits `https://h:8080` and `ws://h:8080`). A
+refusal names the refused host, and a host's labels can carry data a
+page chose. A persistent profile's context is the browser's own, which
+takes no proxy, so on the full class `allow-hosts` refuses to open it.
+
+In a session, a segment may lead with `allow-hosts` (before any step,
+or it is refused). The first command since the init or the last
+`reset` fixes the session's list, or its absence; a later command
+that names none runs under it, and one that names another list, or
+names one after a command ran without, is refused `invalid` until a
+`reset`. A session whose init ignores certificate errors opens its
+page before any command, so `allow-hosts` is refused there.
 
 A `serve` names exactly one of `dir` and `command`; `health=` and
 `csp=` belong to the form that can use them (`health=` to the command
@@ -849,8 +909,19 @@ treat the name as known to host paths because of its default.
 A reference may end in the `url` filter, `${name|url}`, which
 percent-encodes the rendered value as one URL component (every byte
 outside `A–Z a–z 0–9 - . _ ~`), so a query value carrying `+`, `&`, a
-space or a slash arrives intact: `goto "/search?q=${term|url}"`. A
-filtered reference always renders text, never the bound value itself,
+space or a slash arrives intact: `goto "/search?q=${term|url}"`.
+
+The `path` filter, `${name|path}`, encodes the same way for one path
+segment and also refuses a value that is empty, `.` or `..`:
+percent-encoding leaves dots alone and a browser resolves `%2e%2e` as
+`..`, so such a value would move the address out of its directory.
+With it a slot cannot add a segment, climb out of one, or name a user
+or host: `goto "https://en.wikipedia.org/wiki/${title|path}"` stays
+under `/wiki/` whatever `title` holds (`../a@b` becomes
+`..%2Fa%40b`). A refused value fails the step `unset-variable` (exit
+3), and the value is not printed.
+
+A filtered reference always renders text, never the bound value itself,
 and any other filter name is refused at vet (`interpolation-malformed`).
 An encoded secret stays redacted like its literal form.
 

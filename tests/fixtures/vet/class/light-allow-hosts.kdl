@@ -1,0 +1,10 @@
+probe "light-allow-hosts" {
+    class light
+    let site "https://b.test:8443"
+    allow-hosts "a.test" "*.cdn.a.test" "http://127.0.0.1:8080" "${site}"
+    page {
+        let title "Getting started"
+        goto "https://a.test/docs/${title|path}?q=${title|url}"
+        expect "1" eq 1
+    }
+}

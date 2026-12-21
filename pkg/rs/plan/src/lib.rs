@@ -8,6 +8,7 @@ mod capability;
 mod class;
 pub mod declare;
 pub mod fs;
+pub mod hosts;
 mod locator;
 mod lower;
 mod no_proxy;
@@ -38,5 +39,8 @@ pub use refusal::{Code, Refusal, Site};
 pub use secret::{
     ENV_PREFIX, ONEPASSWORD_PREFIX, SecretReference, SecretSource, parse as parse_secret,
 };
-pub use segment::{FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, lower_op, quoted, wrap};
+pub use segment::{
+    FORBIDDEN, FieldBinding, OpError, OpValue, PROBE_LEVEL, leading_allow_hosts, lower_op, quoted,
+    wrap,
+};
 pub use template::{FILTERS, Interpolation, next_interpolation, quoted_field, split_filter};

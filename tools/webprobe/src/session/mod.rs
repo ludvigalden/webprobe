@@ -684,6 +684,7 @@ fn run_session(
         command_key: None,
         command_output: None,
         wrap_lines: 0,
+        hosts: None,
         is_run: false,
         deadline_ms: None,
         cancelled: std::collections::HashSet::new(),

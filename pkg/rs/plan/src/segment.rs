@@ -24,7 +24,8 @@ pub const FORBIDDEN: [&str; 14] = [
 /// probe: the probe-body vocabulary minus the forbidden headers. A
 /// `context` block stands at the probe level, never inside the implicit
 /// `page` the bare page-level steps wrap into.
-pub const PROBE_LEVEL: [&str; 11] = [
+pub const PROBE_LEVEL: [&str; 12] = [
+    "allow-hosts",
     "import",
     "context",
     "page",
@@ -38,22 +39,81 @@ pub const PROBE_LEVEL: [&str; 11] = [
     "print",
 ];
 
+/// Where a segment's leading `allow-hosts` nodes end, as a byte offset
+/// (0 when it leads with none): the part of a segment of bare page
+/// steps that [`wrap`] keeps at the probe level, so that the hosts are
+/// fixed before any step.
+///
+/// # Errors
+///
+/// A sentence when an `allow-hosts` stands at the top level after
+/// another node.
+pub fn leading_allow_hosts(segment: &str) -> Result<usize, String> {
+    let mut parser = kdlith_parse::Parser::new(segment);
+    let mut depth = 0_usize;
+    let mut end = 0_usize;
+    let mut leading = true;
+    let mut current = String::new();
+    while let Ok(Some(event)) = parser.next_event() {
+        match event.item {
+            kdlith_parse::Event::Node { name, .. } => {
+                if depth == 0 {
+                    current = name.to_string();
+                    if current != "allow-hosts" {
+                        leading = false;
+                    } else if !leading {
+                        return Err(
+                            "`allow-hosts` leads a segment: it fixes the hosts before any step"
+                                .to_owned(),
+                        );
+                    }
+                }
+                depth += 1;
+            }
+            kdlith_parse::Event::End => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && leading && current == "allow-hosts" {
+                    end = event.span.end as usize;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(end.min(segment.len()))
+}
+
 /// Wrap one segment's text as the body of the implicit probe the
 /// session owns. Every session binding becomes a header `param`, so the
 /// scope checker sees the names as bound (use-before-binding and
 /// rebinding across commands are its refusals), and a segment of bare
 /// page-level steps runs inside the session's default `page`.
-pub fn wrap(segment: &str, bindings: &[String], implicit_page: bool) -> String {
+///
+/// `hoisted` is where the segment's leading `allow-hosts` nodes end
+/// ([`leading_allow_hosts`]): with an implicit page they stay at the
+/// probe level and the page opens on their last line, so every line of
+/// the segment keeps its place below the wrapper's header.
+pub fn wrap(segment: &str, bindings: &[String], implicit_page: bool, hoisted: usize) -> String {
     let mut text = String::from("probe \"session\" {\n");
     for name in bindings {
         text.push_str("    param \"");
         text.push_str(name);
         text.push_str("\"\n");
     }
-    let body = if implicit_page {
-        format!("    page \"main\" {{\n{segment}\n    }}\n")
-    } else {
-        format!("{segment}\n")
+    // An offset that is no character boundary hoists nothing: the
+    // `allow-hosts` then stands inside the page, which vet refuses.
+    let body = match (implicit_page, segment.get(..hoisted)) {
+        (true, Some(head)) if hoisted > 0 => {
+            // The page opens where the last hoisted node ends; its line
+            // break moves inside the page's brace.
+            let kept = head.trim_end();
+            let between = &head[kept.len()..];
+            let kept = kept.trim_end_matches(';');
+            let rest = &segment[hoisted..];
+            let rest = rest.strip_prefix(';').unwrap_or(rest);
+            format!("{kept}; page \"main\" {{{between}{rest}\n    }}\n")
+        }
+        (true, _) => format!("    page \"main\" {{\n{segment}\n    }}\n"),
+        (false, _) => format!("{segment}\n"),
     };
     text.push_str(&body);
     text.push('}');

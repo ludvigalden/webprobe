@@ -10,6 +10,7 @@
 # against the class, the host or the filesystem is a valid line here.
 # stream  expectation  [refused=violation|invalid]
 # a segment refused at vet is an invalid result: the wire line is valid
+allow-hosts.ndjson                 valid
 axe-light-refused.ndjson           valid
 axe-toolchain.ndjson               valid
 axe.ndjson                         valid

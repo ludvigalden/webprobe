@@ -165,6 +165,13 @@ object_type! {
 
 object_type! {
     exhaustive;
+    pub struct AllowHosts {
+        "hosts" => hosts: ::std::vec::Vec<Template>,
+    }
+}
+
+object_type! {
+    exhaustive;
     pub struct ImportReq {
         "path" => path: HostPath,
         "namespace" => namespace: ::core::option::Option<Ident>,
@@ -192,5 +199,6 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <Forbiddable as ::kdlith_engine::Shaped>::SHAPE,
     <Forbid as ::kdlith_engine::Shaped>::SHAPE,
     <Har as ::kdlith_engine::Shaped>::SHAPE,
+    <AllowHosts as ::kdlith_engine::Shaped>::SHAPE,
     <ImportReq as ::kdlith_engine::Shaped>::SHAPE,
 ];

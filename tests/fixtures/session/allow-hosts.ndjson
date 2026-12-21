@@ -1,0 +1,10 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"allow-hosts"}
+{"v":1,"id":"fix","type":"run","kdl":"allow-hosts \"{{BASE}}\"\ngoto \"{{BASE}}/\"\ntitle as=t\nexpect \"${t}\" contains \"exec fixture\" label=\"the allowed base opens\""}
+{"v":1,"id":"inherit","type":"run","kdl":"title as=t2\nexpect \"${t2}\" contains \"exec fixture\" label=\"a command naming no hosts runs under the session's\""}
+{"v":1,"id":"slashdash","type":"run","kdl":"/- allow-hosts \"example.org\"\ntitle as=t3\nexpect \"${t3}\" contains \"exec fixture\" label=\"a commented-out allow-hosts changes nothing\""}
+{"v":1,"id":"widen","type":"run","kdl":"allow-hosts \"example.org\"\nexpect \"1\" eq 1"}
+{"v":1,"id":"late","type":"run","kdl":"expect \"1\" eq 1\nallow-hosts \"example.org\""}
+{"v":1,"id":"hop","type":"run","kdl":"goto \"{{BASE}}/hop-host\"\nexpect \"1\" eq 1"}
+{"v":1,"id":"r","type":"reset"}
+{"v":1,"id":"again","type":"run","kdl":"allow-hosts \"example.org\"\nexpect \"1\" eq 1 label=\"after a reset the next command fixes the hosts afresh\""}
+{"v":1,"id":"c9","type":"close"}

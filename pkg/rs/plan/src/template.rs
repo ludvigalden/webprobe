@@ -56,8 +56,10 @@ pub(crate) fn references(text: &str) -> Result<Vec<Reference>, (Code, String)> {
 }
 
 /// The filters a reference may end in: `url` percent-encodes the
-/// rendered value as one URL component.
-pub const FILTERS: [&str; 1] = ["url"];
+/// rendered value as one URL component; `path` does the same for one
+/// path segment and refuses a value that is empty, `.` or `..`, which
+/// would move the address even encoded.
+pub const FILTERS: [&str; 2] = ["url", "path"];
 
 /// A reference body and the filter after its last top-level `|`, if
 /// any. A `|` inside a nested `${…}` field segment is that segment's own.

@@ -187,6 +187,46 @@ pub(crate) enum DownloadWatch {
 }
 
 impl CdpPage {
+    /// The proxy a context opened now takes: the host guard's sink, on
+    /// the full class (chromium) when the launch has no proxy of the
+    /// document's own; `None` without a guard, on light (whose router
+    /// alone guards) and beside a declared proxy (which the router alone
+    /// guards too, so as not to unseat it).
+    ///
+    /// # Errors
+    ///
+    /// A guard on the full class whose sink could not listen: the
+    /// context is not opened unguarded at the network.
+    fn context_proxy(&self) -> Result<Option<(String, String)>, PageError> {
+        let Some(guard) = &self.host_guard else {
+            return Ok(None);
+        };
+        if !self.driver.is_full() || self.driver.launch_proxy() {
+            return Ok(None);
+        }
+        guard.context_proxy().map(Some).ok_or_else(|| {
+            PageError::Backend(Error::Protocol(
+                "the allow-hosts sink could not listen on loopback".into(),
+            ))
+        })
+    }
+
+    /// Refuses the browser's own default context (a persistent
+    /// profile's) under a host guard on the full class: no proxy of the
+    /// guard's can be given to a context webprobe does not create, and
+    /// the router alone would leave a worker's or a socket's request
+    /// free.
+    fn shared_profile_guarded(&self) -> Result<(), PageError> {
+        if self.host_guard.is_some() && self.driver.is_full() && !self.driver.launch_proxy() {
+            return Err(PageError::Backend(Error::Protocol(
+                "allow-hosts cannot guard a persistent profile's context: webprobe gives its \
+                 network no proxy"
+                    .into(),
+            )));
+        }
+        Ok(())
+    }
+
     /// Open the run's next browser context: the jar and storage
     /// partition belong to the context, never to the run. One context
     /// at a time — a context opened while another is live is refused —
@@ -199,9 +239,11 @@ impl CdpPage {
             )));
         }
         let id = if self.shared_profile {
+            self.shared_profile_guarded()?;
             None
         } else {
-            Some(self.driver.create_context().map_err(backend)?)
+            let proxy = self.context_proxy()?;
+            Some(self.driver.create_context(proxy).map_err(backend)?)
         };
         let policy = self.pending_policy.clone();
         self.contexts.push(ContextState::new(None, id, policy));
@@ -251,9 +293,11 @@ impl CdpPage {
             // A persistent-profile run shares the browser's own default
             // context only; a named context beside it is its own.
             let id = if page.shared_profile && name.is_none() {
+                page.shared_profile_guarded()?;
                 None
             } else {
-                Some(page.driver.create_context().map_err(backend)?)
+                let proxy = page.context_proxy()?;
+                Some(page.driver.create_context(proxy).map_err(backend)?)
             };
             page.contexts
                 .push(ContextState::new(name, id, policy.clone()));
@@ -458,8 +502,11 @@ impl CdpPage {
                 // A proxy credential rides the Fetch domain's auth
                 // handling, which pauses every request for the router
                 // to continue, so a run with one always routes.
-                routes: (!context.routes.lock().unwrap().is_empty() || self.proxy_auth.is_some())
-                    .then(|| Arc::clone(&context.routes)),
+                // So does a host guard, which judges every request.
+                routes: (!context.routes.lock().unwrap().is_empty()
+                    || self.proxy_auth.is_some()
+                    || self.host_guard.is_some())
+                .then(|| Arc::clone(&context.routes)),
                 viewport: context.viewport.clone(),
                 policy: context.policy.clone(),
                 identity: context.policy.identity.as_ref().map(|identity| {
@@ -474,6 +521,7 @@ impl CdpPage {
                     identity_param(identity, own)
                 }),
                 proxy_auth: self.proxy_auth.clone(),
+                host_guard: self.host_guard.clone(),
                 webdriver_patch: !webprobe_solver::automation_reported(
                     self.solver.as_ref().map(webprobe_solver::Solver::launch),
                 ),
@@ -876,7 +924,12 @@ impl CdpPage {
             return Ok(());
         };
         let rules = Arc::clone(&context.routes);
-        arm_routes_on(&session, rules, self.proxy_auth.is_some())
+        arm_routes_on(
+            &session,
+            rules,
+            self.proxy_auth.is_some(),
+            self.host_guard.clone(),
+        )
     }
 
     /// Apply the current context's extra headers to the current page's
@@ -1548,7 +1601,11 @@ impl CdpPage {
 /// The router thread: answers every paused request of one page's session
 /// by the rules it shares with the driver. It ends with the transport,
 /// like every subscriber.
-fn spawn_router(session: Session, rules: Arc<Mutex<Vec<RouteRule>>>) {
+fn spawn_router(
+    session: Session,
+    rules: Arc<Mutex<Vec<RouteRule>>>,
+    guard: Option<Arc<crate::hostguard::HostGuard>>,
+) {
     // Subscribed before the thread runs: a page released from a start
     // pause can pause its first request before a late subscriber exists.
     let paused = session.subscribe("Fetch.requestPaused");
@@ -1572,6 +1629,23 @@ fn spawn_router(session: Session, rules: Arc<Mutex<Vec<RouteRule>>>) {
                 .pointer("/request/method")
                 .and_then(Json::as_str)
                 .unwrap_or_default();
+            // The host guard judges first, whatever a rule would answer:
+            // a request to a host it does not allow, a redirect hop
+            // included, is failed before it is sent, and never fulfilled.
+            if let Some(guard) = &guard {
+                let kind = event
+                    .params
+                    .get("resourceType")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                if !guard.judge(url, kind) {
+                    let _ = session.call(
+                        "Fetch.failRequest",
+                        json!({ "requestId": id, "errorReason": "BlockedByClient" }),
+                    );
+                    continue;
+                }
+            }
             // The latest rule that matches wins, so a later `route` for
             // the same pattern replaces the answer an earlier one gave.
             let matched = rules
@@ -1869,6 +1943,8 @@ pub(crate) struct PageSetup {
     identity: Option<Json>,
     /// The credential the proxy's challenge is answered with.
     proxy_auth: Option<Arc<crate::page::ProxyCredentials>>,
+    /// The `allow-hosts` guard every request is judged by.
+    host_guard: Option<Arc<crate::hostguard::HostGuard>>,
     /// Whether every document of the page answers `undefined` to
     /// `navigator.webdriver`: so unless the browser reports itself as automation.
     webdriver_patch: bool,
@@ -1901,7 +1977,12 @@ pub(crate) fn prepare(
         spawn_proxy_auth(session.clone(), Arc::clone(auth));
     }
     if let Some(rules) = &setup.routes {
-        arm_routes_on(session, Arc::clone(rules), setup.proxy_auth.is_some())?;
+        arm_routes_on(
+            session,
+            Arc::clone(rules),
+            setup.proxy_auth.is_some(),
+            setup.host_guard.clone(),
+        )?;
     }
     if let Some((width, height, dpr)) = &setup.viewport {
         viewport_on(session, *width, *height, dpr.as_deref())?;
@@ -1924,7 +2005,9 @@ pub(crate) fn prepare(
         let params = crate::protocol::security::SetIgnoreCertificateErrorsParams { ignore: true };
         session.command(&params).map_err(backend)?;
     }
-    if setup.policy.blocks_service_workers() {
+    // Under a host guard a service worker never answers the page: its
+    // own requests are the context's, which the sink holds.
+    if setup.policy.blocks_service_workers() || setup.host_guard.is_some() {
         let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
         session.command(&params).map_err(backend)?;
     }
@@ -1977,9 +2060,13 @@ pub(crate) fn prepare_paused(
     if let Some(rules) = &setup.routes {
         commands.push((
             "Fetch.enable",
-            routes_param(rules, setup.proxy_auth.is_some()),
+            routes_param(
+                rules,
+                setup.proxy_auth.is_some(),
+                setup.host_guard.is_some(),
+            ),
         ));
-        spawn_router(session.clone(), Arc::clone(rules));
+        spawn_router(session.clone(), Arc::clone(rules), setup.host_guard.clone());
     }
     if let Some(identity) = &setup.identity {
         watch_workers(session, identity.clone());
@@ -1998,7 +2085,9 @@ pub(crate) fn prepare_paused(
             json!({ "ignore": true }),
         ));
     }
-    if setup.policy.blocks_service_workers() {
+    // Under a host guard a service worker never answers the page: its
+    // own requests are the context's, which the sink holds.
+    if setup.policy.blocks_service_workers() || setup.host_guard.is_some() {
         commands.push(("Network.setBypassServiceWorker", json!({ "bypass": true })));
     }
     let watches = crate::waits::watches_deferred(session);
@@ -2029,15 +2118,16 @@ fn arm_routes_on(
     session: &Session,
     rules: Arc<Mutex<Vec<RouteRule>>>,
     auth: bool,
+    guard: Option<Arc<crate::hostguard::HostGuard>>,
 ) -> Result<(), PageError> {
     session
-        .call("Fetch.enable", routes_param(&rules, auth))
+        .call("Fetch.enable", routes_param(&rules, auth, guard.is_some()))
         .map_err(backend)?;
-    spawn_router(session.clone(), rules);
+    spawn_router(session.clone(), rules, guard);
     Ok(())
 }
 
-fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool) -> Json {
+fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool, guarded: bool) -> Json {
     let mut patterns: Vec<Json> = rules
         .lock()
         .unwrap()
@@ -2049,9 +2139,10 @@ fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool) -> Json {
             })
         })
         .collect();
-    if auth {
+    if auth || guarded {
         // Auth handling pauses what a pattern matches: every request,
-        // which the router continues unless a rule answers it.
+        // which the router continues unless a rule answers it. A host
+        // guard judges every request, so it pauses them all too.
         patterns.push(json!({ "urlPattern": "*", "requestStage": "Request" }));
     }
     json!({ "patterns": patterns, "handleAuthRequests": auth })

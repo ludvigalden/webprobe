@@ -845,6 +845,10 @@ fn render(text: &str, known: &Known) -> Result<String, String> {
         match reference.filter {
             None => out.push_str(&value),
             Some("url") => out.push_str(&webprobe_report::url_encode(&value)),
+            Some("path") => match webprobe_report::path_segment(&value) {
+                Some(segment) => out.push_str(&segment),
+                None => return Err(written.to_owned()),
+            },
             Some(_) => return Err(written.to_owned()),
         }
         at = reference.close;

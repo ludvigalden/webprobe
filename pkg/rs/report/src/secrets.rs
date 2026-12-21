@@ -657,6 +657,18 @@ pub fn url_encode(value: &str) -> String {
     out
 }
 
+/// One URL path segment of `value`, as the `${…|path}` filter renders
+/// it: [`url_encode`]'s bytes (so `/`, `\\`, `@`, `?`, `#` and `%` are
+/// encoded and cannot move the address, and an encoded secret is the
+/// registered form), or `None` for a value that is empty, `.` or `..`.
+/// Those three would still change the path once placed: an empty
+/// segment joins its neighbours, and a browser resolves `.` and `..`
+/// (and their percent-encoded spellings) as dot segments that climb.
+#[must_use]
+pub fn path_segment(value: &str) -> Option<String> {
+    (!matches!(value, "" | "." | "..")).then(|| url_encode(value))
+}
+
 /// Standard base64, with padding.
 fn base64(value: &str) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

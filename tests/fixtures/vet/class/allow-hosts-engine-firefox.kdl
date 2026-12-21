@@ -1,0 +1,7 @@
+probe "allow-hosts-engine-firefox" {
+    allow-hosts "a.test"
+    page {
+        goto "https://a.test/"
+        expect "1" eq 1
+    }
+}

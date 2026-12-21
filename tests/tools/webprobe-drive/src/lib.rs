@@ -248,6 +248,7 @@ pub fn run() -> ExitCode {
                 .unwrap_or("exec.html")
                 .to_owned(),
             redirect: row.options.iter().any(|o| o == "redirect=1"),
+            hops: row.options.iter().any(|o| o == "hops=1"),
             elisions: row
                 .options
                 .iter()
@@ -613,6 +614,8 @@ struct Case {
     page: String,
     /// Serve the form-POST redirect pair instead of a static page.
     redirect: bool,
+    /// Serve the page with the two `allow-hosts` hops beside it.
+    hops: bool,
     /// Elision counts the summary must record, `key:count` pairs.
     elisions: Vec<(String, i64)>,
     /// Limitation spellings the summary must declare.
@@ -1155,6 +1158,73 @@ impl Page {
         })
     }
 
+    /// The page on every path but two hops, which the `allow-hosts`
+    /// rows follow: `/hop-host` answers a 302 to the other loopback
+    /// spelling (another host on the same port) and `/hop-private` a 302
+    /// to a private address. Each connection's request line is read, so
+    /// this server is the hop rows' alone.
+    fn serve_hops(path: &Path) -> Result<Self, String> {
+        let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let listener =
+            TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("a loopback port: {e}"))?;
+        let port = listener
+            .local_addr()
+            .map_err(|e| format!("the port: {e}"))?
+            .port();
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| format!("the listener: {e}"))?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            while !flag.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                        let mut stream = stream;
+                        let mut chunk = [0u8; 2048];
+                        let read = stream.read(&mut chunk).unwrap_or(0);
+                        let line = String::from_utf8_lossy(&chunk[..read]);
+                        let target = line.split_whitespace().nth(1).unwrap_or_default();
+                        let hop = if target.starts_with("/hop-host") {
+                            Some(format!("http://localhost:{port}/landed"))
+                        } else if target.starts_with("/hop-private") {
+                            Some("http://10.255.255.1/landed".to_owned())
+                        } else {
+                            None
+                        };
+                        let head = match &hop {
+                            Some(to) => format!(
+                                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\
+                                 Connection: close\r\n\r\n"
+                            ),
+                            None => format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \
+                                 {}\r\nConnection: close\r\n\r\n",
+                                bytes.len()
+                            ),
+                        };
+                        let _ = stream.write_all(head.as_bytes());
+                        if hop.is_none() {
+                            let _ = stream.write_all(&bytes);
+                        }
+                        let _ = stream.flush();
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(20));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Ok(Self {
+            url: format!("http://127.0.0.1:{port}/"),
+            stop,
+            thread: Some(thread),
+        })
+    }
+
     /// The form-POST redirect server: the fixture form page on every
     /// GET, and a 303 to the landing page for the form's POST, the
     /// answer held `COMMIT_DELAY` so a wait polling across the redirect
@@ -1409,6 +1479,9 @@ impl Drop for Page {
 fn served(fixtures: &Path, case: &Case) -> Result<Page, String> {
     if case.secure_page {
         return Page::serve_secure();
+    }
+    if case.hops {
+        return Page::serve_hops(&fixtures.join(&case.page));
     }
     if case.redirect {
         return Page::serve_redirect(

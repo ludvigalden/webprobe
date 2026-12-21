@@ -1,0 +1,12 @@
+// `|path` refuses `..` (and `.` and the empty value): percent-encoding
+// leaves dots alone and a browser treats `%2e%2e` as `..`, so the slot
+// would climb out of `/docs/`. The step fails before any request.
+probe "exec-path-dot-segment" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        let title ".."
+        goto "/docs/${title|path}"
+        expect "1" eq 1
+    }
+}

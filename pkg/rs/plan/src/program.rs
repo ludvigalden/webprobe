@@ -1270,6 +1270,11 @@ pub struct Program {
     /// The `har` header: capture the run's browser traffic as one HAR
     /// file in the run tree's `net/`. Off unless written.
     pub har: bool,
+    /// The `allow-hosts` header's entries as written, each rendered and
+    /// judged as a [`crate::hosts::HostPattern`] before the first page:
+    /// every request a page of the run makes goes only to them. Empty
+    /// where the header is not written, and then nothing is judged.
+    pub allow_hosts: Vec<String>,
     /// The header's `timeout step-ms`: the bound of a browser or `http`
     /// step that names no `timeout-ms` of its own. Audit and provider
     /// steps keep their own defaults.
@@ -1433,6 +1438,7 @@ const STRUCTURAL: &[&str] = &[
     "reserve",
     "forbid",
     "har",
+    "allow-hosts",
     "import",
     // Process and context options.
     "persistent-profile",
@@ -1588,6 +1594,8 @@ pub(crate) fn build(
         params,
         guards,
         har,
+        // The caller sets the header's `allow-hosts` entries.
+        allow_hosts: Vec::new(),
         step_timeout_ms,
         capture_storage,
         process,
