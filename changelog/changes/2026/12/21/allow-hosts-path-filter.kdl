@@ -1,0 +1,21 @@
+change allow-hosts-path-filter {
+    summary "Add allow-hosts to guard the hosts a page reaches, and the path filter"
+    category added
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" "pkg/rs/vet" \
+            "pkg/rs/webprobe-kdl" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "bb384c030b785b16fc4627b0682837b48cb7359e"
+    detail """
+        ${name|path} encodes a value as one path segment and refuses an empty value, . \
+        and .., so a slot cannot add a segment, climb out of one or name a user or \
+        host. The header allow-hosts names the only hosts a page may reach: the CDP \
+        router fails every other request before it is sent, redirect hops included, a \
+        refused document request failing on guard/allow-hosts and refused subresources \
+        warning, each named by its origin alone; on the full class every context \
+        opened under it also takes a proxy that goes nowhere but to the allowed hosts, \
+        so a worker's, a socket's, a frame's or a popup's request fails at the \
+        network. A literal entry that is no host pattern or origin is refused \
+        allow-hosts-pattern. A session segment may lead with allow-hosts; the first \
+        command fixes the session's list until a reset.
+        """
+}
