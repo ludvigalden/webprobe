@@ -1638,7 +1638,12 @@ fn spawn_router(
                     .get("resourceType")
                     .and_then(Json::as_str)
                     .unwrap_or_default();
-                if !guard.judge(url, kind) {
+                let frame = event
+                    .params
+                    .get("frameId")
+                    .and_then(Json::as_str)
+                    .unwrap_or_default();
+                if !guard.judge(url, kind, frame) {
                     let _ = session.call(
                         "Fetch.failRequest",
                         json!({ "requestId": id, "errorReason": "BlockedByClient" }),

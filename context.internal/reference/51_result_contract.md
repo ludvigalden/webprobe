@@ -269,7 +269,7 @@ Exit defaults (`exit.rs:59`), used when the cause has no code:
 Code overrides. Every code not listed takes its exit's default.
 
 - **`error` codes that are retryable (true), decided by the cause:** the cause carries its own flag over the code's.
-  - `navigation-failed`: true for a transport failure and for the HTTP statuses 408, 429 and 5xx; false for any other HTTP status (404, 403, ...), for a document that answered no observable status, and for a history entry that does not exist.
+  - `navigation-failed`: true for a transport failure and for the HTTP statuses 408, 429 and 5xx; false for any other HTTP status (404, 403, ...), for a document that answered no observable status, for a history entry that does not exist, and for a request the document's own `route … abort` blocked. A navigation the `allow-hosts` guard refused is a code of its own, `host-refused`: false.
   - `http-failed`: the same split for an `http` step: true for a transport failure and the statuses 408, 429 and 5xx, false for another status and for a request that could not be built.
   - `source-unavailable`: true when the browser's transport failed reading the body; false when no response was observed, the source watch was not armed, or the body was not decodable.
 - **`infra` codes that are not retryable (false):** the cause persists until someone changes the host or the document.

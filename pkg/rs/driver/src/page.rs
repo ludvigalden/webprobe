@@ -129,6 +129,13 @@ pub enum PageError {
     AxeTruncated(usize),
     #[error("the navigation failed: {0}")]
     NavigationFailed(String),
+    /// The `allow-hosts` guard failed the navigation's own request, or a
+    /// redirect of it: the origin it named.
+    #[error(
+        "allow-hosts refused the navigation: a document request to {0}, a host the document \
+         does not allow"
+    )]
+    HostRefused(String),
     /// A challenge holds the page and the automatic solver stopped at
     /// it: the document asked for was never reached.
     #[error("{0}")]
@@ -1560,6 +1567,9 @@ impl BrowserDriver for CdpPage {
         self.pump_source();
         let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");
+        if let Some(guard) = &self.host_guard {
+            guard.begin_navigation();
+        }
         // The step's own deadline governs the navigation: a browser
         // that answers nothing past it is a timed-out step, not a
         // crashed backend.
@@ -1573,6 +1583,17 @@ impl BrowserDriver for CdpPage {
                 // closed on its own timeout when nothing downloads.
                 if reason == "net::ERR_ABORTED" && self.download.is_some() {
                     return Ok(());
+                }
+                // A refusal of the guard's own is no transport failure:
+                // the same navigation is refused every time.
+                let frame = answered.get("frameId").and_then(Json::as_str);
+                if let Some(origin) = self
+                    .host_guard
+                    .as_ref()
+                    .zip(frame)
+                    .and_then(|(guard, frame)| guard.refused_navigation(frame))
+                {
+                    return Err(PageError::HostRefused(origin));
                 }
                 return Err(PageError::NavigationFailed(reason.to_owned()));
             }

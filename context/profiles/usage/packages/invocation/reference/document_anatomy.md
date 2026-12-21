@@ -75,9 +75,11 @@ It is enforced twice:
 - **The router** judges every request the page's Fetch domain pauses,
   redirect hops included, and fails one to another host before it is
   sent (`BlockedByClient`). A refused document request is a `FAIL` on
-  `guard/allow-hosts` naming its origin (a `goto` it ends also fails
-  `navigation-failed`, so the run exits 3); refused subresources are
-  one warning with their count. A refusal names the origin alone,
+  `guard/allow-hosts` naming its origin; refused subresources are
+  one warning with their count. A `goto` whose own request, or a
+  redirect of it, was refused also fails `host-refused` (exit 3),
+  naming the host, and the verdict is not retryable: the same
+  navigation is refused every time. A refusal names the origin alone,
   never the path or query, which may carry what a page tried to send.
 - **The network**, on the full class: every browser context opened
   under the list takes a proxy that goes nowhere (a loopback listener
@@ -624,7 +626,8 @@ This holds for every verb that takes `optional`:
   (`locator-zero`, `locator-ambiguous`), or a read whose element lacks
   the attribute or value it asks for;
 - navigation: a `goto`, `reload`, `back` or `forward` that fails
-  (`navigation-failed`);
+  (`navigation-failed`, or `host-refused` where `allow-hosts` refused
+  it, whose guard check still fails);
 - waits: a condition that does not hold within its bound
   (`step-timeout`);
 - `http`: an answer outside 2xx without `capture=#true`
