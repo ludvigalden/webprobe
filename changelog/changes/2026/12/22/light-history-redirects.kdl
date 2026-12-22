@@ -1,0 +1,7 @@
+change light-history-redirects {
+    summary "`back` and `forward` follow a redirect on the light class"
+    category fixed
+    impact public
+    touches "pkg/rs/driver" "tests/tools/webprobe-drive"
+    commit "1f50c555636e57d501efedbf13683f91a7ef2d30"
+}

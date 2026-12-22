@@ -1,0 +1,11 @@
+change operand-invalid-code {
+    summary "Report an operand a check cannot compare as `operand-invalid`"
+    category changed
+    impact public
+    touches "context" "pkg/rs/report" "tools/webprobe"
+    commit "00dad86b66c4a99379f72e98b18e5a4fef0a846e"
+    detail """
+        Text where a number is needed, or no list where one is, was reported as \
+        `unset-variable`. The exit code is unchanged.
+        """
+}
