@@ -197,6 +197,13 @@ fn report(a: &Captured, b: &Captured) -> VerdictRecord {
                 right.capture_sha256.as_deref().unwrap_or("-")
             ));
         }
+        if left.file_sha256 != right.file_sha256 {
+            deltas.push(format!(
+                "file sha256 {} → {}",
+                left.file_sha256.as_deref().unwrap_or("-"),
+                right.file_sha256.as_deref().unwrap_or("-")
+            ));
+        }
         if left.expected != right.expected {
             deltas.push(format!(
                 "expected {} → {}",

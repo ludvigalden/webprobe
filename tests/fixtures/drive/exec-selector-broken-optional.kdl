@@ -1,0 +1,10 @@
+// See selector-broken: `optional` does not absorb it.
+probe "selector-broken-optional" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=[[[" as=seen optional=#true
+        expect "${seen}" eq "never"
+    }
+}

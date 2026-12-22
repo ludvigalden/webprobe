@@ -151,7 +151,8 @@ carries `kind`, `path`, `rel`, `sha256`, `bytes` and, where known,
 `media_type`; a `download` artifact adds `url` and `suggested_name`
 (null on the light class, which gets no download events). `webprobe
 diff` compares saved captures by sha256 and prints
-`capture sha256 A -> B` for a changed one.
+`capture sha256 A -> B` for a changed one, and `file sha256 A -> B` for a
+screenshot, a download or a cookie jar whose bytes changed.
 
 ## `show=`
 

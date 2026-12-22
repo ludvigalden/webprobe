@@ -1,0 +1,14 @@
+probe "field-argument" {
+    page {
+        goto "https://a.test/"
+        list "css=li" as=rows {
+            field "name" text of="css=b"
+            field "price" text "css=.price"
+            field "link" attr
+            field "to" attr "href"
+            field "color" style
+            field "ink" style "color"
+        }
+        expect "${rows}" count-eq 3
+    }
+}

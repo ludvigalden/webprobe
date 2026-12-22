@@ -234,6 +234,8 @@ codes! {
         "an `allow-hosts` entry that is no host pattern or origin, or more entries than the header holds";
     OperandLocator => "operand-locator",
         "a check or condition whose actual operand is a literal locator, which it would compare as text";
+    FieldArgument => "field-argument",
+        "a `field` of a `list` with an argument its kind does not read, or an `attr` without its attribute's name";
 }
 
 impl fmt::Display for Code {

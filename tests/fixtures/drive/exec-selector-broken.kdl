@@ -1,0 +1,13 @@
+// A selector the page cannot parse is the document's mistake: no fault
+// of the machine, and nothing `optional` absorbs.
+probe "selector-broken" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=option" as=rows {
+            field "name" text of="css=b:("
+        }
+        expect "${rows}" count-eq 2
+    }
+}

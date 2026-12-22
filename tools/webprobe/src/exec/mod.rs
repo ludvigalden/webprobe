@@ -2591,10 +2591,14 @@ impl Interp<'_, '_> {
                     Ok(expected) => expected,
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
+                let mut seen = String::new();
                 loop {
                     let held = match self.driver.page_url() {
                         Ok(url) => Ok(compare(
-                            &Scalar::Str(url.clone()),
+                            &Scalar::Str({
+                                seen.clone_from(&url);
+                                url
+                            }),
                             *op,
                             &Scalar::Str(expected.clone()),
                             None,
@@ -2612,7 +2616,10 @@ impl Interp<'_, '_> {
                     }
                     if started.elapsed() >= timeout {
                         break Err(PageError::TimedOut(
-                            "the url comparison".to_owned(),
+                            format!(
+                                "a url that `{} {expected}` (the last was {seen})",
+                                op_spelling(*op)
+                            ),
                             timeout.as_millis() as u64,
                         ));
                     }
@@ -6852,6 +6859,18 @@ impl Interp<'_, '_> {
                 step_error(&error).unwrap_or((Code::DriverCapabilityRefused, error.to_string()));
             return self.error_flow(detail, info, code, message);
         }
+        // A selector the page cannot parse is the document's mistake, not
+        // something sometimes absent: `optional` never absorbs it.
+        if matches!(
+            error,
+            PageError::Backend(webprobe_driver::Error::Selector(_))
+        ) {
+            let strict = Info {
+                optional: false,
+                ..info.clone()
+            };
+            return self.error_flow(detail, &strict, Code::OperandInvalid, error.to_string());
+        }
         // A challenge the solver stopped at is never an `optional` miss,
         // and it is final: the document asked for was not reached, and a
         // re-run would only spend again on the same site.
@@ -8282,6 +8301,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::TimedOut(_, _) | PageError::Silent(_) | PageError::Busy(_) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,
+        PageError::Backend(webprobe_driver::Error::Selector(_)) => Code::OperandInvalid,
         PageError::Backend(_) => return None,
         PageError::KeyUnknown(chord) => {
             return Some((

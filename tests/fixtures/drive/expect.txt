@@ -1291,3 +1291,11 @@ exec-download-twice-light mode=exec doc=download-twice page=save-paused.html exi
 exec-download-twice-full mode=exec doc=download-twice page=save-paused.html class=full exit=0 hops=1
 exec-acts-told-light mode=exec doc=acts-told page=aims.html exit=0 stdout=maxlength elisions=optional_misses:1
 exec-acts-told-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=maxlength elisions=optional_misses:1
+exec-selector-broken-light mode=exec doc=selector-broken page=aims.html exit=3 codes=operand-invalid hops=1
+exec-selector-broken-full mode=exec doc=selector-broken page=aims.html class=full exit=3 codes=operand-invalid hops=1
+exec-selector-broken-optional-light mode=exec doc=selector-broken-optional page=aims.html exit=3 codes=operand-invalid hops=1
+exec-selector-broken-optional-full mode=exec doc=selector-broken-optional page=aims.html class=full exit=3 codes=operand-invalid hops=1
+exec-list-shown-light mode=exec doc=list-shown page=aims.html exit=0 stdout=[{"plan":"Free","id":"free"}, hops=1
+exec-list-shown-full mode=exec doc=list-shown page=aims.html class=full exit=0 stdout=[{"plan":"Free","id":"free"}, hops=1
+exec-wait-url-late-light mode=exec doc=wait-url-late page=aims.html exit=3 codes=step-timeout stdout=/here) hops=1
+exec-wait-url-late-full mode=exec doc=wait-url-late page=aims.html class=full exit=3 codes=step-timeout stdout=/here) hops=1

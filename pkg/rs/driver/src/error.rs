@@ -24,6 +24,9 @@ pub enum Error {
     /// The protocol answered, but not with something usable.
     #[error("the protocol: {0}")]
     Protocol(String),
+    /// The page's own CSS parser refused a selector of the document's.
+    #[error("the css of a locator is no selector: {0}")]
+    Selector(String),
     /// Teardown could not finish what it owed (for instance the child
     /// could not be reaped).
     #[error("the teardown: {0}")]

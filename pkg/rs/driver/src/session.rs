@@ -83,6 +83,14 @@ impl Session {
             ..EvaluateParams::default()
         };
         let returned = self.command(&params)?;
+        let thrown = returned
+            .pointer("/exceptionDetails/exception/description")
+            .and_then(Value::as_str)
+            .and_then(|thrown| thrown.strip_prefix("SyntaxError: "));
+        if let Some(thrown) = thrown {
+            let first = thrown.lines().next().unwrap_or_default();
+            return Err(Error::Selector(first.to_owned()));
+        }
         Ok(returned
             .get("result")
             .and_then(|result| result.get("value"))

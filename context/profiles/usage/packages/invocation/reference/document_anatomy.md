@@ -36,6 +36,27 @@ fragment accept-terms {
 }
 ```
 
+A fragment that needs a value takes it as an input, and what it captures
+is read under the name of the `include`:
+
+```kdl
+include auth.sign-in as=signed {
+    input user "${user}"
+}
+expect "${signed.greeting}" contains "${user}"
+```
+
+An `else` stands inside its `if`, after the steps of the other branch:
+
+```kdl
+if "${status}" eq "open" {
+    click "css=#order"
+    else {
+        print "closed"
+    }
+}
+```
+
 ## Header items
 
 | Item                                                  | Meaning                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -56,6 +77,10 @@ fragment accept-terms {
 | `reserve memory-mib= cores=`                          | raises the lease reservation above the class default (never lowers it)                                                                                                                                                                                                                                                                                                                                       |
 | `serve "<dir>" as=<var>`                              | serves a static directory for the run on a port webprobe chooses                                                                                                                                                                                                                                                                                                                                             |
 | `serve command="<exe>" [health="<path>"] as=<var>`    | spawns an executable under the document root instead: env-cleared behind the provider allowlist, the derived port injected as `WEBPROBE_SERVE_PORT`, killed when the run ends; `health=` polls a path until it answers 2xx (bounded, the first-healthy duration recorded) — a command that dies or never turns healthy ends the run as infrastructure exit 4                                                 |
+
+`console=fail` trips on what the page writes with `console.error`. A
+script or picture that fails to load is the browser's own line and not
+the page's: the guard passes it over, and a `console` read holds it.
 
 `allow-hosts` names the only hosts a page of the run may send a
 request to: a host (`en.wikipedia.org`), a host with one more label
@@ -564,6 +589,19 @@ script that sets `location`. Where the page first does something of its
 own, as a `fetch` before it moves on, wait for what the next page shows
 (`wait-url`, `wait-text`). On firefox and webkit always do.
 
+A `download` block holds the step that starts the file:
+
+```kdl
+download as=report show=path {
+    click "css=#export"
+}
+```
+
+Each file is kept under its own name in the run's `downloads` folder, a
+second `report.pdf` as `report (1).pdf`. On the light class a link whose
+server answers with an attachment leaves an empty page behind: `goto`
+again before reading on.
+
 `check` and `uncheck` read the box before and after: a checkbox or radio
 button, its label, an element that keeps its state in `aria-checked`,
 `aria-pressed`, `aria-selected` or a `checked` property, or an element
@@ -574,7 +612,12 @@ So does a `fill` of an element that holds no text, a button say, or of
 text its type refuses (`abc` in a number field), and a `select` of an
 element that offers no options. A read-only or disabled field is
 `action-no-effect` on the light class, firefox and webkit; chromium sets
-its value by script and the step says that a person could not.
+its value by script and the step says that a person could not. So it is
+with a text longer than the field's `maxlength`, and with a `select` of a
+disabled option. `fill "css=#q" ""` clears a field.
+
+`select "css=#country" "SE"` chooses by the option's value; `by=label`
+by the text a reader sees.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
@@ -691,6 +734,10 @@ optional step would have done meets the page as it is and fails on its
 own terms. Use `optional` for what is genuinely sometimes absent, and
 `forbid optional` for suites that must contain none.
 
+A selector the page's CSS parser refuses (`css=li:(`) is a mistake of the
+document, not a miss: the step ends as `operand-invalid` (exit 3), under
+`optional` too.
+
 ## Checks and comparisons
 
 One comparison form serves `expect`, `if`, `until` and `retry-until`:
@@ -731,6 +778,11 @@ A `list` reads what its `field` children name, `list "css=li" as=rows {
 field "label" text; }`, and each item is a record of them
 (`${rows[0].label}`). Without one it only counts the matches: its items
 hold nothing, so use it with `count-eq` or `${rows.count}`.
+A field reads the item itself, or with `of="css=.price"` the first match
+inside it (`css=` or `testid=`); `field "to" attr "href"` and `field "ink"
+style "color"` name what they read, and the other kinds take nothing more
+(`field-argument`). Where the item has no such element, attribute or
+value the field is the empty string, so check a field that must be there.
 `list` and `count` take `min=<n>`: a result below `n` is the step error
 `capture-below-min` (exit 3), and `min=0` is the same as unset. Put it on
 the `list` or `count` of every extraction (an empty list is otherwise a
@@ -918,6 +970,12 @@ emitted verbatim by the light engine and remapped to `generic` by the
 full one). Porting Playwright-style lookups, whose name matching
 defaults to substring, is covered in the testing profile's
 `migrating_from_playwright.md`.
+
+`css=`, `testid=` and `text=` do not look inside a shadow root; `role=`
+and `label=` do. Inside `in-frame` only `css=`, `testid=` and `text=`
+resolve. The two classes compute an accessible name each in its own way:
+where hidden parts, pictures or line breaks make up a name, `~=` or
+`testid=` holds on both.
 
 ## Variables
 
