@@ -15,6 +15,7 @@ axe-light-refused.ndjson           valid
 axe-toolchain.ndjson               valid
 axe.ndjson                         valid
 cancel-deadline.ndjson             valid
+cancel-goto.ndjson                 valid
 cancel-provider.ndjson             valid
 cancel-wait.ndjson                 valid
 capture-artifacts.ndjson           valid
@@ -69,10 +70,12 @@ interact-steps.ndjson              valid
 interact-trace.ndjson              valid
 journey-full.ndjson                valid
 journey-light.ndjson               valid
+late-error.ndjson                   valid
 late-secret-accepted.ndjson        valid
 late-secret-at-level.ndjson        valid
 late-secret-below-level.ndjson     valid
 # the oversized line is the drive harness's own, inserted before the close; the file's lines are valid
+left-watch.ndjson                   valid
 line-overflow.ndjson               valid
 load-cookies-inline.ndjson         valid
 load-cookies-inline-marker.ndjson  valid

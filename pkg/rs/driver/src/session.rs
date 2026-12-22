@@ -41,6 +41,8 @@ pub struct Session {
     /// The sessions of the page's frames of other sites and of its
     /// workers, which the browser runs apart from it.
     pub(crate) kin: Arc<Mutex<BTreeSet<String>>>,
+    /// Those of them that are frames, and what each is given.
+    pub(crate) frames: Arc<Mutex<Frames>>,
 }
 
 /// The name of the world webprobe's own scripts run in: it shares the
@@ -54,6 +56,14 @@ pub(crate) const WORLD: &str = "webprobe";
 const WORLD_TRIES: usize = 5;
 /// The pause before it is, longer each time.
 const WORLD_PAUSE: Duration = Duration::from_millis(10);
+
+/// The frames of other sites a page holds, and the commands of the page
+/// that reach a frame only on a session of its own, in the order sent.
+#[derive(Default)]
+pub(crate) struct Frames {
+    pub(crate) setup: Vec<(&'static str, Value)>,
+    pub(crate) sessions: BTreeSet<String>,
+}
 
 struct World {
     /// The execution context, until its document goes.
@@ -74,6 +84,7 @@ impl Session {
             target_id,
             routed: Arc::new(AtomicBool::new(false)),
             kin: Arc::default(),
+            frames: Arc::default(),
             world: Arc::new(World {
                 context: Mutex::new(None),
                 mark: format!("webprobe-{}", crate::netcount::own_token()),
@@ -89,6 +100,44 @@ impl Session {
     /// `false` for every later one, whichever clone it asks through.
     pub(crate) fn take_router_seat(&self) -> bool {
         !self.routed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Give a command of the page to its frames of other sites too: those
+    /// that stand, and each that comes. A frame a command fails on is gone,
+    /// or shares its process with one that has it.
+    pub(crate) fn give(&self, method: &'static str, params: &Value) {
+        let mut frames = self.frames.lock().unwrap();
+        if frames.setup.is_empty() {
+            // Scripts of a document run where its page domain is on.
+            frames.setup.push(("Page.enable", json!({})));
+        }
+        // A script adds to those before it, any other command replaces.
+        if method != "Page.addScriptToEvaluateOnNewDocument" {
+            frames.setup.retain(|(given, _)| *given != method);
+        }
+        frames.setup.push((method, params.clone()));
+        for frame in &frames.sessions {
+            let _ = self.transport.send(method, params.clone(), Some(frame));
+        }
+    }
+
+    /// [`Session::call`], for the page's frames of other sites too.
+    pub(crate) fn call_all(&self, method: &'static str, params: Value) -> Result<Value, Error> {
+        self.give(method, &params);
+        self.call(method, params)
+    }
+
+    /// Answer a request that the page, or a frame of another site, waits
+    /// with, where it does.
+    pub(crate) fn answer(
+        &self,
+        event: &crate::transport::Event,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        let from = event.session_id.as_deref().unwrap_or(&self.session_id);
+        self.transport
+            .call(method, params, Some(from), CALL_TIMEOUT)
     }
 
     /// Whether the page told of this event, itself or by a frame of another

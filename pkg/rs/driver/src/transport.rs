@@ -114,6 +114,8 @@ struct Shared {
     redact: Mutex<Option<Redact>>,
     /// The sessions whose page lost its renderer.
     crashed: Mutex<BTreeSet<String>>,
+    /// What ends a wait for a page's answer before its deadline.
+    cancel: Mutex<Option<crate::cancel::Cancel>>,
 }
 
 impl Shared {
@@ -138,14 +140,47 @@ pub struct Transport {
 pub struct Sent {
     id: u64,
     method: String,
+    /// Whether a page is to answer, and not the browser itself.
+    page: bool,
     wait: Receiver<Reply>,
     shared: Arc<Shared>,
 }
 
+/// How long a page has to answer once the run is cancelled: ample for one
+/// that runs, and no wait for one that hangs.
+const CANCELLED_GRACE: Duration = Duration::from_millis(500);
+
 impl Sent {
+    /// The reply, awaited to the deadline, or to shortly after the run is
+    /// cancelled where a page is to give it.
+    fn answer(&self, deadline: Duration) -> Result<Reply, RecvTimeoutError> {
+        let cancel = self.shared.cancel.lock().unwrap().clone();
+        let Some(cancel) = cancel.filter(|_| self.page) else {
+            return self.wait.recv_timeout(deadline);
+        };
+        let slice = Duration::from_millis(50);
+        let mut left = deadline;
+        let mut seen = false;
+        loop {
+            if !seen && cancel.tripped() {
+                seen = true;
+                left = left.min(CANCELLED_GRACE);
+            }
+            let started = Instant::now();
+            match self.wait.recv_timeout(slice.min(left)) {
+                Err(RecvTimeoutError::Timeout) => {}
+                answer => return answer,
+            }
+            left = left.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(RecvTimeoutError::Timeout);
+            }
+        }
+    }
+
     /// The command's reply, within `deadline` from now.
     pub fn wait(self, deadline: Duration) -> Result<Value, Error> {
-        let answer = self.wait.recv_timeout(deadline);
+        let answer = self.answer(deadline);
         self.shared.slots.lock().unwrap().remove(&self.id);
         let method = self.method;
         match answer {
@@ -200,6 +235,7 @@ impl Transport {
             refused: Mutex::new(HashMap::new()),
             redact: Mutex::new(None),
             crashed: Mutex::new(BTreeSet::new()),
+            cancel: Mutex::new(None),
         });
         let watched = Arc::clone(&shared);
         // Joined on every normal close before the grant can be
@@ -213,6 +249,30 @@ impl Transport {
             shared,
             reader: Arc::new(Mutex::new(Some(reader))),
         })
+    }
+
+    /// The next event, within `deadline`, or none once the run is
+    /// cancelled.
+    pub(crate) fn next(
+        &self,
+        events: &Receiver<Event>,
+        deadline: Duration,
+    ) -> Result<Event, RecvTimeoutError> {
+        let cancel = self.shared.cancel.lock().unwrap().clone();
+        let started = Instant::now();
+        loop {
+            let left = deadline.saturating_sub(started.elapsed());
+            match events.recv_timeout(left.min(Duration::from_millis(50))) {
+                Err(RecvTimeoutError::Timeout)
+                    if !left.is_zero() && !cancel.as_ref().is_some_and(|it| it.tripped()) => {}
+                answer => return answer,
+            }
+        }
+    }
+
+    /// Have `cancel` end the wait for a page that does not answer.
+    pub(crate) fn cancel_with(&self, cancel: crate::cancel::Cancel) {
+        *self.shared.cancel.lock().unwrap() = Some(cancel);
     }
 
     /// One command, correlated by id, with its own deadline. A
@@ -287,6 +347,7 @@ impl Transport {
         Ok(Sent {
             id,
             method: method.to_owned(),
+            page: session_id.is_some() || page_proxy.is_some(),
             wait,
             shared: Arc::clone(&self.shared),
         })

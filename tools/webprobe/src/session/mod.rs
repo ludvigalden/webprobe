@@ -873,6 +873,7 @@ fn finish(
     queued_ms: u64,
     started: Instant,
 ) -> Exit {
+    runner.late_guards();
     let shared = runner.shared;
     let class_word = runner.class_word;
     let vault = interrupt::lock(shared).secrets.clone();

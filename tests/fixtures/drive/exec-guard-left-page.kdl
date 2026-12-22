@@ -1,0 +1,17 @@
+// A page the run has left, and never comes back to, still raises.
+probe "guard-left-page" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    wait-cap 1500 reason="the error of the page left comes meanwhile"
+    context {
+        page "left" {
+            goto "/raises-late.html"
+            title as=title
+            expect "${title}" eq "Raises late"
+        }
+        page "other" {
+            wait-at-least 1500 reason="it raises after 600 ms"
+        }
+    }
+}

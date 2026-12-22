@@ -2,7 +2,7 @@
 //! from its own document, a frame of another site, a worker, a socket or a
 //! tab it opens. The browser tells each of these in a place of its own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
@@ -29,8 +29,9 @@ pub(crate) struct RequestWatch {
     session: Session,
     /// The tabs the page opened since.
     tabs: BTreeSet<String>,
-    /// Their sessions, where they have one.
-    heard: BTreeSet<String>,
+    /// The session of each, where it has one, its target, and the request
+    /// for the address it was opened at.
+    heard: BTreeMap<String, (String, Option<String>)>,
     held: Option<Held>,
 }
 
@@ -48,16 +49,14 @@ impl RequestWatch {
             events,
             session: session.clone(),
             tabs: BTreeSet::new(),
-            heard: BTreeSet::new(),
+            heard: BTreeMap::new(),
             held: tabs.then(|| Held::start(session)).transpose()?,
         })
     }
 
-    /// A `popup` block holds and releases the tabs from here on.
-    pub(crate) fn leave_tabs(&self) {
-        if let Some(held) = &self.held {
-            held.ours.store(false, Ordering::Release);
-        }
+    /// How many tabs opened without coming to an address.
+    pub(crate) fn unheard(&self) -> usize {
+        self.tabs.len()
     }
 
     /// The next request of the page that came since the arm.
@@ -70,14 +69,18 @@ impl RequestWatch {
             if event.method == "Target.attachedToTarget" {
                 let opener = said("/targetInfo/openerId");
                 if event.session_id.is_none() && opener == self.session.target_id.as_str() {
-                    self.heard.insert(said("/sessionId"));
+                    let tab = said("/targetInfo/targetId");
+                    self.heard.insert(said("/sessionId"), (tab, None));
                 }
                 continue;
             }
             // Of a tab, the address it goes to and each it is sent on to.
             let tab = event.session_id.as_ref();
-            if tab.is_some_and(|id| self.heard.contains(id)) {
-                if event.method == "Network.requestWillBeSent" && said("/type") == "Document" {
+            if let Some((tab, first)) = tab.and_then(|id| self.heard.get_mut(id)) {
+                let its = event.method == "Network.requestWillBeSent"
+                    && said("/type") == "Document"
+                    && said("/frameId") == *tab;
+                if its && *first.get_or_insert_with(|| said("/requestId")) == said("/requestId") {
                     return Some(Asked {
                         url: said("/request/url"),
                         method: said("/request/method"),
@@ -94,7 +97,7 @@ impl RequestWatch {
                     self.tabs.insert(tab.clone());
                 }
                 let url = said("/targetInfo/url");
-                if self.tabs.contains(&tab) && url.starts_with("http") {
+                if url.starts_with("http") && self.tabs.remove(&tab) {
                     return Some(Asked {
                         url,
                         method: "GET".to_owned(),
@@ -135,8 +138,6 @@ impl Drop for RequestWatch {
 /// told, whoever opened it.
 struct Held {
     session: Session,
-    /// Whether a tab is this watch's to release.
-    ours: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -144,9 +145,8 @@ struct Held {
 impl Held {
     fn start(session: &Session) -> Result<Self, PageError> {
         let events = session.subscribe("Target.attachedToTarget");
-        let ours = Arc::new(AtomicBool::new(true));
         let stop = Arc::new(AtomicBool::new(false));
-        let (page, releases, stopped) = (session.clone(), Arc::clone(&ours), Arc::clone(&stop));
+        let (page, stopped) = (session.clone(), Arc::clone(&stop));
         let thread = std::thread::spawn(move || {
             while !stopped.load(Ordering::Acquire) {
                 let Ok(event) = events.recv_timeout(POLL) else {
@@ -160,14 +160,11 @@ impl Held {
                 if said("/targetInfo/openerId") == Some(page.target_id.as_str()) {
                     let _ = send("Network.enable");
                 }
-                if releases.load(Ordering::Acquire) {
-                    let _ = send("Runtime.runIfWaitingForDebugger");
-                }
+                let _ = send("Runtime.runIfWaitingForDebugger");
             }
         });
         let held = Self {
             session: session.clone(),
-            ours,
             stop,
             thread,
         };
@@ -188,9 +185,7 @@ impl Held {
 
     /// The hold ends before the thread that releases does.
     fn end(self) {
-        if self.ours.load(Ordering::Acquire) {
-            let _ = self.hold(false);
-        }
+        let _ = self.hold(false);
         self.stop.store(true, Ordering::Release);
         let _ = self.thread.join();
     }

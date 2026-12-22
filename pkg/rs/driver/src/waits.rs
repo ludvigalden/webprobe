@@ -190,8 +190,21 @@ impl CdpPage {
                 }
             }
         }
+        // A page the run has left, and may come back to, still raises.
+        for page in self.parked() {
+            for event in page.watch.iter().flat_map(Receiver::try_iter) {
+                if event.session_id.is_some() && page.session.hears(&event) {
+                    events.extend(guard_event(&event));
+                }
+            }
+        }
         events.extend(self.drain_stray_popups());
         events
+    }
+
+    /// Every page the run holds open but does not stand on.
+    fn parked(&self) -> impl Iterator<Item = &crate::context::Parked> {
+        self.contexts.iter().flat_map(|context| &context.parked)
     }
 
     /// Every request URL the page started since the last drain, for the
@@ -213,7 +226,9 @@ impl CdpPage {
         };
         let mut urls = Vec::new();
         while let Ok(event) = inbox.try_recv() {
-            if mine.as_ref().is_some_and(|page| !page.hears(&event)) {
+            let ours = mine.as_ref().is_none_or(|page| page.hears(&event))
+                || self.parked().any(|page| page.session.hears(&event));
+            if !ours {
                 continue;
             }
             if event.params.get("redirectResponse").is_some() {

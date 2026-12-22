@@ -84,7 +84,8 @@ the page's: the guard passes it over, and a `console` read holds it with
 its address on the full class. The light engine writes no such line. On
 the full class the guards and a `console` read hear the page's frames, of
 another site too, and its workers; on light, firefox and webkit only the
-page itself. No guard hears a shared or a service worker.
+page itself. No guard hears a shared or a service worker. A named page
+the run has left is heard until its context closes.
 
 `allow-hosts` names the only hosts a page of the run may send a
 request to: a host (`en.wikipedia.org`), a host with one more label
@@ -175,6 +176,11 @@ client-certificate and browser-profile forms: `client-cert`,
 `service-workers` and
 `ignore-https-errors`; the pass-through opt-ins `identity` and `proxy`
 (below) are context options too. Teardown runs whatever the outcome.
+
+An anonymous `page` closes at its block's end. A `page "name"` stays open:
+a later `page "name"` in the same context comes back to it as it was left,
+whatever page was open between, until `close-page "name"` or the context's
+end.
 
 A jar can be carried between runs as a file under the document root.
 Inside a page `cookies` returns those the page's own address sends, or
@@ -545,7 +551,11 @@ requests whose whole URL the glob matches. `fulfill` answers with
 at most one of the two; `method=` limits the rule to one method. The
 latest rule that matches a request wins, so a later `route` for the
 same pattern replaces an earlier answer, and one page can step an
-endpoint through several mocked outcomes.
+endpoint through several mocked outcomes. A frame of another site is
+routed as the page is, and has its identity, its init scripts, its
+`emulate` and its service-worker stance too; only the context's
+`extra-headers`, which may carry a token, go no further than the frame's
+own document.
 
 `fetch <url> as=<var>` is for a caller that wants the file and not a
 reading: a GET whose body is streamed to the run tree as
@@ -633,8 +643,8 @@ way is given all the time it takes, before the server answers and after. A
 to; so is one on a `goto` inside it, while one on a `click` bounds the
 click alone. On its way is a file that a link, a frame of the page or a
 tab it opened asked for, or that a script of the page began to fetch
-within a second of the step. A file a script fetches later needs a
-`timeout-ms`. Where a server never answers, or a tab it opened stays
+within a second of the step (a stream of events is none). A file a script
+fetches later needs a `timeout-ms`. Where a server never answers, or a tab it opened stays
 empty, only `timeout-ms`, `run-ms` or an interrupt ends the wait.
 
 Each file is kept under its own name in the run's `downloads` folder, a
@@ -858,7 +868,7 @@ its workers, its WebSockets, and the address a tab it opens goes to,
 with each it is sent on to (`type=document`; not what that tab asks for
 next). In an attached browser, whose tabs are left alone, only the
 address the tab comes to stand at is heard, never one that was sent on,
-had no content or was a file. The browser
+had no content or was a file (the record says how many tabs came to none). The browser
 tells of no request a page sends while it is left (a beacon on
 `pagehide`), the block takes none from a shared or a service worker, and
 the light engine tells of no WebSocket and loads no frame (the record

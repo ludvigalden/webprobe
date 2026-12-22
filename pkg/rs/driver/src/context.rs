@@ -92,10 +92,12 @@ pub struct RequestRecord {
 /// while another page is current.
 pub(crate) struct Parked {
     pub(crate) name: Option<String>,
-    session: Session,
+    pub(crate) session: Session,
     frames: Vec<String>,
     pointer: (f64, f64),
-    watch: Vec<Receiver<Event>>,
+    pub(crate) watch: Vec<Receiver<Event>>,
+    console: Vec<Receiver<Event>>,
+    console_lines: Vec<(String, String)>,
     net: Option<crate::waits::NetWatch>,
     net_error: Option<String>,
     /// The parked page's driver sheet and whether its CSS channel is
@@ -433,6 +435,11 @@ impl CdpPage {
                 "a page opened with no context".into(),
             )));
         }
+        // A named page stays current past its block, until another opens.
+        if name.is_some() && self.session.is_some() && self.current_name.as_deref() == name {
+            return Ok(true);
+        }
+        self.park_current_into_context();
         if let Some(name) = name
             && let Some(at) = self.contexts[self.current]
                 .parked
@@ -458,7 +465,7 @@ impl CdpPage {
             self.sync_light_zone()?;
             return Ok(true);
         }
-        if self.session.is_some() || !self.contexts[self.current].parked.is_empty() {
+        if !self.contexts[self.current].parked.is_empty() {
             self.gate(Capability::MultiPageContext)?;
         }
         // A shared-profile run opens its pages in the browser's own
@@ -589,11 +596,27 @@ impl CdpPage {
         self.frames = page.frames;
         self.pointer = page.pointer;
         self.watch = page.watch;
+        self.console = page.console;
+        self.console_lines = page.console_lines;
         self.net = page.net;
         self.net_error = page.net_error;
         self.inspector_sheet = page.sheet;
         self.css_on = page.css_on;
         self.zone = page.zone;
+        self.show_current();
+    }
+
+    /// Bring the re-entered page to the front: the one opened since hides
+    /// it, and a hidden page draws no frame. A person's own browser keeps
+    /// the tab it shows.
+    fn show_current(&self) {
+        if let Some(session) = &self.session
+            && !self.light()
+            && self.driver.owned().is_none()
+        {
+            // A page that is gone says so at its first step.
+            let _ = session.call("Page.bringToFront", json!({}));
+        }
     }
 
     /// Whether the current page, when one is open, is anonymous.
@@ -615,6 +638,8 @@ impl CdpPage {
                 frames: std::mem::take(&mut self.frames),
                 pointer: self.pointer,
                 watch: std::mem::take(&mut self.watch),
+                console: std::mem::take(&mut self.console),
+                console_lines: std::mem::take(&mut self.console_lines),
                 net: self.net.take(),
                 net_error: self.net_error.take(),
                 sheet: self.inspector_sheet.take(),
@@ -1206,14 +1231,14 @@ impl CdpPage {
                 observed.push(format!("media={media}"));
             }
             self.page_mut()?
-                .call("Emulation.setEmulatedMedia", params)
+                .call_all("Emulation.setEmulatedMedia", params)
                 .map_err(backend)?;
             self.next_frame()?;
         }
         if let Some(enabled) = touch {
             self.gate(Capability::EmulationViewport)?;
             self.page_mut()?
-                .call(
+                .call_all(
                     "Emulation.setTouchEmulationEnabled",
                     json!({ "enabled": enabled }),
                 )
@@ -1222,7 +1247,7 @@ impl CdpPage {
         }
         if let Some(disabled) = javascript.map(|enabled| !enabled) {
             self.page_mut()?
-                .call(
+                .call_all(
                     "Emulation.setScriptExecutionDisabled",
                     json!({ "value": disabled }),
                 )
@@ -1231,13 +1256,13 @@ impl CdpPage {
         }
         if let Some(locale) = locale {
             self.page_mut()?
-                .call("Emulation.setLocaleOverride", json!({ "locale": locale }))
+                .call_all("Emulation.setLocaleOverride", json!({ "locale": locale }))
                 .map_err(backend)?;
             observed.push(format!("locale={locale}"));
         }
         if let Some(timezone) = timezone {
             self.page_mut()?
-                .call(
+                .call_all(
                     "Emulation.setTimezoneOverride",
                     json!({ "timezoneId": timezone }),
                 )
@@ -1291,6 +1316,8 @@ impl CdpPage {
             )));
         };
         self.watch_popups()?;
+        // An old watch's end lets the tabs go, which the new one holds.
+        self.request_watch = None;
         self.request_watch = Some(crate::requests::RequestWatch::arm(
             &session,
             // A person's tabs are never held at their start, and a `popup`
@@ -1328,12 +1355,15 @@ impl CdpPage {
                 {
                     continue;
                 }
+                self.unheard_tabs = 0;
                 return Ok(Some(RequestRecord {
                     url: asked.url,
                     method: asked.method,
                 }));
             }
             if started.elapsed() >= window {
+                let owned = self.driver.owned().is_some();
+                self.unheard_tabs = if owned { watch.unheard() } else { 0 };
                 return Ok(None);
             }
             std::thread::sleep(Duration::from_millis(30));
@@ -1681,16 +1711,22 @@ impl CdpPage {
     /// The files its pages saved there that no `download` step took: the
     /// ones still coming are waited for, and ended where the wait is. With them,
     /// why the browser cannot bring the rest.
+    /// Await the armed download no more.
+    pub(crate) fn leave_download(&mut self) {
+        if let Some(DownloadWatch::Attached { .. }) = self.download.take()
+            && let Some(owned) = self.driver.owned()
+        {
+            owned.files().unmark(None);
+        }
+    }
+
     pub(crate) fn settle_files_impl(
         &mut self,
     ) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
         let Some(owned) = self.driver.owned() else {
             return (Vec::new(), None);
         };
-        // A step that failed within a `download` left it waiting.
-        if let Some(DownloadWatch::Attached { .. }) = self.download.take() {
-            owned.files().unmark(None);
-        }
+        self.leave_download();
         let cancel = self.cancel.clone();
         let files = owned.files();
         files.wait(&owned, None, true, || !cancel.tripped());
@@ -2108,6 +2144,7 @@ impl Coming {
                 "Page.frameStoppedLoading",
                 "Page.frameDetached",
                 "Network.requestWillBeSent",
+                "Network.responseReceived",
                 "Network.loadingFinished",
                 "Network.loadingFailed",
                 "Inspector.targetCrashed",
@@ -2168,6 +2205,12 @@ impl Coming {
                 }
                 // A page came, which a click may have been sent on to.
                 "Page.frameNavigated" if own => self.gone(),
+                // Events are no file, and need never end.
+                "Network.responseReceived"
+                    if said("/response/mimeType") == Some("text/event-stream") =>
+                {
+                    self.fetched.remove(said("/requestId").unwrap_or_default());
+                }
                 "Page.frameNavigated" | "Page.frameStoppedLoading" | "Page.frameDetached" => {
                     self.documents.remove(frame);
                 }
@@ -2469,9 +2512,7 @@ fn spawn_router(
     let paused = session.subscribe("Fetch.requestPaused");
     std::thread::spawn(move || {
         while let Ok(event) = paused.recv() {
-            if let Some(theirs) = event.session_id.as_deref()
-                && theirs != session.session_id.as_str()
-            {
+            if !session.hears(&event) {
                 continue;
             }
             let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
@@ -2502,7 +2543,8 @@ fn spawn_router(
                     .and_then(Json::as_str)
                     .unwrap_or_default();
                 if !guard.judge(url, kind, frame) {
-                    let _ = session.call(
+                    let _ = session.answer(
+                        &event,
                         "Fetch.failRequest",
                         json!({ "requestId": id, "errorReason": "BlockedByClient" }),
                     );
@@ -2511,14 +2553,15 @@ fn spawn_router(
             }
             let matched = rule_for(&rules.lock().unwrap(), url, method).cloned();
             let answer = match &matched {
-                None => session.call("Fetch.continueRequest", json!({ "requestId": id })),
+                None => session.answer(&event, "Fetch.continueRequest", json!({ "requestId": id })),
                 Some(rule) => match rule.action {
-                    RouteAction::Abort => session.call(
+                    RouteAction::Abort => session.answer(
+                        &event,
                         "Fetch.failRequest",
                         json!({ "requestId": id, "errorReason": "BlockedByClient" }),
                     ),
                     RouteAction::Continue => {
-                        session.call("Fetch.continueRequest", json!({ "requestId": id }))
+                        session.answer(&event, "Fetch.continueRequest", json!({ "requestId": id }))
                     }
                     RouteAction::Fulfill => {
                         use base64::Engine as _;
@@ -2527,7 +2570,8 @@ fn spawn_router(
                         if let Some(kind) = &rule.content_type {
                             headers.push(json!({ "name": "Content-Type", "value": kind }));
                         }
-                        session.call(
+                        session.answer(
+                            &event,
                             "Fetch.fulfillRequest",
                             json!({
                                 "requestId": id,
@@ -2558,9 +2602,7 @@ fn spawn_proxy_auth(session: Session, credentials: Arc<crate::page::ProxyCredent
     std::thread::spawn(move || {
         let mut answered: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         while let Ok(event) = challenged.recv() {
-            if let Some(theirs) = event.session_id.as_deref()
-                && theirs != session.session_id.as_str()
-            {
+            if !session.hears(&event) {
                 continue;
             }
             let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
@@ -2578,7 +2620,7 @@ fn spawn_proxy_auth(session: Session, credentials: Arc<crate::page::ProxyCredent
             } else {
                 json!({ "requestId": id, "authChallengeResponse": { "response": "Default" } })
             };
-            let _ = session.call("Fetch.continueWithAuth", params);
+            let _ = session.answer(&event, "Fetch.continueWithAuth", params);
         }
     });
 }
@@ -2668,22 +2710,35 @@ fn kin_auto_attach(identity: bool) -> Json {
 
 /// The follower of one page: every frame of another site and every worker
 /// the page (or one of those) starts tells what it does as the page itself
-/// does, a worker gets the declared identity, and each is released. One
+/// does, gets the declared identity and, a frame, what else its page was
+/// given ([`Session::give`]), and is released. One
 /// paused at its start answers nothing until it is released (a service
 /// worker on Chromium 156 never answers its override before), yet takes the
 /// commands sent before the release in order: all go on the wire together,
 /// and are read back after. Each is served on a thread of its own, so a slow
-/// one never holds up another's release. A worker whose override is refused
+/// one never holds up another's release. One whose override is refused
 /// is closed, never left to send a request under the browser's own identity.
 fn follow_kin(session: &Session, identity: Option<Json>) {
     let kin = Arc::clone(&session.kin);
-    let attached = session.subscribe("Target.attachedToTarget");
+    let frames = Arc::clone(&session.frames);
+    let attached = session
+        .transport()
+        .subscribe_all(&["Target.attachedToTarget", "Target.detachedFromTarget"]);
     let transport = session.transport().clone();
+    let page = session.session_id.clone();
     let mut tree: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::from([session.session_id.clone()]);
     std::thread::spawn(move || {
         while let Ok(event) = attached.recv() {
             let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+            if event.method == "Target.detachedFromTarget" {
+                match said("/sessionId") {
+                    Some(gone) if gone == page => return,
+                    Some(gone) => frames.lock().unwrap().sessions.remove(gone),
+                    None => false,
+                };
+                continue;
+            }
             let Some(parent) = event.session_id.as_deref() else {
                 continue;
             };
@@ -2702,14 +2757,20 @@ fn follow_kin(session: &Session, identity: Option<Json>) {
             if own {
                 kin.lock().unwrap().insert(child.to_owned());
             }
+            // What the page has by now goes with the release, and what it
+            // is given from here on is sent to the frame as well.
+            let mut setup = Vec::new();
+            if kind == "iframe" {
+                let mut frames = frames.lock().unwrap();
+                frames.sessions.insert(child.to_owned());
+                setup.clone_from(&frames.setup);
+            }
             let child = child.to_owned();
             let target = said("/targetInfo/targetId").map(str::to_owned);
             let transport = transport.clone();
-            // A frame has its page's.
-            let given = identity.clone().filter(|_| kind != "iframe");
-            let carries = identity.is_some();
+            let given = identity.clone();
             std::thread::spawn(move || {
-                release_kin(&transport, &child, target, given, own, carries);
+                release_kin(&transport, &child, target, given, &setup, own);
             });
         }
     });
@@ -2723,9 +2784,10 @@ fn release_kin(
     child: &str,
     target: Option<String>,
     identity: Option<Json>,
+    setup: &[(&str, Json)],
     own: bool,
-    carries: bool,
 ) {
+    let carries = identity.is_some();
     let timeout = crate::session::CALL_TIMEOUT;
     let id = Some(child);
     let overridden = match identity {
@@ -2744,6 +2806,9 @@ fn release_kin(
     };
     for method in told {
         let _ = transport.send(method, json!({}), id);
+    }
+    for (method, params) in setup {
+        let _ = transport.send(method, params.clone(), id);
     }
     let attach = transport.send("Target.setAutoAttach", kin_auto_attach(carries), id);
     let released = transport.send("Runtime.runIfWaitingForDebugger", json!({}), id);
@@ -2821,6 +2886,21 @@ pub(crate) struct PageSetup {
     webdriver_patch: bool,
 }
 
+/// The scripts a context runs in every document, for the page's frames of
+/// other sites.
+fn give_scripts(session: &Session, setup: &PageSetup) {
+    let patch = setup
+        .webdriver_patch
+        .then_some(crate::challenge::WEBDRIVER_PATCH);
+    let own = setup.init_scripts.iter().map(String::as_str);
+    for source in patch.into_iter().chain(own) {
+        session.give(
+            "Page.addScriptToEvaluateOnNewDocument",
+            &json!({ "source": source }),
+        );
+    }
+}
+
 /// Set a freshly attached page's session up as its context asks, before
 /// any of its documents runs a script; answers the watches it armed.
 pub(crate) fn prepare(
@@ -2828,6 +2908,7 @@ pub(crate) fn prepare(
     setup: &PageSetup,
 ) -> Result<crate::waits::Watches, PageError> {
     let watches = crate::waits::watches(session);
+    give_scripts(session, setup);
     if setup.webdriver_patch {
         crate::geometry::install_init_scripts(
             session,
@@ -2887,8 +2968,9 @@ pub(crate) fn prepare(
             .as_ref()
             .is_some_and(|guard| guard.keeps_hosts())
     {
-        let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
-        session.command(&params).map_err(backend)?;
+        session
+            .call_all("Network.setBypassServiceWorker", json!({ "bypass": true }))
+            .map_err(backend)?;
     }
     Ok(watches)
 }
@@ -2903,6 +2985,7 @@ pub(crate) fn prepare_paused(
     setup: &PageSetup,
 ) -> Result<crate::waits::Watches, PageError> {
     crate::session::answer_dialogs(session, true);
+    give_scripts(session, setup);
     let mut commands: Vec<(&str, Json)> = vec![
         ("Runtime.enable", json!({})),
         ("Page.enable", json!({})),
@@ -2938,14 +3021,13 @@ pub(crate) fn prepare_paused(
         spawn_proxy_auth(session.clone(), Arc::clone(auth));
     }
     if let Some(rules) = &setup.routes {
-        commands.push((
-            "Fetch.enable",
-            routes_param(
-                rules,
-                setup.proxy_auth.is_some(),
-                setup.host_guard.as_deref(),
-            ),
-        ));
+        let params = routes_param(
+            rules,
+            setup.proxy_auth.is_some(),
+            setup.host_guard.as_deref(),
+        );
+        session.give("Fetch.enable", &params);
+        commands.push(("Fetch.enable", params));
         spawn_router(session.clone(), Arc::clone(rules), setup.host_guard.clone());
     }
     if let Some(identity) = &setup.identity {
@@ -2976,7 +3058,9 @@ pub(crate) fn prepare_paused(
             .as_ref()
             .is_some_and(|guard| guard.keeps_hosts())
     {
-        commands.push(("Network.setBypassServiceWorker", json!({ "bypass": true })));
+        let params = json!({ "bypass": true });
+        session.give("Network.setBypassServiceWorker", &params);
+        commands.push(("Network.setBypassServiceWorker", params));
     }
     let watches = crate::waits::watches_deferred(session);
     let transport = session.transport();
@@ -3012,7 +3096,7 @@ fn arm_routes_on(
     // The router first: a live page can pause a request before the
     // answer to the enable is read, and one nobody hears of never ends.
     spawn_router(session.clone(), rules, guard);
-    session.call("Fetch.enable", params).map_err(backend)?;
+    session.call_all("Fetch.enable", params).map_err(backend)?;
     Ok(())
 }
 

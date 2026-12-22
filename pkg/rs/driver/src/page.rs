@@ -285,6 +285,14 @@ pub struct SourceBody {
     pub content_type: Option<String>,
 }
 
+/// A watch that a block arms for its steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Armed {
+    Response,
+    Requests,
+    Download,
+}
+
 /// What the browser said about the download that completed: each field
 /// is `None` where the engine announces no download event.
 #[derive(Clone, Debug, Default)]
@@ -739,6 +747,14 @@ pub trait BrowserDriver {
     }
     /// Whether the document sets the next step's limit itself.
     fn limit_written(&mut self, _written: bool) {}
+    /// End a watch whose block ended before it was read: a later step is
+    /// not to be judged by it.
+    fn disarm(&mut self, _armed: Armed) {}
+    /// How many tabs the last `watch_requests` saw opened without hearing
+    /// where they went.
+    fn unheard_tabs(&self) -> usize {
+        0
+    }
     /// The download that began after the arm: its file, once it is whole. `timeout` is how long nothing may be
     /// coming; a file on its way is given all its time, unless `firm`.
     fn take_download(
@@ -913,6 +929,7 @@ pub struct CdpPage {
     pub(crate) request_watch: Option<crate::requests::RequestWatch>,
     /// The document sets the running step's limit itself.
     pub(crate) limited: bool,
+    pub(crate) unheard_tabs: usize,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// Where downloads arrive, from the first watch on.
@@ -1062,6 +1079,7 @@ impl CdpPage {
             responses: None,
             request_watch: None,
             limited: false,
+            unheard_tabs: 0,
             download: None,
             arrivals: None,
             popup_log: None,
@@ -2239,7 +2257,7 @@ impl CdpPage {
         what: &str,
     ) -> Result<(), PageError> {
         if self.light() || until != LoadState::Load {
-            return await_load(loads, until, timeout, what);
+            return await_load(self.driver.transport(), loads, until, timeout, what);
         }
         let page = self.page_mut()?.clone();
         let started = Instant::now();
@@ -2248,7 +2266,10 @@ impl CdpPage {
         // same id.
         let mut reading = loader.map(str::to_owned);
         loop {
-            let Ok(event) = landing.recv_timeout(timeout.saturating_sub(started.elapsed())) else {
+            let Ok(event) = page
+                .transport()
+                .next(landing, timeout.saturating_sub(started.elapsed()))
+            else {
                 self.unanswered = true;
                 return Err(PageError::TimedOut(
                     what.to_owned(),
@@ -2475,6 +2496,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
+        self.driver.transport().cancel_with(cancel.clone());
         self.cancel = cancel;
     }
 
@@ -2820,7 +2842,7 @@ impl BrowserDriver for CdpPage {
         if ready == "complete" || (state == LoadState::Domcontentloaded && ready != "loading") {
             return Ok(());
         }
-        await_load(&loads, state, timeout, "the load")
+        await_load(self.driver.transport(), &loads, state, timeout, "the load")
     }
 
     fn page_url(&mut self) -> Result<String, PageError> {
@@ -3173,7 +3195,7 @@ impl BrowserDriver for CdpPage {
                 return Ok(true);
             }
             let left = until.saturating_duration_since(Instant::now());
-            match events.recv_timeout(left) {
+            match page.transport().next(&events, left) {
                 Ok(event) => opening.note(&event, &page),
                 // The watch waits for what may be a file.
                 Err(_) => return Ok(self.awaits_file()),
@@ -3823,6 +3845,18 @@ impl BrowserDriver for CdpPage {
         self.limited = written;
     }
 
+    fn disarm(&mut self, armed: Armed) {
+        match armed {
+            Armed::Response => self.responses = None,
+            Armed::Requests => self.request_watch = None,
+            Armed::Download => self.leave_download(),
+        }
+    }
+
+    fn unheard_tabs(&self) -> usize {
+        self.unheard_tabs
+    }
+
     fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
         self.settle_files_impl()
     }
@@ -3873,6 +3907,7 @@ pub(crate) fn deadline(error: Error, what: &str, timeout: Duration) -> PageError
 
 /// Await one load event, naming the state it waited for.
 pub(crate) fn await_load(
+    transport: &crate::transport::Transport,
     loads: &std::sync::mpsc::Receiver<crate::transport::Event>,
     state: LoadState,
     timeout: Duration,
@@ -3890,8 +3925,8 @@ pub(crate) fn await_load(
             )));
         }
     }
-    loads
-        .recv_timeout(timeout)
+    transport
+        .next(loads, timeout)
         .map(|_| ())
         .map_err(|_| PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64))
 }

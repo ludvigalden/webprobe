@@ -488,8 +488,9 @@ impl Secrets {
     /// The marker a number's literal is written as, when the whole
     /// literal is a secret's form. `Err` when the marker would itself
     /// hold a form (a secret named like its value).
-    fn number_marker(&self, literal: &str) -> Result<Option<String>, RedactionFailed> {
-        if !self.numbers(literal) {
+    fn number_marker(&self, literal: &str, page: bool) -> Result<Option<String>, RedactionFailed> {
+        let short = page && self.forms.iter().any(|form| form.text == literal);
+        if !short && !self.numbers(literal) {
             return Ok(None);
         }
         let mut text = literal.to_owned();
@@ -501,7 +502,7 @@ impl Secrets {
         use serde_json::Value;
         match value {
             Value::String(text) => self.redact_marked(text),
-            Value::Number(number) => match self.number_marker(&number.to_string())? {
+            Value::Number(number) => match self.number_marker(&number.to_string(), false)? {
                 Some(marker) => {
                     *value = Value::String(marker);
                     Ok(true)
@@ -554,7 +555,7 @@ impl Secrets {
             let replaced = match kind {
                 Token::Number => match std::str::from_utf8(token)
                     .ok()
-                    .map(|literal| self.number_marker(literal))
+                    .map(|literal| self.number_marker(literal, false))
                     .transpose()?
                     .flatten()
                 {
@@ -869,7 +870,7 @@ fn redact_step(step: &mut Step, secrets: &Secrets) -> Result<(), RedactionFailed
         secrets.redact_text(&mut capture.kind)?;
         secrets.redact_opt(&mut capture.media_type)?;
         if let Some(inline) = &mut capture.inline {
-            redact_value(inline, secrets)?;
+            redact_value(inline, secrets, true)?;
         }
     }
     for artifact in &mut detail.artifacts {
@@ -899,7 +900,7 @@ fn redact_verdict(record: &mut VerdictRecord, secrets: &Secrets) -> Result<(), R
     secrets.redact_text(record.reason_mut())?;
     for (name, value) in record.fields_mut() {
         secrets.redact_text(name)?;
-        redact_value(value, secrets)?;
+        redact_value(value, secrets, false)?;
     }
     for line in record.lines_mut() {
         secrets.redact_text(line)?;
@@ -910,27 +911,29 @@ fn redact_verdict(record: &mut VerdictRecord, secrets: &Secrets) -> Result<(), R
     Ok(())
 }
 
-fn redact_value(value: &mut Value, secrets: &Secrets) -> Result<(), RedactionFailed> {
+/// `page` says that the value is the page's word, whose numbers may be a
+/// piece of a secret however short; webprobe's own only by chance.
+fn redact_value(value: &mut Value, secrets: &Secrets, page: bool) -> Result<(), RedactionFailed> {
     match value {
         Value::Str(text) => secrets.redact_text(text),
         Value::List(items) => items
             .iter_mut()
-            .try_for_each(|item| redact_value(item, secrets)),
+            .try_for_each(|item| redact_value(item, secrets, page)),
         Value::Map(pairs) => pairs.iter_mut().try_for_each(|(name, value)| {
             secrets.redact_text(name)?;
-            redact_value(value, secrets)
+            redact_value(value, secrets, page)
         }),
         // A number whose whole literal is a secret's form is not a
         // number any more: it becomes the redacted text. One that only
         // contains the digits is left alone, as on the wire.
         Value::Int(number) => {
-            if let Some(marker) = secrets.number_marker(&number.to_string())? {
+            if let Some(marker) = secrets.number_marker(&number.to_string(), page)? {
                 *value = Value::Str(marker);
             }
             Ok(())
         }
         Value::Number(literal) => {
-            if let Some(marker) = secrets.number_marker(literal)? {
+            if let Some(marker) = secrets.number_marker(literal, page)? {
                 *value = Value::Str(marker);
             }
             Ok(())
@@ -975,7 +978,7 @@ fn redact_capture_entry(
     secrets.redact_opt(&mut entry.rel)?;
     secrets.redact_opt(&mut entry.media_type)?;
     if let Some(inline) = &mut entry.inline {
-        redact_value(inline, secrets)?;
+        redact_value(inline, secrets, true)?;
     }
     Ok(())
 }

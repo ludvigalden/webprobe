@@ -50,8 +50,8 @@ pub use hostmap::HostRule;
 pub use launch::{Driver, LaunchConfig, ProxyLaunch, Teardown, VersionProbe};
 pub use netcount::{NetCounts, OriginCounts};
 pub use page::{
-    AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo, HtmlOptions,
-    ListField, PageError, ProxyCredentials, Scroll, SourceBody,
+    AXE_ROWS_CAP, Armed, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo,
+    HtmlOptions, ListField, PageError, ProxyCredentials, Scroll, SourceBody,
 };
 pub use source::SOURCE_CALL_FAILED;
 pub use tlsfront::TlsFront;

@@ -1,0 +1,27 @@
+// A frame of another site is set up as the page is: its identity, its
+// scripts, its emulation and its routes, one added while it stands too.
+probe "frame-setup" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        identity user-agent="Fixture/1.0" accept-language="sv-SE"
+        init-script "window.given = 'yes'" reason="a mark each document can show"
+        route "**/data.json" fulfill body="mocked"
+        page {
+            emulate timezone="Asia/Tokyo"
+            goto "/setup-frame.html"
+            wait-text "css=#said" contains "first="
+            wait-text "css=#said" contains "worker="
+            text "css=#said" as=said
+            expect "${said}" contains "frame=Fixture/1.0,sv-SE;"
+            expect "${said}" contains "worker=Fixture/1.0,sv-SE;"
+            expect "${said}" contains "zone=Asia/Tokyo;"
+            expect "${said}" contains "script=yes;"
+            expect "${said}" contains "first=mocked;"
+            route "**/data.json?later" abort
+            click "css=#again"
+            wait-text "css=#said" contains "later=blocked;"
+        }
+    }
+}

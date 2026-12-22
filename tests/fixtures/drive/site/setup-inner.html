@@ -1,0 +1,18 @@
+<!doctype html>
+<title>Setup within</title>
+<script>
+  const say = (what) => parent.postMessage(`${what};`, "*");
+  const who = "`${navigator.userAgent},${navigator.language}`";
+  const worker = new Worker(URL.createObjectURL(new Blob([`postMessage(${who})`])));
+  worker.onmessage = (told) => say(`worker=${told.data}`);
+  say(`frame=${navigator.userAgent},${navigator.language}`);
+  say(`zone=${Intl.DateTimeFormat().resolvedOptions().timeZone}`);
+  say(`script=${window.given}`);
+  const ask = (path) =>
+    fetch(path).then(
+      (answer) => answer.text(),
+      () => "blocked",
+    );
+  ask("/data.json").then((said) => say(`first=${said}`));
+  onmessage = () => ask("/data.json?later").then((said) => say(`later=${said}`));
+</script>

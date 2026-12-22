@@ -286,6 +286,7 @@ fn raw_key(spelling: &str) -> Result<String, PageError> {
 
 impl BrowserDriver for EnginePage {
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
+        self.driver.transport.cancel_with(cancel.clone());
         self.cancel = cancel;
     }
 
@@ -387,14 +388,17 @@ impl BrowserDriver for EnginePage {
     }
 
     fn open_named_page(&mut self, name: Option<&str>) -> Result<bool, PageError> {
+        // A named page stays current past its block, until another opens.
+        if name.is_some() && self.current.is_some() && self.current_name.as_deref() == name {
+            return Ok(true);
+        }
+        if let (Some(page), Some(held)) = (self.current.take(), self.current_name.take()) {
+            self.parked.push((held, page));
+        }
         if let Some(name) = name
             && let Some(found) = self.parked.iter().position(|(held, _)| held == name)
         {
-            let reentered = self.current.take();
             let (_, page) = self.parked.remove(found);
-            if let (Some(current), Some(current_name)) = (reentered, self.current_name.take()) {
-                self.parked.push((current_name, current));
-            }
             self.current = Some(page);
             self.current_name = Some(name.to_owned());
             self.frames.clear();

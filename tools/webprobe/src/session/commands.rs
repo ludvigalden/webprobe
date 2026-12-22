@@ -414,10 +414,57 @@ impl Runner<'_> {
         }
     }
 
+    /// What the pages raised since the last command ended, before they are
+    /// closed: no command observed it, so it is the session's own failure,
+    /// never that of the command that comes next.
+    pub(super) fn late_guards(&mut self) {
+        use webprobe_driver::GuardEvent;
+        use webprobe_kdl::types::GuardMode;
+        let vault = self.vault();
+        let Some(page) = self.page.as_mut() else {
+            return;
+        };
+        for raised in page.drain_guard_events() {
+            let mode = match &raised {
+                GuardEvent::ConsoleError { .. } => self.guards.console,
+                GuardEvent::PageError { .. } => self.guards.page_error,
+                GuardEvent::CspViolation { .. } => self.guards.csp_violation,
+                _ => continue,
+            };
+            let status = match mode {
+                GuardMode::Fail => webprobe_report::Status::Fail,
+                GuardMode::Warn => webprobe_report::Status::Warn,
+                GuardMode::Off => continue,
+            };
+            // A page can say what a secret holds.
+            let mut said = raised.message().to_owned();
+            if vault.redact(&mut said).is_err() {
+                said = "the message is withheld".to_owned();
+            }
+            let mut detail = webprobe_report::Detail::default();
+            detail.path = format!("guard/{}", raised.kind());
+            detail.node = "guard".to_owned();
+            detail.label = Some(raised.kind().to_owned());
+            detail.observed = Some(format!("{}: {said}", raised.kind()));
+            detail.class = Some(self.class_word.to_owned());
+            let record =
+                webprobe_report::Step::new(status, Some(webprobe_report::Check::FailGuard));
+            self.report.push(record.with_detail(detail));
+            if status == webprobe_report::Status::Fail {
+                self.records.push(CommandRecord {
+                    id: String::new(),
+                    status: Status::Fail,
+                    reason: format!("between commands: guard/{}: {said}", raised.kind()),
+                });
+            }
+        }
+    }
+
     /// Close every page and context the browser holds, and open the
     /// default context again where the init's certificate stance asks
     /// for it.
     fn reset_browser(&mut self) -> Result<(), String> {
+        self.late_guards();
         let page = self
             .page
             .as_mut()
@@ -1907,7 +1954,13 @@ pub(super) fn session_exit(
     }
     for record in records {
         if let Some(exit) = record.status.weighs() {
-            raised.push((exit, format!("cmd {}: {}", record.id, record.reason)));
+            raised.push((
+                exit,
+                match record.id.as_str() {
+                    "" => record.reason.clone(),
+                    id => format!("cmd {id}: {}", record.reason),
+                },
+            ));
         }
     }
     // Under `purpose extract` the required captures judge the session

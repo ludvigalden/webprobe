@@ -69,18 +69,18 @@ fn release(
         let info = params.get("targetInfo");
         let field = |key: &str| info.and_then(|info| info.get(key)).and_then(Json::as_str);
         let paused = params.get("waitingForDebugger").and_then(Json::as_bool) == Some(true);
-        let theirs = match field("openerId") {
-            Some(id) if !id.is_empty() => id == opener,
-            // Auto-attach also reports the pages that already exist, and
-            // those are not paused: only a page created since the block
-            // armed waits for the debugger.
-            _ => {
-                paused
-                    && context.is_some()
-                    && field("browserContextId") == context
-                    && field("targetId") != Some(opener)
-            }
-        };
+        // Auto-attach also reports the pages that already exist, one that is
+        // still closing among them, and those are not paused: only a page
+        // created since the block armed waits for the debugger.
+        let theirs = paused
+            && match field("openerId") {
+                Some(id) if !id.is_empty() => id == opener,
+                _ => {
+                    context.is_some()
+                        && field("browserContextId") == context
+                        && field("targetId") != Some(opener)
+                }
+            };
         if !bound && field("type") == Some("page") && theirs {
             bound = true;
             let target = field("targetId").unwrap_or_default().to_owned();
@@ -89,6 +89,8 @@ fn release(
                 prepare_paused(&session, setup).map(|watches| Prepared { session, watches });
             let _ = answer.send(prepared);
         } else if paused {
+            // An `expect-no-request` within the popup hears its tabs.
+            let _ = transport.send("Network.enable", json!({}), Some(session_id));
             let _ = transport.send(
                 "Runtime.runIfWaitingForDebugger",
                 json!({}),
@@ -179,9 +181,6 @@ impl CdpPage {
         let opener = self.page_mut()?.target_id.clone();
         let setup = self.page_setup();
         let transport = self.driver.transport().clone();
-        if let Some(watch) = &self.request_watch {
-            watch.leave_tabs();
-        }
         let attached = transport.subscribe("Target.attachedToTarget");
         transport
             .call(
@@ -384,6 +383,7 @@ impl CdpPage {
     /// candidate, never a stray.
     pub(crate) fn drain_stray_popups(&mut self) -> Vec<GuardEvent> {
         let owned = self.driver.owned();
+        let awaits = self.download.is_some();
         if let Some(owned) = &owned {
             owned.adopt_created();
         }
@@ -424,7 +424,8 @@ impl CdpPage {
             if log.bound.contains(&target) {
                 continue;
             }
-            if candidate.as_deref() == Some(opener.as_str()) {
+            // Nor is one that may bring the file a `download` awaits.
+            if awaits || candidate.as_deref() == Some(opener.as_str()) {
                 log.pending.push((target, opener));
                 continue;
             }

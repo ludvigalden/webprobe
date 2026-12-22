@@ -1,0 +1,32 @@
+// A named page is the same page each time it is entered: what it holds,
+// what it logged and how it answers, whatever page was open between.
+probe "named-page" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        page "a" {
+            goto "/"
+            click "css=#add"
+        }
+        page "a" {
+            text "css=#add" as=again
+            expect "${again}" eq "1"
+        }
+        page "b" {
+            goto "/"
+            text "css=#add" as=other
+            expect "${other}" eq "0"
+        }
+        page "a" {
+            click "css=#add"
+            text "css=#add" as=back
+            expect "${back}" eq "2"
+            console as=lines level=log
+            expect "${lines.count}" eq 3
+        }
+        page "b" {
+            text "css=#add" as=still
+            expect "${still}" eq "0"
+        }
+    }
+}

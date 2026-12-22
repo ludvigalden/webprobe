@@ -2389,7 +2389,11 @@ impl Interp<'_, '_> {
                         self.failed(error, &info, detail, Instant::now())
                     }
                     Ok(_) => {
-                        let flow = self.sequence(children);
+                        // What the context's pages raised is judged before
+                        // they go.
+                        let flow = self
+                            .sequence(children)
+                            .and_then(|flow| self.fire_guards().map(|()| flow));
                         if session {
                             flow
                         } else {
@@ -4319,6 +4323,7 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Response);
             return flow;
         }
         let timeout = self.step_bound(&info);
@@ -4417,6 +4422,7 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Requests);
             return flow;
         }
         let timeout = self.step_bound(&info);
@@ -4496,6 +4502,7 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Requests);
             return flow;
         }
         let window = Duration::from_millis(*within_ms);
@@ -4524,8 +4531,13 @@ impl Interp<'_, '_> {
         } else {
             0
         };
+        let tabs = self.driver.unheard_tabs();
         detail.observed = Some(match &seen {
             Some(request) => format!("{} {}", request.method, request.url),
+            None if tabs > 0 => format!(
+                "none; {tabs} tab(s) the page opened came to no address, and an attached \
+                 browser does not tell which they went to"
+            ),
             None if frames > 0 => {
                 format!("none; light loads no frame, and the page has {frames}: run it on full")
             }
@@ -4563,6 +4575,7 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Download);
             return flow;
         }
         // A limit the document sets holds; the built-in one is for a click
@@ -6997,7 +7010,12 @@ impl Interp<'_, '_> {
         started: Instant,
     ) -> Result<Flow, Failure> {
         detail.duration_ms = Some(elapsed_ms(started));
-        if matches!(error, PageError::Cancelled) {
+        // A page that hangs lets its wait go when the run is cancelled.
+        let let_go = matches!(
+            error,
+            PageError::TimedOut(..) | PageError::Backend(webprobe_driver::Error::CallDeadline(_))
+        ) && crate::interrupt::lock(self.shared).cancel.tripped();
+        if let_go || matches!(error, PageError::Cancelled) {
             // A cancelled wait folds into exactly the failure the step
             // boundary produces: no step record, the remaining steps
             // record nothing — one observable interrupt behavior.

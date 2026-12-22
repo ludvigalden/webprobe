@@ -487,6 +487,9 @@ exec-guard-last-step-full          mode=exec doc=guard-last-step class=full exit
 exec-guard-last-step-light         mode=exec doc=guard-last-step class=light exit=1 page=last-step.html stdout=raised
 exec-guard-elsewhere-frame-full  mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-frame
 exec-guard-elsewhere-worker-full mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-worker
+exec-frame-setup-full            mode=exec doc=frame-setup class=full exit=0 serves=1
+exec-guard-left-page-light       mode=exec doc=guard-left-page exit=1 serves=1 stdout=raised-late
+exec-guard-left-page-full        mode=exec doc=guard-left-page class=full exit=1 serves=1 stdout=raised-late
 exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
 exec-guard-csp-light             mode=exec doc=guard-csp exit=0 page=csp.html limits=csp-unobservable-on-light
 exec-guard-external              mode=exec doc=guard-external exit=0 page=exec.html
@@ -507,6 +510,10 @@ exec-context-jar-full             mode=exec doc=context-jar class=full exit=0 se
 # 1.0.7 grant concurrent targets with per-target event routing), the same
 # shared-jar journey as the full row.
 exec-context-jar-light            mode=exec doc=context-jar exit=0 serves=1
+# A named page is one page, whatever page was open between: its document
+# and its console lines are as it was left.
+exec-named-page-light            mode=exec doc=named-page page=named-page.html exit=0
+exec-named-page-full             mode=exec doc=named-page page=named-page.html class=full exit=0
 # The jar's write side on both classes: set-cookie before a navigation,
 # the by-name and whole-jar reads after it, and clear-cookies by name.
 exec-cookie-jar-light            mode=exec doc=cookie-jar exit=0 serves=1
@@ -547,7 +554,7 @@ exec-no-request-full              mode=exec doc=no-request class=full exit=0 ser
 exec-no-request-fail-light        mode=exec doc=no-request-fail exit=1 serves=1 records=expect-no-request:11|FAIL
 exec-no-request-fail-full         mode=exec doc=no-request-fail class=full exit=1 serves=1 records=expect-no-request:11|FAIL
 exec-no-request-elsewhere-full    mode=exec doc=no-request-elsewhere class=full exit=1 serves=1 records=expect-no-request:12|FAIL,expect-no-request:15|FAIL,expect-no-request:18|FAIL,expect-no-request:21|FAIL,expect-no-request:24|FAIL,expect-no-request:27|FAIL,expect-no-request:30|ok
-exec-no-request-tab-full         mode=exec doc=no-request-tab page=tab-asks.html class=full exit=1 hops=1 records=expect-no-request:8|FAIL,expect-no-request:11|FAIL,expect-no-request:14|FAIL,expect-no-request:17|FAIL
+exec-no-request-tab-full         mode=exec doc=no-request-tab page=tab-asks.html class=full exit=1 hops=1 records=expect-no-request:8|FAIL,expect-no-request:11|FAIL,expect-no-request:14|FAIL,expect-no-request:17|FAIL,expect-no-request:20|ok,expect-no-request:26|FAIL
 exec-no-request-identity-full     mode=exec doc=no-request-identity class=full exit=1 serves=1 records=expect-no-request:14|FAIL,expect-no-request:17|FAIL,expect-no-request:20|FAIL,expect-no-request:23|FAIL,expect-no-request:26|FAIL,expect-no-request:29|FAIL,expect-no-request:32|ok
 # The http capture widening over the run's own served origin: a 404 is
 # a captured record, never the http-failed error, and the response
@@ -911,6 +918,9 @@ session-redirect-wait-light      mode=session doc=redirect-wait exit=0 events=he
 session-redirect-wait-full       mode=session doc=redirect-wait class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass redirect=1
 session-rapid-goto-light         mode=session doc=rapid-goto exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
 session-rapid-goto-full          mode=session doc=rapid-goto class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
+session-left-watch-full         mode=session doc=left-watch page=tab-asks.html class=full exit=3 hops=1 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,error,fail,error,error
+session-late-error-light        mode=session doc=late-error page=late-error.html hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=raised-late
+session-late-error-full         mode=session doc=late-error page=late-error.html class=full hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=raised-late
 # Interaction steps on the wire: at `level: trace` every action
 # (goto, fill, select, check, click) streams its own step record before
 # the read and check; at the default `steps` level a passing action is
@@ -1003,6 +1013,8 @@ session-deadline           mode=session doc=deadline exit=3 codes=session-timeou
 # session keeps serving commands, on both classes.
 session-cancel-wait-light  mode=session doc=cancel-wait cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass
 session-cancel-wait-full   mode=session doc=cancel-wait class=full cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass
+session-cancel-goto-light  mode=session doc=cancel-goto cancel=w1 prompt_ms=2000 hops=1 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,interrupted,pass
+session-cancel-goto-full   mode=session doc=cancel-goto class=full cancel=w1 prompt_ms=2000 hops=1 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,interrupted,pass
 # Named browser contexts in session segments: a named context and its
 # page persist by name across commands (the re-entered page still sits
 # at the url the first command navigated it to), and two live contexts

@@ -205,6 +205,7 @@ impl Site for CdpPage {
         self.frames.clear();
         self.inspector_sheet = None;
         crate::page::await_load(
+            self.driver.transport(),
             &loads,
             LoadState::Load,
             crate::session::CALL_TIMEOUT,

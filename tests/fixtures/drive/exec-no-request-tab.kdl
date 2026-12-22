@@ -17,5 +17,16 @@ probe "no-request-tab" {
         expect-no-request "**/empty" within-ms=9000 {
             click "css=#apart"
         }
+        expect-no-request "**/framed" within-ms=2000 {
+            click "css=#frames"
+        }
+        popup "again" {
+            click "css=#again"
+            page "again" {
+                expect-no-request "**/hop-host" within-ms=9000 {
+                    click "css=#sent"
+                }
+            }
+        }
     }
 }
