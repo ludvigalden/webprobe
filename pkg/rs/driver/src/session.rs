@@ -407,24 +407,39 @@ pub(crate) fn threw(answer: &Value) -> Option<String> {
     Some(said.lines().next().unwrap_or_default().to_owned())
 }
 
+/// Where a new target opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// As the browser likes: nobody is looking.
+    Any,
+    /// A tab behind the one in front of its window. A click in a window's
+    /// front tab brings the window forward and takes the keyboard from
+    /// whoever is typing; one in a tab behind it does neither.
+    Behind,
+    /// A window of its own, behind the others.
+    Window,
+}
+
+/// Keep a page awake that nobody sees. chromium neither paints a tab
+/// behind another or a covered window nor gives it a click or a key, and
+/// says nothing of it.
+pub(crate) const AWAKE: (&str, &str) = ("Emulation.setFocusEmulationEnabled", "enabled");
+
 /// Create a target at `url` inside `context` (a browser context id) and
-/// return its id. Explicit attach, not auto-attach. `apart` gives
-/// it a window of its own that opens behind the person's: a tab among
-/// theirs is hidden by the next one they open, and chromium neither
-/// paints nor photographs a hidden tab.
+/// return its id. Explicit attach, not auto-attach.
 pub(crate) fn create(
     transport: &Transport,
     url: &str,
     context: Option<&str>,
-    apart: bool,
+    place: Place,
 ) -> Result<String, Error> {
     let created = transport.call(
         <CreateTargetParams as Command>::METHOD,
         command_value(&CreateTargetParams {
             url: url.to_owned(),
             browser_context_id: context.map(str::to_owned),
-            background: apart.then_some(true),
-            new_window: apart.then_some(true),
+            background: (place != Place::Any).then_some(true),
+            new_window: (place == Place::Window).then_some(true),
             ..CreateTargetParams::default()
         })?,
         None,

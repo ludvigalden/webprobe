@@ -19,6 +19,7 @@ mod secret;
 mod segment;
 mod template;
 mod tree;
+pub mod urls;
 
 pub use capability::{Capabilities, Capability, Declaration, Support, declare};
 pub use class::{Class, ClassSource};

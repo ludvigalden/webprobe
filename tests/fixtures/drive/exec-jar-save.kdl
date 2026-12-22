@@ -11,7 +11,7 @@ probe "jar-save" {
     context {
         page {
             goto "save.html"
-            eval "document.cookie = 'probe-session=token-' + (6 * 7) + '; path=/'; document.cookie = 'wpjar=kept-' + (7 * 6) + '; path=/; max-age=3600'; 'planted'" as=planted reason="plant a session cookie and one with a lifetime"
+            eval "document.cookie = 'probe-session=token-' + (6 * 7) + '; path=/'; document.cookie = 'wpjar=kept-' + (7 * 6) + '; path=/; max-age=3600'; document.cookie = 'unnamed-' + (6 * 7) + '; path=/'; 'planted'" as=planted reason="plant a session cookie and one with a lifetime"
             cookies save="jar/saved.json" secret=#true as=jar
             url as=at
             expect "${at}" contains "save.html" label="the jar was saved from the served page"

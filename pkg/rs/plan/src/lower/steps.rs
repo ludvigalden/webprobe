@@ -661,6 +661,14 @@ fn raw(lowering: &mut Lowering<'_, '_>, header: &Header, at: At) {
                 );
             }
         }
+        "route" | "response" | "navigation" | "expect-no-request" => {
+            let pattern = node.arg(0).and_then(Scalar::text);
+            if let Some(why) = pattern
+                .and_then(|text| crate::urls::unmatchable(text, name.as_str() == "navigation"))
+            {
+                lowering.refuse(Code::PatternInvalid, at, format!("`{name}`: {why}"));
+            }
+        }
         "retry-until" => {
             if node.prop("max").and_then(Scalar::number) == Some(0) {
                 lowering.refuse(

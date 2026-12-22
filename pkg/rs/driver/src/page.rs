@@ -222,7 +222,7 @@ pub enum PageError {
     HostRefused(String),
     /// An address no page of a run may go to in a browser webprobe
     /// attached to, and why.
-    #[error("--attach refused the navigation: {0}")]
+    #[error("--attach refused the step: {0}")]
     AttachRefused(String),
     /// A challenge holds the page and the automatic solver stopped at
     /// it: the document asked for was never reached.
@@ -3324,6 +3324,12 @@ impl BrowserDriver for CdpPage {
         for chord in keys {
             let key = key_of(chord)?;
             let bits = modifier_bits(std::slice::from_ref(chord))?;
+            if self.driver.owned().is_some() && crate::interact::pastes(chord) {
+                return Err(PageError::AttachRefused(format!(
+                    "{chord} pastes what the person using the browser copied, which would reach \
+                     the page and the run's records"
+                )));
+            }
             let mut down = json!({
                 "type": "keyDown",
                 "key": key.spelling,
@@ -3546,6 +3552,19 @@ impl BrowserDriver for CdpPage {
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let node = self.node_id(target)?;
+        if files.len() > 1 {
+            let read = self.act_eval(
+                target,
+                "return JSON.stringify({v:P(e,'multiple')===true?1:0});",
+            )?;
+            self.resolved(target, &read)?;
+            if read.get("v").and_then(Json::as_u64) != Some(1) {
+                return Err(PageError::NoEffect(format!(
+                    "{target} takes one file, having no `multiple`, and the step gives {}",
+                    files.len()
+                )));
+            }
+        }
         let paths: Vec<String> = files
             .iter()
             .map(|path| path.to_string_lossy().into_owned())

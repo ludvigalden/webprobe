@@ -1,0 +1,14 @@
+// A URL pattern covers the whole address: none of these can match one.
+probe "url-pattern-relative" {
+    class light
+    base "http://127.0.0.1:9"
+    page {
+        goto "/form"
+        route "/api/save" abort
+        response "*/api/save" as=one { click "css=a" }
+        navigation "example.test/next" as=two { click "css=a" }
+        expect-no-request "localhost:8080/api/save" { click "css=a" }
+        expect-no-request "*api*" { click "css=a" }
+        expect "${two}" contains "next"
+    }
+}

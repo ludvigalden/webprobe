@@ -561,6 +561,7 @@ impl CdpPage {
                 }),
                 proxy_auth: self.proxy_auth.clone(),
                 host_guard: self.host_guard.clone(),
+                awake: self.driver.owned().is_some(),
                 webdriver_patch: !webprobe_solver::automation_reported(
                     self.solver.as_ref().map(webprobe_solver::Solver::launch),
                 ),
@@ -1043,6 +1044,8 @@ impl CdpPage {
             return Ok(());
         };
         let rules = Arc::clone(&context.routes);
+        let bypass = self.driver.class() == webprobe_lease::Class::Full
+            && context.policy.service_workers.is_none();
         for page in self.session.clone().into_iter().chain(self.beside()) {
             arm_routes_on(
                 &page,
@@ -1050,6 +1053,10 @@ impl CdpPage {
                 self.proxy_auth.is_some(),
                 self.host_guard.clone(),
             )?;
+            if bypass {
+                page.call_all("Network.setBypassServiceWorker", json!({ "bypass": true }))
+                    .map_err(backend)?;
+            }
         }
         Ok(())
     }
@@ -2921,6 +2928,29 @@ pub(crate) struct PageSetup {
     /// Whether every document of the page answers `undefined` to
     /// `navigator.webdriver`: so unless the browser reports itself as automation.
     webdriver_patch: bool,
+    /// Whether the page is one nobody sees, in a browser somebody uses.
+    awake: bool,
+}
+
+impl PageSetup {
+    /// Whether a service worker is kept from answering the page. Under a
+    /// host guard always: its own requests are the context's, which the
+    /// sink holds. Under a `route` too, unless the context allows them by
+    /// name: what a worker sends on for the page passes every route.
+    fn bypasses_service_workers(&self) -> bool {
+        let guarded = self
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.keeps_hosts());
+        let routed = || {
+            self.routes
+                .as_ref()
+                .is_some_and(|rules| !rules.lock().unwrap().is_empty())
+        };
+        self.policy.blocks_service_workers()
+            || guarded
+            || (self.policy.service_workers.is_none() && routed())
+    }
 }
 
 /// The scripts a context runs in every document, for the page's frames of
@@ -2997,14 +3027,7 @@ pub(crate) fn prepare(
         let params = crate::protocol::security::SetIgnoreCertificateErrorsParams { ignore: true };
         session.command(&params).map_err(backend)?;
     }
-    // Under a host guard a service worker never answers the page: its
-    // own requests are the context's, which the sink holds.
-    if setup.policy.blocks_service_workers()
-        || setup
-            .host_guard
-            .as_ref()
-            .is_some_and(|guard| guard.keeps_hosts())
-    {
+    if setup.bypasses_service_workers() {
         session
             .call_all("Network.setBypassServiceWorker", json!({ "bypass": true }))
             .map_err(backend)?;
@@ -3028,6 +3051,10 @@ pub(crate) fn prepare_paused(
         ("Page.enable", json!({})),
         ("Log.enable", json!({})),
     ];
+    if setup.awake {
+        let (awake, on) = crate::session::AWAKE;
+        commands.push((awake, json!({ on: true })));
+    }
     if setup.webdriver_patch {
         commands.push((
             "Page.addScriptToEvaluateOnNewDocument",
@@ -3087,14 +3114,7 @@ pub(crate) fn prepare_paused(
             json!({ "ignore": true }),
         ));
     }
-    // Under a host guard a service worker never answers the page: its
-    // own requests are the context's, which the sink holds.
-    if setup.policy.blocks_service_workers()
-        || setup
-            .host_guard
-            .as_ref()
-            .is_some_and(|guard| guard.keeps_hosts())
-    {
+    if setup.bypasses_service_workers() {
         let params = json!({ "bypass": true });
         session.give("Network.setBypassServiceWorker", &params);
         commands.push(("Network.setBypassServiceWorker", params));

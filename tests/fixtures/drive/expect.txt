@@ -1446,3 +1446,16 @@ exec-idle-short-full mode=exec doc=idle-short page=click-heard.html class=full e
 exec-click-heard-full mode=exec doc=click-heard page=click-heard.html class=full exit=0 stdout-lacks=got
 exec-response-secret-light mode=exec doc=response-secret page=response-secret.html exit=0 secret=lanternglow-answer
 exec-response-secret-full mode=exec doc=response-secret page=response-secret.html class=full exit=0 secret=lanternglow-answer
+exec-route-worker-full mode=exec doc=route-worker class=full exit=0 serves=1
+exec-pixel-light mode=exec doc=pixel-light exit=0 stdout=beacon
+exec-details-closed-light mode=exec doc=details-closed exit=3 codes=step-timeout stdout=ship
+exec-details-closed-full mode=exec doc=details-closed class=full exit=3 codes=step-timeout stdout=ship
+exec-upload-many-light mode=exec doc=upload-many exit=3 codes=action-no-effect stdout=multiple
+exec-upload-many-full mode=exec doc=upload-many class=full exit=3 codes=action-no-effect stdout=multiple
+exec-route-relative mode=exec doc=route-relative exit=3 codes=pattern-invalid stdout=**/api/save
+exec-cell-said mode=exec doc=cell-said exit=1 stdout={kind=loud})
+exec-each-over mode=exec doc=each-over exit=1 stdout=limit=1
+exec-serve-streams mode=exec doc=serve-streams exit=0 serves=1 serve-healthy=1
+exec-navigation-mailto mode=exec doc=navigation-mailto class=full exit=0
+exec-visible-boxless-light mode=exec doc=visible-boxless exit=0
+exec-visible-boxless-full mode=exec doc=visible-boxless class=full exit=0

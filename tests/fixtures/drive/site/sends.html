@@ -1,0 +1,27 @@
+<!doctype html>
+<title>sends</title>
+<p data-testid="state">waiting</p>
+<button>Send</button>
+<p data-testid="answer"></p>
+<details><summary onclick="event.preventDefault()">Delivery?</summary><p>We ship in 2 days</p></details>
+<a href="mailto:hello@example.test">Write to us</a>
+<div id="contents" style="display: contents"><b>Shown</b></div>
+<select><option id="choice">One</option></select>
+<label>One <input type="file" id="one" onchange="picked(this)"></label>
+<label>Many <input type="file" id="many" multiple onchange="picked(this)"></label>
+<p data-testid="picked"></p>
+<script>
+const at = (id) => document.querySelector(`[data-testid=${id}]`);
+const picked = (input) => { at('picked').textContent = `${input.id} ${input.files.length}`; };
+if (navigator.serviceWorker) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => { at('state').textContent = 'controlled'; });
+  navigator.serviceWorker.register('sends-sw.js');
+}
+document.querySelector('button').onclick = async () => {
+  const image = document.createElement('img');
+  image.src = 'marker.svg?pixel';
+  document.body.append(image);
+  const answer = await fetch('marker.txt');
+  at('answer').textContent = answer.ok ? (await answer.text()).trim() : `status ${answer.status}`;
+};
+</script>

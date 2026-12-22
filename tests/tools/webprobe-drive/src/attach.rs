@@ -476,7 +476,9 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
         state: dir.join("state"),
     };
     let steps = format!(
-        "{SIGNED_IN}\n click \"css=#open\"\n \
+        "{SIGNED_IN}\n eval \"document.visibilityState + document.hasFocus()\" as=awake \
+         reason=\"behind the person's tab\"\n expect \"${{awake}}\" eq \"visibletrue\"\n \
+         click \"css=#open\"\n \
          eval \"new Promise(r => setTimeout(() => r(1), 1500))\" as=first reason=\"it opens\"\n \
          click \"css=#bare\"\n \
          eval \"new Promise(r => setTimeout(() => r(1), 4000))\" as=held reason=\"the person's turn\"\n \
@@ -1192,6 +1194,10 @@ pub(super) fn refused(binary: &str, browser: &Browser, dir: &Path) -> Result<(),
         on(
             with("", "press \"Shift+Space\" on=\"css=#open\""),
             "`press` with a modifier on Enter or Space",
+        ),
+        on(
+            with("", "press \"Control+v\" on=\"css=#open\""),
+            "of a paste brings",
         ),
         on(
             with("", &format!("set-cookie \"a\" \"b\" url=\"{site_url}/\"")),

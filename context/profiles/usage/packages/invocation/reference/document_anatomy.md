@@ -76,7 +76,7 @@ if "${status}" eq "open" {
 | `capture-storage inline\|artifacts [min-bytes=<n>]`   | where a capture's value goes: `inline` (the default) keeps it in the records; `artifacts` saves each saveable read of at least `min-bytes` bytes (default 4096, 0 to 1048576) as a file under `captures/`; an explicit `save=` on a read always wins; `min-bytes` outside its range is refused `capture-storage-min-bytes` |
 | `reserve memory-mib= cores=`                          | raises the lease reservation above the class default (never lowers it)                                                                                                                                                                                                                                                                                                                                       |
 | `serve "<dir>" as=<var>`                              | serves a static directory for the run on a port webprobe chooses                                                                                                                                                                                                                                                                                                                                             |
-| `serve command="<exe>" [health="<path>"] as=<var>`    | spawns an executable under the document root instead: env-cleared behind the provider allowlist, the derived port injected as `WEBPROBE_SERVE_PORT`, killed when the run ends; `health=` polls a path until it answers 2xx (bounded, the first-healthy duration recorded) — a command that dies or never turns healthy ends the run as infrastructure exit 4                                                 |
+| `serve command="<exe>" [health="<path>"] as=<var>`    | spawns an executable under the document root instead: env-cleared behind the provider allowlist, the derived port injected as `WEBPROBE_SERVE_PORT`, killed when the run ends; `health=` polls a path until it answers 2xx (bounded, the first-healthy duration recorded) — a command that dies or never turns healthy ends the run as infrastructure exit 4, with the last of what it wrote to stderr                                                 |
 
 `console=fail` trips on what the page writes with `console.error`. A
 script or picture that fails to load is the browser's own line and not
@@ -193,7 +193,9 @@ block, it returns the context's whole jar.
 its domain, path, flags and expiry, to that file (mode 0600; its
 directory is created), and `load-cookies "jar.json"` writes each cookie
 of such a file into the context's jar, a host-only cookie by its URL
-and a domain cookie by its domain. The file is one JSON object:
+and a domain cookie by its domain. A cookie its site gave no name
+(`Set-Cookie: token`) is left out, which a `flow` line says. The file is
+one JSON object:
 
 ```json
 {"format": "webprobe-cookie-jar/1",
@@ -548,13 +550,20 @@ wait for the answer's head and its body — so an origin that accepts the
 request and never answers fails `http-failed` at the bound.
 
 `route <pattern> abort|fulfill|continue` intercepts the context's
-requests whose whole URL the glob matches. `fulfill` answers with
+requests whose whole URL the glob matches: `**/api/save`, or
+`${base}/api/save`; a pattern no address can match (`/api/save`,
+`*/api/save`) is refused `pattern-invalid`, here and in `response`,
+`navigation` and `expect-no-request`, and one without a `*` at its end
+leaves out a request with a query. `fulfill` answers with
 `status=` (200 when absent), `content-type=` and a body from
 `body-file=` (read before the lease) or `body=` (inline, a template),
 at most one of the two; `method=` limits the rule to one method. The
 latest rule that matches a request wins, so a later `route` for the
 same pattern replaces an earlier answer, and one page can step an
-endpoint through several mocked outcomes. A frame of another site is
+endpoint through several mocked outcomes. A context with a `route` keeps
+service workers from answering its pages, since what a worker sends on
+passes every route; `service-workers allow` leaves them in, and their
+requests to the server. A frame of another site is
 routed as the page is, and has its identity, its init scripts, its
 `emulate` and its service-worker stance too; only the context's
 `extra-headers`, which may carry a token, go no further than the frame's
@@ -652,6 +661,10 @@ tab it opened asked for, or that a script of the page began to fetch
 within a second of the step (a stream of events is none). A file a script
 fetches later needs a `timeout-ms`. Where a server never answers, or a tab it opened stays
 empty, only `timeout-ms`, `run-ms` or an interrupt ends the wait.
+
+`as=` binds the file's path in the run's folder, where the caller reads
+it; no step reads a downloaded file (`read-file` reads before the run).
+To check what is in one, ask for its address with `http GET` as well.
 
 Each file is kept under its own name in the run's `downloads` folder, a
 second `report.pdf` as `report (1).pdf`. On the light class a link whose
@@ -882,8 +895,9 @@ address the tab comes to stand at is heard, never one that was sent on,
 had no content or was a file (the record says how many tabs came to none). The browser
 tells of no request a page sends while it is left (a beacon on
 `pagehide`), the block takes none from a shared or a service worker, and
-the light engine tells of no WebSocket and loads no frame (the record
-says so where the page has one): check those on full or at the server.
+the light engine tells of no WebSocket, loads no frame, asks for no
+image, stylesheet or font and sends no beacon (the record says so where
+one may be meant): check those on full or at the server.
 
 `navigation "<pattern>" as=<name> [timeout-ms=<ms>] { <steps> }` binds
 the URL of the first main-document request its steps make that matches

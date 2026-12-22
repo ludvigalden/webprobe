@@ -86,7 +86,12 @@ check on light would pass or fail on made-up numbers. So:
   link's `download` attribute (full lets the attribute win); with no
   Content-Disposition the attribute names the file on both classes.
 - light loads no frame and runs no worker, so nothing they would show, ask
-  for or raise is there to be checked;
+  for or raise is there to be checked. It asks for no image, stylesheet or
+  font and sends no beacon either, so neither `guard external=block` nor
+  `expect-no-request` can hear one there: look for a tracking pixel on
+  full;
+- light tells of no error a custom element raises in its
+  `connectedCallback`, so `guard page-error=fail` does not hear it;
 - a script that names an element by its bare `id` can work on light and
   not in a browser people use, where the window's own property of that name
   wins (`status`, `name`, `top`): check a page people use on full;

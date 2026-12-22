@@ -1,0 +1,9 @@
+// A health answer that goes on for good is an answer.
+probe "serve-streams" {
+    class light
+    serve command="tests/fixtures/serve/server.py" as=app health="/stream"
+    page {
+        goto "${app}/"
+        expect "${app}" contains "localhost"
+    }
+}

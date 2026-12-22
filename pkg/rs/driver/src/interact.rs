@@ -253,3 +253,16 @@ pub(crate) fn quote(text: &str) -> Result<String, PageError> {
 fn backend(error: Error) -> PageError {
     PageError::Backend(error)
 }
+
+/// Whether a chord pastes: Control or Meta with `v`, or Shift with Insert.
+pub fn pastes(chord: &str) -> bool {
+    let Some((held, key)) = chord.rsplit_once('+') else {
+        return false;
+    };
+    let mut held = held.split('+');
+    match key {
+        "Insert" => held.any(|one| one == "Shift"),
+        "v" | "V" => held.any(|one| matches!(one, "Control" | "Meta")),
+        _ => false,
+    }
+}

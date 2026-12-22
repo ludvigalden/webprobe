@@ -1,0 +1,16 @@
+// Every one of these can match an address a page asks for.
+probe "url-pattern-whole" {
+    class light
+    param origin "http://127.0.0.1:9"
+    page {
+        goto "${origin}/form"
+        route "${origin}/api/save" abort
+        route "**/api/save" abort
+        route "http*://*/api/*" abort
+        route "https://example.test/**" abort
+        navigation "mailto:**" as=mail { click "css=a" }
+        navigation "tel:0701234567" as=call { click "css=a" }
+        expect-no-request "**" { click "css=a" }
+        expect "${mail}" contains "hello"
+    }
+}

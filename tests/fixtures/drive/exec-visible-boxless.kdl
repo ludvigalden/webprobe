@@ -1,0 +1,11 @@
+// An element shown without a box of its own is shown all the same.
+probe "visible-boxless" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    page {
+        goto "${site}/sends.html"
+        wait "css=#contents" visible timeout-ms=2000
+        wait "css=#choice" visible timeout-ms=2000
+        expect "1" eq 1
+    }
+}

@@ -367,13 +367,28 @@ Attaching is only ever asked for by name:
 
 What webprobe does there:
 
-- Each page opens in a window of its own, behind the others. A page
-  outside a named `context` is signed in as the browser is; a `context`
-  with a name is separate, starts empty and is deleted at the end.
+- Each page opens as a tab behind the one in front, and works there
+  without taking the keyboard or the front of the window from whoever uses
+  the browser. A tab a page opens comes to the front, as chromium opens it,
+  and is closed at the next step.
+- A page outside a named `context` is signed in as the browser is, and
+  leaves what visiting does: cookies and storage, history, what it typed as
+  suggestions for the field, a service worker. A `context` with a name is
+  separate, starts empty, has a window of its own and is deleted at the
+  end: prefer one wherever the run needs no sign-in.
+- With several profiles open, the pages open in the one whose window was
+  used last as the run began. Go over to another's while it runs, and the
+  next page is not opened there: the run ends (exit 4).
+- The browser's extensions work on a page outside a named `context` too:
+  what they add to it is read with it, and their errors and requests count
+  for the guards. So does the zoom the person set for a site: at 200 %, a
+  `viewport` 1280 wide shows the page 640.
+- The clipboard is the person's. `Control+v` is refused (below); a page or
+  a key that copies replaces what they had copied.
 - It closes the pages it opened and the pages those opened, also when
   it is interrupted or its terminal closes. It never closes the browser
   or any other page. A webprobe killed with `SIGKILL` or `SIGQUIT`
-  cannot, and leaves its window open. So does a page's own script that
+  cannot, and leaves its tab open. So does a page's own script that
   opens a tab with no opener, as a made-up Ctrl-click does: nothing tells
   that tab from yours.
 - A `goto` takes `http`, `https`, `data:` and `about:blank` addresses
@@ -400,6 +415,7 @@ and place (exit 6; in a session, the command ends `invalid`):
 | `http`, `fetch` | they send the browser's cookies from a second client |
 | `allow-hosts` | a worker or a socket of the browser's profile would go past the guard |
 | `click` with `modifiers` or the middle button, `press` of a modified `Enter` or `Space` | they can open a tab with no opener, which nothing tells from yours |
+| `press` of a paste (`Control+v`, `Meta+v`, `Shift+Insert`) | what the person copied would reach the page and the records |
 | `popup`, `lighthouse`, `identity` | they set something for the whole browser, or need another one |
 | `persistent-profile`, `extension`, `client-cert`, `proxy`, `ignore-https-errors`; `--browser-path`, `--light-binary`, `--variant`, `--engine`, `--map-host`, `--tls-host` | they belong to a browser webprobe starts |
 
@@ -778,10 +794,13 @@ Measured medians are in [Footprint for hosts](distribution.md#footprint-for-host
 `--apply` acts, and `--apply` without a selector deletes nothing. Every
 candidate is containment-checked before anything is deleted, and
 anything live or of unknown liveness is refused, never removed. A
-leased run's liveness is its grant's lock; a vet run holds none, so it
-locks its own run directory (`run.lock`) for its lifetime instead, and
-prune proves a vet dead only when that lock is free and its `run.json`
-holds a verdict. An
+leased run's liveness is its grant's lock. Every run also locks its own
+run directory (`run.lock`) for its lifetime: where the grant's lock is
+gone (a vet has none, and a restart clears the ledger's directory),
+prune proves a run dead when that lock is free and its `run.json` holds
+a verdict. A run of webprobe 0.6 or earlier has no such lock, so after a
+restart its directory is yours to delete. A killed run has no verdict;
+`runs rm` removes it. An
 unusable ledger is an infrastructure failure (exit 4). `webprobe prune`
 tiers finished runs by age and outcome, never touches pinned runs, and
 writes a log of every apply. `webprobe browsers prune` keeps the

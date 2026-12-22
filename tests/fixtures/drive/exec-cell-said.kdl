@@ -1,0 +1,16 @@
+// A guard's line names the matrix cell it fired in.
+probe "cell-said" {
+    class light
+    base "{{BASE}}"
+    page {
+        matrix {
+            axis kind "calm" "loud"
+            goto "/exec.html"
+            if "${kind}" eq "loud" {
+                eval "console.error('too ' + '${kind}'); 1" as=said reason="raise an error"
+            }
+            title as=title
+            expect "${title}" ne ""
+        }
+    }
+}
