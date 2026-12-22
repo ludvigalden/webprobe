@@ -249,9 +249,9 @@ Secret values are captures marked `secret=#true`, secret params and
 value derived from one. All output passes through one funnel that
 redacts secrets before encoding, so redaction holds in every encoding,
 at every level, and in every text artifact. It knows a value as it is
-written, in base64 of its own, percent-encoded or sent by a form as an
-address holds it, and with the usual escapes of HTML, of JSON or of a
-quoted string. What changes a value in another way (reverses, hashes or
+written, in base64 of its own, and with any of its characters escaped
+as an address, a sent form, HTML, JSON or a quoted string escapes
+them, whichever ones the page or its server chose to escape. What changes a value in another way (reverses, hashes or
 cuts it, encodes it twice or together with other text, as `Basic`
 credentials are) shows what no redaction can know. Redacted values print as
 `«secret:<name>»`; comparisons on secrets run on the real values and

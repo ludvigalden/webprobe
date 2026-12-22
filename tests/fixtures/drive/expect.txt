@@ -269,6 +269,9 @@ exec-optional-secret-reads-light mode=exec doc=optional-secret-reads exit=0 serv
 exec-optional-secret-values      mode=exec doc=optional-secret-values class=light exit=0 codes=secret-too-short elisions=optional_misses:2 records=let:9|warn,set:10|warn,expect:11|ok
 exec-secret-floor                mode=exec doc=secret-floor class=light exit=0 secret=w8zq,k3vx args=--set,pin=w8zq env=WEBPROBE_FLOOR_PIN:k3vx
 exec-secret-env-unmarked         mode=exec doc=secret-env-unmarked class=light exit=0 secret=q7z env=WEBPROBE_SHORT_PIN:q7z
+# A secret in any mix of an address's, HTML's, JSON's and a string's
+# escapes is withheld from stdout and from every file of the run.
+exec-secret-spellings mode=exec doc=secret-spellings page=secret-spellings.html exit=0 args=--set,tok=a+b/cd=gh&9,--set,word=one,--set,short=YStiL2 secret=a+b/cd=gh&9 stdout=«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|«redacted»|END|a%2Bb/cd=gh%268|«redacted»%0D%0A|«redacted»|x«redacted»y
 # The `${name|url}` filter: the encoded term reaches the navigation on
 # both classes, and a secret encoded through it never leaves a byte —
 # literal or encoded — in any output.
@@ -395,11 +398,13 @@ exec-engine-firefox-reload   mode=exec doc=engine-reload class=full args=--engin
 exec-engine-firefox-cut      mode=exec doc=engine-cut class=full args=--engine,firefox exit=3 hops=1 codes=navigation-failed
 exec-engine-firefox-back     mode=exec doc=engine-back class=full args=--engine,firefox exit=0 hops=1
 exec-engine-firefox-stall    mode=exec doc=engine-stall class=full args=--engine,firefox page=stalls.html exit=3 hops=1 codes=step-timeout stdout=2500
+exec-engine-firefox-sites    mode=exec doc=engine-sites class=full args=--engine,firefox page=sites.html exit=0 hops=1
 exec-engine-webkit-status   mode=exec doc=engine-status class=full args=--engine,webkit exit=3 hops=1 codes=navigation-failed stdout=404
 exec-engine-webkit-reload   mode=exec doc=engine-reload class=full args=--engine,webkit exit=3 hops=1 codes=navigation-failed stdout=410
 exec-engine-webkit-cut      mode=exec doc=engine-cut class=full args=--engine,webkit exit=3 hops=1 codes=navigation-failed
 exec-engine-webkit-back     mode=exec doc=engine-back class=full args=--engine,webkit exit=0 hops=1
 exec-engine-webkit-stall    mode=exec doc=engine-stall class=full args=--engine,webkit page=stalls.html exit=3 hops=1 codes=step-timeout stdout=2500
+exec-engine-webkit-sites    mode=exec doc=engine-sites class=full args=--engine,webkit page=sites.html exit=0 hops=1
 exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light,in-frame-unsupported-under-light
 exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
 # An upload file is read and digested at vet; the browser takes it by
@@ -907,8 +912,8 @@ exec-har-secret             mode=exec doc=har-secret class=full exit=0 har=1 arg
 # What it says is what was sent: a redirect is an entry of its own with
 # its 302, an answer's headers are the server's, its size is the body's,
 # and a header that signs in keeps its name alone.
-exec-har-true-light         mode=exec doc=har-true page=har-asks.html class=light exit=0 hops=1 har=3 har-has=302%20/hop-host%20Content-Length=0,200%20/landed%20Content-Type=text/html%20size=341,200%20/asked%20Authorization=[withheld]%20X-Api-Key=[withheld]%20X-Plain=seen secret=har-made-up-value
-exec-har-true-full          mode=exec doc=har-true page=har-asks.html class=full exit=0 hops=1 har=3 har-has=302%20/hop-host%20Content-Length=0,200%20/landed%20Content-Type=text/html%20size=341,200%20/asked%20Authorization=[withheld]%20X-Api-Key=[withheld]%20X-Plain=seen secret=har-made-up-value
+exec-har-true-light         mode=exec doc=har-true page=har-asks.html class=light exit=0 hops=1 har=3 har-has=302%20/hop-host%20Content-Length=0,200%20/landed%20Content-Type=text/html%20size=378,200%20/asked%20Authorization=[withheld]%20X-Api-Key=[withheld]%20X-Access-Key=[withheld]%20X-Plain=seen secret=har-made-up-value
+exec-har-true-full          mode=exec doc=har-true page=har-asks.html class=full exit=0 hops=1 har=3 har-has=302%20/hop-host%20Content-Length=0,200%20/landed%20Content-Type=text/html%20size=378,200%20/asked%20Authorization=[withheld]%20X-Api-Key=[withheld]%20X-Access-Key=[withheld]%20X-Plain=seen secret=har-made-up-value
 exec-har-engine             mode=exec doc=har class=full args=--engine,firefox exit=2 codes=engine-lacks-capability
 
 # The diff verb over two real captured runs: one passing document and

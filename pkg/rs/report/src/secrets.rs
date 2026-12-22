@@ -7,6 +7,7 @@ use std::sync::Arc;
 use crate::event::{Event, Value, VerdictRecord};
 use crate::outcome::Step;
 use crate::record::Elision;
+use crate::spelling;
 use crate::summary::{CaptureEntry, Summary};
 
 /// Where a secret entered the run.
@@ -59,8 +60,8 @@ pub const SECRET_FLOOR: usize = 4;
 /// string.
 const SCRUBBED: &str = "«redacted»";
 
-/// One byte form of one secret: its literal, URL-encoded, form-encoded,
-/// HTML-escaped or base64 spelling, or the same of a value tainted through interpolation.
+/// One byte form of one secret: its literal, URL-encoded, quoted or
+/// base64 spelling, or the same of a value tainted through interpolation.
 #[derive(Clone)]
 struct Form {
     /// The bound secret this form derives from.
@@ -69,12 +70,21 @@ struct Form {
     text: String,
 }
 
+/// One value to be found however its characters are escaped.
+#[derive(Clone)]
+struct Spelled {
+    name: String,
+    letters: Vec<char>,
+}
+
 /// The secrets bound in one run. `Debug` prints only the count.
 #[derive(Clone, Default)]
 pub struct Secrets {
     /// Every form, longest first, so a scrub never leaves part of a
     /// longer form behind a shorter one.
     forms: Vec<Form>,
+    /// Every value, longest first.
+    values: Vec<Spelled>,
     /// The markers redaction writes, each once.
     markers: Vec<String>,
     bound: usize,
@@ -149,7 +159,7 @@ impl SecretVault {
 
     /// Whether `text` is, exactly, one of the bound secrets' forms.
     pub fn is_form(&self, text: &str) -> bool {
-        self.lock().forms.iter().any(|form| form.text == text)
+        self.lock().named_by(text).is_some()
     }
 
     /// Whether any form occurs in `text`.
@@ -349,7 +359,15 @@ impl Secrets {
         let bare = encoded.trim_end_matches('=').to_owned();
         let safe = |text: &str| text.replace('+', "-").replace('/', "_");
         texts.extend([safe(&encoded), safe(&bare), encoded, bare]);
-        texts.extend(page_forms(value));
+        let letters = spelling::letters(value);
+        if !letters.is_empty() && !self.values.iter().any(|known| known.letters == letters) {
+            self.values.push(Spelled {
+                name: name.to_owned(),
+                letters,
+            });
+            self.values
+                .sort_by_key(|known| std::cmp::Reverse(known.letters.len()));
+        }
         for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
@@ -376,9 +394,37 @@ impl Secrets {
             .collect();
     }
 
-    /// The byte length of the longest bound form; 0 with none bound.
+    /// The byte length a bound secret can take, however it is spelled;
+    /// 0 with none bound.
     pub fn widest(&self) -> usize {
-        self.forms.first().map_or(0, |form| form.text.len())
+        /// The longest entity names, and room for a zero or two.
+        const ESCAPED: usize = 20;
+        let form = self.forms.first().map_or(0, |form| form.text.len());
+        let spelled = self
+            .values
+            .first()
+            .map_or(0, |value| value.letters.len() * ESCAPED);
+        form.max(spelled)
+    }
+
+    fn spelled_in(&self, text: &str) -> bool {
+        self.values
+            .iter()
+            .any(|value| spelling::occurs(text, &value.letters))
+    }
+
+    /// The name of the secret whose form or spelling the whole text is.
+    fn named_by(&self, text: &str) -> Option<&str> {
+        self.forms
+            .iter()
+            .find(|form| form.text == text)
+            .map(|form| form.name.as_str())
+            .or_else(|| {
+                self.values
+                    .iter()
+                    .find(|value| spelling::whole(text, &value.letters))
+                    .map(|value| value.name.as_str())
+            })
     }
 
     /// Whether any secret's bytes occur in `bytes`: the leak scan over
@@ -387,10 +433,11 @@ impl Secrets {
         self.forms
             .iter()
             .any(|form| contains(bytes, form.text.as_bytes()))
+            || self.spelled_in(&String::from_utf8_lossy(bytes))
     }
 
     fn found_in_text(&self, text: &str) -> bool {
-        self.forms.iter().any(|form| text.contains(&form.text))
+        self.forms.iter().any(|form| text.contains(&form.text)) || self.spelled_in(text)
     }
 
     /// Whether `text` contains a bound secret's form, or is contained
@@ -398,10 +445,7 @@ impl Secrets {
     /// giving it away, as an origin of a secret host is.
     pub fn overlaps(&self, text: &str) -> bool {
         !text.is_empty()
-            && self
-                .forms
-                .iter()
-                .any(|form| text.contains(&form.text) || form.text.contains(text))
+            && (self.found_in_text(text) || self.forms.iter().any(|form| form.text.contains(text)))
     }
 
     /// Redact one free-text surface in place. A field whose whole value
@@ -412,14 +456,36 @@ impl Secrets {
         if self.forms.is_empty() || text.is_empty() {
             return Ok(());
         }
-        if let Some(form) = self.forms.iter().find(|form| form.text == *text) {
-            *text = format!("«secret:{}»", form.name);
+        if let Some(name) = self.named_by(text) {
+            *text = format!("«secret:{name}»");
         } else {
-            for form in &self.forms {
-                if text.contains(&form.text) {
-                    *text = text.replace(&form.text, SCRUBBED);
-                }
+            let mut found: Vec<(usize, usize)> = Vec::new();
+            for value in &self.values {
+                found.extend(spelling::ranges(text, &value.letters));
             }
+            for form in self.forms.iter().filter(|form| !form.text.is_empty()) {
+                let at = text.match_indices(&form.text);
+                found.extend(at.map(|(start, part)| (start, start + part.len())));
+            }
+            if found.is_empty() {
+                return Ok(());
+            }
+            found.sort_unstable();
+            let mut out = String::with_capacity(text.len());
+            let mut kept = 0;
+            let mut found = found.into_iter().peekable();
+            while let Some((start, mut end)) = found.next() {
+                // What overlaps is withheld as one: scrubbing the shorter
+                // first would leave the rest of the longer.
+                while let Some((_, further)) = found.next_if(|(next, _)| *next < end) {
+                    end = end.max(further);
+                }
+                out.push_str(&text[kept..start]);
+                out.push_str(SCRUBBED);
+                kept = end;
+            }
+            out.push_str(&text[kept..]);
+            *text = out;
         }
         if self.found_in_text(text) {
             return Err(RedactionFailed);
@@ -690,104 +756,6 @@ pub fn url_encode(value: &str) -> String {
         }
     }
     out
-}
-
-/// `value` as a page itself spells it, in an address or in markup.
-fn page_forms(value: &str) -> Vec<String> {
-    let percent = |kept: &dyn Fn(u8) -> bool| {
-        let mut out = String::with_capacity(value.len());
-        for byte in value.bytes() {
-            if kept(byte) {
-                out.push(byte as char);
-            } else {
-                out.push_str(&format!("%{byte:02X}"));
-            }
-        }
-        out
-    };
-    let word = |byte: u8| byte.is_ascii_alphanumeric();
-    // `encodeURIComponent`, a sent form, and what the URL parser leaves of
-    // a query and of a path.
-    let component = percent(&|byte| word(byte) || b"-_.!~*'()".contains(&byte));
-    let form = percent(&|byte| word(byte) || b"*-._ ".contains(&byte)).replace(' ', "+");
-    let query = percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>'".contains(&byte));
-    let path = percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>?^`{}".contains(&byte));
-    // The browser's own markup, in a text and in an attribute, and what
-    // servers write.
-    let text = value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('\u{a0}', "&nbsp;");
-    let attribute = value
-        .replace('&', "&amp;")
-        .replace('\u{a0}', "&nbsp;")
-        .replace('"', "&quot;");
-    let quoted = text.replace('"', "&quot;");
-    let decimal = quoted.replace('\'', "&#39;");
-    let hex = quoted.replace('\'', "&#x27;");
-    let named = quoted.replace('\'', "&apos;");
-    let number = |text: &str| text.replace('"', "&#34;").replace('\'', "&#39;");
-    // JSON as it is written into markup, and with its slashes escaped.
-    let json = serde_json::to_string(value).unwrap_or_default();
-    let json = json
-        .get(1..json.len().saturating_sub(1))
-        .unwrap_or_default();
-    let slashed = json.replace('/', "\\/");
-    let unicode = json
-        .replace('&', "\\u0026")
-        .replace('<', "\\u003c")
-        .replace('>', "\\u003e");
-    // `encodeURI`, and what an address holds as a name or a password.
-    let whole = percent(&|byte| word(byte) || b"-_.!~*'();/?:@&=+$,#".contains(&byte));
-    let userinfo =
-        percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>?^`{}/:;=@[\\]|".contains(&byte));
-    let mut forms = vec![
-        component,
-        form,
-        query,
-        path,
-        whole,
-        userinfo,
-        url_encode(value),
-    ];
-    // The digits after a percent sign are written in either case.
-    forms.extend(forms.clone().iter().map(|form| lower_hex(form)));
-    forms.extend([
-        number(&text),
-        unicode.replace('\'', "\\u0027"),
-        unicode
-            .replace("\\u003c", "\\u003C")
-            .replace("\\u003e", "\\u003E"),
-        unicode,
-        json.to_owned(),
-        slashed,
-        text,
-        attribute,
-        quoted,
-        decimal,
-        hex,
-        named,
-    ]);
-    forms
-}
-
-/// A percent-encoded text with its hex digits in lower case.
-fn lower_hex(text: &str) -> String {
-    let mut digits = 0;
-    text.chars()
-        .map(|letter| {
-            if letter == '%' {
-                digits = 2;
-                return letter;
-            }
-            if digits > 0 {
-                digits -= 1;
-                return letter.to_ascii_lowercase();
-            }
-            letter
-        })
-        .collect()
 }
 
 /// One URL path segment of `value`, as the `${…|path}` filter renders
