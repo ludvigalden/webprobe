@@ -94,7 +94,10 @@ check on light would pass or fail on made-up numbers. So:
   `querySelector` decides nothing they answer. Three things stay the
   page's to say: what an `eval` or an `init-script` gets, a custom
   element's own `value`, `checked` and `disabled`, and what the document
-  itself shows. On firefox and webkit every read runs in the page's own
+  itself shows. A property a page's script sets on an element that is no
+  custom one, `value` on a `div` say, is not read: use `eval` for it. An `axe`
+  audit runs there too, by axe-core's own reading: a form whose controls
+  are named after DOM properties (`getAttribute`) can still end it. On firefox and webkit every read runs in the page's own
   JavaScript, so there a page can decide the answer;
 - a page whose script never ends ends the step it holds: on full as
   `step-timeout` (exit 3), since the browser still answers for itself; on

@@ -2,6 +2,7 @@
 //! domains enabled by name, its commands wrapped in the session id
 //! (flat demux over one websocket).
 
+use std::hash::{BuildHasher as _, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -53,10 +54,12 @@ const WORLD_PAUSE: Duration = Duration::from_millis(10);
 struct World {
     /// The execution context, until its document goes.
     context: Mutex<Option<i64>>,
-    /// The mark the world carries. A browser may give a later document's
-    /// context the number of one that is gone: a script that finds no mark
-    /// is in another world and runs nothing.
+    /// The mark the world carries, and what it says. A browser may give a
+    /// later document's context the number of one that is gone: a script
+    /// that does not find the mark is in another world and runs nothing. A
+    /// page could answer any name, but does not know what to say.
     mark: String,
+    says: String,
 }
 
 impl Session {
@@ -69,6 +72,10 @@ impl Session {
             world: Arc::new(World {
                 context: Mutex::new(None),
                 mark: format!("webprobe-{}", crate::netcount::own_token()),
+                says: format!(
+                    "{:x}",
+                    RandomState::new().hash_one(crate::netcount::own_token())
+                ),
             }),
         }
     }
@@ -108,23 +115,58 @@ impl Session {
         if let Some(id) = *context {
             return Ok(id);
         }
-        let made = self.call_within(
-            "Page.createIsolatedWorld",
-            json!({ "frameId": self.target_id, "worldName": WORLD }),
-            deadline,
-        )?;
-        let id = made
-            .get("executionContextId")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| Error::Protocol("the isolated world has no context".to_owned()))?;
-        let mark = Value::from(self.world.mark.as_str());
-        self.call_within(
-            "Runtime.evaluate",
-            json!({ "expression": format!("globalThis[{mark}]=1"), "contextId": id }),
-            deadline,
-        )?;
+        let id = self.world_of(&self.target_id, deadline)?;
         *context = Some(id);
         Ok(id)
+    }
+
+    /// webprobe's own world in the document a frame holds now, marked.
+    fn world_of(&self, frame: &str, deadline: Duration) -> Result<i64, Error> {
+        let make = || {
+            let made = self.call_within(
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame, "worldName": WORLD }),
+                deadline,
+            )?;
+            made.get("executionContextId")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| Error::Protocol("the isolated world has no context".to_owned()))
+        };
+        let mut id = make()?;
+        for _ in 0..WORLD_TRIES {
+            let mark = format!(
+                "Object.defineProperty(this,{},{{value:{}}})&&1",
+                Value::from(self.world.mark.as_str()),
+                Value::from(self.world.says.as_str())
+            );
+            self.call_within(
+                "Runtime.evaluate",
+                json!({ "expression": mark, "contextId": id }),
+                deadline,
+            )?;
+            // A document has one world of the name: the same number again
+            // says the mark went to it, and to no page that came between.
+            let again = make()?;
+            if again == id {
+                break;
+            }
+            id = again;
+        }
+        Ok(id)
+    }
+
+    /// Whether a remote object lives in webprobe's own world.
+    pub(crate) fn is_ours(&self, object: &Value) -> Result<bool, Error> {
+        let asked = format!(
+            "function(){{return globalThis[{}]==={};}}",
+            Value::from(self.world.mark.as_str()),
+            Value::from(self.world.says.as_str())
+        );
+        let answer = self.call(
+            "Runtime.callFunctionOn",
+            json!({ "functionDeclaration": asked, "objectId": object, "returnByValue": true }),
+        )?;
+        Ok(answer.pointer("/result/value") == Some(&Value::Bool(true)))
     }
 
     /// Forget the world a document took with it.
@@ -137,19 +179,34 @@ impl Session {
     /// is never sent again.
     pub(crate) fn evaluate_in_world(
         &self,
+        params: Value,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
+        self.evaluate_in(None, params, deadline)
+    }
+
+    /// The same in the world of a frame inside the page, or of the page.
+    pub(crate) fn evaluate_in(
+        &self,
+        frame: Option<&str>,
         mut params: Value,
         deadline: Duration,
     ) -> Result<Value, Error> {
         let until = Instant::now() + deadline;
         let mark = Value::from(self.world.mark.as_str());
+        let says = Value::from(self.world.says.as_str());
         let script = params["expression"].as_str().unwrap_or_default();
         let script = script.trim_end().trim_end_matches(';');
-        params["expression"] = json!(format!("globalThis[{mark}]===1?({script}\n):{mark}"));
+        params["expression"] = json!(format!("this[{mark}]==={says}?({script}\n):{mark}"));
         let mut tried = 0;
         loop {
             let left = until.saturating_duration_since(Instant::now());
             tried += 1;
-            let answer = self.world(left).and_then(|id| {
+            let world = match frame {
+                Some(frame) => self.world_of(frame, left),
+                None => self.world(left),
+            };
+            let answer = world.and_then(|id| {
                 params["contextId"] = json!(id);
                 self.call_within("Runtime.evaluate", params.clone(), left)
             });

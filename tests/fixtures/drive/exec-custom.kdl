@@ -13,6 +13,8 @@ probe "custom" {
         expect "${fields[0].held}" eq "first"
         wait "css=#field" "enabled" timeout-ms=1000
         wait "css=#shut" "disabled" timeout-ms=1000
+        value "css=#built" as=built
+        expect "${built}" eq "its own"
         focus "css=#field"
         text "css=#log" as=log
         expect "${log}" eq "own focus"

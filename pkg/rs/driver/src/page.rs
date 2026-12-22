@@ -82,15 +82,29 @@ fn left_behind(error: &PageError) -> bool {
     stale_node(error) || matches!(error, Error::Protocol(message) if gone(message))
 }
 
+/// Three JavaScript functions every script over an element has. A form
+/// lets the names of its controls stand for its own properties, in any
+/// world, so `<input name="childNodes">` would answer for the form:
+/// `P(e,k)` is the property as the browser has it and `M(e,k,…)` calls
+/// the method. `C(e)` tells a custom element, whose own `value`, `checked`
+/// and `disabled` are its page's to say.
+pub(crate) const OWN: &str = "const P=(e,k)=>\
+     /(^|:)form$/i.test(Reflect.get(Node.prototype,'nodeName',e))?\
+     Reflect.get(HTMLFormElement.prototype,k,e):e[k],\
+     M=(e,k,...a)=>P(e,k).apply(e,a),\
+     C=e=>P(e,'localName').includes('-')||M(e,'hasAttribute','is');";
+
 /// The `text` read's definition: one element's whitespace-normalised
 /// textContent with the subtree's script and style content excluded —
 /// code never answers as text. The read, the list field extractor and
 /// the `text=` locator's inventory share this one expression — one
 /// semantic, never two implementations of it.
 pub(crate) const TEXT_NORM: &str = "(function(e){let t='';\
-     (function walk(n){for(const c of n.childNodes){\
-     if(c.nodeType===3){t+=c.data;}\
-     else if(c.nodeType===1){const g=c.tagName.toUpperCase();\
+     const N=Node.prototype,E=Element.prototype;\
+     (function walk(n){for(const c of Reflect.get(N,'childNodes',n)){\
+     const y=Reflect.get(N,'nodeType',c);\
+     if(y===3){t+=c.data;}\
+     else if(y===1){const g=Reflect.get(E,'tagName',c).toUpperCase();\
      if(g!=='SCRIPT'&&g!=='STYLE'){walk(c);}}}})(e);\
      return t.replace(/\\s+/g,\" \").trim();})";
 
@@ -712,6 +726,10 @@ pub trait BrowserDriver {
     fn close_popup(&mut self) -> Result<(), PageError>;
 }
 
+/// One of the ways to run a body over a target's element: in webprobe's
+/// own world, or in the page's.
+type PageAct = fn(&mut CdpPage, &str, &str) -> Result<Json, PageError>;
+
 /// One scroll request, in whichever form the document wrote.
 pub struct Scroll {
     pub target: Option<String>,
@@ -727,16 +745,16 @@ pub struct Scroll {
 /// in view. `at(p)` is what lies at a point.
 macro_rules! hit_point {
     () => {
-        "const root=e.getRootNode(),view=e.ownerDocument.defaultView;\
+        "const root=M(e,'getRootNode'),view=P(e,'ownerDocument').defaultView;\
          const at=p=>root.elementFromPoint?root.elementFromPoint(p[0],p[1]):null;\
          const hit=e=>{const mid=(r,c)=>{const cut=(a,b,m)=>c?(Math.max(a,0)+Math.min(b,m))/2:(a+b)/2;\
          return[cut(r.left,r.right,view.innerWidth),cut(r.top,r.bottom,view.innerHeight)];};\
-         const all=e.getBoundingClientRect(),whole=mid(all),seen=mid(all,1);\
-         const own=p=>{const h=at(p),l=h&&h.closest('label');\
-         return h&&(h===e||e.contains(h)||l&&l.control===e);};\
-         const parts=e=>[...e.getClientRects()].filter(r=>r.width&&r.height).map(r=>mid(r,1));\
-         const bare=!e.getClientRects().length,within=bare||e.tagName==='g'?\
-         [...e.querySelectorAll('*')].slice(0,100).flatMap(parts):[];\
+         const all=M(e,'getBoundingClientRect'),whole=mid(all),seen=mid(all,1);\
+         const own=p=>{const h=at(p),l=h&&M(h,'closest','label');\
+         return h&&(h===e||M(e,'contains',h)||l&&l.control===e);};\
+         const parts=e=>[...M(e,'getClientRects')].filter(r=>r.width&&r.height).map(r=>mid(r,1));\
+         const bare=!M(e,'getClientRects').length,within=bare||P(e,'tagName')==='g'?\
+         [...M(e,'querySelectorAll','*')].slice(0,100).flatMap(parts):[];\
          const found=[...(bare?[]:[whole,seen]),...parts(e),...within].find(own);if(found)return found;\
          return bare?[-1,-1]:at(whole)?whole:seen;};"
     };
@@ -1241,7 +1259,7 @@ impl CdpPage {
              if(n===0)return JSON.stringify({{z:1,n:n}});\
              if({ambiguous}&&n>1)return JSON.stringify({{a:1,n:n}});\
              if(n<{at})return JSON.stringify({{z:1,n:n}});\
-             const e=l[{index}];{body}}})()",
+             const e=l[{index}];{OWN}{body}}})()",
             doc = self.doc_expr(),
             ambiguous = ordinal.is_none(),
             index = at - 1,
@@ -1294,18 +1312,11 @@ impl CdpPage {
         Ok(())
     }
 
-    /// Whether the element is a custom one, or one of its insides, or holds
-    /// one: what such an element calls its `value` or `checked` is a
-    /// property its page wrote, which webprobe's own world does not see.
-    pub(crate) fn is_custom(&mut self, target: &str, within: bool) -> Result<bool, PageError> {
-        let body = format!(
-            "const custom=x=>!!x&&(x.localName.includes('-')||x.hasAttribute('is'));\
-             const host=e.getRootNode().host;let c=custom(e)||custom(host);\
-             if({within}){{const l=e.closest('label')||e;\
-             c=c||custom(l.control)||[...l.querySelectorAll('*')].some(custom);}}\
-             return JSON.stringify({{c:c}});"
-        );
-        let read = self.act_checked(target, &body)?;
+    /// Whether the element is a custom one: its `value`, `checked` and
+    /// `focus` are properties its page wrote, which webprobe's own world
+    /// does not see.
+    pub(crate) fn is_custom(&mut self, target: &str) -> Result<bool, PageError> {
+        let read = self.act_checked(target, "return JSON.stringify({c:C(e)});")?;
         Ok(read.get("c").and_then(Json::as_bool) == Some(true))
     }
 
@@ -1336,54 +1347,105 @@ impl CdpPage {
             .ok_or_else(|| Error::Protocol("the element resolved to no object".into()).into())
     }
 
-    /// Fill the `value` cells of a list item webprobe's own world found
-    /// none for: a custom element's value is a property of its page's.
+    /// Put the values of the custom elements a list's rows name in their
+    /// cells, asked of the page: `rows` answers `{c: at}` for the element at
+    /// `at` of the ones the read kept, in the order it met them.
     fn custom_values(
         &mut self,
-        item: impl FnOnce(&mut Self) -> Result<Option<String>, PageError>,
-        fields: &[ListField],
-        row: &mut [Option<String>],
-    ) -> Result<(), PageError> {
-        let wanted: Vec<usize> = (0..row.len().min(fields.len()))
-            .filter(|&at| row[at].is_none() && matches!(fields[at].kind, FieldKind::Value))
-            .collect();
-        if wanted.is_empty() {
-            return Ok(());
-        }
-        let Some(item) = item(self)? else {
-            return Ok(());
+        mut rows: Vec<Json>,
+    ) -> Result<Vec<Vec<Option<String>>>, PageError> {
+        let named = |cell: &Json| cell.get("c").and_then(Json::as_u64);
+        let custom = |row: &Json| {
+            row.as_array()
+                .is_some_and(|cells| cells.iter().any(|cell| named(cell).is_some()))
         };
-        for at in wanted {
-            let scope = match &fields[at].of {
-                Some(of) => format!("this.querySelector({})", self.parts(of)?.1),
-                None => "this".to_owned(),
-            };
-            let out = self
-                .session()?
-                .call(
-                    "Runtime.callFunctionOn",
-                    json!({
-                        "functionDeclaration": format!(
-                            "function(){{const s={scope};return s&&(s.localName.includes('-')\
-                             ||s.hasAttribute('is'))?s:null;}}"
-                        ),
-                        "objectId": item,
-                        "returnByValue": false,
-                    }),
-                )
-                .map_err(PageError::Backend)?;
-            let Some(element) = out.pointer("/result/objectId").and_then(Json::as_str) else {
-                continue;
-            };
-            let element = self.handed_over(element)?;
-            let read = self.object_body(
-                &element,
-                1,
-                "return JSON.stringify({v:e.value===undefined?null:String(e.value)});",
-            )?;
-            row[at] = read.get("v").and_then(Json::as_str).map(str::to_owned);
+        if rows.iter().any(custom) {
+            let values = self.kept_values()?;
+            for cell in rows.iter_mut().filter_map(Json::as_array_mut).flatten() {
+                if let Some(at) = named(cell) {
+                    *cell = values.get(at as usize).cloned().unwrap_or(Json::Null);
+                }
+            }
         }
-        Ok(())
+        Ok(rows.iter().map(list_row_of).collect())
+    }
+
+    /// The `value` of each element the last list read kept, as the page's
+    /// own world has it.
+    fn kept_values(&mut self) -> Result<Vec<Json>, PageError> {
+        const GROUP: &str = "webprobe-list";
+        let page = self.session()?.clone();
+        let read = || -> Result<Vec<Json>, PageError> {
+            let kept = page.evaluate_in_world(
+                json!({
+                    "expression": "globalThis.__webprobeOwn",
+                    "returnByValue": false,
+                    "objectGroup": GROUP,
+                }),
+                CALL_TIMEOUT,
+            )?;
+            let Some(kept) = kept.pointer("/result/objectId") else {
+                return Ok(Vec::new());
+            };
+            let held = page.call(
+                "Runtime.getProperties",
+                json!({ "objectId": kept, "ownProperties": true }),
+            )?;
+            let mut elements = Vec::new();
+            for held in held
+                .get("result")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let index = held.get("name").and_then(Json::as_str).unwrap_or_default();
+                let (Ok(at), Some(object)) =
+                    (index.parse::<usize>(), held.pointer("/value/objectId"))
+                else {
+                    continue;
+                };
+                let node = page.call("DOM.describeNode", json!({ "objectId": object }))?;
+                let element = page.call(
+                    "DOM.resolveNode",
+                    json!({
+                        "backendNodeId": node.pointer("/node/backendNodeId"),
+                        "objectGroup": GROUP,
+                    }),
+                )?;
+                elements.push((
+                    at,
+                    json!({ "objectId": element.pointer("/object/objectId") }),
+                ));
+            }
+            elements.sort_by_key(|(at, _)| *at);
+            let elements: Vec<Json> = elements.into_iter().map(|(_, element)| element).collect();
+            let Some(first) = elements.first() else {
+                return Ok(Vec::new());
+            };
+            let out = page.call(
+                "Runtime.callFunctionOn",
+                json!({
+                    "functionDeclaration": "function(...all){return JSON.stringify(all.map(e=>\
+                         e.value===undefined?null:String(e.value)));}",
+                    "objectId": first["objectId"],
+                    "arguments": elements,
+                    "returnByValue": true,
+                }),
+            )?;
+            if let Some(threw) = crate::session::threw(&out) {
+                return Err(PageError::PageThrew(threw));
+            }
+            let text = out.pointer("/result/value").and_then(Json::as_str);
+            let values = crate::transport::parse_json(text.unwrap_or_default())
+                .map_err(|error| Error::Protocol(format!("the custom values: {error}")))?;
+            Ok(values.as_array().cloned().unwrap_or_default())
+        };
+        let values = read();
+        let _ = page.call(
+            "Runtime.releaseObjectGroup",
+            json!({ "objectGroup": GROUP }),
+        );
+        values
     }
 
     /// `act_eval` with the floor's zero, ambiguous and out-of-range
@@ -1429,7 +1491,7 @@ impl CdpPage {
             .call(
                 "Runtime.callFunctionOn",
                 json!({
-                    "functionDeclaration": format!("function(e,n){{{body}}}"),
+                    "functionDeclaration": format!("function(e,n){{{OWN}{body}}}"),
                     "objectId": object,
                     "arguments": [ { "objectId": object }, { "value": count } ],
                     "returnByValue": true,
@@ -1449,6 +1511,23 @@ impl CdpPage {
         }
     }
 
+    /// The browser's id of the frame an `in-frame` block is in, if one.
+    pub(crate) fn frame_id(&mut self) -> Result<Option<String>, PageError> {
+        if self.frames.is_empty() {
+            return Ok(None);
+        }
+        let element = format!("{}.defaultView.frameElement", self.doc_expr());
+        let object = self.object_of(&element)?;
+        let node = self
+            .session()?
+            .call("DOM.describeNode", json!({ "objectId": object }))
+            .map_err(PageError::Backend)?;
+        node.pointer("/node/frameId")
+            .and_then(Json::as_str)
+            .map(|id| Some(id.to_owned()))
+            .ok_or_else(|| Error::Protocol("the frame has no id".into()).into())
+    }
+
     /// Park one element on the page under a stable index: the one
     /// handle a later evaluation must reach again, as an `in-frame`
     /// document expression.
@@ -1458,7 +1537,8 @@ impl CdpPage {
                 "Runtime.callFunctionOn",
                 json!({
                     "functionDeclaration": format!(
-                        "function(){{(window.__webprobeKeep=window.__webprobeKeep||[])[{index}]=this;}}"
+                        "function(){{const k='__webprobeKeep';if(!Object.hasOwn(window,k))\
+                         Object.defineProperty(window,k,{{value:[]}});window[k][{index}]=this;}}"
                     ),
                     "objectId": object,
                     "arguments": [],
@@ -1608,10 +1688,10 @@ impl CdpPage {
     pub(crate) fn scroll_into_view(&mut self, target: &str) -> Result<(), PageError> {
         self.act_checked(
             target,
-            "const t=e.getClientRects().length?e:\
-             [...e.querySelectorAll('*')].find(e=>e.getClientRects().length)||e;\
-             if(t.scrollIntoViewIfNeeded)t.scrollIntoViewIfNeeded(true);\
-             else t.scrollIntoView({block:'center'});return JSON.stringify({done:1});",
+            "const boxed=e=>M(e,'getClientRects').length;\
+             const t=boxed(e)?e:[...M(e,'querySelectorAll','*')].find(boxed)||e;\
+             if(P(t,'scrollIntoViewIfNeeded'))M(t,'scrollIntoViewIfNeeded',true);\
+             else M(t,'scrollIntoView',{block:'center'});return JSON.stringify({done:1});",
         )?;
         Ok(())
     }
@@ -1625,10 +1705,11 @@ impl CdpPage {
                 "{",
                 hit_point!(),
                 "const h=at(hit(e));\
-             if(!h||h===e||e.contains(h))return JSON.stringify({done:1});\
-             const l=h.closest('label');if(l&&l.control===e)return JSON.stringify({done:1});\
-             return JSON.stringify({i:h.contains(e),o:h.tagName.toLowerCase()+(h.id?'#'+h.id:\
-             h.classList.length?'.'+h.classList[0]:'')});}"
+             if(!h||h===e||M(e,'contains',h))return JSON.stringify({done:1});\
+             const l=M(h,'closest','label');if(l&&l.control===e)return JSON.stringify({done:1});\
+             const c=P(h,'classList');\
+             return JSON.stringify({i:M(h,'contains',e),o:P(h,'tagName').toLowerCase()+(P(h,'id')?'#'+P(h,'id'):\
+             c.length?'.'+c[0]:'')});}"
             ),
         )?;
         let around = read.get("i").and_then(Json::as_bool) == Some(true);
@@ -1650,10 +1731,10 @@ impl CdpPage {
         let read = self.act_eval(
             target,
             concat!(
-                "if(![e,...e.querySelectorAll('*')].some(e=>e.getClientRects().length))\
+                "if(![e,...M(e,'querySelectorAll','*')].some(e=>M(e,'getClientRects').length))\
                  return JSON.stringify({b:0});",
                 hit_point!(),
-                "let [x,y]=hit(e),w=e.ownerDocument.defaultView;\
+                "let [x,y]=hit(e),w=P(e,'ownerDocument').defaultView;\
              while(w&&w!==w.parent&&w.frameElement){\
              const o=w.frameElement,f=o.getBoundingClientRect(),c=w.parent.getComputedStyle(o);\
              x=f.left+(o.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/o.offsetWidth||1);\
@@ -1695,16 +1776,16 @@ macro_rules! box_say {
 pub(crate) const BOX_STATE: &str = concat!(
     "{",
     box_say!(),
-    "const l=e.closest('label');let b=say(e)?e:null;\
+    "const l=M(e,'closest','label');let b=say(e)?e:null;\
      if(!b&&l){const c=l.control||(l.htmlFor?e.ownerDocument.getElementById(l.htmlFor):null);\
      if(say(c))b=c;}\
      for(const q of['input[type=checkbox],input[type=radio]',\
      '[aria-checked]','self','[aria-pressed],[aria-selected]']){if(b)break;\
      if(q==='self'){b=say(e,1)?e:null;continue;}\
-     for(const r of[e.shadowRoot,l,e]){if(b||!r)continue;\
-     const f=r.querySelectorAll(q);if(f.length===1)b=f[0];}}\
-     if(!b)return JSON.stringify({n:1});\
-     Object.defineProperty(e.ownerDocument.defaultView,'__webprobe_box',\
+     for(const r of[P(e,'shadowRoot'),l,e]){if(b||!r)continue;\
+     const f=r.host?r.querySelectorAll(q):M(r,'querySelectorAll',q);if(f.length===1)b=f[0];}}\
+     if(!b)return JSON.stringify({n:1,u:C(e)||!!(l&&l.control&&C(l.control))});\
+     Object.defineProperty(P(e,'ownerDocument').defaultView,'__webprobe_box',\
      {value:b,configurable:true,enumerable:false});\
      return JSON.stringify(say(b)||say(b,1));}"
 );
@@ -1724,9 +1805,9 @@ const BOX_ASIDE: &str = concat!(
     "{",
     hit_point!(),
     "const h=at(hit(e));\
-     const a=h&&h.closest('a[href],button');\
-     const b=e.ownerDocument.defaultView.__webprobe_box;\
-     return JSON.stringify(a&&a!==e&&a!==b&&e.contains(a)&&!a.contains(b)?\
+     const a=h&&M(h,'closest','a[href],button');\
+     const b=P(e,'ownerDocument').defaultView.__webprobe_box;\
+     return JSON.stringify(a&&a!==e&&a!==b&&M(e,'contains',a)&&!a.contains(b)?\
      {o:a.tagName==='A'?'link':'button'}:{done:1});}"
 );
 
@@ -1781,10 +1862,10 @@ pub(crate) fn box_took(
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
-     v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM)$/i.test(e.tagName)\
+     v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
-     /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!e.isContentEditable,r:e.readOnly===true,\
-     d:e.matches(':disabled'),x:e.maxLength>=0?e.maxLength:undefined});";
+     /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
+     d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined});";
 
 /// What a color field holds after a `fill`, and its type: it keeps a
 /// default in place of what it does not take.
@@ -1815,7 +1896,7 @@ pub(crate) const FIELD_REFUSES: &str = "\
 pub(crate) const NO_SELECT: &str = "\
      const off=o=>e.matches(':disabled')?'which is disabled':\
      o.matches(':disabled')||o.closest('optgroup:disabled')?'an option that is disabled':undefined;\
-     if(!e.options||!e.options[Symbol.iterator])return JSON.stringify({n:1});";
+     const all=P(e,'options');if(!all||!all[Symbol.iterator])return JSON.stringify({n:1});";
 
 /// Refuse the element [`NO_SELECT`] answered for.
 pub(crate) fn selectable(target: &str, read: &Json) -> Result<(), PageError> {
@@ -1895,15 +1976,19 @@ impl CdpPage {
             let scope = match &field.of {
                 Some(of) => {
                     let (_, inner, _) = self.parts(of)?;
-                    format!("e=>e.querySelector({inner})")
+                    format!("e=>M(e,'querySelector',{inner})")
                 }
                 None => "e=>e".to_owned(),
             };
             let extract = match field.kind {
                 FieldKind::Text => TEXT_NORM.to_owned(),
-                FieldKind::Html => "(function(e){return e.innerHTML;})".to_owned(),
+                FieldKind::Html => "(function(e){return P(e,'innerHTML');})".to_owned(),
                 FieldKind::Value => {
-                    "(function(e){return e.value===undefined?null:String(e.value);})".to_owned()
+                    // What a custom element calls its value is asked of its
+                    // page: the cell names the element kept for that.
+                    "(function(e){if(C(e))return{c:own.push(e)-1};const v=P(e,'value');\
+                     return v===undefined?null:String(v);})"
+                        .to_owned()
                 }
                 FieldKind::Attr => {
                     let name =
@@ -1913,7 +1998,7 @@ impl CdpPage {
                                     "the attribute name: {error}"
                                 )))
                             })?;
-                    format!("(function(e){{return e.getAttribute({name});}})")
+                    format!("(function(e){{return M(e,'getAttribute',{name});}})")
                 }
                 FieldKind::Style => {
                     let property =
@@ -2523,7 +2608,9 @@ impl BrowserDriver for CdpPage {
     fn read_element(&mut self, locator: &str, kind: ElementKind) -> Result<String, PageError> {
         let read = match kind {
             ElementKind::Text => TEXT_NORM,
-            ElementKind::Value => "(function(e){return e.value===undefined?null:String(e.value);})",
+            ElementKind::Value => {
+                "(function(e){const v=P(e,'value');return v===undefined?null:String(v);})"
+            }
             ElementKind::Natural => {
                 "(function(e){const w=e.naturalWidth,h=e.naturalHeight;\
                  if(w===undefined||h===undefined)return null;\
@@ -2535,13 +2622,15 @@ impl BrowserDriver for CdpPage {
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
         let read = self.reread(|page| {
-            let read = page.act_eval(locator, &script)?;
-            page.resolved(locator, &read)?;
+            if kind != ElementKind::Value {
+                return page.act_checked(locator, &script);
+            }
+            let read = page.act_checked(
+                locator,
+                &format!("if(C(e))return JSON.stringify({{c:1}});{script}"),
+            )?;
             // The page's own property is the value of a custom element.
-            if kind == ElementKind::Value
-                && read.get("v") == Some(&Json::Null)
-                && page.is_custom(locator, false)?
-            {
+            if read.get("c").is_some() {
                 return page.act_in_page(locator, &script);
             }
             Ok(read)
@@ -2578,7 +2667,7 @@ impl BrowserDriver for CdpPage {
             PageError::Backend(Error::Protocol(format!("the attribute name: {error}")))
         })?;
         let script = format!(
-            "const v=e.getAttribute({attribute});\
+            "const v=M(e,'getAttribute',{attribute});\
              return JSON.stringify(v===null?{{v:null}}:{{v:v}});",
         );
         let read = self.reread(|page| page.act_checked(locator, &script))?;
@@ -2630,11 +2719,10 @@ impl BrowserDriver for CdpPage {
             let cells = self.list_cells(fields)?;
             let mut rows = Vec::new();
             for object in &matched[..take] {
-                let item = "const item=e;const row=[];{cells}return JSON.stringify(row);";
+                let item = "const own=globalThis.__webprobeOwn=[];const item=e;const row=[];\
+                            {cells}return JSON.stringify(row);";
                 let read = self.object_body(object, count, &item.replace("{cells}", &cells))?;
-                let mut row = list_row_of(&read);
-                self.custom_values(|_| Ok(Some(object.clone())), fields, &mut row)?;
-                rows.push(row);
+                rows.extend(self.custom_values(vec![read])?);
             }
             return Ok(rows);
         }
@@ -2645,11 +2733,10 @@ impl BrowserDriver for CdpPage {
             let cells = self.list_cells(fields)?;
             let mut rows = Vec::new();
             for backend in &matched[..take] {
-                let item = "const item=e;const row=[];{cells}return JSON.stringify(row);";
+                let item = "const own=globalThis.__webprobeOwn=[];const item=e;const row=[];\
+                            {cells}return JSON.stringify(row);";
                 let read = self.ax_body(*backend, count, &item.replace("{cells}", &cells))?;
-                let mut row = list_row_of(&read);
-                self.custom_values(|page| page.ax_object(*backend).map(Some), fields, &mut row)?;
-                rows.push(row);
+                rows.extend(self.custom_values(vec![read])?);
             }
             return Ok(rows);
         }
@@ -2657,7 +2744,8 @@ impl BrowserDriver for CdpPage {
         let cells = self.list_cells(fields)?;
         let limit = limit.map_or_else(|| "Infinity".to_owned(), |limit| limit.to_string());
         let script = format!(
-            "(function(){{const D={doc};const l=D.querySelectorAll({root});const out=[];\
+            "(function(){{{OWN}const own=globalThis.__webprobeOwn=[];\
+             const D={doc};const l=D.querySelectorAll({root});const out=[];\
              const n=Math.min(l.length,{limit});\
              for(let i=0;i<n;i++){{const item=l[i];const row=[];{cells}out.push(row);}}\
              return JSON.stringify(out);}})()",
@@ -2669,12 +2757,7 @@ impl BrowserDriver for CdpPage {
                 "the list read answered no rows".into(),
             )));
         };
-        let mut rows: Vec<_> = rows.iter().map(list_row_of).collect();
-        for (at, row) in rows.iter_mut().enumerate() {
-            let item = format!("{}.querySelectorAll({root})[{at}]", self.doc_expr());
-            self.custom_values(|page| page.object_of(&item), fields, row)?;
-        }
-        Ok(rows)
+        self.custom_values(rows.clone())
     }
 
     fn read_style(
@@ -2767,7 +2850,7 @@ impl BrowserDriver for CdpPage {
         let off = self
             .act_checked(
                 target,
-                "return JSON.stringify({d:!!e.closest(':disabled')});",
+                "return JSON.stringify({d:!!M(e,'closest',':disabled')});",
             )
             .is_ok_and(|read| read.get("d").and_then(Json::as_bool) == Some(true));
         let off = if off {
@@ -2848,13 +2931,13 @@ impl BrowserDriver for CdpPage {
 
     fn fill(&mut self, target: &str, value: &str) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
+        let mut act: PageAct = Self::act_checked;
+        let mut read = act(self, target, FIELD_STATE)?;
         // A custom element's `value` is its page's, and so is its setter.
-        let act = if self.is_custom(target, false)? {
-            Self::act_in_page
-        } else {
-            Self::act_checked
-        };
-        let read = act(self, target, FIELD_STATE)?;
+        if read.get("c").and_then(Json::as_bool) == Some(true) {
+            act = Self::act_in_page;
+            read = act(self, target, FIELD_STATE)?;
+        }
         fillable(target, &read, self.light())?;
         let quoted = quote(value)?;
         let asked = act(self, target, &FIELD_REFUSES.replace("VALUE", &quoted))?;
@@ -2891,7 +2974,7 @@ impl BrowserDriver for CdpPage {
             // React-style frameworks shadow `value` with a tracker and
             // drop an input whose value the tracker holds, so a plain
             // assignment is deduped before the framework sees it.
-            let body = "e.focus();\
+            let body = "M(e,'focus');\
                  const p=Object.getOwnPropertyDescriptor(\
                  Object.getPrototypeOf(e),'value');\
                  if(p&&p.set)p.set.call(e,VALUE);else e.value=VALUE;\
@@ -2954,8 +3037,8 @@ impl BrowserDriver for CdpPage {
 
     fn focus(&mut self, target: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let focus = "e.focus();return JSON.stringify({done:1});";
-        if self.is_custom(target, false)? {
+        let focus = "M(e,'focus');return JSON.stringify({done:1});";
+        if self.is_custom(target)? {
             self.act_in_page(target, focus)?;
         } else {
             self.act_checked(target, focus)?;
@@ -2974,13 +3057,14 @@ impl BrowserDriver for CdpPage {
 
     fn check(&mut self, target: &str, uncheck: bool) -> Result<String, PageError> {
         self.gate(Capability::InputElement)?;
-        // A custom element's `checked` is its page's.
-        let act = if self.is_custom(target, true)? {
-            Self::act_in_page
-        } else {
-            Self::act_checked
-        };
-        let read = act(self, target, BOX_STATE)?;
+        let mut act: PageAct = Self::act_checked;
+        let mut read = act(self, target, BOX_STATE)?;
+        // No box the browser knows, and a custom element: whether that is
+        // one, and checked, is its page's to say.
+        if read.get("u").and_then(Json::as_bool) == Some(true) {
+            act = Self::act_in_page;
+            read = act(self, target, BOX_STATE)?;
+        }
         // The desired state is `!uncheck`; only a box not in it is
         // clicked.
         if box_checked(target, &read)? != uncheck {
@@ -3058,10 +3142,10 @@ impl BrowserDriver for CdpPage {
             // shape cannot name an element the selector never could.
             let (object, _) = self.single_object(target)?;
             let action = match (scroll.x, scroll.y, scroll.to) {
-                (x, y, None) => format!("e.scrollBy({},{});", x.unwrap_or(0), y.unwrap_or(0)),
+                (x, y, None) => format!("M(e,'scrollBy',{},{});", x.unwrap_or(0), y.unwrap_or(0)),
                 (_, _, Some(to)) => match to {
-                    ScrollTo::Top => "e.scrollTo(0,0);".to_owned(),
-                    ScrollTo::Bottom => "e.scrollTo(0,e.scrollHeight);".to_owned(),
+                    ScrollTo::Top => "M(e,'scrollTo',0,0);".to_owned(),
+                    ScrollTo::Bottom => "M(e,'scrollTo',0,P(e,'scrollHeight'));".to_owned(),
                 },
             };
             self.object_body(
@@ -3182,9 +3266,9 @@ impl BrowserDriver for CdpPage {
     fn mutate(&mut self, targets: &[String], hide: bool) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
         let action = if hide {
-            "e.style.display='none';return JSON.stringify({done:1});"
+            "P(e,'style').display='none';return JSON.stringify({done:1});"
         } else {
-            "e.remove();return JSON.stringify({done:1});"
+            "M(e,'remove');return JSON.stringify({done:1});"
         };
         for target in targets {
             self.act_checked(target, action)?;
@@ -3210,7 +3294,7 @@ impl BrowserDriver for CdpPage {
 
     fn remove_attr(&mut self, target: &str, name: &str) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let action = "e.removeAttribute(NAME);return JSON.stringify({done:1});";
+        let action = "M(e,'removeAttribute',NAME);return JSON.stringify({done:1});";
         self.act_checked(target, &action.replace("NAME", &quote(name)?))?;
         Ok(format!("{name} off {target}"))
     }
@@ -3229,7 +3313,7 @@ impl BrowserDriver for CdpPage {
             )?,
             (None, Some(within)) => self.focus_held_over(
                 within,
-                "return JSON.stringify({v:e.contains(document.activeElement)});",
+                "return JSON.stringify({v:M(e,'contains',document.activeElement)});",
             )?,
             (None, None) => self
                 .evaluate_json(

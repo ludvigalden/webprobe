@@ -1,0 +1,21 @@
+// The same page against what only a full browser does: a frame found by
+// its focus, and an audit.
+probe "forged-full" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "forged.html"
+        // axe-core reads a form's controls for the form's own properties.
+        remove "css=#form"
+        focus "css=#inner"
+        in-frame "focused" {
+            text "css=b" as=within
+            axe as=inside show=value tags="wcag2a"
+            axe "css=b" as=part show=value tags="wcag2a"
+        }
+        expect "${within}" eq "within"
+        expect "${part.count}" eq 0
+        axe "css=#planted" as=found tags="wcag2a"
+        expect "${found.count}" ge 1
+    }
+}

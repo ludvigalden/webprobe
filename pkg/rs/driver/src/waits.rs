@@ -12,7 +12,7 @@ use webprobe_kdl::types::ElementState;
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, OWN, PageError};
 use crate::transport::Event;
 
 /// How long the state poll sleeps between probes.
@@ -308,7 +308,7 @@ impl CdpPage {
     /// `wait <target> stable`: the bounding box unchanged across two
     /// samples a frame window apart. Real geometry, so full only.
     fn wait_stable(&mut self, target: &str, timeout: Duration) -> Result<u64, PageError> {
-        let body = "const r=e.getBoundingClientRect();\
+        let body = "const r=M(e,'getBoundingClientRect');\
              return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height,n:n});";
         let started = Instant::now();
         let mut last = None;
@@ -339,16 +339,16 @@ impl CdpPage {
     /// The cascade and input and focus facts of one element: the body
     /// every state probe runs, over the bound `e` — document-free, so
     /// the css floor's script and the AX read share it verbatim.
-    const STATE_BODY: &'static str = "const cs=e.ownerDocument.defaultView.getComputedStyle(e);\
-             let v=e.isConnected&&cs.display!=='none'\
+    const STATE_BODY: &'static str = "const w=P(e,'ownerDocument').defaultView,on=P(e,'isConnected'),cs=w.getComputedStyle(e);\
+             let v=on&&cs.display!=='none'\
              &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
-             for(let p=e.parentElement;v&&p;p=p.parentElement){\
-             const s=e.ownerDocument.defaultView.getComputedStyle(p);\
+             for(let p=P(e,'parentElement');v&&p;p=P(p,'parentElement')){\
+             const s=w.getComputedStyle(p);\
              if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){v=false;break;}}\
-             return JSON.stringify({a:e.isConnected?1:0,v:v?1:0,\
-             en:e.matches(':disabled')||e.disabled===true?0:1,\
-             cu:e.localName.includes('-')&&!e.matches(':disabled')?1:0,\
-             f:e.ownerDocument.activeElement===e?1:0});";
+             return JSON.stringify({a:on?1:0,v:v?1:0,\
+             en:M(e,'matches',':disabled')||e.disabled===true?0:1,\
+             cu:C(e)&&!M(e,'matches',':disabled')?1:0,\
+             f:P(e,'ownerDocument').activeElement===e?1:0});";
 
     /// The one-shot state probe of an element: its match, then the
     /// cascade and the input and focus facts. Zero and fewer-than-ordinal
@@ -403,7 +403,7 @@ impl CdpPage {
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
              if(!{plain}&&l.length>1)return JSON.stringify({{amb:1,n:l.length}});\
              if(l.length<{at})return JSON.stringify({{z:1}});\
-             const e=l[{index}];{body}}})()",
+             const e=l[{index}];{OWN}{body}}})()",
             doc = self.doc_expr(),
             plain = ordinal.is_some(),
             index = at - 1,
@@ -499,7 +499,7 @@ impl CdpPage {
                 1,
                 "if(!document.getAnimations)return JSON.stringify({s:1,n:0});\
                  let a=document.getAnimations()\
-                 .filter(function(x){return x.effect&&x.effect.target&&e.contains(x.effect.target);});\
+                 .filter(function(x){return x.effect&&x.effect.target&&M(e,'contains',x.effect.target);});\
                  const s=a.every(function(x){const p=x.playState;return p==='finished'||p==='idle';});\
                  return JSON.stringify({s:s?1:0,n:a.length});",
             );
@@ -514,9 +514,9 @@ impl CdpPage {
             None => "const W=null;".to_owned(),
         };
         let script = format!(
-            "(function(){{{scope}if(!document.getAnimations)return JSON.stringify({{s:1,n:0}});\
+            "(function(){{{OWN}{scope}if(!document.getAnimations)return JSON.stringify({{s:1,n:0}});\
              let a=document.getAnimations();\
-             if(W)a=a.filter(function(x){{return x.effect&&x.effect.target&&W.contains(x.effect.target);}});\
+             if(W)a=a.filter(function(x){{return x.effect&&x.effect.target&&M(W,'contains',x.effect.target);}});\
              const s=a.every(function(x){{const p=x.playState;return p==='finished'||p==='idle';}});\
              return JSON.stringify({{s:s?1:0,n:a.length}});}})()"
         );

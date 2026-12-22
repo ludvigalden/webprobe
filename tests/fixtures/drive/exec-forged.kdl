@@ -31,5 +31,13 @@ probe "forged" {
         count "css=#hidden:not([hidden])" as=there
         expect "${there}" eq 1
         wait "css=#hidden" "hidden" timeout-ms=1000
+        check "css=#agree"
+        count "css=#agree:checked" as=agreed
+        expect "${agreed}" eq 1
+        text "css=#form" as=form
+        expect "${form}" eq "deep kept false"
+        attr "css=#form" "id" as=id
+        expect "${id}" eq "form"
+        wait "css=#deep" "hidden" timeout-ms=1000
     }
 }

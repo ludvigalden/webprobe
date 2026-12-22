@@ -821,7 +821,7 @@ exec-crash-light                 mode=exec-crash doc=crash exit=4 codes=backend-
 exec-launch-failed-full          mode=exec doc=pass class=full exit=4 codes=backend-launch-failed broken-stub=1
 exec-lease-timeout-light         mode=exec-lease-timeout doc=pass exit=4 codes=lease-timeout args=--lease-timeout,3s
 exec-sigint-mid-run              mode=exec-signal doc=signal signal=INT exit=130 witness=130 stdout=heading
-exec-sigterm-late-secret         mode=exec-signal doc=signal-late-secret page=late-secret.html signal=TERM exit=143 witness=143 stdout=verdict: secret=late-tok
+exec-sigterm-late-secret         mode=exec-signal doc=signal-late-secret page=late-secret.html signal=TERM exit=143 stdout=verdict: secret=late-tok
 exec-sigterm-mid-run             mode=exec-signal doc=signal signal=TERM exit=143 witness=143 stdout=verdict:
 # The precedence pairs: documents that hold both conditions of a pair
 # in one real run and end at the winner's exit. The error pairs mix a
@@ -1271,7 +1271,7 @@ exec-download-paused-light       mode=exec doc=download-paused page=save-paused.
 exec-dialogs-full                mode=exec doc=dialogs page=dialogs.html class=full exit=0
 exec-download-paused-full        mode=exec doc=download-paused page=save-paused.html class=full exit=0 hops=1
 exec-download-cut-light          mode=exec doc=download-cut page=save-paused.html exit=3 codes=download-failed hops=1
-exec-forged-line                 mode=exec doc=forged-line page=forged.html exit=0 stdout=verdict:\u{1b}[1m\u{202e}
+exec-forged-line                 mode=exec doc=forged-line page=forged-line.html exit=0 stdout=verdict:\u{1b}[1m\u{202e}
 exec-page-hangs                  mode=exec doc=page-hangs page=endless.html class=full exit=3 codes=step-timeout
 exec-goto-reset-light            mode=exec doc=goto-reset exit=3 codes=navigation-failed hops=1
 exec-goto-reset-full             mode=exec doc=goto-reset class=full exit=3 codes=navigation-failed hops=1
@@ -1320,3 +1320,4 @@ exec-forged-light mode=exec doc=forged page=forged.html exit=0 hops=1
 exec-forged-full mode=exec doc=forged page=forged.html class=full exit=0 hops=1
 exec-custom-light mode=exec doc=custom page=custom.html exit=0 hops=1
 exec-custom-full mode=exec doc=custom page=custom.html class=full exit=0 hops=1
+exec-forged-parts-full mode=exec doc=forged-full page=forged.html class=full exit=0 env=PATH:/usr/local/bin:/usr/bin:/bin

@@ -647,7 +647,7 @@ impl Catalog {
                         cells
                             .iter()
                             .map(|cell| {
-                                if cell.contains("getAttribute(\"data-sku\")") {
+                                if cell.contains("'getAttribute',\"data-sku\")") {
                                     json!(sku)
                                 } else {
                                     json!(name)
@@ -682,7 +682,7 @@ impl Catalog {
             if expression.contains("const custom=") {
                 return Some(json!({ "c": false }).to_string());
             }
-            if expression.contains("getAttribute(\"data-to\")") {
+            if expression.contains("'getAttribute',\"data-to\")") {
                 return Some(json!({ "v": (self.at + 2).to_string() }).to_string());
             }
             if expression.contains("return JSON.stringify({n:n});") {
@@ -696,7 +696,10 @@ impl Catalog {
 /// The script inside the guard the driver sends one with, which asks
 /// first whether it runs in the driver's own world.
 fn own_script(expression: &str) -> &str {
-    let Some((_, guarded)) = expression.split_once("]===1?(") else {
+    let guarded = expression
+        .strip_prefix("this[")
+        .and_then(|rest| rest.split_once("?("));
+    let Some((_, guarded)) = guarded else {
         return expression;
     };
     guarded

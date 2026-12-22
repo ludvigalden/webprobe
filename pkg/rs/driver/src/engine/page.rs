@@ -15,7 +15,7 @@ use crate::engine::bidi::Bidi;
 use crate::engine::wk::Wk;
 use crate::launch::Teardown;
 use crate::page::{
-    AxeViolation, BrowserDriver, ContextPolicy, ListField, Overflow, PageError, Scroll,
+    AxeViolation, BrowserDriver, ContextPolicy, ListField, OWN, Overflow, PageError, Scroll,
     StabilityJump, TEXT_NORM, locator_parts,
 };
 
@@ -134,7 +134,7 @@ impl EnginePage {
              if(n===0)return JSON.stringify({{z:1,n:n}});\
              if({ambiguous}&&n>1)return JSON.stringify({{a:1,n:n}});\
              if(n<{at})return JSON.stringify({{z:1,n:n}});\
-             const e=l[{index}];{body}}})()",
+             const e=l[{index}];{OWN}{body}}})()",
             doc = self.doc_expr(),
             ambiguous = ordinal.is_none(),
             index = at - 1,

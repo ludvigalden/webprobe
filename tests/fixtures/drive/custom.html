@@ -5,6 +5,7 @@
 <x-tick id="tick"></x-tick>
 <label id="label">Agree <x-tick id="inside"></x-tick></label>
 <x-field id="shut"></x-field>
+<button id="built" is="x-button">built</button>
 <script>
   // State and behaviour in properties only the page's own scripts see.
   customElements.define("x-field", class extends HTMLElement {
@@ -14,6 +15,9 @@
     set value(value) { this.#value = value; this.textContent = value; }
     focus() { document.querySelector("#log").textContent = "own focus"; super.focus(); }
   });
+  customElements.define("x-button", class extends HTMLButtonElement {
+    get value() { return "its own"; }
+  }, { extends: "button" });
   customElements.define("x-tick", class extends HTMLElement {
     checked = false;
     connectedCallback() {

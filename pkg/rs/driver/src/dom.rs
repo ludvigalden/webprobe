@@ -53,7 +53,7 @@ impl CdpPage {
         let script = format!(
             "(function(){{const D={doc};const out=[];\
              for(const e of D.querySelectorAll('*')){{\
-             const code=e.tagName==='SCRIPT'||e.tagName==='STYLE';\
+             const g=Reflect.get(Element.prototype,'tagName',e),code=g==='SCRIPT'||g==='STYLE';\
              out.push(code?null:({norm})(e));}}\
              return JSON.stringify(out);}})()",
             doc = self.doc_expr(),
@@ -139,7 +139,7 @@ impl CdpPage {
                 json!({
                     "functionDeclaration": format!(
                         "function(){{const a={doc}.activeElement;\
-                         return (a&&this.contains(a))?a:null;}}"
+                         return (a&&Node.prototype.contains.call(this,a))?a:null;}}"
                     ),
                     "objectId": container,
                     "arguments": [],

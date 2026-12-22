@@ -267,12 +267,21 @@ impl CdpPage {
     /// The remote object of one matched backend node.
     pub(crate) fn ax_object(&mut self, backend: i64) -> Result<String, PageError> {
         let page = self.session()?;
+        // The world's number may be another's by now, the page's own even:
+        // the object says whose it is, and stays so.
         let resolve = || {
             let world = page.world(crate::session::CALL_TIMEOUT)?;
-            page.call(
+            let resolved = page.call(
                 "DOM.resolveNode",
                 json!({ "backendNodeId": backend, "executionContextId": world }),
-            )
+            )?;
+            if page.is_ours(&resolved["object"]["objectId"])? {
+                Ok(resolved)
+            } else {
+                Err(Error::Protocol(
+                    "Cannot find context with specified id".to_owned(),
+                ))
+            }
         };
         // The world kept may have gone with the last document.
         let resolved = resolve()
