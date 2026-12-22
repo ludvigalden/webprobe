@@ -389,7 +389,6 @@ impl CdpPage {
         self.responses = None;
         self.request_watch = None;
         self.download = None;
-        self.aside = None;
         self.popup = None;
         self.frames.clear();
         self.pointer = (0.0, 0.0);
@@ -1456,8 +1455,15 @@ impl CdpPage {
     }
 
     /// Begin watching for a download into `dir` on the current page.
-    pub(crate) fn arm_download_impl(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {
+    pub(crate) fn arm_download_impl(&mut self, into: std::path::PathBuf) -> Result<(), PageError> {
         self.gate(Capability::Downloads)?;
+        // The browser writes over a file of the same name, so each watch
+        // has a folder of its own to receive in: what comes late, or was
+        // not awaited, meets no file already kept.
+        let arrivals = self.arrivals.get_or_insert_with(|| Arrivals::new(&into));
+        let dir = arrivals
+            .next()
+            .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", into.display())))?;
         let light = self.driver.class() == webprobe_lease::Class::Light;
         let session = self.page_mut()?.clone();
         session
@@ -1471,15 +1477,6 @@ impl CdpPage {
                 }),
             )
             .map_err(backend)?;
-        // The browser writes over a file of the same name: those there
-        // stand aside until this one has come. A watch no one took gives
-        // back what it held first.
-        self.download = None;
-        self.aside = None;
-        self.aside =
-            Some(Aside::of(&dir).map_err(|error| {
-                PageError::DownloadFailed(format!("{}: {error}", dir.display()))
-            })?);
         self.download = Some(if light {
             // No download event ever arrives, so the sink itself is the
             // only channel: the baseline of files already present tells
@@ -1531,14 +1528,11 @@ impl CdpPage {
                 transfers,
             } => self.take_download_poll(dir, present, transfers, timeout),
         };
-        let aside = self.aside.take();
         let file = taken?;
-        match aside {
-            Some(mut aside) => aside
-                .give_back(Some(&file))
-                .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", file.display()))),
-            None => Ok(file),
-        }
+        let arrivals = self.arrivals.as_ref();
+        arrivals
+            .map_or(Ok(file.clone()), |arrivals| arrivals.keep(&file))
+            .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", file.display())))
     }
 
     /// The events channel: `downloadWillBegin` names the file and
@@ -1701,86 +1695,82 @@ impl CdpPage {
     }
 }
 
-/// Where earlier downloads wait while another comes, beneath the folder
-/// they are kept in.
-const WAITING: &str = ".waiting";
-
-/// The downloads there were when a `download` was armed, out of the way of
-/// one of the same name. Dropped, it puts them back.
-pub(crate) struct Aside {
-    dir: std::path::PathBuf,
-    names: Vec<std::ffi::OsString>,
+/// The folders downloads arrive in, one for each watch, beside the one
+/// they are kept in. A file moves there once whole: an awaited one when its
+/// watch takes it, any other when the next watch begins or the page ends.
+pub(crate) struct Arrivals {
+    kept: std::path::PathBuf,
+    root: std::path::PathBuf,
+    watches: u64,
 }
 
-impl Aside {
-    fn of(dir: &std::path::Path) -> std::io::Result<Self> {
-        let mut aside = Self {
-            dir: dir.to_owned(),
-            names: Vec::new(),
-        };
-        let entries = match std::fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(aside),
-            Err(error) => return Err(error),
-        };
-        for entry in entries {
-            let entry = entry?;
-            // One the browser is still writing is moved by the browser.
-            let arriving = entry
-                .path()
-                .extension()
-                .is_some_and(|end| end == "crdownload");
-            if arriving || !entry.file_type()?.is_file() {
-                continue;
-            }
-            std::fs::create_dir_all(dir.join(WAITING))?;
-            std::fs::rename(entry.path(), dir.join(WAITING).join(entry.file_name()))?;
-            aside.names.push(entry.file_name());
+impl Arrivals {
+    fn new(kept: &std::path::Path) -> Self {
+        Self {
+            kept: kept.to_owned(),
+            root: kept.with_file_name(".arriving"),
+            watches: 0,
         }
-        Ok(aside)
     }
 
-    /// Put them back, each under its own name: a new file that has it
-    /// takes the next free one, `report.pdf` then `report (1).pdf`.
-    /// Returns where `new` is now.
-    fn give_back(&mut self, new: Option<&std::path::Path>) -> std::io::Result<std::path::PathBuf> {
-        let mut now = new.map(std::path::Path::to_owned).unwrap_or_default();
-        let names = std::mem::take(&mut self.names);
-        for name in &names {
-            let place = self.dir.join(name);
-            if std::fs::symlink_metadata(&place).is_ok() {
-                let free = self.free(name);
-                std::fs::rename(&place, &free)?;
-                if now == place {
-                    now = free;
-                }
+    /// The folder of the next watch, empty.
+    fn next(&mut self) -> std::io::Result<std::path::PathBuf> {
+        self.sweep();
+        loop {
+            self.watches += 1;
+            let dir = self.root.join(self.watches.to_string());
+            std::fs::create_dir_all(&self.root)?;
+            match std::fs::create_dir(&dir) {
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                other => return other.map(|()| dir),
             }
-            std::fs::rename(self.dir.join(WAITING).join(name), &place)?;
         }
-        if !names.is_empty() {
-            std::fs::remove_dir(self.dir.join(WAITING))?;
-        }
-        Ok(now)
     }
 
-    fn free(&self, name: &std::ffi::OsStr) -> std::path::PathBuf {
-        let name = name.to_string_lossy();
+    /// Move a whole download beside those kept before it, under a name
+    /// none of them has: `report.pdf`, then `report (1).pdf`.
+    fn keep(&self, file: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        let name = file
+            .file_name()
+            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
+            .to_string_lossy();
         let (stem, end) = match name.rfind('.') {
             Some(at) if at > 0 => name.split_at(at),
             _ => (&*name, ""),
         };
-        let taken = |path: &std::path::Path| std::fs::symlink_metadata(path).is_ok();
-        (1_u64..)
-            .map(|more| format!("{stem} ({more}){end}"))
-            .find(|name| !taken(&self.dir.join(name)) && !taken(&self.dir.join(WAITING).join(name)))
-            .map(|name| self.dir.join(name))
-            .unwrap_or_default()
+        std::fs::create_dir_all(&self.kept)?;
+        let mut kept = self.kept.join(&*name);
+        let mut more = 0;
+        while std::fs::symlink_metadata(&kept).is_ok() {
+            more += 1;
+            kept = self.kept.join(format!("{stem} ({more}){end}"));
+        }
+        std::fs::rename(file, &kept)?;
+        Ok(kept)
+    }
+
+    /// Keep what arrived whole and nothing awaited.
+    fn sweep(&self) {
+        let list = |dir: &std::path::Path| {
+            let mut entries: Vec<_> = std::fs::read_dir(dir)
+                .map(|entries| entries.flatten().map(|entry| entry.path()).collect())
+                .unwrap_or_default();
+            entries.sort();
+            entries
+        };
+        for file in list(&self.root).iter().flat_map(|dir| list(dir)) {
+            let whole = file.extension().is_none_or(|end| end != "crdownload");
+            if whole && std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file()) {
+                let _ = self.keep(&file);
+            }
+        }
     }
 }
 
-impl Drop for Aside {
+impl Drop for Arrivals {
     fn drop(&mut self) {
-        let _ = self.give_back(None);
+        self.sweep();
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

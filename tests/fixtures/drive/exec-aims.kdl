@@ -24,6 +24,9 @@ probe "aims" {
         click "css=#contents"
         text "css=h1" as=contents
         expect "${contents}" eq "contents"
+        click "css=#card"
+        text "css=h1" as=card
+        expect "${card}" ne "inner"
         click "css=#mute"
     }
 }

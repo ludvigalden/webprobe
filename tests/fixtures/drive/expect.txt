@@ -1314,3 +1314,5 @@ exec-download-kept-light mode=exec doc=download-kept page=left.html exit=0 hops=
 exec-download-kept-full mode=exec doc=download-kept page=left.html class=full exit=0 hops=1
 exec-read-moves-light mode=exec doc=read-moves page=moves.html exit=0 hops=1
 exec-read-moves-full mode=exec doc=read-moves page=moves.html class=full exit=0 hops=1
+exec-goto-written-light mode=exec doc=goto-written page=left.html exit=0 hops=1
+exec-goto-written-full mode=exec doc=goto-written page=left.html class=full exit=0 hops=1

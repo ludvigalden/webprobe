@@ -573,7 +573,9 @@ address names it. A step down is another origin for the same reason and
 the further one that it would put what follows in the open.
 
 On the full class `click`, `check`, `uncheck`, `hover` and `tap` act at
-the middle of the element, scrolled into view first. An element that is
+the middle of the element, scrolled into view first; one without a box of
+its own (`display: contents`) at the first part inside it that has one. An
+element that is
 not laid out (`display: none`) has no such point, and the step ends as
 `hit-test-empty`. What lies there receives the pointer: where another
 element covers the target, the cover does, and a `click` that ends `ok`

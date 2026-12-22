@@ -148,7 +148,10 @@ pub enum PageError {
          without end, or the page it was sent to has not answered"
     )]
     Silent(String),
-    #[error("the page was busy and answered too late ({0}): a script of it runs that long")]
+    #[error(
+        "the page answered too late ({0}): a script of it runs that long, or the page it was \
+         sent to had not come"
+    )]
     Busy(String),
     #[error("the locator {0:?} asked for the ordinal ~{1} of {2} matched elements")]
     LocatorOrdinalRange(String, u64, usize),
@@ -737,9 +740,10 @@ macro_rules! hit_point {
          const own=p=>{const h=at(p),l=h&&h.closest('label');\
          return h&&(h===e||e.contains(h)||l&&l.control===e);};\
          const parts=e=>[...e.getClientRects()].filter(r=>r.width&&r.height).map(r=>mid(r,1));\
-         const found=[whole,seen,...parts(e)].find(own)||\
-         [...e.querySelectorAll('*')].slice(0,100).flatMap(parts).find(own);if(found)return found;\
-         return at(whole)?whole:seen;};"
+         const bare=!e.getClientRects().length,within=bare||e.tagName==='g'?\
+         [...e.querySelectorAll('*')].slice(0,100).flatMap(parts):[];\
+         const found=[...(bare?[]:[whole,seen]),...parts(e),...within].find(own);if(found)return found;\
+         return bare?[-1,-1]:at(whole)?whole:seen;};"
     };
 }
 
@@ -751,8 +755,13 @@ const OPENING_EVENTS: &[&str] = &[
     "Page.frameNavigated",
     "Page.domContentEventFired",
     "Page.frameStoppedLoading",
+    "Page.downloadWillBegin",
     "Network.loadingFailed",
 ];
+
+/// What tells that the page a `goto` or `reload` brings has loaded, in
+/// the order it happened.
+const LANDING_EVENTS: &[&str] = &["Page.frameNavigated", "Page.loadEventFired"];
 
 /// How far the page an action opens has come.
 #[derive(Default)]
@@ -789,7 +798,9 @@ impl Opening {
             "Page.domContentEventFired" => self.settled |= self.stands,
             // A page the server answered nothing for, none or a file for
             // is not opened; another failure brings an error page.
-            "Page.frameStoppedLoading" => self.settled |= own && coming.is_some(),
+            "Page.frameStoppedLoading" | "Page.downloadWillBegin" => {
+                self.settled |= own && coming.is_some()
+            }
             "Network.loadingFailed" => {
                 self.settled |= coming.is_some()
                     && named("/requestId") == coming
@@ -851,8 +862,8 @@ pub struct CdpPage {
     pub(crate) request_watch: Option<crate::context::RequestWatch>,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
-    /// The earlier downloads, while one is awaited.
-    pub(crate) aside: Option<crate::context::Aside>,
+    /// Where downloads arrive, from the first watch on.
+    pub(crate) arrivals: Option<crate::context::Arrivals>,
     /// The run-wide popup log, where the backend announces popups.
     pub(crate) popup_log: Option<crate::popup::PopupLog>,
     /// The `popup` block armed on the current page, if any.
@@ -995,7 +1006,7 @@ impl CdpPage {
             responses: None,
             request_watch: None,
             download: None,
-            aside: None,
+            arrivals: None,
             popup_log: None,
             popup: None,
             frames: Vec::new(),
@@ -1485,8 +1496,10 @@ impl CdpPage {
     pub(crate) fn scroll_into_view(&mut self, target: &str) -> Result<(), PageError> {
         self.act_checked(
             target,
-            "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
-             else e.scrollIntoView({block:'center'});             return JSON.stringify({done:1});",
+            "const t=e.getClientRects().length?e:\
+             [...e.querySelectorAll('*')].find(e=>e.getClientRects().length)||e;\
+             if(t.scrollIntoViewIfNeeded)t.scrollIntoViewIfNeeded(true);\
+             else t.scrollIntoView({block:'center'});return JSON.stringify({done:1});",
         )?;
         Ok(())
     }
@@ -1827,11 +1840,13 @@ impl CdpPage {
     /// Wait until the document a navigation brings has loaded. The page
     /// it left may still have been loading, as one a click just opened,
     /// and its late `load` event says nothing of the new one: on chromium
-    /// the event counts once the new document stands and is complete.
+    /// the event counts from the new document's own commit on, by its
+    /// `loader` where the browser named one.
     fn await_landing(
         &mut self,
-        commits: &Receiver<Event>,
+        landing: &Receiver<Event>,
         loads: &Receiver<Event>,
+        loader: Option<&str>,
         until: LoadState,
         timeout: Duration,
         what: &str,
@@ -1841,35 +1856,21 @@ impl CdpPage {
         }
         let page = self.page_mut()?.clone();
         let started = Instant::now();
-        let late = || PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64);
+        let mut stands = false;
         loop {
-            let event = commits
+            let event = landing
                 .recv_timeout(timeout.saturating_sub(started.elapsed()))
-                .map_err(|_| late())?;
-            if event.session_id.as_deref() == Some(&page.session_id)
-                && event.params.pointer("/frame/parentId").is_none()
-            {
-                break;
+                .map_err(|_| PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64))?;
+            if event.session_id.as_deref() != Some(&page.session_id) {
+                continue;
             }
-        }
-        loop {
-            let left = timeout.saturating_sub(started.elapsed());
-            await_load(loads, until, left, what).map_err(|_| late())?;
-            let left = timeout.saturating_sub(started.elapsed());
-            let ready = match page
-                .call_within(
-                    "Runtime.evaluate",
-                    json!({ "expression": "document.readyState", "returnByValue": true }),
-                    left,
-                )
-                .map_err(|error| deadline(error, what, timeout))
-            {
-                // It has gone on to another page already, which loads too.
-                Err(error) if left_behind(&error) => continue,
-                other => other?,
-            };
-            if ready.pointer("/result/value").and_then(Json::as_str) == Some("complete") {
-                return Ok(());
+            if event.method == "Page.loadEventFired" {
+                if stands {
+                    return Ok(());
+                }
+            } else if event.params.pointer("/frame/parentId").is_none() {
+                let named = event.params.pointer("/frame/loaderId");
+                stands |= loader.is_none() || named.and_then(Json::as_str) == loader;
             }
         }
     }
@@ -2210,7 +2211,7 @@ impl BrowserDriver for CdpPage {
         }
         self.pump_source();
         let page = self.page_mut()?.clone();
-        let commits = page.subscribe("Page.frameNavigated");
+        let landing = page.transport().subscribe_all(LANDING_EVENTS);
         let loads = page.subscribe("Page.loadEventFired");
         let answers = page.subscribe("Network.responseReceived");
         if let Some(guard) = &self.host_guard {
@@ -2256,7 +2257,8 @@ impl BrowserDriver for CdpPage {
         // carry themselves.
         self.inspector_sheet = None;
         let left = timeout.saturating_sub(started.elapsed());
-        self.await_landing(&commits, &loads, until, left, url)?;
+        let loader = answered.get("loaderId").and_then(Json::as_str);
+        self.await_landing(&landing, &loads, loader, until, left, url)?;
         // A challenge the document landed on is passed before its
         // status is judged, within what the step's own deadline left.
         self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
@@ -2289,12 +2291,19 @@ impl BrowserDriver for CdpPage {
         }
         match which {
             History::Reload => {
-                let commits = page.subscribe("Page.frameNavigated");
+                let landing = page.transport().subscribe_all(LANDING_EVENTS);
                 let loads = page.subscribe("Page.loadEventFired");
                 let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
                 self.frames.clear();
                 self.inspector_sheet = None;
-                self.await_landing(&commits, &loads, until, timeout, "the history navigation")?;
+                self.await_landing(
+                    &landing,
+                    &loads,
+                    None,
+                    until,
+                    timeout,
+                    "the history navigation",
+                )?;
                 self.refused_landing(&answer, timeout)?;
             }
             History::Back | History::Forward => {

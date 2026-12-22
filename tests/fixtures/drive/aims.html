@@ -7,12 +7,14 @@
 <p style="width: 200px; font: 16px monospace">aaaaaaaaaaaaaa <a id="wrapped" href="#hit" onclick="said('wrapped')">bbbb<br>cccc</a> dddddddddddd</p>
 <button id="tall" style="display: block; width: 3000px; height: 3000px" onclick="said('tall')">tall</button>
 <svg width="200" height="60"><g id="group" onclick="said('group')"><rect width="20" height="20"/><rect x="150" y="40" width="20" height="20"/></g></svg>
-<div id="contents" style="display: contents" onclick="said('contents')"><b>contents</b></div>
 <div onclick="said('around')"><b id="mute" style="pointer-events: none">mute</b></div>
+<div id="card" style="position: relative; width: 200px; height: 60px; background: #eee"><button id="inner" style="position: absolute; top: 70px" onclick="said('inner')">inner</button><i id="cover" style="position: absolute; inset: 0" onclick="said('cover')"></i></div>
+<div style="height: 60px"></div>
 <fieldset disabled><button id="within">Buy</button></fieldset>
 <select id="plan" onchange="said(this.value)"><option value="free">Free</option><option value="pro" disabled>Pro (sold out)</option></select>
 <input id="code" maxlength="4">
 <input id="tint" type="color" value="#112233">
 <input id="name" value="old">
+<div id="contents" style="display: contents" onclick="said('contents')"><b>contents</b></div>
 <p id="cut"></p>
 <script>document.querySelector("#cut").textContent = "Great \u{1f44d}".slice(0, 7) + "!";</script>
