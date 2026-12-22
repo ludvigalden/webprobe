@@ -335,7 +335,7 @@ impl CdpPage {
              const s=e.ownerDocument.defaultView.getComputedStyle(p);\
              if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){v=false;break;}}\
              return JSON.stringify({a:e.isConnected?1:0,v:v?1:0,\
-             en:e.disabled===false||e.disabled===undefined?1:0,\
+             en:e.matches(':disabled')||e.disabled===true?0:1,\
              f:e.ownerDocument.activeElement===e?1:0});";
 
     /// The one-shot state probe of an element: its match, then the

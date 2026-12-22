@@ -352,7 +352,7 @@ impl CdpPage {
             ))));
         }
         match out.pointer("/result/value") {
-            Some(Json::String(text)) => serde_json::from_str(text)
+            Some(Json::String(text)) => crate::transport::parse_json(text)
                 .map_err(|error| PageError::Backend(Error::Protocol(format!("the read: {error}")))),
             Some(other) => Ok(other.clone()),
             None => Err(PageError::Backend(Error::Protocol(

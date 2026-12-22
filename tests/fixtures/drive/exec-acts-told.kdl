@@ -1,0 +1,17 @@
+// What a person could not have done is said in the step's own words, and
+// what a field did not take is no success.
+probe "acts-told" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        select "css=#plan" "pro"
+        fill "css=#code" "123456"
+        fill "css=#tint" "no colour" optional=#true
+        value "css=#tint" as=tint
+        expect "${tint}" eq "#112233"
+        fill "css=#tint" "#445566"
+        value "css=#tint" as=then
+        expect "${then}" eq "#445566"
+    }
+}

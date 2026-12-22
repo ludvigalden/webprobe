@@ -29,7 +29,7 @@ schema webprobe version="2" {
             }
             field timeout-ms "optional<U64>"
             field target Locator
-            field value Template
+            field value Content
         }
 
         object Press {
@@ -192,7 +192,7 @@ schema webprobe version="2" {
             field timeout-ms "optional<U64>"
             field target Locator
             field name String
-            field value Template
+            field value Content
         }
 
         object RemoveAttr {

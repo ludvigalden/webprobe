@@ -680,6 +680,26 @@ pub struct Scroll {
     pub to: Option<webprobe_kdl::types::ScrollTo>,
 }
 
+/// Two JavaScript functions over an element `e`. `hit(e)` is the point a
+/// pointer aims at: the middle of its box where that is the element's own
+/// and in view, else the middle of the first of its lines or visible
+/// parts that is; where none is, as under a cover, the middle of what is
+/// in view. `at(p)` is what lies at a point.
+macro_rules! hit_point {
+    () => {
+        "const root=e.getRootNode(),view=e.ownerDocument.defaultView;\
+         const at=p=>root.elementFromPoint?root.elementFromPoint(p[0],p[1]):null;\
+         const hit=e=>{const mid=(r,c)=>{const cut=(a,b,m)=>c?(Math.max(a,0)+Math.min(b,m))/2:(a+b)/2;\
+         return[cut(r.left,r.right,view.innerWidth),cut(r.top,r.bottom,view.innerHeight)];};\
+         const all=e.getBoundingClientRect(),whole=mid(all),seen=mid(all,1);\
+         const own=p=>{const h=at(p),l=h&&h.closest('label');\
+         return h&&(h===e||e.contains(h)||l&&l.control===e);};\
+         const parts=[...e.getClientRects()].filter(r=>r.width&&r.height).map(r=>mid(r,1));\
+         const found=[whole,seen,...parts].find(own);if(found)return found;\
+         return at(whole)?whole:seen;};"
+    };
+}
+
 /// The events of a page's own frame that tell when an action left it.
 struct Opening {
     started: Receiver<Event>,
@@ -966,7 +986,7 @@ impl CdpPage {
         let text = answer.as_str().ok_or_else(|| {
             PageError::Backend(Error::Protocol("the page read answered no string".into()))
         })?;
-        serde_json::from_str(text)
+        crate::transport::parse_json(text)
             .map_err(|error| PageError::Backend(Error::Protocol(format!("the page read: {error}"))))
     }
 
@@ -1200,7 +1220,7 @@ impl CdpPage {
             ))));
         }
         match out.pointer("/result/value") {
-            Some(Json::String(text)) => serde_json::from_str(text)
+            Some(Json::String(text)) => crate::transport::parse_json(text)
                 .map_err(|error| PageError::Backend(Error::Protocol(format!("the read: {error}")))),
             Some(other) => Ok(other.clone()),
             None => Err(PageError::Backend(Error::Protocol(
@@ -1379,12 +1399,15 @@ impl CdpPage {
     fn over(&mut self, target: &str) -> Result<String, PageError> {
         let read = self.act_checked(
             target,
-            "{const r=e.getBoundingClientRect(),t=e.getRootNode();\
-             const h=t.elementFromPoint?t.elementFromPoint(r.x+r.width/2,r.y+r.height/2):null;\
+            concat!(
+                "{",
+                hit_point!(),
+                "const h=at(hit(e));\
              if(!h||h===e||e.contains(h)||h.contains(e))return JSON.stringify({done:1});\
              const l=h.closest('label');if(l&&l.control===e)return JSON.stringify({done:1});\
              return JSON.stringify({o:h.tagName.toLowerCase()+(h.id?'#'+h.id:\
-             h.classList.length?'.'+h.classList[0]:'')});}",
+             h.classList.length?'.'+h.classList[0]:'')});}"
+            ),
         )?;
         Ok(match read.get("o").and_then(Json::as_str) {
             Some(name) => format!("; {name} lies over {target} there and got the click"),
@@ -1392,19 +1415,25 @@ impl CdpPage {
         })
     }
 
-    /// The centre of the one element a locator matches, in the page's
-    /// viewport pixels: real geometry, so a full-class surface only. A
-    /// rect inside a frame is frame-viewport relative, so the frame
-    /// offsets accumulate up the frame chain.
+    /// Where a pointer meets the one element a locator matches (its
+    /// centre, wherever that is the element's), in the page's viewport
+    /// pixels: real geometry, so a full-class surface only. A rect inside
+    /// a frame counts from the frame's content, so the frame's place, its
+    /// border and padding and its scale are added up the frame chain.
     pub(crate) fn center(&mut self, target: &str) -> Result<(f64, f64), PageError> {
         let read = self.act_eval(
             target,
-            "if(!e.getClientRects().length)return JSON.stringify({b:0});\
-             const r=e.getBoundingClientRect();let x=r.x+r.width/2,y=r.y+r.height/2;\
-             let w=e.ownerDocument.defaultView;\
+            concat!(
+                "if(!e.getClientRects().length)return JSON.stringify({b:0});",
+                hit_point!(),
+                "let [x,y]=hit(e),w=e.ownerDocument.defaultView;\
              while(w&&w!==w.parent&&w.frameElement){\
-             const f=w.frameElement.getBoundingClientRect();x+=f.left;y+=f.top;w=w.parent;}\
-             return JSON.stringify({x:x,y:y});",
+             const o=w.frameElement,f=o.getBoundingClientRect(),c=w.parent.getComputedStyle(o);\
+             x=f.left+(o.clientLeft+parseFloat(c.paddingLeft)+x)*(f.width/o.offsetWidth||1);\
+             y=f.top+(o.clientTop+parseFloat(c.paddingTop)+y)*(f.height/o.offsetHeight||1);\
+             w=w.parent;}\
+             return JSON.stringify({x:x,y:y});"
+            ),
         )?;
         self.resolved(target, &read)?;
         laid_out(target, &read)?;
@@ -1464,13 +1493,15 @@ pub(crate) const BOX_AFTER: &str = concat!(
 
 /// The link or button inside the element, other than its box, that a
 /// click on its middle would reach: a label often holds a link.
-const BOX_ASIDE: &str = "\
-     {const r=e.getBoundingClientRect(),t=e.getRootNode();\
-     const h=t.elementFromPoint?t.elementFromPoint(r.x+r.width/2,r.y+r.height/2):null;\
+const BOX_ASIDE: &str = concat!(
+    "{",
+    hit_point!(),
+    "const h=at(hit(e));\
      const a=h&&h.closest('a[href],button');\
      const b=e.ownerDocument.defaultView.__webprobe_box;\
      return JSON.stringify(a&&a!==e&&a!==b&&e.contains(a)&&!a.contains(b)?\
-     {o:a.tagName==='A'?'link':'button'}:{done:1});}";
+     {o:a.tagName==='A'?'link':'button'}:{done:1});}"
+);
 
 /// The element [`BOX_AFTER`] is read on: any document has it.
 pub(crate) const BOX_AFTER_ON: &str = "css=:root";
@@ -1526,19 +1557,37 @@ pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
      v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM)$/i.test(e.tagName)\
      &&!(/^input$/i.test(e.tagName)&&\
      /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!e.isContentEditable,r:e.readOnly===true,\
-     d:e.matches(':disabled')});";
+     d:e.matches(':disabled'),x:e.maxLength>=0?e.maxLength:undefined});";
+
+/// What a color field holds after a `fill`, and its type: it keeps a
+/// default in place of what it does not take.
+const FIELD_HOLDS: &str = "\
+     return JSON.stringify(e.type==='color'?{t:e.type,v:e.value}:{v:1});";
+
+/// The words for a text longer than the field's `maxlength`, which stops
+/// a person's typing and no script's.
+pub(crate) fn longer(read: &Json, value: &str) -> Option<String> {
+    let most = read.get("x").and_then(Json::as_u64)?;
+    (value.encode_utf16().count() as u64 > most).then(|| {
+        format!("; it takes {most} characters (maxlength): a person could not type them all")
+    })
+}
 
 /// Whether the field's type refuses the text, asked of a copy so that
 /// the field keeps what it holds.
 pub(crate) const FIELD_REFUSES: &str = "\
      {if(VALUE!==''&&(e.tagName==='INPUT'||e.tagName==='SELECT')&&e.type!=='file'){\
      const c=e.cloneNode(true);c.value=VALUE;\
-     if(c.value==='')return JSON.stringify({t:e.type||''});}\
+     if(c.value===''||e.type==='color'&&c.value==='#000000'&&!/^(#0+|black)$/i.test(VALUE))\
+     return JSON.stringify({t:e.type||''});}\
      return JSON.stringify({v:1});}";
 
 /// What a `select` says of an element that offers no options, before the
-/// loop over them.
+/// loop over them, and how that loop tells an option `o` a person could
+/// not choose.
 pub(crate) const NO_SELECT: &str = "\
+     const off=o=>e.matches(':disabled')?'which is disabled':\
+     o.matches(':disabled')||o.closest('optgroup:disabled')?'an option that is disabled':undefined;\
      if(!e.options||!e.options[Symbol.iterator])return JSON.stringify({n:1});";
 
 /// Refuse the element [`NO_SELECT`] answered for.
@@ -1548,6 +1597,15 @@ pub(crate) fn selectable(target: &str, read: &Json) -> Result<(), PageError> {
             "{target} is no select: it offers no options"
         ))),
         None => Ok(()),
+    }
+}
+
+/// What a `select` that chose says, and whether a person could not have.
+pub(crate) fn selected(read: &Json, option: &str) -> (String, bool) {
+    let value = read.get("v").and_then(Json::as_str).unwrap_or(option);
+    match read.get("p").and_then(Json::as_str) {
+        Some(why) => (format!("{value}, {why}: a person could not"), true),
+        None => (value.to_owned(), false),
     }
 }
 
@@ -2523,7 +2581,14 @@ impl BrowserDriver for CdpPage {
                     }
                     other => backend(other),
                 })?;
-            Ok(format!("fillNode {target}"))
+            // A field may take none of it, as one of a color does a name.
+            let holds = self.act_checked(target, FIELD_HOLDS)?;
+            if holds.get("t").is_some() && holds.get("v").and_then(Json::as_str) != Some(value) {
+                not_refused(target, &holds)?;
+            }
+            let longer = longer(&read, value);
+            self.doubtful = longer.is_some();
+            Ok(format!("fillNode {target}{}", longer.unwrap_or_default()))
         } else {
             // The prototype's native setter, not a plain assignment:
             // React-style frameworks shadow `value` with a tracker and
@@ -2537,10 +2602,11 @@ impl BrowserDriver for CdpPage {
                  e.dispatchEvent(new Event('change',{bubbles:true}));\
                  return JSON.stringify({v:VALUE});";
             self.act_checked(target, &body.replace("VALUE", &quoted))?;
-            self.doubtful = locked(&read).is_some();
+            let longer = longer(&read, value);
+            self.doubtful = locked(&read).is_some() || longer.is_some();
             Ok(match locked(&read) {
                 Some(why) => format!("filled {target}, {why}: a person could not"),
-                None => format!("filled {target}"),
+                None => format!("filled {target}{}", longer.unwrap_or_default()),
             })
         }
     }
@@ -2732,7 +2798,7 @@ impl BrowserDriver for CdpPage {
             "{NO_SELECT}for(const o of e.options){{if({matcher}){{e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value}});}}}}\
+             return JSON.stringify({{v:o.value,p:off(o)}});}}}}\
              return JSON.stringify({{o:0}});"
         );
         let read = self.act_checked(target, &body.replace("WANT", &quote(option)?))?;
@@ -2742,11 +2808,9 @@ impl BrowserDriver for CdpPage {
                 "an option {option:?} of {target}"
             )));
         }
-        Ok(read
-            .get("v")
-            .and_then(Json::as_str)
-            .unwrap_or(option)
-            .to_owned())
+        let (said, doubtful) = selected(&read, option);
+        self.doubtful = doubtful;
+        Ok(said)
     }
 
     fn upload(&mut self, target: &str, files: &[std::path::PathBuf]) -> Result<String, PageError> {

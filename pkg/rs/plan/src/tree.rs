@@ -35,6 +35,26 @@ impl Scalar {
     }
 }
 
+/// A number as its digits: KDL also spells `1_000` and `0x3e8`, and a
+/// comparison reads the text.
+pub fn plain_number(spelled: &str) -> String {
+    let bare = spelled.replace('_', "");
+    let (sign, digits) = match bare.strip_prefix(['-', '+']) {
+        Some(rest) => (if bare.starts_with('-') { "-" } else { "" }, rest),
+        None => ("", bare.as_str()),
+    };
+    let radix = match digits.get(..2) {
+        Some("0x") => 16,
+        Some("0o") => 8,
+        Some("0b") => 2,
+        _ => return bare,
+    };
+    match u128::from_str_radix(&digits[2..], radix) {
+        Ok(value) => format!("{sign}{value}"),
+        Err(_) => spelled.to_owned(),
+    }
+}
+
 /// One node of one document.
 pub(crate) struct Node<'r> {
     pub(crate) name: String,
@@ -179,7 +199,7 @@ fn parse<'r>(source: u32, path: &str, text: &str) -> Result<Document<'r>, String
                 };
                 let value = match entry.value {
                     Value::String(text) => Scalar::String(text.into_owned()),
-                    Value::Number(number) => Scalar::Number(number.text().to_owned()),
+                    Value::Number(number) => Scalar::Number(plain_number(number.text())),
                     Value::Bool(flag) => Scalar::Bool(flag),
                     _ => Scalar::Null,
                 };

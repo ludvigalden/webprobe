@@ -1284,3 +1284,10 @@ exec-act-disabled-full mode=exec doc=act-disabled page=act-boxes.html class=full
 exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}
 exec-opens-light mode=exec doc=opens page=opens.html exit=0 hops=1
 exec-opens-full mode=exec doc=opens page=opens.html class=full exit=0 hops=1
+exec-aims-full mode=exec doc=aims page=aims.html class=full exit=0 hops=1
+exec-fields-honest-light mode=exec doc=fields-honest page=aims.html exit=0 hops=1
+exec-fields-honest-full mode=exec doc=fields-honest page=aims.html class=full exit=0 hops=1
+exec-download-twice-light mode=exec doc=download-twice page=save-paused.html exit=0 hops=1
+exec-download-twice-full mode=exec doc=download-twice page=save-paused.html class=full exit=0 hops=1
+exec-acts-told-light mode=exec doc=acts-told page=aims.html exit=0 stdout=maxlength elisions=optional_misses:1
+exec-acts-told-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=maxlength elisions=optional_misses:1

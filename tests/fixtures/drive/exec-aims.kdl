@@ -1,0 +1,21 @@
+// A click meets the element it names: in a frame with a border, padding
+// and a scale, on the lines of a wrapped link, on a button larger than
+// the window.
+probe "aims" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#framed" {
+            click "css=#keep"
+        }
+        text "css=h1" as=framed
+        expect "${framed}" eq "keep"
+        click "css=#wrapped"
+        text "css=h1" as=wrapped
+        expect "${wrapped}" eq "wrapped"
+        click "css=#tall"
+        text "css=h1" as=tall
+        expect "${tall}" eq "tall"
+    }
+}

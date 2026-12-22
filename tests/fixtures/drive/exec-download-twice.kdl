@@ -1,0 +1,16 @@
+// Two files of one name are both kept.
+probe "download-twice" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        download timeout-ms=8000 as=one show=path {
+            click "css=#paused"
+        }
+        download timeout-ms=8000 as=two show=path {
+            click "css=#paused"
+        }
+        expect "${one}" matches "/paused[.]bin$"
+        expect "${two}" matches "/paused [(]1[)][.]bin$"
+    }
+}

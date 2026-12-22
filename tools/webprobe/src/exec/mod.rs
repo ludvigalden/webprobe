@@ -7372,7 +7372,9 @@ impl Interp<'_, '_> {
                 }
                 self.interp(text).map(|text| Val::Scalar(Scalar::Str(text)))
             }
-            KdlValue::Number(spelled) => Ok(Val::Scalar(Scalar::Str(spelled.clone()))),
+            KdlValue::Number(spelled) => Ok(Val::Scalar(Scalar::Str(webprobe_plan::plain_number(
+                spelled,
+            )))),
             KdlValue::Bool(flag) => Ok(Val::Scalar(Scalar::Bool(*flag))),
             KdlValue::Null => Ok(Val::Scalar(Scalar::Null)),
             _ => Err("the operand is not a scalar".to_owned()),
@@ -8736,7 +8738,7 @@ fn json_value(value: &serde_json::Value) -> Val {
 fn literal(value: &KdlValue) -> String {
     match value {
         KdlValue::String(text) => text.clone(),
-        KdlValue::Number(spelled) => spelled.clone(),
+        KdlValue::Number(spelled) => webprobe_plan::plain_number(spelled),
         KdlValue::Bool(flag) => flag.to_string(),
         KdlValue::Null => "null".to_owned(),
         _ => String::new(),

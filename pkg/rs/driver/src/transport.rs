@@ -576,10 +576,49 @@ fn rejection(reply: &Value, error: &Value) -> String {
     }
 }
 
+/// Read a browser's JSON. A page's text may hold half of a surrogate
+/// pair, an emoji cut in two; the browser spells it `\ud83d`, which no
+/// Rust string holds, so it reads as U+FFFD, as it is drawn.
+pub(crate) fn parse_json(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(text).or_else(|error| match without_halves(text) {
+        Some(whole) => serde_json::from_str(&whole),
+        None => Err(error),
+    })
+}
+
+/// `text` with each unpaired surrogate escape replaced; `None` when it
+/// holds none.
+fn without_halves(text: &str) -> Option<String> {
+    let unit = |at: usize| {
+        let digits = text.get(at..at + 6)?.strip_prefix("\\u")?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut from, mut at) = (0, 0);
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
+            continue;
+        }
+        at += match unit(at) {
+            Some(0xD800..=0xDBFF) if matches!(unit(at + 6), Some(0xDC00..=0xDFFF)) => 12,
+            Some(0xD800..=0xDFFF) => {
+                out.push_str(&text[from..at]);
+                out.push_str("\\ufffd");
+                from = at + 6;
+                6
+            }
+            _ => 2,
+        };
+    }
+    (from > 0).then(|| out + &text[from..])
+}
+
 /// Route one text frame: a reply to its slot, or an event to its
 /// subscribers.
 fn dispatch(shared: &Shared, text: &str) {
-    let value: Value = match serde_json::from_str(text) {
+    let value: Value = match parse_json(text) {
         Ok(value) => value,
         Err(_) => return,
     };

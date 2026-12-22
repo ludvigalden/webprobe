@@ -109,7 +109,7 @@ impl EnginePage {
     /// One adapter evaluate whose body answers a JSON string; decoded.
     fn evaluate_json(&mut self, script: &str) -> Result<Json, PageError> {
         let text = self.evaluate_text(script)?;
-        serde_json::from_str(&text)
+        crate::transport::parse_json(&text)
             .map_err(|error| PageError::Backend(Error::Protocol(format!("the page read: {error}"))))
     }
 
@@ -937,7 +937,7 @@ impl BrowserDriver for EnginePage {
             "{}for(const o of e.options){{if({matcher}){{e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{o:0}});",
+             return JSON.stringify({{v:o.value,p:off(o)}});}}}}return JSON.stringify({{o:0}});",
             crate::page::NO_SELECT
         );
         let read = self.act_checked(target, &body)?;
@@ -947,11 +947,7 @@ impl BrowserDriver for EnginePage {
                 "an option {option:?} of {target}"
             )));
         }
-        Ok(read
-            .get("v")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_owned())
+        Ok(crate::page::selected(&read, option).0)
     }
 
     fn upload(

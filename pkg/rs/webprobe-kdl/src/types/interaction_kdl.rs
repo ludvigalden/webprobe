@@ -4,7 +4,7 @@
 
 use kdlith_engine::{enum_type, object_type, union_type};
 
-use super::{HostPath, KeyChord, Label, Locator, Method, Template};
+use super::{Content, HostPath, KeyChord, Label, Locator, Method, Template};
 
 enum_type! {
     exhaustive;
@@ -35,7 +35,7 @@ object_type! {
         "optional" => optional: bool,
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "target" => target: Locator,
-        "value" => value: Template,
+        "value" => value: Content,
     }
 }
 
@@ -236,7 +236,7 @@ object_type! {
         "timeout-ms" => timeout_ms: ::core::option::Option<u64>,
         "target" => target: Locator,
         "name" => name: String,
-        "value" => value: Template,
+        "value" => value: Content,
     }
 }
 

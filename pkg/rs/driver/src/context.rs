@@ -1455,8 +1455,14 @@ impl CdpPage {
     }
 
     /// Begin watching for a download into `dir` on the current page.
-    pub(crate) fn arm_download_impl(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {
+    pub(crate) fn arm_download_impl(&mut self, into: std::path::PathBuf) -> Result<(), PageError> {
         self.gate(Capability::Downloads)?;
+        // The file lands in a folder of its own: the browser writes over
+        // one of the same name.
+        let dir = into.join(ARRIVING);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", dir.display())))?;
         let light = self.driver.class() == webprobe_lease::Class::Light;
         let session = self.page_mut()?.clone();
         session
@@ -1508,19 +1514,31 @@ impl CdpPage {
         let Some(watch) = self.download.take() else {
             return Err(PageError::DownloadFailed("no download was armed".into()));
         };
-        match watch {
+        let (dir, taken) = match watch {
             DownloadWatch::Events {
                 dir,
                 begin,
                 progress,
                 session,
-            } => self.take_download_events(dir, begin, progress, session, timeout),
+            } => (
+                dir.clone(),
+                self.take_download_events(dir, begin, progress, session, timeout),
+            ),
             DownloadWatch::Poll {
                 dir,
                 present,
                 transfers,
-            } => self.take_download_poll(dir, present, transfers, timeout),
-        }
+            } => (
+                dir.clone(),
+                self.take_download_poll(dir, present, transfers, timeout),
+            ),
+        };
+        let kept = taken.and_then(|file| {
+            keep_download(&file)
+                .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", file.display())))
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        kept
     }
 
     /// The events channel: `downloadWillBegin` names the file and
@@ -1681,6 +1699,32 @@ impl CdpPage {
             std::thread::sleep(Duration::from_millis(30));
         }
     }
+}
+
+/// Where a download arrives, beneath the folder it is kept in.
+const ARRIVING: &str = ".arriving";
+
+/// Move a whole download up beside those before it, under a name none of
+/// them has: `report.pdf`, then `report (1).pdf`.
+fn keep_download(file: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    let gone = || std::io::Error::from(std::io::ErrorKind::NotFound);
+    let folder = file
+        .parent()
+        .and_then(std::path::Path::parent)
+        .ok_or_else(gone)?;
+    let name = file.file_name().ok_or_else(gone)?.to_string_lossy();
+    let (stem, end) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (&*name, ""),
+    };
+    let mut kept = folder.join(&*name);
+    let mut more = 0;
+    while std::fs::symlink_metadata(&kept).is_ok() {
+        more += 1;
+        kept = folder.join(format!("{stem} ({more}){end}"));
+    }
+    std::fs::rename(file, &kept)?;
+    Ok(kept)
 }
 
 /// The transfers a light download may be, followed from the arm on: a

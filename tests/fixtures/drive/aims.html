@@ -1,0 +1,15 @@
+<!doctype html>
+<title>aims</title>
+<h1></h1>
+<script>function said(name) { document.querySelector("h1").textContent = name }</script>
+<iframe id="framed" style="border: 6px solid; padding: 45px 0 0 30px; transform: scale(1.5); transform-origin: 0 0; margin-bottom: 220px" width="260" height="120"
+  srcdoc="<style>button{display:block;height:28px;margin:0}</style><button id='erase' onclick='parent.said(&quot;erase&quot;)'>Erase</button><button id='keep' onclick='parent.said(&quot;keep&quot;)'>Keep</button><button id='drop' onclick='parent.said(&quot;drop&quot;)'>Drop</button>"></iframe>
+<p style="width: 200px; font: 16px monospace">aaaaaaaaaaaaaa <a id="wrapped" href="#hit" onclick="said('wrapped')">bbbb<br>cccc</a> dddddddddddd</p>
+<button id="tall" style="display: block; width: 3000px; height: 3000px" onclick="said('tall')">tall</button>
+<fieldset disabled><button id="within">Buy</button></fieldset>
+<select id="plan" onchange="said(this.value)"><option value="free">Free</option><option value="pro" disabled>Pro (sold out)</option></select>
+<input id="code" maxlength="4">
+<input id="tint" type="color" value="#112233">
+<input id="name" value="old">
+<p id="cut"></p>
+<script>document.querySelector("#cut").textContent = "Great \u{1f44d}".slice(0, 7) + "!";</script>
