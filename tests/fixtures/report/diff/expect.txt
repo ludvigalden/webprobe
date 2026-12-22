@@ -34,6 +34,7 @@ network-idle-timing     0    -     a=idle-jitter-a.outcome b=idle-jitter-b.outco
 # A saved capture's digest is compared beside its preview: equal previews
 # with different digests are a change.
 capture-digest-differs  1    -     a=capture-digest-a.outcome b=capture-digest-b.outcome stdout="capture sha256 aaaa01 → bbbb02"
+file-digest-differs     1    -     a=shot-a.outcome b=shot-b.outcome stdout="file sha256 aaaa01 → bbbb02"
 capture-digest-same     0    -     a=capture-digest-a.outcome stdout="same   page:main/1 ok"
 # A figure a bound secret equals is the redaction marker in the record:
 # the diff reads it as unknown, so it is no delta, and it prints null,

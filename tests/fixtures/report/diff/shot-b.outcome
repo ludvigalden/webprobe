@@ -1,0 +1,2 @@
+step ok - path=page:main/1 node=screenshot as=shot type=screenshot value="shot.png" bytes=5000 media="image/png" saved=screenshots/shot.png:bbbb02
+step ok expect path=page:main/2 node=expect
