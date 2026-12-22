@@ -1,0 +1,10 @@
+// A part of the page that never comes runs the step out of its time.
+probe "exec-engine-stall" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    timeout step-ms=2500
+    page {
+        goto "/"
+        expect "1" eq 1
+    }
+}

@@ -2,19 +2,33 @@
 //! transport, probed live against the pinned build 159.0 (2026-11-08).
 //! The proof (`session.new`) happened at the connect.
 
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant};
+
 use serde_json::{Value, json};
 
 use crate::Error;
 use crate::engine::CALL;
-use crate::transport::Transport;
+use crate::transport::{Event, Transport};
 use webprobe_kdl::types::LoadState;
 
-/// The firefox adapter: no state of its own — contexts and pages are
+/// What the browser tells of an answer once its head is in.
+const ANSWER: &str = "network.responseStarted";
+
+/// The page stands on a document it has read whole.
+const READ: &str = "browsingContext.domContentLoaded";
+
+/// The firefox adapter: the documents' answers its one channel of
+/// events carries, and no other state of its own — contexts and pages are
 /// protocol ids the page layer owns. Recorded probe facts: `expression`
 /// is the evaluate parameter (not the spec's `function`), pages are
 /// browsing contexts, contexts are user contexts, input is action
 /// sequences, and one BiDi session stands per browser process.
-pub(crate) struct Bidi;
+pub(crate) struct Bidi {
+    answers: Receiver<Event>,
+    /// The status of the last document heard of.
+    status: Option<u64>,
+}
 
 /// One string-answering evaluate: the page layer's bodies answer JSON
 /// strings, so a non-string result is a protocol break, never a guess.
@@ -47,8 +61,39 @@ fn thrown(result: &Value) -> Option<String> {
 }
 
 impl Bidi {
-    pub(crate) fn new() -> Self {
-        Self
+    /// Subscribed before any page exists, so no answer is missed.
+    pub(crate) fn new(t: &Transport) -> Self {
+        Self {
+            answers: t.subscribe_all(&[ANSWER, READ]),
+            status: None,
+        }
+    }
+
+    /// The status the page's last document was answered with since the
+    /// last navigation began; none where nothing was asked of a server.
+    pub(crate) fn landed(&mut self, page: &str) -> Option<u64> {
+        while let Ok(event) = self.answers.try_recv() {
+            self.hear(page, &event);
+        }
+        self.status
+    }
+
+    fn hear(&mut self, page: &str, event: &Event) {
+        if event.method == ANSWER
+            && event.params.get("context").and_then(Value::as_str) == Some(page)
+            && event.params.get("navigation").is_some_and(Value::is_string)
+        {
+            self.status = event
+                .params
+                .pointer("/response/status")
+                .and_then(Value::as_u64);
+        }
+    }
+
+    /// Forget the answers before a navigation.
+    fn begin(&mut self) {
+        self.answers.try_iter().for_each(drop);
+        self.status = None;
     }
 
     fn call(t: &Transport, method: &str, params: Value) -> Result<Value, Error> {
@@ -69,6 +114,7 @@ impl Bidi {
     }
 
     pub(crate) fn new_context(&mut self, t: &Transport) -> Result<String, Error> {
+        Self::call(t, "session.subscribe", json!({ "events": [ANSWER, READ] }))?;
         let answer = Self::call(t, "browser.createUserContext", json!({}))?;
         answer
             .get("userContext")
@@ -113,16 +159,19 @@ impl Bidi {
         page: &str,
         url: &str,
         until: LoadState,
+        timeout: Duration,
     ) -> Result<(), Error> {
+        self.begin();
         let wait = match until {
             LoadState::Load => "complete",
             LoadState::Domcontentloaded => "interactive",
             LoadState::Commit => "none",
         };
-        let answer = Self::call(
-            t,
+        let answer = t.call(
             "browsingContext.navigate",
             json!({ "context": page, "url": url, "wait": wait }),
+            None,
+            timeout,
         )?;
         if let Some(why) = answer.get("errorText").and_then(Value::as_str)
             && !why.is_empty()
@@ -132,20 +181,55 @@ impl Bidi {
         Ok(())
     }
 
-    pub(crate) fn history(&mut self, t: &Transport, page: &str, delta: i32) -> Result<(), Error> {
-        Self::call(
+    pub(crate) fn history(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        delta: i32,
+        timeout: Duration,
+    ) -> Result<(), Error> {
+        self.begin();
+        let started = Instant::now();
+        let gone = Self::call(
             t,
             "browsingContext.traverseHistory",
             json!({ "context": page, "delta": delta }),
-        )?;
-        Ok(())
+        );
+        match gone {
+            Ok(_) => Ok(()),
+            // The browser gives up its own wait after a second, while the
+            // page is still asked for: once read, it ends the wait here.
+            Err(Error::Protocol(why)) if why.contains("History was not updated") => loop {
+                let left = timeout.saturating_sub(started.elapsed());
+                match self.answers.recv_timeout(left) {
+                    Ok(event) => {
+                        self.hear(page, &event);
+                        let context = event.params.get("context").and_then(Value::as_str);
+                        if event.method == READ && context == Some(page) {
+                            return Ok(());
+                        }
+                    }
+                    Err(_) => return Err(Error::CallDeadline(why)),
+                }
+            },
+            Err(other) => Err(other),
+        }
     }
 
-    pub(crate) fn reload(&mut self, t: &Transport, page: &str) -> Result<(), Error> {
-        Self::call(
-            t,
+    pub(crate) fn reload(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        timeout: Duration,
+    ) -> Result<(), Error> {
+        self.begin();
+        // The document in front is ready already: only the browser knows
+        // when the next one is.
+        t.call(
             "browsingContext.reload",
-            json!({ "context": page, "wait": "none" }),
+            json!({ "context": page, "wait": "interactive" }),
+            None,
+            timeout,
         )?;
         Ok(())
     }

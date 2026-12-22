@@ -1,0 +1,9 @@
+// An error page is no landing on any engine, whatever it shows.
+probe "exec-engine-status" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/pause/0"
+        expect "1" eq 1
+    }
+}

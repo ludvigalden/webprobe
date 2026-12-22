@@ -21,7 +21,6 @@ use crate::page::{
 
 /// The wait poll's slice and the waits' own bound.
 const POLL: Duration = Duration::from_millis(100);
-const WAIT_CAP: Duration = Duration::from_secs(10);
 
 /// Which engine's adapter the page drives.
 enum Adapter {
@@ -51,7 +50,7 @@ impl EnginePage {
     /// The page over a proved engine driver.
     pub fn new(driver: EngineDriver) -> Self {
         let adapter = match driver.engine() {
-            crate::engine::Engine::Firefox => Adapter::Firefox(Bidi::new()),
+            crate::engine::Engine::Firefox => Adapter::Firefox(Bidi::new(&driver.transport)),
             crate::engine::Engine::Webkit => Adapter::Webkit(Wk::new(&driver.transport)),
         };
         Self {
@@ -228,7 +227,28 @@ impl EnginePage {
         outcome.map_err(PageError::Backend)
     }
 
-    fn wait_ready(&mut self, until: LoadState) -> Result<(), PageError> {
+    /// The one goto contract, as the classes keep it: a document answered
+    /// with an error status, or broken off, is no landing. What asked no
+    /// server for a document (a fragment, a page the browser kept) has
+    /// nothing to judge.
+    fn fail_on_landed_status(&mut self) -> Result<(), PageError> {
+        let page = self.page()?.to_owned();
+        let landed = match &mut self.adapter {
+            Adapter::Firefox(bidi) => bidi.landed(&page).map(Ok),
+            Adapter::Webkit(wk) => wk
+                .landed_whole(&self.driver.transport, &page)
+                .map_err(PageError::Backend)?,
+        };
+        match landed {
+            // A page kept from before and still good, as a reload finds it.
+            Some(Ok(304)) => Ok(()),
+            Some(Ok(status)) => crate::page::holds_page(status),
+            Some(Err(why)) => Err(PageError::NavigationFailed(why)),
+            None => Ok(()),
+        }
+    }
+
+    fn wait_ready(&mut self, until: LoadState, timeout: Duration) -> Result<(), PageError> {
         let wanted = match until {
             LoadState::Commit => return Ok(()),
             LoadState::Domcontentloaded => ["interactive", "complete"],
@@ -240,10 +260,10 @@ impl EnginePage {
             if wanted.contains(&state.as_str()) {
                 return Ok(());
             }
-            if waited.elapsed() >= WAIT_CAP {
+            if waited.elapsed() >= timeout {
                 return Err(PageError::TimedOut(
-                    format!("the load state {state:?}"),
-                    WAIT_CAP.as_millis() as u64,
+                    format!("a load state past {state:?}"),
+                    timeout.as_millis() as u64,
                 ));
             }
             std::thread::sleep(POLL);
@@ -454,23 +474,29 @@ impl BrowserDriver for EnginePage {
         self.frames.clear();
     }
 
-    fn goto(&mut self, url: &str, until: LoadState, _timeout: Duration) -> Result<(), PageError> {
+    fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
         let page = self.page()?.to_owned();
+        let started = Instant::now();
         let outcome = match &mut self.adapter {
-            Adapter::Firefox(bidi) => bidi.navigate(&self.driver.transport, &page, url, until),
-            Adapter::Webkit(wk) => wk.navigate(&self.driver.transport, &page, url, until),
+            Adapter::Firefox(bidi) => {
+                bidi.navigate(&self.driver.transport, &page, url, until, timeout)
+            }
+            Adapter::Webkit(wk) => wk.navigate(&self.driver.transport, &page, url, until, timeout),
         };
         outcome.map_err(|error| match error {
             Error::Protocol(why) => PageError::NavigationFailed(why),
-            other => PageError::Backend(other),
+            other => crate::page::deadline(other, "the navigation", timeout),
         })?;
         self.frames.clear();
         // Firefox's navigation answers its wait parameter; webkit's
         // poll lives in the adapter — a commit-only navigation still
         // owes the caller the document's own readiness here.
         if matches!(self.adapter, Adapter::Firefox(_)) && until != LoadState::Commit {
-            self.wait_ready(until)?;
+            self.wait_ready(until, timeout.saturating_sub(started.elapsed()))?;
+        }
+        if until != LoadState::Commit {
+            self.fail_on_landed_status()?;
         }
         if let Some((width, height, None)) = self.viewport {
             self.apply_viewport(width, height)?;
@@ -482,38 +508,46 @@ impl BrowserDriver for EnginePage {
         &mut self,
         which: webprobe_plan::History,
         until: LoadState,
-        _timeout: Duration,
+        timeout: Duration,
     ) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
         let page = self.page()?.to_owned();
+        let started = Instant::now();
         let outcome = match (&mut self.adapter, which) {
             (Adapter::Firefox(bidi), webprobe_plan::History::Back) => {
-                bidi.history(&self.driver.transport, &page, -1)
+                bidi.history(&self.driver.transport, &page, -1, timeout)
             }
             (Adapter::Firefox(bidi), webprobe_plan::History::Forward) => {
-                bidi.history(&self.driver.transport, &page, 1)
+                bidi.history(&self.driver.transport, &page, 1, timeout)
             }
             (Adapter::Firefox(bidi), webprobe_plan::History::Reload) => {
-                bidi.reload(&self.driver.transport, &page)
+                bidi.reload(&self.driver.transport, &page, timeout)
             }
             (Adapter::Webkit(wk), webprobe_plan::History::Back) => {
-                wk.history(&self.driver.transport, &page, true)
+                wk.history(&self.driver.transport, &page, true, timeout)
             }
             (Adapter::Webkit(wk), webprobe_plan::History::Forward) => {
-                wk.history(&self.driver.transport, &page, false)
+                wk.history(&self.driver.transport, &page, false, timeout)
             }
             (Adapter::Webkit(wk), webprobe_plan::History::Reload) => {
-                wk.reload(&self.driver.transport, &page)
+                wk.reload(&self.driver.transport, &page, timeout)
             }
         };
-        outcome.map_err(PageError::Backend)?;
+        outcome.map_err(|error| match error {
+            Error::Protocol(why) => PageError::NavigationFailed(why),
+            other => crate::page::deadline(other, "the navigation", timeout),
+        })?;
         self.frames.clear();
-        self.wait_ready(until)
+        self.wait_ready(until, timeout.saturating_sub(started.elapsed()))?;
+        if until == LoadState::Commit {
+            return Ok(());
+        }
+        self.fail_on_landed_status()
     }
 
-    fn wait_load(&mut self, state: LoadState, _timeout: Duration) -> Result<(), PageError> {
+    fn wait_load(&mut self, state: LoadState, timeout: Duration) -> Result<(), PageError> {
         self.gate(Capability::Dom)?;
-        self.wait_ready(state)
+        self.wait_ready(state, timeout)
     }
 
     fn page_url(&mut self) -> Result<String, PageError> {

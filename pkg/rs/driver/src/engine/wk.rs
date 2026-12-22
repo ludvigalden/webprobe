@@ -17,6 +17,10 @@ use webprobe_kdl::types::LoadState;
 /// How long a new page may take to name its (paused) page target.
 const TARGET_WAIT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
+const REPLACED: &str = "another document took the page's place before it answered";
+/// How long after a page is ready the network may take to say how its
+/// load ended.
+const LOAD_END: Duration = Duration::from_secs(2);
 
 /// Adapter state: each page's tunnel address, the two event channels,
 /// and the inner-id counter. Recorded probe facts ride the methods.
@@ -25,9 +29,28 @@ pub(crate) struct Wk {
     targets: HashMap<String, String>,
     /// The paused page targets `Target.targetCreated` announces.
     created: Receiver<crate::transport::Event>,
+    /// The pages that moved to another target, as one does whose
+    /// navigation leaves its site.
+    swapped: Receiver<crate::transport::Event>,
     /// The tunneled replies, in arrival order.
     inbox: Receiver<crate::transport::Event>,
+    /// The navigations that failed before any document came.
+    refused: Receiver<crate::transport::Event>,
     next_inner: u64,
+    /// What the network told of documents since the last navigation
+    /// began, kept as the tunnel's replies are read.
+    heard: Vec<Value>,
+    /// The request the page's own document came by.
+    document: Option<String>,
+}
+
+/// What a page stood on when a navigation began.
+struct Standing {
+    target: Option<String>,
+    frame: Option<String>,
+    load: Option<String>,
+    /// Whether the navigation is a step through the history.
+    steps: bool,
 }
 
 /// One evaluate's inner result: a string value (the page layer's
@@ -62,8 +85,12 @@ impl Wk {
         Self {
             targets: HashMap::new(),
             created: t.subscribe("Target.targetCreated"),
+            swapped: t.subscribe("Target.didCommitProvisionalTarget"),
             inbox: t.subscribe("Target.dispatchMessageFromTarget"),
+            refused: t.subscribe("Playwright.provisionalLoadFailed"),
             next_inner: 0,
+            heard: Vec::new(),
+            document: None,
         }
     }
 
@@ -73,6 +100,70 @@ impl Wk {
 
     fn proxy(t: &Transport, page: &str, method: &str, params: Value) -> Result<Value, Error> {
         t.call_routed(method, params, None, Some(page), CALL)
+    }
+
+    /// Hand one command to a page's target; the id its reply carries.
+    fn post(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        target: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<u64, Error> {
+        self.next_inner += 1;
+        let id = self.next_inner;
+        let inner = json!({ "id": id, "method": method, "params": params });
+        Self::proxy(
+            t,
+            page,
+            "Target.sendMessageToTarget",
+            json!({ "targetId": target, "message": inner.to_string() }),
+        )?;
+        Ok(id)
+    }
+
+    /// Let a target begin whose page is known: it waits, paused, for its
+    /// domains and the word to go on. One that is gone already needs
+    /// neither.
+    fn begin(&mut self, t: &Transport, page: &str, target: &str) {
+        for method in ["Runtime.enable", "Page.enable", "Network.enable"] {
+            let _ = self.post(t, page, target, method, &json!({}));
+        }
+        let _ = Self::proxy(t, page, "Target.resume", json!({ "targetId": target }));
+    }
+
+    /// The target of a new page an announcement names, once those of a
+    /// known page's next document have begun.
+    fn announced(&mut self, t: &Transport, wanted: &str) -> Option<String> {
+        while let Ok(event) = self.created.try_recv() {
+            let info = &event.params["targetInfo"];
+            let (Some(page), Some("page"), Some(target)) = (
+                event.page_proxy_id.as_deref(),
+                info["type"].as_str(),
+                info["targetId"].as_str(),
+            ) else {
+                continue;
+            };
+            if info["isProvisional"].as_bool() == Some(true) {
+                self.begin(t, page, target);
+            } else if page == wanted {
+                return Some(target.to_owned());
+            }
+        }
+        None
+    }
+
+    /// Follow each page to the target it stands on now.
+    fn follow(&mut self, t: &Transport) {
+        self.announced(t, "");
+        while let Ok(event) = self.swapped.try_recv() {
+            if let Some(page) = event.page_proxy_id
+                && let Some(target) = event.params["newTargetId"].as_str()
+            {
+                self.targets.insert(page, target.to_owned());
+            }
+        }
     }
 
     /// One tunneled page command: the inner id correlates the reply
@@ -85,22 +176,54 @@ impl Wk {
         method: &str,
         params: Value,
     ) -> Result<Value, Error> {
-        let target = self
-            .targets
-            .get(page)
-            .cloned()
-            .ok_or_else(|| Error::Protocol(format!("the page {page} names no target")))?;
-        self.next_inner += 1;
-        let id = self.next_inner;
-        let inner = json!({ "id": id, "method": method, "params": params });
-        let outer = Self::proxy(
-            t,
-            page,
-            "Target.sendMessageToTarget",
-            json!({ "targetId": target, "message": inner.to_string() }),
-        )?;
-        let _ = outer;
+        self.answered(t, page, method, &params)?
+            .ok_or_else(|| Error::Protocol(format!("{REPLACED} ({method})")))
+    }
+
+    /// As [`Self::tunnel`], for what changes nothing: asked again of the
+    /// document that took the page's place meanwhile.
+    fn ask(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        loop {
+            if let Some(answer) = self.answered(t, page, method, &params)? {
+                return Ok(answer);
+            }
+        }
+    }
+
+    /// The answer to one command; none when the page moved to another
+    /// target before it came.
+    fn answered(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        method: &str,
+        params: &Value,
+    ) -> Result<Option<Value>, Error> {
+        /// How often a wait looks whether the page moved.
+        const LOOK: Duration = Duration::from_millis(50);
         let waited = Instant::now();
+        let (target, id) = loop {
+            self.follow(t);
+            let target = self
+                .targets
+                .get(page)
+                .cloned()
+                .ok_or_else(|| Error::Protocol(format!("the page {page} names no target")))?;
+            match self.post(t, page, &target, method, params) {
+                Ok(id) => break (target, id),
+                // Refused, so never run: the page may be moving.
+                Err(Error::Protocol(_)) if waited.elapsed() < Duration::from_secs(1) => {
+                    std::thread::sleep(LOOK);
+                }
+                Err(other) => return Err(other),
+            }
+        };
         loop {
             let left = CALL.saturating_sub(waited.elapsed());
             if left.is_zero() {
@@ -109,7 +232,7 @@ impl Wk {
                     CALL.as_millis()
                 )));
             }
-            match self.inbox.recv_timeout(left) {
+            match self.inbox.recv_timeout(left.min(LOOK)) {
                 Ok(event) => {
                     let Some(message) = event.params.get("message").and_then(Value::as_str) else {
                         continue;
@@ -125,14 +248,17 @@ impl Wk {
                                 .unwrap_or("an unnamed protocol error");
                             return Err(Error::Protocol(why.to_owned()));
                         }
-                        return Ok(parsed.get("result").cloned().unwrap_or(Value::Null));
+                        return Ok(Some(parsed.get("result").cloned().unwrap_or(Value::Null)));
+                    }
+                    if event.page_proxy_id.as_deref() == Some(page) {
+                        self.hear(parsed);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
-                    return Err(Error::CallDeadline(format!(
-                        "{method} answered nothing within {} ms",
-                        CALL.as_millis()
-                    )));
+                    self.follow(t);
+                    if self.targets.get(page) != Some(&target) {
+                        return Ok(None);
+                    }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     return Err(Error::BackendCrashed(
@@ -179,21 +305,7 @@ impl Wk {
         // until the tunnel stands and the target resumes.
         let waited = Instant::now();
         let target = loop {
-            let announced = self.created.try_recv().ok().and_then(|event| {
-                let info = event
-                    .params
-                    .get("targetInfo")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                if info.get("type").and_then(Value::as_str) == Some("page") {
-                    info.get("targetId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                } else {
-                    None
-                }
-            });
-            if let Some(target) = announced {
+            if let Some(target) = self.announced(t, &page) {
                 break target;
             }
             if waited.elapsed() >= TARGET_WAIT {
@@ -216,6 +328,7 @@ impl Wk {
         )?;
         self.tunnel(t, &page, "Runtime.enable", json!({}))?;
         self.tunnel(t, &page, "Page.enable", json!({}))?;
+        self.tunnel(t, &page, "Network.enable", json!({}))?;
         Self::proxy(t, &page, "Target.resume", json!({ "targetId": target }))?;
         Ok(page)
     }
@@ -230,87 +343,291 @@ impl Wk {
         closed.map(|_| ())
     }
 
+    /// Keep what tells how a document's load went.
+    fn hear(&mut self, event: Value) {
+        let kept = match event.get("method").and_then(Value::as_str) {
+            Some("Network.requestWillBeSent" | "Network.responseReceived") => {
+                event.pointer("/params/type").and_then(Value::as_str) == Some("Document")
+            }
+            Some(
+                "Network.loadingFailed"
+                | "Network.loadingFinished"
+                | "Page.frameNavigated"
+                | "Page.navigatedWithinDocument",
+            ) => true,
+            _ => false,
+        };
+        if kept {
+            self.heard.push(event);
+        }
+    }
+
+    /// As [`Self::landed`], once the load of the document ended: a page
+    /// that breaks off is ready before the network tells of it.
+    pub(crate) fn landed_whole(
+        &mut self,
+        t: &Transport,
+        page: &str,
+    ) -> Result<Option<Result<u64, String>>, Error> {
+        let waited = Instant::now();
+        loop {
+            let landed = self.landed(t, page)?;
+            let request = self.document.as_deref();
+            let ended = self.heard.iter().any(|event| {
+                event.get("method").and_then(Value::as_str) == Some("Network.loadingFinished")
+                    && event.pointer("/params/requestId").and_then(Value::as_str) == request
+            });
+            if ended {
+                return Ok(match self.missing() {
+                    Some(why) => Some(Err(why)),
+                    None => landed,
+                });
+            }
+            if !matches!(landed, Some(Ok(_))) || waited.elapsed() >= LOAD_END {
+                return Ok(landed);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// What the document lacks of the length its server named. The engine
+    /// calls a page finished whose connection the server closed early.
+    fn missing(&self) -> Option<String> {
+        let of = |method: &str| {
+            self.heard.iter().rev().find(|event| {
+                event.get("method").and_then(Value::as_str) == Some(method)
+                    && event.pointer("/params/requestId").and_then(Value::as_str)
+                        == self.document.as_deref()
+            })
+        };
+        let response = of("Network.responseReceived")?.pointer("/params/response")?;
+        if response.get("source").and_then(Value::as_str) != Some("network")
+            || response.get("status").and_then(Value::as_u64) == Some(304)
+        {
+            return None;
+        }
+        let (_, named) = response
+            .get("headers")?
+            .as_object()?
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))?;
+        let named: u64 = named.as_str()?.trim().parse().ok()?;
+        let came = of("Network.loadingFinished")?
+            .pointer("/params/metrics/responseBodyBytesReceived")?
+            .as_u64()?;
+        (came < named).then(|| format!("the page broke off: {came} of {named} bytes came"))
+    }
+
+    /// How the page's own document was answered since the last navigation
+    /// began: its status, or why its load failed; none where nothing was
+    /// asked of a server.
+    pub(crate) fn landed(
+        &mut self,
+        t: &Transport,
+        page: &str,
+    ) -> Result<Option<Result<u64, String>>, Error> {
+        // A call of its own also reads what the network said before it.
+        let tree = self.ask(t, page, "Page.getResourceTree", json!({}))?;
+        let main = tree.pointer("/frameTree/frame/id").and_then(Value::as_str);
+        let said =
+            |event: &Value, at: &str| event.pointer(at).and_then(Value::as_str).map(str::to_owned);
+        let Some(request) = self
+            .heard
+            .iter()
+            .rev()
+            .filter(|event| said(event, "/params/type").is_some())
+            .find(|event| said(event, "/params/frameId").as_deref() == main)
+            .and_then(|event| said(event, "/params/requestId"))
+        else {
+            self.document = None;
+            return Ok(None);
+        };
+        self.document = Some(request.clone());
+        let own = |event: &&Value| said(event, "/params/requestId").as_ref() == Some(&request);
+        if let Some(why) = self
+            .heard
+            .iter()
+            .filter(own)
+            .find_map(|event| said(event, "/params/errorText"))
+        {
+            return Ok(Some(Err(why)));
+        }
+        Ok(self
+            .heard
+            .iter()
+            .rev()
+            .filter(own)
+            .find_map(|event| event.pointer("/params/response/status")?.as_u64())
+            .map(Ok))
+    }
+
     pub(crate) fn navigate(
         &mut self,
         t: &Transport,
         page: &str,
         url: &str,
         until: LoadState,
+        timeout: Duration,
     ) -> Result<(), Error> {
-        // The href the page holds before the navigation: a navigation
-        // that never commits (an origin the build cannot load, say)
-        // leaves it exactly here, and the blank page's readyState is
-        // already "complete", so readiness alone proves nothing.
-        let before = self.evaluate(t, page, "location.href")?;
+        let before = self.start(t, page)?;
         Self::browser(
             t,
             "Playwright.navigate",
             json!({ "url": url, "pageProxyId": page }),
         )?;
-        self.wait_ready(t, page, until, url, &before)
+        let waited = Instant::now();
+        self.wait_moved(t, page, &before, timeout)?;
+        self.wait_ready(t, page, until, timeout.saturating_sub(waited.elapsed()))
     }
 
-    /// The load state as a readyState the page must reach, behind
-    /// proof the navigation committed: the href moved, or already
-    /// names the target (a same-URL goto has no move to observe, so
-    /// readiness stays its best proof, as before).
+    /// The load state as a readyState the page's document must reach.
     fn wait_ready(
         &mut self,
         t: &Transport,
         page: &str,
         until: LoadState,
-        url: &str,
-        before: &str,
+        timeout: Duration,
     ) -> Result<(), Error> {
         let wanted = match until {
-            LoadState::Commit => None,
-            LoadState::Domcontentloaded => Some(["interactive", "complete"]),
-            LoadState::Load => Some(["complete", "complete"]),
+            LoadState::Commit => return Ok(()),
+            LoadState::Domcontentloaded => ["interactive", "complete"],
+            LoadState::Load => ["complete", "complete"],
         };
         let waited = Instant::now();
         loop {
-            let href = self.evaluate(t, page, "location.href")?;
-            let committed = href != before || href == url;
-            if !committed {
-                if waited.elapsed() >= CALL {
-                    return Err(Error::Protocol(format!(
-                        "the navigation to {url} never committed; the page stayed at {href} \
-                         within {} ms",
-                        CALL.as_millis()
-                    )));
-                }
-                std::thread::sleep(POLL);
-                continue;
-            }
-            let Some(wanted) = wanted else {
-                return Ok(());
-            };
-            let state = self.evaluate(t, page, "document.readyState")?;
+            let asked = json!({ "expression": "document.readyState", "returnByValue": true });
+            let inner = self.ask(t, page, "Runtime.evaluate", asked)?;
+            let state = inner_string(&json!({ "result": inner }))?;
             if wanted.contains(&state.as_str()) {
                 return Ok(());
             }
-            if waited.elapsed() >= CALL {
+            // One that broke off never gets there.
+            if let Some(Err(why)) = self.landed(t, page)? {
+                return Err(Error::Protocol(why));
+            }
+            if waited.elapsed() >= timeout {
                 return Err(Error::CallDeadline(format!(
                     "the navigation reached only {state:?} within {} ms",
-                    CALL.as_millis()
+                    timeout.as_millis()
                 )));
             }
             std::thread::sleep(POLL);
         }
     }
 
-    pub(crate) fn history(&mut self, t: &Transport, page: &str, back: bool) -> Result<(), Error> {
+    /// The page's main frame and the load that brought its document.
+    fn standing(&mut self, t: &Transport, page: &str) -> Result<Standing, Error> {
+        let tree = self.ask(t, page, "Page.getResourceTree", json!({}))?;
+        let of = |at: &str| tree.pointer(at).and_then(Value::as_str).map(str::to_owned);
+        Ok(Standing {
+            target: self.targets.get(page).cloned(),
+            frame: of("/frameTree/frame/id"),
+            load: of("/frameTree/frame/loaderId"),
+            steps: false,
+        })
+    }
+
+    /// Where the page stands as a navigation begins; what was heard of
+    /// earlier ones is forgotten.
+    fn start(&mut self, t: &Transport, page: &str) -> Result<Standing, Error> {
+        let standing = self.standing(t, page)?;
+        self.heard.clear();
+        self.refused.try_iter().for_each(drop);
+        Ok(standing)
+    }
+
+    /// Why the page's navigation failed before a document came.
+    fn refusal(&self, page: &str) -> Option<String> {
+        self.refused
+            .try_iter()
+            .filter(|event| {
+                let named = event.params.get("pageProxyId").and_then(Value::as_str);
+                named.or(event.page_proxy_id.as_deref()) == Some(page)
+            })
+            .last()
+            .map(|event| {
+                let why = event.params.get("error").and_then(Value::as_str);
+                why.unwrap_or("no document came").to_owned()
+            })
+    }
+
+    /// Wait until the page moved on from where it stood: to the document
+    /// of another load, or within its own. Neither its address nor its
+    /// readiness tells: a load can end where it began.
+    fn wait_moved(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        before: &Standing,
+        timeout: Duration,
+    ) -> Result<(), Error> {
+        let waited = Instant::now();
+        loop {
+            let now = self.standing(t, page)?;
+            if now.target != before.target || now.load != before.load {
+                return Ok(());
+            }
+            let told = |method: &str, frame: &str, own: bool| {
+                self.heard.iter().any(|event| {
+                    event.get("method").and_then(Value::as_str) == Some(method)
+                        && (event.pointer(frame).and_then(Value::as_str) == now.frame.as_deref())
+                            == own
+                })
+            };
+            if told("Page.navigatedWithinDocument", "/params/frameId", true) {
+                return Ok(());
+            }
+            // A step through the history can be a frame's alone.
+            let asked = told("Network.requestWillBeSent", "/params/frameId", true);
+            if !asked
+                && (told("Page.frameNavigated", "/params/frame/id", false)
+                    || told("Page.navigatedWithinDocument", "/params/frameId", false))
+                && before.steps
+            {
+                return Ok(());
+            }
+            if let Some(why) = self.refusal(page) {
+                return Err(Error::Protocol(why));
+            }
+            if waited.elapsed() >= timeout {
+                return Err(Error::CallDeadline(format!(
+                    "no other document within {} ms",
+                    timeout.as_millis()
+                )));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    pub(crate) fn history(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        back: bool,
+        timeout: Duration,
+    ) -> Result<(), Error> {
         let method = match back {
             true => "Page.goBack",
             false => "Page.goForward",
         };
-        self.tunnel(t, page, method, json!({}))?;
-        Ok(())
+        let before = Standing {
+            steps: true,
+            ..self.start(t, page)?
+        };
+        // The page it was asked of may be gone before it answers.
+        self.answered(t, page, method, &json!({}))?;
+        self.wait_moved(t, page, &before, timeout)
     }
 
-    pub(crate) fn reload(&mut self, t: &Transport, page: &str) -> Result<(), Error> {
-        self.tunnel(t, page, "Page.reload", json!({ "ignoreCache": false }))?;
-        Ok(())
+    pub(crate) fn reload(
+        &mut self,
+        t: &Transport,
+        page: &str,
+        timeout: Duration,
+    ) -> Result<(), Error> {
+        let before = self.start(t, page)?;
+        self.answered(t, page, "Page.reload", &json!({ "ignoreCache": false }))?;
+        self.wait_moved(t, page, &before, timeout)
     }
 
     pub(crate) fn evaluate(

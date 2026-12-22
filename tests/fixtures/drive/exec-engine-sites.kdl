@@ -1,0 +1,26 @@
+// A page followed to another site and back, which an engine may give to
+// another process, a `goto` of the address the page is on already, and a
+// history step that is a frame's alone.
+probe "exec-engine-sites" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        goto "/"
+        goto "{{BASE}}"
+        click "css=#away"
+        wait-text "css=h1" eq "localhost"
+        back
+        text "css=h1" as=here
+        expect "${here}" eq "127.0.0.1"
+        forward
+        text "css=h1" as=there
+        expect "${there}" eq "localhost"
+        reload
+        click "css=#inner"
+        wait-at-least 500 reason="the frame has no sign of its own"
+        back
+        text "css=h1" as=still
+        expect "${still}" eq "localhost"
+    }
+}

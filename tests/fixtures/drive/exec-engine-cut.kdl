@@ -1,0 +1,9 @@
+// A page its server never sent whole is no landing.
+probe "exec-engine-cut" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/cut"
+        expect "1" eq 1
+    }
+}

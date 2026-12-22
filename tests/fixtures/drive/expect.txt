@@ -387,6 +387,19 @@ exec-engine-firefox-dead-origin  mode=exec doc=engine-dead-origin class=full arg
 exec-engine-firefox-fragment      mode=exec doc=nav-fragment class=full args=--engine,firefox exit=0 serves=1
 exec-engine-webkit-fragment       mode=exec doc=nav-fragment class=full args=--engine,webkit exit=0 serves=1
 exec-engine-webkit-dead-origin   mode=exec doc=engine-dead-origin class=full args=--engine,webkit exit=3 codes=navigation-failed
+# An engine keeps the classes' goto contract: an error status, a page
+# that broke off and one whose parts never come are no landing, and a
+# history step ends on the document it goes to.
+exec-engine-firefox-status   mode=exec doc=engine-status class=full args=--engine,firefox exit=3 hops=1 codes=navigation-failed stdout=404
+exec-engine-firefox-reload   mode=exec doc=engine-reload class=full args=--engine,firefox exit=3 hops=1 codes=navigation-failed stdout=410
+exec-engine-firefox-cut      mode=exec doc=engine-cut class=full args=--engine,firefox exit=3 hops=1 codes=navigation-failed
+exec-engine-firefox-back     mode=exec doc=engine-back class=full args=--engine,firefox exit=0 hops=1
+exec-engine-firefox-stall    mode=exec doc=engine-stall class=full args=--engine,firefox page=stalls.html exit=3 hops=1 codes=step-timeout stdout=2500
+exec-engine-webkit-status   mode=exec doc=engine-status class=full args=--engine,webkit exit=3 hops=1 codes=navigation-failed stdout=404
+exec-engine-webkit-reload   mode=exec doc=engine-reload class=full args=--engine,webkit exit=3 hops=1 codes=navigation-failed stdout=410
+exec-engine-webkit-cut      mode=exec doc=engine-cut class=full args=--engine,webkit exit=3 hops=1 codes=navigation-failed
+exec-engine-webkit-back     mode=exec doc=engine-back class=full args=--engine,webkit exit=0 hops=1
+exec-engine-webkit-stall    mode=exec doc=engine-stall class=full args=--engine,webkit page=stalls.html exit=3 hops=1 codes=step-timeout stdout=2500
 exec-fw9-light-refused           mode=exec doc=fw9 exit=2 codes=full-only-under-light,in-frame-unsupported-under-light
 exec-fw9-full-upgrade            mode=exec doc=fw9 exit=0 args=--class,full
 # An upload file is read and digested at vet; the browser takes it by
