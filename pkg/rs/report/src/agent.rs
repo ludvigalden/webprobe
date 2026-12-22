@@ -68,7 +68,9 @@ fn summary_value(record: &VerdictRecord, retained: &[Event]) -> crate::event::Va
         ("retryable".to_owned(), Value::Bool(record.retryable())),
     ];
     for (name, value) in record.fields() {
-        object.push((name.clone(), value.clone()));
+        // `code` is the exit's number here.
+        let name = if name == "code" { "reason_code" } else { name };
+        object.push((name.to_owned(), value.clone()));
     }
     if let Some(summary) = record.summary() {
         let checks = summary.counts.checks;

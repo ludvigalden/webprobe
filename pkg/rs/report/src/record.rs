@@ -258,7 +258,7 @@ const OPERAND_MAX: usize = 1024;
 
 /// The head of a check's operand. The cut is the encoding's, made after
 /// redaction, so it leaves no part of a secret behind.
-pub(crate) fn operand_head(text: &str) -> std::borrow::Cow<'_, str> {
+pub fn operand_head(text: &str) -> std::borrow::Cow<'_, str> {
     if text.len() <= OPERAND_MAX {
         return text.into();
     }

@@ -1327,3 +1327,4 @@ exec-renumber-full mode=exec doc=renumber page=renumber.html class=full exit=0 h
 # the address, and the escapes of its own markup.
 exec-secret-spelled-light mode=exec doc=secret-spelled page=secret-spelled.html exit=0 hops=1 secret=ember+lantern,lantern%26co,lantern&co,lantern&amp;co args=--set,pw=<lantern&co!'x' stdout=«redacted»
 exec-secret-spelled-full mode=exec doc=secret-spelled page=secret-spelled.html class=full exit=0 hops=1 secret=ember+lantern,lantern%26co,lantern&co,lantern&amp;co args=--set,pw=<lantern&co!'x' stdout=«redacted»
+exec-run-deadline-agent mode=exec doc=run-deadline-wait class=light exit=4 codes=run-timeout format=agent stdout="code":4 stdout-lacks="code":"run-timeout"

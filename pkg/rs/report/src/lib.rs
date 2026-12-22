@@ -42,7 +42,7 @@ pub use progress::{Ahead, LeaseProgress, Progress, QueueOutcome, QueueProgress};
 pub use record::{
     Artifact, ArtifactKind, CAPTURE_PREVIEW_BYTES, Capture, Cell, Detail, DownloadMeta, Elision,
     EvalSource, Expected, INLINE_CAPTURE_MAX_BYTES, INLINE_TOTAL_MAX_BYTES, Limitation,
-    NotRunCause, Show, SkipReason,
+    NotRunCause, Show, SkipReason, operand_head,
 };
 pub use secrets::{
     RedactionFailed, SECRET_FLOOR, SecretSource, SecretVault, Secrets, path_segment, url_encode,

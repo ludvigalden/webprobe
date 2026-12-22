@@ -637,6 +637,14 @@ impl VerdictRecord {
         }
     }
 
+    /// Sets the summary's `artifact_dir`, the run's own directory; a
+    /// verdict without a summary has none.
+    pub fn set_artifact_dir(&mut self, dir: &std::path::Path) {
+        if let Some(summary) = self.summary.as_deref_mut() {
+            summary.artifact_dir = Some(dir.to_owned());
+        }
+    }
+
     /// Sets the summary's `browser`, once the run is decided; a verdict
     /// without a summary has none.
     pub fn set_browser(&mut self, browser: Option<crate::summary::BrowserId>) {

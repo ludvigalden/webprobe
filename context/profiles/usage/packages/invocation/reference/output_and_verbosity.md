@@ -44,7 +44,8 @@ works with any level. Both come from the command line only.
 
   A FAIL or error line carries its code, the actual and expected
   operands and any artifact paths inline, so one read of stdout
-  replaces a diagnosis round. The summary object carries the exit code,
+  replaces a diagnosis round. The summary object carries the exit code
+  (`code`; a named cause, `run-timeout` say, is `reason_code`),
   the check counts, one entry per failing step (with its expected and
   actual operands and artifacts), the run and queue durations, and the
   artifact paths. Queue, lease and other note lines go to stderr, so
@@ -247,7 +248,11 @@ Secret values are captures marked `secret=#true`, secret params and
 `let` bindings, `env` reads, provider results marked secret, and every
 value derived from one. All output passes through one funnel that
 redacts secrets before encoding, so redaction holds in every encoding,
-at every level, and in every text artifact. Redacted values print as
+at every level, and in every text artifact. It knows a value as it is
+written, in base64, percent-encoded or sent by a form as an address holds
+it, and with the escapes of HTML or of a quoted string. A page that
+changes a value in another way (reverses it, hashes it, cuts it) shows
+what no redaction can know. Redacted values print as
 `«secret:<name>»`; comparisons on secrets run on the real values and
 print redacted operands. There is no flag that reveals them. A secret
 shorter than 4 bytes is refused rather than redacted (see

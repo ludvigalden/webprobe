@@ -846,6 +846,7 @@ pub(crate) fn decide(
         // What `shots/…` is relative to, and what `diff` and `runs pin`
         // take by its last part.
         verdict = verdict.with_line(format!("run: {}", tree.path().display()));
+        verdict.set_artifact_dir(tree.path());
     }
     said.extend(persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
