@@ -26,6 +26,7 @@ capture-secret-wire.ndjson         valid
 context-differ.ndjson              valid
 context-jar-full.ndjson            valid
 context-journey-full.ndjson        valid
+context-same-page.ndjson           valid
 # a segment refused at vet is an invalid result: the wire line is valid
 context-light-refused.ndjson       valid
 deadline.ndjson                    valid

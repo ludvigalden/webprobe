@@ -1035,6 +1035,9 @@ session-cancel-goto-full   mode=session doc=cancel-goto class=full cancel=w1 pro
 # named refusal — the command is invalid, and the session continues.
 session-context-full       mode=session doc=context-journey-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
 session-context-jar-full   mode=session doc=context-jar-full class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass
+# Two contexts in one segment, each with a page of the same name: each
+# page is its own context's, and stays so when it is entered again.
+session-context-same-page-full mode=session doc=context-same-page class=full exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,pass,pass,pass
 session-context-light-refused mode=session doc=context-light-refused exit=3 events=hello,queue,lease,ready,accepted,result,summary statuses=invalid,pass
 # The session's certificate stance: `ignore_https_errors` at init sets
 # the default context's, so a bare segment reaches a self-signed origin;
