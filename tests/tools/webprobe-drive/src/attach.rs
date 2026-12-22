@@ -150,6 +150,15 @@ fn answer(mut stream: TcpStream) {
          <a id=\"sent\" download href=\"/to?/file/sent.bin/1/1\">sent</a>\
          <a id=\"away\" download href=\"/to?http://localhost:{port}/file/away.bin/1/1\">away</a>\
          <a id=\"endless\" download href=\"/file/endless.bin/0/60\">endless</a>\
+         <a id=\"login\" download href=\"/to?http://localhost:{port}/signin\">login</a>\
+         <a download href=\"/file/box.bin/0/1\"><input id=\"box\" type=\"checkbox\"></a>\
+         <button id=\"made\" onclick=\"const a=document.createElement('a');a.download='made.txt';\
+         a.href=window.URL.createObjectURL(new Blob(['made']));a.click()\">made</button>\
+         <button id=\"loose\" onclick=\"const a=document.createElement('a');a.download='';\
+         a.href='/file/again.bin/1/1';a.click()\">loose</button>\
+         <a id=\"again\" download href=\"/file/again.bin/1/1\">again</a>\
+         <button id=\"hash\" onclick=\"history.pushState(1,'','#a');history.back()\">hash</button>\
+         <a id=\"slow\" download href=\"/file/slow.bin/32/1\">slow</a>\
          <a id=\"kept\" download href=\"/file/never.bin/0/1\" \
             onclick=\"event.preventDefault()\">kept</a>"
     );
@@ -635,7 +644,8 @@ pub(super) fn files(binary: &str, browser: &Browser, dir: &Path) -> Result<(), S
 
 /// A file whose server takes its time to answer, of which the browser
 /// tells nothing until then: the run waits for it, a `download` step takes
-/// the one it asked for, and one that never ends is ended.
+/// the one it asked for, one that turns out to be a page is not waited
+/// for, and one still coming when the run's own time is up is ended.
 pub(super) fn files_late(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
     let site = Site::serve()?;
     let person = Person::start(browser, dir, &site)?;
@@ -656,25 +666,71 @@ pub(super) fn files_late(binary: &str, browser: &Browser, dir: &Path) -> Result<
     };
     // Each case: its steps, its exit, the files the run then has, and how
     // often it says that it lacks one.
-    let cases: [(String, i32, &[&str], usize); 5] = [
-        (clicks(&["late"]), 0, &["late.bin"], 0),
-        (own.to_owned(), 0, &["mid.bin", "own.bin"], 0),
-        (clicks(&["sent", "away"]), 0, &["away.bin", "sent.bin"], 0),
+    let cases: [(&str, String, i32, &[&str], usize); 10] = [
         (
+            "",
+            clicks(&["late", "made"]),
+            0,
+            &["late.bin", "made.txt"],
+            0,
+        ),
+        ("", clicks(&["box"]), 0, &[], 0),
+        // The step ends at its default where nothing comes of its click.
+        (
+            "",
+            "download as=none {\n click \"css=#hash\"\n }".to_owned(),
+            3,
+            &[],
+            0,
+        ),
+        (
+            "",
+            format!(
+                "download as=first {{\n click \"css=#loose\"\n }}\n eval \"new Promise(done=>setTimeout(()=>done(1),2500))\" as=x reason=\"apart\"\n expect \"${{x}}\" eq \"1\"\n {}",
+                clicks(&["again"])
+            ),
+            0,
+            &["again (1).bin", "again.bin"],
+            0,
+        ),
+        ("", clicks(&["late"]), 0, &["late.bin"], 0),
+        ("", own.to_owned(), 0, &["mid.bin", "own.bin"], 0),
+        ("", clicks(&["login"]), 0, &[], 0),
+        (
+            "",
+            clicks(&["sent", "away"]),
+            0,
+            &["away.bin", "sent.bin"],
+            0,
+        ),
+        (
+            "",
             "download as=late timeout-ms=1000 {\n click \"css=#late\"\n }".to_owned(),
             3,
             &["late.bin"],
             0,
         ),
-        (clicks(&["kept", "endless"]), 0, &[], 1),
+        (
+            "timeout run-ms=5000",
+            clicks(&["kept", "endless"]),
+            4,
+            &[],
+            1,
+        ),
     ];
-    for (steps, want, files, lacks) in cases {
+    for (head, steps, want, files, lacks) in cases {
         let runs = tool.state.join("webprobe").join("runs");
         let _ = fs::remove_dir_all(&runs);
-        let steps = page(&site, &format!("{steps}\n {SIGNED_IN}"));
+        // A link that was a page after all has taken the tab there.
+        let then = if steps.contains("#login") {
+            "expect 1 eq 1"
+        } else {
+            SIGNED_IN
+        };
+        let steps = page(&site, &format!("{steps}\n {then}"));
         let (exit, said) = tool.end(
             tool.command("run", &["--attach", &endpoint, "--format", "text"])?,
-            &document("", &steps),
+            &document(head, &steps),
         )?;
         let kept = names(&run_folder(&tool.state)?.join("downloads"));
         let lacking = said.matches("warn   page/saved-file").count();
@@ -687,6 +743,39 @@ pub(super) fn files_late(binary: &str, browser: &Browser, dir: &Path) -> Result<
         }
     }
     Ok(())
+}
+
+/// A server that takes longer to answer than a step is given: a file on
+/// its way has all its time, on every class.
+pub(super) fn file_slow(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let person = Person::start(browser, dir, &site)?;
+    let steps = page(
+        &site,
+        "download as=slow {\n click \"css=#slow\"\n }\n \
+         expect \"${slow}\" contains \"downloads/slow\"",
+    );
+    let doc = document("", &steps);
+    let light = doc.replacen("class full", "class light", 1);
+    let attached = ["--attach", person.endpoint.as_str()];
+    for (name, args, doc) in [
+        ("attached", &attached[..], &doc),
+        ("full", &[], &doc),
+        ("light", &[], &light),
+    ] {
+        let tool = Tool {
+            binary,
+            state: dir.join(name),
+        };
+        let (exit, said) = tool.end(tool.command("run", args)?, doc)?;
+        if exit != Some(0) {
+            return Err(format!("{name}: exit {exit:?}: {said}"));
+        }
+    }
+    match names(&dir.join(FILES)) {
+        left if left.is_empty() => Ok(()),
+        left => Err(format!("the person's folder holds {left:?}")),
+    }
 }
 
 /// The person's cookies by a name that a variable or a file brings.

@@ -22,7 +22,7 @@ use crate::transport::Event;
 /// Whether an answer of this status brings a page to stand on.
 fn holds_page(status: u64) -> Result<(), PageError> {
     match status {
-        204 | 205 => Err(PageError::NavigationFailed(format!(
+        204 | 205 | 304 => Err(PageError::NavigationFailed(format!(
             "HTTP {status}, an answer without a page"
         ))),
         400.. => Err(PageError::NavigationFailed(format!("HTTP {status}"))),
@@ -730,11 +730,16 @@ pub trait BrowserDriver {
     fn keep_files(&mut self, _dir: std::path::PathBuf) {}
     /// Those files, once none is still coming, but for the ones a
     /// `download` took.
-    fn settle_files(&mut self) -> Vec<crate::files::SavedFile> {
-        Vec::new()
+    fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
+        (Vec::new(), None)
     }
-    /// The download that began after the arm: its file, once complete.
-    fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError>;
+    /// The download that began after the arm: its file, once it is whole. `timeout` is how long nothing may be
+    /// coming; a file on its way is given all its time, unless `firm`.
+    fn take_download(
+        &mut self,
+        timeout: Duration,
+        firm: bool,
+    ) -> Result<std::path::PathBuf, PageError>;
     /// Arm a `popup` block on the current page: the page the triggers
     /// open next is the block's.
     fn arm_popup(&mut self) -> Result<(), PageError>;
@@ -899,7 +904,7 @@ pub struct CdpPage {
     /// The response capture's channels, armed by a `response` container.
     pub(crate) responses: Option<crate::context::ResponseWatch>,
     /// The request watch an `expect-no-request` container armed.
-    pub(crate) request_watch: Option<crate::context::RequestWatch>,
+    pub(crate) request_watch: Option<crate::requests::RequestWatch>,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// Where downloads arrive, from the first watch on.
@@ -1225,7 +1230,7 @@ impl CdpPage {
         let page = self.page_mut()?.clone();
         // The engine answers a connection the server reset with the status
         // 0 and an empty page.
-        Ok(answers
+        let last = answers
             .try_iter()
             .filter(|event| {
                 let named = |key: &str| event.params.get(key).and_then(Json::as_str);
@@ -1236,14 +1241,18 @@ impl CdpPage {
                     && named("type") == Some("Document")
                     && named("frameId").is_none_or(|frame| frame == page.target_id)
             })
-            .filter_map(|event| {
-                event
-                    .params
-                    .pointer("/response/status")
-                    .and_then(Json::as_u64)
-            })
-            .last()
-            .filter(|status| *status > 0))
+            .last();
+        let Some(last) = last else { return Ok(None) };
+        let said = |at: &str| last.params.pointer(at);
+        // Chromium downloads such an answer; light stands on an empty page.
+        let mime = said("/response/mimeType").and_then(Json::as_str);
+        if self.light() && self.download.is_none() && mime == Some("application/octet-stream") {
+            return Err(PageError::NavigationFailed(
+                "the answer is a file (application/octet-stream), not a page".to_owned(),
+            ));
+        }
+        let status = said("/response/status").and_then(Json::as_u64);
+        Ok(status.filter(|status| *status > 0))
     }
 
     /// Light's half of the one goto contract: an error status fails
@@ -2625,9 +2634,16 @@ impl BrowserDriver for CdpPage {
         // The step's own deadline governs the navigation: a browser
         // that answers nothing past it is a timed-out step, not a
         // crashed backend.
-        let answered = page
-            .call_within("Page.navigate", json!({ "url": url }), timeout)
-            .map_err(|error| deadline(error, "the navigation", timeout))?;
+        let go = || page.call_within("Page.navigate", json!({ "url": url }), timeout);
+        let answered = match self.driver.owned() {
+            Some(owned) => owned.files().steer(&owned, &page.session_id, go),
+            None => go(),
+        };
+        let answered = match answered.map_err(|error| deadline(error, "the navigation", timeout)) {
+            // The watch has its own word on how long a file may take.
+            Err(PageError::TimedOut(..)) if self.download.is_some() => return Ok(()),
+            answered => answered?,
+        };
         if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
             if !reason.is_empty() {
                 // An armed download owns an aborted navigation: the
@@ -2758,12 +2774,14 @@ impl BrowserDriver for CdpPage {
                     PageError::Backend(Error::Protocol("a history entry named no id".into()))
                 })?;
                 let left = self.loader(timeout)?;
-                let answer = call_settled(
-                    &page,
-                    "Page.navigateToHistoryEntry",
-                    json!({ "entryId": id }),
-                    timeout,
-                )?;
+                let go = || {
+                    let entry = json!({ "entryId": id });
+                    call_settled(&page, "Page.navigateToHistoryEntry", entry, timeout)
+                };
+                let answer = match self.driver.owned() {
+                    Some(owned) => owned.files().steer(&owned, &page.session_id, go),
+                    None => go(),
+                }?;
                 self.frames.clear();
                 self.inspector_sheet = None;
                 self.settle_history(&answer, to, &left, until, timeout)?;
@@ -3150,7 +3168,8 @@ impl BrowserDriver for CdpPage {
             let left = until.saturating_duration_since(Instant::now());
             match events.recv_timeout(left) {
                 Ok(event) => opening.note(&event, &page),
-                Err(_) => return Ok(false),
+                // The watch waits for what may be a file.
+                Err(_) => return Ok(self.download.is_some()),
             }
         }
     }
@@ -3784,12 +3803,16 @@ impl BrowserDriver for CdpPage {
         self.keep_files_impl(dir);
     }
 
-    fn settle_files(&mut self) -> Vec<crate::files::SavedFile> {
+    fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
         self.settle_files_impl()
     }
 
-    fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError> {
-        self.take_download_impl(timeout)
+    fn take_download(
+        &mut self,
+        timeout: Duration,
+        firm: bool,
+    ) -> Result<std::path::PathBuf, PageError> {
+        self.take_download_impl(timeout, firm)
     }
 
     fn arm_popup(&mut self) -> Result<(), PageError> {

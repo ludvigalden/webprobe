@@ -157,9 +157,9 @@ fn light_serve(
     let mut words = args.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
-            // The 1.0.7 serve flag a verified launch passes.
+            // The 1.0.7 serve flags a verified launch passes.
             "serve" | "--cdp-allow-timezone-override" => {}
-            "--host" => {
+            "--host" | "--http-timeout" => {
                 let _ = words.next();
             }
             "--port" => {

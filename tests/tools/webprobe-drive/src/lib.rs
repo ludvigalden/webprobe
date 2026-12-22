@@ -855,6 +855,7 @@ fn drive(
                 // A chromium the case starts itself, played as a
                 // person's (attach.rs).
                 "attach-run" => attach::run(binary, &browser, &dir),
+                "attach-file-slow" => attach::file_slow(binary, &browser, &dir),
                 "attach-files-late" => attach::files_late(binary, &browser, &dir),
                 "attach-files" => attach::files(binary, &browser, &dir),
                 "attach-cookie-names" => attach::cookie_names(binary, &browser, &dir),

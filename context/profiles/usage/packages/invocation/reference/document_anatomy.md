@@ -66,7 +66,7 @@ if "${status}" eq "open" {
 | `root "<dir>"`                                        | the document root, when `--root` is not given                                                                                                                                                                                                                                                                                                                                                                |
 | `param <name> [<default>] [secret=#true]`             | a parameter the caller binds with `--set` or `--set-env`                                                                                                                                                                                                                                                                                                                                                                  |
 | `import "<path>" as=<alias>`                          | a fragment file, relative to the document root                                                                                                                                                                                                                                                                                                                                                               |
-| `timeout step-ms= run-ms=`                            | per-step and whole-run time limits; `step-ms` replaces the 30 s default of every browser, `http` and `fetch` step that sets no `timeout-ms` of its own (audit and provider steps keep their own bounds, and `eval` stays capped at 5 s); `run-ms` is armed when the run's lease is granted — the queue wait never consumes it — and its expiry ends the run `run-timeout` (exit 4)                           |
+| `timeout step-ms= run-ms=`                            | per-step and whole-run time limits; `step-ms` replaces the 30 s default of every browser, `http` and `fetch` step that sets no `timeout-ms` of its own (a `download` gives a file on its way longer; audit and provider steps keep their own bounds, and `eval` stays capped at 5 s); `run-ms` is armed when the run's lease is granted — the queue wait never consumes it — and its expiry ends the run `run-timeout` (exit 4)                           |
 | `wait-cap <ms> reason="…"`                            | raises the duration-wait cap from 1000 ms, to at most 5000 ms                                                                                                                                                                                                                                                                                                                                                |
 | `purpose extract reason="…"`                          | a document of captures, with a mandatory `reason=`: it needs at least one required capture site (a content read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none `optional`; `console`, `stability`, `cookies` and `storage` never count) instead of a check, or vet refuses it `extract-no-capture`; `check` is the explicit default and needs no reason (see `exit_codes.md`) |
 | `forbid eval\|duration-waits\|optional`               | turns those constructs into refusals for this document                                                                                                                                                                                                                                                                                                                                                       |
@@ -468,7 +468,8 @@ http(s) document whose status cannot be observed fails the same way.
 `wait-network-idle quiet-ms=<ms>` holds once no request has been in
 flight for the quiet window, however short; a page that asks again
 sooner than that, or whose script leaves an answer's body unread on
-full, never goes idle, and the reason names an address. A live site often keeps one connection
+full, never goes idle, and the reason names an address. What a frame of another site or a
+worker loads is not waited for. A live site often keeps one connection
 open for good — a long poll, an event stream, a presence socket — and
 then never goes idle; `max-inflight=<n>` lets that many requests stay
 open through the window (`wait-network-idle quiet-ms=800
@@ -478,7 +479,9 @@ where there is one.
 `scroll` moves its target, or the window when it names none. With
 `to=top` or `to=bottom` it moves the target's own content to that end;
 with `x=` and `y=` it scrolls the target by that many pixels (full
-only). A `scroll` that names a target and neither brings the target
+only). Light has no layout to scroll: the page hears no `scroll` event
+and a list that loads more loads nothing, which the run declares as
+`scroll-lazy-load-on-light`. A `scroll` that names a target and neither brings the target
 into view, centred where the page can scroll that far:
 
 ```kdl
@@ -620,6 +623,10 @@ download as=report show=path {
     click "css=#export"
 }
 ```
+
+The 30 second default is for a click that brings nothing: a file on its
+way is given all the time it takes, before the server answers and after. A
+`timeout-ms` on the step, or the header's `timeout step-ms`, is held to.
 
 Each file is kept under its own name in the run's `downloads` folder, a
 second `report.pdf` as `report (1).pdf`. On the light class a link whose
@@ -831,10 +838,16 @@ that holds where no request whose URL matches the glob (and whose
 method and type match, when written) was sent. A match fails it, and
 its record observes the request (`POST https://…/api/contact`). `type`
 is the request's kind as the browser reports it: `document`, `xhr`,
-`fetch`, `script`, `stylesheet`, `image` or `font`; `type=document`
+`fetch`, `script`, `stylesheet`, `image`, `font` or `websocket`; `type=document`
 around a link's click is a check that the click loaded no document
 (client-side navigation). Its steps are those of a `response` block.
-It needs network events, so it runs where `response` does.
+It needs network events, so it runs where `response` does. It hears the
+page's own requests, those of its frames (of another site too) and of
+its workers, its WebSockets, and the address of a tab it opens (as a
+`GET` of `type=document`; not what that tab asks for next). The browser
+tells of no request a page sends while it is left (a beacon on
+`pagehide`), the block takes none from a shared or a service worker, and
+the light engine tells of no WebSocket: check those at the server.
 
 `navigation "<pattern>" as=<name> [timeout-ms=<ms>] { <steps> }` binds
 the URL of the first main-document request its steps make that matches

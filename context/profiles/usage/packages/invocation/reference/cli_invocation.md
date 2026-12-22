@@ -424,13 +424,17 @@ the session's command ends. From a named `context` it goes to the run
 straight away. What the person downloads meanwhile is neither read nor
 moved.
 
-The end of a page waits up to 30 seconds for the server to answer a click
-on a `download` link, and the end of the document ten more for a file to
-be whole; what is still coming then is ended, and a `warn` record with
-`download-failed` names the file the run lacks. A file can stay in the person's folder all the same
-where the run is killed, or is interrupted before the server has
-answered, and where a script clicks a link that is not in the page and
-the server takes its time. Where the browser is set to ask where to save,
+A file is given all the time it takes: a page stays open until the server
+has answered a click on a `download` link, and the run until each file is
+whole. `timeout run-ms`, a session's own limits and an interrupt end the
+wait. A file still coming then is ended, and a `warn` record with
+`download-failed` names the file the run lacks; so does one the browser
+holds until the person says whether to keep it. While it waits, the run
+says so on standard error every 30 seconds. A file can stay in the
+person's folder all the same where the run is killed, or ends in one of
+these ways before the server has answered, and where a script clicks a link
+that is not in the page and the server takes its time: give the `download`
+step a `timeout-ms` above that. Where the browser is set to ask where to save,
 the run waits for the answer, and moves the file from the place chosen.
 
 ## The document root

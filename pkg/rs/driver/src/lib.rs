@@ -23,6 +23,7 @@ pub mod launch;
 pub mod netcount;
 pub mod page;
 mod popup;
+mod requests;
 mod source;
 // Public as at the vendoring: the generated types are the protocol
 // surface tools construct commands from, and a private module would

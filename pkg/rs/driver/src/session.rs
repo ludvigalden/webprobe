@@ -2,6 +2,7 @@
 //! domains enabled by name, its commands wrapped in the session id
 //! (flat demux over one websocket).
 
+use std::collections::BTreeSet;
 use std::hash::{BuildHasher as _, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,6 +38,9 @@ pub struct Session {
     routed: Arc<AtomicBool>,
     /// The world of webprobe's own scripts in the document that stands.
     world: Arc<World>,
+    /// The sessions of the page's workers, where the identity watch
+    /// attaches them.
+    pub(crate) workers: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// The name of the world webprobe's own scripts run in: it shares the
@@ -69,6 +73,7 @@ impl Session {
             session_id,
             target_id,
             routed: Arc::new(AtomicBool::new(false)),
+            workers: Arc::default(),
             world: Arc::new(World {
                 context: Mutex::new(None),
                 mark: format!("webprobe-{}", crate::netcount::own_token()),

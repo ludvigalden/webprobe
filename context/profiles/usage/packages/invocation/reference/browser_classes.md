@@ -74,7 +74,8 @@ check on light would pass or fail on made-up numbers. So:
 - a popup no block wraps cannot be seen on light, so it can be neither
   closed nor reported: every light run declares the
   `popups-unobservable-on-light` limitation;
-- a `<meta http-equiv="refresh">` with a delay is not followed on light,
+- a `<meta http-equiv="refresh">` with a delay and a `Refresh` header are
+  not followed on light,
   and a disabled `<select>` no option of which is marked `selected` reads
   as the empty string, where chromium answers its first option;
 - downloads run on light with a declared limitation: the light engine

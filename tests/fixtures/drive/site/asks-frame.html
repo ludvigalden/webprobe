@@ -1,0 +1,7 @@
+<!doctype html>
+<title>A frame that asks</title>
+<script>
+  const ask = (name) => fetch("/hit/" + name).catch(() => {});
+  onmessage = () => ask("frame");
+  if (location.search) ask("late");
+</script>

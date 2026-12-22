@@ -21,10 +21,16 @@ use crate::transport::{Event, Transport};
 /// How long a call about a download may take.
 const CALL_CAP: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(30);
-/// How long the end of a page or of the run waits for the server to
-/// answer a click on a `download` link, and for a file to be whole.
-const ANSWER_GRACE: Duration = Duration::from_secs(30);
-const FILE_GRACE: Duration = Duration::from_secs(10);
+/// How long the end of a page waits for a file that nothing said is
+/// coming: a `download` step awaited it in vain. One that is known to come
+/// is given all the time it takes.
+const UNHEARD: Duration = Duration::from_secs(10);
+/// How long after its download began a click may still be told.
+const EARLY: Duration = Duration::from_secs(2);
+/// How often a run that waits for a file says so on standard error.
+const TOLD: Duration = Duration::from_secs(30);
+/// How long after a navigation stopped the file it was may begin.
+const STOPPED: Duration = Duration::from_secs(1);
 /// How many downloads are followed at once, the person's among them: a
 /// record of one ends with it.
 const FOLLOWED: usize = 256;
@@ -32,14 +38,16 @@ const FOLLOWED: usize = 256;
 /// The browser tells nothing of a click on a `download` link until the
 /// server answers, and nothing at all once the page is closed, though it
 /// saves the file: so the click itself is told, from webprobe's own world.
-/// Any other link is a navigation, which ends with its page.
-const TELL: &str = "wpSaves";
-const LISTEN: &str = "addEventListener('click',v=>{\
+/// Any other link is a navigation, which ends with its page. A control
+/// within the link that takes the click for itself leaves it unfollowed.
+pub(crate) const TELL: &str = "wpSaves";
+pub(crate) const LISTEN: &str = "globalThis.wpHears||(globalThis.wpHears=1,addEventListener('click',v=>{\
      if(!(v instanceof MouseEvent))return;\
-     const a=v.composedPath().find(n=>n instanceof HTMLAnchorElement||n instanceof HTMLAreaElement);\
+     const p=v.composedPath(),i=p.findIndex(n=>n instanceof HTMLAnchorElement||n instanceof HTMLAreaElement),a=p[i];\
      if(!a||!a.hasAttribute('download')||a.origin!==location.origin||!/^https?:$/.test(a.protocol))return;\
+     if(p.slice(0,i).some(n=>n instanceof Element&&n.matches('input:is([type=checkbox],[type=radio],[type=file],[type=color]),summary,:disabled')||n instanceof HTMLLabelElement&&n.control))return;\
      const u=a.href;wpSaves(JSON.stringify({u}));\
-     setTimeout(()=>{if(v.defaultPrevented)wpSaves(JSON.stringify({u,no:1}));});},true)";
+     setTimeout(()=>{if(v.defaultPrevented)wpSaves(JSON.stringify({u,no:1}));});},true))";
 
 /// One file a page of the run saved, or why the run does not have it.
 #[derive(Clone, Debug)]
@@ -57,6 +65,9 @@ struct Asked {
     /// `None` for one that a `download` step awaited in vain: a link
     /// outside the document is clicked unheard.
     url: Option<String>,
+    /// Another site it was sent on to, by a navigation of this frame, and
+    /// when that stopped: it may be a file there, or a page.
+    sent_on: Option<(String, Option<Instant>)>,
 }
 
 #[derive(Clone)]
@@ -71,9 +82,17 @@ struct Going {
     mine: bool,
     /// The page itself has told of it, and not the browser alone.
     told: bool,
-    begun: Instant,
     /// The run has ended it.
     ended: bool,
+    /// All of it is there since, and the browser does not call it whole:
+    /// it holds it until the person says whether to keep it.
+    held: Option<Instant>,
+}
+
+impl Going {
+    fn comes(&self) -> bool {
+        self.held.is_none_or(|since| since.elapsed() < UNHEARD)
+    }
 }
 
 #[derive(Default)]
@@ -85,8 +104,10 @@ struct Inner {
     asked: VecDeque<Asked>,
     /// The frames on their way to another page, and how.
     leaving: HashMap<String, Leaving>,
+    /// The page a step sends elsewhere just now.
+    steered: Option<String>,
     /// Addresses that began before their click was told.
-    early: VecDeque<String>,
+    early: VecDeque<(String, Instant)>,
     going: VecDeque<Going>,
     done: VecDeque<(u64, SavedFile)>,
     /// A `download` step waits, and tells of the file itself.
@@ -97,12 +118,9 @@ struct Inner {
 /// turns out to be is the navigation's, not a `download` link's.
 #[derive(Clone, Copy, PartialEq)]
 enum Leaving {
-    /// A link, a form or a script asked for it.
+    /// A link, a form, a script or a step asked for it.
     Requested,
     Started,
-    /// Nothing in the page did: a step's own `goto`, or a `download` link
-    /// that was sent on to another site.
-    Unasked,
 }
 
 /// The part of an address that names its site.
@@ -113,30 +131,62 @@ fn origin(url: &str) -> &str {
 }
 
 impl Inner {
+    /// The click that this frame's navigation came of.
+    fn sent_on(&self, frame: Option<&str>) -> Option<usize> {
+        self.asked.iter().position(|asked| {
+            let sent_on = asked.sent_on.as_ref();
+            sent_on.is_some_and(|(by, _)| Some(by.as_str()) == frame)
+        })
+    }
+
     fn order(&mut self) -> u64 {
         self.next += 1;
         self.next
+    }
+
+    fn leave(&mut self, frame: &str, how: Leaving) {
+        if self.leaving.len() < FOLLOWED || self.leaving.contains_key(frame) {
+            self.leaving.insert(frame.to_owned(), how);
+        }
+    }
+
+    /// Say of each file asked for that `gone` names that it is not here.
+    fn give_up(&mut self, gone: impl Fn(&Asked) -> bool) {
+        let all = std::mem::take(&mut self.asked);
+        let (given_up, asked): (VecDeque<Asked>, VecDeque<Asked>) = all.into_iter().partition(gone);
+        self.asked = asked;
+        for asked in given_up {
+            if let Some(url) = asked.url {
+                let name = url.split(['?', '#']).next().unwrap_or_default();
+                let name = name.rsplit('/').next().unwrap_or_default().to_owned();
+                let why = "the server had not answered when its page ended; the browser may still \
+                           save it in its own download folder";
+                let file = SavedFile {
+                    name,
+                    url: Some(url),
+                    kept: Err(why.to_owned()),
+                };
+                self.done.push_back((asked.order, file));
+            }
+        }
     }
 
     /// The place of a download that a page of the run begins now: its
     /// click's, where that was told. A redirect changes the address; the
     /// oldest click it can come from then stands for it.
     fn begin(&mut self, url: Option<&str>, frame: Option<&str>) -> u64 {
-        let asked = |fits: &dyn Fn(&str) -> bool| {
-            let mut asked = self.asked.iter();
-            asked.position(|asked| asked.url.as_deref().is_some_and(fits))
-        };
-        let own = asked(&|asked| Some(asked) == url);
-        let leaving = frame.and_then(|frame| self.leaving.get(frame).copied());
-        let site = origin(url.unwrap_or_default());
-        let (at, left) = match leaving {
-            _ if own.is_some() => (own, false),
-            Some(Leaving::Requested | Leaving::Started) => (None, true),
-            Some(Leaving::Unasked) => match asked(&|asked| origin(asked) != site) {
-                None if !self.asked.is_empty() => (Some(0), false),
-                sent_on => (sent_on, true),
-            },
-            None => ((!self.asked.is_empty()).then_some(0), false),
+        let own = self
+            .asked
+            .iter()
+            .position(|asked| asked.url.as_deref() == url);
+        let sent_on = self.sent_on(frame);
+        let leaving = frame.is_some_and(|frame| self.leaving.contains_key(frame));
+        let left = own.is_none() && sent_on.is_none() && leaving;
+        let at = match own.or(sent_on) {
+            None if !leaving && url.is_some_and(|url| url.starts_with("http")) => {
+                self.asked.iter().position(|asked| asked.sent_on.is_none())
+            }
+            known => known,
         };
         if let Some(frame) = frame.filter(|_| left) {
             self.leaving.remove(frame);
@@ -145,7 +195,7 @@ impl Inner {
             return asked.order;
         }
         if let Some(url) = url.filter(|_| !left) {
-            self.early.push_back(url.to_owned());
+            self.early.push_back((url.to_owned(), Instant::now()));
             if self.early.len() > FOLLOWED {
                 self.early.pop_front();
             }
@@ -228,6 +278,9 @@ impl Files {
             "Page.frameRequestedNavigation",
             "Page.frameStartedNavigating",
             "Page.frameNavigated",
+            "Page.frameStoppedLoading",
+            "Inspector.targetCrashed",
+            "Target.detachedFromTarget",
             "Page.downloadWillBegin",
             "Browser.downloadWillBegin",
             "Browser.downloadProgress",
@@ -281,34 +334,92 @@ impl Files {
                 }
             }
             "Browser.downloadProgress" => self.hear_end(owned, &event.params),
-            method if method.starts_with("Page.frame") => self.hear_leaving(method, &event.params),
+            "Inspector.targetCrashed" => {
+                if let Some(page) = page {
+                    self.hear_gone(page);
+                }
+            }
+            "Target.detachedFromTarget" => {
+                let page = event.params.get("sessionId").and_then(Value::as_str);
+                if let Some(page) = page {
+                    self.hear_gone(page);
+                }
+            }
+            method if method.starts_with("Page.frame") => {
+                self.hear_leaving(page, method, &event.params);
+            }
             _ => self.hear_begin(owned, transport, page, &event.params),
         }
     }
 
-    fn hear_leaving(&self, method: &str, params: &Value) {
+    fn hear_leaving(&self, page: Option<&str>, method: &str, params: &Value) {
         let said = |at: &str| params.pointer(at).and_then(Value::as_str);
         let Some(frame) = said("/frameId").or_else(|| said("/frame/id")) else {
             return;
         };
         let mut inner = self.lock();
-        let next = match method {
+        match method {
             "Page.frameRequestedNavigation" if said("/disposition") == Some("currentTab") => {
-                Leaving::Requested
+                inner.leave(frame, Leaving::Requested);
             }
-            "Page.frameStartedNavigating" => match inner.leaving.get(frame) {
-                Some(Leaving::Requested) => Leaving::Started,
-                _ => Leaving::Unasked,
-            },
+            // It stays on the page it is on.
+            "Page.frameStartedNavigating"
+                if said("/navigationType").is_some_and(|how| how.ends_with("ameDocument")) =>
+            {
+                inner.leaving.remove(frame);
+            }
+            "Page.frameStartedNavigating" => {
+                let known = inner.leaving.contains_key(frame);
+                if known || inner.steered.as_deref() == page {
+                    inner.leave(frame, Leaving::Started);
+                    return;
+                }
+                // Nobody asked for it: a `download` link that was sent on
+                // to another site.
+                let site = origin(said("/url").unwrap_or_default());
+                let asked = inner.asked.iter_mut().find(|asked| {
+                    let url = asked.url.as_deref();
+                    Some(asked.page.as_str()) == page
+                        && asked.sent_on.is_none()
+                        && url.is_some_and(|url| origin(url) != site)
+                });
+                if let Some(asked) = asked {
+                    asked.sent_on = Some((frame.to_owned(), None));
+                }
+            }
+            // It was a page.
             "Page.frameNavigated" => {
                 inner.leaving.remove(frame);
-                return;
+                if let Some(at) = inner.sent_on(Some(frame)) {
+                    inner.asked.remove(at);
+                }
             }
-            _ => return,
-        };
-        if inner.leaving.len() < FOLLOWED || inner.leaving.contains_key(frame) {
-            inner.leaving.insert(frame.to_owned(), next);
+            "Page.frameStoppedLoading" => {
+                if let Some(at) = inner.sent_on(Some(frame))
+                    && let Some((_, stopped)) = &mut inner.asked[at].sent_on
+                {
+                    stopped.get_or_insert_with(Instant::now);
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// Run `go`, a navigation of `page` that a step asks for, which no
+    /// click in the page did.
+    pub(crate) fn steer<T>(&self, owned: &Owned, page: &str, go: impl FnOnce() -> T) -> T {
+        self.read(owned, owned.transport());
+        self.lock().steered = Some(page.to_owned());
+        let gone = go();
+        self.read(owned, owned.transport());
+        self.lock().steered = None;
+        gone
+    }
+
+    /// The page is gone, and with it the browser's word of what it asked
+    /// for.
+    fn hear_gone(&self, page: &str) {
+        self.lock().give_up(|asked| asked.page == page);
     }
 
     fn hear_click(&self, page: &str, params: &Value) {
@@ -335,7 +446,8 @@ impl Files {
             }
             return;
         }
-        if let Some(at) = inner.early.iter().position(|early| early == url) {
+        inner.early.retain(|(_, begun)| begun.elapsed() < EARLY);
+        if let Some(at) = inner.early.iter().position(|(early, _)| early == url) {
             inner.early.remove(at);
             return;
         }
@@ -345,6 +457,7 @@ impl Files {
                 order,
                 page: page.to_owned(),
                 url: Some(url.to_owned()),
+                sent_on: None,
             });
         }
     }
@@ -393,8 +506,8 @@ impl Files {
             frame: said("frameId").map(str::to_owned),
             mine,
             told: page.is_some(),
-            begun: Instant::now(),
             ended: false,
+            held: None,
         });
     }
 
@@ -402,6 +515,14 @@ impl Files {
         let said = |key: &str| params.get(key).and_then(Value::as_str);
         let state = said("state").unwrap_or_default();
         if !matches!(state, "completed" | "canceled") {
+            let bytes = |key: &str| params.get(key).and_then(Value::as_f64);
+            let all = bytes("totalBytes").filter(|all| *all > 0.0);
+            let mut inner = self.lock();
+            let mut going = inner.going.iter_mut();
+            if let Some(file) = going.find(|known| Some(known.guid.as_str()) == said("guid")) {
+                file.held = (all.is_some() && bytes("receivedBytes") >= all)
+                    .then(|| file.held.unwrap_or_else(Instant::now));
+            }
             return;
         }
         let (file, dir) = {
@@ -417,8 +538,13 @@ impl Files {
         };
         // It is moved with nothing locked: another disk takes time.
         let kept = ours(owned, &file).then(|| match (state, said("filePath"), dir) {
+            ("canceled", ..) if file.ended && file.held.is_some() => Err(
+                "the browser held it until someone says whether to keep it, and it was ended \
+                 with the run"
+                    .to_owned(),
+            ),
             ("canceled", ..) if file.ended => {
-                Err("it was not whole in time, and was ended".to_owned())
+                Err("it was not whole when the run ended, and was ended with it".to_owned())
             }
             ("canceled", ..) => Err("the transfer broke off".to_owned()),
             (_, Some(path), Some(dir)) => {
@@ -467,6 +593,7 @@ impl Files {
                 order,
                 page: page.to_owned(),
                 url: None,
+                sent_on: None,
             });
         }
     }
@@ -498,7 +625,7 @@ impl Files {
             || inner
                 .going
                 .iter()
-                .any(|file| file.order >= mark && ours(owned, file))
+                .any(|file| file.order >= mark && file.comes() && ours(owned, file))
     }
 
     /// Every file whose end is known, in the order they were asked for.
@@ -509,9 +636,8 @@ impl Files {
     }
 
     /// Wait until each file that `page` (or any, for `None`) asked for has
-    /// begun, and with `whole` until each is whole, as long as each is
-    /// given and while `go` holds. One the server has still not answered is
-    /// given up, and said to be.
+    /// begun, and with `whole` until each is whole, however long that is,
+    /// while `go` holds and the browser is there.
     pub(crate) fn wait(
         &self,
         owned: &Owned,
@@ -522,50 +648,35 @@ impl Files {
         self.catch_up(owned);
         owned.adopt_created();
         let started = Instant::now();
+        let mut told = started;
         let of = |asked: &Asked| page.is_none_or(|page| asked.page == page);
         loop {
             let waits = {
-                let inner = self.lock();
-                let grace = |asked: &Asked| {
-                    if asked.url.is_some() {
-                        ANSWER_GRACE
-                    } else {
-                        FILE_GRACE
-                    }
-                };
-                inner
-                    .asked
-                    .iter()
-                    .any(|asked| of(asked) && started.elapsed() < grace(asked))
+                let mut inner = self.lock();
+                inner.asked.retain(|asked| {
+                    let stopped = asked.sent_on.as_ref().and_then(|(_, stopped)| *stopped);
+                    stopped.is_none_or(|at| at.elapsed() < STOPPED)
+                });
+                let still = |asked: &Asked| asked.url.is_some() || started.elapsed() < UNHEARD;
+                inner.asked.iter().any(|asked| of(asked) && still(asked))
                     || whole
-                        && inner.going.iter().any(|file| {
-                            let from = file.begun.max(started);
-                            from.elapsed() < FILE_GRACE && ours(owned, file)
-                        })
+                        && inner
+                            .going
+                            .iter()
+                            .any(|file| file.comes() && ours(owned, file))
             };
-            if !waits || !go() {
+            if !waits || !go() || owned.transport().dead().is_some() {
                 break;
+            }
+            if told.elapsed() >= TOLD {
+                told = Instant::now();
+                eprintln!(
+                    "still waiting for a file a page saves; `timeout run-ms` or an interrupt ends it"
+                );
             }
             std::thread::sleep(POLL);
         }
-        let mut inner = self.lock();
-        let (given_up, asked) = std::mem::take(&mut inner.asked).into_iter().partition(of);
-        inner.asked = asked;
-        let given_up: VecDeque<Asked> = given_up;
-        for asked in given_up {
-            if let Some(url) = asked.url {
-                let name = url.split(['?', '#']).next().unwrap_or_default();
-                let name = name.rsplit('/').next().unwrap_or_default().to_owned();
-                let why = "the server had not answered when the run went on; the browser may still \
-                           save it in its own download folder";
-                let file = SavedFile {
-                    name,
-                    url: Some(url),
-                    kept: Err(why.to_owned()),
-                };
-                inner.done.push_back((asked.order, file));
-            }
-        }
+        self.lock().give_up(of);
     }
 
     /// End every download of the run's that is still coming, so that
@@ -611,6 +722,10 @@ impl Files {
             .partition(|file| file.ended);
         inner.going = going;
         let ended: VecDeque<Going> = ended;
+        if !hears {
+            // They are ended over a connection yet to be made.
+            inner.going.extend(ended.iter().cloned());
+        }
         for file in ended {
             let why = "it was ended, and the browser did not say so: look in its download folder";
             let saved = SavedFile {

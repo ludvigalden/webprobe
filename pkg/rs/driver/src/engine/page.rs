@@ -1352,7 +1352,11 @@ impl BrowserDriver for EnginePage {
         ))
     }
 
-    fn take_download(&mut self, _timeout: Duration) -> Result<std::path::PathBuf, PageError> {
+    fn take_download(
+        &mut self,
+        _timeout: Duration,
+        _firm: bool,
+    ) -> Result<std::path::PathBuf, PageError> {
         Err(PageError::CapabilityRefused(
             Capability::Downloads.spelling(),
         ))

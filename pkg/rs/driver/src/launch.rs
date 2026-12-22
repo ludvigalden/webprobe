@@ -537,8 +537,6 @@ impl Driver {
     /// Dispose a browser context; its targets end with it.
     pub fn dispose_context(&mut self, context: &str) -> Result<(), Error> {
         if let Some(owned) = &self.owned {
-            // Its downloads end with it: a file still coming is given time.
-            owned.files().wait(owned, None, true, || true);
             owned.remove_context(context);
         }
         let params = serde_json::to_value(&crate::protocol::target::DisposeBrowserContextParams {

@@ -1,0 +1,37 @@
+// `expect-no-request` hears what a page asks for from elsewhere: a frame
+// of another site, there before or not, a worker, a socket and a tab. Six
+// checks fail and the last holds. The workers of a page with a declared
+// identity are attached for it already.
+probe "no-request-identity" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        identity user-agent="WebprobeDriveElsewhere/1.0"
+        page {
+            goto "asks-elsewhere.html"
+            wait-network-idle
+            expect-no-request "**/hit/frame" within-ms=1500 label="frame" {
+                click "css=#frame"
+            }
+            expect-no-request "**/hit/late" within-ms=1500 label="late" {
+                click "css=#late"
+            }
+            expect-no-request "**/hit/old" within-ms=1500 label="old" {
+                click "css=#old"
+            }
+            expect-no-request "**/hit/worker" within-ms=1500 label="worker" {
+                click "css=#worker"
+            }
+            expect-no-request "**/hit/socket" within-ms=1500 label="socket" {
+                click "css=#socket"
+            }
+            expect-no-request "**/hit/tab" within-ms=1500 label="tab" {
+                click "css=#tab"
+            }
+            expect-no-request "**/hit/**" within-ms=1500 label="nothing" {
+                click "css=#nothing"
+            }
+        }
+    }
+}

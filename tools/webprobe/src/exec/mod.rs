@@ -968,7 +968,8 @@ pub(crate) fn execute(
     }
     interp.driver.keep_files(interp.downloads.clone());
     let walked = interp.body(&program.body);
-    interp.saved_files();
+    let saved = interp.saved_files();
+    let walked = walked.and_then(|flow| saved.map(|()| flow));
     if walked.is_err() {
         // The run ends without a verdict, but the files it wrote are
         // still read back: a secret never stays on disk behind a failure,
@@ -1141,7 +1142,8 @@ pub(crate) fn execute_segment(
     }
     interp.driver.keep_files(interp.downloads.clone());
     let walked = interp.body(&program.body);
-    interp.saved_files();
+    let saved = interp.saved_files();
+    let walked = walked.and_then(|flow| saved.map(|()| flow));
     interp.harvest(scope);
     scope.capture_seq = interp.capture_next;
     if walked.is_err() {
@@ -3502,6 +3504,11 @@ impl Interp<'_, '_> {
                     },
                     None => None,
                 };
+                // Without a layout nothing has an end to scroll to, and a
+                // page that loads more as it is scrolled loads nothing.
+                if self.class == "light" {
+                    self.declare_limit(Limitation::ScrollLazyLoadOnLight);
+                }
                 self.driver.scroll(webprobe_driver::Scroll {
                     target,
                     x: *x,
@@ -4523,8 +4530,11 @@ impl Interp<'_, '_> {
         if !matches!(flow, Ok(Flow::Next)) {
             return flow;
         }
+        // A limit the document sets holds; the built-in one is for a click
+        // that brings no file.
+        let firm = info.timeout_ms.or(self.step_timeout_ms).is_some();
         let timeout = self.step_bound(&info);
-        match self.driver.take_download(timeout) {
+        match self.driver.take_download(timeout, firm) {
             Ok(path) => {
                 let mut detail = detail;
                 let shown = path.display().to_string();
@@ -4575,8 +4585,9 @@ impl Interp<'_, '_> {
 
     /// Files the run's pages saved in an attached browser with no
     /// `download` step to take them: each one a record of its own.
-    fn saved_files(&mut self) {
-        for file in self.driver.settle_files() {
+    fn saved_files(&mut self) -> Result<(), Failure> {
+        let (files, gone) = self.driver.settle_files();
+        for file in files {
             let mut detail = Detail::default();
             detail.node = "download".to_owned();
             detail.path = "page/saved-file".to_owned();
@@ -4602,6 +4613,7 @@ impl Interp<'_, '_> {
             };
             self.record(record.with_detail(detail).reporting());
         }
+        gone.map_or(Ok(()), |error| Err(backend_failure(error)))
     }
 
     /// A file kept in the run's `downloads`, as an artifact.
