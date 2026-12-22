@@ -405,6 +405,16 @@ pub(crate) fn attach_existing(
     Ok(session)
 }
 
+/// The start of what a page says, for a step to repeat.
+pub(crate) fn brief(said: &str) -> String {
+    const SHOWN: usize = 80;
+    let mut words: String = said.chars().take(SHOWN).collect();
+    if words.len() < said.len() {
+        words.push('…');
+    }
+    words
+}
+
 /// Answer the page's dialogs, which hold it still until someone does:
 /// an `alert` and the question before leaving a page are accepted, a
 /// `confirm` and a `prompt` cancelled, as the light class does by itself
@@ -425,8 +435,10 @@ pub(crate) fn answer_dialogs(session: &Session, answer: bool) {
             let accept = matches!(kind, Some("alert" | "beforeunload"));
             if !accept {
                 let asked = event.params.get("message").and_then(Value::as_str);
-                let asked = asked.unwrap_or_default().to_owned();
-                transport.refuse(page, kind.unwrap_or_default().to_owned(), asked);
+                let asked = brief(asked.unwrap_or_default());
+                let kind = kind.unwrap_or_default();
+                let clause = format!("; the page asked {kind} {asked:?} and was told no");
+                transport.refuse(page, clause);
             }
             if !answer {
                 continue;

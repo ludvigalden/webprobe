@@ -395,7 +395,7 @@ and place (exit 6; in a session, the command ends `invalid`):
 
 | Refused | Why |
 | --- | --- |
-| `cookies`, `storage`, and an `eval` or inline `init-script` that names `document.cookie` or `cookieStore` | a sign-in would be copied into the run's records |
+| `cookies`, `storage`, and an `eval` or `init-script` that names `document.cookie` or `cookieStore` | a sign-in would be copied into the run's records |
 | `set-cookie`, `load-cookies`, `clear-cookies`, a session's `reset`, `run.reset` and `load_cookies_json` | they would change or end the browser's own sign-ins |
 | `http`, `fetch` | they send the browser's cookies from a second client |
 | `allow-hosts` | a worker or a socket of the browser's profile would go past the guard |
@@ -405,8 +405,13 @@ and place (exit 6; in a session, the command ends `invalid`):
 
 The refusals keep a document from doing this by accident; they are no
 sandbox. A signed-in page shows what the person sees, and `text`, `html`,
-`eval` and a screenshot record it. A script that spells `document.cookie`
-another way is not caught. Anything the document clicks is done as the
+`eval` and a screenshot record it; so does an `eval` of `localStorage`,
+where a site may keep a sign-in. A name that a variable or a script file
+brings is caught as the script runs, and the step fails `host-refused`; a script
+that spells `document.cookie` another way is not. A download a page of the
+run starts would land in the browser's own folder: it is cancelled as it
+begins, and an action that started it says so. A very small file may be
+there all the same, as may one that a tab the page opened asks for. Anything the document clicks is done as the
 person. A socket or a worker, of any page open in that browser, can still
 reach the debugging port, as any program on the machine can. So can a
 popup, a prefetch and a sandboxed or cross-site frame of a page the run

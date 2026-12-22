@@ -363,6 +363,9 @@ impl CdpPage {
         timeout: Duration,
     ) -> Result<String, PageError> {
         self.gate(Capability::Js)?;
+        if let Some(owned) = self.driver.owned() {
+            owned.refuse_cookies(script)?;
+        }
         let quoted = serde_json::to_string(script).map_err(|error| {
             PageError::Backend(Error::Protocol(format!("the eval script: {error}")))
         })?;
@@ -426,6 +429,9 @@ impl CdpPage {
     /// on, and on the current page now, should one be open.
     pub(crate) fn add_init_script(&mut self, script: &str) -> Result<(), PageError> {
         self.gate(Capability::Js)?;
+        if let Some(owned) = self.driver.owned() {
+            owned.refuse_cookies(script)?;
+        }
         if let Some(context) = self.context_mut() {
             context.init_scripts.push(script.to_owned());
         }

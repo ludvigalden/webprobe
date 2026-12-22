@@ -33,6 +33,7 @@ pub mod transport;
 mod tripwire;
 mod waits;
 
+pub use attach::{NAMES_COOKIES, names_cookies};
 pub use ax::{AxMatch, matches_over};
 pub use cancel::{Cancel, CancelState};
 pub use context::{CookieRecord, CookieWrite, RequestRecord, ResponseRecord, RouteRule};

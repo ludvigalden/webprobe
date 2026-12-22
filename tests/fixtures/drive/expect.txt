@@ -29,6 +29,7 @@ solver-webdriver-marker          class=full mode=solver-webdriver
 # browser stays up, and no file a run writes holds the cookie.
 attach-run                       class=full mode=attach-run
 attach-signal                    class=full mode=attach-signal
+attach-kept-out                  class=full mode=attach-kept-out
 attach-session                   class=full mode=attach-session
 attach-left                      class=full mode=attach-left
 attach-refused                   class=full mode=attach-refused

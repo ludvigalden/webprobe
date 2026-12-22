@@ -154,9 +154,6 @@ fn refusal(step: &Step) -> Option<&'static str> {
     }
 }
 
-/// A script that names the page's cookies. Not a sandbox: a script that
-/// spells them another way is not caught.
 fn reads_cookies(script: &str) -> Option<&'static str> {
-    (script.contains("document.cookie") || script.contains("cookieStore"))
-        .then_some("names the page's cookies, whose values stay out of the run's records")
+    webprobe_driver::names_cookies(script).then_some(webprobe_driver::NAMES_COOKIES)
 }

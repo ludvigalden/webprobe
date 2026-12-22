@@ -30,9 +30,6 @@ fn holds_page(status: u64) -> Result<(), PageError> {
     }
 }
 
-/// How much of a dialog's words a step repeats.
-const ASKED_SHOWN: usize = 80;
-
 /// How long the round behind an action may take: a page that is busy
 /// longer has told nothing, and the next step waits for it.
 const OPENING_ROUND: Duration = Duration::from_secs(1);
@@ -560,9 +557,10 @@ pub trait BrowserDriver {
     fn take_doubt(&mut self) -> bool {
         false
     }
-    /// The question the page asked since the last action began and was
-    /// answered no, as a clause; asking clears it.
-    fn take_refused_dialog(&mut self) -> Option<String> {
+    /// What the page asked for since the last action began and was
+    /// refused (a question, a download into a person's folder), as a
+    /// clause; asking clears it.
+    fn take_refused(&mut self) -> Option<String> {
         None
     }
     /// Watch from here on for a page the next action opens.
@@ -3049,7 +3047,7 @@ impl BrowserDriver for CdpPage {
     }
 
     fn watch_opening(&mut self) -> Result<(), PageError> {
-        self.take_refused_dialog();
+        self.take_refused();
         let page = self.session()?.clone();
         self.opening = Some(page.transport().subscribe_all(OPENING_EVENTS));
         Ok(())
@@ -3164,14 +3162,9 @@ impl BrowserDriver for CdpPage {
         std::mem::take(&mut self.doubtful)
     }
 
-    fn take_refused_dialog(&mut self) -> Option<String> {
+    fn take_refused(&mut self) -> Option<String> {
         let page = self.session.as_ref()?;
-        let (kind, asked) = page.transport().take_refused(&page.session_id)?;
-        let mut words: String = asked.chars().take(ASKED_SHOWN).collect();
-        if words.len() < asked.len() {
-            words.push('…');
-        }
-        Some(format!("; the page asked {kind} {words:?} and was told no"))
+        page.transport().take_refused(&page.session_id)
     }
 
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError> {

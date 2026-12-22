@@ -3569,11 +3569,11 @@ impl Interp<'_, '_> {
                 if late {
                     observed.push_str(OPENED_LATE);
                 }
-                // A question the page asked was answered no, and what the
+                // The page asked for something and was refused: what the
                 // action was for has likely not been done.
-                let question = self.driver.take_refused_dialog();
-                let asked = question.is_some();
-                observed.push_str(&question.unwrap_or_default());
+                let refusal = self.driver.take_refused();
+                let asked = refusal.is_some();
+                observed.push_str(&refusal.unwrap_or_default());
                 detail.observed = Some(observed);
                 detail.duration_ms = Some(elapsed_ms(started));
                 let mut record = Record::new(Status::Ok, None).with_detail(detail);
@@ -8399,6 +8399,12 @@ fn backend_failure(error: PageError) -> Failure {
     match error {
         PageError::Backend(error) => {
             let hint = match &error {
+                webprobe_driver::Error::Protocol(why)
+                    if why.contains("No target with given id")
+                        || why.contains("Session with given id not found") =>
+                {
+                    Some("the tab the run worked in is gone: something else closed it")
+                }
                 webprobe_driver::Error::CallDeadline(_) => Some("the browser itself hangs"),
                 webprobe_driver::Error::Protocol(why)
                     if [

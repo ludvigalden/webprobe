@@ -104,9 +104,9 @@ struct Shared {
     net: crate::netcount::NetCounter,
     /// The sessions whose dialogs are answered, once one's are.
     kept: Mutex<Option<BTreeSet<String>>>,
-    /// The last question of each session's page that was answered no: its
-    /// kind and its words.
-    refused: Mutex<HashMap<String, (String, String)>>,
+    /// What each session's page asked for and was refused, as a clause of
+    /// the next step's words.
+    refused: Mutex<HashMap<String, String>>,
     /// The sessions whose page lost its renderer.
     crashed: Mutex<BTreeSet<String>>,
 }
@@ -314,14 +314,14 @@ impl Transport {
         kept.as_ref().is_some_and(|kept| kept.contains(session))
     }
 
-    /// Keep the question a page of `session` was answered no to.
-    pub(crate) fn refuse(&self, session: &str, kind: String, asked: String) {
+    /// Keep what a page of `session` asked for and was refused.
+    pub(crate) fn refuse(&self, session: &str, clause: String) {
         let mut refused = self.shared.refused.lock().unwrap();
-        refused.insert(session.to_owned(), (kind, asked));
+        refused.insert(session.to_owned(), clause);
     }
 
-    /// Take the question [`Self::refuse`] kept last for `session`.
-    pub(crate) fn take_refused(&self, session: &str) -> Option<(String, String)> {
+    /// Take the clause [`Self::refuse`] kept last for `session`.
+    pub(crate) fn take_refused(&self, session: &str) -> Option<String> {
         self.shared.refused.lock().unwrap().remove(session)
     }
 

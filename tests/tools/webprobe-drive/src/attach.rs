@@ -87,6 +87,20 @@ fn answer(mut stream: TcpStream) {
     } else {
         "anonymous"
     };
+    // A file, sent slowly.
+    if text.starts_with("GET /file") {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                    Content-Disposition: attachment; filename=\"report.bin\"\r\n\
+                    Content-Length: 3000\r\nConnection: close\r\n\r\n";
+        let _ = stream.write_all(head.as_bytes());
+        for _ in 0..3 {
+            if stream.write_all(&[b'x'; 1000]).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        return;
+    }
     // Wherever the address asks to be sent on to.
     if let Some(to) = text.strip_prefix("GET /to?") {
         let to = to.split_whitespace().next().unwrap_or_default();
@@ -108,7 +122,8 @@ fn answer(mut stream: TcpStream) {
         "<!doctype html><title>site</title><h1>{who}</h1>\
          <script>const later=(to,how)=>setTimeout(()=>window.open(to,'_blank',how||''),700)</script>\
          <button id=\"open\" onclick=\"later('/opened')\">open</button>\
-         <button id=\"bare\" onclick=\"later('/bare','noopener')\">bare</button>"
+         <button id=\"bare\" onclick=\"later('/bare','noopener')\">bare</button>\
+         <a id=\"file\" href=\"/file\">file</a>"
     );
     let _ = stream.write_all(
         format!(
@@ -448,6 +463,60 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// What a page or a script tries in the person's browser and must not
+/// get: a file in their folder, which the step tells of, and their
+/// cookies by a name that a variable or a file brings.
+pub(super) fn kept_out(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let folder = dir.join("person-files");
+    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    person.call(
+        "Browser.setDownloadBehavior",
+        json!({ "behavior": "allow", "downloadPath": folder.display().to_string() }),
+    )?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let endpoint = person.endpoint.clone();
+    let before = person.state()?;
+    let attach = ["--attach", endpoint.as_str()];
+    let steps = format!("click \"css=#file\"\n {SIGNED_IN}");
+    let (exit, said) = tool.end(
+        tool.command("run", &attach)?,
+        &document("", &page(&site, &steps)),
+    )?;
+    if exit != Some(0) || !said.contains("began a download") {
+        return Err(format!("the download: exit {exit:?}: {said}"));
+    }
+    // The server sends the file over three seconds: none may come of it.
+    thread::sleep(Duration::from_secs(4));
+    let files = fs::read_dir(&folder).map_err(|e| e.to_string())?.count();
+    if files != 0 {
+        return Err(format!("{files} file(s) in the person's folder"));
+    }
+    let script = dir.join("names.js");
+    fs::write(&script, "window.kept = document.cookie;").map_err(|e| e.to_string())?;
+    let root = dir.display().to_string();
+    let rooted = ["--attach", endpoint.as_str(), "--root", root.as_str()];
+    let by_name = page(
+        &site,
+        &format!("eval \"document.${{k}}\" as=read reason=\"r\"\n {SIGNED_IN}"),
+    );
+    let by_file = format!(
+        "context \"apart\" {{\n init-script file=\"names.js\" reason=\"r\"\n {}\n }}",
+        page(&site, SIGNED_IN)
+    );
+    for (header, body) in [("param k \"cookie\"", by_name), ("", by_file)] {
+        let (exit, said) = tool.end(tool.command("run", &rooted)?, &document(header, &body))?;
+        if exit != Some(3) || !said.contains("names the page's cookies") {
+            return Err(format!("{header:?}: exit {exit:?}: {said}"));
+        }
+    }
+    person.stands(&before, "the pages' tries")
 }
 
 /// A signal ends the run and closes its tab and the popup that tab

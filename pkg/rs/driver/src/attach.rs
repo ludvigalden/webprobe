@@ -91,7 +91,65 @@ struct Targets {
     ever: BTreeSet<String>,
 }
 
+/// Cancel each download a page of the run starts: it would write into the
+/// person's own folder, under a name the site chooses. The next step says
+/// so. One thread serves the connection and ends with it.
+fn stop_downloads(transport: &Transport) {
+    let transport = transport.clone();
+    let begun = transport.subscribe("Page.downloadWillBegin");
+    std::thread::spawn(move || {
+        while let Ok(event) = begun.recv() {
+            let Some(page) = event.session_id.as_deref().filter(|id| transport.keeps(id)) else {
+                continue;
+            };
+            let said = |key: &str| event.params.get(key).and_then(Value::as_str);
+            let (Some(guid), name) = (said("guid"), said("suggestedFilename")) else {
+                continue;
+            };
+            let name = crate::session::brief(name.unwrap_or_default());
+            transport.refuse(
+                page,
+                format!(
+                    "; the page began a download of {name:?} into the browser's own folder, \
+                     which was cancelled"
+                ),
+            );
+            let info = transport.call("Target.getTargetInfo", json!({}), Some(page), RELEASE_CAP);
+            let mut params = json!({ "guid": guid });
+            if let Some(context) = info
+                .ok()
+                .as_ref()
+                .and_then(|info| info.pointer("/targetInfo/browserContextId"))
+            {
+                params["browserContextId"] = context.clone();
+            }
+            let _ = transport.call("Browser.cancelDownload", params, None, RELEASE_CAP);
+        }
+    });
+}
+
+/// Whether a script names the page's cookies. Not a sandbox: one that
+/// spells them another way is not caught.
+pub fn names_cookies(script: &str) -> bool {
+    script.contains("document.cookie") || script.contains("cookieStore")
+}
+
+/// Why such a script does not run in an attached browser.
+pub const NAMES_COOKIES: &str =
+    "names the page's cookies, whose values stay out of the run's records";
+
 impl Owned {
+    /// Refuse a script that names cookies as it is about to run: a
+    /// variable or a file may have brought the name past `vet`.
+    pub(crate) fn refuse_cookies(&self, script: &str) -> Result<(), crate::page::PageError> {
+        if names_cookies(script) {
+            return Err(crate::page::PageError::AttachRefused(format!(
+                "the script {NAMES_COOKIES}"
+            )));
+        }
+        Ok(())
+    }
+
     pub(crate) fn new(transport: Transport, endpoint: Endpoint, url: &str) -> Result<Self, Error> {
         let created = transport.subscribe("Target.targetCreated");
         // For this connection alone: nothing in the browser changes.
@@ -101,6 +159,7 @@ impl Owned {
             None,
             RELEASE_CAP,
         )?;
+        stop_downloads(&transport);
         Ok(Self {
             transport,
             endpoint,
