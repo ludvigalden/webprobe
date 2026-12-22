@@ -1,0 +1,13 @@
+change session-summary-limits {
+    summary "A session's summary lists what limits its evidence"
+    category fixed
+    impact public
+    touches "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "66da89b9e50902609a74f1c718b647654d269410"
+    commit "5a1a6282cad90124551efa1ff3908ccae55dac36"
+    commit "fde1afda82f63606341782e6fdbe0eb342c41092"
+    detail """
+        The limits are those a run's verdict lists. A `protocol-error` names the input \
+        line it was on.
+        """
+}

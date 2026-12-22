@@ -1,0 +1,7 @@
+change diff-repeated-paths {
+    summary "`diff` two runs that repeat a step path unequally often"
+    category fixed
+    impact public
+    touches "tools/webprobe"
+    commit "07511ad7d4eef700a7a27b27fcba21000fe1dadb"
+}

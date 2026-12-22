@@ -1,0 +1,14 @@
+change actions-land-on-their-element {
+    summary "Pointer and key actions reach the element they name"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "7f4c936f2e6034e85a8f96d8f9a1e730d41eb764"
+    commit "1b80774fbe1a741664938f33935c8e76ed197dbd"
+    detail """
+        `Enter` submits a form and breaks a line, and a key under `Control`, `Alt` or \
+        `Meta` types nothing. An action on an element that is not laid out ends as \
+        `hit-test-empty` instead of acting on the page's corner, and `check` scrolls \
+        to its box first.
+        """
+}

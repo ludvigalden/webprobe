@@ -1,0 +1,7 @@
+change light-opens-blank-page {
+    summary #"`goto "about:blank"` works on the light class"#
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "c97efe70c5659c217e3c1c91ceea356e42d821ba"
+}

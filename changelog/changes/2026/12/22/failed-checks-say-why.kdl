@@ -1,0 +1,14 @@
+change failed-checks-say-why {
+    summary "A failed check records what it saw and what it wanted"
+    category changed
+    impact public
+    touches "context" "pkg/rs/report" "tools/webprobe"
+    commit "aba0db95beccd5a8395df268283c704774ca104a"
+    commit "bcce2b2496bc5e57bc938aefeba57a744d60bef8"
+    commit "e80592b2a3ca492fc0f6887d45cc67b1e31b9761"
+    detail """
+        `expect`, `expect-ordered`, `expect-same-set`, `expect-all-matches` and \
+        `expect-fields` fill `observed` and `expected`. A value read out of a secret \
+        is withheld there, and where a `let` or a `set` would show it.
+        """
+}
