@@ -514,6 +514,12 @@ impl Run {
     pub fn add_cell(&mut self, mut cell: Cell) -> usize {
         self.seq += 1;
         cell.set_seq(self.seq);
+        cell.set_earlier(
+            self.cells
+                .iter()
+                .filter(|earlier| earlier.coords() == cell.coords())
+                .count(),
+        );
         self.cells.push(cell);
         self.cells.len() - 1
     }
@@ -695,7 +701,7 @@ pub enum Unclassifiable {
     NotRunCause { step: usize },
     /// A step names a missing cell, or a cell that did not run.
     StepCell { step: usize },
-    /// A cell's coordinates are empty, malformed or repeated.
+    /// A cell has no coordinates, or a key no address can carry.
     Cell { cell: usize },
     /// A cell skipped for bail with no earlier cell that failed or
     /// errored.
@@ -734,10 +740,9 @@ impl fmt::Display for Unclassifiable {
                 f,
                 "step {step} names a missing cell or one that did not run"
             ),
-            Unclassifiable::Cell { cell } => write!(
-                f,
-                "cell {cell} has empty, malformed or repeated coordinates"
-            ),
+            Unclassifiable::Cell { cell } => {
+                write!(f, "cell {cell} has no coordinates or a malformed key")
+            }
             Unclassifiable::BailWithoutFailure { cell } => write!(
                 f,
                 "cell {cell} is skipped for bail but no earlier cell failed or errored"

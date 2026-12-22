@@ -1,0 +1,4 @@
+# a value that holds a sign of the address is quoted in it
+cell run q=?a=b
+cell run q=ab
+step ok expect cell=0

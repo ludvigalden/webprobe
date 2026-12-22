@@ -1,0 +1,3 @@
+# an empty value is quoted in the address
+cell run q=
+step ok expect cell=0

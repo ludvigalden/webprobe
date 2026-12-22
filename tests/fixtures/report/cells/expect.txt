@@ -23,5 +23,7 @@ infra-skip-without-infra.outcome 125  -                stderr="skipped for infra
 capability-skip.outcome        125    -                stderr="unknown cell state"
 step-in-skipped-cell.outcome   125    -                stderr="names a missing cell or one that did not run"
 step-in-missing-cell.outcome   125    -                stderr="names a missing cell or one that did not run"
-repeated-cell.outcome          125    -                stderr="empty, malformed or repeated coordinates"
-empty-cell.outcome             125    -                stderr="empty, malformed or repeated coordinates"
+repeated-cell.outcome            0    -                skipped="0 of 2" stdout="cell matrix{width=320}#2 ok checks=0 vacuous=yes"
+quoted-value.outcome             0    -                skipped="0 of 2" stdout=matrix{q=
+empty-value.outcome              0    -                skipped="0 of 1" stdout=matrix{q=
+empty-cell.outcome             125    -                stderr="no coordinates or a malformed key"

@@ -547,6 +547,8 @@ pub struct Cell {
     coords: Vec<(String, String)>,
     skipped: Option<SkipReason>,
     seq: u64,
+    /// How many earlier cells of the run hold the same coordinates.
+    earlier: usize,
 }
 
 impl Cell {
@@ -556,6 +558,7 @@ impl Cell {
             coords,
             skipped: None,
             seq: 0,
+            earlier: 0,
         }
     }
 
@@ -582,15 +585,33 @@ impl Cell {
         self.seq = seq;
     }
 
+    pub(crate) fn set_earlier(&mut self, earlier: usize) {
+        self.earlier = earlier;
+    }
+
     /// The cell's address segment, for example
-    /// `matrix{width=320,scheme=dark}`.
+    /// `matrix{width=320,scheme=dark}`. A value the segment could not
+    /// carry as it is, one that is empty or holds a space or a sign of
+    /// the segment's own, is quoted: `matrix{q="?a=b"}`. The same
+    /// coordinates met again, in a second matrix or the next round of a
+    /// loop, count on: `matrix{width=320}#2`.
     pub fn id(&self) -> String {
         let pairs: Vec<String> = self
             .coords
             .iter()
-            .map(|(k, v)| format!("{k}={v}"))
+            .map(|(k, v)| {
+                if plain(v) {
+                    format!("{k}={v}")
+                } else {
+                    format!("{k}={v:?}")
+                }
+            })
             .collect();
-        format!("matrix{{{}}}", pairs.join(","))
+        let again = match self.earlier {
+            0 => String::new(),
+            earlier => format!("#{}", earlier + 1),
+        };
+        format!("matrix{{{}}}{again}", pairs.join(","))
     }
 
     /// The elision a skipped cell declares on its record.
@@ -599,15 +620,17 @@ impl Cell {
             .map(|reason| Elision::MatrixCellSkipped { reason })
     }
 
-    /// Whether every coordinate has a non-empty key and value that an
-    /// address can carry unambiguously.
+    /// Whether the cell has a coordinate, and every key is one an
+    /// address can carry as it is.
     pub(crate) fn well_formed(&self) -> bool {
-        let clean = |text: &str| {
-            !text.is_empty()
-                && !text
-                    .chars()
-                    .any(|c| matches!(c, ',' | '=' | '{' | '}') || c.is_whitespace())
-        };
-        !self.coords.is_empty() && self.coords.iter().all(|(k, v)| clean(k) && clean(v))
+        !self.coords.is_empty() && self.coords.iter().all(|(k, _)| plain(k))
     }
+}
+
+/// Whether an address carries this text unquoted, unambiguously.
+fn plain(text: &str) -> bool {
+    !text.is_empty()
+        && !text.chars().any(|c| {
+            matches!(c, ',' | '=' | '{' | '}' | '"') || c.is_whitespace() || c.is_control()
+        })
 }

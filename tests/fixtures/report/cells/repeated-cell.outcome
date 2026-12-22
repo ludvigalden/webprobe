@@ -1,4 +1,5 @@
-# two cells with the same coordinates
+# two cells with the same coordinates, as two matrices of one document
+# over the same widths make: each keeps an address of its own
 cell run width=320
 cell run width=320
 step ok expect cell=0

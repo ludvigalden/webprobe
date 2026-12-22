@@ -961,7 +961,11 @@ whose fields address (`each "${m.json.icons}" as=icon` reads
 each a record of `key` and `value` (a nested value is its JSON text).
 
 A `matrix` is a cross product of axes (`axis width 320 768 1280`), each
-binding its name in every cell. The cells are fanned out and counted
+binding its name in every cell. A cell is named by its values,
+`matrix{width=320}`; a value that is empty or holds a space, a quote or
+one of `,={}` is quoted there (`matrix{q="?a=b"}`), and the same values
+again, in another matrix or the next round of a loop, count on
+(`matrix{width=320}#2`). The cells are fanned out and counted
 before the lease, so an axis writes literal values; a `${…}` among them
 is refused (`axis-not-literal`). An axis may instead take its values
 from a host read vet performs: `axis id from="${routes.ids}"`, where
