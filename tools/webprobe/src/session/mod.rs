@@ -929,6 +929,15 @@ fn finish(
     // failure that names it, as a run's is.
     let serve_stop = crate::launch::stop_placed(serves);
     let stopped = sampler.and_then(Sampler::stop);
+    // A browser killed for its memory shows first as a lost connection:
+    // the last round names what ended it.
+    if runner
+        .records
+        .iter()
+        .any(|record| record.reason.contains("backend-crashed"))
+    {
+        crate::lease::sample(&mut interrupt::lock(shared));
+    }
     // The session's exit over every command and the end condition.
     let (exit, reason, code) = session_exit(
         &runner.records,

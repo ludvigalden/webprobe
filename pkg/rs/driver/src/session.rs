@@ -20,6 +20,9 @@ use crate::transport::Transport;
 /// The per-call deadline every session command carries unless its
 /// caller names another.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the accessibility inventory may take: it names every node of
+/// the document, some seconds for a table of ten thousand rows.
+const INVENTORY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One attached target's session.
 #[derive(Clone)]
@@ -119,7 +122,11 @@ impl Session {
             .pointer("/root/nodeId")
             .cloned()
             .ok_or_else(|| Error::Protocol("DOM.getDocument named no root node".to_owned()))?;
-        let answered = self.call("Accessibility.queryAXTree", json!({ "nodeId": root }))?;
+        let answered = self.call_within(
+            "Accessibility.queryAXTree",
+            json!({ "nodeId": root }),
+            INVENTORY_TIMEOUT,
+        )?;
         let nodes = answered
             .get("nodes")
             .cloned()

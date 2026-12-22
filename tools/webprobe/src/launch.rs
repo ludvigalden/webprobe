@@ -510,6 +510,14 @@ fn browser(
     {
         mark_profile(&accepted.root.join(spelled), version)?;
     }
+    // A browser killed for its memory shows first as a lost connection:
+    // the last round names what ended it.
+    if executed
+        .as_ref()
+        .is_err_and(|failure| failure.code == Some(Code::BackendCrashed))
+    {
+        lease::sample(&mut interrupt::lock(shared));
+    }
     stop_sampler(sampler, shared)?;
     executed
 }
