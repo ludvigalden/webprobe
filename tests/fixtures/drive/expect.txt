@@ -196,6 +196,8 @@ exec-host-digest                 mode=exec doc=flow class=light exit=0 run-json=
 exec-set-var-light             mode=exec doc=set-var class=light exit=0
 exec-set-var-full              mode=exec doc=set-var class=full exit=0
 exec-set-param                   mode=exec doc=set-param class=light exit=0 args=--set,scale=large
+# The one global flag may stand before the verb, and the run is a run.
+exec-runs-dir-first              mode=exec doc=set-param class=light exit=0 runs-dir-first args=--set,scale=large
 exec-matrix-fail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=0
 exec-matrix-bail                 mode=exec doc=matrix-fail class=light exit=1 cells=2 cells-skipped=1 args=--bail
 # A matrix axis from a host read: the cells are the file's values, three.

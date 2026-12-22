@@ -292,6 +292,7 @@ pub fn run() -> ExitCode {
                 .iter()
                 .find_map(|o| o.strip_prefix("captures="))
                 .and_then(|count| count.parse::<i64>().ok()),
+            runs_dir_first: row.options.iter().any(|o| o == "runs-dir-first"),
             args: row
                 .options
                 .iter()
@@ -688,6 +689,8 @@ struct Case {
     result_max: Option<usize>,
     /// Extra `run` arguments the case passes verbatim.
     args: Vec<String>,
+    /// `--runs-dir` stands before the verb.
+    runs_dir_first: bool,
     /// Environment the case sets for the run, `NAME:VALUE` pairs.
     envs: Vec<(String, String)>,
     /// How many matrix cells the summary must record.
@@ -2638,6 +2641,10 @@ fn exec_case(
     }
     let invoke = |doc: &str| -> Result<(std::process::Output, String), String> {
         let mut command = Command::new(binary);
+        if case.runs_dir_first {
+            // Where the records land anyway: only the flag's place differs.
+            command.arg("--runs-dir").arg(state.join("webprobe/runs"));
+        }
         command.arg("run");
         command.arg("--format").arg(&case.format);
         for arg in &extra_args {
