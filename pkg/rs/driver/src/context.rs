@@ -1558,7 +1558,9 @@ impl CdpPage {
         let started = Instant::now();
         let mut name = None;
         let mut guid = String::new();
-        let mut url = None;
+        let mut url: Option<String> = None;
+        let mut answers: Vec<Event> = Vec::new();
+        let frame = self.session()?.target_id.clone();
         loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
@@ -1608,7 +1610,14 @@ impl CdpPage {
                         }
                     }
                     Some("canceled") => {
-                        let refusal = watch_answered.try_iter().find_map(|event| refused(&event));
+                        let refusal = answers
+                            .iter()
+                            .chain(&watch_answered.try_iter().collect::<Vec<_>>())
+                            .filter(|event| {
+                                let from = event.params.pointer("/response/url");
+                                from.and_then(Json::as_str) == url.as_deref()
+                            })
+                            .find_map(error_status);
                         return Err(refusal.map_or_else(
                             || {
                                 PageError::DownloadFailed(format!(
@@ -1621,25 +1630,20 @@ impl CdpPage {
                     _ => {}
                 }
             }
-            // A page's own answer of an error status is no file.
+            // The page the step went to answered an error status: no file.
+            answers.extend(watch_answered.try_iter().filter(|event| {
+                event
+                    .session_id
+                    .as_deref()
+                    .is_none_or(|id| id == watch_session)
+            }));
             if name.is_none()
-                && let Some(status) = watch_answered
-                    .try_iter()
-                    .filter(|event| {
-                        event
-                            .session_id
-                            .as_deref()
-                            .is_none_or(|id| id == watch_session)
-                    })
-                    .find_map(|event| refused(&event))
+                && let Some(status) = answers.iter().find_map(|event| refused(event, &frame))
             {
                 return Err(unanswered(status));
             }
             if started.elapsed() >= timeout {
-                return Err(PageError::TimedOut(
-                    "the download to complete".to_owned(),
-                    timeout.as_millis() as u64,
-                ));
+                return Err(late_download(&answers, timeout));
             }
             std::thread::sleep(Duration::from_millis(30));
         }
@@ -1843,11 +1847,39 @@ impl Drop for Arrivals {
     }
 }
 
-/// The error status a document's or a file's own answer carries.
-fn refused(event: &Event) -> Option<u64> {
-    let kind = event.params.get("type").and_then(Json::as_str);
+fn error_status(event: &Event) -> Option<u64> {
     let status = event.params.pointer("/response/status")?.as_u64()?;
-    (matches!(kind, Some("Document" | "Other")) && status >= 400).then_some(status)
+    (status >= 400).then_some(status)
+}
+
+fn is_document(event: &Event) -> bool {
+    event.params.get("type").and_then(Json::as_str) == Some("Document")
+}
+
+/// The error status that ends the wait for a file: that of the document
+/// the page itself went to. A frame's may be a poll for a file still being
+/// made, as a 503 may be anywhere, and an icon's says nothing.
+fn refused(event: &Event, frame: &str) -> Option<u64> {
+    let own = event.params.get("frameId").and_then(Json::as_str);
+    let own = is_document(event) && own.is_none_or(|own| own == frame);
+    error_status(event).filter(|status| own && *status != 503)
+}
+
+/// No file came in time; a document answered with an error status is
+/// likely why.
+fn late_download(answers: &[Event], timeout: Duration) -> PageError {
+    let status = answers
+        .iter()
+        .rev()
+        .filter(|event| is_document(event))
+        .find_map(error_status);
+    let why = status.map_or_else(String::new, |status| {
+        format!(" (a document it asked for was answered HTTP {status})")
+    });
+    PageError::TimedOut(
+        format!("the download to complete{why}"),
+        timeout.as_millis() as u64,
+    )
 }
 
 fn unanswered(status: u64) -> PageError {
@@ -1859,6 +1891,8 @@ fn unanswered(status: u64) -> PageError {
 /// file the page itself makes has none.
 pub(crate) struct Transfers {
     session: String,
+    /// The page's own frame.
+    frame: String,
     sent: Receiver<Event>,
     answered: Receiver<Event>,
     finished: Receiver<Event>,
@@ -1885,6 +1919,7 @@ impl Transfers {
     fn watch(session: &Session) -> Self {
         Self {
             session: session.session_id.clone(),
+            frame: session.target_id.clone(),
             sent: session.subscribe("Network.requestWillBeSent"),
             answered: session.subscribe("Network.responseReceived"),
             finished: session.subscribe("Network.loadingFinished"),
@@ -1924,7 +1959,7 @@ impl Transfers {
             if !matches!(text(&event, "/type").as_str(), "Document" | "Other") {
                 continue;
             }
-            self.refused = self.refused.or_else(|| refused(&event));
+            self.refused = self.refused.or_else(|| refused(&event, &self.frame));
             let transfer = self
                 .seen
                 .entry(text(&event, "/requestId"))

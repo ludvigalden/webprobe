@@ -801,7 +801,15 @@ impl Runner<'_> {
             Err(failure) => return self.infra(id, failure, started),
         };
         if reading.failed() {
-            return self.invalid(id, &refusals_of(&reading, &shown, self.wrap_lines));
+            return self.invalid(
+                id,
+                &refusals_of(
+                    &reading,
+                    &shown,
+                    self.wrap_lines,
+                    text.lines().count() as u32,
+                ),
+            );
         }
         let lowered = webprobe_plan::lower_segment(
             &reading,
@@ -1994,7 +2002,7 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 }
 
 /// A refused read's diagnostics, one line each.
-fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32) -> Vec<String> {
+fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32, lines: u32) -> Vec<String> {
     reading
         .diagnostics()
         .iter()
@@ -2003,7 +2011,13 @@ fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32) -> Vec<S
                 "{}:{}: {}: {}{}",
                 match diagnostic.source_path.as_deref() {
                     Some(path) if path != segment => diagnostic.line.unwrap_or(0),
-                    _ => diagnostic.line.unwrap_or(0).saturating_sub(wrap_lines),
+                    // A block the segment leaves open, or closes once too
+                    // often, is told at the wrapper's own line.
+                    _ => diagnostic
+                        .line
+                        .unwrap_or(0)
+                        .saturating_sub(wrap_lines)
+                        .clamp(1, lines.max(1)),
                 },
                 diagnostic.col.unwrap_or(0),
                 diagnostic.code.as_str(),

@@ -75,6 +75,8 @@ pub struct Secrets {
     /// Every form, longest first, so a scrub never leaves part of a
     /// longer form behind a shorter one.
     forms: Vec<Form>,
+    /// The markers redaction writes, each once.
+    markers: Vec<String>,
     bound: usize,
     /// Bumped whenever a form is added (a bind or a taint), so a caller
     /// can tell the vault learned something without counting secrets.
@@ -152,7 +154,7 @@ impl SecretVault {
 
     /// Whether any form occurs in `text`.
     pub fn found_in_text(&self, text: &str) -> bool {
-        self.lock().found_in(text.as_bytes())
+        self.lock().found_in_text(text)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -341,7 +343,12 @@ impl Secrets {
         // A message that quotes a value escapes it.
         let quoted = format!("{value:?}");
         let escaped = quoted[1..quoted.len() - 1].to_owned();
-        let mut texts = vec![value.to_owned(), url_encode(value), base64(value), escaped];
+        let mut texts = vec![value.to_owned(), url_encode(value), escaped];
+        // With its padding and without, in both alphabets.
+        let encoded = base64(value);
+        let bare = encoded.trim_end_matches('=').to_owned();
+        let safe = |text: &str| text.replace('+', "-").replace('/', "_");
+        texts.extend([safe(&encoded), safe(&bare), encoded, bare]);
         texts.extend(page_forms(value));
         for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
@@ -354,6 +361,19 @@ impl Secrets {
         }
         self.forms
             .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
+        // A marker whose name holds a form is never written (the redaction
+        // refuses it), so it is no marker to skip.
+        let mut names: Vec<&str> = self.forms.iter().map(|form| form.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        self.markers = std::iter::once(SCRUBBED.to_owned())
+            .chain(
+                names
+                    .into_iter()
+                    .map(|name| format!("«secret:{name}»"))
+                    .filter(|marker| !self.forms.iter().any(|form| marker.contains(&form.text))),
+            )
+            .collect();
     }
 
     /// The byte length of the longest bound form; 0 with none bound.
@@ -367,6 +387,10 @@ impl Secrets {
         self.forms
             .iter()
             .any(|form| contains(bytes, form.text.as_bytes()))
+    }
+
+    fn found_in_text(&self, text: &str) -> bool {
+        self.forms.iter().any(|form| text.contains(&form.text))
     }
 
     /// Whether `text` contains a bound secret's form, or is contained
@@ -397,7 +421,7 @@ impl Secrets {
                 }
             }
         }
-        if self.found_in(text.as_bytes()) {
+        if self.found_in_text(text) {
             return Err(RedactionFailed);
         }
         Ok(())
@@ -429,21 +453,11 @@ impl Secrets {
     /// `«secret:<name>»` for a bound secret's own name. Any other text in
     /// guillemets is ordinary text, so a secret between them is found.
     fn split_markers<'a>(&self, text: &'a str) -> Vec<(bool, &'a str)> {
-        let mut markers: Vec<String> = vec![SCRUBBED.to_owned()];
-        for form in &self.forms {
-            let marker = format!("«secret:{}»", form.name);
-            // A marker whose name holds a form is never written (the
-            // redaction refuses it), so it is no marker to skip.
-            if !markers.contains(&marker)
-                && !self.forms.iter().any(|other| marker.contains(&other.text))
-            {
-                markers.push(marker);
-            }
-        }
         let mut parts = Vec::new();
         let (mut from, mut at) = (0, 0);
         while let Some(open) = text[at..].find('«').map(|open| at + open) {
-            match markers
+            match self
+                .markers
                 .iter()
                 .find(|marker| text[open..].starts_with(marker.as_str()))
             {
@@ -468,7 +482,7 @@ impl Secrets {
     fn leaks_in_text(&self, text: &str) -> bool {
         self.split_markers(text)
             .into_iter()
-            .any(|(marker, part)| !marker && self.found_in(part.as_bytes()))
+            .any(|(marker, part)| !marker && self.found_in_text(part))
     }
 
     /// The marker a number's literal is written as, when the whole
@@ -696,9 +710,68 @@ fn page_forms(value: &str) -> Vec<String> {
     let quoted = text.replace('"', "&quot;");
     let decimal = quoted.replace('\'', "&#39;");
     let hex = quoted.replace('\'', "&#x27;");
-    vec![
-        component, form, query, path, text, attribute, quoted, decimal, hex,
-    ]
+    let named = quoted.replace('\'', "&apos;");
+    let number = |text: &str| text.replace('"', "&#34;").replace('\'', "&#39;");
+    // JSON as it is written into markup, and with its slashes escaped.
+    let json = serde_json::to_string(value).unwrap_or_default();
+    let json = json
+        .get(1..json.len().saturating_sub(1))
+        .unwrap_or_default();
+    let slashed = json.replace('/', "\\/");
+    let unicode = json
+        .replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e");
+    // `encodeURI`, and what an address holds as a name or a password.
+    let whole = percent(&|byte| word(byte) || b"-_.!~*'();/?:@&=+$,#".contains(&byte));
+    let userinfo =
+        percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>?^`{}/:;=@[\\]|".contains(&byte));
+    let mut forms = vec![
+        component,
+        form,
+        query,
+        path,
+        whole,
+        userinfo,
+        url_encode(value),
+    ];
+    // The digits after a percent sign are written in either case.
+    forms.extend(forms.clone().iter().map(|form| lower_hex(form)));
+    forms.extend([
+        number(&text),
+        unicode.replace('\'', "\\u0027"),
+        unicode
+            .replace("\\u003c", "\\u003C")
+            .replace("\\u003e", "\\u003E"),
+        unicode,
+        json.to_owned(),
+        slashed,
+        text,
+        attribute,
+        quoted,
+        decimal,
+        hex,
+        named,
+    ]);
+    forms
+}
+
+/// A percent-encoded text with its hex digits in lower case.
+fn lower_hex(text: &str) -> String {
+    let mut digits = 0;
+    text.chars()
+        .map(|letter| {
+            if letter == '%' {
+                digits = 2;
+                return letter;
+            }
+            if digits > 0 {
+                digits -= 1;
+                return letter.to_ascii_lowercase();
+            }
+            letter
+        })
+        .collect()
 }
 
 /// One URL path segment of `value`, as the `${…|path}` filter renders

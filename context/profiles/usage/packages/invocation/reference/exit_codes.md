@@ -48,7 +48,7 @@ any other status (404, 403, ...); a navigation the document's own
 navigation `allow-hosts` refused; `source-unavailable` is true when the
 browser's transport failed and false when no response was observed.
 A navigation the address itself settles is false too: one answered with
-a file or with nothing (`net::ERR_ABORTED`), and redirects without end.
+a file or with nothing on the full class (`net::ERR_ABORTED`), and redirects without end.
 `fetch-incomplete` (exit 3) is true: the next connection may bring
 the whole body, and so is a `download-failed` whose transfer broke off or
 that a server answered with 408, 429 or 5xx. `session-timeout` (exit 130

@@ -4,3 +4,14 @@
 <a id="paused" href="/paused.bin" download>paused</a>
 <a id="gone" href="/gone">gone</a>
 <a id="cut" href="/cut.bin" download>cut</a>
+<button id="ask">ask first</button>
+<script>
+  document.querySelector("#ask").onclick = () => {
+    const frame = document.createElement("iframe");
+    frame.src = "/not-ready";
+    document.body.append(frame);
+    const icon = Object.assign(document.createElement("link"), { rel: "icon", href: "/no-icon" });
+    document.head.append(icon);
+    setTimeout(() => document.querySelector("#paused").click(), 500);
+  };
+</script>

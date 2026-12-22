@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"page-only-slow"}
+{"v":1,"id":"r0","type":"run","kdl":"goto \"{{BASE}}/\" timeout-ms=1500\nexpect 1 eq 1"}
+{"v":1,"id":"r1","type":"run","kdl":"wait-text \"css=#state\" eq \"finished\" timeout-ms=15000\nexpect 1 eq 1"}
+{"v":1,"id":"c9","type":"close"}

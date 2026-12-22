@@ -1325,8 +1325,8 @@ exec-download-same-full mode=exec doc=download-same page=left.html class=full ex
 exec-renumber-full mode=exec doc=renumber page=renumber.html class=full exit=0 hops=1
 # What a page makes of a secret: a sent form's `+` and percent-encoding in
 # the address, and the escapes of its own markup.
-exec-secret-spelled-light mode=exec doc=secret-spelled page=secret-spelled.html exit=0 hops=1 secret=ember+lantern,lantern%26co,lantern&co,lantern&amp;co args=--set,pw=<lantern&co!'x' stdout=«redacted»
-exec-secret-spelled-full mode=exec doc=secret-spelled page=secret-spelled.html class=full exit=0 hops=1 secret=ember+lantern,lantern%26co,lantern&co,lantern&amp;co args=--set,pw=<lantern&co!'x' stdout=«redacted»
+exec-secret-spelled-light mode=exec doc=secret-spelled page=secret-spelled.html exit=0 hops=1 secret=lantern%26co,lantern&co,lantern&amp;co,lantern\u0026co,%3clantern,&apos;x args=--set,pw=<lantern&co!'x' stdout=«redacted»
+exec-secret-spelled-full mode=exec doc=secret-spelled page=secret-spelled.html class=full exit=0 hops=1 secret=lantern%26co,lantern&co,lantern&amp;co,lantern\u0026co,%3clantern,&apos;x args=--set,pw=<lantern&co!'x' stdout=«redacted»
 exec-label-kinds-light mode=exec doc=label-kinds page=label-kinds.html exit=0
 exec-label-kinds-full mode=exec doc=label-kinds page=label-kinds.html class=full exit=0
 exec-acts-told-short-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=minlength elisions=optional_misses:1
@@ -1353,3 +1353,9 @@ exec-asked-light mode=exec doc=asked page=reach.html exit=0 format=ndjson stdout
 exec-asked-full mode=exec doc=asked page=reach.html class=full exit=0 format=ndjson stdout=told
 exec-replaces-itself-light mode=exec doc=replaces-itself page=replaces-itself.html exit=0
 exec-replaces-itself-full mode=exec doc=replaces-itself page=replaces-itself.html class=full exit=0
+# A frame that asks whether the file is ready, and hears that it is not, is
+# no answer to the download.
+exec-download-asks-first-full mode=exec doc=download-asks-first page=save-paused.html class=full exit=0
+# A page that is only slow keeps its script when a goto runs out: the next
+# command finds it finished.
+session-page-only-slow mode=session doc=page-only-slow page=only-slow.html class=full exit=3 statuses=error,pass

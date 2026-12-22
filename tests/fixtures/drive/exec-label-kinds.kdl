@@ -23,6 +23,10 @@ probe "label-kinds" {
         expect "${moment}" eq "moment"
         attr "label=\"Tint\"" "id" as=tint
         expect "${tint}" eq "tint"
+        attr "label=\"Zoom\"" "id" as=zoom
+        expect "${zoom}" eq "zoom"
+        attr "label=\"Fruit of the day\"" "id" as=fruit
+        expect "${fruit}" eq "fruit"
         select "label=Country" "Sweden"
         value "label=Country" as=chosen
         expect "${chosen}" eq "Sweden"

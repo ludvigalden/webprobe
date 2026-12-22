@@ -908,6 +908,9 @@ pub struct CdpPage {
     pub(crate) pointer: (f64, f64),
     /// Whether the last action did what a person could not have.
     doubtful: bool,
+    /// Whether the page left a step without an answer, by a script that
+    /// may run without end.
+    unanswered: bool,
     /// The guard channels, subscribed when the target attached.
     pub(crate) watch: Vec<std::sync::mpsc::Receiver<crate::transport::Event>>,
     /// The console channels, subscribed when the target attached, and
@@ -1045,6 +1048,7 @@ impl CdpPage {
             frames: Vec::new(),
             pointer: (0.0, 0.0),
             doubtful: false,
+            unanswered: false,
             watch: Vec::new(),
             console: Vec::new(),
             console_lines: Vec::new(),
@@ -1166,10 +1170,14 @@ impl CdpPage {
         })
     }
 
-    /// End the script a page that answers nothing is held by, so that the
-    /// next navigation, a session's next command, finds a page that can
-    /// leave. A page that answers keeps its scripts.
+    /// End the script a page that answers nothing is held by, so that it
+    /// can be left: asked by a navigation after a step the page did not
+    /// answer in time. Until then the script goes on, for it may be only
+    /// slow, and a page that answers keeps its scripts.
     fn end_hung_script(&mut self) {
+        if !std::mem::take(&mut self.unanswered) {
+            return;
+        }
         let brief = Duration::from_secs(1);
         let Some(page) = self.session.clone().filter(|_| !self.light()) else {
             return;
@@ -2179,7 +2187,7 @@ impl CdpPage {
         let mut reading = loader.map(str::to_owned);
         loop {
             let Ok(event) = landing.recv_timeout(timeout.saturating_sub(started.elapsed())) else {
-                self.end_hung_script();
+                self.unanswered = true;
                 return Err(PageError::TimedOut(
                     what.to_owned(),
                     timeout.as_millis() as u64,
@@ -2537,7 +2545,7 @@ impl BrowserDriver for CdpPage {
         match session.read("1") {
             Ok(_) => PageError::Busy(said),
             Err(_) => {
-                self.end_hung_script();
+                self.unanswered = true;
                 PageError::Silent(said)
             }
         }
@@ -2553,6 +2561,7 @@ impl BrowserDriver for CdpPage {
             return Err(PageError::AttachRefused(why));
         }
         self.pump_source();
+        self.end_hung_script();
         let page = self.page_mut()?.clone();
         let landing = page.transport().subscribe_all(LANDING_EVENTS);
         let loads = page.subscribe("Page.loadEventFired");
@@ -2632,6 +2641,7 @@ impl BrowserDriver for CdpPage {
         timeout: Duration,
     ) -> Result<(), PageError> {
         let started = Instant::now();
+        self.end_hung_script();
         let page = self.page_mut()?.clone();
         let answers = page.subscribe("Network.responseReceived");
         let before = self.loader(timeout)?;

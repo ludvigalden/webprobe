@@ -47,18 +47,22 @@ fn unlisted(
     if !matches!(value_text(&node.role).as_str(), "combobox" | "listbox") {
         return None;
     }
-    let options: String = nodes[at + 1..]
+    let one_line = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let options = nodes[at + 1..]
         .iter()
         .take_while(|node| {
             matches!(
                 value_text(&node.role).as_str(),
-                "option" | "StaticText" | "InlineTextBox"
+                "option" | "group" | "StaticText" | "InlineTextBox"
             )
         })
         .filter(|node| value_text(&node.role) == "option")
-        .map(|node| format!(" {}", value_text(&node.name)))
-        .collect();
-    let name = value_text(&node.name);
+        .map(|node| one_line(value_text(&node.name)))
+        // An empty choice, as "pick one" is often written, adds no words.
+        .filter(|name| !name.is_empty())
+        .map(|name| format!(" {name}"))
+        .collect::<String>();
+    let name = one_line(value_text(&node.name));
     if options.is_empty() || !name.contains(&options) {
         return None;
     }
