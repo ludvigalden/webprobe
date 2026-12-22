@@ -670,7 +670,8 @@ One comparison form serves `expect`, `if`, `until` and `retry-until`:
 `starts-with`, `ends-with`, `matches` and `not-matches`, and the two
 list modes `count-eq` and `contains-any`. `eq` and `ne` compare two
 numbers as numbers (`1.0` is `1`, `007` is `7`), whole ones digit by
-digit whatever their length, and any other pair as text; `matches
+digit whatever their length (a number in a JSON read past 64 bits is
+rounded before that: carry such an id as a string), and any other pair as text; `matches
 "^007$"` tells the spelling. `lt`, `le`, `gt`, `ge` and `approx` take
 numbers alone. A list-typed actual — a
 captured or file-sourced list — compares only under the list modes:
@@ -965,7 +966,7 @@ binding its name in every cell. A cell is named by its values,
 `matrix{width=320}`; a value that is empty or holds a space, a quote or
 one of `,={}` is quoted there (`matrix{q="?a=b"}`), and the same values
 again, in another matrix or the next round of a loop, count on
-(`matrix{width=320}#2`). The cells are fanned out and counted
+(`matrix{width=320}#2`), in the step paths too. The cells are fanned out and counted
 before the lease, so an axis writes literal values; a `${…}` among them
 is refused (`axis-not-literal`). An axis may instead take its values
 from a host read vet performs: `axis id from="${routes.ids}"`, where

@@ -510,7 +510,7 @@ impl Interp<'_, '_> {
 /// a character boundary, and whether the cut dropped any of it: judged
 /// by the cut point against the encoding's length, never by the
 /// preview's own length (a lossy decoding changes that).
-fn preview_of(bytes: &[u8]) -> (String, bool) {
+pub(super) fn preview_of(bytes: &[u8]) -> (String, bool) {
     if bytes.len() <= CAPTURE_PREVIEW_BYTES {
         return (String::from_utf8_lossy(bytes).into_owned(), false);
     }

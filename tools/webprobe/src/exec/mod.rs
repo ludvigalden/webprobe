@@ -592,7 +592,7 @@ impl Scalar {
     fn numeric(&self) -> Option<f64> {
         match self {
             // `nan` and `infinity` are words of a page, not its numbers.
-            Scalar::Str(text) => text.parse().ok().filter(|number: &f64| number.is_finite()),
+            Scalar::Str(text) => number_of(text),
             Scalar::Bool(flag) => Some(f64::from(*flag as u8)),
             Scalar::Null => None,
         }
@@ -5937,6 +5937,10 @@ impl Interp<'_, '_> {
         let mut flow = Flow::Next;
         let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
+        // An item of a secret list is as secret as the list.
+        if self.names_secret(list) {
+            self.secret_names.insert(item.clone());
+        }
         for (at, row) in rows.into_iter().take(taken).enumerate() {
             self.bind_loop(item, index, at, Val::Row(row));
             self.flow_note(format!(
@@ -6078,8 +6082,9 @@ impl Interp<'_, '_> {
                     .add_cell(Cell::new(coords).skipped(SkipReason::Bail));
                 continue;
             }
-            let id = Cell::new(coords.clone()).id();
             let index = self.report.add_cell(Cell::new(coords.clone()));
+            // As the summary names it, so a repeated cell's steps are its own.
+            let id = self.report.cells()[index].id();
             self.cell = Some(index);
             self.scopes.push(BTreeMap::new());
             for (name, value) in &coords {
@@ -6226,12 +6231,29 @@ impl Interp<'_, '_> {
                 ..
             } => {
                 let started = Instant::now();
-                let operands = self.operands(actual, expected);
-                let held = match operands {
-                    Err(why) => Err((Code::UnsetVariable, why)),
-                    Ok((left, right)) => compare_vals(&left, *op, &right, tol.as_deref()),
-                };
-                self.check_record(&info, started, Check::Expect, held)
+                let mut detail = self.detail(&info);
+                let held = self
+                    .operands(actual, expected)
+                    .map_err(|why| (Code::UnsetVariable, why))
+                    .and_then(|(left, right)| {
+                        let held = compare_vals(&left, *op, &right, tol.as_deref())?;
+                        if !held {
+                            // `count-eq` judges the length, so that is
+                            // what it saw.
+                            let seen = match (&left, op) {
+                                (Val::List(rows), Op::CountEq) => rows.len().to_string(),
+                                _ => left.render(),
+                            };
+                            detail.observed = Some(self.shown(&[actual], seen));
+                        }
+                        detail.expected = Some(Expected::new(
+                            op_spelling(*op),
+                            self.shown(&[expected], right.render()),
+                            tol.clone(),
+                        ));
+                        Ok(held)
+                    });
+                self.check_record(&info, detail, started, Check::Expect, held)
             }
             Step::ExpectAllMatches {
                 text,
@@ -6379,7 +6401,7 @@ impl Interp<'_, '_> {
                 ..
             } => {
                 let started = Instant::now();
-                let detail = self.detail(&info);
+                let mut detail = self.detail(&info);
                 let held = match self.operand(list) {
                     Err(why) => Err(why),
                     Ok(Val::Scalar(_)) => {
@@ -6395,7 +6417,20 @@ impl Interp<'_, '_> {
                                 None => Ok(row.render()),
                             })
                             .collect();
-                        items.map(|items| ordering(&items, *asc, *strict))
+                        items.map(|items| {
+                            let broken = disorder(&items, *asc, *strict);
+                            if let Some(at) = broken {
+                                detail.observed = Some(format!(
+                                    "{} before {} (items {} and {} of {})",
+                                    self.shown(&[list], items[at].clone()),
+                                    self.shown(&[list], items[at + 1].clone()),
+                                    at + 1,
+                                    at + 2,
+                                    items.len()
+                                ));
+                            }
+                            broken.is_none()
+                        })
                     }
                     Ok(_) => Err("the list operand of `expect-ordered` is not a list".to_owned()),
                 };
@@ -6416,15 +6451,32 @@ impl Interp<'_, '_> {
                 actual, expected, ..
             } => {
                 let started = Instant::now();
-                let detail = self.detail(&info);
+                let mut detail = self.detail(&info);
                 let sets = (self.operand(actual), self.operand(expected));
                 let held = match sets {
-                    (Ok(Val::List(actual)), Ok(Val::List(expected))) => {
-                        let mut actual: Vec<String> = actual.iter().map(Row::render).collect();
-                        let mut expected: Vec<String> = expected.iter().map(Row::render).collect();
-                        actual.sort();
-                        expected.sort();
-                        Ok(actual == expected)
+                    (Ok(Val::List(left)), Ok(Val::List(right))) => {
+                        let left: Vec<String> = left.iter().map(Row::render).collect();
+                        let right: Vec<String> = right.iter().map(Row::render).collect();
+                        let (extra, missing) = (unmatched(&left, &right), unmatched(&right, &left));
+                        let held = extra.is_empty() && missing.is_empty();
+                        if !held {
+                            let of = |operand: &KdlValue, items: &[&String]| match items {
+                                [] => "nothing".to_owned(),
+                                items => {
+                                    let items: Vec<String> = items
+                                        .iter()
+                                        .map(|item| self.shown(&[operand], (*item).clone()))
+                                        .collect();
+                                    self.shown(&[], items.join(", "))
+                                }
+                            };
+                            detail.observed = Some(format!(
+                                "only in the first: {}; only in the second: {}",
+                                of(actual, &extra),
+                                of(expected, &missing)
+                            ));
+                        }
+                        Ok(held)
                     }
                     _ => Err("`expect-same-set` compares two captured lists".to_owned()),
                 };
@@ -6502,25 +6554,63 @@ impl Interp<'_, '_> {
     fn check_record(
         &mut self,
         info: &Info,
+        detail: Detail,
         started: Instant,
         check: Check,
         held: Result<bool, (Code, String)>,
     ) -> Result<Flow, Failure> {
         match held {
-            Err((code, why)) => {
-                let detail = self.detail(info);
-                self.error_flow(detail, info, code, why)
-            }
+            Err((code, why)) => self.error_flow(detail, info, code, why),
             Ok(held) => {
                 let status = if held { Status::Ok } else { Status::Fail };
                 self.record(
                     Record::new(status, Some(check))
-                        .with_detail(self.detail(info))
+                        .with_detail(detail)
                         .with_duration(elapsed_ms(started)),
                 );
                 Ok(Flow::Next)
             }
         }
+    }
+
+    /// What a check's record shows of `text`, a value read from
+    /// `operands`: redacted, then cut to a preview, in that order so no
+    /// cut leaves part of a secret behind. A piece of a secret, a field
+    /// of its record or an item of its list, is no form redaction knows,
+    /// so it is withheld.
+    fn shown(&self, operands: &[&KdlValue], text: String) -> String {
+        const WITHHELD: &str = "(part of a secret)";
+        /// Below this a match inside a secret is chance: a count of 3
+        /// is no part of a token that holds a 3.
+        const PIECE_MIN: usize = 4;
+        let named = operands.iter().any(|operand| self.names_secret(operand));
+        let mut text = text;
+        let whole = self.vault.found_in_text(&text);
+        if !whole && (named || (text.len() >= PIECE_MIN && self.vault.overlaps(&text))) {
+            return WITHHELD.to_owned();
+        }
+        if self.vault.redact(&mut text).is_err() {
+            return WITHHELD.to_owned();
+        }
+        match capture::preview_of(text.as_bytes()) {
+            (_, false) => text,
+            (cut, true) => format!("{cut}… ({} bytes)", text.len()),
+        }
+    }
+
+    /// Whether `operand` references a name bound secret.
+    fn names_secret(&self, operand: &KdlValue) -> bool {
+        let KdlValue::String(text) = operand else {
+            return false;
+        };
+        let mut at = 0;
+        while let Some(reference) = next_reference(text, at) {
+            if self.secret_names.contains(reference.name) {
+                return true;
+            }
+            at = reference.close;
+        }
+        false
     }
 
     /// One `if` or `until` comparison, over the same operand and
@@ -8231,6 +8321,14 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
     })
 }
 
+/// The number `text` spells. One past what a float holds is infinite,
+/// and still a number; `inf` and `nan` are words.
+fn number_of(text: &str) -> Option<f64> {
+    text.parse()
+        .ok()
+        .filter(|_| text.bytes().any(|byte| byte.is_ascii_digit()))
+}
+
 /// The order of two whole numbers of any length, or `None` when either
 /// text is another thing.
 fn whole_order(left: &str, right: &str) -> Option<std::cmp::Ordering> {
@@ -8348,36 +8446,56 @@ fn literal(value: &KdlValue) -> String {
     }
 }
 
-/// Whether the items hold their order, numeric when every item is one.
-fn ordering(items: &[String], asc: bool, strict: bool) -> bool {
+/// The items of `of` that `other` has no counterpart for, each item
+/// counted as often as it is there.
+fn unmatched<'a>(of: &'a [String], other: &[String]) -> Vec<&'a String> {
+    let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    for item in other {
+        *counts.entry(item).or_default() += 1;
+    }
+    of.iter()
+        .filter(|item| match counts.get_mut(item.as_str()) {
+            Some(left) if *left > 0 => {
+                *left -= 1;
+                false
+            }
+            _ => true,
+        })
+        .collect()
+}
+
+/// Where the items first break their order, numeric when every item is a
+/// number: the index of the pair's first.
+fn disorder(items: &[String], asc: bool, strict: bool) -> Option<usize> {
     enum Key<'a> {
         Num(f64, &'a str),
         Text(&'a str),
     }
     let keys: Vec<Key> = items
         .iter()
-        .map(|item| match item.parse::<f64>() {
-            Ok(number) if number.is_finite() => Key::Num(number, item),
-            _ => Key::Text(item),
+        .map(|item| match number_of(item) {
+            Some(number) => Key::Num(number, item),
+            None => Key::Text(item),
         })
         .collect();
-    keys.windows(2).all(|pair| match (&pair[0], &pair[1]) {
-        (Key::Num(left, left_text), Key::Num(right, right_text)) => {
-            let order = whole_order(left_text, right_text).or_else(|| left.partial_cmp(right));
-            order.is_some_and(|order| {
-                let wanted = if asc { order.is_lt() } else { order.is_gt() };
-                wanted || (!strict && order.is_eq())
-            })
-        }
-        (Key::Text(left), Key::Text(right)) => {
-            if asc {
-                left < right || (!strict && left == right)
-            } else {
-                left > right || (!strict && left == right)
+    keys.windows(2)
+        .position(|pair| !match (&pair[0], &pair[1]) {
+            (Key::Num(left, left_text), Key::Num(right, right_text)) => {
+                let order = whole_order(left_text, right_text).or_else(|| left.partial_cmp(right));
+                order.is_some_and(|order| {
+                    let wanted = if asc { order.is_lt() } else { order.is_gt() };
+                    wanted || (!strict && order.is_eq())
+                })
             }
-        }
-        _ => false,
-    })
+            (Key::Text(left), Key::Text(right)) => {
+                if asc {
+                    left < right || (!strict && left == right)
+                } else {
+                    left > right || (!strict && left == right)
+                }
+            }
+            _ => false,
+        })
 }
 
 fn op_spelling(op: Op) -> &'static str {

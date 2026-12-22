@@ -347,15 +347,19 @@ pub fn run() -> Exit {
         }
         // A usage error names the verb it was given under, even when the
         // arguments never parse.
-        let mut words = std::env::args_os().skip(1).peekable();
-        // The one global flag that may stand before the verb.
-        while let Some(flag) = words.next_if(|word| {
-            word.as_encoded_bytes().starts_with(b"--runs-dir=") || word == "--runs-dir"
-        }) {
-            if flag == "--runs-dir" {
-                words.next();
+        let mut given = std::env::args_os().skip(1);
+        // Without the one global flag, which may stand before the verb
+        // and between a verb and its own.
+        let mut words = std::iter::from_fn(move || {
+            loop {
+                let word = given.next()?;
+                if word == "--runs-dir" {
+                    given.next();
+                } else if !word.as_encoded_bytes().starts_with(b"--runs-dir=") {
+                    return Some(word);
+                }
             }
-        }
+        });
         match words.next() {
             Some(verb) if verb == "run" => interrupt::lock(shared).verb = "run",
             Some(verb) if verb == "prune" => interrupt::lock(shared).verb = "prune",

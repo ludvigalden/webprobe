@@ -1194,6 +1194,8 @@ exec-history-after-refused-full  mode=exec doc=history-after-refused class=full 
 exec-press-enter-light           mode=exec doc=press-enter page=press-enter.html exit=0
 exec-press-enter-full            mode=exec doc=press-enter page=press-enter.html class=full exit=0
 exec-matrix-values-light         mode=exec doc=matrix-values exit=0 stdout={q="?a=b"}
+exec-check-operands-light        mode=exec doc=check-operands class=light exit=1 stdout=xx… secret=oper-tok-81a2 args=--set,token=oper-tok-81a2 records=expect:13|FAIL|3,expect:14|FAIL|3,expect-ordered:16|FAIL|c~before~a~(items~2~and~3~of~3),expect-same-set:17|FAIL|only~in~the~first:~c;~only~in~the~second:~d,expect:19|FAIL|«secret:token»,expect:20|FAIL|(part~of~a~secret),expect:22|FAIL|(part~of~a~secret),expect:25|ok
+exec-check-operands-full         mode=exec doc=check-operands class=full exit=1 stdout=xx… secret=oper-tok-81a2 args=--set,token=oper-tok-81a2 records=expect:13|FAIL|3,expect:14|FAIL|3,expect-ordered:16|FAIL|c~before~a~(items~2~and~3~of~3),expect-same-set:17|FAIL|only~in~the~first:~c;~only~in~the~second:~d,expect:19|FAIL|«secret:token»,expect:20|FAIL|(part~of~a~secret),expect:22|FAIL|(part~of~a~secret),expect:25|ok
 exec-compare-whole-light         mode=exec doc=compare-whole exit=0
 exec-history-quick-light         mode=exec doc=history-quick exit=0 hops=1
 exec-history-quick-full          mode=exec doc=history-quick class=full exit=0 hops=1
