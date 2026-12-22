@@ -770,9 +770,15 @@ fn locator_operand(lowering: &mut Lowering<'_, '_>, at: At) {
             .and_then(Scalar::text)
             .is_some_and(|text: &str| text.contains("${"))
     };
-    let kind = ["css=", "testid=", "role=", "label=", "text="]
-        .iter()
-        .find(|kind| text.starts_with(**kind));
+    // With a value of its own in it, `label=${q}` may be plain text.
+    let kinds: &[&str] = if read(0) {
+        &["css=", "testid="]
+    } else {
+        &[
+            "css=", "testid=", "role=", "label=", "label~=", "text=", "text~=",
+        ]
+    };
+    let kind = kinds.iter().find(|kind| text.starts_with(**kind));
     let alike = kind.is_some_and(|kind| {
         let expected = node.arg(2).and_then(Scalar::text);
         expected.is_some_and(|text: &str| text.starts_with(kind))

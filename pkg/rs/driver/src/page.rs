@@ -102,6 +102,8 @@ pub enum PageError {
          without end"
     )]
     Silent(String),
+    #[error("the page was busy and answered too late ({0}): a script of it runs that long")]
+    Busy(String),
     #[error("the locator {0:?} asked for the ordinal ~{1} of {2} matched elements")]
     LocatorOrdinalRange(String, u64, usize),
     #[error("the role/label locator {0:?} cannot resolve {1}")]
@@ -1494,8 +1496,8 @@ pub(crate) fn box_took(
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
-     v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM)$/.test(e.tagName)\
-     &&!(e.tagName==='INPUT'&&\
+     v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM)$/i.test(e.tagName)\
+     &&!(/^input$/i.test(e.tagName)&&\
      /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!e.isContentEditable,r:e.readOnly===true,\
      d:e.matches(':disabled')});";
 
@@ -1953,9 +1955,9 @@ impl BrowserDriver for CdpPage {
                 "the page's own process ended ({said})"
             )));
         }
-        // A page that answers after all was slow, as on a loaded host.
+        // A page that answers after all was only slow.
         match session.evaluate("1") {
-            Ok(_) => PageError::Backend(Error::CallDeadline(said)),
+            Ok(_) => PageError::Busy(said),
             Err(_) => PageError::Silent(said),
         }
     }
@@ -2387,7 +2389,10 @@ impl BrowserDriver for CdpPage {
         // A disabled control ignores a person's click, so the words say so.
         // A read that fails says nothing: the click finds what is wrong.
         let off = self
-            .act_checked(target, "return JSON.stringify({d:e.matches(':disabled')});")
+            .act_checked(
+                target,
+                "return JSON.stringify({d:!!e.closest(':disabled')});",
+            )
             .is_ok_and(|read| read.get("d").and_then(Json::as_bool) == Some(true));
         let off = if off {
             "; it is disabled and ignores a click"
@@ -2428,9 +2433,14 @@ impl BrowserDriver for CdpPage {
             self.session()?
                 .call("LP.fillNode", json!({ "nodeId": node, "text": value }))
                 .map_err(|error| match error {
-                    Error::Protocol(why) if why.contains("InvalidParam") => PageError::NoEffect(
-                        format!("{target} is nothing the light class can fill; class full may"),
-                    ),
+                    Error::Protocol(why) if why.contains("InvalidParam") => {
+                        // Neither class fills an editable element.
+                        let editable = read.get("h").and_then(Json::as_bool) == Some(true);
+                        let hint = if editable { "" } else { "; class full may" };
+                        PageError::NoEffect(format!(
+                            "{target} is nothing the light class can fill{hint}"
+                        ))
+                    }
                     other => backend(other),
                 })?;
             Ok(format!("fillNode {target}"))

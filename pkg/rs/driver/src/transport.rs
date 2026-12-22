@@ -555,6 +555,14 @@ fn dispatch(shared: &Shared, text: &str) {
     {
         shared.crashed.lock().unwrap().insert(session.clone());
     }
+    // A page that loads again has a new renderer.
+    if matches!(
+        event.method.as_str(),
+        "Inspector.targetReloadedAfterCrash" | "Page.loadEventFired" | "Page.frameNavigated"
+    ) && let Some(session) = &event.session_id
+    {
+        shared.crashed.lock().unwrap().remove(session);
+    }
     // One whose receiver is gone goes too.
     shared.subscribers.lock().unwrap().retain(|subscriber| {
         let wanted = subscriber.method == event.method

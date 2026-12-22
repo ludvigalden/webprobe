@@ -1777,7 +1777,7 @@ impl Transfers {
     /// How the transfer of the file `name` stands. The one that names it
     /// decides. Where none does, as when a `download` attribute named
     /// it, those decide that name no other file present: all must have
-    /// ended, and it broke off when none ended whole.
+    /// ended whole, since any of them may be its own.
     fn fate(&self, name: &str, present: &[&str]) -> Fate {
         let named = |transfer: &&Transfer, name: &str| transfer.names.iter().any(|n| n == name);
         if let Some(own) = self.seen.values().rfind(|transfer| named(transfer, name)) {
@@ -1795,10 +1795,8 @@ impl Transfers {
         if left.iter().any(|transfer| transfer.fate == Fate::Open) {
             return Fate::Open;
         }
-        if left.iter().any(|transfer| transfer.fate == Fate::Ended) {
-            return Fate::Ended;
-        }
-        left.last()
+        left.iter()
+            .find(|transfer| transfer.fate != Fate::Ended)
             .map_or(Fate::Ended, |transfer| transfer.fate.clone())
     }
 }
@@ -1821,7 +1819,12 @@ fn file_names(params: &Json) -> Vec<String> {
             .then(|| value.as_str())
             .flatten()
     });
-    for part in given.unwrap_or_default().split(';') {
+    let mut quoted = false;
+    let parts = given.unwrap_or_default().split(|letter| {
+        quoted ^= letter == '"';
+        letter == ';' && !quoted
+    });
+    for part in parts {
         let Some((key, value)) = part.split_once('=') else {
             continue;
         };

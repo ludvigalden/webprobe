@@ -2184,7 +2184,11 @@ impl Interp<'_, '_> {
             && self.session.is_none()
             && !std::mem::replace(&mut self.placed, true)
         {
-            let place = format!("`{}` at line {}", name_of(step), site_of(step).line);
+            let site = site_of(step);
+            let mut place = format!("`{}` at line {}", name_of(step), site.line);
+            if !site.path.starts_with('<') {
+                place = format!("{place} of {}", site.path);
+            }
             if !failure.message.contains(&place) {
                 failure.message = format!("{}, in {place}", failure.message);
             }
@@ -8245,7 +8249,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::NoEffect(_) => Code::ActionNoEffect,
-        PageError::TimedOut(_, _) | PageError::Silent(_) => Code::StepTimeout,
+        PageError::TimedOut(_, _) | PageError::Silent(_) | PageError::Busy(_) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,
         PageError::Backend(_) => return None,
@@ -8297,9 +8301,7 @@ fn backend_failure(error: PageError) -> Failure {
     match error {
         PageError::Backend(error) => {
             let hint = match &error {
-                webprobe_driver::Error::CallDeadline(_) => {
-                    Some("the browser hangs, or a script of the page runs without end and holds it")
-                }
+                webprobe_driver::Error::CallDeadline(_) => Some("the browser itself hangs"),
                 webprobe_driver::Error::Protocol(why)
                     if [
                         "Could not find node with given id",
