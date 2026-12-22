@@ -186,6 +186,14 @@ pub(crate) enum DownloadWatch {
         answered: Receiver<Event>,
         session: String,
     },
+    /// In an attached browser, whose own folder is left alone: the file
+    /// is followed there and moved to the run once whole.
+    Attached {
+        answered: Receiver<Event>,
+        session: String,
+        /// What is asked for from here on is the step's.
+        mark: u64,
+    },
     Poll {
         dir: std::path::PathBuf,
         present: Vec<String>,
@@ -677,6 +685,12 @@ impl CdpPage {
         url: Option<&str>,
     ) -> Result<Vec<CookieRecord>, PageError> {
         self.gate(Capability::CookieJar)?;
+        // Vet refuses the step there; no other way leads to a person's jar.
+        if self.driver.owned().is_some() {
+            return Err(PageError::AttachRefused(
+                "the cookies of an attached browser are not read".to_owned(),
+            ));
+        }
         let mut params = json!({});
         if let Some(url) = url {
             params["urls"] = json!([url]);
@@ -1483,6 +1497,15 @@ impl CdpPage {
         // not awaited, meets no file already kept.
         let light = self.driver.class() == webprobe_lease::Class::Light;
         let session = self.page_mut()?.clone();
+        if let Some(owned) = self.driver.owned() {
+            owned.files().keep(into);
+            self.download = Some(DownloadWatch::Attached {
+                answered: session.subscribe("Network.responseReceived"),
+                session: session.session_id.clone(),
+                mark: owned.files().mark(&owned),
+            });
+            return Ok(());
+        }
         let arrivals = self.arrivals.get_or_insert_with(|| {
             let begun = (!light).then(|| session.subscribe("Page.downloadWillBegin"));
             Arrivals::new(&into, begun)
@@ -1548,6 +1571,19 @@ impl CdpPage {
                 answered,
                 session,
             } => self.take_download_events(dir, begin, progress, answered, session, timeout),
+            DownloadWatch::Attached {
+                answered,
+                session,
+                mark,
+            } => {
+                let taken = self.take_download_attached(&answered, &session, mark, timeout);
+                if let Some(owned) = self.driver.owned() {
+                    let late = matches!(taken, Err(PageError::TimedOut(..)));
+                    let vain = late && !owned.files().coming(&owned, mark);
+                    owned.files().unmark(vain.then_some(&*session));
+                }
+                return taken;
+            }
             DownloadWatch::Poll {
                 dir,
                 present,
@@ -1559,6 +1595,78 @@ impl CdpPage {
         arrivals
             .map_or(Ok(file.clone()), |arrivals| arrivals.keep(&file))
             .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", file.display())))
+    }
+
+    /// The first file asked for since `mark` in the attached browser. One
+    /// that is not whole in time is still followed, to the run's end.
+    fn take_download_attached(
+        &mut self,
+        answered: &Receiver<Event>,
+        session: &str,
+        mark: u64,
+        timeout: Duration,
+    ) -> Result<std::path::PathBuf, PageError> {
+        let started = Instant::now();
+        let frame = self.session()?.target_id.clone();
+        let Some(owned) = self.driver.owned() else {
+            return Err(PageError::DownloadFailed("no download was armed".into()));
+        };
+        let mut answers: Vec<Event> = Vec::new();
+        loop {
+            if let Some(file) = owned.files().since(&owned, mark) {
+                let path = file
+                    .kept
+                    .map_err(|why| PageError::DownloadFailed(format!("{:?}: {why}", file.name)))?;
+                self.last_download = Some(crate::page::DownloadInfo {
+                    url: file.url,
+                    suggested_name: Some(file.name),
+                });
+                return Ok(path);
+            }
+            answers.extend(answered.try_iter().filter(|event| {
+                let from = event.session_id.as_deref();
+                from.is_none_or(|id| id == session)
+            }));
+            let late = started.elapsed() >= timeout;
+            let error = if self.cancel.tripped() {
+                Some(PageError::Cancelled)
+            } else if late {
+                Some(late_download(&answers, timeout))
+            } else if owned.files().coming(&owned, mark) {
+                None
+            } else {
+                let status = answers.iter().find_map(|event| refused(event, &frame));
+                status.map(unanswered)
+            };
+            if let Some(error) = error {
+                return Err(error);
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+
+    /// Keep what the run's pages save, in an attached browser, in `dir`.
+    pub(crate) fn keep_files_impl(&mut self, dir: std::path::PathBuf) {
+        if let Some(owned) = self.driver.owned() {
+            owned.files().keep(dir);
+        }
+    }
+
+    /// The files its pages saved there that no `download` step took: the
+    /// ones still coming are given a moment, and then ended.
+    pub(crate) fn settle_files_impl(&mut self) -> Vec<crate::files::SavedFile> {
+        let Some(owned) = self.driver.owned() else {
+            return Vec::new();
+        };
+        // A step that failed within a `download` left it waiting.
+        if let Some(DownloadWatch::Attached { .. }) = self.download.take() {
+            owned.files().unmark(None);
+        }
+        let cancel = self.cancel.clone();
+        let files = owned.files();
+        files.wait(&owned, None, true, || !cancel.tripped());
+        files.stop(&owned, self.driver.transport());
+        owned.files().all()
     }
 
     /// The events channel: `downloadWillBegin` names the file and
@@ -1766,7 +1874,7 @@ pub(crate) struct Arrivals {
 
 /// A name a file can be kept under: what the server suggests, held to one
 /// folder and to what a file system takes.
-fn file_name(suggested: &str) -> String {
+pub(crate) fn file_name(suggested: &str) -> String {
     let plain: String = suggested
         .chars()
         .map(|c| if c == '/' || c.is_control() { '_' } else { c })
@@ -1824,19 +1932,7 @@ impl Arrivals {
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
             .to_string_lossy();
         let name = self.names.get(&*name).cloned().unwrap_or(name.into_owned());
-        let (stem, end) = match name.rfind('.') {
-            Some(at) if at > 0 => name.split_at(at),
-            _ => (name.as_str(), ""),
-        };
-        std::fs::create_dir_all(&self.kept)?;
-        let mut kept = self.kept.join(&name);
-        let mut more = 0;
-        while std::fs::symlink_metadata(&kept).is_ok() {
-            more += 1;
-            kept = self.kept.join(format!("{stem} ({more}){end}"));
-        }
-        std::fs::rename(file, &kept)?;
-        Ok(kept)
+        crate::files::keep_in(&self.kept, file, &name)
     }
 
     /// Keep what arrived whole and nothing awaited.

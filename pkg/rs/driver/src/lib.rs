@@ -13,6 +13,7 @@ mod declare;
 mod dom;
 pub mod engine;
 mod error;
+mod files;
 mod geometry;
 mod har;
 pub mod hostguard;
@@ -38,6 +39,7 @@ pub use ax::{AxMatch, matches_over};
 pub use cancel::{Cancel, CancelState};
 pub use context::{CookieRecord, CookieWrite, RequestRecord, ResponseRecord, RouteRule};
 pub use declare::Identity;
+pub use files::SavedFile;
 // The declarations are the plan crate's data; the driver re-exports
 // them so its callers name one source.
 pub use engine::{Engine, EngineDriver, EnginePage};

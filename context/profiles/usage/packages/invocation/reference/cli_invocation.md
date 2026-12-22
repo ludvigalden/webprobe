@@ -400,7 +400,7 @@ and place (exit 6; in a session, the command ends `invalid`):
 | `http`, `fetch` | they send the browser's cookies from a second client |
 | `allow-hosts` | a worker or a socket of the browser's profile would go past the guard |
 | `click` with `modifiers` or the middle button, `press` of a modified `Enter` or `Space` | they can open a tab with no opener, which nothing tells from yours |
-| `download`, `popup`, `lighthouse`, `identity` | they set something for the whole browser, or need another one |
+| `popup`, `lighthouse`, `identity` | they set something for the whole browser, or need another one |
 | `persistent-profile`, `extension`, `client-cert`, `proxy`, `ignore-https-errors`; `--browser-path`, `--light-binary`, `--variant`, `--engine`, `--map-host`, `--tls-host` | they belong to a browser webprobe starts |
 
 The refusals keep a document from doing this by accident; they are no
@@ -408,15 +408,30 @@ sandbox. A signed-in page shows what the person sees, and `text`, `html`,
 `eval` and a screenshot record it; so does an `eval` of `localStorage`,
 where a site may keep a sign-in. A name that a variable or a script file
 brings is caught as the script runs, and the step fails `host-refused`; a script
-that spells `document.cookie` another way is not. A download a page of the
-run starts would land in the browser's own folder: it is cancelled as it
-begins, and an action that started it says so. A very small file may be
-there all the same, as may one that a tab the page opened asks for. Anything the document clicks is done as the
-person. A socket or a worker, of any page open in that browser, can still
+that spells `document.cookie` another way is not. Anything the document
+clicks is done as the person. A socket or a worker, of any page open in
+that browser, can still
 reach the debugging port, as any program on the machine can. So can a
 popup, a prefetch and a sandboxed or cross-site frame of a page the run
 opens: they send a request there without the page seeing its answer.
 Close the browser, or start it without the port, when you are done.
+
+A file a page of the run saves lands in the browser's own download folder
+first, whose setting webprobe leaves alone, and is moved to the run's
+`downloads` once whole: the `download` step takes it as in any run, and one
+no such step awaited is recorded as `page/saved-file` when the document or
+the session's command ends. From a named `context` it goes to the run
+straight away. What the person downloads meanwhile is neither read nor
+moved.
+
+The end of a page waits up to 30 seconds for the server to answer a click
+on a `download` link, and the end of the document ten more for a file to
+be whole; what is still coming then is ended, and a `warn` record with
+`download-failed` names the file the run lacks. A file can stay in the person's folder all the same
+where the run is killed, or is interrupted before the server has
+answered, and where a script clicks a link that is not in the page and
+the server takes its time. Where the browser is set to ask where to save,
+the run waits for the answer, and moves the file from the place chosen.
 
 ## The document root
 

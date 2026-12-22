@@ -444,6 +444,11 @@ impl CdpPage {
         let quiet = Duration::from_millis(quiet_ms);
         let started = Instant::now();
         let mut quiet_since = Instant::now();
+        // What was asked for before the wait does not keep it.
+        self.track_network();
+        if let Some(net) = self.net.as_mut() {
+            net.last.clear();
+        }
         loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
@@ -456,7 +461,12 @@ impl CdpPage {
                 quiet_since = Instant::now();
             }
             if started.elapsed() >= timeout {
-                let why = self.net.as_ref().map(NetWatch::busy).unwrap_or_default();
+                let mut why = self.net.as_ref().map_or_else(String::new, |net| {
+                    net.busy(|url| self.driver.transport().brief(url))
+                });
+                if why.is_empty() && quiet >= timeout {
+                    why = " (its time is up before the quiet window can end)".to_owned();
+                }
                 return Err(PageError::TimedOut(
                     format!("network idle{why}"),
                     timeout.as_millis() as u64,
@@ -607,9 +617,10 @@ impl NetWatch {
         let url = url.unwrap_or_default();
         // The page holds what such an address names: nothing is asked for.
         if url.starts_with("data:") {
+            self.ended.remove(id);
             return self.inflight.len();
         }
-        self.last = crate::session::brief(url);
+        self.last = url.to_owned();
         if self.ended.remove(id) {
             return self.inflight.len() + 1;
         }
@@ -618,11 +629,14 @@ impl NetWatch {
     }
 
     /// What kept the page from going idle, as a clause.
-    fn busy(&self) -> String {
+    fn busy(&self, brief: impl Fn(&str) -> String) -> String {
         match self.inflight.values().next() {
-            Some(url) => format!(" ({} still open, {url} among them)", self.inflight.len()),
+            Some(url) => {
+                let open = self.inflight.len();
+                format!(" ({open} still open, {} among them)", brief(url))
+            }
             None if self.last.is_empty() => String::new(),
-            None => format!(" (the page kept asking, last for {})", self.last),
+            None => format!(" (the page kept asking, last for {})", brief(&self.last)),
         }
     }
 }

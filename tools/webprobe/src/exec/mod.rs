@@ -852,6 +852,7 @@ pub(crate) fn execute(
     // A deadline or a lease fault ends the wait it falls in, not the
     // step after it.
     driver.arm_cancel(crate::interrupt::lock(shared).cancel.clone());
+    driver.arm_redaction(redaction(secrets));
     let mut interp = Interp {
         shared,
         driver,
@@ -965,7 +966,9 @@ pub(crate) fn execute(
             None => backend_failure(error),
         });
     }
+    interp.driver.keep_files(interp.downloads.clone());
     let walked = interp.body(&program.body);
+    interp.saved_files();
     if walked.is_err() {
         // The run ends without a verdict, but the files it wrote are
         // still read back: a secret never stays on disk behind a failure,
@@ -1031,6 +1034,7 @@ pub(crate) fn execute_segment(
     // the driver's wait loops observe it within one poll slice.
     let cancel = crate::interrupt::lock(shared).cancel.clone();
     driver.arm_cancel(cancel);
+    driver.arm_redaction(redaction(secrets));
     // A session's commands each start from the default context: the
     // pointer the previous command left on a named context resets here,
     // so the next bare segment runs in the default context's page.
@@ -1135,7 +1139,9 @@ pub(crate) fn execute_segment(
             None => backend_failure(error),
         });
     }
+    interp.driver.keep_files(interp.downloads.clone());
     let walked = interp.body(&program.body);
+    interp.saved_files();
     interp.harvest(scope);
     scope.capture_seq = interp.capture_next;
     if walked.is_err() {
@@ -3574,8 +3580,8 @@ impl Interp<'_, '_> {
                 if late {
                     observed.push_str(OPENED_LATE);
                 }
-                // The page asked for something and was refused: what the
-                // action was for has likely not been done.
+                // The page asked for something and was refused, or began to
+                // save a file: not what the action's name says.
                 let refusal = self.driver.take_refused();
                 let asked = refusal.is_some();
                 observed.push_str(&refusal.unwrap_or_default());
@@ -3805,7 +3811,7 @@ impl Interp<'_, '_> {
                 return self.failed(error, &strict, detail, started);
             }
         }
-        let mut observed = format!("{} {}", answer.status, answer.url);
+        let mut observed = answered(&info, answer.status, &answer.url);
         if !answer.set_cookies.is_empty() {
             observed.push_str(&format!(" (+{} cookie(s))", answer.set_cookies.len()));
         }
@@ -4289,7 +4295,7 @@ impl Interp<'_, '_> {
         match read {
             Ok(answer) => {
                 let mut detail = detail;
-                detail.observed = Some(format!("{} {}", answer.status, answer.url));
+                detail.observed = Some(answered(&info, answer.status, &answer.url));
                 // As on `http`: the headers by lower-case name, and a
                 // body that parses as JSON field-addressable as `json`.
                 let json = serde_json::from_str::<serde_json::Value>(&answer.body)
@@ -4526,26 +4532,8 @@ impl Interp<'_, '_> {
                 let meta = self.driver.take_download_info();
                 match std::fs::read(&path) {
                     Ok(bytes) => {
-                        let rel = self
-                            .downloads
-                            .parent()
-                            .and_then(|tree| path.strip_prefix(tree).ok())
-                            .map_or_else(
-                                || shown.clone(),
-                                |rel| rel.to_string_lossy().into_owned(),
-                            );
-                        detail.artifacts.push(
-                            Artifact::new(
-                                ArtifactKind::Download,
-                                path.clone(),
-                                rel,
-                                crate::input::sha256(&bytes),
-                                bytes.len() as u64,
-                            )
-                            .with_download(
-                                webprobe_report::DownloadMeta::new(meta.url, meta.suggested_name),
-                            ),
-                        );
+                        let file = self.kept_file(&path, &bytes, meta.url, meta.suggested_name);
+                        detail.artifacts.push(file);
                     }
                     Err(error) => {
                         return Err(Failure::coded(
@@ -4583,6 +4571,60 @@ impl Interp<'_, '_> {
             }
             Err(error) => self.failed(error, &strict, detail, started),
         }
+    }
+
+    /// Files the run's pages saved in an attached browser with no
+    /// `download` step to take them: each one a record of its own.
+    fn saved_files(&mut self) {
+        for file in self.driver.settle_files() {
+            let mut detail = Detail::default();
+            detail.node = "download".to_owned();
+            detail.path = "page/saved-file".to_owned();
+            detail.class = Some(self.class.clone());
+            detail.started_ms = started_ms();
+            detail.observed = Some(match &file.kept {
+                Ok(path) => path.display().to_string(),
+                Err(why) => format!("{:?} is not among the run's files: {why}", file.name),
+            });
+            if let Ok(path) = &file.kept
+                && let Ok(bytes) = std::fs::read(path)
+            {
+                detail.artifacts.push(self.kept_file(
+                    path,
+                    &bytes,
+                    file.url.clone(),
+                    Some(file.name.clone()),
+                ));
+            }
+            let record = match file.kept {
+                Ok(_) => Record::new(Status::Ok, None),
+                Err(_) => Record::new(Status::Warn, None).with_code(Code::DownloadFailed),
+            };
+            self.record(record.with_detail(detail).reporting());
+        }
+    }
+
+    /// A file kept in the run's `downloads`, as an artifact.
+    fn kept_file(
+        &self,
+        path: &std::path::Path,
+        bytes: &[u8],
+        url: Option<String>,
+        name: Option<String>,
+    ) -> Artifact {
+        let rel = self
+            .downloads
+            .parent()
+            .and_then(|tree| path.strip_prefix(tree).ok())
+            .unwrap_or(path);
+        Artifact::new(
+            ArtifactKind::Download,
+            path.to_owned(),
+            rel.to_string_lossy().into_owned(),
+            crate::input::sha256(bytes),
+            bytes.len() as u64,
+        )
+        .with_download(webprobe_report::DownloadMeta::new(url, name))
     }
 
     /// `popup "name"`: the triggers run on the opener, the page they
@@ -7205,8 +7247,6 @@ impl Interp<'_, '_> {
         }
     }
 
-    /// Bind one name in the innermost scope, registering a secret with
-    /// the funnel when the binding is one.
     /// A `secret=#true` read that binds no name is as secret as one that
     /// does: its value joins the vault under the step's own name, and one
     /// too short for the vault is not shown.
@@ -7222,6 +7262,8 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// Bind one name in the innermost scope, registering a secret with
+    /// the funnel when the binding is one.
     fn bind(&mut self, name: &str, value: Val, source: Option<SecretSource>) {
         if let Some(source) = source {
             self.vault.bind(name, source, &value.render());
@@ -8191,6 +8233,30 @@ fn capture_of(step: &Step) -> Option<&str> {
         | Step::Provider { capture, .. } => capture.as_deref(),
         Step::Fetch { into, .. } => Some(into.as_str()),
         _ => None,
+    }
+}
+
+/// What takes the run's secrets out of a text; one it can't vouch for
+/// goes whole.
+fn redaction(secrets: &SecretVault) -> webprobe_driver::transport::Redact {
+    let vault = secrets.clone();
+    std::sync::Arc::new(move |text: &mut String| {
+        if vault.redact(text).is_err() {
+            text.clear();
+        }
+    })
+}
+
+/// What an answer says of itself: its address is a part of it, and as
+/// secret.
+fn answered(info: &Info, status: impl std::fmt::Display, url: &str) -> String {
+    if info.secret {
+        format!(
+            "{status} «secret:{}»",
+            info.capture.as_deref().unwrap_or(&info.name)
+        )
+    } else {
+        format!("{status} {url}")
     }
 }
 

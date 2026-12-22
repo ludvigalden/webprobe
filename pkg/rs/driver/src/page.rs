@@ -354,6 +354,8 @@ pub trait BrowserDriver {
     /// within one poll slice of the trip. A one-shot run never arms
     /// it, so its waits answer only their own deadlines.
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel);
+    /// Take the run's secrets out of a page's words before they are cut.
+    fn arm_redaction(&mut self, _redact: crate::transport::Redact) {}
     /// Open the run's next browser context: the jar and the pages of
     /// the block that follows belong to it. One context at a time —
     /// a context opened while another is live is refused.
@@ -724,6 +726,13 @@ pub trait BrowserDriver {
     ) -> Result<Option<crate::context::RequestRecord>, PageError>;
     /// Begin watching for a download into `dir` on the current page.
     fn arm_download(&mut self, dir: std::path::PathBuf) -> Result<(), PageError>;
+    /// Where files go that a page saves in an attached browser.
+    fn keep_files(&mut self, _dir: std::path::PathBuf) {}
+    /// Those files, once none is still coming, but for the ones a
+    /// `download` took.
+    fn settle_files(&mut self) -> Vec<crate::files::SavedFile> {
+        Vec::new()
+    }
     /// The download that began after the arm: its file, once complete.
     fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError>;
     /// Arm a `popup` block on the current page: the page the triggers
@@ -1801,7 +1810,7 @@ impl CdpPage {
              (P(h,'id')?'#'+P(h,'id'):c.length?'.'+c[0]:'');};\
              const w=P(e,'ownerDocument').defaultView,g=globalThis;\
              if(g.wpDown)g.wpDown.off();\
-             const heard=v=>{const path=v.composedPath(),h=path[0];\
+             const heard=v=>{if(!v.isTrusted||g.wpDown.seen)return;g.wpDown.seen=1;const path=v.composedPath(),h=path[0];\
              let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
              if(!path.includes(e)&&!up&&h.nodeType===1&&!own(h))g.wpDown.got=name(h);};\
              g.wpDown={off:()=>w.removeEventListener('mousedown',heard,true)};\
@@ -2437,6 +2446,10 @@ fn list_row_of(row: &Json) -> Vec<Option<String>> {
 }
 
 impl BrowserDriver for CdpPage {
+    fn arm_redaction(&mut self, redact: crate::transport::Redact) {
+        self.driver.transport().redact_with(redact);
+    }
+
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
         self.cancel = cancel;
     }
@@ -2541,6 +2554,17 @@ impl BrowserDriver for CdpPage {
         self.net = None;
         self.net_error = None;
         self.responses = None;
+        // An attached browser tells no more of a file its page asked for
+        // once the page is gone, and the last page of a context the run
+        // made takes the context's downloads with it.
+        if let Some(owned) = self.driver.owned()
+            && let Some(page) = self.session.as_ref()
+        {
+            let apart = self.context().is_some_and(|context| context.id.is_some());
+            let cancel = self.cancel.clone();
+            let files = owned.files();
+            files.wait(&owned, Some(&page.session_id), apart, || !cancel.tripped());
+        }
         // The HAR recorder is run-wide: a page closing never drops it.
         if let Some(session) = self.session.take() {
             self.driver.close_target(&session)?;
@@ -3754,6 +3778,14 @@ impl BrowserDriver for CdpPage {
 
     fn arm_download(&mut self, dir: std::path::PathBuf) -> Result<(), PageError> {
         self.arm_download_impl(dir)
+    }
+
+    fn keep_files(&mut self, dir: std::path::PathBuf) {
+        self.keep_files_impl(dir);
+    }
+
+    fn settle_files(&mut self) -> Vec<crate::files::SavedFile> {
+        self.settle_files_impl()
     }
 
     fn take_download(&mut self, timeout: Duration) -> Result<std::path::PathBuf, PageError> {

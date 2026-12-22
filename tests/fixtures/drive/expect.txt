@@ -29,7 +29,9 @@ solver-webdriver-marker          class=full mode=solver-webdriver
 # browser stays up, and no file a run writes holds the cookie.
 attach-run                       class=full mode=attach-run
 attach-signal                    class=full mode=attach-signal
-attach-kept-out                  class=full mode=attach-kept-out
+attach-files                     class=full mode=attach-files
+attach-files-late                class=full mode=attach-files-late
+attach-cookie-names              class=full mode=attach-cookie-names
 attach-session                   class=full mode=attach-session
 attach-left                      class=full mode=attach-left
 attach-refused                   class=full mode=attach-refused
@@ -1374,3 +1376,10 @@ exec-secret-unnamed-full mode=exec doc=secret-unnamed page=secret-unnamed.html c
 exec-select-other-by-full mode=exec doc=select-other-by page=select-other-by.html class=full exit=3 codes=locator-zero stdout=by=label
 exec-click-moved-full mode=exec doc=click-moved page=swapping.html class=full exit=0 stdout=got
 exec-click-moved-agent mode=exec doc=click-moved page=swapping.html class=full exit=0 format=agent stdout=got
+exec-idle-secret-light mode=exec doc=idle-secret page=asks-secret.html exit=3 codes=step-timeout args=--set,tok=lanternglow-part-by-part-of-a-long-one-0123456789 stdout=redacted secret=lanternglow-part
+exec-idle-short-light mode=exec doc=idle-short page=click-heard.html exit=3 codes=step-timeout stdout=quiet stdout-lacks=kept
+exec-idle-secret-full mode=exec doc=idle-secret page=asks-secret.html class=full exit=3 codes=step-timeout args=--set,tok=lanternglow-part-by-part-of-a-long-one-0123456789 stdout=redacted secret=lanternglow-part
+exec-idle-short-full mode=exec doc=idle-short page=click-heard.html class=full exit=3 codes=step-timeout stdout=quiet stdout-lacks=kept
+exec-click-heard-full mode=exec doc=click-heard page=click-heard.html class=full exit=0 stdout-lacks=got
+exec-response-secret-light mode=exec doc=response-secret page=response-secret.html exit=0 secret=lanternglow-answer
+exec-response-secret-full mode=exec doc=response-secret page=response-secret.html class=full exit=0 secret=lanternglow-answer

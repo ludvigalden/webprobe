@@ -1,0 +1,19 @@
+<!doctype html>
+<title>heard</title>
+<button id="own">own</button> <button id="twice">twice</button>
+<p id="other">other</p><p id="log"></p>
+<script>
+  const log = document.querySelector('#log')
+  const own = document.querySelector('#own')
+  const twice = document.querySelector('#twice')
+  own.onpointerdown = () =>
+    document.querySelector('#other').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+  own.onclick = () => (log.textContent += 'own ')
+  twice.onclick = () => {
+    log.textContent += 'twice '
+    const veil = document.createElement('div')
+    veil.id = 'veil'
+    veil.style.cssText = 'position:fixed;inset:0;background:#0003'
+    document.body.append(veil)
+  }
+</script>

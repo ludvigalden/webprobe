@@ -1,0 +1,14 @@
+// A page that makes a mousedown of its own, and one that covers the
+// target after its first click: the target got the click.
+probe "click-heard" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#own"
+        click "css=#twice" count=2
+        text "css=#log" as=log
+        expect "${log}" contains "own"
+        expect "${log}" contains "twice"
+    }
+}

@@ -15,6 +15,7 @@ use webprobe_lease::Class;
 
 use crate::Error;
 use crate::declare::Identity;
+use crate::files::Files;
 use crate::launch::{Driver, close_target_within};
 use crate::session::CALL_TIMEOUT;
 use crate::transport::{Event, Transport};
@@ -79,6 +80,9 @@ pub struct Owned {
     /// a run that ends meanwhile then knows of the target, or it is
     /// never made.
     ended: Arc<Mutex<bool>>,
+    files: Files,
+    /// The contexts the run made.
+    contexts: Arc<Mutex<Vec<String>>>,
 }
 
 struct Targets {
@@ -89,43 +93,6 @@ struct Targets {
     open: Vec<String>,
     /// Every one there has been: a popup outlives its opener.
     ever: BTreeSet<String>,
-}
-
-/// Cancel each download a page of the run starts: it would write into the
-/// person's own folder, under a name the site chooses. The next step says
-/// so. One thread serves the connection and ends with it.
-fn stop_downloads(transport: &Transport) {
-    let transport = transport.clone();
-    let begun = transport.subscribe("Page.downloadWillBegin");
-    std::thread::spawn(move || {
-        while let Ok(event) = begun.recv() {
-            let Some(page) = event.session_id.as_deref().filter(|id| transport.keeps(id)) else {
-                continue;
-            };
-            let said = |key: &str| event.params.get(key).and_then(Value::as_str);
-            let (Some(guid), name) = (said("guid"), said("suggestedFilename")) else {
-                continue;
-            };
-            let name = crate::session::brief(name.unwrap_or_default());
-            transport.refuse(
-                page,
-                format!(
-                    "; the page began a download of {name:?} into the browser's own folder, \
-                     which was cancelled"
-                ),
-            );
-            let info = transport.call("Target.getTargetInfo", json!({}), Some(page), RELEASE_CAP);
-            let mut params = json!({ "guid": guid });
-            if let Some(context) = info
-                .ok()
-                .as_ref()
-                .and_then(|info| info.pointer("/targetInfo/browserContextId"))
-            {
-                params["browserContextId"] = context.clone();
-            }
-            let _ = transport.call("Browser.cancelDownload", params, None, RELEASE_CAP);
-        }
-    });
 }
 
 /// Whether a script names the page's cookies. Not a sandbox: one that
@@ -159,9 +126,10 @@ impl Owned {
             None,
             RELEASE_CAP,
         )?;
-        stop_downloads(&transport);
-        Ok(Self {
-            transport,
+        let files = Files::default();
+        Files::follow(&transport)?;
+        let owned = Self {
+            transport: transport.clone(),
             endpoint,
             url: url.into(),
             targets: Arc::new(Mutex::new(Targets {
@@ -170,7 +138,74 @@ impl Owned {
                 ever: BTreeSet::new(),
             })),
             ended: Arc::default(),
-        })
+            files: files.clone(),
+            contexts: Arc::default(),
+        };
+        files.serve(owned.clone(), transport);
+        Ok(owned)
+    }
+
+    pub(crate) fn transport(&self) -> &Transport {
+        &self.transport
+    }
+
+    /// Whether a page of the run holds `frame`, at any depth: a frame of
+    /// another site is a target of its own, which names its parent.
+    pub(crate) fn holds_frame(&self, frame: &str) -> bool {
+        self.adopt_created();
+        if self.opened(frame) {
+            return true;
+        }
+        let all = json!({ "filter": [{}] });
+        let Ok(answer) = self
+            .transport
+            .call("Target.getTargets", all, None, RELEASE_CAP)
+        else {
+            return false;
+        };
+        let targets = answer.get("targetInfos").and_then(Value::as_array);
+        let targets = targets.map(Vec::as_slice).unwrap_or_default();
+        let text = |info: &Value, key: &str| info.get(key)?.as_str().map(str::to_owned);
+        let mut at = frame.to_owned();
+        // As deep as targets there are.
+        for _ in 0..targets.len() {
+            let info = targets
+                .iter()
+                .find(|info| text(info, "targetId").as_deref() == Some(&at));
+            let Some(up) = info
+                .and_then(|info| text(info, "parentId").or_else(|| text(info, "parentFrameId")))
+            else {
+                return false;
+            };
+            if self.opened(&up) {
+                return true;
+            }
+            at = up;
+        }
+        false
+    }
+
+    /// The files the run's pages save.
+    pub(crate) fn files(&self) -> &Files {
+        &self.files
+    }
+
+    /// Own a context the run made: its downloads are followed too.
+    pub(crate) fn add_context(&self, context: &str) -> Result<(), Error> {
+        self.files.follow_own(&self.transport, context)?;
+        let mut contexts = self.contexts.lock().unwrap_or_else(PoisonError::into_inner);
+        contexts.push(context.to_owned());
+        Ok(())
+    }
+
+    pub(crate) fn remove_context(&self, context: &str) {
+        let mut contexts = self.contexts.lock().unwrap_or_else(PoisonError::into_inner);
+        contexts.retain(|known| known != context);
+    }
+
+    pub(crate) fn contexts(&self) -> Vec<String> {
+        let contexts = self.contexts.lock().unwrap_or_else(PoisonError::into_inner);
+        contexts.clone()
     }
 
     /// Create a target with `make` and own it, unless the run has ended.
@@ -256,6 +291,7 @@ impl Owned {
     /// webprobe reads, is made once more for it.
     pub fn release(&self) {
         self.end();
+        let mut stopped = false;
         let mut again: Option<Transport> = None;
         // A page may open one more while the others close.
         for _ in 0..RELEASE_ROUNDS {
@@ -269,6 +305,10 @@ impl Owned {
             };
             self.adopt_created();
             self.adopt_listed(transport);
+            if !std::mem::replace(&mut stopped, true) {
+                self.files.stop(self, transport);
+                self.files.tidy();
+            }
             let targets = self.list().open.clone();
             if targets.is_empty() {
                 break;

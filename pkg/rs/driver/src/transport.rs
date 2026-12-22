@@ -91,6 +91,9 @@ enum Ended {
 }
 
 /// State the reader and every handle share.
+/// Takes secrets out of a text, in place.
+pub type Redact = Arc<dyn Fn(&mut String) + Send + Sync>;
+
 struct Shared {
     slots: Mutex<HashMap<u64, Sender<Reply>>>,
     subscribers: Mutex<Vec<Subscriber>>,
@@ -107,6 +110,8 @@ struct Shared {
     /// What each session's page asked for and was refused, as a clause of
     /// the next step's words.
     refused: Mutex<HashMap<String, String>>,
+    /// What takes the run's secrets out of a text.
+    redact: Mutex<Option<Redact>>,
     /// The sessions whose page lost its renderer.
     crashed: Mutex<BTreeSet<String>>,
 }
@@ -193,6 +198,7 @@ impl Transport {
             net: crate::netcount::NetCounter::default(),
             kept: Mutex::new(None),
             refused: Mutex::new(HashMap::new()),
+            redact: Mutex::new(None),
             crashed: Mutex::new(BTreeSet::new()),
         });
         let watched = Arc::clone(&shared);
@@ -312,6 +318,27 @@ impl Transport {
     pub(crate) fn keeps(&self, session: &str) -> bool {
         let kept = self.shared.kept.lock().unwrap();
         kept.as_ref().is_some_and(|kept| kept.contains(session))
+    }
+
+    /// Take the run's secrets out of what a page says with `redact`.
+    pub(crate) fn redact_with(&self, redact: Redact) {
+        *self.shared.redact.lock().unwrap() = Some(redact);
+    }
+
+    /// The start of what a page says, for a step to repeat: its secrets
+    /// are out before it is cut, since a part of one is not known again.
+    pub(crate) fn brief(&self, said: &str) -> String {
+        const SHOWN: usize = 80;
+        let mut said = said.to_owned();
+        let redact = self.shared.redact.lock().unwrap().clone();
+        if let Some(redact) = redact {
+            redact(&mut said);
+        }
+        let mut words: String = said.chars().take(SHOWN).collect();
+        if words.len() < said.len() {
+            words.push('…');
+        }
+        words
     }
 
     /// Keep what a page of `session` asked for and was refused.

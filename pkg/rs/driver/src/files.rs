@@ -1,0 +1,666 @@
+//! The files a run saves in a browser somebody else started. That
+//! browser keeps every download in its person's own folder, and webprobe
+//! leaves the setting alone: it follows the downloads its own pages
+//! begin, by the browser's word of where each one lies, and moves those
+//! files to the run once they are whole. A download the person begins is
+//! never read, moved or ended.
+
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::Error;
+use crate::attach::Owned;
+use crate::session::{Session, WORLD};
+use crate::transport::{Event, Transport};
+
+/// How long a call about a download may take.
+const CALL_CAP: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(30);
+/// How long the end of a page or of the run waits for the server to
+/// answer a click on a `download` link, and for a file to be whole.
+const ANSWER_GRACE: Duration = Duration::from_secs(30);
+const FILE_GRACE: Duration = Duration::from_secs(10);
+/// How many downloads are followed at once, the person's among them: a
+/// record of one ends with it.
+const FOLLOWED: usize = 256;
+
+/// The browser tells nothing of a click on a `download` link until the
+/// server answers, and nothing at all once the page is closed, though it
+/// saves the file: so the click itself is told, from webprobe's own world.
+/// Any other link is a navigation, which ends with its page.
+const TELL: &str = "wpSaves";
+const LISTEN: &str = "addEventListener('click',v=>{\
+     if(!(v instanceof MouseEvent))return;\
+     const a=v.composedPath().find(n=>n instanceof HTMLAnchorElement||n instanceof HTMLAreaElement);\
+     if(!a||!a.hasAttribute('download')||a.origin!==location.origin||!/^https?:$/.test(a.protocol))return;\
+     const u=a.href;wpSaves(JSON.stringify({u}));\
+     setTimeout(()=>{if(v.defaultPrevented)wpSaves(JSON.stringify({u,no:1}));});},true)";
+
+/// One file a page of the run saved, or why the run does not have it.
+#[derive(Clone, Debug)]
+pub struct SavedFile {
+    /// The name the site gave it.
+    pub name: String,
+    pub url: Option<String>,
+    pub kept: Result<PathBuf, String>,
+}
+
+/// A download that is asked for and has not begun.
+struct Asked {
+    order: u64,
+    page: String,
+    /// `None` for one that a `download` step awaited in vain: a link
+    /// outside the document is clicked unheard.
+    url: Option<String>,
+}
+
+#[derive(Clone)]
+struct Going {
+    order: u64,
+    guid: String,
+    name: String,
+    url: Option<String>,
+    /// The frame that began it: a page's main frame has the page's id.
+    frame: Option<String>,
+    /// A page the run is attached to began it, or a frame of one.
+    mine: bool,
+    /// The page itself has told of it, and not the browser alone.
+    told: bool,
+    begun: Instant,
+    /// The run has ended it.
+    ended: bool,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// Where the run keeps its files.
+    kept: Option<PathBuf>,
+    /// The place in the order they were asked for of the next one.
+    next: u64,
+    asked: VecDeque<Asked>,
+    /// The frames on their way to another page, and how.
+    leaving: HashMap<String, Leaving>,
+    /// Addresses that began before their click was told.
+    early: VecDeque<String>,
+    going: VecDeque<Going>,
+    done: VecDeque<(u64, SavedFile)>,
+    /// A `download` step waits, and tells of the file itself.
+    awaited: bool,
+}
+
+/// Where a frame's navigation stands before its page is there: a file it
+/// turns out to be is the navigation's, not a `download` link's.
+#[derive(Clone, Copy, PartialEq)]
+enum Leaving {
+    /// A link, a form or a script asked for it.
+    Requested,
+    Started,
+    /// Nothing in the page did: a step's own `goto`, or a `download` link
+    /// that was sent on to another site.
+    Unasked,
+}
+
+/// The part of an address that names its site.
+fn origin(url: &str) -> &str {
+    let host = url.find("://").map_or(0, |at| at + 3);
+    let end = url[host..].find(['/', '?', '#']);
+    end.map_or(url, |end| &url[..host + end])
+}
+
+impl Inner {
+    fn order(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+
+    /// The place of a download that a page of the run begins now: its
+    /// click's, where that was told. A redirect changes the address; the
+    /// oldest click it can come from then stands for it.
+    fn begin(&mut self, url: Option<&str>, frame: Option<&str>) -> u64 {
+        let asked = |fits: &dyn Fn(&str) -> bool| {
+            let mut asked = self.asked.iter();
+            asked.position(|asked| asked.url.as_deref().is_some_and(fits))
+        };
+        let own = asked(&|asked| Some(asked) == url);
+        let leaving = frame.and_then(|frame| self.leaving.get(frame).copied());
+        let site = origin(url.unwrap_or_default());
+        let (at, left) = match leaving {
+            _ if own.is_some() => (own, false),
+            Some(Leaving::Requested | Leaving::Started) => (None, true),
+            Some(Leaving::Unasked) => match asked(&|asked| origin(asked) != site) {
+                None if !self.asked.is_empty() => (Some(0), false),
+                sent_on => (sent_on, true),
+            },
+            None => ((!self.asked.is_empty()).then_some(0), false),
+        };
+        if let Some(frame) = frame.filter(|_| left) {
+            self.leaving.remove(frame);
+        }
+        if let Some(asked) = at.and_then(|at| self.asked.remove(at)) {
+            return asked.order;
+        }
+        if let Some(url) = url.filter(|_| !left) {
+            self.early.push_back(url.to_owned());
+            if self.early.len() > FOLLOWED {
+                self.early.pop_front();
+            }
+        }
+        self.order()
+    }
+}
+
+/// The files of the run's pages, shared by every handle on the browser.
+#[derive(Clone, Default)]
+pub(crate) struct Files {
+    inner: Arc<Mutex<Inner>>,
+    events: Arc<Mutex<Option<Receiver<Event>>>>,
+}
+
+impl Files {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Have the browser tell of its own context's downloads, and leave
+    /// where they go as the person set it.
+    pub(crate) fn follow(transport: &Transport) -> Result<(), Error> {
+        let params = json!({ "behavior": "default", "eventsEnabled": true });
+        transport.call("Browser.setDownloadBehavior", params, None, CALL_CAP)?;
+        Ok(())
+    }
+
+    /// The same of a context the run made. The browser drops a download
+    /// there unless it is given a folder: one of the run's.
+    pub(crate) fn follow_own(&self, transport: &Transport, context: &str) -> Result<(), Error> {
+        let Some(dir) = self.arriving() else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| Error::Protocol(format!("{}: {error}", dir.display())))?;
+        let params = json!({
+            "behavior": "allowAndName",
+            "downloadPath": dir,
+            "eventsEnabled": true,
+            "browserContextId": context,
+        });
+        transport.call("Browser.setDownloadBehavior", params, None, CALL_CAP)?;
+        Ok(())
+    }
+
+    /// The folder such files arrive in, beside the one they are kept in.
+    fn arriving(&self) -> Option<PathBuf> {
+        let kept = self.lock().kept.clone()?;
+        Some(kept.with_file_name(".arriving").join("attached"))
+    }
+
+    /// Remove that folder once nothing is in it.
+    pub(crate) fn tidy(&self) {
+        if let Some(dir) = self.arriving()
+            && std::fs::remove_dir(&dir).is_ok()
+            && let Some(root) = dir.parent()
+        {
+            let _ = std::fs::remove_dir(root);
+        }
+    }
+
+    /// Hear the clicks of a page of the run that ask for a file.
+    pub(crate) fn listen(session: &Session) -> Result<(), Error> {
+        session.call(
+            "Runtime.addBinding",
+            json!({ "name": TELL, "executionContextName": WORLD }),
+        )?;
+        session.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": LISTEN, "worldName": WORLD }),
+        )?;
+        Ok(())
+    }
+
+    /// Start the one thread that serves the connection and ends with it.
+    pub(crate) fn serve(&self, owned: Owned, transport: Transport) {
+        let events = transport.subscribe_all(&[
+            "Runtime.bindingCalled",
+            "Page.frameRequestedNavigation",
+            "Page.frameStartedNavigating",
+            "Page.frameNavigated",
+            "Page.downloadWillBegin",
+            "Browser.downloadWillBegin",
+            "Browser.downloadProgress",
+        ]);
+        *self.events() = Some(events);
+        let files = self.clone();
+        std::thread::spawn(move || {
+            while files.read(&owned, &transport) {
+                std::thread::sleep(POLL);
+            }
+        });
+    }
+
+    fn events(&self) -> MutexGuard<'_, Option<Receiver<Event>>> {
+        self.events.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Take in every event there is; `false` once no more can come.
+    fn read(&self, owned: &Owned, transport: &Transport) -> bool {
+        let events = self.events();
+        let Some(inbox) = events.as_ref() else {
+            return false;
+        };
+        loop {
+            match inbox.try_recv() {
+                Ok(event) => self.hear(owned, transport, &event),
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+    }
+
+    /// Take in what the browser had to tell until now: its answer to one
+    /// more question comes behind all of it.
+    fn catch_up(&self, owned: &Owned) {
+        let transport = owned.transport();
+        let _ = transport.call("Browser.getVersion", json!({}), None, CALL_CAP);
+        self.read(owned, transport);
+    }
+
+    fn hear(&self, owned: &Owned, transport: &Transport, event: &Event) {
+        let page = event.session_id.as_deref();
+        // Another page this connection hears of is not the run's.
+        if page.is_some_and(|page| !transport.keeps(page)) {
+            return;
+        }
+        match event.method.as_str() {
+            "Runtime.bindingCalled" => {
+                if let Some(page) = page {
+                    self.hear_click(page, &event.params);
+                }
+            }
+            "Browser.downloadProgress" => self.hear_end(owned, &event.params),
+            method if method.starts_with("Page.frame") => self.hear_leaving(method, &event.params),
+            _ => self.hear_begin(owned, transport, page, &event.params),
+        }
+    }
+
+    fn hear_leaving(&self, method: &str, params: &Value) {
+        let said = |at: &str| params.pointer(at).and_then(Value::as_str);
+        let Some(frame) = said("/frameId").or_else(|| said("/frame/id")) else {
+            return;
+        };
+        let mut inner = self.lock();
+        let next = match method {
+            "Page.frameRequestedNavigation" if said("/disposition") == Some("currentTab") => {
+                Leaving::Requested
+            }
+            "Page.frameStartedNavigating" => match inner.leaving.get(frame) {
+                Some(Leaving::Requested) => Leaving::Started,
+                _ => Leaving::Unasked,
+            },
+            "Page.frameNavigated" => {
+                inner.leaving.remove(frame);
+                return;
+            }
+            _ => return,
+        };
+        if inner.leaving.len() < FOLLOWED || inner.leaving.contains_key(frame) {
+            inner.leaving.insert(frame.to_owned(), next);
+        }
+    }
+
+    fn hear_click(&self, page: &str, params: &Value) {
+        let said = |key: &str| params.get(key).and_then(Value::as_str);
+        if said("name") != Some(TELL) {
+            return;
+        }
+        let told = said("payload").and_then(|told| serde_json::from_str::<Value>(told).ok());
+        let Some(told) = told else {
+            return;
+        };
+        let Some(url) = told.get("u").and_then(Value::as_str) else {
+            return;
+        };
+        let mut inner = self.lock();
+        if told.get("no").is_some() {
+            // The page did something else with the click.
+            let at = inner
+                .asked
+                .iter()
+                .rposition(|asked| asked.page == page && asked.url.as_deref() == Some(url));
+            if let Some(at) = at {
+                inner.asked.remove(at);
+            }
+            return;
+        }
+        if let Some(at) = inner.early.iter().position(|early| early == url) {
+            inner.early.remove(at);
+            return;
+        }
+        if inner.asked.len() < FOLLOWED {
+            let order = inner.order();
+            inner.asked.push_back(Asked {
+                order,
+                page: page.to_owned(),
+                url: Some(url.to_owned()),
+            });
+        }
+    }
+
+    fn hear_begin(&self, owned: &Owned, transport: &Transport, page: Option<&str>, params: &Value) {
+        let said = |key: &str| params.get(key).and_then(Value::as_str);
+        let Some(guid) = said("guid") else {
+            return;
+        };
+        let name = said("suggestedFilename").unwrap_or("download").to_owned();
+        // A frame of another site speaks for no page of its own here.
+        let mine = page.is_some() || said("frameId").is_some_and(|frame| owned.holds_frame(frame));
+        let clause = page.map(|page| {
+            let name = transport.brief(&name);
+            let clause = format!("; the page began a download of {name:?}, which the run keeps");
+            (page, clause)
+        });
+        let mut inner = self.lock();
+        if let Some((page, clause)) = clause.filter(|_| !inner.awaited) {
+            transport.refuse(page, clause);
+        }
+        if let Some(at) = inner.going.iter().position(|known| known.guid == guid) {
+            if page.is_some() && !inner.going[at].told {
+                let order = inner.begin(said("url"), said("frameId"));
+                inner.going[at].order = order;
+                inner.going[at].told = true;
+                inner.going[at].mine = true;
+            }
+            return;
+        }
+        if inner.going.len() >= FOLLOWED {
+            // The person's go first: the run's are to be moved.
+            let at = inner.going.iter().position(|known| !known.mine);
+            inner.going.remove(at.unwrap_or_default());
+        }
+        let order = if page.is_some() {
+            inner.begin(said("url"), said("frameId"))
+        } else {
+            inner.order()
+        };
+        inner.going.push_back(Going {
+            order,
+            guid: guid.to_owned(),
+            name,
+            url: said("url").map(str::to_owned),
+            frame: said("frameId").map(str::to_owned),
+            mine,
+            told: page.is_some(),
+            begun: Instant::now(),
+            ended: false,
+        });
+    }
+
+    fn hear_end(&self, owned: &Owned, params: &Value) {
+        let said = |key: &str| params.get(key).and_then(Value::as_str);
+        let state = said("state").unwrap_or_default();
+        if !matches!(state, "completed" | "canceled") {
+            return;
+        }
+        let (file, dir) = {
+            let inner = self.lock();
+            let file = inner
+                .going
+                .iter()
+                .find(|known| Some(known.guid.as_str()) == said("guid"));
+            let Some(file) = file else {
+                return;
+            };
+            (file.clone(), inner.kept.clone())
+        };
+        // It is moved with nothing locked: another disk takes time.
+        let kept = ours(owned, &file).then(|| match (state, said("filePath"), dir) {
+            ("canceled", ..) if file.ended => {
+                Err("it was not whole in time, and was ended".to_owned())
+            }
+            ("canceled", ..) => Err("the transfer broke off".to_owned()),
+            (_, Some(path), Some(dir)) => {
+                let path = Path::new(path);
+                keep_in(&dir, path, &crate::context::file_name(&file.name)).map_err(|error| {
+                    format!("it could not be moved from {}: {error}", path.display())
+                })
+            }
+            (_, Some(path), None) => Err(format!("it lies at {path}")),
+            (_, None, _) => {
+                Err("the browser did not say where it lies: look in its download folder".to_owned())
+            }
+        });
+        let mut inner = self.lock();
+        inner.going.retain(|known| known.guid != file.guid);
+        if let Some(kept) = kept {
+            let saved = SavedFile {
+                name: file.name,
+                url: file.url,
+                kept,
+            };
+            inner.done.push_back((file.order, saved));
+        }
+    }
+
+    /// Where the run's files go from here on.
+    pub(crate) fn keep(&self, dir: PathBuf) {
+        self.lock().kept = Some(dir);
+    }
+
+    /// A `download` step begins: what is asked for from here on is its.
+    pub(crate) fn mark(&self, owned: &Owned) -> u64 {
+        self.catch_up(owned);
+        let mut inner = self.lock();
+        inner.awaited = true;
+        inner.next + 1
+    }
+
+    /// The step ends; `vain` names the page whose file never began.
+    pub(crate) fn unmark(&self, vain: Option<&str>) {
+        let mut inner = self.lock();
+        inner.awaited = false;
+        if let Some(page) = vain {
+            let order = inner.order();
+            inner.asked.push_back(Asked {
+                order,
+                page: page.to_owned(),
+                url: None,
+            });
+        }
+    }
+
+    /// The first file asked for since `mark`, once its end is known.
+    pub(crate) fn since(&self, owned: &Owned, mark: u64) -> Option<SavedFile> {
+        owned.adopt_created();
+        let mut inner = self.lock();
+        let done = inner.done.iter().enumerate();
+        let (at, order) = done
+            .filter(|(_, (order, _))| *order >= mark)
+            .map(|(at, (order, _))| (at, *order))
+            .min_by_key(|(_, order)| *order)?;
+        let before = inner
+            .going
+            .iter()
+            .any(|file| (mark..order).contains(&file.order) && ours(owned, file));
+        if before {
+            return None;
+        }
+        inner.done.remove(at).map(|(_, file)| file)
+    }
+
+    /// Whether a file asked for since `mark` is still to come.
+    pub(crate) fn coming(&self, owned: &Owned, mark: u64) -> bool {
+        owned.adopt_created();
+        let inner = self.lock();
+        inner.asked.iter().any(|asked| asked.order >= mark)
+            || inner
+                .going
+                .iter()
+                .any(|file| file.order >= mark && ours(owned, file))
+    }
+
+    /// Every file whose end is known, in the order they were asked for.
+    pub(crate) fn all(&self) -> Vec<SavedFile> {
+        let mut done: Vec<(u64, SavedFile)> = self.lock().done.drain(..).collect();
+        done.sort_by_key(|(order, _)| *order);
+        done.into_iter().map(|(_, file)| file).collect()
+    }
+
+    /// Wait until each file that `page` (or any, for `None`) asked for has
+    /// begun, and with `whole` until each is whole, as long as each is
+    /// given and while `go` holds. One the server has still not answered is
+    /// given up, and said to be.
+    pub(crate) fn wait(
+        &self,
+        owned: &Owned,
+        page: Option<&str>,
+        whole: bool,
+        go: impl Fn() -> bool,
+    ) {
+        self.catch_up(owned);
+        owned.adopt_created();
+        let started = Instant::now();
+        let of = |asked: &Asked| page.is_none_or(|page| asked.page == page);
+        loop {
+            let waits = {
+                let inner = self.lock();
+                let grace = |asked: &Asked| {
+                    if asked.url.is_some() {
+                        ANSWER_GRACE
+                    } else {
+                        FILE_GRACE
+                    }
+                };
+                inner
+                    .asked
+                    .iter()
+                    .any(|asked| of(asked) && started.elapsed() < grace(asked))
+                    || whole
+                        && inner.going.iter().any(|file| {
+                            let from = file.begun.max(started);
+                            from.elapsed() < FILE_GRACE && ours(owned, file)
+                        })
+            };
+            if !waits || !go() {
+                break;
+            }
+            std::thread::sleep(POLL);
+        }
+        let mut inner = self.lock();
+        let (given_up, asked) = std::mem::take(&mut inner.asked).into_iter().partition(of);
+        inner.asked = asked;
+        let given_up: VecDeque<Asked> = given_up;
+        for asked in given_up {
+            if let Some(url) = asked.url {
+                let name = url.split(['?', '#']).next().unwrap_or_default();
+                let name = name.rsplit('/').next().unwrap_or_default().to_owned();
+                let why = "the server had not answered when the run went on; the browser may still \
+                           save it in its own download folder";
+                let file = SavedFile {
+                    name,
+                    url: Some(url),
+                    kept: Err(why.to_owned()),
+                };
+                inner.done.push_back((asked.order, file));
+            }
+        }
+    }
+
+    /// End every download of the run's that is still coming, so that
+    /// nothing of it grows in the person's folder; one that is whole
+    /// before it could be ended is moved like any other. `transport` is
+    /// another than the one listened to where that one has ended.
+    pub(crate) fn stop(&self, owned: &Owned, transport: &Transport) {
+        let hears = owned.transport().dead().is_none();
+        if hears {
+            self.catch_up(owned);
+        }
+        owned.adopt_created();
+        let ending: Vec<Going> = {
+            let mut inner = self.lock();
+            let mine = inner.going.iter_mut().filter(|file| ours(owned, file));
+            mine.map(|file| {
+                file.ended = true;
+                file.clone()
+            })
+            .collect()
+        };
+        for file in &ending {
+            // Which context it is of is not told: the browser refuses an
+            // id that context does not have.
+            let contexts = std::iter::once(None).chain(owned.contexts().into_iter().map(Some));
+            for context in contexts {
+                let mut params = json!({ "guid": file.guid });
+                if let Some(context) = context {
+                    params["browserContextId"] = json!(context);
+                }
+                let _ = transport.call("Browser.cancelDownload", params, None, CALL_CAP);
+            }
+        }
+        let until = Instant::now() + CALL_CAP;
+        let left = |inner: &Inner| inner.going.iter().any(|file| file.ended);
+        while hears && Instant::now() < until && left(&self.lock()) {
+            self.catch_up(owned);
+            std::thread::sleep(POLL);
+        }
+        let mut inner = self.lock();
+        let (ended, going) = std::mem::take(&mut inner.going)
+            .into_iter()
+            .partition(|file| file.ended);
+        inner.going = going;
+        let ended: VecDeque<Going> = ended;
+        for file in ended {
+            let why = "it was ended, and the browser did not say so: look in its download folder";
+            let saved = SavedFile {
+                name: file.name,
+                url: file.url,
+                kept: Err(why.to_owned()),
+            };
+            inner.done.push_back((file.order, saved));
+        }
+    }
+}
+
+/// Whether a page of the run began it, one its pages opened included.
+fn ours(owned: &Owned, file: &Going) -> bool {
+    file.mine
+        || file
+            .frame
+            .as_deref()
+            .is_some_and(|frame| owned.opened(frame))
+}
+
+/// Move a whole file into `dir`, under a name nothing there has:
+/// `report.pdf`, then `report (1).pdf`. A file on another disk is copied
+/// under a name of its own until it is whole, and then removed.
+pub(crate) fn keep_in(dir: &Path, file: &Path, name: &str) -> std::io::Result<PathBuf> {
+    if !std::fs::symlink_metadata(file)?.is_file() {
+        return Err(std::io::Error::other("it is no ordinary file"));
+    }
+    let (stem, end) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    std::fs::create_dir_all(dir)?;
+    let mut kept = dir.join(name);
+    let mut more = 0;
+    while std::fs::symlink_metadata(&kept).is_ok() {
+        more += 1;
+        kept = dir.join(format!("{stem} ({more}){end}"));
+    }
+    match std::fs::rename(file, &kept) {
+        Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {
+            let part = dir.join(format!(".{}.part", std::process::id()));
+            let copied = std::fs::copy(file, &part).and_then(|_| std::fs::rename(&part, &kept));
+            if let Err(error) = copied {
+                let _ = std::fs::remove_file(&part);
+                return Err(error);
+            }
+            std::fs::remove_file(file)?;
+        }
+        other => other?,
+    }
+    Ok(kept)
+}

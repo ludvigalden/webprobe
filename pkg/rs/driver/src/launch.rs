@@ -465,7 +465,11 @@ impl Driver {
             None => create(false)?,
         };
         self.own(&target);
-        crate::session::attach_existing(&self.transport, &target, self.class)
+        let session = crate::session::attach_existing(&self.transport, &target, self.class)?;
+        if self.owned.is_some() {
+            crate::files::Files::listen(&session)?;
+        }
+        Ok(session)
     }
 
     /// Count a target the browser opened on its own (a popup webprobe
@@ -524,11 +528,19 @@ impl Driver {
                 Error::Protocol("Target.createBrowserContext named no browser context".to_owned())
             })?;
         self.contexts.push(context.clone());
+        if let Some(owned) = &self.owned {
+            owned.add_context(&context)?;
+        }
         Ok(context)
     }
 
     /// Dispose a browser context; its targets end with it.
     pub fn dispose_context(&mut self, context: &str) -> Result<(), Error> {
+        if let Some(owned) = &self.owned {
+            // Its downloads end with it: a file still coming is given time.
+            owned.files().wait(owned, None, true, || true);
+            owned.remove_context(context);
+        }
         let params = serde_json::to_value(&crate::protocol::target::DisposeBrowserContextParams {
             browser_context_id: context.to_owned(),
         })

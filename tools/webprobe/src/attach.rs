@@ -114,9 +114,6 @@ fn refusal(step: &Step) -> Option<&'static str> {
             "is sent by webprobe with the browser's cookies, so the site would see one sign-in \
              from two clients",
         ),
-        Step::Download { .. } => {
-            Some("would change where the browser saves every download of its profile")
-        }
         // A tab opened this way names no opener, so nothing tells it from
         // one the person opened.
         Step::Click {

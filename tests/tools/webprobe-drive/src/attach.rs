@@ -21,8 +21,12 @@ use crate::{Browser, browsers_home, live_of, run_record, spawn_live};
 
 /// The person's session cookie: no byte a run writes may hold it.
 const COOKIE: &str = "PERSON-SESSION-COOKIE-0001";
+/// The person's own download folder, under the case's.
+const FILES: &str = "Downloads";
 const CALL: Duration = Duration::from_secs(10);
 const UP: Duration = Duration::from_secs(30);
+/// The same for what a run does, which may first wait for its turn.
+const TURN: Duration = Duration::from_secs(150);
 /// The permission `--attach` needs beside it.
 const ALLOW: &str = "WEBPROBE_ALLOW_ATTACH";
 
@@ -87,13 +91,28 @@ fn answer(mut stream: TcpStream) {
     } else {
         "anonymous"
     };
-    // A file, sent slowly.
-    if text.starts_with("GET /file") {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
-                    Content-Disposition: attachment; filename=\"report.bin\"\r\n\
-                    Content-Length: 3000\r\nConnection: close\r\n\r\n";
+    // A file, sent slowly: `/file`, or `/file/NAME/SECONDS-TO-ANSWER/PARTS`,
+    // a part a second.
+    if let Some(asked) = text.strip_prefix("GET /file") {
+        let asked = asked.split(' ').next().unwrap_or_default();
+        let mut asked = asked.split('/').skip(1);
+        let name = asked.next().unwrap_or("report.bin");
+        let mut number = |or| {
+            asked
+                .next()
+                .and_then(|text| text.parse().ok())
+                .unwrap_or(or)
+        };
+        let (wait, parts) = (number(0), number(3));
+        thread::sleep(Duration::from_secs(wait));
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"{name}\"\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            parts * 1000
+        );
         let _ = stream.write_all(head.as_bytes());
-        for _ in 0..3 {
+        for _ in 0..parts {
             if stream.write_all(&[b'x'; 1000]).is_err() {
                 return;
             }
@@ -113,6 +132,7 @@ fn answer(mut stream: TcpStream) {
         );
         return;
     }
+    let port = stream.local_addr().map_or(0, |at| at.port());
     let set = if text.starts_with("GET /login") {
         format!("Set-Cookie: sid={COOKIE}; Path=/; HttpOnly\r\n")
     } else {
@@ -123,7 +143,15 @@ fn answer(mut stream: TcpStream) {
          <script>const later=(to,how)=>setTimeout(()=>window.open(to,'_blank',how||''),700)</script>\
          <button id=\"open\" onclick=\"later('/opened')\">open</button>\
          <button id=\"bare\" onclick=\"later('/bare','noopener')\">bare</button>\
-         <a id=\"file\" href=\"/file\">file</a>"
+         <a id=\"file\" href=\"/file\">file</a>\
+         <a id=\"late\" download href=\"/file/late.bin/3/1\">late</a>\
+         <a id=\"mid\" download href=\"/file/mid.bin/0/2\">mid</a>\
+         <a id=\"own\" download href=\"/file/own.bin/1/3\">own</a>\
+         <a id=\"sent\" download href=\"/to?/file/sent.bin/1/1\">sent</a>\
+         <a id=\"away\" download href=\"/to?http://localhost:{port}/file/away.bin/1/1\">away</a>\
+         <a id=\"endless\" download href=\"/file/endless.bin/0/60\">endless</a>\
+         <a id=\"kept\" download href=\"/file/never.bin/0/1\" \
+            onclick=\"event.preventDefault()\">kept</a>"
     );
     let _ = stream.write_all(
         format!(
@@ -148,7 +176,10 @@ impl Person {
     fn start(browser: &Browser, dir: &Path, site: &Site) -> Result<Self, String> {
         let profile = dir.join("person");
         fs::create_dir_all(&profile).map_err(|e| e.to_string())?;
+        // The folder its downloads go to, as for any person.
+        fs::create_dir_all(dir.join(FILES)).map_err(|e| e.to_string())?;
         let mut child = Command::new(&browser.binary)
+            .env("HOME", dir)
             .args([
                 "--headless=new",
                 "--no-sandbox",
@@ -221,6 +252,30 @@ impl Person {
         self.until(|person| Ok(person.pages()?.iter().any(|(_, url)| url.ends_with(path))))
     }
 
+    /// The person clicks the first `selector` of the signed-in tab.
+    fn click(&self, selector: &str) -> Result<(), String> {
+        let session = text(
+            &self.call(
+                "Target.attachToTarget",
+                json!({ "targetId": self.tab, "flatten": true }),
+            )?,
+            "/sessionId",
+        )?;
+        self.transport
+            .call(
+                "Runtime.evaluate",
+                json!({
+                    "expression": format!("document.querySelector('{selector}').click()"),
+                    "userGesture": true,
+                }),
+                Some(&session),
+                CALL,
+            )
+            .map_err(|e| format!("the person's click: {e}"))?;
+        self.call("Target.detachFromTarget", json!({ "sessionId": session }))
+            .map(|_| ())
+    }
+
     /// Every page open, by target id and address.
     fn pages(&self) -> Result<BTreeSet<(String, String)>, String> {
         let targets = self.call("Target.getTargets", json!({}))?;
@@ -246,7 +301,7 @@ impl Person {
     fn until(&self, holds: impl Fn(&Self) -> Result<bool, String>) -> Result<(), String> {
         let started = Instant::now();
         while !holds(self)? {
-            if started.elapsed() > UP {
+            if started.elapsed() > TURN {
                 return Err("the person's browser never got there".to_owned());
             }
             thread::sleep(Duration::from_millis(50));
@@ -465,39 +520,185 @@ pub(super) fn run(binary: &str, browser: &Browser, dir: &Path) -> Result<(), Str
     Ok(())
 }
 
-/// What a page or a script tries in the person's browser and must not
-/// get: a file in their folder, which the step tells of, and their
-/// cookies by a name that a variable or a file brings.
-pub(super) fn kept_out(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+/// The names in a folder, in order.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+/// The folder of the one run there has been.
+fn run_folder(state: &Path) -> Result<PathBuf, String> {
+    let runs = state.join("webprobe").join("runs");
+    match names(&runs).as_slice() {
+        [run] => Ok(runs.join(run)),
+        other => Err(format!("the runs are {other:?}")),
+    }
+}
+
+/// The files a run's pages save end up with the run, by a `download` step
+/// and without one, from the browser's own context and from another; what
+/// the person downloads meanwhile stays in their folder.
+pub(super) fn files(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
     let site = Site::serve()?;
     let mut person = Person::start(browser, dir, &site)?;
-    let folder = dir.join("person-files");
-    fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    person.call(
-        "Browser.setDownloadBehavior",
-        json!({ "behavior": "allow", "downloadPath": folder.display().to_string() }),
-    )?;
+    let folder = dir.join(FILES);
     let tool = Tool {
         binary,
         state: dir.join("state"),
     };
     let endpoint = person.endpoint.clone();
     let before = person.state()?;
-    let attach = ["--attach", endpoint.as_str()];
-    let steps = format!("click \"css=#file\"\n {SIGNED_IN}");
-    let (exit, said) = tool.end(
-        tool.command("run", &attach)?,
-        &document("", &page(&site, &steps)),
+    let take = "download as=kept {\n click \"css=#file\"\n }\n \
+                expect \"${kept}\" contains \"downloads/report\"";
+    let steps = format!(
+        "{}\n context \"apart\" {{\n page {{\n goto \"{}/run\"\n click \"css=#file\"\n }}\n }}",
+        page(&site, &format!("{take}\n click \"css=#file\"")),
+        site.url
+    );
+    let live = spawn_live(
+        tool.command("run", &["--attach", &endpoint, "--format", "text"])?,
+        &document("", &steps),
     )?;
-    if exit != Some(0) || !said.contains("began a download") {
-        return Err(format!("the download: exit {exit:?}: {said}"));
+    // The person saves the same file while the run saves its own.
+    person.until(|person| Ok(person.pages()?.iter().any(|(_, url)| url.ends_with("/run"))))?;
+    person.click("a")?;
+    let (exit, stdout, stderr) = live.finish()?;
+    let said = format!("{stdout}{stderr}");
+    if exit != Some(0) || said.matches("page/saved-file").count() != 2 {
+        return Err(format!("exit {exit:?}: {said}"));
     }
-    // The server sends the file over three seconds: none may come of it.
-    thread::sleep(Duration::from_secs(4));
-    let files = fs::read_dir(&folder).map_err(|e| e.to_string())?.count();
-    if files != 0 {
-        return Err(format!("{files} file(s) in the person's folder"));
+    let run = run_folder(&tool.state)?;
+    let kept = names(&run.join("downloads"));
+    if kept != ["report (1).bin", "report (2).bin", "report.bin"] {
+        return Err(format!("the run kept {kept:?}: {said}"));
     }
+    for name in &kept {
+        let len = fs::metadata(run.join("downloads").join(name)).map(|meta| meta.len());
+        if len.as_ref().ok() != Some(&3000) {
+            return Err(format!("{name} is {len:?} bytes"));
+        }
+    }
+    let left = names(&folder);
+    if left.len() != 1 || !left[0].starts_with("report") || left[0].ends_with("crdownload") {
+        return Err(format!(
+            "the person's folder holds {left:?}, not their one file"
+        ));
+    }
+    // A frame of another site saves one as the page around it goes, and
+    // the last step of all begins one.
+    let port = site.url.rsplit(':').next().unwrap_or_default();
+    let late = format!(
+        "{}\n page {{\n goto \"{}/run\"\n click \"css=#file\"\n }}",
+        page(
+            &site,
+            &format!(
+                "eval \"(document.body.appendChild(document.createElement('iframe')).src = \
+                 'http://localhost:{port}/file', new Promise(r => setTimeout(() => r(1), 900)))\" \
+                 reason=\"frame\"\n {SIGNED_IN}"
+            )
+        ),
+        site.url
+    );
+    let (exit, said) = tool.end(
+        tool.command("run", &["--attach", &endpoint, "--format", "text"])?,
+        &document("", &late),
+    )?;
+    if exit != Some(0) || said.matches("downloads/report").count() != 2 || names(&folder) != left {
+        return Err(format!(
+            "the late files: exit {exit:?}: {said}: {:?}",
+            names(&folder)
+        ));
+    }
+    // A file cut short, by the step's own bound: nothing stays behind.
+    let cut = "download as=kept timeout-ms=1200 {\n click \"css=#file\"\n }\n expect 1 eq 1";
+    let (exit, said) = tool.end(
+        tool.command("run", &["--attach", &endpoint])?,
+        &document("", &page(&site, cut)),
+    )?;
+    if exit != Some(3) || !said.contains("step-timeout") {
+        return Err(format!("the cut file: exit {exit:?}: {said}"));
+    }
+    thread::sleep(Duration::from_secs(3));
+    if names(&folder) != left {
+        return Err(format!("the cut file left {:?}", names(&folder)));
+    }
+    person.stands(&before, "the files")
+}
+
+/// A file whose server takes its time to answer, of which the browser
+/// tells nothing until then: the run waits for it, a `download` step takes
+/// the one it asked for, and one that never ends is ended.
+pub(super) fn files_late(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let person = Person::start(browser, dir, &site)?;
+    let folder = dir.join(FILES);
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let endpoint = person.endpoint.clone();
+    let own = "click \"css=#mid\"\n download as=mine {\n click \"css=#own\"\n }\n \
+               expect \"${mine}\" contains \"downloads/own.bin\"";
+    let clicks = |names: &[&str]| {
+        let clicks: Vec<String> = names
+            .iter()
+            .map(|n| format!("click \"css=#{n}\""))
+            .collect();
+        clicks.join("\n ")
+    };
+    // Each case: its steps, its exit, the files the run then has, and how
+    // often it says that it lacks one.
+    let cases: [(String, i32, &[&str], usize); 5] = [
+        (clicks(&["late"]), 0, &["late.bin"], 0),
+        (own.to_owned(), 0, &["mid.bin", "own.bin"], 0),
+        (clicks(&["sent", "away"]), 0, &["away.bin", "sent.bin"], 0),
+        (
+            "download as=late timeout-ms=1000 {\n click \"css=#late\"\n }".to_owned(),
+            3,
+            &["late.bin"],
+            0,
+        ),
+        (clicks(&["kept", "endless"]), 0, &[], 1),
+    ];
+    for (steps, want, files, lacks) in cases {
+        let runs = tool.state.join("webprobe").join("runs");
+        let _ = fs::remove_dir_all(&runs);
+        let steps = page(&site, &format!("{steps}\n {SIGNED_IN}"));
+        let (exit, said) = tool.end(
+            tool.command("run", &["--attach", &endpoint, "--format", "text"])?,
+            &document("", &steps),
+        )?;
+        let kept = names(&run_folder(&tool.state)?.join("downloads"));
+        let lacking = said.matches("warn   page/saved-file").count();
+        if exit != Some(want) || kept != files || lacking != lacks {
+            return Err(format!("{files:?}: exit {exit:?}, kept {kept:?}: {said}"));
+        }
+        let left = names(&folder);
+        if !left.is_empty() {
+            return Err(format!("{files:?}: the person's folder holds {left:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The person's cookies by a name that a variable or a file brings.
+pub(super) fn cookie_names(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let endpoint = person.endpoint.clone();
+    let before = person.state()?;
     let script = dir.join("names.js");
     fs::write(&script, "window.kept = document.cookie;").map_err(|e| e.to_string())?;
     let root = dir.display().to_string();
@@ -516,7 +717,7 @@ pub(super) fn kept_out(binary: &str, browser: &Browser, dir: &Path) -> Result<()
             return Err(format!("{header:?}: exit {exit:?}: {said}"));
         }
     }
-    person.stands(&before, "the pages' tries")
+    person.stands(&before, "the scripts")
 }
 
 /// A signal ends the run and closes its tab and the popup that tab
