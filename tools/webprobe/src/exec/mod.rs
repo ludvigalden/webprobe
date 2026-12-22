@@ -787,6 +787,11 @@ pub(crate) struct SessionScope {
 }
 
 impl SessionScope {
+    /// Whether the external guard holds `url` internal.
+    pub(crate) fn holds(&self, url: &str) -> bool {
+        origin_of(url).is_some_and(|origin| self.allowed.contains(&origin))
+    }
+
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -2896,68 +2901,22 @@ impl Interp<'_, '_> {
         Ok(())
     }
 
-    /// The `allow-hosts` refusals since the last drain: each document
-    /// request it failed (a navigation, a redirect hop, a frame) is a
-    /// FAIL naming where it went; the other requests it failed are one
-    /// warn line with their count and the first of them.
+    /// The `allow-hosts` refusals since the last drain, as records.
     fn fire_host_guard(&mut self) {
-        let (refused, more) = self.driver.take_host_refusals();
-        if refused.is_empty() && more == 0 {
-            return;
-        }
-        let hosts = self
-            .driver
-            .host_guard()
-            .is_none_or(|guard| guard.keeps_hosts());
-        let (name, what) = if hosts {
-            ("allow-hosts", "a host the document does not allow")
-        } else {
-            ("attach", "the attached browser's debugging port")
-        };
-        let record = |this: &mut Self, status: Status, observed: String| {
+        for (name, status, observed) in host_refusals(self.driver) {
             let mut detail = Detail::default();
             detail.path = format!("guard/{name}");
             detail.node = "guard".to_owned();
             detail.label = Some(name.to_owned());
             detail.observed = Some(observed);
-            detail.class = Some(this.class.clone());
+            detail.class = Some(self.class.clone());
             detail.started_ms = started_ms();
             detail.duration_ms = Some(1);
             let mut record = Record::new(status, Some(Check::FailGuard)).with_detail(detail);
             if status == Status::Fail {
                 record = record.reporting();
             }
-            this.record(record);
-        };
-        let (documents, others): (Vec<_>, Vec<_>) =
-            refused.into_iter().partition(|refusal| refusal.document);
-        for refusal in &documents {
-            record(
-                self,
-                Status::Fail,
-                format!(
-                    "{name}: refused a document request to {}, {what}",
-                    refusal.origin
-                ),
-            );
-        }
-        let count = others.len() + more;
-        if count > 0 {
-            let first = others.first().map_or_else(String::new, |refusal| {
-                format!(", the first to {}", refusal.origin)
-            });
-            record(
-                self,
-                Status::Warn,
-                format!(
-                    "{name}: refused {count} other request(s) to {}{first}",
-                    if hosts {
-                        "hosts the document does not allow"
-                    } else {
-                        what
-                    }
-                ),
-            );
+            self.record(record);
         }
     }
 
@@ -7011,6 +6970,9 @@ impl Interp<'_, '_> {
             error,
             PageError::TimedOut(..) | PageError::Backend(webprobe_driver::Error::CallDeadline(_))
         ) && crate::interrupt::lock(self.shared).cancel.tripped();
+        if let_go {
+            self.driver.let_go();
+        }
         if let_go || matches!(error, PageError::Cancelled) {
             // A cancelled wait folds into exactly the failure the step
             // boundary produces: no step record, the remaining steps
@@ -9104,10 +9066,51 @@ fn state_word(state: ElementState) -> &'static str {
     }
 }
 
+/// The `allow-hosts` refusals since the last drain: each document request
+/// it failed (a navigation, a redirect hop, a frame) is a FAIL naming where
+/// it went; the other requests it failed are one warn line with their count
+/// and the first of them.
+pub(crate) fn host_refusals(driver: &mut dyn BrowserDriver) -> Vec<(&'static str, Status, String)> {
+    let (refused, more) = driver.take_host_refusals();
+    if refused.is_empty() && more == 0 {
+        return Vec::new();
+    }
+    let hosts = driver.host_guard().is_none_or(|guard| guard.keeps_hosts());
+    let (name, what) = if hosts {
+        ("allow-hosts", "a host the document does not allow")
+    } else {
+        ("attach", "the attached browser's debugging port")
+    };
+    let (documents, others): (Vec<_>, Vec<_>) =
+        refused.into_iter().partition(|refusal| refusal.document);
+    let mut said: Vec<_> = documents
+        .iter()
+        .map(|refusal| {
+            let to = &refusal.origin;
+            let observed = format!("{name}: refused a document request to {to}, {what}");
+            (name, Status::Fail, observed)
+        })
+        .collect();
+    let count = others.len() + more;
+    if count > 0 {
+        let first = others.first().map_or_else(String::new, |refusal| {
+            format!(", the first to {}", refusal.origin)
+        });
+        let to = if hosts {
+            "hosts the document does not allow"
+        } else {
+            what
+        };
+        let observed = format!("{name}: refused {count} other request(s) to {to}{first}");
+        said.push((name, Status::Warn, observed));
+    }
+    said
+}
+
 /// One URL's origin (`scheme://authority`). `None` names no origin the
 /// guard could whitelist, so the external guard counts the URL itself
 /// as a leak — never a silent allowance.
-fn origin_of(url: &str) -> Option<String> {
+pub(crate) fn origin_of(url: &str) -> Option<String> {
     let uri: ureq::http::Uri = url.parse().ok()?;
     let scheme = uri.scheme_str()?;
     let authority = uri.authority()?;

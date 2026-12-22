@@ -1,0 +1,19 @@
+// The viewport and the text zoom reach a page that was open beside.
+probe "context-beside-look" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        page "a" {
+            goto "/"
+        }
+        page "b" {
+            goto "/"
+            viewport 500 400
+            emulate text-zoom=200
+        }
+        page "a" {
+            eval "innerWidth + ' ' + getComputedStyle(document.documentElement).fontSize" as=look reason="what the page is laid out by"
+            expect "${look}" eq "500 32px"
+        }
+    }
+}

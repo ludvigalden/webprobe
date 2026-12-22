@@ -488,6 +488,7 @@ exec-guard-last-step-light         mode=exec doc=guard-last-step class=light exi
 exec-guard-elsewhere-frame-full  mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-frame
 exec-guard-elsewhere-worker-full mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-worker
 exec-frame-setup-full            mode=exec doc=frame-setup class=full exit=0 serves=1
+exec-frames-swap-full mode=exec doc=frames-swap class=full exit=0 serves=1
 exec-guard-left-page-light       mode=exec doc=guard-left-page exit=1 serves=1 stdout=raised-late
 exec-guard-left-page-full        mode=exec doc=guard-left-page class=full exit=1 serves=1 stdout=raised-late
 exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
@@ -514,6 +515,10 @@ exec-context-jar-light            mode=exec doc=context-jar exit=0 serves=1
 # and its console lines are as it was left.
 exec-named-page-light            mode=exec doc=named-page page=named-page.html exit=0
 exec-named-page-full             mode=exec doc=named-page page=named-page.html class=full exit=0
+exec-context-beside-light mode=exec doc=context-beside page=named-page.html exit=0
+exec-context-beside-full mode=exec doc=context-beside page=named-page.html class=full exit=0
+exec-context-beside-look-full mode=exec doc=context-beside-look page=named-page.html class=full exit=0
+exec-hangs-beside-full mode=exec doc=hangs-beside page=endless.html class=full exit=0
 # The jar's write side on both classes: set-cookie before a navigation,
 # the by-name and whole-jar reads after it, and clear-cookies by name.
 exec-cookie-jar-light            mode=exec doc=cookie-jar exit=0 serves=1
@@ -685,15 +690,15 @@ exec-scroll-height-light          mode=exec doc=scroll-height class=light exit=2
 # statically, so the run names the code.
 exec-list-modes-light             mode=exec doc=list-modes class=light exit=0 page=list-modes.html stdout=counted;
 exec-list-modes-full              mode=exec doc=list-modes class=full exit=0 page=list-modes.html stdout=counted;
+exec-list-items-record-light mode=exec doc=list-items-record page=named-page.html exit=3 codes=list-compare-mode
+exec-list-items-nothing-light mode=exec doc=list-items-nothing page=named-page.html exit=3 codes=operand-invalid
+exec-pixels-fraction-full mode=exec doc=pixels-fraction page=named-page.html class=full exit=0
+exec-http-fields-light mode=exec doc=http-fields page=named-page.html exit=0
 exec-list-mode-misuse-light       mode=exec doc=list-mode-misuse exit=3 codes=list-compare-mode page=list-modes.html
 exec-count-expected-invalid-light mode=exec doc=count-expected-invalid exit=3 codes=count-expected-invalid page=list-modes.html
 exec-list-operand-required-light  mode=exec doc=list-operand-required exit=3 codes=list-operand-required page=list-modes.html
 # `each` over JSON a read holds: an array of objects as records whose
 # fields address, an object as its key and value entries.
-exec-list-items-record-light mode=exec doc=list-items-record page=named-page.html exit=3 codes=list-compare-mode
-exec-list-items-nothing-light mode=exec doc=list-items-nothing page=named-page.html exit=3 codes=operand-invalid
-exec-pixels-fraction-full mode=exec doc=pixels-fraction page=named-page.html class=full exit=0
-exec-http-fields-light mode=exec doc=http-fields page=named-page.html exit=0
 exec-each-json-light              mode=exec doc=each-json exit=0 page=list-modes.html
 exec-each-json-full               mode=exec doc=each-json class=full exit=0 page=list-modes.html
 exec-shot-full                    mode=exec doc=shot class=full exit=0 page=shot.html
@@ -925,6 +930,8 @@ session-rapid-goto-full          mode=session doc=rapid-goto class=full exit=0 e
 session-left-watch-full         mode=session doc=left-watch page=tab-asks.html class=full exit=3 hops=1 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,error,fail,error,error
 session-late-error-light        mode=session doc=late-error page=late-error.html hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=raised-late
 session-late-error-full         mode=session doc=late-error page=late-error.html class=full hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=raised-late
+session-late-external-light mode=session doc=late-external page=late-external.html hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=/away
+session-late-external-full mode=session doc=late-external page=late-external.html class=full hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=/away
 # Interaction steps on the wire: at `level: trace` every action
 # (goto, fill, select, check, click) streams its own step record before
 # the read and check; at the default `steps` level a passing action is

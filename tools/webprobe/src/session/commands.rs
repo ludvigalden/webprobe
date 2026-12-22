@@ -419,44 +419,65 @@ impl Runner<'_> {
     /// never that of the command that comes next.
     pub(super) fn late_guards(&mut self) {
         use webprobe_driver::GuardEvent;
-        use webprobe_kdl::types::GuardMode;
+        use webprobe_kdl::types::{ExternalMode, GuardMode};
+        use webprobe_report::Status as Judged;
         let vault = self.vault();
         let Some(page) = self.page.as_mut() else {
             return;
         };
+        let mut late = Vec::new();
+        for (kind, status, said) in crate::exec::host_refusals(page) {
+            late.push((kind, status, said));
+        }
         for raised in page.drain_guard_events() {
             let mode = match &raised {
                 GuardEvent::ConsoleError { .. } => self.guards.console,
                 GuardEvent::PageError { .. } => self.guards.page_error,
                 GuardEvent::CspViolation { .. } => self.guards.csp_violation,
+                GuardEvent::Popup { .. } => GuardMode::Warn,
                 _ => continue,
             };
             let status = match mode {
-                GuardMode::Fail => webprobe_report::Status::Fail,
-                GuardMode::Warn => webprobe_report::Status::Warn,
+                GuardMode::Fail => Judged::Fail,
+                GuardMode::Warn => Judged::Warn,
                 GuardMode::Off => continue,
             };
+            let kind = raised.kind();
+            late.push((kind, status, format!("{kind}: {}", raised.message())));
+        }
+        let asked = page.take_request_urls();
+        if matches!(self.guards.external, ExternalMode::Block) {
+            match asked {
+                Ok(urls) => late.extend(
+                    urls.into_iter()
+                        .filter(|url| !self.scope.holds(url))
+                        .map(|url| ("external", Judged::Fail, format!("external: {url}"))),
+                ),
+                // Every command already failed on a watch that cannot be.
+                Err(error) => late.push(("external", Judged::Fail, format!("external: {error}"))),
+            }
+        }
+        for (kind, status, mut said) in late {
             // A page can say what a secret holds.
-            let mut said = raised.message().to_owned();
             if vault.redact(&mut said).is_err() {
-                said = "the message is withheld".to_owned();
+                said = format!("{kind}: the message is withheld");
+            }
+            if status == Judged::Fail {
+                self.records.push(CommandRecord {
+                    id: String::new(),
+                    status: Status::Fail,
+                    reason: format!("between commands: guard/{said}"),
+                });
             }
             let mut detail = webprobe_report::Detail::default();
-            detail.path = format!("guard/{}", raised.kind());
+            detail.path = format!("guard/{kind}");
             detail.node = "guard".to_owned();
-            detail.label = Some(raised.kind().to_owned());
-            detail.observed = Some(format!("{}: {said}", raised.kind()));
+            detail.label = Some(kind.to_owned());
+            detail.observed = Some(said);
             detail.class = Some(self.class_word.to_owned());
             let record =
                 webprobe_report::Step::new(status, Some(webprobe_report::Check::FailGuard));
             self.report.push(record.with_detail(detail));
-            if status == webprobe_report::Status::Fail {
-                self.records.push(CommandRecord {
-                    id: String::new(),
-                    status: Status::Fail,
-                    reason: format!("between commands: guard/{}: {said}", raised.kind()),
-                });
-            }
         }
     }
 

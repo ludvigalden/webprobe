@@ -1,5 +1,5 @@
 {"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"cancel-goto"}
 {"v":1,"id":"w0","type":"run","kdl":"goto \"{{BASE}}/\"\nexpect \"a\" eq \"a\""}
 {"v":1,"id":"w1","type":"run","kdl":"goto \"{{BASE}}/pause/20000\""}
-{"v":1,"id":"w2","type":"run","kdl":"expect \"a\" eq \"a\""}
+{"v":1,"id":"w2","type":"run","kdl":"text \"css=h1\" as=heading\nexpect \"${heading}\" eq \"Exec fixture\""}
 {"v":1,"id":"c9","type":"close"}

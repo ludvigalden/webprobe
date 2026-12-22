@@ -106,6 +106,10 @@ pub(crate) struct Parked {
     css_on: bool,
     /// The time zone the parked page emulates.
     zone: Option<String>,
+    /// The text zoom its document was last given.
+    zoom: Option<u64>,
+    /// Whether it left a step without an answer.
+    unanswered: bool,
 }
 
 /// One browser context the run or session holds: the name a session
@@ -448,7 +452,7 @@ impl CdpPage {
         {
             // Re-entry switches the current page; it opens no target, so
             // it needs no concurrency the class may lack.
-            self.restore(at);
+            self.restore(at)?;
             self.sync_light_zone()?;
             return Ok(true);
         }
@@ -461,7 +465,7 @@ impl CdpPage {
                 .iter()
                 .position(|page| page.name.is_none())
         {
-            self.restore(at);
+            self.restore(at)?;
             self.sync_light_zone()?;
             return Ok(true);
         }
@@ -582,13 +586,13 @@ impl CdpPage {
     }
 
     /// Make the parked page at `at` of the current context current.
-    pub(crate) fn restore_parked(&mut self, at: usize) {
-        self.restore(at);
+    pub(crate) fn restore_parked(&mut self, at: usize) -> Result<(), PageError> {
+        self.restore(at)
     }
 
     /// Park the current page, when one is current, and make the parked
     /// page at `at` of the current context current.
-    fn restore(&mut self, at: usize) {
+    fn restore(&mut self, at: usize) -> Result<(), PageError> {
         self.park_current_into_context();
         let page = self.contexts[self.current].parked.swap_remove(at);
         self.session = Some(page.session);
@@ -603,7 +607,29 @@ impl CdpPage {
         self.inspector_sheet = page.sheet;
         self.css_on = page.css_on;
         self.zone = page.zone;
+        self.unanswered = page.unanswered;
         self.show_current();
+        // The zoom lives in a page's own document, so one set while
+        // another page was current reaches this one now.
+        if self
+            .context()
+            .is_some_and(|context| context.text_zoom != page.zoom)
+        {
+            self.apply_text_zoom()?;
+        }
+        Ok(())
+    }
+
+    /// The pages of the current context that are open and not current: what
+    /// the context is given holds for them too.
+    pub(crate) fn beside(&self) -> Vec<Session> {
+        self.context().map_or_else(Vec::new, |context| {
+            context
+                .parked
+                .iter()
+                .map(|page| page.session.clone())
+                .collect()
+        })
     }
 
     /// Bring the re-entered page to the front: the one opened since hides
@@ -645,6 +671,8 @@ impl CdpPage {
                 sheet: self.inspector_sheet.take(),
                 css_on: self.css_on,
                 zone: self.zone.take(),
+                zoom: context.text_zoom,
+                unanswered: std::mem::take(&mut self.unanswered),
             });
         }
     }
@@ -985,6 +1013,12 @@ impl CdpPage {
             context.extra_headers = headers.to_vec();
             context.extra_headers_fresh = true;
         }
+        if let Some(context) = self.context() {
+            let sent = self.sent_headers(context);
+            for page in self.beside() {
+                extra_headers_on(&page, &sent)?;
+            }
+        }
         if self.session.is_some() {
             self.apply_extra_headers()?;
         }
@@ -997,28 +1031,25 @@ impl CdpPage {
         if let Some(context) = self.context_mut() {
             context.routes.lock().unwrap().push(rule);
         }
-        if self.session.is_some() {
-            self.arm_routes()?;
-        }
-        Ok(())
+        self.arm_routes()
     }
 
-    /// Intercept by every rule's pattern on the current page, and start
-    /// the router that answers paused requests by the rules.
+    /// Intercept by every rule's pattern on each page of the context, and
+    /// start the router that answers paused requests by the rules.
     fn arm_routes(&mut self) -> Result<(), PageError> {
-        let Some(session) = self.session.clone() else {
-            return Ok(());
-        };
         let Some(context) = self.context() else {
             return Ok(());
         };
         let rules = Arc::clone(&context.routes);
-        arm_routes_on(
-            &session,
-            rules,
-            self.proxy_auth.is_some(),
-            self.host_guard.clone(),
-        )
+        for page in self.session.clone().into_iter().chain(self.beside()) {
+            arm_routes_on(
+                &page,
+                Arc::clone(&rules),
+                self.proxy_auth.is_some(),
+                self.host_guard.clone(),
+            )?;
+        }
+        Ok(())
     }
 
     /// Apply the current context's extra headers to the current page's
@@ -1089,13 +1120,12 @@ impl CdpPage {
     ) -> Result<(), PageError> {
         self.gate(Capability::EmulationViewport)?;
         if let Some(context) = self.context_mut() {
-            context.viewport = Some((width, height, dpr));
+            context.viewport = Some((width, height, dpr.clone()));
+        }
+        for page in self.beside() {
+            viewport_on(&page, width, height, dpr.as_deref())?;
         }
         if self.session.is_some() {
-            let dpr = self
-                .context()
-                .and_then(|context| context.viewport.clone())
-                .and_then(|(_, _, dpr)| dpr);
             self.apply_viewport(width, height, dpr.as_deref())?;
             self.next_frame()?;
         }
@@ -2716,8 +2746,10 @@ fn kin_auto_attach(identity: bool) -> Json {
 /// worker on Chromium 156 never answers its override before), yet takes the
 /// commands sent before the release in order: all go on the wire together,
 /// and are read back after. Each is served on a thread of its own, so a slow
-/// one never holds up another's release. One whose override is refused
+/// one never holds up another's release. A worker whose override is refused
 /// is closed, never left to send a request under the browser's own identity.
+/// A frame is not: it takes what its page took, so a refusal says that it is
+/// gone already, and closing a frame closes the whole page.
 fn follow_kin(session: &Session, identity: Option<Json>) {
     let kin = Arc::clone(&session.kin);
     let frames = Arc::clone(&session.frames);
@@ -2769,8 +2801,9 @@ fn follow_kin(session: &Session, identity: Option<Json>) {
             let target = said("/targetInfo/targetId").map(str::to_owned);
             let transport = transport.clone();
             let given = identity.clone();
+            let frame = kind == "iframe";
             std::thread::spawn(move || {
-                release_kin(&transport, &child, target, given, &setup, own);
+                release_kin(&transport, &child, target, given, &setup, own, frame);
             });
         }
     });
@@ -2786,6 +2819,7 @@ fn release_kin(
     identity: Option<Json>,
     setup: &[(&str, Json)],
     own: bool,
+    frame: bool,
 ) {
     let carries = identity.is_some();
     let timeout = crate::session::CALL_TIMEOUT;
@@ -2812,8 +2846,9 @@ fn release_kin(
     }
     let attach = transport.send("Target.setAutoAttach", kin_auto_attach(carries), id);
     let released = transport.send("Runtime.runIfWaitingForDebugger", json!({}), id);
-    if overridden.is_some_and(|sent| sent.wait(timeout).is_err()) {
-        if let Some(target) = target {
+    // One that has not answered yet still takes the override first.
+    if overridden.is_some_and(|sent| matches!(sent.wait(timeout), Err(Error::Protocol(_)))) {
+        if let Some(target) = target.filter(|_| !frame) {
             let _ = transport.call(
                 "Target.closeTarget",
                 json!({ "targetId": target }),

@@ -451,6 +451,10 @@ pub trait BrowserDriver {
         error
     }
 
+    /// A step was cancelled while the page kept it waiting: the page may
+    /// hang, which the next navigation then ends first.
+    fn let_go(&mut self) {}
+
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError>;
     fn history(
         &mut self,
@@ -947,7 +951,7 @@ pub struct CdpPage {
     doubtful: bool,
     /// Whether the page left a step without an answer, by a script that
     /// may run without end.
-    unanswered: bool,
+    pub(crate) unanswered: bool,
     /// The guard channels, subscribed when the target attached.
     pub(crate) watch: Vec<std::sync::mpsc::Receiver<crate::transport::Event>>,
     /// The console channels, subscribed when the target attached, and
@@ -1207,6 +1211,206 @@ impl CdpPage {
         answer.as_str().map(str::to_owned).ok_or_else(|| {
             PageError::Backend(Error::Protocol("the page read answered no string".into()))
         })
+    }
+
+    /// Stop the navigation a cancel ended the wait for: left alone, it
+    /// lands under the next command.
+    fn stop_cancelled(&self, gone: &Result<(), PageError>) {
+        if gone.is_err()
+            && self.cancel.tripped()
+            && let Some(page) = &self.session
+        {
+            let _ = page.call_within("Page.stopLoading", json!({}), Duration::from_secs(1));
+        }
+    }
+
+    fn goto_impl(
+        &mut self,
+        url: &str,
+        until: LoadState,
+        timeout: Duration,
+    ) -> Result<(), PageError> {
+        let started = Instant::now();
+        if let Some(why) = self.driver.owned().and_then(|owned| owned.refuses(url)) {
+            return Err(PageError::AttachRefused(why));
+        }
+        self.pump_source();
+        self.end_hung_script();
+        let page = self.page_mut()?.clone();
+        let landing = page.transport().subscribe_all(LANDING_EVENTS);
+        let loads = page.subscribe("Page.loadEventFired");
+        let answers = page.subscribe("Network.responseReceived");
+        if let Some(guard) = &self.host_guard {
+            guard.begin_navigation();
+        }
+        // The step's own deadline governs the navigation: a browser
+        // that answers nothing past it is a timed-out step, not a
+        // crashed backend.
+        let go = || page.call_within("Page.navigate", json!({ "url": url }), timeout);
+        let answered = match self.driver.owned() {
+            Some(owned) => owned.files().steer(&owned, &page.session_id, go),
+            None => go(),
+        };
+        let answered = match answered.map_err(|error| deadline(error, "the navigation", timeout)) {
+            // The watch has its own word on how long a file may take.
+            Err(PageError::TimedOut(..)) if self.awaits_file() => return Ok(()),
+            answered => answered?,
+        };
+        if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
+            if !reason.is_empty() {
+                // An armed download owns an aborted navigation: the
+                // abort is the handover to the watch, which fails
+                // closed on its own timeout when nothing downloads.
+                if reason == "net::ERR_ABORTED" && self.download.is_some() {
+                    return Ok(());
+                }
+                // A refusal of the guard's own is no transport failure:
+                // the same navigation is refused every time.
+                let frame = answered.get("frameId").and_then(Json::as_str);
+                if let Some((guard, origin)) = self
+                    .host_guard
+                    .as_ref()
+                    .zip(frame)
+                    .and_then(|(guard, frame)| Some((guard, guard.refused_navigation(frame)?)))
+                {
+                    return Err(refused_by(guard, origin));
+                }
+                let reason = match reason {
+                    "net::ERR_ABORTED" => {
+                        "net::ERR_ABORTED: the address answers with a file or with nothing, not a \
+                         page (a `download` takes a file)"
+                    }
+                    other => other,
+                };
+                return Err(PageError::NavigationFailed(reason.to_owned()));
+            }
+        }
+        // A same-document navigation (a fragment hop) answers without a
+        // loader: the document stays, so no load event will follow and
+        // the navigation itself is the settle.
+        if answered.get("loaderId").is_none() {
+            return Ok(());
+        }
+        self.frames.clear();
+        // The new document owns no sheet: retire the old one and carry
+        // the context's zoom across, as the target-level emulations
+        // carry themselves.
+        self.inspector_sheet = None;
+        let left = timeout.saturating_sub(started.elapsed());
+        let loader = answered.get("loaderId").and_then(Json::as_str);
+        self.await_landing(&landing, &loads, loader, until, left, url)?;
+        // A challenge the document landed on is passed before its
+        // status is judged, within what the step's own deadline left.
+        self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
+        // Chromium refuses an error-status navigation as the errorText
+        // only when the answer has no body; an error page with a body
+        // renders as content, as lightpanda renders every one. Each
+        // class therefore observes the landed document's status itself.
+        // The blank page is no response and has no status. By the
+        // address asked for, never the one landed on: a navigation
+        // that failed may leave a blank page too.
+        if !(self.light() && url == "about:blank") {
+            self.fail_on_landed_status(&answers, true)?;
+        }
+        self.apply_text_zoom()
+    }
+
+    fn history_impl(
+        &mut self,
+        which: History,
+        until: LoadState,
+        timeout: Duration,
+    ) -> Result<(), PageError> {
+        let started = Instant::now();
+        self.end_hung_script();
+        let page = self.page_mut()?.clone();
+        let answers = page.subscribe("Network.responseReceived");
+        let before = self.loader(timeout)?;
+        if let Some(guard) = &self.host_guard {
+            guard.begin_navigation();
+        }
+        match which {
+            History::Reload => {
+                let landing = page.transport().subscribe_all(LANDING_EVENTS);
+                let loads = page.subscribe("Page.loadEventFired");
+                let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
+                self.frames.clear();
+                self.inspector_sheet = None;
+                self.await_landing(
+                    &landing,
+                    &loads,
+                    None,
+                    until,
+                    timeout,
+                    "the history navigation",
+                )?;
+                self.refused_landing(&answer, timeout)?;
+            }
+            History::Back | History::Forward => {
+                if until == LoadState::Domcontentloaded {
+                    return Err(PageError::WaitUnsupported(
+                        "wait-until=domcontentloaded".to_owned(),
+                    ));
+                }
+                let history = call_settled(&page, "Page.getNavigationHistory", json!({}), timeout)?;
+                let entries = history
+                    .get("entries")
+                    .and_then(Json::as_array)
+                    .ok_or_else(|| {
+                        PageError::Backend(Error::Protocol("the history named no entries".into()))
+                    })?;
+                let at = history
+                    .get("currentIndex")
+                    .and_then(Json::as_u64)
+                    .ok_or_else(|| {
+                        PageError::Backend(Error::Protocol("the history named no index".into()))
+                    })? as usize;
+                let to = if which == History::Back {
+                    at.checked_sub(1)
+                } else {
+                    Some(at)
+                        .and_then(|at| at.checked_add(1))
+                        .filter(|to| *to < entries.len())
+                };
+                let to = to.filter(|to| *to < entries.len()).ok_or_else(|| {
+                    PageError::NavigationFailed(format!(
+                        "the history has no entry {} to go to",
+                        if which == History::Back {
+                            "back"
+                        } else {
+                            "forward"
+                        }
+                    ))
+                })?;
+                let id = entries[to].get("id").cloned().ok_or_else(|| {
+                    PageError::Backend(Error::Protocol("a history entry named no id".into()))
+                })?;
+                let left = self.loader(timeout)?;
+                let go = || {
+                    let entry = json!({ "entryId": id });
+                    call_settled(&page, "Page.navigateToHistoryEntry", entry, timeout)
+                };
+                let answer = match self.driver.owned() {
+                    Some(owned) => owned.files().steer(&owned, &page.session_id, go),
+                    None => go(),
+                }?;
+                self.frames.clear();
+                self.inspector_sheet = None;
+                self.settle_history(&answer, to, &left, until, timeout)?;
+                // At `commit` the document has not loaded: there is
+                // nothing to judge yet.
+                if until == LoadState::Load {
+                    self.refused_landing(&answer, timeout)?;
+                }
+            }
+        }
+        // The same contract as a `goto`: an error page is no landing. A
+        // step within one document asked the server for nothing.
+        if until != LoadState::Commit && self.loader(timeout)? != before {
+            self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
+            self.fail_on_landed_status(&answers, false)?;
+        }
+        self.apply_text_zoom()
     }
 
     /// End the script a page that answers nothing is held by, so that it
@@ -2646,90 +2850,14 @@ impl BrowserDriver for CdpPage {
         self.park_current_impl();
     }
 
+    fn let_go(&mut self) {
+        self.unanswered = true;
+    }
+
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
-        let started = Instant::now();
-        if let Some(why) = self.driver.owned().and_then(|owned| owned.refuses(url)) {
-            return Err(PageError::AttachRefused(why));
-        }
-        self.pump_source();
-        self.end_hung_script();
-        let page = self.page_mut()?.clone();
-        let landing = page.transport().subscribe_all(LANDING_EVENTS);
-        let loads = page.subscribe("Page.loadEventFired");
-        let answers = page.subscribe("Network.responseReceived");
-        if let Some(guard) = &self.host_guard {
-            guard.begin_navigation();
-        }
-        // The step's own deadline governs the navigation: a browser
-        // that answers nothing past it is a timed-out step, not a
-        // crashed backend.
-        let go = || page.call_within("Page.navigate", json!({ "url": url }), timeout);
-        let answered = match self.driver.owned() {
-            Some(owned) => owned.files().steer(&owned, &page.session_id, go),
-            None => go(),
-        };
-        let answered = match answered.map_err(|error| deadline(error, "the navigation", timeout)) {
-            // The watch has its own word on how long a file may take.
-            Err(PageError::TimedOut(..)) if self.awaits_file() => return Ok(()),
-            answered => answered?,
-        };
-        if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
-            if !reason.is_empty() {
-                // An armed download owns an aborted navigation: the
-                // abort is the handover to the watch, which fails
-                // closed on its own timeout when nothing downloads.
-                if reason == "net::ERR_ABORTED" && self.download.is_some() {
-                    return Ok(());
-                }
-                // A refusal of the guard's own is no transport failure:
-                // the same navigation is refused every time.
-                let frame = answered.get("frameId").and_then(Json::as_str);
-                if let Some((guard, origin)) = self
-                    .host_guard
-                    .as_ref()
-                    .zip(frame)
-                    .and_then(|(guard, frame)| Some((guard, guard.refused_navigation(frame)?)))
-                {
-                    return Err(refused_by(guard, origin));
-                }
-                let reason = match reason {
-                    "net::ERR_ABORTED" => {
-                        "net::ERR_ABORTED: the address answers with a file or with nothing, not a \
-                         page (a `download` takes a file)"
-                    }
-                    other => other,
-                };
-                return Err(PageError::NavigationFailed(reason.to_owned()));
-            }
-        }
-        // A same-document navigation (a fragment hop) answers without a
-        // loader: the document stays, so no load event will follow and
-        // the navigation itself is the settle.
-        if answered.get("loaderId").is_none() {
-            return Ok(());
-        }
-        self.frames.clear();
-        // The new document owns no sheet: retire the old one and carry
-        // the context's zoom across, as the target-level emulations
-        // carry themselves.
-        self.inspector_sheet = None;
-        let left = timeout.saturating_sub(started.elapsed());
-        let loader = answered.get("loaderId").and_then(Json::as_str);
-        self.await_landing(&landing, &loads, loader, until, left, url)?;
-        // A challenge the document landed on is passed before its
-        // status is judged, within what the step's own deadline left.
-        self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
-        // Chromium refuses an error-status navigation as the errorText
-        // only when the answer has no body; an error page with a body
-        // renders as content, as lightpanda renders every one. Each
-        // class therefore observes the landed document's status itself.
-        // The blank page is no response and has no status. By the
-        // address asked for, never the one landed on: a navigation
-        // that failed may leave a blank page too.
-        if !(self.light() && url == "about:blank") {
-            self.fail_on_landed_status(&answers, true)?;
-        }
-        self.apply_text_zoom()
+        let gone = self.goto_impl(url, until, timeout);
+        self.stop_cancelled(&gone);
+        gone
     }
 
     fn history(
@@ -2738,96 +2866,9 @@ impl BrowserDriver for CdpPage {
         until: LoadState,
         timeout: Duration,
     ) -> Result<(), PageError> {
-        let started = Instant::now();
-        self.end_hung_script();
-        let page = self.page_mut()?.clone();
-        let answers = page.subscribe("Network.responseReceived");
-        let before = self.loader(timeout)?;
-        if let Some(guard) = &self.host_guard {
-            guard.begin_navigation();
-        }
-        match which {
-            History::Reload => {
-                let landing = page.transport().subscribe_all(LANDING_EVENTS);
-                let loads = page.subscribe("Page.loadEventFired");
-                let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
-                self.frames.clear();
-                self.inspector_sheet = None;
-                self.await_landing(
-                    &landing,
-                    &loads,
-                    None,
-                    until,
-                    timeout,
-                    "the history navigation",
-                )?;
-                self.refused_landing(&answer, timeout)?;
-            }
-            History::Back | History::Forward => {
-                if until == LoadState::Domcontentloaded {
-                    return Err(PageError::WaitUnsupported(
-                        "wait-until=domcontentloaded".to_owned(),
-                    ));
-                }
-                let history = call_settled(&page, "Page.getNavigationHistory", json!({}), timeout)?;
-                let entries = history
-                    .get("entries")
-                    .and_then(Json::as_array)
-                    .ok_or_else(|| {
-                        PageError::Backend(Error::Protocol("the history named no entries".into()))
-                    })?;
-                let at = history
-                    .get("currentIndex")
-                    .and_then(Json::as_u64)
-                    .ok_or_else(|| {
-                        PageError::Backend(Error::Protocol("the history named no index".into()))
-                    })? as usize;
-                let to = if which == History::Back {
-                    at.checked_sub(1)
-                } else {
-                    Some(at)
-                        .and_then(|at| at.checked_add(1))
-                        .filter(|to| *to < entries.len())
-                };
-                let to = to.filter(|to| *to < entries.len()).ok_or_else(|| {
-                    PageError::NavigationFailed(format!(
-                        "the history has no entry {} to go to",
-                        if which == History::Back {
-                            "back"
-                        } else {
-                            "forward"
-                        }
-                    ))
-                })?;
-                let id = entries[to].get("id").cloned().ok_or_else(|| {
-                    PageError::Backend(Error::Protocol("a history entry named no id".into()))
-                })?;
-                let left = self.loader(timeout)?;
-                let go = || {
-                    let entry = json!({ "entryId": id });
-                    call_settled(&page, "Page.navigateToHistoryEntry", entry, timeout)
-                };
-                let answer = match self.driver.owned() {
-                    Some(owned) => owned.files().steer(&owned, &page.session_id, go),
-                    None => go(),
-                }?;
-                self.frames.clear();
-                self.inspector_sheet = None;
-                self.settle_history(&answer, to, &left, until, timeout)?;
-                // At `commit` the document has not loaded: there is
-                // nothing to judge yet.
-                if until == LoadState::Load {
-                    self.refused_landing(&answer, timeout)?;
-                }
-            }
-        }
-        // The same contract as a `goto`: an error page is no landing. A
-        // step within one document asked the server for nothing.
-        if until != LoadState::Commit && self.loader(timeout)? != before {
-            self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
-            self.fail_on_landed_status(&answers, false)?;
-        }
-        self.apply_text_zoom()
+        let gone = self.history_impl(which, until, timeout);
+        self.stop_cancelled(&gone);
+        gone
     }
 
     fn wait_load(&mut self, state: LoadState, timeout: Duration) -> Result<(), PageError> {

@@ -71,6 +71,7 @@ interact-trace.ndjson              valid
 journey-full.ndjson                valid
 journey-light.ndjson               valid
 late-error.ndjson                   valid
+late-external.ndjson                valid
 late-secret-accepted.ndjson        valid
 late-secret-at-level.ndjson        valid
 late-secret-below-level.ndjson     valid

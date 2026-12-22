@@ -338,7 +338,7 @@ impl CdpPage {
                     "the popup's opener is no longer a page of its context".into(),
                 ))
             })?;
-        self.restore_parked(at);
+        self.restore_parked(at)?;
         Ok(())
     }
 

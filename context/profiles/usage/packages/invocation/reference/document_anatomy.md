@@ -555,7 +555,10 @@ endpoint through several mocked outcomes. A frame of another site is
 routed as the page is, and has its identity, its init scripts, its
 `emulate` and its service-worker stance too; only the context's
 `extra-headers`, which may carry a token, go no further than the frame's
-own document.
+own document. What a context is given (`route`, `extra-headers`,
+`viewport`, `emulate text-zoom=`) holds for every page of it, those
+already open beside the current one too; the rest of `emulate` is the
+current page's own.
 
 `fetch <url> as=<var>` is for a caller that wants the file and not a
 reading: a GET whose body is streamed to the run tree as

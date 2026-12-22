@@ -435,19 +435,14 @@ impl CdpPage {
         if let Some(context) = self.context_mut() {
             context.init_scripts.push(script.to_owned());
         }
-        if self.session.is_some() {
-            self.apply_init_scripts()?;
+        for page in self.session.clone().into_iter().chain(self.beside()) {
+            page.call_all(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": script }),
+            )
+            .map_err(PageError::Backend)?;
         }
         Ok(())
-    }
-
-    /// Install every context init script on the current page.
-    pub(crate) fn apply_init_scripts(&mut self) -> Result<(), PageError> {
-        let scripts = match self.context() {
-            Some(context) if !context.init_scripts.is_empty() => context.init_scripts.clone(),
-            _ => return Ok(()),
-        };
-        install_init_scripts(self.session()?, &scripts)
     }
 
     /// Run `body` over one locator's matches, returning each match's

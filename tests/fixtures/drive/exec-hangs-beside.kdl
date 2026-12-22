@@ -1,0 +1,19 @@
+// A page that hung is still one that hung when it is come back to.
+probe "hangs-beside" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        page "a" {
+            goto "/"
+            click "css=#hang" timeout-ms=2000 optional=#true
+        }
+        page "b" {
+            goto "/"
+        }
+        page "a" {
+            goto "/" timeout-ms=8000
+            title as=t
+            expect "${t}" eq "endless"
+        }
+    }
+}

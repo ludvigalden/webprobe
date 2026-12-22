@@ -1,0 +1,8 @@
+<!doctype html>
+<title>late external</title>
+<script>
+  // Another origin, asked for once the command that opened the page is over.
+  setTimeout(() => {
+    fetch(`http://localhost:${location.port}/away`, { mode: "no-cors" }).catch(() => 0);
+  }, 700);
+</script>
