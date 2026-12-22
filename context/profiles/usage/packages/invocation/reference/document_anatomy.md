@@ -327,9 +327,9 @@ the bypass as above).
 
 ```kdl
 probe "through-proxy" {
-    param proxy_login secret=#true
+    param proxy-login secret=#true
     context {
-        proxy "http://egress.example:3128" bypass="*.internal.example" credentials="${proxy_login}"
+        proxy "http://egress.example:3128" bypass="*.internal.example" credentials="${proxy-login}"
         page { goto "https://target.example/" }
     }
 }
@@ -546,6 +546,12 @@ same host and port: the document named one origin, and a service on
 another is not the party it named — a document that means the `https`
 address names it. A step down is another origin for the same reason and
 the further one that it would put what follows in the open.
+
+On the full class `click`, `check`, `uncheck`, `hover` and `tap` act at
+the middle of the element, scrolled into view first. An element that is
+not laid out (`display: none`) has no such point, and the step ends as
+`hit-test-empty`. What lies there receives the pointer: where another
+element covers the target, the cover does, and the step does not say so.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`

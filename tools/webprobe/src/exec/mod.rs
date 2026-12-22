@@ -8023,7 +8023,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::FieldAbsent(_, _) => Code::FieldAbsent,
         PageError::ValueAbsent(_) => Code::ValueAbsent,
         PageError::StylePropUnknown(_, _) => Code::StylePropUnknown,
-        PageError::HitTestEmpty(_, _) => Code::HitTestEmpty,
+        PageError::HitTestEmpty(_, _) | PageError::NotLaidOut(_) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
         PageError::EvalFailed(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {

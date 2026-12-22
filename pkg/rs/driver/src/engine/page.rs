@@ -189,10 +189,12 @@ impl EnginePage {
             target,
             "if(e.scrollIntoViewIfNeeded)e.scrollIntoViewIfNeeded(true);\
              else e.scrollIntoView({block:'center'});\
+             if(!e.getClientRects().length)return JSON.stringify({b:0});\
              const r=e.getBoundingClientRect();return JSON.stringify({x:r.x+r.width/2,y:r.y+r.height/2});",
         )
         .and_then(|read| {
             self.resolved(target, &read)?;
+            crate::page::laid_out(target, &read)?;
             let x = read.get("x").and_then(Json::as_f64).unwrap_or_default();
             let y = read.get("y").and_then(Json::as_f64).unwrap_or_default();
             Ok((x.round() as i64, y.round() as i64))
