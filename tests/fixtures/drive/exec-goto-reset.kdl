@@ -1,0 +1,9 @@
+// A connection the server resets is no page, on either class.
+probe "exec-goto-reset" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/reset"
+        expect "never" eq "reached"
+    }
+}

@@ -1201,6 +1201,12 @@ impl Page {
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                         let mut stream = stream;
                         let mut chunk = [0u8; 2048];
+                        // Closed with its request unread, a connection is
+                        // reset.
+                        let seen = stream.peek(&mut chunk).unwrap_or(0);
+                        if chunk[..seen].starts_with(b"GET /reset ") {
+                            continue;
+                        }
                         let read = stream.read(&mut chunk).unwrap_or(0);
                         let line = String::from_utf8_lossy(&chunk[..read]);
                         let target = line.split_whitespace().nth(1).unwrap_or_default();

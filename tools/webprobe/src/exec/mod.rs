@@ -4986,10 +4986,13 @@ impl Interp<'_, '_> {
             }
         };
         match self.driver.eval_script(&script, timeout) {
-            Err(error) => match step_error(&error) {
-                Some((code, message)) => error_with_elision(self, detail, &info, code, message),
-                None => Err(backend_failure(error)),
-            },
+            Err(error) => {
+                let error = self.driver.whose_silence(error);
+                match step_error(&error) {
+                    Some((code, message)) => error_with_elision(self, detail, &info, code, message),
+                    None => Err(backend_failure(error)),
+                }
+            }
             Ok(answer) => {
                 if answer.len() > EVAL_RETURN_MAX_BYTES {
                     return error_with_elision(
@@ -6792,6 +6795,7 @@ impl Interp<'_, '_> {
                 Some(false),
             );
         }
+        let error = self.driver.whose_silence(error);
         match step_error(&error) {
             None => Err(backend_failure(error)),
             Some((code, message)) => {
@@ -8199,7 +8203,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::NoEffect(_) => Code::ActionNoEffect,
-        PageError::TimedOut(_, _) => Code::StepTimeout,
+        PageError::TimedOut(_, _) | PageError::Silent(_) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,
         PageError::Backend(_) => return None,
@@ -8249,7 +8253,33 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
 
 fn backend_failure(error: PageError) -> Failure {
     match error {
-        PageError::Backend(error) => crate::launch::driver_failure(error),
+        PageError::Backend(error) => {
+            let hint = match &error {
+                webprobe_driver::Error::CallDeadline(_) => {
+                    Some("the browser hangs, or a script of the page runs without end and holds it")
+                }
+                webprobe_driver::Error::Protocol(why)
+                    if [
+                        "Could not find node with given id",
+                        "Execution context was destroyed",
+                        "Cannot find context with specified id",
+                    ]
+                    .iter()
+                    .any(|gone| why.contains(gone)) =>
+                {
+                    Some(
+                        "the page was replaced while the step worked on it: wait for what the \
+                         last page shows before this step",
+                    )
+                }
+                _ => None,
+            };
+            let mut failure = crate::launch::driver_failure(error);
+            if let Some(hint) = hint {
+                failure.message = format!("{} ({hint})", failure.message);
+            }
+            failure
+        }
         other => Failure::infra(format!("driver: {other}")),
     }
 }

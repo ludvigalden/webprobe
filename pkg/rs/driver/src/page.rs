@@ -95,6 +95,11 @@ pub enum PageError {
     LocatorZero(String),
     #[error("the locator {0:?} matched {1} elements, not one")]
     LocatorAmbiguous(String, usize),
+    #[error(
+        "the page answered nothing though the browser did ({0}); a script of it may be running \
+         without end"
+    )]
+    Silent(String),
     #[error("the locator {0:?} asked for the ordinal ~{1} of {2} matched elements")]
     LocatorOrdinalRange(String, u64, usize),
     #[error("the role/label locator {0:?} cannot resolve {1}")]
@@ -356,6 +361,13 @@ pub trait BrowserDriver {
     /// anonymous open re-enters it — the same target, not a fresh one
     /// at about:blank. One-shot runs keep the closing behavior.
     fn enable_sticky_default_page(&mut self);
+
+    /// Whose silence a call that passed its deadline met. A browser that
+    /// still answers for itself is sound, so the page is what hangs, and
+    /// it will hang again: the step's error, not the host's.
+    fn whose_silence(&mut self, error: PageError) -> PageError {
+        error
+    }
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError>;
     fn history(
@@ -962,8 +974,10 @@ impl CdpPage {
             .and_then(Json::as_str)
             .unwrap_or_default();
         let refused = match observed.parse::<u64>() {
-            Ok(status) => status >= 400,
-            Err(_) => {
+            // The light engine answers a connection the server reset with
+            // an empty page and the status 0.
+            Ok(status) if status > 0 => status >= 400,
+            _ => {
                 return Err(PageError::NavigationFailed(
                     "the document answered no observable status".to_owned(),
                 ));
@@ -1867,6 +1881,22 @@ impl BrowserDriver for CdpPage {
 
     fn close_named_page(&mut self, name: &str) -> Result<(), PageError> {
         self.close_named_page_impl(name)
+    }
+
+    fn whose_silence(&mut self, error: PageError) -> PageError {
+        let PageError::Backend(Error::CallDeadline(said)) = error else {
+            return error;
+        };
+        let asked = self.driver.transport().call(
+            "Browser.getVersion",
+            json!({}),
+            None,
+            Duration::from_secs(2),
+        );
+        match asked {
+            Ok(_) => PageError::Silent(said),
+            Err(_) => PageError::Backend(Error::CallDeadline(said)),
+        }
     }
 
     fn park_current(&mut self) {

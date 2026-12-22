@@ -1272,3 +1272,6 @@ exec-dialogs-full                mode=exec doc=dialogs page=dialogs.html class=f
 exec-download-paused-full        mode=exec doc=download-paused page=save-paused.html class=full exit=0 hops=1
 exec-download-cut-light          mode=exec doc=download-cut page=save-paused.html exit=3 codes=download-failed hops=1
 exec-forged-line                 mode=exec doc=forged-line page=forged.html exit=0 stdout=verdict:\u{1b}[1m\u{202e}
+exec-page-hangs                  mode=exec doc=page-hangs page=endless.html class=full exit=3 codes=step-timeout
+exec-goto-reset-light            mode=exec doc=goto-reset exit=3 codes=navigation-failed hops=1
+exec-goto-reset-full             mode=exec doc=goto-reset class=full exit=3 codes=navigation-failed hops=1

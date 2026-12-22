@@ -1,0 +1,11 @@
+// A page whose script never ends is the page's fault, not the host's:
+// the browser still answers for itself.
+probe "exec-page-hangs" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "endless.html"
+        click "css=#hang"
+        expect "never" eq "reached"
+    }
+}
