@@ -1321,3 +1321,4 @@ exec-forged-full mode=exec doc=forged page=forged.html class=full exit=0 hops=1
 exec-custom-light mode=exec doc=custom page=custom.html exit=0 hops=1
 exec-custom-full mode=exec doc=custom page=custom.html class=full exit=0 hops=1
 exec-forged-parts-full mode=exec doc=forged-full page=forged.html class=full exit=0 env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-download-same-full mode=exec doc=download-same page=left.html class=full exit=0 hops=1

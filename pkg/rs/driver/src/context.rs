@@ -1462,17 +1462,20 @@ impl CdpPage {
         // The browser writes over a file of the same name, so each watch
         // has a folder of its own to receive in: what comes late, or was
         // not awaited, meets no file already kept.
-        let arrivals = self.arrivals.get_or_insert_with(|| Arrivals::new(&into));
+        let light = self.driver.class() == webprobe_lease::Class::Light;
+        let session = self.page_mut()?.clone();
+        let arrivals = self.arrivals.get_or_insert_with(|| {
+            let begun = (!light).then(|| session.subscribe("Page.downloadWillBegin"));
+            Arrivals::new(&into, begun)
+        });
         let dir = arrivals
             .next()
             .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", into.display())))?;
-        let light = self.driver.class() == webprobe_lease::Class::Light;
-        let session = self.page_mut()?.clone();
         session
             .call(
                 "Browser.setDownloadBehavior",
                 json!({
-                    "behavior": "allow",
+                    "behavior": if light { "allow" } else { "allowAndName" },
                     "downloadPath": dir,
                     "eventsEnabled": !light,
                     "browserContextId": self.context().and_then(|context| context.id.clone()),
@@ -1531,7 +1534,7 @@ impl CdpPage {
             } => self.take_download_poll(dir, present, transfers, timeout),
         };
         let file = taken?;
-        let arrivals = self.arrivals.as_ref();
+        let arrivals = self.arrivals.as_mut();
         arrivals
             .map_or(Ok(file.clone()), |arrivals| arrivals.keep(&file))
             .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", file.display())))
@@ -1590,7 +1593,7 @@ impl CdpPage {
                 }
                 match state.as_deref() {
                     Some("completed") => {
-                        let path = watch_dir.join(name);
+                        let path = watch_dir.join(&guid);
                         if path.is_file() {
                             self.last_download = Some(crate::page::DownloadInfo {
                                 url: url.clone(),
@@ -1704,11 +1707,38 @@ pub(crate) struct Arrivals {
     kept: std::path::PathBuf,
     root: std::path::PathBuf,
     watches: u64,
+    /// On chromium, what tells the name of each file: it arrives under an
+    /// id of its own, so that two of one name do not meet.
+    begun: Option<Receiver<Event>>,
+    names: std::collections::BTreeMap<String, String>,
+}
+
+/// A name a file can be kept under: what the server suggests, held to one
+/// folder and to what a file system takes.
+fn file_name(suggested: &str) -> String {
+    let plain: String = suggested
+        .chars()
+        .map(|c| if c == '/' || c.is_control() { '_' } else { c })
+        .collect();
+    if matches!(plain.as_str(), "" | "." | "..") {
+        return "download".to_owned();
+    }
+    let (stem, end) = match plain.rfind('.') {
+        Some(at) if at > 0 && plain.len() - at <= 20 => plain.split_at(at),
+        _ => (plain.as_str(), ""),
+    };
+    let mut most = stem.len().min(200);
+    while !stem.is_char_boundary(most) {
+        most -= 1;
+    }
+    format!("{}{end}", &stem[..most])
 }
 
 impl Arrivals {
-    fn new(kept: &std::path::Path) -> Self {
+    fn new(kept: &std::path::Path, begun: Option<Receiver<Event>>) -> Self {
         Self {
+            begun,
+            names: std::collections::BTreeMap::new(),
             kept: kept.to_owned(),
             root: kept.with_file_name(".arriving"),
             watches: 0,
@@ -1731,17 +1761,24 @@ impl Arrivals {
 
     /// Move a whole download beside those kept before it, under a name
     /// none of them has: `report.pdf`, then `report (1).pdf`.
-    fn keep(&self, file: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+    fn keep(&mut self, file: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
+        for event in self.begun.iter().flat_map(Receiver::try_iter) {
+            let text = |key: &str| event.params.get(key).and_then(Json::as_str);
+            if let (Some(guid), Some(name)) = (text("guid"), text("suggestedFilename")) {
+                self.names.insert(guid.to_owned(), file_name(name));
+            }
+        }
         let name = file
             .file_name()
             .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
             .to_string_lossy();
+        let name = self.names.get(&*name).cloned().unwrap_or(name.into_owned());
         let (stem, end) = match name.rfind('.') {
             Some(at) if at > 0 => name.split_at(at),
-            _ => (&*name, ""),
+            _ => (name.as_str(), ""),
         };
         std::fs::create_dir_all(&self.kept)?;
-        let mut kept = self.kept.join(&*name);
+        let mut kept = self.kept.join(&name);
         let mut more = 0;
         while std::fs::symlink_metadata(&kept).is_ok() {
             more += 1;
@@ -1752,7 +1789,7 @@ impl Arrivals {
     }
 
     /// Keep what arrived whole and nothing awaited.
-    fn sweep(&self) {
+    fn sweep(&mut self) {
         let list = |dir: &std::path::Path| {
             let mut entries: Vec<_> = std::fs::read_dir(dir)
                 .map(|entries| entries.flatten().map(|entry| entry.path()).collect())

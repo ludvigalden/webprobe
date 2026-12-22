@@ -604,7 +604,8 @@ download as=report show=path {
 Each file is kept under its own name in the run's `downloads` folder, a
 second `report.pdf` as `report (1).pdf`. On the light class a link whose
 server answers with an attachment leaves an empty page behind: `goto`
-again before reading on.
+again before reading on. Light also keeps only the last of several files
+of one name that no `download` awaited since the last one.
 
 `check` and `uncheck` read the box before and after: a checkbox or radio
 button, its label, an element that keeps its state in `aria-checked`,
