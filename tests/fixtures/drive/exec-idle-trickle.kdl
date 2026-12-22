@@ -1,0 +1,12 @@
+// Requests that each come and go in a moment, with short pauses between:
+// the page is idle once the last has been, not between two of them.
+probe "idle-trickle" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait-network-idle quiet-ms=700 timeout-ms=15000
+        count "css=#rows li" as=rows
+        expect "${rows}" eq "10"
+    }
+}

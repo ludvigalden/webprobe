@@ -3,7 +3,7 @@
 //! readiness — every one a deterministic condition polled to its
 //! deadline, never a sleep.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -70,10 +70,14 @@ pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
         page.subscribe("Log.entryAdded"),
     ];
     let net = Some(NetWatch {
-        sent: page.subscribe("Network.requestWillBeSent"),
-        done: page.subscribe("Network.loadingFinished"),
-        failed: page.subscribe("Network.loadingFailed"),
-        inflight: BTreeSet::new(),
+        events: page.transport().subscribe_all(&[
+            "Network.requestWillBeSent",
+            "Network.loadingFinished",
+            "Network.loadingFailed",
+        ]),
+        inflight: BTreeMap::new(),
+        ended: BTreeSet::new(),
+        last: String::new(),
     });
     // The external guard's own channel: draining it never steals from
     // the idle accounting's subscription.
@@ -99,12 +103,15 @@ impl Watches {
 }
 
 /// The page's network accounting, armed at attach: the request
-/// lifecycle channels and the request ids currently in flight.
+/// lifecycle in the order it happened, and the requests in flight.
 pub(crate) struct NetWatch {
-    sent: Receiver<Event>,
-    done: Receiver<Event>,
-    failed: Receiver<Event>,
-    inflight: BTreeSet<String>,
+    events: Receiver<Event>,
+    /// Each request's address by its id.
+    inflight: BTreeMap<String, String>,
+    /// Requests whose end came before their start.
+    ended: BTreeSet<String>,
+    /// The address asked for last.
+    last: String,
 }
 
 impl GuardEvent {
@@ -143,25 +150,27 @@ impl CdpPage {
     /// Fold every network event since the last drain into the in-flight
     /// set: a request already in flight when a wait begins is never
     /// invisible. Other pages' events share the broadcast and are not
-    /// this page's accounting.
-    fn track_network(&mut self) {
+    /// this page's accounting. The answer is the most that were in flight
+    /// at once since then: a request that came and went between two looks
+    /// counts too.
+    fn track_network(&mut self) -> usize {
         let Some(net) = self.net.as_mut() else {
-            return;
+            return 0;
         };
         let mine = self
             .session
             .as_ref()
             .map(|session| session.session_id.clone());
-        for inbox in [&net.sent, &net.done, &net.failed] {
-            while let Ok(event) = inbox.try_recv() {
-                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                    && theirs != mine
-                {
-                    continue;
-                }
-                track(&mut net.inflight, &event);
+        let mut most = net.inflight.len();
+        while let Ok(event) = net.events.try_recv() {
+            if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
+                && theirs != mine
+            {
+                continue;
             }
+            most = most.max(net.track(&event));
         }
+        most
     }
 
     /// Every guard observation since the last drain. The channels end
@@ -439,9 +448,7 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            self.track_network();
-            let inflight = self.net.as_ref().map(|net| net.inflight.len()).unwrap_or(0);
-            if inflight <= max_inflight as usize {
+            if self.track_network() <= max_inflight as usize {
                 if quiet_since.elapsed() >= quiet {
                     return Ok(elapsed_ms(started));
                 }
@@ -449,8 +456,9 @@ impl CdpPage {
                 quiet_since = Instant::now();
             }
             if started.elapsed() >= timeout {
+                let why = self.net.as_ref().map(NetWatch::busy).unwrap_or_default();
                 return Err(PageError::TimedOut(
-                    "network idle".to_owned(),
+                    format!("network idle{why}"),
                     timeout.as_millis() as u64,
                 ));
             }
@@ -582,21 +590,40 @@ fn state_spelling(state: ElementState) -> &'static str {
     }
 }
 
-/// One network event's effect on the in-flight set.
-fn track(inflight: &mut BTreeSet<String>, event: &Event) {
-    let id = event
-        .params
-        .get("requestId")
-        .and_then(Json::as_str)
-        .map(str::to_owned);
-    match (event.method.as_str(), id) {
-        ("Network.requestWillBeSent", Some(id)) => {
-            inflight.insert(id);
+impl NetWatch {
+    /// One event's effect, answered as how many requests were in flight
+    /// with it.
+    fn track(&mut self, event: &Event) -> usize {
+        let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
+            return self.inflight.len();
+        };
+        if event.method != "Network.requestWillBeSent" {
+            if self.inflight.remove(id).is_none() {
+                self.ended.insert(id.to_owned());
+            }
+            return self.inflight.len();
         }
-        ("Network.loadingFinished", Some(id)) | ("Network.loadingFailed", Some(id)) => {
-            inflight.remove(&id);
+        let url = event.params.pointer("/request/url").and_then(Json::as_str);
+        let url = url.unwrap_or_default();
+        // The page holds what such an address names: nothing is asked for.
+        if url.starts_with("data:") {
+            return self.inflight.len();
         }
-        _ => {}
+        self.last = crate::session::brief(url);
+        if self.ended.remove(id) {
+            return self.inflight.len() + 1;
+        }
+        self.inflight.insert(id.to_owned(), self.last.clone());
+        self.inflight.len()
+    }
+
+    /// What kept the page from going idle, as a clause.
+    fn busy(&self) -> String {
+        match self.inflight.values().next() {
+            Some(url) => format!(" ({} still open, {url} among them)", self.inflight.len()),
+            None if self.last.is_empty() => String::new(),
+            None => format!(" (the page kept asking, last for {})", self.last),
+        }
     }
 }
 

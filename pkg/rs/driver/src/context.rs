@@ -681,8 +681,25 @@ impl CdpPage {
         if let Some(url) = url {
             params["urls"] = json!([url]);
         }
-        let read =
-            self.with_jar(|session| session.call("Network.getCookies", params).map_err(backend))?;
+        // Without an address the page answers for its own; with no page
+        // open the whole of the context's jar is meant.
+        let read = if url.is_none() && self.session.is_none() {
+            let mut whole = json!({});
+            if let Some(id) = self.context().and_then(|context| context.id.clone()) {
+                whole["browserContextId"] = json!(id);
+            }
+            self.driver
+                .transport()
+                .call(
+                    "Storage.getCookies",
+                    whole,
+                    None,
+                    crate::session::CALL_TIMEOUT,
+                )
+                .map_err(backend)?
+        } else {
+            self.with_jar(|session| session.call("Network.getCookies", params).map_err(backend))?
+        };
         let mut cookies = Vec::new();
         for cookie in read
             .get("cookies")
@@ -1621,7 +1638,7 @@ impl CdpPage {
                         return Err(refusal.map_or_else(
                             || {
                                 PageError::DownloadFailed(format!(
-                                    "the download of {name:?} broke off"
+                                    "the download of {name:?} broke off; the server may have refused it"
                                 ))
                             },
                             unanswered,

@@ -1067,8 +1067,14 @@ impl<'r> Lowering<'_, 'r> {
                     (
                         Code::FullOnlyUnderLight,
                         format!(
-                            "`{name}` in this form needs {}, which the light class does not have; the document declares `class light`",
-                            spelled(no)
+                            "`{name}` in this form needs {}, which the light class does not have; the document declares `class light`{}",
+                            spelled(no),
+                            if name == "context" && no.has(Capability::MultiBrowserContext) {
+                                "; a light session has one context, whose pages need no `context` \
+                                 around them"
+                            } else {
+                                ""
+                            }
                         ),
                     )
                 };

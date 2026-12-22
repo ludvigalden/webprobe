@@ -2424,7 +2424,9 @@ impl Interp<'_, '_> {
             Step::NoRequest { .. } => self.no_request(step),
             Step::Download { .. } => self.download(step),
             Step::Popup { .. } => self.popup(step),
-            Step::StorageRead { .. } | Step::CookiesRead { .. } | Step::ConsoleRead { .. } => {
+            // The jar is the context's: it is read with no page open too.
+            Step::CookiesRead { .. } => self.read(step),
+            Step::StorageRead { .. } | Step::ConsoleRead { .. } => {
                 self.ensure_open()?;
                 self.read(step)
             }

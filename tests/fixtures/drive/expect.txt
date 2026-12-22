@@ -1282,7 +1282,7 @@ exec-act-disabled-light mode=exec doc=act-disabled page=act-boxes.html exit=0 st
 exec-act-no-effect-button-full mode=exec doc=act-no-effect-button page=act-boxes.html class=full exit=3 codes=action-no-effect
 exec-act-no-effect-select-full mode=exec doc=act-no-effect-select page=act-boxes.html class=full exit=3 codes=action-no-effect
 exec-act-disabled-full mode=exec doc=act-disabled page=act-boxes.html class=full exit=0 stdout=disabled
-exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}
+exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged-line.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}
 exec-opens-light mode=exec doc=opens page=opens.html exit=0 hops=1
 exec-opens-full mode=exec doc=opens page=opens.html class=full exit=0 hops=1
 exec-aims-full mode=exec doc=aims page=aims.html class=full exit=0 hops=1
@@ -1360,5 +1360,17 @@ exec-download-asks-first-full mode=exec doc=download-asks-first page=save-paused
 # A page that is only slow keeps its script when a goto runs out: the next
 # command finds it finished.
 session-page-only-slow mode=session doc=page-only-slow page=only-slow.html class=full exit=3 statuses=error,pass
+# An idle page asks for nothing: a request that came and went between two
+# looks counts too.
+exec-idle-trickle-light mode=exec doc=idle-trickle page=trickle.html exit=0
+exec-idle-never-light mode=exec doc=idle-never page=trickle.html exit=3 codes=step-timeout stdout=row=
+exec-jar-after-page-light mode=exec doc=jar-after-page page=select-other-by.html exit=0
 exec-secret-unnamed-light mode=exec doc=secret-unnamed page=secret-unnamed.html exit=0 secret=title-lanternglow,long-lanternglow,row-lanternglow,q7Z
+exec-select-other-by-light mode=exec doc=select-other-by page=select-other-by.html exit=3 codes=locator-zero stdout=by=label
+exec-idle-trickle-full mode=exec doc=idle-trickle page=trickle.html class=full exit=0
+exec-idle-never-full mode=exec doc=idle-never page=trickle.html class=full exit=3 codes=step-timeout stdout=row=
+exec-jar-after-page-full mode=exec doc=jar-after-page page=select-other-by.html class=full exit=0
 exec-secret-unnamed-full mode=exec doc=secret-unnamed page=secret-unnamed.html class=full exit=0 secret=title-lanternglow,long-lanternglow,row-lanternglow,q7Z
+exec-select-other-by-full mode=exec doc=select-other-by page=select-other-by.html class=full exit=3 codes=locator-zero stdout=by=label
+exec-click-moved-full mode=exec doc=click-moved page=swapping.html class=full exit=0 stdout=got
+exec-click-moved-agent mode=exec doc=click-moved page=swapping.html class=full exit=0 format=agent stdout=got

@@ -181,7 +181,8 @@ fn report(a: &Captured, b: &Captured) -> VerdictRecord {
         };
         let changed = left.status != right.status;
         let mut deltas = Vec::new();
-        if left.observed != right.observed && !timing_derived(&left.observed, &right.observed) {
+        let (seen, seen_then) = (own_place(&left.observed, a), own_place(&right.observed, b));
+        if seen != seen_then && !timing_derived(&seen, &seen_then) {
             // A passing check records nothing it saw: a dash
             // would read as nothing there.
             deltas.push(format!(
@@ -365,6 +366,14 @@ fn deltas_of(entries: &[(&str, Option<i64>, Option<i64>)]) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// An observed text with the run's own directory left out: where a run
+/// keeps its files says nothing about what it saw.
+fn own_place(observed: &Option<String>, run: &Captured) -> Option<String> {
+    observed
+        .as_ref()
+        .map(|text| text.replace(&run.runid, "<run>"))
 }
 
 /// A pair of observed strings that differs only in a trailing

@@ -215,6 +215,24 @@ fn refusal_value(refusal: &Refusal) -> crate::event::Value {
     Value::Map(fields)
 }
 
+/// The steps that act on the page.
+const ACTIONS: &[&str] = &[
+    "click",
+    "fill",
+    "press",
+    "hover",
+    "focus",
+    "blur",
+    "check",
+    "uncheck",
+    "select",
+    "upload",
+    "scroll",
+    "tap",
+    "wheel",
+    "mouse-path",
+];
+
 /// One step as one compact line: path, label, verdict, duration; a
 /// failing step appends its code, actual and expected operands and
 /// artifact paths inline, so one read replaces a diagnosis round.
@@ -234,6 +252,18 @@ fn step_line(step: &crate::outcome::Step) -> String {
         detail.duration_ms.unwrap_or(0),
     );
     if !matches!(step.status(), Status::Fail | Status::Error) {
+        // An action marked for the reader did something else, or more,
+        // than its name says: a click another element got.
+        if step.is_reporting()
+            && detail.capture.is_none()
+            && detail.show.is_none()
+            && step.status() == Status::Ok
+            && ACTIONS.contains(&detail.node.as_str())
+            && let Some(observed) = step.observed_shown()
+        {
+            line.push_str(" :: ");
+            line.push_str(&observed);
+        }
         return line;
     }
     let mut segments: Vec<String> = Vec::new();

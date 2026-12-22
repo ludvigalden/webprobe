@@ -174,6 +174,9 @@ client-certificate and browser-profile forms: `client-cert`,
 (below) are context options too. Teardown runs whatever the outcome.
 
 A jar can be carried between runs as a file under the document root.
+Inside a page `cookies` returns those the page's own address sends, or
+with `url=` that address's; once the page has closed, in its context
+block, it returns the context's whole jar.
 `cookies save="jar.json"` writes every cookie the read returns, with
 its domain, path, flags and expiry, to that file (mode 0600; its
 directory is created), and `load-cookies "jar.json"` writes each cookie
@@ -463,7 +466,9 @@ document the navigation landed on is read after the load, and an
 http(s) document whose status cannot be observed fails the same way.
 
 `wait-network-idle quiet-ms=<ms>` holds once no request has been in
-flight for the quiet window. A live site often keeps one connection
+flight for the quiet window, however short; a page that asks again
+sooner than that, or whose script leaves an answer's body unread on
+full, never goes idle, and the reason names an address. A live site often keeps one connection
 open for good — a long poll, an event stream, a presence socket — and
 then never goes idle; `max-inflight=<n>` lets that many requests stay
 open through the window (`wait-network-idle quiet-ms=800

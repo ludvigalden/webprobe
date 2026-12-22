@@ -1795,12 +1795,20 @@ impl CdpPage {
             concat!(
                 "{",
                 hit_point!(),
-                "const h=at(hit(e));\
-             if(!h||h===e||M(e,'contains',h))return JSON.stringify({done:1});\
-             const l=M(h,'closest','label');if(l&&l.control===e)return JSON.stringify({done:1});\
-             const c=P(h,'classList');\
-             return JSON.stringify({i:M(h,'contains',e),o:P(h,'tagName').toLowerCase()+(P(h,'id')?'#'+P(h,'id'):\
-             c.length?'.'+c[0]:'')});}"
+                "const own=h=>{if(h===e||M(e,'contains',h))return true;\
+             const l=M(h,'closest','label');return !!l&&l.control===e;};\
+             const name=h=>{const c=P(h,'classList');return P(h,'tagName').toLowerCase()+\
+             (P(h,'id')?'#'+P(h,'id'):c.length?'.'+c[0]:'');};\
+             const w=P(e,'ownerDocument').defaultView,g=globalThis;\
+             if(g.wpDown)g.wpDown.off();\
+             const heard=v=>{const path=v.composedPath(),h=path[0];\
+             let up=e;while(up&&up!==h)up=M(up,'getRootNode').host;\
+             if(!path.includes(e)&&!up&&h.nodeType===1&&!own(h))g.wpDown.got=name(h);};\
+             g.wpDown={off:()=>w.removeEventListener('mousedown',heard,true)};\
+             w.addEventListener('mousedown',heard,true);\
+             const h=at(hit(e));\
+             if(!h||own(h))return JSON.stringify({done:1});\
+             return JSON.stringify({i:M(h,'contains',e),o:name(h)});}"
             ),
         )?;
         let around = read.get("i").and_then(Json::as_bool) == Some(true);
@@ -1811,6 +1819,29 @@ impl CdpPage {
             Some(name) => format!("; {name} lies over {target} there and got the click"),
             None => String::new(),
         })
+    }
+
+    /// What got the click just dispatched, where the target moved from
+    /// under it after [`Self::over`] had looked: a clause as there. A page
+    /// the click has left says nothing.
+    fn missed(&mut self, target: &str) -> String {
+        let read = self.session().and_then(|page| {
+            page.evaluate_in_world(
+                json!({
+                    "expression": "(d=>{if(d)d.off();return d&&d.got||'';})(globalThis.wpDown)",
+                    "returnByValue": true,
+                }),
+                OPENING_ROUND,
+            )
+            .map_err(backend)
+        });
+        read.ok()
+            .and_then(|out| {
+                let name = out.pointer("/result/value")?.as_str()?;
+                (!name.is_empty())
+                    .then(|| format!("; {target} moved as it was clicked: {name} got the click"))
+            })
+            .unwrap_or_default()
     }
 
     /// Where a pointer meets the one element a locator matches (its
@@ -3031,8 +3062,12 @@ impl BrowserDriver for CdpPage {
         } else {
             self.scroll_into_view(target)?;
             let (x, y) = self.center(target)?;
-            let over = self.over(target)?;
+            let mut over = self.over(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
+            let missed = self.missed(target);
+            if over.is_empty() {
+                over = missed;
+            }
             self.doubtful = !over.is_empty() || !off.is_empty();
             Ok(format!(
                 "{} click x{} at {x:.0},{y:.0}{over}{off}",
@@ -3366,22 +3401,28 @@ impl BrowserDriver for CdpPage {
 
     fn select(&mut self, target: &str, option: &str, by: SelectBy) -> Result<String, PageError> {
         self.gate(Capability::Dom)?;
-        let matcher = match by {
-            SelectBy::Value => "o.value===WANT".to_owned(),
-            SelectBy::Label => r#"o.textContent.replace(/\s+/g," ").trim()===WANT"#.to_owned(),
+        const VALUE: &str = "o.value===WANT";
+        const LABEL: &str = r#"o.textContent.replace(/\s+/g," ").trim()===WANT"#;
+        let (matcher, other, otherwise) = match by {
+            SelectBy::Value => (VALUE, LABEL, "label"),
+            SelectBy::Label => (LABEL, VALUE, "value"),
         };
         let body = format!(
             "{NO_SELECT}for(const o of e.options){{if({matcher}){{e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
              return JSON.stringify({{v:o.value,p:off(o)}});}}}}\
-             return JSON.stringify({{o:0}});"
+             return JSON.stringify({{o:[...e.options].some(o=>{other})}});"
         );
         let read = self.act_checked(target, &body.replace("WANT", &quote(option)?))?;
         selectable(target, &read)?;
-        if read.get("o").is_some() {
+        if let Some(other) = read.get("o") {
+            let hint = match other.as_bool() {
+                Some(true) => format!("; one has that {otherwise}: by={otherwise}"),
+                _ => String::new(),
+            };
             return Err(PageError::LocatorZero(format!(
-                "an option {option:?} of {target}"
+                "an option {option:?} of {target}{hint}"
             )));
         }
         let (said, doubtful) = selected(&read, option);

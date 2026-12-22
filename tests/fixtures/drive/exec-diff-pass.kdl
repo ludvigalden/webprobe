@@ -3,6 +3,10 @@ probe "exec-diff-pass" {
     base "{{BASE}}"
     page {
         goto "/"
+        eval "document.body.insertAdjacentHTML('beforeend','<a id=\"file\" download=\"kept.txt\" href=\"data:text/plain,kept\">file</a>'); 1" reason="give the page a file"
+        download as=file {
+            click "css=#file"
+        }
         text "css=h1" as=heading
         expect "${heading}" eq "Exec fixture"
         count "css=li.item" as=items

@@ -5196,6 +5196,11 @@ fn diff_case(
             ));
         }
     }
+    if stdout.contains("kept.txt") {
+        return Err(format!(
+            "the same file kept in each run's own directory reads as a difference: {stdout:?}"
+        ));
+    }
     if !stdout.contains("change page/") || !stdout.contains("→ FAIL") {
         return Err(format!(
             "the changed diff lacks its verdict-change line: {stdout:?}"
