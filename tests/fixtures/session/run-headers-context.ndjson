@@ -1,0 +1,3 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"run-headers-context","serve":{"site":"tests/fixtures/drive/site"}}
+{"v":1,"id":"named","type":"run","headers":{"X-Webprobe-Marker":"from-the-run"},"kdl":"context fresh {\n    page {\ngoto \"${site}/routed.html\"\nretry-until every-ms=100 max=50 {\n    text \"css=.echo\" as=echoed\n    until \"${echoed}\" eq \"from-the-run\" label=\"a context the segment opens sends them too\"\n}\n    }\n}"}
+{"v":1,"id":"c9","type":"close"}

@@ -1,0 +1,4 @@
+# The first command that runs fixes the session's `allow-hosts`; one
+# refused before it ran (a jar that is missing) fixes nothing.
+statuses invalid,pass,invalid
+summary end="close"

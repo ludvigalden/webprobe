@@ -369,7 +369,7 @@
           "type": "string"
         },
         "capability_known": {
-          "description": "The capabilities a /1 build has published, in the order `hello` lists them: `kdl` (`run` segments), `ops` (`op` commands), `providers.callback` (`provider_call` and `provide`), `meters` (per-command `meters`), `captures.artifacts` (`init.capture_storage` mode `artifacts`), `reset`, `purpose.extract` (`init.purpose`), `net.counters` (the build's network counter; whether the engine has it is `ready.browser.net_counters`), `cancel.queued` (`cancel` of a queued or finished command, with its own result), `deadline` (`deadline_ms`), `idle_timeout` (`init.idle_timeout_ms`), `cookies.inline` (`op load_cookies_json`), `run.output` (`run.output`, and `output` on the capture elements it marks). A new one is appended here in the change that adds it.",
+          "description": "The capabilities a /1 build has published, in the order `hello` lists them: `kdl` (`run` segments), `ops` (`op` commands), `providers.callback` (`provider_call` and `provide`), `meters` (per-command `meters`), `captures.artifacts` (`init.capture_storage` mode `artifacts`), `reset`, `purpose.extract` (`init.purpose`), `net.counters` (the build's network counter; whether the engine has it is `ready.browser.net_counters`), `cancel.queued` (`cancel` of a queued or finished command, with its own result), `deadline` (`deadline_ms`), `idle_timeout` (`init.idle_timeout_ms`), `cookies.inline` (`op load_cookies_json`), `run.output` (`run.output`, and `output` on the capture elements it marks), `run.headers` (`run.headers`), `run.reset` (`run.reset`). A new one is appended here in the change that adds it.",
           "enum": [
             "kdl",
             "ops",
@@ -383,7 +383,9 @@
             "deadline",
             "idle_timeout",
             "cookies.inline",
-            "run.output"
+            "run.output",
+            "run.headers",
+            "run.reset"
           ]
         },
         "capture": {
@@ -1901,6 +1903,24 @@
               "$ref": "#/$defs/ms",
               "description": "The command's own bound, from when webprobe takes it off the queue; past it the command fails `error` with `cause: \"command-timeout\"`."
             },
+            "headers": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  {
+                    "$ref": "#/$defs/set_envelope"
+                  }
+                ]
+              },
+              "description": "Request headers every page this command uses sends with every request, to any origin, in every context, until the command ends (capability `run.headers`): the segment's own `extra-headers` win a name both give. They do not reach `http` steps. A value binds as in `set`, the envelope as a secret. Two spellings of one name are a violation; a name or value HTTP does not allow, or a secret value shorter than 4 bytes, is refused with a `result` of status `invalid`.",
+              "type": "object"
+            },
             "id": {
               "$ref": "#/$defs/id"
             },
@@ -1911,6 +1931,10 @@
               "description": "The `as=` name of the capture the host takes as this command's output (capability `run.output`). Every element of the result's `captures` with this name carries `output: true`; none does when the segment made no capture of that name. The segment is not checked for the name.",
               "minLength": 1,
               "type": "string"
+            },
+            "reset": {
+              "description": "`true` starts the command from clean state, as a `reset` sent before it would, within this command's result, deadline and meters (capability `run.reset`). `set` binds after it. A segment refused as `invalid` resets nothing.",
+              "type": "boolean"
             },
             "set": {
               "additionalProperties": {
@@ -1960,7 +1984,7 @@
           }
         },
         "set_envelope": {
-          "description": "A `set` value as an object: `value` is the text, and `secret: true` binds it as a secret, redacted from every event and record. A secret needs at least 4 bytes.",
+          "description": "A `set` value, or a `run` header's, as an object: `value` is the text, and `secret: true` binds it as a secret, redacted from every event and record. A secret needs at least 4 bytes.",
           "properties": {
             "secret": {
               "type": "boolean"

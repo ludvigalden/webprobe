@@ -48,3 +48,11 @@ run-output.ndjson            valid
 run-output-type.ndjson       invalid=2 refused=violation
 run-output-empty.ndjson      invalid=2 refused=violation
 failed-step.ndjson           valid
+run-headers.ndjson           valid
+run-headers-type.ndjson      invalid=2 refused=violation
+# two spellings of one header name: a schema cannot compare keys, the
+# reader refuses them
+run-headers-twice.ndjson     valid
+run-reset.ndjson             valid
+run-reset-type.ndjson        invalid=2 refused=violation
+refused-fixes-no-hosts.ndjson valid

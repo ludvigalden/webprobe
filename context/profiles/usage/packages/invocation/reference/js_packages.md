@@ -224,7 +224,7 @@ refuses there:
 | `webprobe` | the release version, such as `"0.2.0"` |
 | `schema_version` | the schema's version N: a document accepted under N stays accepted under every release of N |
 | `schema` | the schema's tree digest, `sha256:<hex>`: what `webprobe schema --digest` prints, and what the host records as the schema it vetted against |
-| `capabilities` | what this build's wire offers: `kdl`, `ops`, `providers.callback`, `meters`, `captures.artifacts`, `reset`, `purpose.extract`, `net.counters`, `cancel.queued`, `deadline`, `idle_timeout`, `cookies.inline`, `run.output` |
+| `capabilities` | what this build's wire offers: `kdl`, `ops`, `providers.callback`, `meters`, `captures.artifacts`, `reset`, `purpose.extract`, `net.counters`, `cancel.queued`, `deadline`, `idle_timeout`, `cookies.inline`, `run.output`, `run.headers`, `run.reset` |
 | `max_line_bytes` | 16 777 216: one command line past it ends the session `input-too-large` (exit 4) |
 | `max_document_bytes` | 1 048 576: a `run` segment past it is refused as `invalid` (`input-too-large`), as stdin past it is for `webprobe run` |
 | `max_session_ms` | 86 400 000: the most `init.timeout_ms`, `init.idle_timeout_ms` or a `deadline_ms` may be |
@@ -335,6 +335,46 @@ step status (`FAIL` or `error`) and `code` the code naming the cause
 (`null` when it names none). A command that ended on a deadline, a
 cancel or infrastructure carries none: read its `reason`.
 
+### Headers and clean state on one command
+
+`"headers": {"X-Trace": "a1", "Authorization": {"value": "…", "secret":
+true}}` on a `run` (capability `run.headers`) gives every page the
+command uses these request headers, in every context it opens or
+re-enters, whatever the segment's shape, and takes them off again when
+the command ends. They go where `extra-headers` go: with the page's own
+requests, its subresources and any other origin it calls or is
+redirected to included, so guard a token with `allow-hosts`. Requests
+made inside a worker or inside a frame from another site do not carry
+them, nor do `http` steps, which name their own. Of a name both give, in
+any case, the segment's own `extra-headers` win, and an earlier
+command's do not. Values bind as `set` values do: a `secret` one is
+redacted everywhere and needs at least 4 bytes. Refused as `invalid`: a
+name or value HTTP does not allow, a value that is not ASCII or has a
+space or tab at either end (the site would receive another text), and
+`Host`, `Content-Length`, `Connection` and `Transfer-Encoding`, which are
+the browser's to set. Two spellings of one name are a protocol
+violation. `op` takes no `headers`.
+
+`"reset": true` on a `run` (capability `run.reset`) starts the command
+from clean state, as a `reset` sent before it would, in one round trip:
+its work is in the command's own result, `deadline_ms` and meters, the
+command's `set` binds after it, and its result carries a `cache_key`. A
+segment refused as `invalid` never ran, so it resets nothing. A reset the
+browser fails ends the session, as the `reset` command's does.
+
+### What a session fixes and what a command may choose
+
+One session is one browser, so these are chosen once, at `init`, and no
+command changes them: `class`, `purpose` (the session's own exit is judged
+by it), `capture_storage`, `guard`, `ignore_https_errors`, `serve`,
+`reserve`, `level`, `root`, `label`, `timeout_ms`, `idle_timeout_ms` and the claimed `providers`. That is by
+design, not a gap: a host that runs unrelated work through shared
+sessions keys them by the `init` fields it sends, `class`, `purpose` and
+`capture_storage` first, and never by the document. Everything else is a
+command's: its segment, `set`, `output`, `headers`, `reset` and
+`deadline_ms`. `allow-hosts` lies between: the first command that runs
+after `ready` or a reset fixes it until the next reset.
+
 `deadline_ms` on `run` and `op` bounds that command from the moment it
 starts: when webprobe takes it off the queue, so time spent queued
 behind another command does not count, and vetting does. Past it the
@@ -382,6 +422,8 @@ What changed for a host written against the earlier wire:
 - A `run` segment over `max_document_bytes` is refused as `invalid`.
 - `run.output` (capability `run.output`) and `failed_step` on a result:
   see "Output capture and the failing step".
+- `run.headers` and `run.reset` (capabilities of the same names): see
+  "Headers and clean state on one command".
 
 `{"v":1,"id":"j1","type":"op","op":"load_cookies_json","args":{"jar":{…}}}`
 loads a `webprobe-cookie-jar/1` object (the format `cookies save=`
@@ -408,9 +450,19 @@ fails the command.
   `command_wall_ms` is the time from `accepted` to `result`. The
   scopes sum to the summary's `meters`, which holds the whole session
   (see `output_and_verbosity.md`).
+- Requests are metered as their own typed counts, beside bytes and time:
+  `meters.net.requests` and `failed` for the browser's (`by_origin`
+  splits them), `meters.http_step.requests` for the `http` steps'. A
+  budget on requests charges the sum of the two, and knows that it is a
+  floor: requests made inside a worker or a frame from another site are
+  not counted, and where `meters.net_counted` is `unavailable`,
+  `meters.net` is `null`, which is unknown and not 0. webprobe meters no
+  money: no price reaches it. What it can spend on an account is a paid
+  challenge solve, and only where a solver key is given.
 - `cache_key` is a string only on a `run` command from clean state
-  (the first command after `ready` or after a successful `reset`), with
-  no secret `set`, no `env` or `provider` step, no override browser and
+  (the first command after `ready` or after a successful `reset`, or
+  one that carries `"reset": true`), with
+  no secret `set` or header, no `env` or `provider` step, no override browser and
   no served directory; it is `null` on every other result and in the
   summary.
 

@@ -1,0 +1,5 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"refused-fixes-no-hosts"}
+{"v":1,"id":"c2","type":"run","kdl":"load-cookies \"no-such-jar.json\""}
+{"v":1,"id":"c3","type":"run","kdl":"allow-hosts \"127.0.0.1\"\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"run","kdl":"allow-hosts \"example.org\"\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c5","type":"close"}

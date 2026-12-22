@@ -1,0 +1,2 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"run-headers-type"}
+{"v":1,"id":"c2","type":"run","headers":["X-A"],"kdl":"expect \"1\" eq \"1\""}

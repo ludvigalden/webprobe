@@ -91,6 +91,9 @@ rapid-goto.ndjson                  valid
 redirect-persist.ndjson            valid
 redirect-wait.ndjson               valid
 reset-isolation.ndjson             valid
+run-headers.ndjson                 valid
+run-headers-context.ndjson         valid
+run-reset.ndjson                   valid
 # a serve dir outside the root is refused against the filesystem: a valid line
 session-serve-outside.ndjson       valid
 session-serve.ndjson               valid

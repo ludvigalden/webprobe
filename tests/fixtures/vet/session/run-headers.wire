@@ -1,0 +1,15 @@
+# A `run`'s own request headers: a secret one never shows; a name or
+# value HTTP does not allow, a secret too short to redact, a header the
+# browser owns and a value the site would receive as another text refuse
+# the command.
+statuses pass,invalid,invalid,invalid,pass,invalid,invalid,invalid
+result#2 refusals=["headers \"X A\" is no header name"]
+result#3 refusals=["headers \"X-A\" holds a control character, which no header value may"]
+result#4 refusals=["headers \"X-A\" binds a secret of 3 bytes; a secret needs at least 4"]
+result#6 refusals=["headers \"host\" is the browser's own to set"]
+result#7 refusals=["headers \"X-A\" holds a value that arrives changed: only ASCII, with no space or tab at either end"]
+result#8 refusals=["headers \"X-A\" holds a value that arrives changed: only ASCII, with no space or tab at either end"]
+summary end="close"
+secret run-headers-secret-value
+secret trailing-secret
+secret pässwörd-secret

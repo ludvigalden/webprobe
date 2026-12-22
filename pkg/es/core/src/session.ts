@@ -149,6 +149,19 @@ export interface SessionOptions extends ResolveOptions {
 	onEvent?: (event: SessionEvent) => void;
 }
 
+/** Values as the wire binds them, each {@link Secret} in its envelope. */
+function enveloped(
+	values: Record<string, string | number | boolean | Secret>,
+): Record<string, unknown> {
+	const bound: Record<string, unknown> = {};
+	for (const [name, value] of Object.entries(values)) {
+		bound[name] = isSecret(value)
+			? { secret: true, value: value.value }
+			: value;
+	}
+	return bound;
+}
+
 /** A live session: one browser, one lease, serial commands. */
 export interface Session {
 	readonly grant: GrantInfo;
@@ -163,6 +176,18 @@ export interface Session {
 			 * `output: true` (capability `run.output`).
 			 */
 			output?: string;
+			/**
+			 * Request headers every page this command uses sends with its
+			 * requests, to any origin, until the command ends (capability
+			 * `run.headers`). The segment's own `extra-headers` win. Requests
+			 * of workers and of frames from another site do not carry them.
+			 */
+			headers?: Record<string, string | number | boolean | Secret>;
+			/**
+			 * Start from clean state, as after a `reset` (capability
+			 * `run.reset`).
+			 */
+			reset?: boolean;
 			timeoutMs?: number;
 			signal?: AbortSignal;
 		},
@@ -239,7 +264,13 @@ export async function openSession(options: SessionOptions): Promise<Session> {
 		init["guard"] = guard;
 	}
 	if (options.serve !== undefined) init["serve"] = options.serve;
-	const session = new LiveSession(wire, options);
+	const session = new LiveSession(
+		wire,
+		options,
+		new Set(
+			Array.isArray(hello["capabilities"]) ? hello["capabilities"] : [],
+		),
+	);
 	wire.send(init);
 	// A refused init answers with a `result` for the init id, not a
 	// `ready`; surface its refusals instead of waiting out the timeout.
@@ -490,6 +521,7 @@ class LiveSession implements Session {
 	constructor(
 		private readonly wire: WireClient,
 		private readonly options: SessionOptions,
+		private readonly capabilities: ReadonlySet<unknown>,
 	) {
 		wire.listen((type, id, fields) => this.onEvent(type, id, fields));
 	}
@@ -666,18 +698,37 @@ class LiveSession implements Session {
 		options?: {
 			set?: Record<string, string | number | boolean | Secret>;
 			output?: string;
+			headers?: Record<string, string | number | boolean | Secret>;
+			reset?: boolean;
 			timeoutMs?: number;
 			signal?: AbortSignal;
 		},
 	): Promise<CommandResult> {
-		const set: Record<string, unknown> = {};
-		for (const [name, value] of Object.entries(options?.set ?? {})) {
-			set[name] = isSecret(value)
-				? { secret: true, value: value.value }
-				: value;
+		const message: Record<string, unknown> = {
+			type: "run",
+			kdl,
+			set: enveloped(options?.set ?? {}),
+		};
+		// An older binary skips a key it does not know, so the command would
+		// run without its headers, or in the state the last one left.
+		for (const field of ["output", "headers", "reset"] as const) {
+			if (
+				options?.[field] !== undefined &&
+				options[field] !== false &&
+				!this.capabilities.has(`run.${field}`)
+			) {
+				return Promise.reject(
+					new WebprobeError(
+						`this webprobe binary does not offer run.${field}; update it`,
+					),
+				);
+			}
 		}
-		const message: Record<string, unknown> = { type: "run", kdl, set };
 		if (options?.output !== undefined) message["output"] = options.output;
+		if (options?.headers !== undefined) {
+			message["headers"] = enveloped(options.headers);
+		}
+		if (options?.reset !== undefined) message["reset"] = options.reset;
 		return this.command(message, options?.timeoutMs);
 	}
 

@@ -1,0 +1,5 @@
+# `headers` that are no object are a protocol violation, never a run
+# without them.
+types hello,ready,protocol-error,summary
+protocol-error reason="headers is no object"
+summary end="protocol-error"

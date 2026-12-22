@@ -10,6 +10,7 @@ use webprobe_kdl::types::{ExternalMode, GuardMode};
 use webprobe_plan::Guards;
 
 use crate::interrupt::{self, Shared};
+use crate::session::commands::RunCommand;
 
 /// The most bytes one command line may hold: kdlith's per-document
 /// source cap, so a fragment never exceeds what the reader would read.
@@ -83,12 +84,7 @@ pub(super) enum In {
     },
     Run {
         id: String,
-        kdl: String,
-        set: Vec<(String, String, bool)>,
-        deadline_ms: Option<u64>,
-        /// The `as=` name of the capture the host takes as the
-        /// command's output; the result marks its manifest elements.
-        output: Option<String>,
+        run: RunCommand,
     },
     Op {
         id: String,
@@ -377,18 +373,26 @@ fn parse(line: &str, seen: &mut HashSet<String>, shared: &Shared) -> Result<Msg,
             },
         },
         "run" => In::Run {
-            kdl: object
-                .get("kdl")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "run names no kdl".to_owned())?
-                .to_owned(),
-            set: set_of(object.get("set"))?,
-            deadline_ms: positive_ms(object, "run", "deadline_ms")?,
-            output: match text_of(object, "run", "output")? {
-                Some(name) if name.is_empty() => {
-                    return Err("run output names no capture".to_owned());
-                }
-                other => other,
+            run: RunCommand {
+                kdl: object
+                    .get("kdl")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "run names no kdl".to_owned())?
+                    .to_owned(),
+                set: values_of(object.get("set"), "set")?,
+                deadline_ms: positive_ms(object, "run", "deadline_ms")?,
+                output: match text_of(object, "run", "output")? {
+                    Some(name) if name.is_empty() => {
+                        return Err("run output names no capture".to_owned());
+                    }
+                    other => other,
+                },
+                headers: headers_of(object.get("headers"))?,
+                reset: match object.get("reset") {
+                    None => false,
+                    Some(Value::Bool(flag)) => *flag,
+                    Some(_) => return Err("run reset is no boolean".to_owned()),
+                },
             },
             id,
         },
@@ -519,14 +523,30 @@ fn id_of(object: &serde_json::Map<String, Value>) -> Result<String, String> {
     Ok(id.to_owned())
 }
 
-/// One `set` map: name to value, or the secret envelope.
-fn set_of(set: Option<&Value>) -> Result<Vec<(String, String, bool)>, String> {
-    let Some(set) = set else {
+/// The `headers` map of a `run`, read as a `set` map is. A header's name
+/// is case-insensitive, so two spellings of one name are a violation:
+/// which of them would be sent is not the client's to guess.
+fn headers_of(headers: Option<&Value>) -> Result<Vec<(String, String, bool)>, String> {
+    let headers = values_of(headers, "headers")?;
+    let mut names = HashSet::new();
+    match headers
+        .iter()
+        .find(|(name, _, _)| !names.insert(name.to_ascii_lowercase()))
+    {
+        Some((name, _, _)) => Err(format!("headers names {name:?} twice")),
+        None => Ok(headers),
+    }
+}
+
+/// One map of name to value, or the secret envelope: a `set`, or a
+/// `run`'s `headers`.
+fn values_of(values: Option<&Value>, what: &str) -> Result<Vec<(String, String, bool)>, String> {
+    let Some(values) = values else {
         return Ok(Vec::new());
     };
-    let map = set
+    let map = values
         .as_object()
-        .ok_or_else(|| "set is no object".to_owned())?;
+        .ok_or_else(|| format!("{what} is no object"))?;
     let mut out = Vec::new();
     for (name, value) in map {
         let (value, secret) = match value {
@@ -537,15 +557,15 @@ fn set_of(set: Option<&Value>) -> Result<Vec<(String, String, bool)>, String> {
                 let secret = match envelope.get("secret") {
                     None => false,
                     Some(Value::Bool(flag)) => *flag,
-                    Some(_) => return Err(format!("set {name:?} secret is no boolean")),
+                    Some(_) => return Err(format!("{what} {name:?} secret is no boolean")),
                 };
                 let text = envelope
                     .get("value")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| format!("set {name:?} envelopes no value"))?;
+                    .ok_or_else(|| format!("{what} {name:?} envelopes no value"))?;
                 (text.to_owned(), secret)
             }
-            _ => return Err(format!("set {name:?} holds no value that binds")),
+            _ => return Err(format!("{what} {name:?} holds no value that binds")),
         };
         out.push((name.clone(), value, secret));
     }

@@ -1,0 +1,10 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"light","label":"run-headers"}
+{"v":1,"id":"c2","type":"run","headers":{"X-A":"plain"},"kdl":"cookies as=jar\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c3","type":"run","headers":{"X A":"v"},"kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c4","type":"run","headers":{"X-A":"a\r\nX-B: b"},"kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c5","type":"run","headers":{"X-A":{"value":"abc","secret":true}},"kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c6","type":"run","reset":true,"headers":{"X-A":{"value":"run-headers-secret-value","secret":true}},"kdl":"cookies as=jar\nexpect \"1\" eq \"1\""}
+{"v":1,"id":"c8","type":"run","headers":{"host":"other.example"},"kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c9","type":"run","headers":{"X-A":{"value":"trailing-secret ","secret":true}},"kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c10","type":"run","headers":{"X-A":{"value":"pässwörd-secret","secret":true}},"kdl":"expect \"1\" eq \"1\""}
+{"v":1,"id":"c7","type":"close"}

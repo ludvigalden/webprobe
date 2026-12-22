@@ -642,6 +642,9 @@ pub struct CdpPage {
     /// the one whose settings and parked pages the page operations
     /// address. The unnamed entry is the session's (or run's) default.
     pub(crate) contexts: Vec<crate::context::ContextState>,
+    /// The request headers the session's command in hand gives every
+    /// page it uses; empty in a run and between commands.
+    pub(crate) command_headers: Vec<(String, String)>,
     pub(crate) current: usize,
     /// The policy the next context the caller opens runs its pages
     /// under; the open applies it, and a re-entry compares against it.
@@ -800,6 +803,7 @@ impl CdpPage {
             session: None,
             current_name: None,
             contexts: Vec::new(),
+            command_headers: Vec::new(),
             current: 0,
             pending_policy: ContextPolicy::default(),
             proxy_auth: None,

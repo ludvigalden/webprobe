@@ -11,10 +11,13 @@
 //! schema <schema digest>
 //! browser <class> <engine> <version> <variant or ->
 //! set <name> <len>:<value>
+//! header <name> <len>:<value>
 //! host-file <rel path> <sha256>
 //! ```
 //!
-//! `set` lines are one per effective pair, sorted by name; `host-file`
+//! `set` lines are one per effective pair, sorted by name; `header`
+//! lines are a session `run` command's `headers`, named in lower case
+//! and sorted, and absent where it gave none; `host-file`
 //! lines are sorted by path. The webprobe version is part of the
 //! preimage: a behaviour fix with an unchanged schema must miss, never
 //! serve a stale result.
@@ -51,9 +54,11 @@ pub struct CacheKeyInput<'a> {
     /// Every `--set` or `set` pair in the order given; the last of a
     /// name wins.
     pub sets: &'a [(String, String)],
+    /// A session `run` command's request headers, none of them secret.
+    pub headers: &'a [(String, String)],
     /// Each `run.json` `host_files` entry: path under the root, digest.
     pub host_files: &'a [(String, String)],
-    /// A `set` value is secret.
+    /// A `set` value or a header is secret.
     pub secret_set: bool,
     /// The document has an `env` read or a `provider` step.
     pub env_or_provider: bool,
@@ -122,6 +127,15 @@ pub fn cache_key(input: &CacheKeyInput<'_>) -> Option<String> {
     effective.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     for (name, value) in effective {
         line(&format!("set {name} {}:{value}", value.len()));
+    }
+    let mut headers: Vec<(String, &str)> = input
+        .headers
+        .iter()
+        .map(|(name, value)| (name.to_ascii_lowercase(), value.as_str()))
+        .collect();
+    headers.sort();
+    for (name, value) in headers {
+        line(&format!("header {name} {}:{value}", value.len()));
     }
     let mut files: Vec<&(String, String)> = input.host_files.iter().collect();
     files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()).then(a.1.cmp(&b.1)));

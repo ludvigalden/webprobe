@@ -1,0 +1,3 @@
+# a session command's headers are in the key, named in lower case and sorted
+step ok expect
+cache-key version=0.2.0 document=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa schema=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb browser=full/chromium/131.0.6778.85/full init=dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd set=a=1 header=X-B=2 header=x-a=1

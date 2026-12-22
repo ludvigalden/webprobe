@@ -1,0 +1,5 @@
+# A `reset` that is no boolean is a protocol violation, never read as
+# absent.
+types hello,ready,protocol-error,summary
+protocol-error reason="run reset is no boolean"
+summary end="protocol-error"
