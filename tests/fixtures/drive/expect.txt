@@ -1191,6 +1191,7 @@ exec-history-after-refused-light mode=exec doc=history-after-refused exit=1 hops
 exec-history-after-refused-full  mode=exec doc=history-after-refused class=full exit=1 hops=1 stdout=guard/allow-hosts
 exec-press-enter-light           mode=exec doc=press-enter page=press-enter.html exit=0
 exec-press-enter-full            mode=exec doc=press-enter page=press-enter.html class=full exit=0
+exec-compare-whole-light         mode=exec doc=compare-whole exit=0
 exec-history-quick-light         mode=exec doc=history-quick exit=0 hops=1
 exec-history-quick-full          mode=exec doc=history-quick class=full exit=0 hops=1
 exec-history-reload-drop-light   mode=exec doc=history-reload-drop exit=3 codes=navigation-failed hops=1

@@ -591,7 +591,8 @@ impl Scalar {
 
     fn numeric(&self) -> Option<f64> {
         match self {
-            Scalar::Str(text) => text.parse().ok(),
+            // `nan` and `infinity` are words of a page, not its numbers.
+            Scalar::Str(text) => text.parse().ok().filter(|number: &f64| number.is_finite()),
             Scalar::Bool(flag) => Some(f64::from(*flag as u8)),
             Scalar::Null => None,
         }
@@ -8159,6 +8160,23 @@ fn compare_vals(
 
 /// One comparison, numeric when both operands parse as numbers.
 fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Result<bool, String> {
+    // Two whole numbers are compared digit by digit: past 2^53 a float
+    // holds several of them as one, and an id is often that long.
+    let whole = match (actual, expected) {
+        (Scalar::Str(left), Scalar::Str(right)) => whole_order(left, right),
+        _ => None,
+    };
+    if let Some(order) = whole {
+        match op {
+            Op::Eq => return Ok(order.is_eq()),
+            Op::Ne => return Ok(order.is_ne()),
+            Op::Lt => return Ok(order.is_lt()),
+            Op::Le => return Ok(order.is_le()),
+            Op::Gt => return Ok(order.is_gt()),
+            Op::Ge => return Ok(order.is_ge()),
+            _ => {}
+        }
+    }
     let numeric = |spelling: &str| -> Result<(f64, f64), String> {
         match (actual.numeric(), expected.numeric()) {
             (Some(left), Some(right)) => Ok((left, right)),
@@ -8210,6 +8228,30 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
         Op::ContainsAny => {
             return Err("`contains-any` judges a list-typed actual operand".to_owned());
         }
+    })
+}
+
+/// The order of two whole numbers of any length, or `None` when either
+/// text is another thing.
+fn whole_order(left: &str, right: &str) -> Option<std::cmp::Ordering> {
+    let digits = |text: &str| -> Option<(bool, String)> {
+        let (minus, digits) = match text.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, text.strip_prefix('+').unwrap_or(text)),
+        };
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let digits = digits.trim_start_matches('0').to_owned();
+        Some((minus && !digits.is_empty(), digits))
+    };
+    let ((left_minus, left), (right_minus, right)) = (digits(left)?, digits(right)?);
+    let size = left.len().cmp(&right.len()).then_with(|| left.cmp(&right));
+    Some(match (left_minus, right_minus) {
+        (false, false) => size,
+        (true, true) => size.reverse(),
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
     })
 }
 
@@ -8309,23 +8351,23 @@ fn literal(value: &KdlValue) -> String {
 /// Whether the items hold their order, numeric when every item is one.
 fn ordering(items: &[String], asc: bool, strict: bool) -> bool {
     enum Key<'a> {
-        Num(f64),
+        Num(f64, &'a str),
         Text(&'a str),
     }
     let keys: Vec<Key> = items
         .iter()
         .map(|item| match item.parse::<f64>() {
-            Ok(number) => Key::Num(number),
-            Err(_) => Key::Text(item),
+            Ok(number) if number.is_finite() => Key::Num(number, item),
+            _ => Key::Text(item),
         })
         .collect();
     keys.windows(2).all(|pair| match (&pair[0], &pair[1]) {
-        (Key::Num(left), Key::Num(right)) => {
-            if asc {
-                left < right || (!strict && left == right)
-            } else {
-                left > right || (!strict && left == right)
-            }
+        (Key::Num(left, left_text), Key::Num(right, right_text)) => {
+            let order = whole_order(left_text, right_text).or_else(|| left.partial_cmp(right));
+            order.is_some_and(|order| {
+                let wanted = if asc { order.is_lt() } else { order.is_gt() };
+                wanted || (!strict && order.is_eq())
+            })
         }
         (Key::Text(left), Key::Text(right)) => {
             if asc {

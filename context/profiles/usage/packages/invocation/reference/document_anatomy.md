@@ -668,7 +668,11 @@ One comparison form serves `expect`, `if`, `until` and `retry-until`:
 `<actual> <op> <expected>`, with the scalar operators `eq`, `ne`, `lt`,
 `le`, `gt`, `ge`, `approx` (with `tol=`), `contains`, `not-contains`,
 `starts-with`, `ends-with`, `matches` and `not-matches`, and the two
-list modes `count-eq` and `contains-any`. A list-typed actual — a
+list modes `count-eq` and `contains-any`. `eq` and `ne` compare two
+numbers as numbers (`1.0` is `1`, `007` is `7`), whole ones digit by
+digit whatever their length, and any other pair as text; `matches
+"^007$"` tells the spelling. `lt`, `le`, `gt`, `ge` and `approx` take
+numbers alone. A list-typed actual — a
 captured or file-sourced list — compares only under the list modes:
 `count-eq` holds when the list's length equals its expected operand,
 one nonnegative integer, and `contains-any` holds when at least one

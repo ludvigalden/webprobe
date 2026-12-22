@@ -1,0 +1,20 @@
+// Whole numbers compare digit by digit, however long: past 2^53 a float
+// would hold two ids as one. Other numbers compare as numbers, and `nan`
+// and `infinity` are words.
+probe "exec-compare-whole" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "exec.html"
+        expect "9007199254740993" ne "9007199254740992" label="two ids"
+        expect "12345678901234567891" gt "12345678901234567890" label="order"
+        expect "-12345678901234567891" lt "-12345678901234567890" label="negative order"
+        expect "007" eq "7" label="leading zeros"
+        expect "-0" eq "0" label="zero has no sign"
+        expect "1.0" eq "1" label="a fraction is a number"
+        expect "1e3" eq "1000" label="an exponent is a number"
+        expect "Nan" eq "Nan" label="a word that spells nan"
+        expect "inf" ne "infinity" label="two words"
+        expect-all-matches "9007199254740993 9007199254740993" "[0-9]+" ne "9007199254740992"
+    }
+}
