@@ -847,6 +847,8 @@ pub(crate) fn execute(
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
         pieces: BTreeSet::new(),
+        unset_params: BTreeMap::new(),
+        placed: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1031,6 +1033,8 @@ pub(crate) fn execute_segment(
         scopes: vec![seeded],
         secret_names,
         pieces: BTreeSet::new(),
+        unset_params: BTreeMap::new(),
+        placed: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1160,6 +1164,11 @@ struct Interp<'a, 'p> {
     /// a step shows of one is withheld. A piece is no form of its own:
     /// `admin` out of a secret record is an ordinary word elsewhere.
     pieces: BTreeSet<String>,
+    /// The params the caller gave no value and the header no default,
+    /// and whether each is secret.
+    unset_params: BTreeMap<String, bool>,
+    /// Whether the failure that ends the run names its step already.
+    placed: bool,
     /// The accumulations `list … append-to=` builds, by name.
     appends: BTreeMap<String, Appending>,
     vault: SecretVault,
@@ -1260,6 +1269,7 @@ impl Interp<'_, '_> {
                 .map(|(_, value)| value.clone())
                 .or_else(|| param.default.as_ref().map(literal))
             else {
+                self.unset_params.insert(param.name.clone(), param.secret);
                 continue;
             };
             let source = param.secret.then_some(SecretSource::Param);
@@ -1322,6 +1332,7 @@ impl Interp<'_, '_> {
         let current = self
             .driver
             .host_guard()
+            .filter(|guard| guard.keeps_hosts())
             .map(|guard| guard.patterns().to_vec());
         if wanted == current {
             return Ok(());
@@ -2156,11 +2167,33 @@ impl Interp<'_, '_> {
     /// something, and a run that only declared `purpose extract` is
     /// judged by that count.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
-        let flow = self.one_counted(step)?;
+        let flow = self
+            .one_counted(step)
+            .map_err(|failure| self.placed(failure, step))?;
         if std::mem::take(&mut self.forced_abort) && matches!(flow, Flow::Next) {
             return Ok(Flow::Abort(Abort::Error));
         }
         Ok(flow)
+    }
+
+    /// A failure that ends the whole run has no step record, so its words
+    /// name the step it met: the innermost one, once. A session's command
+    /// is lines the host did not write, so it names none there.
+    fn placed(&mut self, mut failure: Failure, step: &Step) -> Failure {
+        if failure.exit == Exit::Infra
+            && self.session.is_none()
+            && !std::mem::replace(&mut self.placed, true)
+        {
+            let site = site_of(step);
+            let mut place = format!("`{}` at line {}", name_of(step), site.line);
+            if !site.path.starts_with('<') {
+                place = format!("{place} of {}", site.path);
+            }
+            if !failure.message.contains(&place) {
+                failure.message = format!("{}, in {place}", failure.message);
+            }
+        }
+        failure
     }
 
     fn one_counted(&mut self, step: &Step) -> Result<Flow, Failure> {
@@ -2801,11 +2834,20 @@ impl Interp<'_, '_> {
         if refused.is_empty() && more == 0 {
             return;
         }
+        let hosts = self
+            .driver
+            .host_guard()
+            .is_none_or(|guard| guard.keeps_hosts());
+        let (name, what) = if hosts {
+            ("allow-hosts", "a host the document does not allow")
+        } else {
+            ("attach", "the attached browser's debugging port")
+        };
         let record = |this: &mut Self, status: Status, observed: String| {
             let mut detail = Detail::default();
-            detail.path = "guard/allow-hosts".to_owned();
+            detail.path = format!("guard/{name}");
             detail.node = "guard".to_owned();
-            detail.label = Some("allow-hosts".to_owned());
+            detail.label = Some(name.to_owned());
             detail.observed = Some(observed);
             detail.class = Some(this.class.clone());
             detail.started_ms = started_ms();
@@ -2823,7 +2865,7 @@ impl Interp<'_, '_> {
                 self,
                 Status::Fail,
                 format!(
-                    "allow-hosts: refused a document request to {}, a host the document does not allow",
+                    "{name}: refused a document request to {}, {what}",
                     refusal.origin
                 ),
             );
@@ -2837,7 +2879,12 @@ impl Interp<'_, '_> {
                 self,
                 Status::Warn,
                 format!(
-                    "allow-hosts: refused {count} other request(s) to hosts the document does not allow{first}"
+                    "{name}: refused {count} other request(s) to {}{first}",
+                    if hosts {
+                        "hosts the document does not allow"
+                    } else {
+                        what
+                    }
                 ),
             );
         }
@@ -4981,10 +5028,13 @@ impl Interp<'_, '_> {
             }
         };
         match self.driver.eval_script(&script, timeout) {
-            Err(error) => match step_error(&error) {
-                Some((code, message)) => error_with_elision(self, detail, &info, code, message),
-                None => Err(backend_failure(error)),
-            },
+            Err(error) => {
+                let error = self.driver.whose_silence(error);
+                match step_error(&error) {
+                    Some((code, message)) => error_with_elision(self, detail, &info, code, message),
+                    None => Err(backend_failure(error)),
+                }
+            }
             Ok(answer) => {
                 if answer.len() > EVAL_RETURN_MAX_BYTES {
                     return error_with_elision(
@@ -6787,6 +6837,7 @@ impl Interp<'_, '_> {
                 Some(false),
             );
         }
+        let error = self.driver.whose_silence(error);
         match step_error(&error) {
             None => Err(backend_failure(error)),
             Some((code, message)) => {
@@ -7160,9 +7211,18 @@ impl Interp<'_, '_> {
     /// [`Self::resolve`], saying whether a miss is an absent entry.
     fn try_resolve(&self, name: &str, path: &str) -> Result<Val, Miss> {
         let value = self.lookup(name).ok_or_else(|| {
-            Miss::from(format!(
-                "`${{{name}}}` is not bound at this point in the run"
-            ))
+            Miss::from(match self.unset_params.get(name) {
+                // A secret on a command line is one every process reads.
+                Some(true) => format!(
+                    "`${{{name}}}` is a secret param with no value: pass `--set-env \
+                     {name}=<variable>`"
+                ),
+                Some(false) => format!(
+                    "`${{{name}}}` is a param with no value: pass `--set {name}=<value>`, or \
+                     declare it with one, `param {name} \"<value>\"`"
+                ),
+                None => format!("`${{{name}}}` is not bound at this point in the run"),
+            })
         })?;
         let mut value = value.clone();
         let mut rest = path;
@@ -8189,7 +8249,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::NoEffect(_) => Code::ActionNoEffect,
-        PageError::TimedOut(_, _) => Code::StepTimeout,
+        PageError::TimedOut(_, _) | PageError::Silent(_) | PageError::Busy(_) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,
         PageError::Backend(_) => return None,
@@ -8239,7 +8299,31 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
 
 fn backend_failure(error: PageError) -> Failure {
     match error {
-        PageError::Backend(error) => crate::launch::driver_failure(error),
+        PageError::Backend(error) => {
+            let hint = match &error {
+                webprobe_driver::Error::CallDeadline(_) => Some("the browser itself hangs"),
+                webprobe_driver::Error::Protocol(why)
+                    if [
+                        "Could not find node with given id",
+                        "Execution context was destroyed",
+                        "Cannot find context with specified id",
+                    ]
+                    .iter()
+                    .any(|gone| why.contains(gone)) =>
+                {
+                    Some(
+                        "the page was replaced while the step worked on it: wait for what the \
+                         last page shows before this step",
+                    )
+                }
+                _ => None,
+            };
+            let mut failure = crate::launch::driver_failure(error);
+            if let Some(hint) = hint {
+                failure.message = format!("{} ({hint})", failure.message);
+            }
+            failure
+        }
         other => Failure::infra(format!("driver: {other}")),
     }
 }
@@ -8448,7 +8532,14 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
                 "`{spelling}` cannot tell two numbers this large apart"
             )),
             (Some(left), Some(right)) => Ok((left, right)),
-            _ => Err(format!("`{spelling}` compares two numbers")),
+            (left, right) => Err(format!(
+                "`{spelling}` compares two numbers, and {}",
+                match (left, right) {
+                    (None, None) => "neither value is one",
+                    (None, _) => "the first value is none",
+                    _ => "the second value is none",
+                }
+            )),
         }
     };
     Ok(match op {

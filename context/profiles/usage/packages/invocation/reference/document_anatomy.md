@@ -553,7 +553,8 @@ not laid out (`display: none`) has no such point, and the step ends as
 `hit-test-empty`. What lies there receives the pointer: where another
 element covers the target, the cover does, and a `click` that ends `ok`
 all the same names it (`div#banner lies over css=#save there and got the
-click`). On the light class the element itself gets the click.
+click`). On the light class the element itself gets the click. A disabled
+control ignores it: the step ends `ok` and says so.
 
 `check` and `uncheck` read the box before and after: a checkbox or radio
 button, its label, an element that keeps its state in `aria-checked`,
@@ -561,8 +562,9 @@ button, its label, an element that keeps its state in `aria-checked`,
 with one box inside. The box is given five seconds to show the click, and
 one the page replaces, or leaves, took it. A box that does not change, a disabled
 one say, and an element with no box end as `action-no-effect` (exit 3).
-So does a `fill` of an element that holds no value, or of text its type
-refuses (`abc` in a number field). A read-only or disabled field is
+So does a `fill` of an element that holds no text, a button say, or of
+text its type refuses (`abc` in a number field), and a `select` of an
+element that offers no options. A read-only or disabled field is
 `action-no-effect` on the light class, firefox and webkit; chromium sets
 its value by script and the step says that a person could not.
 
@@ -845,6 +847,11 @@ that interpolates is judged when the step runs. The list modes
 since each match is a scalar, and `tol=` beside any other operator than
 `approx` is `tol-without-approx`. `text` and `pattern` are scalars: a
 list-typed reference is an error.
+
+A check compares values and reads nothing itself: `expect "css=#total"
+eq "3"` would compare the locator's own text, so a literal locator as
+the first operand is refused (`operand-locator`). Read first (`text
+"css=#total" as=total`), then compare `"${total}"`.
 
 A check that fails records what it saw and what it wanted, `observed` and
 `expected`; one past 1024 bytes shows its first 512 and its length. An

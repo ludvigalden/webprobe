@@ -106,7 +106,8 @@ machine where no ledger exists yet.
 grant with its id, class, reservation, age and holder label, whether
 its holder is still alive; the queue depth; the budget snapshot
 (host, effective and budget memory and CPU, memory pressure); and the
-learn files, valid or ignored. In `--format json` the whole answer is
+learn files, valid or ignored; of more than ten valid ones the text
+output gives the count alone. In `--format json` the whole answer is
 one document, printed before the process exits, so a non-zero exit
 never hides what could be read: an entry that cannot be read is
 omitted from its list, named as an error line, and the exit is 4.

@@ -24,6 +24,10 @@ guard console=fail page-error=fail csp-violation=warn external=block
 - A guard is not a check. A run whose only "check" is a silent guard
   is vacuous: a page with no script also has no console errors. Every
   document still needs at least one `expect`-family check.
+- A guard watches while the run lasts, and the run ends with its last
+  step. An error the page raises later, from a timer or a late
+  response, is not seen: wait for what the page does last before the
+  final check.
 - `external=block` fails the run (exit 1) the moment a request leaves
   the origins the run holds internal — every `serve` origin, the
   `base`, and each URL the run itself navigates to. Everything else is

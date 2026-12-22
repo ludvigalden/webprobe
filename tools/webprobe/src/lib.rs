@@ -29,7 +29,7 @@ mod warm;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand};
 use webprobe_report::{
     Code, Emitter, Event, Exit, Format, HELP_AND_VERSION, Level, Limitation, NoteKind, Refusal,
@@ -585,6 +585,17 @@ fn usage(error: &clap::Error, shared: &Shared) -> Exit {
     }
     // A closed stdout or stderr leaves nothing to report the failure to.
     let _ = error.print();
+    let verb = interrupt::lock(shared).verb;
+    if error.kind() == ErrorKind::UnknownArgument
+        && matches!(verb, "vet" | "run")
+        && let Some(ContextValue::String(file)) = error.get(ContextKind::InvalidArg)
+        && file.ends_with(".kdl")
+    {
+        eprintln!(
+            "\nThe document is read from standard input: webprobe {verb} < '{}'",
+            file.replace('\'', "'\\''")
+        );
+    }
     if requested {
         HELP_AND_VERSION
     } else {
@@ -829,6 +840,13 @@ pub(crate) fn decide(
         provenance.set_meters(meters);
     }
     verdict.set_meters(meters);
+    if run.verb == "run"
+        && let Some(tree) = &run.tree
+    {
+        // What `shots/…` is relative to, and what `diff` and `runs pin`
+        // take by its last part.
+        verdict = verdict.with_line(format!("run: {}", tree.path().display()));
+    }
     said.extend(persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
     (events, said)

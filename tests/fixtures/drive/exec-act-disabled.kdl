@@ -1,0 +1,10 @@
+// A disabled button takes a click and does nothing: the step says so.
+probe "act-disabled" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-boxes.html"
+        click "css=#off"
+        expect "1" eq 1
+    }
+}

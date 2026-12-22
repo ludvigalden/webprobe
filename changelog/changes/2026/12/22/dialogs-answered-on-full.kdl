@@ -1,0 +1,11 @@
+change dialogs-answered-on-full {
+    summary "Page dialogs no longer hang a run on the full class"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "e69147a313a2d353190e8e0b69331e0987b8af64"
+    detail """
+        An `alert` and the question before leaving a page are accepted, a `confirm` \
+        and a `prompt` cancelled, as on the light class.
+        """
+}

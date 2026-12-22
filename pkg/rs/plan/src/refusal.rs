@@ -232,6 +232,8 @@ codes! {
         "a check's regular expression that does not compile, or whose `group=` it has no capture group for";
     AllowHostsPattern => "allow-hosts-pattern",
         "an `allow-hosts` entry that is no host pattern or origin, or more entries than the header holds";
+    OperandLocator => "operand-locator",
+        "a check or condition whose actual operand is a literal locator, which it would compare as text";
 }
 
 impl fmt::Display for Code {

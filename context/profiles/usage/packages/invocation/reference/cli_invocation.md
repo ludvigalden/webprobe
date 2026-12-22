@@ -379,8 +379,11 @@ What webprobe does there:
 - A `goto` takes `http`, `https`, `data:` and `about:blank` addresses
   alone, and none on the debugging port's number, whatever the host:
   there an address by itself closes or lists tabs. Any other fails
-  `host-refused` (exit 3), whatever variable it came through. Where a
-  site then redirects, or a script or link goes, is not checked.
+  `host-refused` (exit 3), whatever variable it came through. A site
+  that redirects the page to that port, or a script or link that takes
+  it there, is stopped before the request is sent, and the run fails;
+  what the page itself loads from there (an image, a `fetch`, a frame) is
+  stopped with a warning. Where else they lead is not checked.
 - The lease is taken as for any run, so attached runs queue with the
   others, but the browser runs outside it: nothing measures, limits or
   ends it. The record says so as the `attached-browser` limitation and
@@ -404,9 +407,11 @@ The refusals keep a document from doing this by accident; they are no
 sandbox. A signed-in page shows what the person sees, and `text`, `html`,
 `eval` and a screenshot record it. A script that spells `document.cookie`
 another way is not caught. Anything the document clicks is done as the
-person. Any page open in that browser, the run's or yours, can reach the
-debugging port as any program on the machine can; close the browser, or
-start it without the port, when you are done.
+person. A socket or a worker, of any page open in that browser, can still
+reach the debugging port, as any program on the machine can. So can a
+popup, a prefetch and a sandboxed or cross-site frame of a page the run
+opens: they send a request there without the page seeing its answer.
+Close the browser, or start it without the port, when you are done.
 
 ## The document root
 

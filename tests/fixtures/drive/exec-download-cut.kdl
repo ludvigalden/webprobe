@@ -1,0 +1,12 @@
+// A download whose transfer breaks off is none, though a file is there.
+probe "download-cut" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        download timeout-ms=8000 as=saved show=path {
+            click "css=#cut"
+        }
+        expect "${saved}" contains "cut"
+    }
+}

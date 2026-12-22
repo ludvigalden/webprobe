@@ -87,6 +87,18 @@ fn answer(mut stream: TcpStream) {
     } else {
         "anonymous"
     };
+    // Wherever the address asks to be sent on to.
+    if let Some(to) = text.strip_prefix("GET /to?") {
+        let to = to.split_whitespace().next().unwrap_or_default();
+        let _ = stream.write_all(
+            format!(
+                "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        return;
+    }
     let set = if text.starts_with("GET /login") {
         format!("Set-Cookie: sid={COOKIE}; Path=/; HttpOnly\r\n")
     } else {
@@ -602,6 +614,34 @@ pub(super) fn left(binary: &str, browser: &Browser, dir: &Path) -> Result<(), St
         if exit != Some(3) || !refused {
             return Err(format!("{address}: exit {exit:?}: {said}"));
         }
+    }
+    // A site that sends the page on to the port, as an answer or by a
+    // script, and whatever the document's own routes let through.
+    let on = format!("{}/to?http://{endpoint}/{close}", site.url);
+    let goto = format!("page {{\n goto \"{on}\"\n expect \"1\" eq 1\n }}");
+    let routed =
+        format!("page {{\n route \"**\" continue\n goto \"{on}\"\n expect \"1\" eq 1\n }}");
+    for steps in [goto, routed] {
+        let (exit, said) = run(document("", &steps))?;
+        person.stands(&before, "a redirect to the port")?;
+        let refused = said.contains("host-refused") && said.contains("debugging port");
+        if exit != Some(3) || !refused {
+            return Err(format!("a redirect to the port: exit {exit:?}: {said}"));
+        }
+    }
+    let script = format!(
+        "eval \"setTimeout(() => location.href = '{on}', 0), 1\" as=sent reason=\"a script goes\"\n \
+         wait-at-least 800 reason=\"it is on its way\""
+    );
+    let (exit, said) = run(document(
+        "",
+        &page(&site, &format!("{script}\n {SIGNED_IN}")),
+    ))?;
+    person.stands(&before, "a script that goes to the port")?;
+    if exit == Some(0) || !said.contains("attach: refused a document request") {
+        return Err(format!(
+            "a script that goes to the port: exit {exit:?}: {said}"
+        ));
     }
     let settings = "page {\n goto \"clearBrowserData\"\n expect \"1\" eq 1\n }";
     let (exit, said) = run(document("base \"chrome://settings\"", settings))?;

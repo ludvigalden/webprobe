@@ -39,6 +39,9 @@ pub struct HostRefusal {
 #[derive(Debug)]
 pub struct HostGuard {
     patterns: Vec<HostPattern>,
+    /// The one port refused on every host, where the guard is an
+    /// attached browser's instead of a document's `allow-hosts`.
+    port: Option<u16>,
     refused: Mutex<(Vec<HostRefusal>, usize)>,
     /// The document requests refused since the last navigation began,
     /// each frame with the origin its request named, the newest last.
@@ -85,15 +88,65 @@ impl Drop for Sink {
     }
 }
 
+/// The port an http(s) address names, its scheme's own where it names
+/// none.
+pub(crate) fn port_of(url: &str) -> Option<u16> {
+    let (scheme, rest) = url.split_once(':')?;
+    let default = match scheme.to_ascii_lowercase().as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return None,
+    };
+    let rest = rest.trim_start_matches(['/', '\\']);
+    let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default();
+    match host.rsplit_once(':') {
+        Some((_, port)) if !port.contains(']') && !port.is_empty() => port.parse().ok(),
+        _ => Some(default),
+    }
+}
+
 impl HostGuard {
     /// A guard allowing only `patterns`, with its sink listening.
     #[must_use]
     pub fn new(patterns: Vec<HostPattern>) -> Self {
         Self {
             patterns,
+            port: None,
             refused: Mutex::new((Vec::new(), 0)),
             navigations: Mutex::new(VecDeque::new()),
             sink: Sink::start(),
+        }
+    }
+
+    /// The guard of an attached browser's pages: every host is allowed,
+    /// and `port`, the browser's debugging port, on none. A site the run
+    /// opens cannot then send its page there, where an address alone
+    /// lists the person's tabs or closes one.
+    #[must_use]
+    pub fn of_port(port: u16) -> Self {
+        Self {
+            patterns: Vec::new(),
+            port: Some(port),
+            refused: Mutex::new((Vec::new(), 0)),
+            navigations: Mutex::new(VecDeque::new()),
+            sink: None,
+        }
+    }
+
+    /// Whether it keeps a document's `allow-hosts`.
+    #[must_use]
+    pub fn keeps_hosts(&self) -> bool {
+        self.port.is_none()
+    }
+
+    /// The addresses the router must be asked about, as Fetch spells a
+    /// pattern: all of them, or those that may name the refused port. A
+    /// default port is not written in an address.
+    pub(crate) fn asks_about(&self) -> String {
+        match self.port {
+            None | Some(80 | 443) => "*".to_owned(),
+            Some(port) => format!("*:{port}/*"),
         }
     }
 
@@ -128,7 +181,11 @@ impl HostGuard {
     /// Whether a request to `url` of CDP resource type `kind`, made by
     /// the frame `frame`, may go; one that may not is recorded.
     pub(crate) fn judge(&self, url: &str, kind: &str, frame: &str) -> bool {
-        if allowed(&self.patterns, url) {
+        let may = match self.port {
+            Some(port) => port_of(url) != Some(port),
+            None => allowed(&self.patterns, url),
+        };
+        if may {
             return true;
         }
         let origin = webprobe_plan::hosts::origin_of(url);

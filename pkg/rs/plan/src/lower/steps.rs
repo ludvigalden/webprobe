@@ -253,7 +253,7 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
                 lowering.refuse(
                     Code::ScreenshotOneOf,
                     at,
-                    format!("a screenshot takes exactly one of scope=, target= and rect; this one gives {given}"),
+                    format!("a screenshot takes exactly one of scope= (viewport or full), target=<locator> and rect; this one gives {given}"),
                 );
             }
         }
@@ -757,11 +757,53 @@ fn whole_reference(scalar: Option<&Scalar>) -> bool {
         .is_some_and(|refs| matches!(refs.as_slice(), [only] if only.whole))
 }
 
+/// A check compares values, so a locator written as one is only its own
+/// spelling: the check would hold or fail whatever the page shows. Beside
+/// a value the document read it may well be meant as text.
+fn locator_operand(lowering: &mut Lowering<'_, '_>, at: At) {
+    let node = lowering.forest.node(at);
+    let Some(text) = node.arg(0).and_then(Scalar::text) else {
+        return;
+    };
+    let read = |index| {
+        node.arg(index)
+            .and_then(Scalar::text)
+            .is_some_and(|text: &str| text.contains("${"))
+    };
+    // With a value of its own in it, `label=${q}` may be plain text.
+    let kinds: &[&str] = if read(0) {
+        &["css=", "testid="]
+    } else {
+        &[
+            "css=", "testid=", "role=", "label=", "label~=", "text=", "text~=",
+        ]
+    };
+    let kind = kinds.iter().find(|kind| text.starts_with(**kind));
+    let alike = kind.is_some_and(|kind| {
+        let expected = node.arg(2).and_then(Scalar::text);
+        expected.is_some_and(|text: &str| text.starts_with(kind))
+    });
+    if kind.is_some() && !alike && !read(2) {
+        let name = node.name.to_owned();
+        lowering.refuse(
+            Code::OperandLocator,
+            at,
+            format!(
+                "`{name}` compares values, and {text:?} is a locator: read the element first, \
+                 as in `text {text:?} as=seen`, and compare \"${{seen}}\""
+            ),
+        );
+    }
+}
+
 /// `tol=` belongs to `approx`; the list modes keep their operand
 /// shapes, and `in` is refused outright.
 fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
     let node = lowering.forest.node(at);
     let op = node.arg(1).and_then(Scalar::text).unwrap_or("").to_owned();
+    if node.name != "is" {
+        locator_operand(lowering, at);
+    }
     if node.prop("tol").is_some() && op != "approx" {
         lowering.refuse(
             Code::TolWithoutApprox,
@@ -797,6 +839,7 @@ fn comparison(lowering: &mut Lowering<'_, '_>, at: At) {
 fn all_matches(lowering: &mut Lowering<'_, '_>, at: At) {
     let node = lowering.forest.node(at);
     let op = node.arg(2).and_then(Scalar::text).unwrap_or("").to_owned();
+    locator_operand(lowering, at);
     if node.prop("tol").is_some() && op != "approx" {
         lowering.refuse(
             Code::TolWithoutApprox,

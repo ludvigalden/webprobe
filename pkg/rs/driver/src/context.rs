@@ -187,6 +187,8 @@ pub(crate) enum DownloadWatch {
     Poll {
         dir: std::path::PathBuf,
         present: Vec<String>,
+        /// Whether the transfer that writes it has ended.
+        transfers: Transfers,
     },
 }
 
@@ -202,7 +204,7 @@ impl CdpPage {
     /// A guard on the full class whose sink could not listen: the
     /// context is not opened unguarded at the network.
     fn context_proxy(&self) -> Result<Option<(String, String)>, PageError> {
-        let Some(guard) = &self.host_guard else {
+        let Some(guard) = self.host_guard.as_ref().filter(|guard| guard.keeps_hosts()) else {
             return Ok(None);
         };
         if !self.driver.is_full() || self.driver.launch_proxy() {
@@ -221,7 +223,11 @@ impl CdpPage {
     /// the router alone would leave a worker's or a socket's request
     /// free.
     fn shared_profile_guarded(&self) -> Result<(), PageError> {
-        if self.host_guard.is_some() && self.driver.is_full() && !self.driver.launch_proxy() {
+        let hosts = self
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.keeps_hosts());
+        if hosts && self.driver.is_full() && !self.driver.launch_proxy() {
             return Err(PageError::Backend(Error::Protocol(
                 "allow-hosts cannot guard a persistent profile's context: webprobe gives its \
                  network no proxy"
@@ -1477,7 +1483,11 @@ impl CdpPage {
                 })
                 .unwrap_or_default();
             present.sort();
-            DownloadWatch::Poll { dir, present }
+            DownloadWatch::Poll {
+                dir,
+                present,
+                transfers: Transfers::watch(&session),
+            }
         } else {
             DownloadWatch::Events {
                 dir,
@@ -1505,7 +1515,11 @@ impl CdpPage {
                 progress,
                 session,
             } => self.take_download_events(dir, begin, progress, session, timeout),
-            DownloadWatch::Poll { dir, present } => self.take_download_poll(dir, present, timeout),
+            DownloadWatch::Poll {
+                dir,
+                present,
+                transfers,
+            } => self.take_download_poll(dir, present, transfers, timeout),
         }
     }
 
@@ -1591,11 +1605,14 @@ impl CdpPage {
 
     /// The polling channel: the light engine emits no download events,
     /// so completion is the first file the arm's baseline did not hold
-    /// whose size has stood still for longer than the settle window.
+    /// whose size has stood still for longer than the settle window,
+    /// once the transfer that writes it has ended: a server that pauses
+    /// leaves the file as still as a whole one.
     fn take_download_poll(
         &mut self,
         dir: std::path::PathBuf,
         present: Vec<String>,
+        mut transfers: Transfers,
         timeout: Duration,
     ) -> Result<std::path::PathBuf, PageError> {
         const SETTLE: Duration = Duration::from_millis(300);
@@ -1635,8 +1652,23 @@ impl CdpPage {
                     _ => candidate = Some((path, *len, Instant::now())),
                 }
             }
+            transfers.read();
+            let others: Vec<&str> = names.iter().map(|(name, _)| name.as_str()).collect();
+            let fate = match &candidate {
+                Some((path, _, _)) => {
+                    let name = path.file_name().map(|name| name.to_string_lossy());
+                    transfers.fate(name.as_deref().unwrap_or_default(), &others)
+                }
+                None => transfers.fate("", &others),
+            };
+            if let Fate::Broken(why) = fate {
+                return Err(PageError::DownloadFailed(format!(
+                    "the transfer broke off: {why}"
+                )));
+            }
             if let Some((path, _, changed)) = &candidate
                 && changed.elapsed() >= SETTLE
+                && fate == Fate::Ended
             {
                 return Ok(path.clone());
             }
@@ -1649,6 +1681,178 @@ impl CdpPage {
             std::thread::sleep(Duration::from_millis(30));
         }
     }
+}
+
+/// The transfers a light download may be, followed from the arm on: a
+/// page load, or a request the engine makes for a `download` link. A
+/// file the page itself makes has none.
+pub(crate) struct Transfers {
+    session: String,
+    sent: Receiver<Event>,
+    answered: Receiver<Event>,
+    finished: Receiver<Event>,
+    failed: Receiver<Event>,
+    seen: std::collections::BTreeMap<String, Transfer>,
+}
+
+/// One of them: the names its file may have, and how it stands.
+struct Transfer {
+    names: Vec<String>,
+    fate: Fate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Fate {
+    Open,
+    Ended,
+    Broken(String),
+}
+
+impl Transfers {
+    fn watch(session: &Session) -> Self {
+        Self {
+            session: session.session_id.clone(),
+            sent: session.subscribe("Network.requestWillBeSent"),
+            answered: session.subscribe("Network.responseReceived"),
+            finished: session.subscribe("Network.loadingFinished"),
+            failed: session.subscribe("Network.loadingFailed"),
+            seen: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// Take in what happened since the last read.
+    fn read(&mut self) {
+        let text = |event: &Event, at: &str| {
+            event
+                .params
+                .pointer(at)
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let ours = |event: &Event| {
+            event
+                .session_id
+                .as_deref()
+                .is_none_or(|theirs| theirs == self.session)
+        };
+        // The ends are read first: one that ends between the two reads
+        // is then still open, and the next read closes it.
+        let finished: Vec<Event> = self.finished.try_iter().filter(ours).collect();
+        let failed: Vec<Event> = self.failed.try_iter().filter(ours).collect();
+        let sent: Vec<Event> = self
+            .sent
+            .try_iter()
+            .chain(self.answered.try_iter())
+            .filter(ours)
+            .collect();
+        for event in sent {
+            if !matches!(text(&event, "/type").as_str(), "Document" | "Other") {
+                continue;
+            }
+            let transfer = self
+                .seen
+                .entry(text(&event, "/requestId"))
+                .or_insert(Transfer {
+                    names: Vec::new(),
+                    fate: Fate::Open,
+                });
+            transfer.names.extend(file_names(&event.params));
+        }
+        for event in finished {
+            if let Some(transfer) = self.seen.get_mut(&text(&event, "/requestId")) {
+                transfer.fate = Fate::Ended;
+            }
+        }
+        for event in failed {
+            if let Some(transfer) = self.seen.get_mut(&text(&event, "/requestId")) {
+                transfer.fate = Fate::Broken(match text(&event, "/errorText").as_str() {
+                    "" => "the engine gave no reason".to_owned(),
+                    why => why.to_owned(),
+                });
+            }
+        }
+    }
+
+    /// How the transfer of the file `name` stands. The one that names it
+    /// decides. Where none does, as when a `download` attribute named
+    /// it, those decide that name no other file present: all must have
+    /// ended whole, since any of them may be its own.
+    fn fate(&self, name: &str, present: &[&str]) -> Fate {
+        let named = |transfer: &&Transfer, name: &str| transfer.names.iter().any(|n| n == name);
+        if let Some(own) = self.seen.values().rfind(|transfer| named(transfer, name)) {
+            return own.fate.clone();
+        }
+        let left: Vec<&Transfer> = self
+            .seen
+            .values()
+            .filter(|transfer| {
+                !present
+                    .iter()
+                    .any(|other| *other != name && named(transfer, other))
+            })
+            .collect();
+        if left.iter().any(|transfer| transfer.fate == Fate::Open) {
+            return Fate::Open;
+        }
+        left.iter()
+            .find(|transfer| transfer.fate != Fate::Ended)
+            .map_or(Fate::Ended, |transfer| transfer.fate.clone())
+    }
+}
+
+/// The names the file of a request or an answer may have: the last part
+/// of its address, and the one its Content-Disposition gives.
+fn file_names(params: &Json) -> Vec<String> {
+    let url = params
+        .pointer("/request/url")
+        .or_else(|| params.pointer("/response/url"))
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let mut names = vec![decoded(path.rsplit('/').next().unwrap_or_default())];
+    let headers = params
+        .pointer("/response/headers")
+        .and_then(Json::as_object);
+    let given = headers.into_iter().flatten().find_map(|(key, value)| {
+        key.eq_ignore_ascii_case("content-disposition")
+            .then(|| value.as_str())
+            .flatten()
+    });
+    let mut quoted = false;
+    let parts = given.unwrap_or_default().split(|letter| {
+        quoted ^= letter == '"';
+        letter == ';' && !quoted
+    });
+    for part in parts {
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        match key.trim().to_ascii_lowercase().as_str() {
+            "filename" => names.push(value.to_owned()),
+            "filename*" => names.push(decoded(value.rsplit('\'').next().unwrap_or_default())),
+            _ => {}
+        }
+    }
+    names.retain(|name| !name.is_empty());
+    names
+}
+
+/// `text` with its percent escapes resolved.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let pair = text
+            .get(at + 1..at + 3)
+            .filter(|_| bytes[at] == b'%')
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        out.push(pair.unwrap_or(bytes[at]));
+        at += if pair.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The rule that answers a request. The latest that matches wins, so a
@@ -2073,7 +2277,12 @@ pub(crate) fn prepare(
     }
     // Under a host guard a service worker never answers the page: its
     // own requests are the context's, which the sink holds.
-    if setup.policy.blocks_service_workers() || setup.host_guard.is_some() {
+    if setup.policy.blocks_service_workers()
+        || setup
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.keeps_hosts())
+    {
         let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
         session.command(&params).map_err(backend)?;
     }
@@ -2089,6 +2298,7 @@ pub(crate) fn prepare_paused(
     session: &Session,
     setup: &PageSetup,
 ) -> Result<crate::waits::Watches, PageError> {
+    crate::session::answer_dialogs(session);
     let mut commands: Vec<(&str, Json)> = vec![
         ("Runtime.enable", json!({})),
         ("Page.enable", json!({})),
@@ -2129,7 +2339,7 @@ pub(crate) fn prepare_paused(
             routes_param(
                 rules,
                 setup.proxy_auth.is_some(),
-                setup.host_guard.is_some(),
+                setup.host_guard.as_deref(),
             ),
         ));
         spawn_router(session.clone(), Arc::clone(rules), setup.host_guard.clone());
@@ -2153,7 +2363,12 @@ pub(crate) fn prepare_paused(
     }
     // Under a host guard a service worker never answers the page: its
     // own requests are the context's, which the sink holds.
-    if setup.policy.blocks_service_workers() || setup.host_guard.is_some() {
+    if setup.policy.blocks_service_workers()
+        || setup
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.keeps_hosts())
+    {
         commands.push(("Network.setBypassServiceWorker", json!({ "bypass": true })));
     }
     let watches = crate::waits::watches_deferred(session);
@@ -2186,7 +2401,7 @@ fn arm_routes_on(
     auth: bool,
     guard: Option<Arc<crate::hostguard::HostGuard>>,
 ) -> Result<(), PageError> {
-    let params = routes_param(&rules, auth, guard.is_some());
+    let params = routes_param(&rules, auth, guard.as_deref());
     // The router first: a live page can pause a request before the
     // answer to the enable is read, and one nobody hears of never ends.
     spawn_router(session.clone(), rules, guard);
@@ -2194,7 +2409,11 @@ fn arm_routes_on(
     Ok(())
 }
 
-fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool, guarded: bool) -> Json {
+fn routes_param(
+    rules: &Mutex<Vec<RouteRule>>,
+    auth: bool,
+    guard: Option<&crate::hostguard::HostGuard>,
+) -> Json {
     let mut patterns: Vec<Json> = rules
         .lock()
         .unwrap()
@@ -2206,11 +2425,15 @@ fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool, guarded: bool) -> Jso
             })
         })
         .collect();
-    if auth || guarded {
+    if auth || guard.is_some() {
         // Auth handling pauses what a pattern matches: every request,
         // which the router continues unless a rule answers it. A host
         // guard judges every request, so it pauses them all too.
-        patterns.push(json!({ "urlPattern": "*", "requestStage": "Request" }));
+        let asked = match guard {
+            Some(guard) if !auth => guard.asks_about(),
+            _ => "*".to_owned(),
+        };
+        patterns.push(json!({ "urlPattern": asked, "requestStage": "Request" }));
     }
     json!({ "patterns": patterns, "handleAuthRequests": auth })
 }

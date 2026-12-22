@@ -1,0 +1,10 @@
+// A button has a value and holds no text of a person's.
+probe "act-no-effect-button" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-boxes.html"
+        fill "css=#bold" "x"
+        expect "1" eq 1
+    }
+}

@@ -1201,11 +1201,31 @@ impl Page {
                         let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
                         let mut stream = stream;
                         let mut chunk = [0u8; 2048];
+                        // Closed with its request unread, a connection is
+                        // reset.
+                        let seen = stream.peek(&mut chunk).unwrap_or(0);
+                        if chunk[..seen].starts_with(b"GET /reset ") {
+                            continue;
+                        }
                         let read = stream.read(&mut chunk).unwrap_or(0);
                         let line = String::from_utf8_lossy(&chunk[..read]);
                         let target = line.split_whitespace().nth(1).unwrap_or_default();
                         let turned = |to: &str| line.contains(&format!("turn={to}"));
                         if turned("drop") {
+                            continue;
+                        }
+                        // A file whose server pauses, and one it never
+                        // sends whole.
+                        if let "/paused.bin" | "/cut.bin" = target {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                                  Content-Length: 8\r\nConnection: close\r\n\r\nabc",
+                            );
+                            let _ = stream.flush();
+                            thread::sleep(Duration::from_millis(1200));
+                            if target == "/paused.bin" {
+                                let _ = stream.write_all(b"defgh");
+                            }
                             continue;
                         }
                         let status = if turned("error") {

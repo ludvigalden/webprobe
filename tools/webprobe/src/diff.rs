@@ -182,10 +182,12 @@ fn report(a: &Captured, b: &Captured) -> VerdictRecord {
         let changed = left.status != right.status;
         let mut deltas = Vec::new();
         if left.observed != right.observed && !timing_derived(&left.observed, &right.observed) {
+            // A passing check records nothing it saw: a dash
+            // would read as nothing there.
             deltas.push(format!(
                 "observed {} → {}",
-                left.observed.as_deref().unwrap_or("-"),
-                right.observed.as_deref().unwrap_or("-")
+                left.observed.as_deref().unwrap_or("(not recorded)"),
+                right.observed.as_deref().unwrap_or("(not recorded)")
             ));
         }
         if left.capture_sha256 != right.capture_sha256 {

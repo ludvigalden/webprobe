@@ -18,6 +18,11 @@ pub(crate) fn encode(event: &Event, out: &mut impl Write, err: &mut impl Write) 
         Event::Note(note) => format!("{} {}", note.kind.spelling(), note.text),
         Event::Progress(progress) => format!("{} {}", progress.kind().spelling(), progress.text()),
     };
+    let line = match event {
+        // Its lines are this crate's own, each kept to itself already.
+        Event::Verdict(_) | Event::Refusal(_) => line,
+        _ => contained(&line),
+    };
     let stderr = matches!(event, Event::Refusal(_) | Event::Progress(_))
         || matches!(event, Event::Note(note) if matches!(note.kind, NoteKind::Queue | NoteKind::Lease));
     if stderr {
@@ -36,7 +41,36 @@ fn verdict(record: &VerdictRecord) -> String {
         record.reason()
     )];
     lines.extend(record.lines().iter().cloned());
+    let lines: Vec<String> = lines.iter().map(|line| contained(line)).collect();
     lines.join("\n")
+}
+
+/// `text` as one event prints it. A page writes much of what a step
+/// says: a line of it past the first is indented, so that none begins
+/// where an event or the verdict does, and a control, direction or
+/// invisible character, which could redraw or reorder the terminal or
+/// speak to a reader unseen, is spelled out.
+pub(crate) fn contained(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for char in text.chars() {
+        match char {
+            '\n' => shown.push_str("\n       "),
+            '\t' => shown.push(char),
+            '\u{61c}'
+            | '\u{200b}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+            | '\u{e0000}'..='\u{e007f}' => {
+                shown.extend(char.escape_unicode());
+            }
+            _ if char.is_control() => shown.extend(char.escape_default()),
+            _ => shown.push(char),
+        }
+    }
+    shown
 }
 
 /// A refusal is a document diagnostic: the compiler-style line.

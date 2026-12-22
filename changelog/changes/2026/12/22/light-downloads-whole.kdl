@@ -1,0 +1,13 @@
+change light-downloads-whole {
+    summary "A light download waits for its transfer to end"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive"
+    commit "89999c0fd4ec27d8e2a3e397e9387f12151c2996"
+    commit "a4f41e036e417cbd64e5bd4dc705d5010acca227"
+    detail """
+        A server that paused left a cut file that counted as downloaded. A transfer \
+        that breaks off is `download-failed`. A `fill` of a button and a `select` of \
+        an element without options end as `action-no-effect`.
+        """
+}

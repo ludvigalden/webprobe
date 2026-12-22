@@ -372,6 +372,10 @@ fn lower_document(
             ),
         };
         let (code, message) = match header.purpose {
+            _ if entry.nodes.is_empty() => (
+                Code::StaticVacuous,
+                "the document is empty; it is read from standard input, as in `webprobe run < page.kdl`",
+            ),
             Purpose::Check => (
                 Code::StaticVacuous,
                 "the document has no check site after expansion, so no run of it can pass",
