@@ -1291,14 +1291,11 @@ impl CdpPage {
             )));
         };
         self.watch_popups()?;
-        let workers = self.page_setup().identity.is_some();
         self.request_watch = Some(crate::requests::RequestWatch::arm(
             &session,
-            self.light(),
-            workers,
             // A person's tabs are never held at their start, and a `popup`
             // block holds its own.
-            self.driver.owned().is_none() && self.popup.is_none(),
+            !self.light() && self.driver.owned().is_none() && self.popup.is_none(),
         )?);
         Ok(())
     }
@@ -1365,9 +1362,7 @@ impl CdpPage {
                 return Err(PageError::Cancelled);
             }
             while let Ok(event) = watch.requests.try_recv() {
-                if let Some(theirs) = event.session_id.as_deref()
-                    && theirs != session.session_id.as_str()
-                {
+                if !session.hears(&event) {
                     continue;
                 }
                 methods.push((
@@ -1386,9 +1381,7 @@ impl CdpPage {
                 ));
             }
             while let Ok(event) = watch.responses.try_recv() {
-                if let Some(theirs) = event.session_id.as_deref()
-                    && theirs != session.session_id.as_str()
-                {
+                if !session.hears(&event) {
                     continue;
                 }
                 let url = event
@@ -1433,8 +1426,7 @@ impl CdpPage {
                         if self.cancel.tripped() {
                             return Err(PageError::Cancelled);
                         }
-                        if let Some(outcome) = settled(&watch, &session.session_id, id, &mut ended)
-                        {
+                        if let Some(outcome) = settled(&watch, &session, id, &mut ended) {
                             break outcome;
                         }
                         if started.elapsed() >= timeout {
@@ -1450,8 +1442,16 @@ impl CdpPage {
                             "the response {url} failed to load: {why}"
                         ))));
                     }
+                    // The body is kept where it was told of.
+                    let from = event.session_id.as_deref().unwrap_or(&session.session_id);
                     session
-                        .call("Network.getResponseBody", json!({ "requestId": id }))
+                        .transport()
+                        .call(
+                            "Network.getResponseBody",
+                            json!({ "requestId": id }),
+                            Some(from),
+                            crate::session::CALL_TIMEOUT,
+                        )
                         .map_err(backend)?
                 };
                 let text = body.get("body").and_then(Json::as_str).unwrap_or_default();
@@ -2648,90 +2648,106 @@ fn verify_identity(session: &Session, sent: &Json) -> Result<(), PageError> {
     Ok(())
 }
 
-/// Auto-attach to the workers a page starts, each paused at its start
-/// so the identity reaches it before its first request.
-pub(crate) fn worker_auto_attach() -> Json {
+/// Auto-attach to what of a page the browser runs elsewhere, its frames of
+/// other sites and its workers, each paused at its start so that nothing it
+/// does goes unheard. A shared or a service worker is the context's, and is
+/// attached only to be given the context's identity.
+fn kin_auto_attach(identity: bool) -> Json {
+    let mut filter = vec![json!({ "type": "iframe" }), json!({ "type": "worker" })];
+    if identity {
+        filter.push(json!({ "type": "service_worker" }));
+        filter.push(json!({ "type": "shared_worker" }));
+    }
     json!({
         "autoAttach": true,
         "waitForDebuggerOnStart": true,
         "flatten": true,
-        "filter": [
-            { "type": "worker" },
-            { "type": "service_worker" },
-            { "type": "shared_worker" },
-        ],
+        "filter": filter,
     })
 }
 
-/// The identity thread of one page: every worker the page (or a worker
-/// of it) starts gets the identity, then is released. A worker paused
-/// at its start answers nothing until it is released (a service worker
-/// on Chromium 156 never answers its override before), yet takes the
-/// commands sent before the release in order: the override, its own
-/// auto-attach and the release go on the wire together, and are read
-/// back after. Each worker is served on a thread of its own, so a slow
-/// one never holds up another's release. A worker whose override is
-/// refused is closed, never left to send a request under the browser's
-/// own identity.
-fn watch_workers(session: &Session, identity: Json) {
-    let workers = Arc::clone(&session.workers);
+/// The follower of one page: every frame of another site and every worker
+/// the page (or one of those) starts tells what it does as the page itself
+/// does, a worker gets the declared identity, and each is released. One
+/// paused at its start answers nothing until it is released (a service
+/// worker on Chromium 156 never answers its override before), yet takes the
+/// commands sent before the release in order: all go on the wire together,
+/// and are read back after. Each is served on a thread of its own, so a slow
+/// one never holds up another's release. A worker whose override is refused
+/// is closed, never left to send a request under the browser's own identity.
+fn follow_kin(session: &Session, identity: Option<Json>) {
+    let kin = Arc::clone(&session.kin);
     let attached = session.subscribe("Target.attachedToTarget");
     let transport = session.transport().clone();
     let mut tree: std::collections::BTreeSet<String> =
         std::collections::BTreeSet::from([session.session_id.clone()]);
     std::thread::spawn(move || {
         while let Ok(event) = attached.recv() {
+            let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
             let Some(parent) = event.session_id.as_deref() else {
                 continue;
             };
             if !tree.contains(parent) {
                 continue;
             }
-            let Some(child) = event.params.get("sessionId").and_then(Json::as_str) else {
+            let Some(child) = said("/sessionId") else {
                 continue;
             };
-            let kind = event
-                .params
-                .pointer("/targetInfo/type")
-                .and_then(Json::as_str);
-            if !matches!(kind, Some("worker" | "service_worker" | "shared_worker")) {
+            let kind = said("/targetInfo/type").unwrap_or_default();
+            let own = matches!(kind, "iframe" | "worker");
+            if !own && !matches!(kind, "service_worker" | "shared_worker") {
                 continue;
             }
-            let target = event
-                .params
-                .pointer("/targetInfo/targetId")
-                .and_then(Json::as_str)
-                .map(str::to_owned);
             tree.insert(child.to_owned());
-            if kind == Some("worker") {
-                workers.lock().unwrap().insert(child.to_owned());
+            if own {
+                kin.lock().unwrap().insert(child.to_owned());
             }
             let child = child.to_owned();
+            let target = said("/targetInfo/targetId").map(str::to_owned);
             let transport = transport.clone();
-            let identity = identity.clone();
-            std::thread::spawn(move || release_worker(&transport, &child, target, identity));
+            // A frame has its page's.
+            let given = identity.clone().filter(|_| kind != "iframe");
+            let carries = identity.is_some();
+            std::thread::spawn(move || {
+                release_kin(&transport, &child, target, given, own, carries);
+            });
         }
     });
 }
 
-/// Override one paused worker's identity, carry the auto-attach down to
-/// the workers it starts, and release it, all in one flight.
-fn release_worker(
+/// Give one paused frame or worker its identity, where it needs one, have
+/// it tell what it does, carry the auto-attach down to what it starts, and
+/// release it, all in one flight.
+fn release_kin(
     transport: &crate::transport::Transport,
     child: &str,
     target: Option<String>,
-    identity: Json,
+    identity: Option<Json>,
+    own: bool,
+    carries: bool,
 ) {
     let timeout = crate::session::CALL_TIMEOUT;
     let id = Some(child);
-    let Ok(overridden) = transport.send("Emulation.setUserAgentOverride", identity, id) else {
-        return;
+    let overridden = match identity {
+        Some(identity) => {
+            let Ok(sent) = transport.send("Emulation.setUserAgentOverride", identity, id) else {
+                return;
+            };
+            Some(sent)
+        }
+        None => None,
     };
-    // What a worker asks for is told too, to a step that watches for it.
-    let _ = transport.send("Network.enable", json!({}), id);
-    let attach = transport.send("Target.setAutoAttach", worker_auto_attach(), id);
+    let told: &[&str] = if own {
+        &["Network.enable", "Runtime.enable", "Log.enable"]
+    } else {
+        &["Network.enable"]
+    };
+    for method in told {
+        let _ = transport.send(method, json!({}), id);
+    }
+    let attach = transport.send("Target.setAutoAttach", kin_auto_attach(carries), id);
     let released = transport.send("Runtime.runIfWaitingForDebugger", json!({}), id);
-    if overridden.wait(timeout).is_err() {
+    if overridden.is_some_and(|sent| sent.wait(timeout).is_err()) {
         if let Some(target) = target {
             let _ = transport.call(
                 "Target.closeTarget",
@@ -2845,12 +2861,15 @@ pub(crate) fn prepare(
     // The context's declared identity, before any document loads: on
     // the page's own session, and on every worker the page starts.
     if let Some(identity) = &setup.identity {
-        watch_workers(session, identity.clone());
         session
             .call("Emulation.setUserAgentOverride", identity.clone())
             .map_err(backend)?;
+    }
+    if setup.layout {
+        follow_kin(session, setup.identity.clone());
+        let attach = kin_auto_attach(setup.identity.is_some());
         session
-            .call("Target.setAutoAttach", worker_auto_attach())
+            .call("Target.setAutoAttach", attach)
             .map_err(backend)?;
     }
     // The context's policy, on the page's own session: certificate
@@ -2930,9 +2949,12 @@ pub(crate) fn prepare_paused(
         spawn_router(session.clone(), Arc::clone(rules), setup.host_guard.clone());
     }
     if let Some(identity) = &setup.identity {
-        watch_workers(session, identity.clone());
         commands.push(("Emulation.setUserAgentOverride", identity.clone()));
-        commands.push(("Target.setAutoAttach", worker_auto_attach()));
+    }
+    if setup.layout {
+        follow_kin(session, setup.identity.clone());
+        let attach = kin_auto_attach(setup.identity.is_some());
+        commands.push(("Target.setAutoAttach", attach));
     }
     if let Some((width, height, dpr)) = &setup.viewport {
         commands.push((
@@ -3073,16 +3095,11 @@ pub(crate) fn backend(error: Error) -> PageError {
 /// how request `id` on `session` ended once it has.
 fn settled(
     watch: &ResponseWatch,
-    session: &str,
+    session: &Session,
     id: &str,
     ended: &mut Vec<(String, Result<(), String>)>,
 ) -> Option<Result<(), String>> {
-    let ours = |event: &Event| {
-        event
-            .session_id
-            .as_deref()
-            .is_none_or(|theirs| theirs == session)
-    };
+    let ours = |event: &Event| session.hears(event);
     let request = |event: &Event| {
         event
             .params

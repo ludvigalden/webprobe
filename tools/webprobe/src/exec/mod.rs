@@ -2966,8 +2966,11 @@ impl Interp<'_, '_> {
 
     /// Declare one run limitation both places a verdict reads it.
     fn declare_limit(&mut self, limit: Limitation) {
-        self.report.declare(limit);
-        crate::interrupt::lock(self.shared).limits.push(limit);
+        let mut shared = crate::interrupt::lock(self.shared);
+        if !shared.limits.contains(&limit) {
+            self.report.declare(limit);
+            shared.limits.push(limit);
+        }
     }
 
     /// The reads: page, element, attribute, count and list.

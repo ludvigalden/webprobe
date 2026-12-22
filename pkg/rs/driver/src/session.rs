@@ -38,9 +38,9 @@ pub struct Session {
     routed: Arc<AtomicBool>,
     /// The world of webprobe's own scripts in the document that stands.
     world: Arc<World>,
-    /// The sessions of the page's workers, where the identity watch
-    /// attaches them.
-    pub(crate) workers: Arc<Mutex<BTreeSet<String>>>,
+    /// The sessions of the page's frames of other sites and of its
+    /// workers, which the browser runs apart from it.
+    pub(crate) kin: Arc<Mutex<BTreeSet<String>>>,
 }
 
 /// The name of the world webprobe's own scripts run in: it shares the
@@ -73,7 +73,7 @@ impl Session {
             session_id,
             target_id,
             routed: Arc::new(AtomicBool::new(false)),
-            workers: Arc::default(),
+            kin: Arc::default(),
             world: Arc::new(World {
                 context: Mutex::new(None),
                 mark: format!("webprobe-{}", crate::netcount::own_token()),
@@ -89,6 +89,15 @@ impl Session {
     /// `false` for every later one, whichever clone it asks through.
     pub(crate) fn take_router_seat(&self) -> bool {
         !self.routed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Whether the page told of this event, itself or by a frame of another
+    /// site or a worker of its own.
+    pub(crate) fn hears(&self, event: &crate::transport::Event) -> bool {
+        event
+            .session_id
+            .as_deref()
+            .is_none_or(|from| from == self.session_id || self.kin.lock().unwrap().contains(from))
     }
 
     /// The transport the session's commands ride.

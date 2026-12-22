@@ -85,6 +85,11 @@ check on light would pass or fail on made-up numbers. So:
   server sends a `Content-Disposition` filename it wins over the
   link's `download` attribute (full lets the attribute win); with no
   Content-Disposition the attribute names the file on both classes.
+- light loads no frame and runs no worker, so nothing they would show, ask
+  for or raise is there to be checked;
+- a script that names an element by its bare `id` can work on light and
+  not in a browser people use, where the window's own property of that name
+  wins (`status`, `name`, `top`): check a page people use on full;
 - a dialog holds its page still until someone answers it, so light and
   chromium answer each at once: an `alert` and the question before leaving
   a page are accepted, a `confirm` and a `prompt` cancelled. A page that

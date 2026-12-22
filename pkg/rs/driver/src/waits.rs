@@ -178,16 +178,11 @@ impl CdpPage {
     /// with the transport; the next protocol call names a browser that
     /// is gone, so a drained channel here is never an error of its own.
     pub(crate) fn drain_guards(&mut self) -> Vec<GuardEvent> {
-        let mine = self
-            .session
-            .as_ref()
-            .map(|session| session.session_id.clone());
+        let mine = self.session.clone();
         let mut events = Vec::new();
         for inbox in &self.watch {
             while let Ok(event) = inbox.try_recv() {
-                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                    && theirs != mine
-                {
+                if mine.as_ref().is_some_and(|page| !page.hears(&event)) {
                     continue;
                 }
                 if let Some(observed) = guard_event(&event) {
@@ -210,10 +205,7 @@ impl CdpPage {
                 "Network.enable at attach: {why}"
             ))));
         }
-        let mine = self
-            .session
-            .as_ref()
-            .map(|session| session.session_id.clone());
+        let mine = self.session.clone();
         let Some(inbox) = self.requests.as_ref() else {
             // No target attached, no request: a run that never opened a
             // page cannot have leaked from one.
@@ -221,9 +213,7 @@ impl CdpPage {
         };
         let mut urls = Vec::new();
         while let Ok(event) = inbox.try_recv() {
-            if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                && theirs != mine
-            {
+            if mine.as_ref().is_some_and(|page| !page.hears(&event)) {
                 continue;
             }
             if event.params.get("redirectResponse").is_some() {
@@ -240,16 +230,11 @@ impl CdpPage {
     /// console line buffer. Like the guards, the channels end with the
     /// transport; a drained channel is never an error of its own.
     pub(crate) fn drain_console(&mut self) {
-        let mine = self
-            .session
-            .as_ref()
-            .map(|session| session.session_id.clone());
+        let mine = self.session.clone();
         let mut lines = Vec::new();
         for inbox in &self.console {
             while let Ok(event) = inbox.try_recv() {
-                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                    && theirs != mine
-                {
+                if mine.as_ref().is_some_and(|page| !page.hears(&event)) {
                     continue;
                 }
                 if let Some(line) = console_line(&event) {
@@ -708,6 +693,12 @@ fn console_line(event: &Event) -> Option<(String, String)> {
             }
             .to_owned();
             let mut text = text_of(entry.get("text").unwrap_or(&Json::Null));
+            // A worker says the same itself, but for what it throws.
+            if entry.get("source").and_then(Json::as_str) == Some("worker")
+                && !text.starts_with("Uncaught")
+            {
+                return None;
+            }
             // "Failed to load resource" does not say which.
             if entry.get("source").and_then(Json::as_str) == Some("network")
                 && let Some(url) = entry.get("url").and_then(Json::as_str)

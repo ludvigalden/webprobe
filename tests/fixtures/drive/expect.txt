@@ -485,6 +485,7 @@ exec-guard-page-error-full       mode=exec doc=guard-page-error class=full exit=
 exec-guard-page-error-light      mode=exec doc=guard-page-error class=light exit=1 page=page-error.html stdout=guard/page-error
 exec-guard-last-step-full          mode=exec doc=guard-last-step class=full exit=1 page=last-step.html stdout=raised
 exec-guard-last-step-light         mode=exec doc=guard-last-step class=light exit=1 page=last-step.html stdout=raised
+exec-guard-elsewhere-full        mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised,frame
 exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
 exec-guard-csp-light             mode=exec doc=guard-csp exit=0 page=csp.html limits=csp-unobservable-on-light
 exec-guard-external              mode=exec doc=guard-external exit=0 page=exec.html

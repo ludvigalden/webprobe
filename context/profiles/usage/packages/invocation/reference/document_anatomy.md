@@ -81,7 +81,10 @@ if "${status}" eq "open" {
 `console=fail` trips on what the page writes with `console.error`. A
 script or picture that fails to load is the browser's own line and not
 the page's: the guard passes it over, and a `console` read holds it with
-its address on the full class. The light engine writes no such line.
+its address on the full class. The light engine writes no such line. On
+the full class the guards and a `console` read hear the page's frames, of
+another site too, and its workers; on light, firefox and webkit only the
+page itself. No guard hears a shared or a service worker.
 
 `allow-hosts` names the only hosts a page of the run may send a
 request to: a host (`en.wikipedia.org`), a host with one more label
