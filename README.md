@@ -28,6 +28,9 @@ class light (declared)
 ·      page/title:7 title = Example Domain
 ok     page/expect:8 expect
 verdict: exit 0 pass — pass
+checks: 1 executed / 1 sites; 0 not run
+…
+run: /home/you/.local/state/webprobe/runs/01MADVD74G3K1KWBKVMYSTB95Y
 ```
 
 - Exit 0 is a pass, 1 a failed check, 2 a document webprobe refuses, 3 a

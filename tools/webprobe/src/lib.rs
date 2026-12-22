@@ -29,7 +29,7 @@ mod warm;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use clap::error::ErrorKind;
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::{Args, Parser, Subcommand};
 use webprobe_report::{
     Code, Emitter, Event, Exit, Format, HELP_AND_VERSION, Level, Limitation, NoteKind, Refusal,
@@ -588,9 +588,13 @@ fn usage(error: &clap::Error, shared: &Shared) -> Exit {
     let verb = interrupt::lock(shared).verb;
     if error.kind() == ErrorKind::UnknownArgument
         && matches!(verb, "vet" | "run")
-        && let Some(file) = std::env::args().skip(1).find(|word| word.ends_with(".kdl"))
+        && let Some(ContextValue::String(file)) = error.get(ContextKind::InvalidArg)
+        && file.ends_with(".kdl")
     {
-        eprintln!("\nThe document is read from standard input: webprobe {verb} < {file}");
+        eprintln!(
+            "\nThe document is read from standard input: webprobe {verb} < '{}'",
+            file.replace('\'', "'\\''")
+        );
     }
     if requested {
         HELP_AND_VERSION

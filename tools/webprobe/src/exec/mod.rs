@@ -847,7 +847,8 @@ pub(crate) fn execute(
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
         pieces: BTreeSet::new(),
-        unset_params: BTreeSet::new(),
+        unset_params: BTreeMap::new(),
+        placed: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1032,7 +1033,8 @@ pub(crate) fn execute_segment(
         scopes: vec![seeded],
         secret_names,
         pieces: BTreeSet::new(),
-        unset_params: BTreeSet::new(),
+        unset_params: BTreeMap::new(),
+        placed: false,
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1162,8 +1164,11 @@ struct Interp<'a, 'p> {
     /// a step shows of one is withheld. A piece is no form of its own:
     /// `admin` out of a secret record is an ordinary word elsewhere.
     pieces: BTreeSet<String>,
-    /// The params the caller gave no value and the header no default.
-    unset_params: BTreeSet<String>,
+    /// The params the caller gave no value and the header no default,
+    /// and whether each is secret.
+    unset_params: BTreeMap<String, bool>,
+    /// Whether the failure that ends the run names its step already.
+    placed: bool,
     /// The accumulations `list … append-to=` builds, by name.
     appends: BTreeMap<String, Appending>,
     vault: SecretVault,
@@ -1264,7 +1269,7 @@ impl Interp<'_, '_> {
                 .map(|(_, value)| value.clone())
                 .or_else(|| param.default.as_ref().map(literal))
             else {
-                self.unset_params.insert(param.name.clone());
+                self.unset_params.insert(param.name.clone(), param.secret);
                 continue;
             };
             let source = param.secret.then_some(SecretSource::Param);
@@ -2162,11 +2167,29 @@ impl Interp<'_, '_> {
     /// something, and a run that only declared `purpose extract` is
     /// judged by that count.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
-        let flow = self.one_counted(step)?;
+        let flow = self
+            .one_counted(step)
+            .map_err(|failure| self.placed(failure, step))?;
         if std::mem::take(&mut self.forced_abort) && matches!(flow, Flow::Next) {
             return Ok(Flow::Abort(Abort::Error));
         }
         Ok(flow)
+    }
+
+    /// A failure that ends the whole run has no step record, so its words
+    /// name the step it met: the innermost one, once. A session's command
+    /// is lines the host did not write, so it names none there.
+    fn placed(&mut self, mut failure: Failure, step: &Step) -> Failure {
+        if failure.exit == Exit::Infra
+            && self.session.is_none()
+            && !std::mem::replace(&mut self.placed, true)
+        {
+            let place = format!("`{}` at line {}", name_of(step), site_of(step).line);
+            if !failure.message.contains(&place) {
+                failure.message = format!("{}, in {place}", failure.message);
+            }
+        }
+        failure
     }
 
     fn one_counted(&mut self, step: &Step) -> Result<Flow, Failure> {
@@ -7184,13 +7207,17 @@ impl Interp<'_, '_> {
     /// [`Self::resolve`], saying whether a miss is an absent entry.
     fn try_resolve(&self, name: &str, path: &str) -> Result<Val, Miss> {
         let value = self.lookup(name).ok_or_else(|| {
-            Miss::from(if self.unset_params.contains(name) {
-                format!(
-                    "`${{{name}}}` is a param with no value: pass `--set {name}=<value>`, or give \
-                     it a `default=`"
-                )
-            } else {
-                format!("`${{{name}}}` is not bound at this point in the run")
+            Miss::from(match self.unset_params.get(name) {
+                // A secret on a command line is one every process reads.
+                Some(true) => format!(
+                    "`${{{name}}}` is a secret param with no value: pass `--set-env \
+                     {name}=<variable>`"
+                ),
+                Some(false) => format!(
+                    "`${{{name}}}` is a param with no value: pass `--set {name}=<value>`, or \
+                     declare it with one, `param {name} \"<value>\"`"
+                ),
+                None => format!("`${{{name}}}` is not bound at this point in the run"),
             })
         })?;
         let mut value = value.clone();
@@ -8503,7 +8530,14 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
                 "`{spelling}` cannot tell two numbers this large apart"
             )),
             (Some(left), Some(right)) => Ok((left, right)),
-            _ => Err(format!("`{spelling}` compares two numbers")),
+            (left, right) => Err(format!(
+                "`{spelling}` compares two numbers, and {}",
+                match (left, right) {
+                    (None, None) => "neither value is one",
+                    (None, _) => "the first value is none",
+                    _ => "the second value is none",
+                }
+            )),
         }
     };
     Ok(match op {
