@@ -1,0 +1,18 @@
+// A world of the page's that bears the number of one webprobe had answers
+// no read.
+probe "renumber" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        text "css=h1" as=first
+        expect "${first}" eq "one"
+        wait-at-least 1000 reason="the page leaves by itself"
+        wait-at-least 1000 reason="the page leaves by itself"
+        wait-at-least 1000 reason="the page leaves by itself"
+        text "role=heading" as=named show=value
+        expect "${named}" eq "last"
+        text "css=h1" as=last
+        expect "${last}" eq "last"
+    }
+}

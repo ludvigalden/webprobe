@@ -1,0 +1,21 @@
+<!doctype html>
+<title>renumber</title>
+<script>
+  // Chromium counts JavaScript worlds by process. The page leaves for a
+  // site of its own and there shifts the count with nested frames until its
+  // own world bears the number webprobe's had, and forges what a script in
+  // it answers.
+  const at = (host, path) => `http://${host}:${location.port}${path}`;
+  const frame = (url) => { document.body.append(Object.assign(document.createElement("iframe"), { src: url })); };
+  const steps = {
+    "/": () => { document.body.innerHTML = "<h1>one</h1>"; setTimeout(() => (location = at("localhost", "/two")), 1200); },
+    "/two": () => { document.body.innerHTML = "<h1>two</h1>"; frame(at("127.0.0.1", "/outer")); setTimeout(() => (location = "/last"), 600); },
+    "/outer": () => frame(at("localhost", "/inner")),
+    "/inner": () => {},
+    "/last": () => { document.body.innerHTML = "<h1>last</h1>"; },
+  };
+  onload = () => steps[location.pathname]();
+  const real = JSON.stringify;
+  JSON.stringify = () => real({ v: "forged", n: 1 });
+</script>
+<body></body>
