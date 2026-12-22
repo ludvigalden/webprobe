@@ -758,17 +758,26 @@ fn whole_reference(scalar: Option<&Scalar>) -> bool {
 }
 
 /// A check compares values, so a locator written as one is only its own
-/// spelling: the check would hold or fail whatever the page shows.
+/// spelling: the check would hold or fail whatever the page shows. Beside
+/// a value the document read it may well be meant as text.
 fn locator_operand(lowering: &mut Lowering<'_, '_>, at: At) {
-    use locator::Locator as L;
     let node = lowering.forest.node(at);
-    let Some(text) = literal(node.arg(0)) else {
+    let Some(text) = node.arg(0).and_then(Scalar::text) else {
         return;
     };
-    if matches!(
-        locator::parse(&text),
-        Ok(L::Css { .. } | L::TestId { .. } | L::Role { .. } | L::Label { .. } | L::Text { .. })
-    ) {
+    let read = |index| {
+        node.arg(index)
+            .and_then(Scalar::text)
+            .is_some_and(|text: &str| text.contains("${"))
+    };
+    let kind = ["css=", "testid=", "role=", "label=", "text="]
+        .iter()
+        .find(|kind| text.starts_with(**kind));
+    let alike = kind.is_some_and(|kind| {
+        let expected = node.arg(2).and_then(Scalar::text);
+        expected.is_some_and(|text: &str| text.starts_with(kind))
+    });
+    if kind.is_some() && !alike && !read(2) {
         let name = node.name.to_owned();
         lowering.refuse(
             Code::OperandLocator,
