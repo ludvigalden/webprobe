@@ -1327,6 +1327,7 @@ impl Interp<'_, '_> {
         let current = self
             .driver
             .host_guard()
+            .filter(|guard| guard.keeps_hosts())
             .map(|guard| guard.patterns().to_vec());
         if wanted == current {
             return Ok(());
@@ -2806,11 +2807,20 @@ impl Interp<'_, '_> {
         if refused.is_empty() && more == 0 {
             return;
         }
+        let hosts = self
+            .driver
+            .host_guard()
+            .is_none_or(|guard| guard.keeps_hosts());
+        let (name, what) = if hosts {
+            ("allow-hosts", "a host the document does not allow")
+        } else {
+            ("attach", "the attached browser's debugging port")
+        };
         let record = |this: &mut Self, status: Status, observed: String| {
             let mut detail = Detail::default();
-            detail.path = "guard/allow-hosts".to_owned();
+            detail.path = format!("guard/{name}");
             detail.node = "guard".to_owned();
-            detail.label = Some("allow-hosts".to_owned());
+            detail.label = Some(name.to_owned());
             detail.observed = Some(observed);
             detail.class = Some(this.class.clone());
             detail.started_ms = started_ms();
@@ -2828,7 +2838,7 @@ impl Interp<'_, '_> {
                 self,
                 Status::Fail,
                 format!(
-                    "allow-hosts: refused a document request to {}, a host the document does not allow",
+                    "{name}: refused a document request to {}, {what}",
                     refusal.origin
                 ),
             );
@@ -2842,7 +2852,12 @@ impl Interp<'_, '_> {
                 self,
                 Status::Warn,
                 format!(
-                    "allow-hosts: refused {count} other request(s) to hosts the document does not allow{first}"
+                    "{name}: refused {count} other request(s) to {}{first}",
+                    if hosts {
+                        "hosts the document does not allow"
+                    } else {
+                        what
+                    }
                 ),
             );
         }

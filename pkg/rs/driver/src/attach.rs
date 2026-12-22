@@ -142,9 +142,8 @@ impl Owned {
             .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
             .collect();
         let (scheme, rest) = url.split_once(':')?;
-        let default = match scheme.to_ascii_lowercase().as_str() {
-            "http" => 80,
-            "https" => 443,
+        match scheme.to_ascii_lowercase().as_str() {
+            "http" | "https" => {}
             "data" => return None,
             "about" if rest == "blank" || rest.starts_with("blank#") => return None,
             _ => {
@@ -153,14 +152,8 @@ impl Owned {
                      addresses alone, not to {scheme}:"
                 ));
             }
-        };
-        let rest = rest.trim_start_matches(['/', '\\']);
-        let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
-        let host = host.rsplit('@').next().unwrap_or_default();
-        let port = match host.rsplit_once(':') {
-            Some((_, port)) if !port.contains(']') && !port.is_empty() => port.parse().ok(),
-            _ => Some(default),
-        };
+        }
+        let port = crate::hostguard::port_of(&url);
         (port == Some(self.endpoint.0.port())).then(|| {
             format!(
                 "port {} is the attached browser's debugging port, which closes and lists its \
@@ -168,6 +161,11 @@ impl Owned {
                 self.endpoint.0.port()
             )
         })
+    }
+
+    /// The guard its pages are opened under.
+    pub(crate) fn guard(&self) -> Arc<crate::hostguard::HostGuard> {
+        Arc::new(crate::hostguard::HostGuard::of_port(self.endpoint.0.port()))
     }
 
     fn list(&self) -> std::sync::MutexGuard<'_, Targets> {

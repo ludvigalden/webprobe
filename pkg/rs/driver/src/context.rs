@@ -204,7 +204,7 @@ impl CdpPage {
     /// A guard on the full class whose sink could not listen: the
     /// context is not opened unguarded at the network.
     fn context_proxy(&self) -> Result<Option<(String, String)>, PageError> {
-        let Some(guard) = &self.host_guard else {
+        let Some(guard) = self.host_guard.as_ref().filter(|guard| guard.keeps_hosts()) else {
             return Ok(None);
         };
         if !self.driver.is_full() || self.driver.launch_proxy() {
@@ -223,7 +223,11 @@ impl CdpPage {
     /// the router alone would leave a worker's or a socket's request
     /// free.
     fn shared_profile_guarded(&self) -> Result<(), PageError> {
-        if self.host_guard.is_some() && self.driver.is_full() && !self.driver.launch_proxy() {
+        let hosts = self
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.keeps_hosts());
+        if hosts && self.driver.is_full() && !self.driver.launch_proxy() {
             return Err(PageError::Backend(Error::Protocol(
                 "allow-hosts cannot guard a persistent profile's context: webprobe gives its \
                  network no proxy"
@@ -2153,7 +2157,12 @@ pub(crate) fn prepare(
     }
     // Under a host guard a service worker never answers the page: its
     // own requests are the context's, which the sink holds.
-    if setup.policy.blocks_service_workers() || setup.host_guard.is_some() {
+    if setup.policy.blocks_service_workers()
+        || setup
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.keeps_hosts())
+    {
         let params = crate::protocol::network::SetBypassServiceWorkerParams { bypass: true };
         session.command(&params).map_err(backend)?;
     }
@@ -2210,7 +2219,7 @@ pub(crate) fn prepare_paused(
             routes_param(
                 rules,
                 setup.proxy_auth.is_some(),
-                setup.host_guard.is_some(),
+                setup.host_guard.as_deref(),
             ),
         ));
         spawn_router(session.clone(), Arc::clone(rules), setup.host_guard.clone());
@@ -2234,7 +2243,12 @@ pub(crate) fn prepare_paused(
     }
     // Under a host guard a service worker never answers the page: its
     // own requests are the context's, which the sink holds.
-    if setup.policy.blocks_service_workers() || setup.host_guard.is_some() {
+    if setup.policy.blocks_service_workers()
+        || setup
+            .host_guard
+            .as_ref()
+            .is_some_and(|guard| guard.keeps_hosts())
+    {
         commands.push(("Network.setBypassServiceWorker", json!({ "bypass": true })));
     }
     let watches = crate::waits::watches_deferred(session);
@@ -2267,7 +2281,7 @@ fn arm_routes_on(
     auth: bool,
     guard: Option<Arc<crate::hostguard::HostGuard>>,
 ) -> Result<(), PageError> {
-    let params = routes_param(&rules, auth, guard.is_some());
+    let params = routes_param(&rules, auth, guard.as_deref());
     // The router first: a live page can pause a request before the
     // answer to the enable is read, and one nobody hears of never ends.
     spawn_router(session.clone(), rules, guard);
@@ -2275,7 +2289,11 @@ fn arm_routes_on(
     Ok(())
 }
 
-fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool, guarded: bool) -> Json {
+fn routes_param(
+    rules: &Mutex<Vec<RouteRule>>,
+    auth: bool,
+    guard: Option<&crate::hostguard::HostGuard>,
+) -> Json {
     let mut patterns: Vec<Json> = rules
         .lock()
         .unwrap()
@@ -2287,11 +2305,15 @@ fn routes_param(rules: &Mutex<Vec<RouteRule>>, auth: bool, guarded: bool) -> Jso
             })
         })
         .collect();
-    if auth || guarded {
+    if auth || guard.is_some() {
         // Auth handling pauses what a pattern matches: every request,
         // which the router continues unless a rule answers it. A host
         // guard judges every request, so it pauses them all too.
-        patterns.push(json!({ "urlPattern": "*", "requestStage": "Request" }));
+        let asked = match guard {
+            Some(guard) if !auth => guard.asks_about(),
+            _ => "*".to_owned(),
+        };
+        patterns.push(json!({ "urlPattern": asked, "requestStage": "Request" }));
     }
     json!({ "patterns": patterns, "handleAuthRequests": auth })
 }

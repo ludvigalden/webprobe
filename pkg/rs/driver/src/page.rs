@@ -831,6 +831,7 @@ impl ContextPolicy {
 
 impl CdpPage {
     pub fn new(driver: Driver) -> Self {
+        let host_guard = driver.owned().map(|owned| owned.guard());
         Self {
             driver,
             session: None,
@@ -840,7 +841,7 @@ impl CdpPage {
             current: 0,
             pending_policy: ContextPolicy::default(),
             proxy_auth: None,
-            host_guard: None,
+            host_guard,
             own_agent: None,
             zone: None,
             light_zone: None,
@@ -1657,7 +1658,7 @@ impl CdpPage {
         if let Some(guard) = self.host_guard.clone()
             && let Some(origin) = guard.refused_navigation(frame("id"))
         {
-            return Err(PageError::HostRefused(origin));
+            return Err(refused_by(&guard, origin));
         }
         let said = answer
             .get("errorText")
@@ -1931,13 +1932,13 @@ impl BrowserDriver for CdpPage {
                 // A refusal of the guard's own is no transport failure:
                 // the same navigation is refused every time.
                 let frame = answered.get("frameId").and_then(Json::as_str);
-                if let Some(origin) = self
+                if let Some((guard, origin)) = self
                     .host_guard
                     .as_ref()
                     .zip(frame)
-                    .and_then(|(guard, frame)| guard.refused_navigation(frame))
+                    .and_then(|(guard, frame)| Some((guard, guard.refused_navigation(frame)?)))
                 {
-                    return Err(PageError::HostRefused(origin));
+                    return Err(refused_by(guard, origin));
                 }
                 return Err(PageError::NavigationFailed(reason.to_owned()));
             }
@@ -2922,6 +2923,17 @@ impl BrowserDriver for CdpPage {
     fn close_popup(&mut self) -> Result<(), PageError> {
         self.close_popup_impl()
     }
+}
+
+/// The error of a navigation `guard` refused to `origin`.
+fn refused_by(guard: &crate::hostguard::HostGuard, origin: String) -> PageError {
+    if guard.keeps_hosts() {
+        return PageError::HostRefused(origin);
+    }
+    PageError::AttachRefused(format!(
+        "the page was sent on to {origin}, the attached browser's debugging port, which closes \
+         and lists its tabs; no page of the run goes there"
+    ))
 }
 
 /// A call deadline inside a step's own bound is the step timing out.
