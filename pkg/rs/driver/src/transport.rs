@@ -3,7 +3,10 @@
 //! close or error every waiter and subscriber learns, none hangs.
 
 use std::collections::{BTreeSet, HashMap};
+use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
+use std::os::fd::AsRawFd as _;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -20,8 +23,8 @@ use crate::Error;
 
 /// How long the websocket handshake may take once the endpoint answers.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the reader may block on one socket read before it services
-/// pending writes and checks the close bound.
+/// How long the reader waits for something to read or to write before it
+/// checks the close bound.
 const READ_SLICE: Duration = Duration::from_millis(20);
 /// How long the reader waits for the close echo before it drops the
 /// socket; also the bound [`Transport::close`] waits for the reader.
@@ -95,12 +98,24 @@ struct Shared {
     /// Why the transport ended, once it has.
     dead: Mutex<Option<String>>,
     write_tx: Sender<Write>,
+    /// Rouses the reader once something waits to be written.
+    rouse: UnixStream,
     /// The network counter every event passes before it fans out.
     net: crate::netcount::NetCounter,
     /// The sessions whose dialogs are answered, once one's are.
     kept: Mutex<Option<BTreeSet<String>>>,
     /// The sessions whose page lost its renderer.
     crashed: Mutex<BTreeSet<String>>,
+}
+
+impl Shared {
+    /// Hand the reader something to write, and rouse it.
+    fn write(&self, write: Write) -> Result<(), ()> {
+        self.write_tx.send(write).map_err(|_| ())?;
+        // A bell too full to ring is ringing already.
+        let _ = (&self.rouse).write(&[1]);
+        Ok(())
+    }
 }
 
 /// A handle to the one websocket client. Cheap to clone; every clone
@@ -158,12 +173,20 @@ impl Transport {
             .map_err(|error| Error::BackendCrashed(format!("the socket: {error}")))?;
         let socket = handshake(url, stream, Instant::now() + HANDSHAKE_TIMEOUT)?;
         let (write_tx, write_rx) = channel();
+        let (rouse, roused) = UnixStream::pair()
+            .and_then(|(rouse, roused)| {
+                rouse.set_nonblocking(true)?;
+                roused.set_nonblocking(true)?;
+                Ok((rouse, roused))
+            })
+            .map_err(|error| Error::BackendCrashed(format!("the reader's bell: {error}")))?;
         let shared = Arc::new(Shared {
             slots: Mutex::new(HashMap::new()),
             subscribers: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(0),
             dead: Mutex::new(None),
             write_tx,
+            rouse,
             net: crate::netcount::NetCounter::default(),
             kept: Mutex::new(None),
             crashed: Mutex::new(BTreeSet::new()),
@@ -174,7 +197,7 @@ impl Transport {
         // teardown closes the socket.
         let reader = Builder::new()
             .name("webprobe-cdp".to_owned())
-            .spawn(move || read_loop(socket, write_rx, watched))
+            .spawn(move || read_loop(socket, write_rx, roused, watched))
             .map_err(|error| Error::BackendCrashed(format!("the reader thread: {error}")))?;
         Ok(Self {
             shared,
@@ -243,8 +266,7 @@ impl Transport {
         self.shared.slots.lock().unwrap().insert(id, reply);
         if self
             .shared
-            .write_tx
-            .send(Write::Request(request.to_string()))
+            .write(Write::Request(request.to_string()))
             .is_err()
         {
             self.shared.slots.lock().unwrap().remove(&id);
@@ -311,7 +333,7 @@ impl Transport {
     /// the report says how the close ended.
     pub fn close(&self, bound: Duration) -> CloseReport {
         let (report_back, reported) = channel();
-        let _ = self.shared.write_tx.send(Write::Close(report_back));
+        let _ = self.shared.write(Write::Close(report_back));
         let report = reported
             .recv_timeout(bound + READ_SLICE * 2)
             .ok()
@@ -399,11 +421,38 @@ fn handshake(
 /// How long the handshake resumer waits between attempts.
 const POLL_SLICE: Duration = Duration::from_millis(20);
 
-/// The reader: owns the socket, services writes between read polls, and
-/// ends once on the close echo, an error, or the close bound.
-fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: Arc<Shared>) {
-    let _ = socket.get_ref().set_read_timeout(Some(READ_SLICE));
-    let _ = socket.get_ref().set_write_timeout(Some(HANDSHAKE_TIMEOUT));
+/// Wait until the socket can be read, a write is handed over or, while
+/// part of one is still unsent (`unsent`), the socket takes more; at most
+/// [`READ_SLICE`].
+fn wait_for_work(socket: &TcpStream, roused: &UnixStream, unsent: bool) {
+    let watch = |fd, events| libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    };
+    let wanted = libc::POLLIN | if unsent { libc::POLLOUT } else { 0 };
+    let mut watched = [
+        watch(socket.as_raw_fd(), wanted),
+        watch(roused.as_raw_fd(), libc::POLLIN),
+    ];
+    let slice = i32::try_from(READ_SLICE.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: both descriptors are borrowed from open sockets for the
+    // call, and the count is the array's own.
+    unsafe {
+        libc::poll(watched.as_mut_ptr(), watched.len() as libc::nfds_t, slice);
+    }
+}
+
+/// The reader: owns the socket, services writes between reads, and ends
+/// once on the close echo, an error, or the close bound. The socket never
+/// blocks it: it waits only when there is nothing to read or to write, so
+/// a request goes out as soon as it is made.
+fn read_loop(
+    mut socket: WebSocket<TcpStream>,
+    writes: Receiver<Write>,
+    mut roused: UnixStream,
+    shared: Arc<Shared>,
+) {
     let mut closing: Option<(Instant, Option<Sender<CloseReport>>)> = None;
     let report_of = |closing: &mut Option<(Instant, Option<Sender<CloseReport>>)>,
                      graceful: bool| {
@@ -422,7 +471,14 @@ fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: 
             let _ = wait.send(Err(Ended::Ended(why.clone())));
         }
     };
+    if let Err(error) = socket.get_ref().set_nonblocking(true) {
+        end(&shared, WsError::Io(error));
+    }
     loop {
+        // The bell is emptied before the queue is looked at, so one that
+        // rings after the look is still heard by the wait below.
+        while matches!(roused.read(&mut [0; 64]), Ok(1..)) {}
+        let mut idle = false;
         match writes.try_recv() {
             Ok(Write::Request(text)) => {
                 if let Err(error) = socket.send(Message::text(text))
@@ -443,14 +499,16 @@ fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: 
                     break;
                 }
             }
-            Err(_) => {}
+            Err(_) => idle = true,
         }
-        if let Err(error) = socket.flush()
-            && !is_poll(&error)
-        {
-            end(&shared, error);
-            break;
-        }
+        let unsent = match socket.flush() {
+            Ok(()) => false,
+            Err(error) if is_poll(&error) => true,
+            Err(error) => {
+                end(&shared, error);
+                break;
+            }
+        };
         match socket.read() {
             Ok(Message::Text(text)) => dispatch(&shared, text.as_str()),
             Ok(Message::Close(_)) => {
@@ -458,7 +516,11 @@ fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: 
                 break;
             }
             Ok(_) => {}
-            Err(error) if is_poll(&error) => {}
+            Err(error) if is_poll(&error) => {
+                if idle {
+                    wait_for_work(socket.get_ref(), &roused, unsent);
+                }
+            }
             Err(error) => {
                 end(&shared, error);
                 report_of(&mut closing, false);

@@ -26,7 +26,7 @@ use crate::transport::{CLOSE_BOUND, CloseReport, Transport};
 
 /// How long the endpoint may take to become connectable.
 const READY_CAP: Duration = Duration::from_secs(30);
-const POLL: Duration = Duration::from_millis(200);
+const POLL: Duration = Duration::from_millis(20);
 /// How long the `--version` form may run.
 const VERSION_CAP: Duration = Duration::from_secs(30);
 /// How much of a `--version` line is read.
