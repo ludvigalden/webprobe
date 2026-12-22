@@ -1,0 +1,13 @@
+change cut-short-runs-keep-steps {
+    summary "Keep the finished steps of a run that is cut short"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/report" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "f0d546f11a6ca08236a2d0197d451c88c2c79b18"
+    detail """
+        A run ended by its time limit, a signal or a fault records and prints the \
+        steps it walked, and an interrupted run prints its verdict. `run-ms` also ends \
+        the wait it falls in.
+        """
+}
