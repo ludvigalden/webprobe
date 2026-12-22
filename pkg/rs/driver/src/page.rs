@@ -1358,14 +1358,8 @@ impl CdpPage {
         let started = Instant::now();
         loop {
             let page = self.page_mut()?.clone();
-            let history = match page.call("Page.getNavigationHistory", json!({})) {
-                Ok(history) => history,
-                Err(error) if swapping(&error) && started.elapsed() < timeout => {
-                    std::thread::sleep(HISTORY_POLL);
-                    continue;
-                }
-                Err(error) => return Err(backend(error)),
-            };
+            let left = timeout.saturating_sub(started.elapsed());
+            let history = call_settled(&page, "Page.getNavigationHistory", json!({}), left)?;
             let committed = history.get("currentIndex").and_then(Json::as_u64) == Some(to as u64);
             // The entry's address as it stands: a document that answers
             // with a redirect now moves it.
@@ -1375,10 +1369,7 @@ impl CdpPage {
             // A document the browser could not load never reaches the
             // entry's address: its own error page stands there instead.
             if committed && until == LoadState::Load {
-                match self.refused_landing(answer) {
-                    Err(PageError::Backend(error)) if swapping(&error) => {}
-                    judged => judged?,
-                }
+                self.refused_landing(answer, left)?;
             }
             // `commit` is the browser's own move to the entry: the
             // history's index names it, before the document has loaded.
@@ -1408,11 +1399,13 @@ impl CdpPage {
     /// host guard refused the page's document, or the browser shows its
     /// own error page, which the light engine says in its `answer` to
     /// the move and chromium shows under a scheme of its own. An HTTP
-    /// error status is a document the site answered, and passes: a
-    /// history step may land on a page no new request of its address
-    /// would answer with.
-    fn refused_landing(&mut self, answer: &Json) -> Result<(), PageError> {
-        let tree = self.page_mut()?.call("Page.getFrameTree", json!({}))?;
+    /// error status with a body is a document the site answered, and
+    /// passes: a history step may land on a page no new request of its
+    /// address would answer with. For one without a body chromium shows
+    /// its error page, so there is no document, and the step fails.
+    fn refused_landing(&mut self, answer: &Json, within: Duration) -> Result<(), PageError> {
+        let page = self.page_mut()?.clone();
+        let tree = call_settled(&page, "Page.getFrameTree", json!({}), within)?;
         let frame = |field: &str| {
             tree.pointer(&format!("/frameTree/frame/{field}"))
                 .and_then(Json::as_str)
@@ -1486,11 +1479,27 @@ impl CdpPage {
     }
 }
 
-/// Whether a call met the page while chromium was putting another
-/// document in its place, as a move to a history entry does: the same
-/// call answers a moment later.
-fn swapping(error: &Error) -> bool {
-    error.to_string().contains("Not attached to an active page")
+/// One call, asked again while it meets the page as chromium puts
+/// another document in its place, a history entry's or the error page of
+/// a `goto` that just failed: the same call answers a moment later.
+fn call_settled(
+    page: &Session,
+    method: &str,
+    params: Json,
+    within: Duration,
+) -> Result<Json, PageError> {
+    let started = Instant::now();
+    loop {
+        match page.call(method, params.clone()) {
+            Err(error)
+                if error.to_string().contains("Not attached to an active page")
+                    && started.elapsed() < within =>
+            {
+                std::thread::sleep(HISTORY_POLL);
+            }
+            answer => return answer.map_err(backend),
+        }
+    }
 }
 
 fn backend(error: Error) -> PageError {
@@ -1711,11 +1720,11 @@ impl BrowserDriver for CdpPage {
         match which {
             History::Reload => {
                 let loads = page.subscribe("Page.loadEventFired");
-                let answer = page.call("Page.reload", json!({}))?;
+                let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
                 self.frames.clear();
                 self.inspector_sheet = None;
                 await_load(&loads, until, timeout, "the history navigation")?;
-                self.refused_landing(&answer)?;
+                self.refused_landing(&answer, timeout)?;
             }
             History::Back | History::Forward => {
                 if until == LoadState::Domcontentloaded {
@@ -1723,7 +1732,7 @@ impl BrowserDriver for CdpPage {
                         "wait-until=domcontentloaded".to_owned(),
                     ));
                 }
-                let history = page.call("Page.getNavigationHistory", json!({}))?;
+                let history = call_settled(&page, "Page.getNavigationHistory", json!({}), timeout)?;
                 let entries = history
                     .get("entries")
                     .and_then(Json::as_array)
@@ -1756,14 +1765,19 @@ impl BrowserDriver for CdpPage {
                 let id = entries[to].get("id").cloned().ok_or_else(|| {
                     PageError::Backend(Error::Protocol("a history entry named no id".into()))
                 })?;
-                let answer = page.call("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
+                let answer = call_settled(
+                    &page,
+                    "Page.navigateToHistoryEntry",
+                    json!({ "entryId": id }),
+                    timeout,
+                )?;
                 self.frames.clear();
                 self.inspector_sheet = None;
                 self.settle_history(&answer, to, until, timeout)?;
                 // At `commit` the document has not loaded: there is
                 // nothing to judge yet.
                 if until == LoadState::Load {
-                    self.refused_landing(&answer)?;
+                    self.refused_landing(&answer, timeout)?;
                 }
             }
         }

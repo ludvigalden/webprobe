@@ -76,7 +76,8 @@ It is enforced twice:
   redirect hops included, and fails one to another host before it is
   sent (`BlockedByClient`). A refused document request is a `FAIL` on
   `guard/allow-hosts` naming its origin; refused subresources are
-  one warning with their count. A `goto` whose own request, or a
+  one warning with their count. A `goto`, `reload`, `back` or
+  `forward` whose own request, or a
   redirect of it, was refused also fails `host-refused` (exit 3),
   naming the host, and the verdict is not retryable: the same
   navigation is refused every time. A refusal names the origin alone,
