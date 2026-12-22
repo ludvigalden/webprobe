@@ -1,0 +1,17 @@
+change session-run-headers {
+    summary "Give a session `run` its own `headers` and a `reset`"
+    category added
+    impact public
+    touches "context" "pkg/es/core" "pkg/rs/driver" "pkg/rs/report" \
+            "tests/tools/webprobe-report-replay" "tools/webprobe"
+    commit "7c5853451bd20d0da9c9c23202db16e6a6fc7da9"
+    commit "66d99989dd9ec1ccecc45aa35160a37e22412fab"
+    detail """
+        A session's `run` takes `headers`, sent with every request of that run's pages \
+        and gone when it ends, and `reset`, which clears cookies, storage and pages \
+        first in the same command. A host needs no separate `reset` between two \
+        callers. `capabilities` lists both, and the JavaScript client refuses to send \
+        them to a binary that would ignore them. The request meters are documented as \
+        a floor: requests of workers and of frames from another site are not in them.
+        """
+}
