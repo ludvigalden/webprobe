@@ -100,7 +100,7 @@ expressions/quoted-empty.kdl exit=2 | interpolation-malformed <stdin>:6:9 `${m[\
 expressions/quoted-unclosed.kdl exit=2 | interpolation-malformed <stdin>:6:9 `${m[\"a\"}` in \"${m[\\\"a\\\"}\" is not a name with an optional path | needs []
 expressions/quoted-brace.kdl exit=2 | interpolation-malformed <stdin>:7:9 `|b\"]` in \"${m[\\\"a|b\\\"]}\" is no filter; the filters are url, path | needs []
 expressions/quoted-file exit=0 | needs [read-file:data/site.json]
-expressions/json-path-filter exit=0 | needs [const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json]
+expressions/json-path-filter exit=0 | needs [const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/site.json,const-from:data/ids.json,const-from:data/ids.json]
 expressions/json-path-interp exit=0 | needs [const-from:data/site.json,const-from:data/site.json,const-from:data/site.json]
 expressions/json-path-op.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.items[?(@.rank < 2)]`: a filter tests existence, `==` or `!=` against one literal; no other operator, and no `&&`, `||` or nested path | needs [const-from:data/site.json]
 expressions/json-path-unclosed.kdl exit=2 | host-read-unmatched <stdin>:4:5 `const-from`: \"data/site.json\": `$.items[?(@.type==\"contact\")`: a filter ends at its literal\'s `)]` | needs [const-from:data/site.json]
