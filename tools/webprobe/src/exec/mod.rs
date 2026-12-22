@@ -3385,6 +3385,19 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
+        let opens = matches!(
+            step,
+            Step::Click { .. }
+                | Step::Press { .. }
+                | Step::Select { .. }
+                | Step::Target {
+                    which: TargetVerb::Check | TargetVerb::Uncheck | TargetVerb::Tap,
+                    ..
+                }
+        );
+        if opens && let Err(error) = self.driver.watch_opening() {
+            return self.failed(error, &info, detail, started);
+        }
         let attempted = match step {
             Step::Click {
                 target,
@@ -3507,12 +3520,22 @@ impl Interp<'_, '_> {
             },
             _ => return Ok(Flow::Next),
         };
+        let attempted = attempted.and_then(|observed| {
+            let late = opens && !self.driver.await_opening(self.step_bound(&info))?;
+            Ok((observed, late))
+        });
         match attempted {
-            Ok(observed) => {
+            Ok((mut observed, late)) => {
                 let mut detail = detail;
+                if late {
+                    observed.push_str("; the page it opens has not come within the step's time");
+                }
                 detail.observed = Some(observed);
                 detail.duration_ms = Some(elapsed_ms(started));
                 let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if late {
+                    record = record.reporting();
+                }
                 // An action no person could have done is shown at the
                 // ordinary level: what follows it may be judging that.
                 if self.driver.take_doubt() {
@@ -3548,7 +3571,12 @@ impl Interp<'_, '_> {
             let mut detail = self.detail(&info);
             detail.path = format!("{}/key[{}]", detail.path, at + 1);
             let focus = if at == 0 { on.as_deref() } else { None };
-            let attempted = self.driver.press(std::slice::from_ref(key), focus);
+            let bound = self.step_bound(&info);
+            let attempted = self.driver.watch_opening().and_then(|()| {
+                let observed = self.driver.press(std::slice::from_ref(key), focus)?;
+                self.driver.await_opening(bound)?;
+                Ok(observed)
+            });
             let flow = match attempted {
                 Ok(observed) => {
                     detail.observed = Some(format!("{observed} ({}/{total})", at + 1));

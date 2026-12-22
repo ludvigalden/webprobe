@@ -1282,3 +1282,5 @@ exec-act-no-effect-button-full mode=exec doc=act-no-effect-button page=act-boxes
 exec-act-no-effect-select-full mode=exec doc=act-no-effect-select page=act-boxes.html class=full exit=3 codes=action-no-effect
 exec-act-disabled-full mode=exec doc=act-disabled page=act-boxes.html class=full exit=0 stdout=disabled
 exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}
+exec-opens-light mode=exec doc=opens page=opens.html exit=0 hops=1
+exec-opens-full mode=exec doc=opens page=opens.html class=full exit=0 hops=1

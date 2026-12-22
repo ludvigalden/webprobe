@@ -556,6 +556,14 @@ all the same names it (`div#banner lies over css=#save there and got the
 click`). On the light class the element itself gets the click. A disabled
 control ignores it: the step ends `ok` and says so.
 
+A `click`, `tap`, `check`, `uncheck`, `select` or `press` that opens
+another page in place of this one ends once that page's document is
+there, on the light class and chromium, so the next step reads the new
+page. It waits for what the action itself starts: a link, a sent form, a
+script that sets `location`. Where the page first does something of its
+own, as a `fetch` before it moves on, wait for what the next page shows
+(`wait-url`, `wait-text`). On firefox and webkit always do.
+
 `check` and `uncheck` read the box before and after: a checkbox or radio
 button, its label, an element that keeps its state in `aria-checked`,
 `aria-pressed`, `aria-selected` or a `checked` property, or an element

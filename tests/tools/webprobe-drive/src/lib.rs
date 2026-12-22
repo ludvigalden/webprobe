@@ -1228,6 +1228,10 @@ impl Page {
                             }
                             continue;
                         }
+                        // A page a click opens, slower than the next step.
+                        if target.starts_with("/late") {
+                            thread::sleep(Duration::from_millis(400));
+                        }
                         let status = if turned("error") {
                             "500 Internal Server Error"
                         } else {

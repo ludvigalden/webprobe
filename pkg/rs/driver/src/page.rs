@@ -20,6 +20,12 @@ use crate::protocol::runtime::EvaluateParams;
 use crate::session::{CALL_TIMEOUT, Session};
 use crate::transport::Event;
 
+/// How long the round behind an action may take: a page that is busy
+/// longer has told nothing, and the next step waits for it.
+const OPENING_ROUND: Duration = Duration::from_secs(1);
+/// How often the wait for an opened page looks.
+const OPENING_POLL: Duration = Duration::from_millis(5);
+
 /// How long the history-settle poll sleeps between probes.
 const HISTORY_POLL: Duration = Duration::from_millis(30);
 
@@ -489,6 +495,17 @@ pub trait BrowserDriver {
     fn take_doubt(&mut self) -> bool {
         false
     }
+    /// Watch from here on for a page the next action opens.
+    fn watch_opening(&mut self) -> Result<(), PageError> {
+        Ok(())
+    }
+    /// Where the action since [`BrowserDriver::watch_opening`] opened
+    /// another page in the place of this one, wait until its document is
+    /// there, so that the next step meets that page and not the last;
+    /// `false` where it was not within `timeout`.
+    fn await_opening(&mut self, _timeout: Duration) -> Result<bool, PageError> {
+        Ok(true)
+    }
     /// Dispatch key chords, to the focused element or `on`.
     fn press(&mut self, keys: &[String], on: Option<&str>) -> Result<String, PageError>;
     /// Hover, focus, check, uncheck and tap one element.
@@ -663,6 +680,13 @@ pub struct Scroll {
     pub to: Option<webprobe_kdl::types::ScrollTo>,
 }
 
+/// The events of a page's own frame that tell when an action left it.
+struct Opening {
+    started: Receiver<Event>,
+    ready: Receiver<Event>,
+    stopped: Receiver<Event>,
+}
+
 /// The CDP page: the browser contexts the run or session holds — the
 /// unnamed default first among them, named contexts beside it — each
 /// context owning its jar, its parked pages and the settings its pages
@@ -673,6 +697,8 @@ pub struct CdpPage {
     pub(crate) session: Option<Session>,
     /// The current page's name; an anonymous page has none.
     pub(crate) current_name: Option<String>,
+    /// What tells of a page the action in hand opens.
+    opening: Option<Opening>,
     /// The browser contexts, in the order they opened; `current` picks
     /// the one whose settings and parked pages the page operations
     /// address. The unnamed entry is the session's (or run's) default.
@@ -840,6 +866,7 @@ impl CdpPage {
             driver,
             session: None,
             current_name: None,
+            opening: None,
             contexts: Vec::new(),
             command_headers: Vec::new(),
             current: 0,
@@ -2418,6 +2445,59 @@ impl BrowserDriver for CdpPage {
                 },
                 count
             ))
+        }
+    }
+
+    fn watch_opening(&mut self) -> Result<(), PageError> {
+        let page = self.session()?.clone();
+        let own = |method: &str| {
+            page.transport()
+                .subscribe_matching(method, "frameId", &page.target_id)
+        };
+        self.opening = Some(Opening {
+            started: own("Page.frameStartedNavigating"),
+            ready: page.subscribe("Page.domContentEventFired"),
+            stopped: own("Page.frameStoppedLoading"),
+        });
+        Ok(())
+    }
+
+    fn await_opening(&mut self, timeout: Duration) -> Result<bool, PageError> {
+        let Some(opening) = self.opening.take() else {
+            return Ok(true);
+        };
+        let until = Instant::now() + timeout;
+        // A form is sent, and a link followed, in a task of its own after
+        // the action's: one more round behind it, and the browser has said
+        // whether the page is being left. A page that is gone by then
+        // answers with an error, which says the same.
+        let round = EvaluateParams {
+            expression: "new Promise(done=>setTimeout(done,0))".to_owned(),
+            await_promise: Some(true),
+            ..EvaluateParams::default()
+        };
+        let round = serde_json::to_value(&round)
+            .map_err(|error| PageError::Backend(Error::Protocol(error.to_string())))?;
+        let page = self.session()?.clone();
+        let _ = page.call_within("Runtime.evaluate", round, timeout.min(OPENING_ROUND));
+        if opening.started.try_recv().is_err() {
+            return Ok(true);
+        }
+        // Whatever opens has its document, or came to nothing: a
+        // download, an empty answer, a refused request.
+        loop {
+            if opening
+                .ready
+                .try_iter()
+                .any(|event| event.session_id.as_deref() == Some(&page.session_id))
+                || opening.stopped.try_recv().is_ok()
+            {
+                return Ok(true);
+            }
+            if Instant::now() >= until {
+                return Ok(false);
+            }
+            std::thread::sleep(OPENING_POLL);
         }
     }
 
