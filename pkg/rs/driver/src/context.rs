@@ -2089,6 +2089,7 @@ pub(crate) fn prepare_paused(
     session: &Session,
     setup: &PageSetup,
 ) -> Result<crate::waits::Watches, PageError> {
+    crate::session::answer_dialogs(session.clone());
     let mut commands: Vec<(&str, Json)> = vec![
         ("Runtime.enable", json!({})),
         ("Page.enable", json!({})),

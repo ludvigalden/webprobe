@@ -1,0 +1,15 @@
+// A dialog holds its page still until someone answers it: an alert is
+// accepted, a question cancelled.
+probe "exec-dialogs" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "dialogs.html"
+        click "css=#tell"
+        title as=told
+        expect "${told}" eq "told"
+        click "css=#ask"
+        title as=asked
+        expect "${asked}" eq "falsenull"
+    }
+}

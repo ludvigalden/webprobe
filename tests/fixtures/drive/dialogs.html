@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>dialogs</title>
+<script>
+    alert("on load");
+</script>
+<button id="tell">tell</button>
+<button id="ask">ask</button>
+<script>
+    const at = (query) => document.querySelector(query);
+    at("#tell").onclick = () => {
+        alert("told");
+        document.title = "told";
+    };
+    at("#ask").onclick = () => {
+        document.title = String(confirm("sure?")) + String(prompt("name?"));
+    };
+</script>

@@ -188,10 +188,35 @@ pub(crate) fn attach_existing(
         Class::Light => &["Runtime.enable", "Page.enable"],
         _ => &["Runtime.enable", "Page.enable", "Log.enable"],
     };
+    if class != Class::Light {
+        answer_dialogs(session.clone());
+    }
     for method in enables {
         session.call(method, json!({}))?;
     }
     Ok(session)
+}
+
+/// Answer the page's dialogs, which hold it still until someone does:
+/// an `alert` and the question before leaving a page are accepted, a
+/// `confirm` and a `prompt` cancelled, as the light class does. It ends
+/// with the transport, like every subscriber.
+pub(crate) fn answer_dialogs(session: Session) {
+    let opened = session.subscribe("Page.javascriptDialogOpening");
+    std::thread::spawn(move || {
+        while let Ok(event) = opened.recv() {
+            if event
+                .session_id
+                .as_deref()
+                .is_some_and(|theirs| theirs != session.session_id)
+            {
+                continue;
+            }
+            let kind = event.params.get("type").and_then(Value::as_str);
+            let accept = matches!(kind, Some("alert" | "beforeunload"));
+            let _ = session.call("Page.handleJavaScriptDialog", json!({ "accept": accept }));
+        }
+    });
 }
 
 fn command_value<C: Command>(params: &C) -> Result<Value, Error> {
