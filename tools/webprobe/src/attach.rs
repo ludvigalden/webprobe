@@ -128,11 +128,11 @@ fn refusal(step: &Step) -> Option<&'static str> {
         Step::Press { keys, .. }
             if keys
                 .iter()
-                .any(|key| key.ends_with("+Enter") && key != "Alt+Enter") =>
+                .any(|key| key.ends_with("+Enter") || key.ends_with("+Space")) =>
         {
             Some(
-                "with a modifier on Enter can open a tab that webprobe cannot tell from the \
-                 person's own, and so could not close",
+                "with a modifier on Enter or Space can open a tab that webprobe cannot tell \
+                 from the person's own, and so could not close",
             )
         }
         Step::Popup { .. } => Some("would hold every new tab of the browser as it opens"),

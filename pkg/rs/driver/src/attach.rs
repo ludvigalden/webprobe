@@ -16,6 +16,7 @@ use webprobe_lease::Class;
 use crate::Error;
 use crate::declare::Identity;
 use crate::launch::{Driver, close_target_within};
+use crate::session::CALL_TIMEOUT;
 use crate::transport::{Event, Transport};
 
 /// How long the endpoint may take to name its browser.
@@ -192,40 +193,43 @@ impl Owned {
 
     /// Close every target still open, newest first, the popups its
     /// pages opened among them, and open no more. Each close is bounded,
-    /// and one that fails does not stop the next. A connection the page
-    /// itself ended, with a message past what webprobe reads, is made
-    /// once more for it.
+    /// and one that fails does not stop the next. A target leaves the
+    /// list as it is closed, not before: a signal that lands meanwhile
+    /// finds the rest. A connection that ended, by a message past what
+    /// webprobe reads, is made once more for it.
     pub fn release(&self) {
         self.end();
-        let again;
-        let transport = if self.transport.dead().is_some() {
-            match Transport::connect(&self.url, self.endpoint.0) {
-                Ok(fresh) => {
-                    again = fresh;
-                    &again
-                }
-                Err(_) => return,
-            }
-        } else {
-            &self.transport
-        };
+        let mut again: Option<Transport> = None;
         // A page may open one more while the others close.
         for _ in 0..RELEASE_ROUNDS {
+            let transport = match &again {
+                Some(transport) => transport,
+                None if self.transport.dead().is_none() => &self.transport,
+                None => match Transport::connect(&self.url, self.endpoint.0) {
+                    Ok(fresh) => again.insert(fresh),
+                    Err(_) => return,
+                },
+            };
             self.adopt_created();
             self.adopt_listed(transport);
-            let targets = std::mem::take(&mut self.list().open);
+            let targets = self.list().open.clone();
             if targets.is_empty() {
                 break;
             }
             for target in targets.iter().rev() {
-                let _ = close_target_within(transport, target, RELEASE_CAP);
+                let closed = close_target_within(transport, target, RELEASE_CAP);
+                if closed.is_err() && transport.dead().is_some() {
+                    break;
+                }
+                self.remove(target);
             }
         }
     }
 
-    /// Let no further target be created, waiting for one that is.
+    /// Let no further target be created, waiting for one that is, as
+    /// long as its call may take.
     fn end(&self) {
-        let until = Instant::now() + RELEASE_CAP;
+        let until = Instant::now() + CALL_TIMEOUT;
         loop {
             match self.ended.try_lock() {
                 Ok(mut ended) => *ended = true,

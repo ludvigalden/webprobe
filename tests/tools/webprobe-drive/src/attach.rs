@@ -728,6 +728,10 @@ pub(super) fn refused(binary: &str, browser: &Browser, dir: &Path) -> Result<(),
             "`press` with a modifier on Enter",
         ),
         on(
+            with("", "press \"Shift+Space\" on=\"css=#open\""),
+            "`press` with a modifier on Enter or Space",
+        ),
+        on(
             with("", &format!("set-cookie \"a\" \"b\" url=\"{site_url}/\"")),
             "`set-cookie` would write",
         ),

@@ -214,14 +214,16 @@ impl Write for Discard {
 enum Signal {
     Sigint,
     Sigterm,
+    /// A terminal that closes ends the run as a request to end does.
+    Sighup,
 }
 
 impl Signal {
     fn of(raw: libc::c_int) -> Option<Self> {
         match raw {
             libc::SIGINT => Some(Self::Sigint),
-            // A terminal that closes ends the run as a request to end does.
-            libc::SIGTERM | libc::SIGHUP => Some(Self::Sigterm),
+            libc::SIGTERM => Some(Self::Sigterm),
+            libc::SIGHUP => Some(Self::Sighup),
             _ => None,
         }
     }
@@ -229,7 +231,7 @@ impl Signal {
     fn code(self) -> Code {
         match self {
             Self::Sigint => Code::Sigint,
-            Self::Sigterm => Code::Sigterm,
+            Self::Sigterm | Self::Sighup => Code::Sigterm,
         }
     }
 
@@ -237,6 +239,7 @@ impl Signal {
         match self {
             Self::Sigint => "SIGINT",
             Self::Sigterm => "SIGTERM",
+            Self::Sighup => "SIGHUP",
         }
     }
 }
@@ -382,7 +385,7 @@ pub(crate) fn panicked() -> Option<&'static str> {
 fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
     let exit = match signal {
         Signal::Sigint => Exit::Sigint,
-        Signal::Sigterm => Exit::Sigterm,
+        Signal::Sigterm | Signal::Sighup => Exit::Sigterm,
     };
     // A panic the boundary has not yet recorded is still observed.
     let unrecorded = panicked().filter(|_| run.verdict.is_none()).map(|at| {
