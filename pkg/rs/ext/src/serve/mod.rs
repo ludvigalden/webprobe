@@ -19,6 +19,12 @@ pub mod server;
 const PORT_RANGE: &str = "/proc/sys/net/ipv4/ip_local_port_range";
 /// The lowest port a non-root serve may bind.
 const FLOOR: u16 = 1024;
+/// The ports from [`FLOOR`] up that every browser refuses to open, since
+/// other services answer there.
+const REFUSED: [u16; 19] = [
+    1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669,
+    6679, 6697, 10080,
+];
 /// How long a stopped serve may take to exit once told to.
 const STOP_GRACE: Duration = Duration::from_secs(2);
 /// One readiness probe's connect bound.
@@ -123,7 +129,8 @@ pub fn origin_host(name: &str) -> String {
 
 /// The port one serve of `dir` uses under `grant`: derived
 /// deterministically from the grant id and the served root, below the
-/// kernel's ephemeral window. No re-pick: the derivation is the port.
+/// kernel's ephemeral window and past the ports browsers refuse. No
+/// re-pick: the derivation is the port.
 pub fn derived_port(grant_id: &str, dir: &Path) -> Result<u16, Error> {
     let text =
         std::fs::read_to_string(PORT_RANGE).map_err(|error| Error::PortRange(error.to_string()))?;
@@ -138,7 +145,11 @@ pub fn derived_port(grant_id: &str, dir: &Path) -> Result<u16, Error> {
     let seed = format!("{grant_id}\0{}", dir.display());
     let mixed = fnv(seed.as_bytes());
     let span = u64::from(low - FLOOR);
-    Ok(FLOOR + u16::try_from(mixed % span).unwrap_or(0))
+    let mut port = FLOOR + u16::try_from(mixed % span).unwrap_or(0);
+    while REFUSED.contains(&port) {
+        port = if port + 1 < low { port + 1 } else { FLOOR };
+    }
+    Ok(port)
 }
 
 /// Start one serve under `grant`: derive and probe the port, place the
