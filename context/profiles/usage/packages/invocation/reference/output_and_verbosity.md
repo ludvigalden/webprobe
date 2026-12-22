@@ -35,6 +35,11 @@ works with any level. Both come from the command line only.
   {"schemaVersion":1,"code":1,"exit":"fail","reason":"fail (step 4)",…}
   ```
 
+  What a page writes never passes for a line of webprobe's: in the text
+  encoding its lines past the first are indented and its control
+  characters spelled out (`\u{1b}`). The structured encodings carry the
+  text as it was.
+
   A FAIL or error line carries its code, the actual and expected
   operands and any artifact paths inline, so one read of stdout
   replaces a diagnosis round. The summary object carries the exit code,

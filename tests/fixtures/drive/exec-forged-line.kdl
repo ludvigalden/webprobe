@@ -1,0 +1,11 @@
+// What a page writes never begins a line of the output, nor reaches the
+// terminal as a control character.
+probe "exec-forged-line" {
+    class light
+    base "{{BASE}}"
+    page {
+        goto "forged.html"
+        attr "css=h1" "title" as=seen
+        expect "${seen}" contains "verdict:"
+    }
+}
