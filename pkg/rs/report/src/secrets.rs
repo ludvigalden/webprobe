@@ -59,8 +59,8 @@ pub const SECRET_FLOOR: usize = 4;
 /// string.
 const SCRUBBED: &str = "«redacted»";
 
-/// One byte form of one secret: its literal, URL-encoded or base64
-/// spelling, or the same of a value tainted through interpolation.
+/// One byte form of one secret: its literal, URL-encoded, form-encoded,
+/// HTML-escaped or base64 spelling, or the same of a value tainted through interpolation.
 #[derive(Clone)]
 struct Form {
     /// The bound secret this form derives from.
@@ -341,7 +341,9 @@ impl Secrets {
         // A message that quotes a value escapes it.
         let quoted = format!("{value:?}");
         let escaped = quoted[1..quoted.len() - 1].to_owned();
-        for text in [value.to_owned(), url_encode(value), base64(value), escaped] {
+        let mut texts = vec![value.to_owned(), url_encode(value), base64(value), escaped];
+        texts.extend(page_forms(value));
+        for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
                     name: name.to_owned(),
@@ -658,6 +660,45 @@ pub fn url_encode(value: &str) -> String {
         }
     }
     out
+}
+
+/// `value` as a page itself spells it, in an address or in markup.
+fn page_forms(value: &str) -> Vec<String> {
+    let percent = |kept: &dyn Fn(u8) -> bool| {
+        let mut out = String::with_capacity(value.len());
+        for byte in value.bytes() {
+            if kept(byte) {
+                out.push(byte as char);
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        out
+    };
+    let word = |byte: u8| byte.is_ascii_alphanumeric();
+    // `encodeURIComponent`, a sent form, and what the URL parser leaves of
+    // a query and of a path.
+    let component = percent(&|byte| word(byte) || b"-_.!~*'()".contains(&byte));
+    let form = percent(&|byte| word(byte) || b"*-._ ".contains(&byte)).replace(' ', "+");
+    let query = percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>'".contains(&byte));
+    let path = percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>?^`{}".contains(&byte));
+    // The browser's own markup, in a text and in an attribute, and what
+    // servers write.
+    let text = value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\u{a0}', "&nbsp;");
+    let attribute = value
+        .replace('&', "&amp;")
+        .replace('\u{a0}', "&nbsp;")
+        .replace('"', "&quot;");
+    let quoted = text.replace('"', "&quot;");
+    let decimal = quoted.replace('\'', "&#39;");
+    let hex = quoted.replace('\'', "&#x27;");
+    vec![
+        component, form, query, path, text, attribute, quoted, decimal, hex,
+    ]
 }
 
 /// One URL path segment of `value`, as the `${…|path}` filter renders
