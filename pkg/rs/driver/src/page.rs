@@ -606,6 +606,10 @@ pub trait BrowserDriver {
         within: Option<&str>,
         none: bool,
     ) -> Result<bool, PageError>;
+    /// The element that has the focus, by its tag and id, or a class.
+    fn focus_name(&mut self) -> String {
+        "the focus elsewhere".to_owned()
+    }
     /// Run the children of an `in-frame` against one frame's document.
     fn enter_frame(&mut self, target: &str) -> Result<(), PageError>;
     fn leave_frame(&mut self) -> Result<(), PageError>;
@@ -3590,6 +3594,15 @@ impl BrowserDriver for CdpPage {
                 .unwrap_or(false),
         };
         Ok(if none { !held } else { held })
+    }
+
+    fn focus_name(&mut self) -> String {
+        let name = "(function(){const h=document.activeElement;\
+             if(!h||h===document.body)return JSON.stringify({v:'no focus'});\
+             return JSON.stringify({v:'the focus on '+h.localName+(h.id?'#'+h.id:h.classList.length?'.'+h.classList[0]:'')});})()";
+        let read = self.evaluate_json(name).ok();
+        let said = read.as_ref().and_then(|read| read.get("v")?.as_str());
+        said.unwrap_or("the focus elsewhere").to_owned()
     }
 
     fn enter_frame(&mut self, target: &str) -> Result<(), PageError> {

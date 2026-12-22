@@ -809,7 +809,9 @@ sees the type of a reference to a read that always binds a list —
 `cookies` without a name, and `html`, `style` and `box` with
 `all=#true` — or always binds one record — `cls`, `box`, `style`,
 `overflow-x`, `hit-test`, `natural`, `http` and `response` — and its
-refusal names the fields or the list's `${name.count}`; a list mode whose actual is not a list and a
+refusal names the fields or the list's `${name.count}` (`overflow-x`
+binds `scroll-width`, `client-width`, `scroll-height` and
+`client-height`); a list mode whose actual is not a list and a
 `count-eq` whose expected is not a nonnegative integer are refused as
 `list-operand-required` and `count-expected-invalid`. Every document
 needs at least one check, or a declared `purpose extract` with a required
@@ -847,7 +849,8 @@ its workers, its WebSockets, and the address of a tab it opens (as a
 `GET` of `type=document`; not what that tab asks for next). The browser
 tells of no request a page sends while it is left (a beacon on
 `pagehide`), the block takes none from a shared or a service worker, and
-the light engine tells of no WebSocket: check those at the server.
+the light engine tells of no WebSocket and loads no frame (the record
+says so where the page has one): check those on full or at the server.
 
 `navigation "<pattern>" as=<name> [timeout-ms=<ms>] { <steps> }` binds
 the URL of the first main-document request its steps make that matches

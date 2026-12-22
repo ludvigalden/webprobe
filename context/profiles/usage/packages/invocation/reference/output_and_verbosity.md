@@ -58,8 +58,8 @@ works with any level. Both come from the command line only.
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `quiet`           | the verdict and every FAIL and error                                                                                                                            |
 | `steps` (default) | quiet, plus every reporting step (checks, captures, `print`, screenshots, warnings), branch and loop boundaries, the resolved class, and queue and lease events |
-| `trace`           | steps, plus every step record (successful actions, waits with durations), locator match counts and network events                                               |
-| `debug`           | trace, plus the page console, browser protocol traffic and driver internals                                                                                     |
+| `trace`           | steps, plus every step record (successful actions, waits with durations)                                                                                        |
+| `debug`           | the same as `trace` today; read the page's console with a `console` step and its requests with `har`                                                            |
 
 The run directory always receives the `trace` event set and the final
 `result.json`, whatever the level, so a `quiet` run still leaves full

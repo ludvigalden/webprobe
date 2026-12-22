@@ -667,6 +667,16 @@ impl Row {
     }
 }
 
+/// The fields a record does have, as a clause.
+fn but(has: &[&str]) -> String {
+    if has.is_empty() {
+        return String::new();
+    }
+    let more = if has.len() > 12 { ", …" } else { "" };
+    let has = &has[..has.len().min(12)];
+    format!("; it has `{}`{more}", has.join("`, `"))
+}
+
 /// Why a run's steps stopped running where they did.
 #[derive(Clone, Copy, PartialEq)]
 enum Abort {
@@ -1488,7 +1498,11 @@ impl Interp<'_, '_> {
                 self.failed(error, &info, detail, started)
             }
             Ok(_) => {
-                let flow = self.sequence(children);
+                // What the last step brought about is judged before the page
+                // and its observations go.
+                let flow = self
+                    .sequence(children)
+                    .and_then(|flow| self.fire_guards().map(|()| flow));
                 if name.is_none() {
                     if let Err(error) = self.driver.close_page() {
                         let detail = self.detail(&info);
@@ -3707,10 +3721,17 @@ impl Interp<'_, '_> {
         match held {
             Ok(held) => {
                 let mut detail = detail;
-                detail.observed = Some(if *none {
-                    "nothing focused".to_owned()
+                detail.observed = Some(if held {
+                    if *none { "nothing focused" } else { "true" }.to_owned()
                 } else {
-                    held.to_string()
+                    let wanted = match (target, &resolved) {
+                        (Some(_), Some(target)) => format!("the focus on {target}"),
+                        (None, Some(within)) => format!("the focus within {within}"),
+                        _ => "the focus on an element".to_owned(),
+                    };
+                    let wanted = if *none { "no focus".to_owned() } else { wanted };
+                    detail.expected = Some(Expected::new("expected", wanted, None));
+                    self.driver.focus_name()
                 });
                 let status = if held { Status::Ok } else { Status::Fail };
                 self.record(
@@ -4492,8 +4513,17 @@ impl Interp<'_, '_> {
             format!("no {filter} request to {pattern} within {within_ms} ms")
         };
         detail.expected = Some(Expected::new("none", wanted, None));
+        // Light loads no frame's document, nor what one would ask for.
+        let frames = if seen.is_none() && self.class == "light" {
+            self.driver.count("css=iframe[src]").unwrap_or(0)
+        } else {
+            0
+        };
         detail.observed = Some(match &seen {
             Some(request) => format!("{} {}", request.method, request.url),
+            None if frames > 0 => {
+                format!("none; light loads no frame, and the page has {frames}: run it on full")
+            }
             None => "none".to_owned(),
         });
         let status = if seen.is_none() {
@@ -4716,7 +4746,9 @@ impl Interp<'_, '_> {
                     let entered = self.driver.open_named_page(Some(name));
                     match entered {
                         Ok(_) => {
-                            let flow = self.sequence(children);
+                            let flow = self
+                                .sequence(children)
+                                .and_then(|flow| self.fire_guards().map(|()| flow));
                             let back = self.driver.resume_opener();
                             let flow = flow?;
                             back.map_err(backend_failure)?;
@@ -7432,15 +7464,24 @@ impl Interp<'_, '_> {
             };
             if let Some((field, next)) = named {
                 value = match value {
-                    Val::Namespace(fields) => fields
-                        .get(field.as_str())
-                        .cloned()
-                        .ok_or_else(|| Miss::absent(format!("`${{{name}}}` binds no `{field}`")))?,
+                    Val::Namespace(fields) => {
+                        fields.get(field.as_str()).cloned().ok_or_else(|| {
+                            let has: Vec<&str> = fields.keys().map(|key| key.as_ref()).collect();
+                            Miss::absent(format!("`${{{name}}}` binds no `{field}`{}", but(&has)))
+                        })?
+                    }
                     Val::Row(row) => row
                         .field(field.as_str())
                         .map(|text| Val::Scalar(Scalar::Str(text.to_owned())))
                         .ok_or_else(|| {
-                            Miss::absent(format!("`${{{name}}}` binds no `{field}` field"))
+                            let has = match &row {
+                                Row::Record(fields) => {
+                                    fields.iter().map(|(field, _)| field.as_str()).collect()
+                                }
+                                Row::Item(_) => Vec::new(),
+                            };
+                            let but = but(&has);
+                            Miss::absent(format!("`${{{name}}}` binds no `{field}` field{but}"))
                         })?,
                     Val::List(rows) if field == "count" => {
                         Val::Scalar(Scalar::Str(rows.len().to_string()))
