@@ -144,6 +144,7 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
     let mut reader = std::io::BufReader::new(stdin.by_ref());
     let mut seen: HashSet<String> = HashSet::new();
     let mut line_no = 0_u64;
+    let mut opened = false;
     loop {
         line_no += 1;
         let mut line = String::new();
@@ -161,7 +162,16 @@ pub(super) fn read(shared: &Shared, send: Sender<Msg>) {
             }
         }
         let message = match parse(&line, &mut seen, shared) {
-            Ok(message) => message,
+            Ok(Msg::Command(command)) if opened && matches!(*command, In::Init { .. }) => {
+                Msg::Violation {
+                    reason: "init arrives twice".to_owned(),
+                    line: line_no,
+                }
+            }
+            Ok(message) => {
+                opened = true;
+                message
+            }
             Err(reason) => Msg::Violation {
                 reason,
                 line: line_no,

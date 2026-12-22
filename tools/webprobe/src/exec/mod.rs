@@ -5645,7 +5645,9 @@ impl Interp<'_, '_> {
                 default,
                 ..
             } => match self.operand_or_default(value, default.as_ref()) {
-                Ok(value) => {
+                Ok(read) => {
+                    self.inherit(name, value);
+                    let value = read;
                     if *persist {
                         // A `set` binds at the walk's top level, past any
                         // context frame, and is the one binding a
@@ -5938,9 +5940,7 @@ impl Interp<'_, '_> {
         let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
         // An item of a secret list is as secret as the list.
-        if self.names_secret(list) {
-            self.secret_names.insert(item.clone());
-        }
+        let marked = self.names_secret(list) && self.secret_names.insert(item.clone());
         for (at, row) in rows.into_iter().take(taken).enumerate() {
             self.bind_loop(item, index, at, Val::Row(row));
             self.flow_note(format!(
@@ -5958,12 +5958,18 @@ impl Interp<'_, '_> {
                 }
                 Err(failure) => {
                     self.scopes.pop();
+                    if marked {
+                        self.secret_names.remove(item);
+                    }
                     self.drop_appends(&appending);
                     return Err(failure);
                 }
             }
         }
         self.scopes.pop();
+        if marked {
+            self.secret_names.remove(item);
+        }
         self.settle_appends(&appending, &flow)?;
         Ok(flow)
     }
@@ -6191,7 +6197,10 @@ impl Interp<'_, '_> {
         let mut seeded = true;
         for (name, value) in inputs {
             match self.operand(value) {
-                Ok(value) => self.bind(name, value, None),
+                Ok(read) => {
+                    self.inherit(name, value);
+                    self.bind(name, read, None);
+                }
                 Err(why) => {
                     let detail = self.detail(&info);
                     if let Err(failure) = self.error_flow(detail, &info, Code::UnsetVariable, why) {
@@ -6213,6 +6222,10 @@ impl Interp<'_, '_> {
         let frame = self.scopes.pop().unwrap_or_default();
         self.appends = caller_appends;
         if let Some(export) = export {
+            // An export that carries one secret name is secret whole.
+            if frame.keys().any(|name| self.secret_names.contains(name)) {
+                self.secret_names.insert(export.to_string());
+            }
             self.bind(export, Val::Namespace(frame), None);
         }
         self.flow_note(format!("include exit: {fragment} (line {})", site.line));
@@ -6277,6 +6290,7 @@ impl Interp<'_, '_> {
                         };
                         detail.observed = match (&found.violating, found.total) {
                             (Some((value, at)), total) => {
+                                let value = self.shown(&[text], value.clone());
                                 Some(format!("{value} (match {} of {total})", at + 1))
                             }
                             (None, 0) if !*allow_empty => {
@@ -6287,7 +6301,7 @@ impl Interp<'_, '_> {
                         if let Ok(Val::Scalar(want)) = self.operand(expected) {
                             detail.expected = Some(Expected::new(
                                 op_spelling(*op),
-                                want.render(),
+                                self.shown(&[expected], want.render()),
                                 tol.as_deref().map(str::to_owned),
                             ));
                         }
@@ -6375,11 +6389,11 @@ impl Interp<'_, '_> {
                                 Status::Fail
                             };
                             let mut detail = detail;
-                            detail.observed = violating;
+                            detail.observed = violating.map(|value| self.shown(&[actual], value));
                             if let Ok(expected) = self.scalar(&row.expected) {
                                 detail.expected = Some(Expected::new(
                                     op_spelling(row.op),
-                                    expected.render(),
+                                    self.shown(&[&row.expected], expected.render()),
                                     row.tol.as_deref().map(str::to_owned),
                                 ));
                             }
@@ -6574,10 +6588,11 @@ impl Interp<'_, '_> {
     }
 
     /// What a check's record shows of `text`, a value read from
-    /// `operands`: redacted, then cut to a preview, in that order so no
-    /// cut leaves part of a secret behind. A piece of a secret, a field
-    /// of its record or an item of its list, is no form redaction knows,
-    /// so it is withheld.
+    /// `operands`, redacted. A piece of a secret, a field of its record
+    /// or an item of its list, is no form redaction knows: a text read
+    /// through a secret name is withheld unless it is a form whole. The
+    /// record keeps the text uncut, so a secret bound later is still
+    /// found in it; the encodings cut it.
     fn shown(&self, operands: &[&KdlValue], text: String) -> String {
         const WITHHELD: &str = "(part of a secret)";
         /// Below this a match inside a secret is chance: a count of 3
@@ -6585,16 +6600,27 @@ impl Interp<'_, '_> {
         const PIECE_MIN: usize = 4;
         let named = operands.iter().any(|operand| self.names_secret(operand));
         let mut text = text;
-        let whole = self.vault.found_in_text(&text);
-        if !whole && (named || (text.len() >= PIECE_MIN && self.vault.overlaps(&text))) {
+        let piece = if named {
+            !self.vault.is_form(&text)
+        } else {
+            text.len() >= PIECE_MIN
+                && !self.vault.found_in_text(&text)
+                && self.vault.overlaps(&text)
+        };
+        if piece {
             return WITHHELD.to_owned();
         }
         if self.vault.redact(&mut text).is_err() {
             return WITHHELD.to_owned();
         }
-        match capture::preview_of(text.as_bytes()) {
-            (_, false) => text,
-            (cut, true) => format!("{cut}… ({} bytes)", text.len()),
+        text
+    }
+
+    /// Mark `name` secret where `value`, what it is bound from, reads
+    /// one: a piece of a secret is as secret under a new name.
+    fn inherit(&mut self, name: &str, value: &KdlValue) {
+        if self.names_secret(value) {
+            self.secret_names.insert(name.to_owned());
         }
     }
 
@@ -8321,12 +8347,13 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
     })
 }
 
-/// The number `text` spells. One past what a float holds is infinite,
-/// and still a number; `inf` and `nan` are words.
+/// The number `text` spells; `inf` and `nan` are words. A whole number
+/// past what a float holds is infinite beside a fraction, which orders
+/// it right. `1e400` is a word: two such would be one infinity.
 fn number_of(text: &str) -> Option<f64> {
     text.parse()
         .ok()
-        .filter(|_| text.bytes().any(|byte| byte.is_ascii_digit()))
+        .filter(|number: &f64| number.is_finite() || whole_order(text, "0").is_some())
 }
 
 /// The order of two whole numbers of any length, or `None` when either

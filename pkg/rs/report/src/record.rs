@@ -245,6 +245,30 @@ pub struct Expected {
     pub tol: Option<String>,
 }
 
+impl Expected {
+    /// What the encodings show of the value: its head when it is long.
+    pub(crate) fn shown(&self) -> std::borrow::Cow<'_, str> {
+        operand_head(&self.value)
+    }
+}
+
+/// The longest operand a check's record shows whole. A cut one is
+/// shorter than this, so a record read back is not cut again.
+const OPERAND_MAX: usize = 1024;
+
+/// The head of a check's operand. The cut is the encoding's, made after
+/// redaction, so it leaves no part of a secret behind.
+pub(crate) fn operand_head(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.len() <= OPERAND_MAX {
+        return text.into();
+    }
+    let mut cut = CAPTURE_PREVIEW_BYTES;
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}… ({} bytes)", &text[..cut], text.len()).into()
+}
+
 /// An `as=` step's capture.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

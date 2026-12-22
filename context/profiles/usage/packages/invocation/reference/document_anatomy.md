@@ -825,6 +825,12 @@ since each match is a scalar, and `tol=` beside any other operator than
 `approx` is `tol-without-approx`. `text` and `pattern` are scalars: a
 list-typed reference is an error.
 
+A check that fails records what it saw and what it wanted, `observed` and
+`expected`; one past 1024 bytes shows its first 512 and its length. An
+operand read through a secret name (a `let`, a loop item, an `include`
+input or export bound from one counts) shows as `«secret:<name>»` when it
+is the whole secret and as `(part of a secret)` otherwise.
+
 ## Locators
 
 | Form                                   | Matches                                                    |

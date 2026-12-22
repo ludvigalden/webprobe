@@ -112,7 +112,7 @@ pub(crate) fn event_object(event: &Event) -> String {
                 step.code()
                     .map_or(Value::Null, |code| Value::str(code.spelling())),
             );
-            object.field("observed", Value::opt_str(detail.observed.as_deref()));
+            object.field("observed", Value::opt_str(step.observed_shown().as_deref()));
             if detail.capture.is_some() {
                 object.field("observed_truncated", Value::Bool(detail.observed_truncated));
             }
@@ -121,7 +121,7 @@ pub(crate) fn event_object(event: &Event) -> String {
                 detail.expected.as_ref().map_or(Value::Null, |expected| {
                     Value::Map(vec![
                         ("op".to_owned(), Value::str(expected.op.clone())),
-                        ("value".to_owned(), Value::str(expected.value.clone())),
+                        ("value".to_owned(), Value::str(expected.shown())),
                         ("tol".to_owned(), Value::opt_str(expected.tol.as_deref())),
                     ])
                 }),

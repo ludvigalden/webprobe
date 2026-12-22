@@ -262,6 +262,16 @@ impl Step {
         self.status
     }
 
+    /// What the encodings show of `observed`: a check's operand cut to
+    /// its head, everything else as it is.
+    pub(crate) fn observed_shown(&self) -> Option<std::borrow::Cow<'_, str>> {
+        let observed = self.detail.observed.as_deref()?;
+        Some(match self.check {
+            Some(_) => crate::record::operand_head(observed),
+            None => observed.into(),
+        })
+    }
+
     pub fn check(&self) -> Option<Check> {
         self.check
     }
