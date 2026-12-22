@@ -1,0 +1,11 @@
+change same-page-name-own-context {
+    summary "Two contexts of one run no longer share a page of the same name"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "46bc0feb6d7450a3724be2fa2334ef65dfc626c7"
+    detail """
+        The second context's page ran on the first one's cookies when both were opened \
+        in one segment.
+        """
+}
