@@ -1266,3 +1266,9 @@ exec-operand-invalid-each        mode=exec doc=operand-invalid-each class=light 
 exec-operand-invalid-set         mode=exec doc=operand-invalid-set class=light exit=3 codes=operand-invalid
 exec-operand-invalid-point       mode=exec doc=operand-invalid-point class=full exit=3 codes=operand-invalid
 exec-shot-empty-full             mode=exec doc=shot-empty page=act-place.html class=full exit=3 codes=screenshot-failed
+exec-dialogs-light               mode=exec doc=dialogs page=dialogs.html exit=0
+exec-download-paused-light       mode=exec doc=download-paused page=save-paused.html exit=0 hops=1
+exec-dialogs-full                mode=exec doc=dialogs page=dialogs.html class=full exit=0
+exec-download-paused-full        mode=exec doc=download-paused page=save-paused.html class=full exit=0 hops=1
+exec-download-cut-light          mode=exec doc=download-cut page=save-paused.html exit=3 codes=download-failed hops=1
+exec-forged-line                 mode=exec doc=forged-line page=forged.html exit=0 stdout=verdict:\u{1b}[1m\u{202e}

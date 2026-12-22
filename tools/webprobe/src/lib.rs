@@ -585,6 +585,13 @@ fn usage(error: &clap::Error, shared: &Shared) -> Exit {
     }
     // A closed stdout or stderr leaves nothing to report the failure to.
     let _ = error.print();
+    let verb = interrupt::lock(shared).verb;
+    if error.kind() == ErrorKind::UnknownArgument
+        && matches!(verb, "vet" | "run")
+        && let Some(file) = std::env::args().skip(1).find(|word| word.ends_with(".kdl"))
+    {
+        eprintln!("\nThe document is read from standard input: webprobe {verb} < {file}");
+    }
     if requested {
         HELP_AND_VERSION
     } else {
@@ -829,6 +836,13 @@ pub(crate) fn decide(
         provenance.set_meters(meters);
     }
     verdict.set_meters(meters);
+    if run.verb == "run"
+        && let Some(tree) = &run.tree
+    {
+        // What `shots/…` is relative to, and what `diff` and `runs pin`
+        // take by its last part.
+        verdict = verdict.with_line(format!("run: {}", tree.path().display()));
+    }
     said.extend(persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
     (events, said)

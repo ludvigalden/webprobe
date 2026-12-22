@@ -9,6 +9,10 @@ use webprobe_report::{Exit, Format, Value, VerdictRecord};
 use crate::interrupt::Shared;
 use crate::prune;
 
+/// How many valid learn files the text output names; past it, a host that
+/// has run many documents would bury the rest.
+const LEARN_LISTED: usize = 10;
+
 #[derive(Args)]
 pub(crate) struct StatusArgs {
     /// The output encoding
@@ -131,6 +135,15 @@ fn answer() -> crate::Vetted {
                         counts.2, waiting
                     ));
                     let mut learn_values = Vec::new();
+                    let valid = learn
+                        .iter()
+                        .filter(|file| matches!(file.state, LearnState::Valid(_)))
+                        .count();
+                    if valid > LEARN_LISTED {
+                        lines.push(format!(
+                            "learn: {valid} valid files, listed under `--format json`"
+                        ));
+                    }
                     counts.5 = learn.len();
                     for file in &learn {
                         let name = file
@@ -158,10 +171,12 @@ fn answer() -> crate::Vetted {
                                         Value::int(record.updated_at_ms as i64),
                                     ),
                                 ]));
-                                lines.push(format!(
-                                    "learn {name} valid: {} runs, {} MiB peak, {} mc",
-                                    record.runs, record.mem_peak_mib, record.cpu_millicores
-                                ));
+                                if valid <= LEARN_LISTED {
+                                    lines.push(format!(
+                                        "learn {name} valid: {} runs, {} MiB peak, {} mc",
+                                        record.runs, record.mem_peak_mib, record.cpu_millicores
+                                    ));
+                                }
                             }
                             LearnState::Ignored(why) => {
                                 counts.6 += 1;

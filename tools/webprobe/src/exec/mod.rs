@@ -847,6 +847,7 @@ pub(crate) fn execute(
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
         pieces: BTreeSet::new(),
+        unset_params: BTreeSet::new(),
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1031,6 +1032,7 @@ pub(crate) fn execute_segment(
         scopes: vec![seeded],
         secret_names,
         pieces: BTreeSet::new(),
+        unset_params: BTreeSet::new(),
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1160,6 +1162,8 @@ struct Interp<'a, 'p> {
     /// a step shows of one is withheld. A piece is no form of its own:
     /// `admin` out of a secret record is an ordinary word elsewhere.
     pieces: BTreeSet<String>,
+    /// The params the caller gave no value and the header no default.
+    unset_params: BTreeSet<String>,
     /// The accumulations `list … append-to=` builds, by name.
     appends: BTreeMap<String, Appending>,
     vault: SecretVault,
@@ -1260,6 +1264,7 @@ impl Interp<'_, '_> {
                 .map(|(_, value)| value.clone())
                 .or_else(|| param.default.as_ref().map(literal))
             else {
+                self.unset_params.insert(param.name.clone());
                 continue;
             };
             let source = param.secret.then_some(SecretSource::Param);
@@ -7160,9 +7165,14 @@ impl Interp<'_, '_> {
     /// [`Self::resolve`], saying whether a miss is an absent entry.
     fn try_resolve(&self, name: &str, path: &str) -> Result<Val, Miss> {
         let value = self.lookup(name).ok_or_else(|| {
-            Miss::from(format!(
-                "`${{{name}}}` is not bound at this point in the run"
-            ))
+            Miss::from(if self.unset_params.contains(name) {
+                format!(
+                    "`${{{name}}}` is a param with no value: pass `--set {name}=<value>`, or give \
+                     it a `default=`"
+                )
+            } else {
+                format!("`${{{name}}}` is not bound at this point in the run")
+            })
         })?;
         let mut value = value.clone();
         let mut rest = path;

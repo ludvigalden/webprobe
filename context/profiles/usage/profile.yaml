@@ -4,8 +4,8 @@ description: >-
   vocabulary, browser classes, queueing and leases, output and verbosity,
   exit codes, consumer-supplied providers, the JavaScript packages, and
   binary distribution. The CLI's built verbs execute on both classes and
-  serve provider steps over both transports; the explain and schema
-  verbs stay draft. The testing and extraction profiles build on this
+  serve provider steps over both transports; the explain verb stays
+  draft. The testing and extraction profiles build on this
   one.
 packages:
   defaults:
