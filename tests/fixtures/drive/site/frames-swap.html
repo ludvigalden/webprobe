@@ -1,0 +1,19 @@
+<!doctype html>
+<title>Frames that move</title>
+<p id="said">moving</p>
+<script>
+  // Frames that go from site to site before they have answered anything.
+  const frames = Array.from({ length: 8 }, () =>
+    document.body.appendChild(document.createElement("iframe")),
+  );
+  let moves = 0;
+  const timer = setInterval(() => {
+    const away = moves & 8 ? "" : `http://localhost:${location.port}`;
+    frames[moves % 8].src = `${away}/setup-inner.html?${moves}`;
+    if (++moves < 400) return;
+    clearInterval(timer);
+    setTimeout(() => {
+      document.getElementById("said").textContent = "done";
+    }, 800);
+  }, 6);
+</script>

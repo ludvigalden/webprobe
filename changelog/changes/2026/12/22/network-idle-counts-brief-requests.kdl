@@ -1,0 +1,14 @@
+change network-idle-counts-brief-requests {
+    summary "`wait-network-idle` no longer passes on a page that keeps asking"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" \
+            "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+    detail """
+        A request that came and went between two looks was not seen, so a page that \
+        asked every 250 ms was idle for 900. The window starts anew at each; a wait \
+        that passed on such a page now ends `step-timeout`, and the reason names an \
+        address.
+        """
+}

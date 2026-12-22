@@ -1,0 +1,12 @@
+change scroll-lands-at-once {
+    summary "`scroll to=bottom` moves the page, and no step acts on a moving one"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "e9419ac1c30afd6666f3edab78994cbd30d613be"
+    detail """
+        Without a target it stayed at the top and said ok, on light and chromium. On a \
+        page that scrolls smoothly a click on an element below the fold met nothing, \
+        and said ok too.
+        """
+}

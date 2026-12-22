@@ -53,13 +53,13 @@ impl CdpPage {
         let script = format!(
             "(function(){{const D={doc};const out=[];\
              for(const e of D.querySelectorAll('*')){{\
-             const code=e.tagName==='SCRIPT'||e.tagName==='STYLE';\
+             const g=Reflect.get(Element.prototype,'tagName',e),code=g==='SCRIPT'||g==='STYLE';\
              out.push(code?null:({norm})(e));}}\
              return JSON.stringify(out);}})()",
             doc = self.doc_expr(),
             norm = TEXT_NORM,
         );
-        let texts = self.evaluate_json(&script)?;
+        let texts = self.read_json(&script)?;
         texts
             .as_array()
             .map(|all| {
@@ -115,9 +115,9 @@ impl CdpPage {
     pub(crate) fn object_of(&mut self, expression: &str) -> Result<Option<String>, PageError> {
         let out = self
             .session()?
-            .call(
-                "Runtime.evaluate",
+            .evaluate_in_world(
                 json!({ "expression": expression, "returnByValue": false }),
+                crate::session::CALL_TIMEOUT,
             )
             .map_err(PageError::Backend)?;
         thrown(&out, "the element expression")?;
@@ -139,7 +139,7 @@ impl CdpPage {
                 json!({
                     "functionDeclaration": format!(
                         "function(){{const a={doc}.activeElement;\
-                         return (a&&this.contains(a))?a:null;}}"
+                         return (a&&Node.prototype.contains.call(this,a))?a:null;}}"
                     ),
                     "objectId": container,
                     "arguments": [],
@@ -325,7 +325,7 @@ impl CdpPage {
             plain = ordinal.is_some(),
             at = ordinal.unwrap_or(1),
         );
-        let read = self.evaluate_json(&script)?;
+        let read = self.read_json(&script)?;
         if read.get("a").is_some() {
             if strict {
                 return Err(PageError::LocatorAmbiguous(
@@ -344,16 +344,7 @@ impl CdpPage {
 
 /// The exception a call answered, as the protocol fault it names.
 fn thrown(out: &Json, what: &str) -> Result<(), PageError> {
-    let Some(details) = out.get("exceptionDetails") else {
-        return Ok(());
-    };
-    let text = details
-        .get("exception")
-        .and_then(|exception| exception.get("description"))
-        .or_else(|| details.get("text"))
-        .and_then(Json::as_str)
-        .unwrap_or("an unnamed exception");
-    Err(PageError::Backend(Error::Protocol(format!(
-        "{what} threw: {text}"
-    ))))
+    crate::session::threw(out).map_or(Ok(()), |threw| {
+        Err(PageError::PageThrew(format!("{threw} ({what})")))
+    })
 }

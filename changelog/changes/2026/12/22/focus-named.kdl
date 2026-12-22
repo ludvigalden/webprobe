@@ -1,0 +1,12 @@
+change focus-named {
+    summary "A failed `expect-focused` names what has the focus"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "89c99254b4c932da9f6b6ade190df6b785d1b97e"
+    detail """
+        It said `false`. A reference to a field a record lacks lists the fields it \
+        has, and `expect-no-request` on light says where the page has frames, which \
+        light never loads.
+        """
+}

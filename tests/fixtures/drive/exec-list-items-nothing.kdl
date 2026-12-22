@@ -1,0 +1,10 @@
+// What vet cannot see of a list's items, the run refuses to compare.
+probe "list-items-nothing" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        eval "[null, null]" as=items reason="a list only the page knows"
+        expect-same-set "${items}" "${items}"
+    }
+}

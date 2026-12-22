@@ -1,0 +1,18 @@
+// A page whose clock never ticks takes no longer to act on, and a colour
+// is one colour in either case.
+probe "left-clock" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/fake"
+        click "css=#tick"
+        press "a" "b" "c" "d" "e" "f" on="css=#word"
+        eval "Math.round(performance.now())" as=took reason="the time since the page opened"
+        expect "${took}" lt 4000
+        value "css=#word" as=word
+        expect "${word}" eq "abcdef"
+        fill "css=#ink" "#ABCDEF"
+        value "css=#ink" as=ink
+        expect "${ink}" eq "#abcdef"
+    }
+}

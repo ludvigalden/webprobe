@@ -74,6 +74,10 @@ list-compare-scalar.kdl              2    list-compare-mode                    s
 list-compare-handles.kdl             2    list-compare-mode                    stderr="the list a `list` read binds"
 list-compare-reads.kdl               2    list-compare-mode                    stderr="the list a `cookies` read binds"
 list-compare-modes.kdl               0    -
+list-items-record.kdl                2    list-compare-mode                    stderr="is a list of records"
+list-items-nothing-same-set.kdl      2    list-compare-mode                    stderr="whose items hold nothing for `expect-same-set`"
+list-items-nothing-ordered.kdl       2    list-compare-mode                    stderr="whose items hold nothing for `expect-ordered`"
+list-items-nothing-contains-any.kdl  2    list-compare-mode                    stderr="whose items hold nothing for `contains-any`"
 list-operand-required.kdl           2    list-operand-required
 locator-malformed.kdl                2    locator-malformed
 locator-ordinal.kdl                  2    locator-ordinal
@@ -101,6 +105,7 @@ extension-profile-missing.kdl        2    extension-profile-missing
 extension-force-no-profile.kdl       2    extension-force-invalid
 extension-force-twice.kdl            2    process-option-repeated
 operand-locator.kdl                  2    operand-locator
+field-argument.kdl                   2    field-argument
 optional-na.kdl                      2    optional-not-applicable
 optional-na-list.kdl                 2    optional-not-applicable
 optional-secret-only.kdl             2    optional-not-applicable              stderr="its only absorbable miss is a short secret"

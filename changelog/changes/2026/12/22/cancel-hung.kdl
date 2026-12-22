@@ -1,0 +1,12 @@
+change cancel-hung {
+    summary "A cancel no longer waits for a slow server or a hung page"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+    detail """
+        A session's `cancel`, a deadline and `run-ms` end a `goto` whose server does \
+        not answer, and any step on a page whose script never ends, within a second. \
+        Such a step took up to its whole timeout and was reported as `step-timeout`.
+        """
+}

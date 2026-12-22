@@ -1,0 +1,17 @@
+// `show=json` and `show=table` print the list, not one line of it.
+probe "list-shown" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        list "css=option" as=rows show=json {
+            field "plan" text
+            field "id" attr "value"
+        }
+        list "css=option" as=again show=table {
+            field "plan" text
+            field "id" attr "value"
+        }
+        expect "${rows}" count-eq 2
+    }
+}

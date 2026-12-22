@@ -88,9 +88,23 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
             Some(
                 !(message.contains("no observable status")
                     || message.contains("history has no entry")
-                    || message.contains("ERR_BLOCKED_BY_CLIENT")),
+                    || message.contains("ERR_BLOCKED_BY_CLIENT")
+                    // What the address itself answers, every time.
+                    || message.contains("ERR_ABORTED")
+                    || message.contains("ERR_TOO_MANY_REDIRECTS")
+                    || message.contains("TooManyRedirects")
+                    || message.contains("ERR_UNSAFE_PORT")
+                    || message.contains("ERR_UNKNOWN_URL_SCHEME")),
             )
         }
+        Code::DownloadFailed => match message.split_once("HTTP ") {
+            Some((_, status)) => status
+                .get(..3)
+                .and_then(|status| status.parse().ok())
+                .map(status_retryable),
+            // As a `fetch` whose body breaks off.
+            None => message.contains("broke off").then_some(true),
+        },
         // Only a failed body request is transient; every other cause
         // keeps the code's final default, so a new message cannot turn
         // retryable by omission.
@@ -100,6 +114,9 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
         _ => None,
     }
 }
+
+/// What an action says whose page the server has not answered with.
+const OPENED_LATE: &str = "; the page it opens has not come within the step's time";
 
 /// How one webprobe-side request is bounded, and how far its transport
 /// follows redirects by itself.
@@ -650,6 +667,16 @@ impl Row {
     }
 }
 
+/// The fields a record does have, as a clause.
+fn but(has: &[&str]) -> String {
+    if has.is_empty() {
+        return String::new();
+    }
+    let more = if has.len() > 12 { ", …" } else { "" };
+    let has = &has[..has.len().min(12)];
+    format!("; it has `{}`{more}", has.join("`, `"))
+}
+
 /// Why a run's steps stopped running where they did.
 #[derive(Clone, Copy, PartialEq)]
 enum Abort {
@@ -760,6 +787,11 @@ pub(crate) struct SessionScope {
 }
 
 impl SessionScope {
+    /// Whether the external guard holds `url` internal.
+    pub(crate) fn holds(&self, url: &str) -> bool {
+        origin_of(url).is_some_and(|origin| self.allowed.contains(&origin))
+    }
+
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -835,6 +867,7 @@ pub(crate) fn execute(
     // A deadline or a lease fault ends the wait it falls in, not the
     // step after it.
     driver.arm_cancel(crate::interrupt::lock(shared).cancel.clone());
+    driver.arm_redaction(redaction(secrets));
     let mut interp = Interp {
         shared,
         driver,
@@ -948,7 +981,10 @@ pub(crate) fn execute(
             None => backend_failure(error),
         });
     }
+    interp.driver.keep_files(interp.downloads.clone());
     let walked = interp.body(&program.body);
+    let saved = interp.saved_files();
+    let walked = walked.and_then(|flow| saved.map(|()| flow));
     if walked.is_err() {
         // The run ends without a verdict, but the files it wrote are
         // still read back: a secret never stays on disk behind a failure,
@@ -1014,6 +1050,7 @@ pub(crate) fn execute_segment(
     // the driver's wait loops observe it within one poll slice.
     let cancel = crate::interrupt::lock(shared).cancel.clone();
     driver.arm_cancel(cancel);
+    driver.arm_redaction(redaction(secrets));
     // A session's commands each start from the default context: the
     // pointer the previous command left on a named context resets here,
     // so the next bare segment runs in the default context's page.
@@ -1118,7 +1155,10 @@ pub(crate) fn execute_segment(
             None => backend_failure(error),
         });
     }
+    interp.driver.keep_files(interp.downloads.clone());
     let walked = interp.body(&program.body);
+    let saved = interp.saved_files();
+    let walked = walked.and_then(|flow| saved.map(|()| flow));
     interp.harvest(scope);
     scope.capture_seq = interp.capture_next;
     if walked.is_err() {
@@ -1463,7 +1503,11 @@ impl Interp<'_, '_> {
                 self.failed(error, &info, detail, started)
             }
             Ok(_) => {
-                let flow = self.sequence(children);
+                // What the last step brought about is judged before the page
+                // and its observations go.
+                let flow = self
+                    .sequence(children)
+                    .and_then(|flow| self.fire_guards().map(|()| flow));
                 if name.is_none() {
                     if let Err(error) = self.driver.close_page() {
                         let detail = self.detail(&info);
@@ -1575,6 +1619,7 @@ impl Interp<'_, '_> {
                 let secret = info.secret || answer_secret;
                 let value = json_value(&value);
                 detail.observed = Some(value.render());
+                self.conceal(&info, secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), secret));
                     let source = secret.then_some(SecretSource::Provider);
@@ -2167,6 +2212,8 @@ impl Interp<'_, '_> {
     /// something, and a run that only declared `purpose extract` is
     /// judged by that count.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let written = info(step).timeout_ms.or(self.step_timeout_ms).is_some();
+        self.driver.limit_written(written);
         let flow = self
             .one_counted(step)
             .map_err(|failure| self.placed(failure, step))?;
@@ -2347,7 +2394,11 @@ impl Interp<'_, '_> {
                         self.failed(error, &info, detail, Instant::now())
                     }
                     Ok(_) => {
-                        let flow = self.sequence(children);
+                        // What the context's pages raised is judged before
+                        // they go.
+                        let flow = self
+                            .sequence(children)
+                            .and_then(|flow| self.fire_guards().map(|()| flow));
                         if session {
                             flow
                         } else {
@@ -2406,7 +2457,9 @@ impl Interp<'_, '_> {
             Step::NoRequest { .. } => self.no_request(step),
             Step::Download { .. } => self.download(step),
             Step::Popup { .. } => self.popup(step),
-            Step::StorageRead { .. } | Step::CookiesRead { .. } | Step::ConsoleRead { .. } => {
+            // The jar is the context's: it is read with no page open too.
+            Step::CookiesRead { .. } => self.read(step),
+            Step::StorageRead { .. } | Step::ConsoleRead { .. } => {
                 self.ensure_open()?;
                 self.read(step)
             }
@@ -2478,7 +2531,8 @@ impl Interp<'_, '_> {
                     if let Ok(url) = self.driver.page_url() {
                         detail.observed = Some(url.clone());
                         detail.capture = Some(Capture::new(into.clone(), "url", info.secret));
-                        self.bind(into, Val::Scalar(Scalar::Str(url)), None);
+                        let source = info.secret.then_some(SecretSource::Capture);
+                        self.bind(into, Val::Scalar(Scalar::Str(url)), source);
                     }
                 }
                 detail.duration_ms = Some(elapsed_ms(started));
@@ -2577,9 +2631,24 @@ impl Interp<'_, '_> {
                         Err(error) => break Err(error),
                     }
                     if started.elapsed() >= timeout {
+                        let saw = match &last {
+                            Some(text) => format!(
+                                "the last was {:?}",
+                                webprobe_report::operand_head(&self.shown(&[], text.clone()))
+                            ),
+                            None => "nothing matched it".to_owned(),
+                        };
+                        detail.expected = Some(Expected::new(
+                            op_spelling(*op),
+                            self.shown(&[], expected.clone()),
+                            None,
+                        ));
                         detail.observed = last;
                         break Err(PageError::TimedOut(
-                            "the text comparison".to_owned(),
+                            format!(
+                                "a text of {target} that `{} {expected}` ({saw})",
+                                op_spelling(*op)
+                            ),
                             timeout.as_millis() as u64,
                         ));
                     }
@@ -2591,10 +2660,14 @@ impl Interp<'_, '_> {
                     Ok(expected) => expected,
                     Err(why) => return self.error_flow(detail, &info, Code::UnsetVariable, why),
                 };
+                let mut seen = String::new();
                 loop {
                     let held = match self.driver.page_url() {
                         Ok(url) => Ok(compare(
-                            &Scalar::Str(url.clone()),
+                            &Scalar::Str({
+                                seen.clone_from(&url);
+                                url
+                            }),
                             *op,
                             &Scalar::Str(expected.clone()),
                             None,
@@ -2612,7 +2685,10 @@ impl Interp<'_, '_> {
                     }
                     if started.elapsed() >= timeout {
                         break Err(PageError::TimedOut(
-                            "the url comparison".to_owned(),
+                            format!(
+                                "a url that `{} {expected}` (the last was {seen})",
+                                op_spelling(*op)
+                            ),
                             timeout.as_millis() as u64,
                         ));
                     }
@@ -2825,68 +2901,22 @@ impl Interp<'_, '_> {
         Ok(())
     }
 
-    /// The `allow-hosts` refusals since the last drain: each document
-    /// request it failed (a navigation, a redirect hop, a frame) is a
-    /// FAIL naming where it went; the other requests it failed are one
-    /// warn line with their count and the first of them.
+    /// The `allow-hosts` refusals since the last drain, as records.
     fn fire_host_guard(&mut self) {
-        let (refused, more) = self.driver.take_host_refusals();
-        if refused.is_empty() && more == 0 {
-            return;
-        }
-        let hosts = self
-            .driver
-            .host_guard()
-            .is_none_or(|guard| guard.keeps_hosts());
-        let (name, what) = if hosts {
-            ("allow-hosts", "a host the document does not allow")
-        } else {
-            ("attach", "the attached browser's debugging port")
-        };
-        let record = |this: &mut Self, status: Status, observed: String| {
+        for (name, status, observed) in host_refusals(self.driver) {
             let mut detail = Detail::default();
             detail.path = format!("guard/{name}");
             detail.node = "guard".to_owned();
             detail.label = Some(name.to_owned());
             detail.observed = Some(observed);
-            detail.class = Some(this.class.clone());
+            detail.class = Some(self.class.clone());
             detail.started_ms = started_ms();
             detail.duration_ms = Some(1);
             let mut record = Record::new(status, Some(Check::FailGuard)).with_detail(detail);
             if status == Status::Fail {
                 record = record.reporting();
             }
-            this.record(record);
-        };
-        let (documents, others): (Vec<_>, Vec<_>) =
-            refused.into_iter().partition(|refusal| refusal.document);
-        for refusal in &documents {
-            record(
-                self,
-                Status::Fail,
-                format!(
-                    "{name}: refused a document request to {}, {what}",
-                    refusal.origin
-                ),
-            );
-        }
-        let count = others.len() + more;
-        if count > 0 {
-            let first = others.first().map_or_else(String::new, |refusal| {
-                format!(", the first to {}", refusal.origin)
-            });
-            record(
-                self,
-                Status::Warn,
-                format!(
-                    "{name}: refused {count} other request(s) to {}{first}",
-                    if hosts {
-                        "hosts the document does not allow"
-                    } else {
-                        what
-                    }
-                ),
-            );
+            self.record(record);
         }
     }
 
@@ -2899,8 +2929,11 @@ impl Interp<'_, '_> {
 
     /// Declare one run limitation both places a verdict reads it.
     fn declare_limit(&mut self, limit: Limitation) {
-        self.report.declare(limit);
-        crate::interrupt::lock(self.shared).limits.push(limit);
+        let mut shared = crate::interrupt::lock(self.shared);
+        if !shared.limits.contains(&limit) {
+            self.report.declare(limit);
+            shared.limits.push(limit);
+        }
     }
 
     /// The reads: page, element, attribute, count and list.
@@ -3311,6 +3344,7 @@ impl Interp<'_, '_> {
                     }
                     _ => rendered,
                 });
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -3385,6 +3419,19 @@ impl Interp<'_, '_> {
         let started = Instant::now();
         let info = info(step);
         let detail = self.detail(&info);
+        let opens = matches!(
+            step,
+            Step::Click { .. }
+                | Step::Press { .. }
+                | Step::Select { .. }
+                | Step::Target {
+                    which: TargetVerb::Check | TargetVerb::Uncheck | TargetVerb::Tap,
+                    ..
+                }
+        );
+        if opens && let Err(error) = self.driver.watch_opening() {
+            return self.failed(error, &info, detail, started);
+        }
         let attempted = match step {
             Step::Click {
                 target,
@@ -3439,6 +3486,11 @@ impl Interp<'_, '_> {
                     },
                     None => None,
                 };
+                // Without a layout nothing has an end to scroll to, and a
+                // page that loads more as it is scrolled loads nothing.
+                if self.class == "light" {
+                    self.declare_limit(Limitation::ScrollLazyLoadOnLight);
+                }
                 self.driver.scroll(webprobe_driver::Scroll {
                     target,
                     x: *x,
@@ -3507,15 +3559,30 @@ impl Interp<'_, '_> {
             },
             _ => return Ok(Flow::Next),
         };
+        let attempted = attempted.and_then(|observed| {
+            let late = opens && !self.driver.await_opening(self.step_bound(&info))?;
+            Ok((observed, late))
+        });
         match attempted {
-            Ok(observed) => {
+            Ok((mut observed, late)) => {
                 let mut detail = detail;
+                if late {
+                    observed.push_str(OPENED_LATE);
+                }
+                // The page asked for something and was refused, or began to
+                // save a file: not what the action's name says.
+                let refusal = self.driver.take_refused();
+                let asked = refusal.is_some();
+                observed.push_str(&refusal.unwrap_or_default());
                 detail.observed = Some(observed);
                 detail.duration_ms = Some(elapsed_ms(started));
                 let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                if late {
+                    record = record.reporting();
+                }
                 // An action no person could have done is shown at the
                 // ordinary level: what follows it may be judging that.
-                if self.driver.take_doubt() {
+                if self.driver.take_doubt() || asked {
                     record = record.reporting();
                 }
                 self.record(record);
@@ -3548,7 +3615,15 @@ impl Interp<'_, '_> {
             let mut detail = self.detail(&info);
             detail.path = format!("{}/key[{}]", detail.path, at + 1);
             let focus = if at == 0 { on.as_deref() } else { None };
-            let attempted = self.driver.press(std::slice::from_ref(key), focus);
+            let bound = self.step_bound(&info);
+            let attempted = self.driver.watch_opening().and_then(|()| {
+                let observed = self.driver.press(std::slice::from_ref(key), focus)?;
+                Ok(if self.driver.await_opening(bound)? {
+                    observed
+                } else {
+                    observed + OPENED_LATE
+                })
+            });
             let flow = match attempted {
                 Ok(observed) => {
                     detail.observed = Some(format!("{observed} ({}/{total})", at + 1));
@@ -3614,10 +3689,17 @@ impl Interp<'_, '_> {
         match held {
             Ok(held) => {
                 let mut detail = detail;
-                detail.observed = Some(if *none {
-                    "nothing focused".to_owned()
+                detail.observed = Some(if held {
+                    if *none { "nothing focused" } else { "true" }.to_owned()
                 } else {
-                    held.to_string()
+                    let wanted = match (target, &resolved) {
+                        (Some(_), Some(target)) => format!("the focus on {target}"),
+                        (None, Some(within)) => format!("the focus within {within}"),
+                        _ => "the focus on an element".to_owned(),
+                    };
+                    let wanted = if *none { "no focus".to_owned() } else { wanted };
+                    detail.expected = Some(Expected::new("expected", wanted, None));
+                    self.driver.focus_name()
                 });
                 let status = if held { Status::Ok } else { Status::Fail };
                 self.record(
@@ -3725,7 +3807,7 @@ impl Interp<'_, '_> {
                 return self.failed(error, &strict, detail, started);
             }
         }
-        let mut observed = format!("{} {}", answer.status, answer.url);
+        let mut observed = answered(&info, answer.status, &answer.url);
         if !answer.set_cookies.is_empty() {
             observed.push_str(&format!(" (+{} cookie(s))", answer.set_cookies.len()));
         }
@@ -3799,6 +3881,7 @@ impl Interp<'_, '_> {
                 .collect(),
         );
         detail.observed = Some(observed);
+        self.conceal(&info, info.secret, &value, &mut detail);
         if let Some(into) = info.capture.as_deref() {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
@@ -4199,6 +4282,7 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Response);
             return flow;
         }
         let timeout = self.step_bound(&info);
@@ -4208,7 +4292,7 @@ impl Interp<'_, '_> {
         match read {
             Ok(answer) => {
                 let mut detail = detail;
-                detail.observed = Some(format!("{} {}", answer.status, answer.url));
+                detail.observed = Some(answered(&info, answer.status, &answer.url));
                 // As on `http`: the headers by lower-case name, and a
                 // body that parses as JSON field-addressable as `json`.
                 let json = serde_json::from_str::<serde_json::Value>(&answer.body)
@@ -4238,6 +4322,7 @@ impl Interp<'_, '_> {
                         ])
                         .collect(),
                 );
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -4296,6 +4381,7 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Requests);
             return flow;
         }
         let timeout = self.step_bound(&info);
@@ -4306,6 +4392,8 @@ impl Interp<'_, '_> {
             Ok(Some(request)) => {
                 let mut detail = detail;
                 detail.observed = Some(request.url.clone());
+                let url = Val::Scalar(Scalar::Str(request.url.clone()));
+                self.conceal(&info, info.secret, &url, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -4373,6 +4461,7 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Requests);
             return flow;
         }
         let window = Duration::from_millis(*within_ms);
@@ -4395,8 +4484,22 @@ impl Interp<'_, '_> {
             format!("no {filter} request to {pattern} within {within_ms} ms")
         };
         detail.expected = Some(Expected::new("none", wanted, None));
+        // Light loads no frame's document, nor what one would ask for.
+        let frames = if seen.is_none() && self.class == "light" {
+            self.driver.count("css=iframe[src]").unwrap_or(0)
+        } else {
+            0
+        };
+        let tabs = self.driver.unheard_tabs();
         detail.observed = Some(match &seen {
             Some(request) => format!("{} {}", request.method, request.url),
+            None if tabs > 0 => format!(
+                "none; {tabs} tab(s) the page opened came to no address, and an attached \
+                 browser does not tell which they went to"
+            ),
+            None if frames > 0 => {
+                format!("none; light loads no frame, and the page has {frames}: run it on full")
+            }
             None => "none".to_owned(),
         });
         let status = if seen.is_none() {
@@ -4431,10 +4534,14 @@ impl Interp<'_, '_> {
         }
         let flow = self.sequence(children);
         if !matches!(flow, Ok(Flow::Next)) {
+            self.driver.disarm(webprobe_driver::Armed::Download);
             return flow;
         }
+        // A limit the document sets holds; the built-in one is for a click
+        // that brings no file.
+        let firm = info.timeout_ms.or(self.step_timeout_ms).is_some();
         let timeout = self.step_bound(&info);
-        match self.driver.take_download(timeout) {
+        match self.driver.take_download(timeout, firm) {
             Ok(path) => {
                 let mut detail = detail;
                 let shown = path.display().to_string();
@@ -4442,26 +4549,8 @@ impl Interp<'_, '_> {
                 let meta = self.driver.take_download_info();
                 match std::fs::read(&path) {
                     Ok(bytes) => {
-                        let rel = self
-                            .downloads
-                            .parent()
-                            .and_then(|tree| path.strip_prefix(tree).ok())
-                            .map_or_else(
-                                || shown.clone(),
-                                |rel| rel.to_string_lossy().into_owned(),
-                            );
-                        detail.artifacts.push(
-                            Artifact::new(
-                                ArtifactKind::Download,
-                                path.clone(),
-                                rel,
-                                crate::input::sha256(&bytes),
-                                bytes.len() as u64,
-                            )
-                            .with_download(
-                                webprobe_report::DownloadMeta::new(meta.url, meta.suggested_name),
-                            ),
-                        );
+                        let file = self.kept_file(&path, &bytes, meta.url, meta.suggested_name);
+                        detail.artifacts.push(file);
                     }
                     Err(error) => {
                         return Err(Failure::coded(
@@ -4499,6 +4588,62 @@ impl Interp<'_, '_> {
             }
             Err(error) => self.failed(error, &strict, detail, started),
         }
+    }
+
+    /// Files the run's pages saved in an attached browser with no
+    /// `download` step to take them: each one a record of its own.
+    fn saved_files(&mut self) -> Result<(), Failure> {
+        let (files, gone) = self.driver.settle_files();
+        for file in files {
+            let mut detail = Detail::default();
+            detail.node = "download".to_owned();
+            detail.path = "page/saved-file".to_owned();
+            detail.class = Some(self.class.clone());
+            detail.started_ms = started_ms();
+            detail.observed = Some(match &file.kept {
+                Ok(path) => path.display().to_string(),
+                Err(why) => format!("{:?} is not among the run's files: {why}", file.name),
+            });
+            if let Ok(path) = &file.kept
+                && let Ok(bytes) = std::fs::read(path)
+            {
+                detail.artifacts.push(self.kept_file(
+                    path,
+                    &bytes,
+                    file.url.clone(),
+                    Some(file.name.clone()),
+                ));
+            }
+            let record = match file.kept {
+                Ok(_) => Record::new(Status::Ok, None),
+                Err(_) => Record::new(Status::Warn, None).with_code(Code::DownloadFailed),
+            };
+            self.record(record.with_detail(detail).reporting());
+        }
+        gone.map_or(Ok(()), |error| Err(backend_failure(error)))
+    }
+
+    /// A file kept in the run's `downloads`, as an artifact.
+    fn kept_file(
+        &self,
+        path: &std::path::Path,
+        bytes: &[u8],
+        url: Option<String>,
+        name: Option<String>,
+    ) -> Artifact {
+        let rel = self
+            .downloads
+            .parent()
+            .and_then(|tree| path.strip_prefix(tree).ok())
+            .unwrap_or(path);
+        Artifact::new(
+            ArtifactKind::Download,
+            path.to_owned(),
+            rel.to_string_lossy().into_owned(),
+            crate::input::sha256(bytes),
+            bytes.len() as u64,
+        )
+        .with_download(webprobe_report::DownloadMeta::new(url, name))
     }
 
     /// `popup "name"`: the triggers run on the opener, the page they
@@ -4578,7 +4723,9 @@ impl Interp<'_, '_> {
                     let entered = self.driver.open_named_page(Some(name));
                     match entered {
                         Ok(_) => {
-                            let flow = self.sequence(children);
+                            let flow = self
+                                .sequence(children)
+                                .and_then(|flow| self.fire_guards().map(|()| flow));
                             let back = self.driver.resume_opener();
                             let flow = flow?;
                             back.map_err(backend_failure)?;
@@ -5063,6 +5210,7 @@ impl Interp<'_, '_> {
                 };
                 let value = json_value(&parsed);
                 detail.observed = Some(value.render());
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -5252,6 +5400,7 @@ impl Interp<'_, '_> {
                         .collect(),
                 );
                 detail.observed = Some(observed);
+                self.conceal(&info, info.secret, &value, &mut detail);
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);
@@ -5379,6 +5528,7 @@ impl Interp<'_, '_> {
             .join(" | ");
         let value = Val::List(rows);
         detail.observed = Some(observed);
+        self.conceal(&info, info.secret, &value, &mut detail);
         if let Some(into) = info.capture.as_deref() {
             detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
             let source = info.secret.then_some(SecretSource::Capture);
@@ -6299,7 +6449,12 @@ impl Interp<'_, '_> {
             }
         }
         let flow = if seeded {
-            self.sequence(children)
+            // A line inside a fragment counts in the fragment's document:
+            // the path names it.
+            self.groups.push(fragment.to_owned());
+            let flow = self.sequence(children);
+            self.groups.pop();
+            flow
         } else {
             Ok(Flow::Abort(Abort::Error))
         };
@@ -6419,19 +6574,7 @@ impl Interp<'_, '_> {
                 let records = match self.record_operand(actual) {
                     Ok(Val::List(rows)) => rows,
                     Ok(Val::Row(row @ Row::Record(_))) => vec![row],
-                    Ok(Val::Namespace(fields)) => match namespace_record(&fields) {
-                        Some(row) => vec![row],
-                        None => {
-                            return self.error_flow(
-                                self.detail(&info),
-                                &info,
-                                Code::OperandInvalid,
-                                "the actual operand of `expect-fields` is a namespace whose \
-                                 fields are not all values; name the record inside it"
-                                    .to_owned(),
-                            );
-                        }
-                    },
+                    Ok(Val::Namespace(fields)) => vec![namespace_record(&fields)],
                     Ok(_) => {
                         return self.error_flow(
                             self.detail(&info),
@@ -6534,8 +6677,8 @@ impl Interp<'_, '_> {
                                 None => Ok(row.render()),
                             })
                             .collect();
-                        items
-                            .map_err(|why| (Code::OperandInvalid, why))
+                        hollow(&rows, "expect-ordered")
+                            .and(items.map_err(|why| (Code::OperandInvalid, why)))
                             .map(|items| {
                                 let broken = disorder(&items, *asc, *strict);
                                 if let Some(at) = broken {
@@ -6576,6 +6719,14 @@ impl Interp<'_, '_> {
                 let mut detail = self.detail(&info);
                 let sets = (self.operand(actual), self.operand(expected));
                 let held = match sets {
+                    (Ok(Val::List(left)), Ok(Val::List(right)))
+                        if hollow(&left, "expect-same-set").is_err()
+                            || hollow(&right, "expect-same-set").is_err() =>
+                    {
+                        hollow(&left, "expect-same-set")
+                            .and(hollow(&right, "expect-same-set"))
+                            .map(|()| false)
+                    }
                     (Ok(Val::List(left)), Ok(Val::List(right))) => {
                         let left: Vec<String> = left.iter().map(Row::render).collect();
                         let right: Vec<String> = right.iter().map(Row::render).collect();
@@ -6810,10 +6961,19 @@ impl Interp<'_, '_> {
         &mut self,
         error: PageError,
         info: &Info,
-        detail: Detail,
+        mut detail: Detail,
         started: Instant,
     ) -> Result<Flow, Failure> {
-        if matches!(error, PageError::Cancelled) {
+        detail.duration_ms = Some(elapsed_ms(started));
+        // A page that hangs lets its wait go when the run is cancelled.
+        let let_go = matches!(
+            error,
+            PageError::TimedOut(..) | PageError::Backend(webprobe_driver::Error::CallDeadline(_))
+        ) && crate::interrupt::lock(self.shared).cancel.tripped();
+        if let_go {
+            self.driver.let_go();
+        }
+        if let_go || matches!(error, PageError::Cancelled) {
             // A cancelled wait folds into exactly the failure the step
             // boundary produces: no step record, the remaining steps
             // record nothing — one observable interrupt behavior.
@@ -6823,6 +6983,18 @@ impl Interp<'_, '_> {
             let (code, message) =
                 step_error(&error).unwrap_or((Code::DriverCapabilityRefused, error.to_string()));
             return self.error_flow(detail, info, code, message);
+        }
+        // A selector the page cannot parse is the document's mistake, not
+        // something sometimes absent: `optional` never absorbs it.
+        if matches!(
+            error,
+            PageError::Backend(webprobe_driver::Error::Selector(_))
+        ) {
+            let strict = Info {
+                optional: false,
+                ..info.clone()
+            };
+            return self.error_flow(detail, &strict, Code::OperandInvalid, error.to_string());
         }
         // A challenge the solver stopped at is never an `optional` miss,
         // and it is final: the document asked for was not reached, and a
@@ -7100,6 +7272,21 @@ impl Interp<'_, '_> {
         }
     }
 
+    /// A `secret=#true` read that binds no name is as secret as one that
+    /// does: its value joins the vault under the step's own name, and one
+    /// too short for the vault is not shown.
+    fn conceal(&self, info: &Info, secret: bool, value: &Val, detail: &mut Detail) {
+        if !secret || info.capture.is_some() {
+            return;
+        }
+        let shown = value.render();
+        if shown.len() >= SECRET_FLOOR {
+            self.vault.bind(&info.name, SecretSource::Capture, &shown);
+        } else if detail.observed.as_deref() == Some(shown.as_str()) {
+            detail.observed = Some(format!("«secret:{}»", info.name));
+        }
+    }
+
     /// Bind one name in the innermost scope, registering a secret with
     /// the funnel when the binding is one.
     fn bind(&mut self, name: &str, value: Val, source: Option<SecretSource>) {
@@ -7258,15 +7445,24 @@ impl Interp<'_, '_> {
             };
             if let Some((field, next)) = named {
                 value = match value {
-                    Val::Namespace(fields) => fields
-                        .get(field.as_str())
-                        .cloned()
-                        .ok_or_else(|| Miss::absent(format!("`${{{name}}}` binds no `{field}`")))?,
+                    Val::Namespace(fields) => {
+                        fields.get(field.as_str()).cloned().ok_or_else(|| {
+                            let has: Vec<&str> = fields.keys().map(|key| key.as_ref()).collect();
+                            Miss::absent(format!("`${{{name}}}` binds no `{field}`{}", but(&has)))
+                        })?
+                    }
                     Val::Row(row) => row
                         .field(field.as_str())
                         .map(|text| Val::Scalar(Scalar::Str(text.to_owned())))
                         .ok_or_else(|| {
-                            Miss::absent(format!("`${{{name}}}` binds no `{field}` field"))
+                            let has = match &row {
+                                Row::Record(fields) => {
+                                    fields.iter().map(|(field, _)| field.as_str()).collect()
+                                }
+                                Row::Item(_) => Vec::new(),
+                            };
+                            let but = but(&has);
+                            Miss::absent(format!("`${{{name}}}` binds no `{field}` field{but}"))
                         })?,
                     Val::List(rows) if field == "count" => {
                         Val::Scalar(Scalar::Str(rows.len().to_string()))
@@ -7344,7 +7540,9 @@ impl Interp<'_, '_> {
                 }
                 self.interp(text).map(|text| Val::Scalar(Scalar::Str(text)))
             }
-            KdlValue::Number(spelled) => Ok(Val::Scalar(Scalar::Str(spelled.clone()))),
+            KdlValue::Number(spelled) => Ok(Val::Scalar(Scalar::Str(webprobe_plan::plain_number(
+                spelled,
+            )))),
             KdlValue::Bool(flag) => Ok(Val::Scalar(Scalar::Bool(*flag))),
             KdlValue::Null => Ok(Val::Scalar(Scalar::Null)),
             _ => Err("the operand is not a scalar".to_owned()),
@@ -8072,6 +8270,30 @@ fn capture_of(step: &Step) -> Option<&str> {
     }
 }
 
+/// What takes the run's secrets out of a text; one it can't vouch for
+/// goes whole.
+fn redaction(secrets: &SecretVault) -> webprobe_driver::transport::Redact {
+    let vault = secrets.clone();
+    std::sync::Arc::new(move |text: &mut String| {
+        if vault.redact(text).is_err() {
+            text.clear();
+        }
+    })
+}
+
+/// What an answer says of itself: its address is a part of it, and as
+/// secret.
+fn answered(info: &Info, status: impl std::fmt::Display, url: &str) -> String {
+    if info.secret {
+        format!(
+            "{status} «secret:{}»",
+            info.capture.as_deref().unwrap_or(&info.name)
+        )
+    } else {
+        format!("{status} {url}")
+    }
+}
+
 /// Why a secret value is refused before it binds: fewer bytes than the
 /// floor. The message names the length, never the value.
 fn below_floor(name: &str, value: &Val) -> Option<String> {
@@ -8194,17 +8416,30 @@ fn number(value: f64) -> String {
     }
 }
 
-/// A namespace of scalar fields (an `http` answer's `headers`) as the
-/// one record `expect-fields` judges; `None` when any field nests.
-fn namespace_record(fields: &BTreeMap<String, Val>) -> Option<Row> {
-    fields
-        .iter()
-        .map(|(name, value)| match value {
-            Val::Scalar(scalar) => Some((name.clone(), scalar.render())),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .map(Row::Record)
+/// A namespace (an `http` answer, or its `headers`) as the one record
+/// `expect-fields` judges: the fields that are values, not those that nest.
+fn namespace_record(fields: &BTreeMap<String, Val>) -> Row {
+    let values = fields.iter().filter_map(|(name, value)| match value {
+        Val::Scalar(scalar) => Some((name.clone(), scalar.render())),
+        _ => None,
+    });
+    Row::Record(values.collect())
+}
+
+/// Refuse a check over the items of a list that hold nothing: a `list`
+/// without a `field` only counts, and nothing equals nothing.
+fn hollow(rows: &[Row], check: &str) -> Result<(), (Code, String)> {
+    let nothing = |row: &Row| matches!(row, Row::Item(Scalar::Null));
+    if rows.is_empty() || !rows.iter().all(nothing) {
+        return Ok(());
+    }
+    Err((
+        Code::OperandInvalid,
+        format!(
+            "the items of the list hold nothing for `{check}` to compare; a `list` needs a \
+             `field` that says what to read of each"
+        ),
+    ))
 }
 
 /// A single-match read binds its one row; `all` binds the list.
@@ -8225,7 +8460,7 @@ fn one_or_all(rows: Vec<Row>, all: bool) -> Val {
 fn step_error(error: &PageError) -> Option<(Code, String)> {
     let message = error.to_string();
     let code = match error {
-        PageError::LocatorZero(_) => Code::LocatorZero,
+        PageError::LocatorZero(_) | PageError::FrameElsewhere(_) => Code::LocatorZero,
         PageError::LocatorAmbiguous(_, _) => Code::LocatorAmbiguous,
         PageError::LocatorOrdinalRange(_, _, _) => Code::LocatorOrdinalRange,
         PageError::LocatorAxScope(_, _) => Code::LocatorAxScope,
@@ -8234,9 +8469,11 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::FieldAbsent(_, _) => Code::FieldAbsent,
         PageError::ValueAbsent(_) => Code::ValueAbsent,
         PageError::StylePropUnknown(_, _) => Code::StylePropUnknown,
-        PageError::HitTestEmpty(_, _) | PageError::NotLaidOut(_) => Code::HitTestEmpty,
+        PageError::HitTestEmpty(_, _)
+        | PageError::NotLaidOut(_)
+        | PageError::OutsideWindow(_, _, _) => Code::HitTestEmpty,
         PageError::ScreenshotFailed(_) => Code::ScreenshotFailed,
-        PageError::EvalFailed(_) => Code::EvalFailed,
+        PageError::EvalFailed(_) | PageError::PageThrew(_) => Code::EvalFailed,
         PageError::EvalLayoutRead(api) => {
             return Some((
                 Code::TripwireLayoutRead,
@@ -8252,6 +8489,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         PageError::TimedOut(_, _) | PageError::Silent(_) | PageError::Busy(_) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,
+        PageError::Backend(webprobe_driver::Error::Selector(_)) => Code::OperandInvalid,
         PageError::Backend(_) => return None,
         PageError::KeyUnknown(chord) => {
             return Some((
@@ -8301,11 +8539,19 @@ fn backend_failure(error: PageError) -> Failure {
     match error {
         PageError::Backend(error) => {
             let hint = match &error {
+                webprobe_driver::Error::Protocol(why)
+                    if why.contains("No target with given id")
+                        || why.contains("Session with given id not found") =>
+                {
+                    Some("the tab the run worked in is gone: something else closed it")
+                }
                 webprobe_driver::Error::CallDeadline(_) => Some("the browser itself hangs"),
                 webprobe_driver::Error::Protocol(why)
                     if [
-                        "Could not find node with given id",
+                        "ode with given id",
+                        "UnknownNode",
                         "Execution context was destroyed",
+                        "Inspected target navigated or closed",
                         "Cannot find context with specified id",
                     ]
                     .iter()
@@ -8451,8 +8697,25 @@ fn compare_vals(
                     "`contains-any` judges a list-typed actual operand".to_owned(),
                 ));
             };
-            // Equality is per `eq`'s scalar semantics; a record never
-            // equals a scalar, so it matches nothing.
+            // Equality is per `eq`'s scalar semantics; a record equals no
+            // scalar, so a list of them would match nothing, unsaid.
+            hollow(rows, "contains-any")?;
+            let lists = match expected {
+                Val::List(wanted) => [rows.as_slice(), wanted.as_slice()],
+                _ => [rows.as_slice(), &[]],
+            };
+            if lists
+                .concat()
+                .iter()
+                .any(|row| matches!(row, Row::Record(_)))
+            {
+                return Err((
+                    Code::ListCompareMode,
+                    "the list holds records, which `contains-any` cannot compare; judge one of \
+                     their fields in an `each`, or read the values alone (`html … all=#true`)"
+                        .to_owned(),
+                ));
+            }
             fn items(rows: &[Row]) -> Vec<&Scalar> {
                 rows.iter()
                     .filter_map(|row| match row {
@@ -8708,7 +8971,7 @@ fn json_value(value: &serde_json::Value) -> Val {
 fn literal(value: &KdlValue) -> String {
     match value {
         KdlValue::String(text) => text.clone(),
-        KdlValue::Number(spelled) => spelled.clone(),
+        KdlValue::Number(spelled) => webprobe_plan::plain_number(spelled),
         KdlValue::Bool(flag) => flag.to_string(),
         KdlValue::Null => "null".to_owned(),
         _ => String::new(),
@@ -8803,10 +9066,51 @@ fn state_word(state: ElementState) -> &'static str {
     }
 }
 
+/// The `allow-hosts` refusals since the last drain: each document request
+/// it failed (a navigation, a redirect hop, a frame) is a FAIL naming where
+/// it went; the other requests it failed are one warn line with their count
+/// and the first of them.
+pub(crate) fn host_refusals(driver: &mut dyn BrowserDriver) -> Vec<(&'static str, Status, String)> {
+    let (refused, more) = driver.take_host_refusals();
+    if refused.is_empty() && more == 0 {
+        return Vec::new();
+    }
+    let hosts = driver.host_guard().is_none_or(|guard| guard.keeps_hosts());
+    let (name, what) = if hosts {
+        ("allow-hosts", "a host the document does not allow")
+    } else {
+        ("attach", "the attached browser's debugging port")
+    };
+    let (documents, others): (Vec<_>, Vec<_>) =
+        refused.into_iter().partition(|refusal| refusal.document);
+    let mut said: Vec<_> = documents
+        .iter()
+        .map(|refusal| {
+            let to = &refusal.origin;
+            let observed = format!("{name}: refused a document request to {to}, {what}");
+            (name, Status::Fail, observed)
+        })
+        .collect();
+    let count = others.len() + more;
+    if count > 0 {
+        let first = others.first().map_or_else(String::new, |refusal| {
+            format!(", the first to {}", refusal.origin)
+        });
+        let to = if hosts {
+            "hosts the document does not allow"
+        } else {
+            what
+        };
+        let observed = format!("{name}: refused {count} other request(s) to {to}{first}");
+        said.push((name, Status::Warn, observed));
+    }
+    said
+}
+
 /// One URL's origin (`scheme://authority`). `None` names no origin the
 /// guard could whitelist, so the external guard counts the URL itself
 /// as a leak — never a silent allowance.
-fn origin_of(url: &str) -> Option<String> {
+pub(crate) fn origin_of(url: &str) -> Option<String> {
     let uri: ureq::http::Uri = url.parse().ok()?;
     let scheme = uri.scheme_str()?;
     let authority = uri.authority()?;

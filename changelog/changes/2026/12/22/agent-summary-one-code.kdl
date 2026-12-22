@@ -1,0 +1,12 @@
+change agent-summary-one-code {
+    summary "The agent summary has one `code`, the exit's number"
+    category changed
+    impact public
+    touches "context" "pkg/rs/report" "tools/webprobe"
+    commit "9b6a8095e7d2a6c11e5e51aa2b6546bb29f871c2"
+    detail """
+        An infrastructure verdict wrote a second `code`, the cause's name, which most \
+        readers kept. The name is now `reason_code`. The `json`, `ndjson` and `agent` \
+        summaries give the run's directory in `artifact_dir`, which was always null.
+        """
+}

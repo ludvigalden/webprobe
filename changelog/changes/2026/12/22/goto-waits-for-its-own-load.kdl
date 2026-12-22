@@ -1,0 +1,11 @@
+change goto-waits-for-its-own-load {
+    summary "A `goto` or `reload` waits for its own page to load"
+    category fixed
+    impact public
+    touches "pkg/rs/driver" "tests/tools/webprobe-drive"
+    commit "1f5cf409ed690688d664328ab56e307135645dab"
+    detail """
+        On chromium the late load event of the page it left could end the wait, and \
+        the next step read a page half loaded.
+        """
+}

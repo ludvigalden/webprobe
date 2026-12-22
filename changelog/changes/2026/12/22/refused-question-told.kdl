@@ -1,0 +1,14 @@
+change refused-question-told {
+    summary "A step says when the page asked a question that was answered no"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "e9419ac1c30afd6666f3edab78994cbd30d613be"
+    detail """
+        A `confirm` or `prompt` is answered no, so a delete button that asks does \
+        nothing. The step's line now repeats the question. `in-frame` names a frame of \
+        another origin as such, `label=` prefers a field over an option of the same \
+        name, and a page that replaces itself while it loads no longer ends a `goto` \
+        as an infrastructure failure.
+        """
+}

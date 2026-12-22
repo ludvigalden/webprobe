@@ -1,0 +1,14 @@
+change session-reads-every-line {
+    summary "A session loses no command after an empty line"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "9ba592d6f97d4d056806ebb31db97dab2393a8f3"
+    commit "934e1e50960788c79ff9e718faafbb1a58586be6"
+    detail """
+        An empty line ended the session as if its input had; it is a protocol \
+        violation, as is a line that is not UTF-8. Refusals count the segment's own \
+        lines, and a browser killed for its memory ends a command as `over- \
+        reservation-kill`.
+        """
+}

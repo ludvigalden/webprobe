@@ -11,7 +11,7 @@ use webprobe_lease::Class;
 use webprobe_solver::{Found, Kind, Site, Solution, Task};
 
 use crate::context::CookieWrite;
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, PageError, left_behind};
 
 /// Ported from fetchx (its `cdp/stealth.go`): `navigator.webdriver`
 /// answers `undefined` on every document, before any page script runs;
@@ -27,11 +27,15 @@ pub(crate) const WEBDRIVER_PATCH: &str =
 const PROBE: &str = r#"(function () {
   var d = document;
   if (!d || !d.body) return "null";
+  // A form's controls may stand for its own properties.
+  var kind = function (e) { return Reflect.get(Node.prototype, 'nodeType', e); };
+  var above = function (e) { return Reflect.get(Node.prototype, 'parentElement', e); };
+  var get = function (e, name) { return Element.prototype.getAttribute.call(e, name); };
   function shown(el) {
     if (!el) return false;
-    var r = el.getBoundingClientRect();
+    var r = Element.prototype.getBoundingClientRect.call(el);
     if (r.width < 1 || r.height < 1) return false;
-    for (var e = el; e && e.nodeType === 1; e = e.parentElement) {
+    for (var e = el; e && kind(e) === 1; e = above(e)) {
       var s = window.getComputedStyle(e);
       if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
     }
@@ -41,14 +45,14 @@ const PROBE: &str = r#"(function () {
     var all = d.querySelectorAll(selector);
     for (var i = 0; i < all.length; i++) {
       var c = all[i];
-      var f = c.querySelectorAll('iframe');
+      var f = Element.prototype.querySelectorAll.call(c, 'iframe');
       var visible = shown(c);
       for (var j = 0; j < f.length && !visible; j++) visible = shown(f[j]);
       if (!visible) continue;
-      var answered = c.querySelectorAll('[name$="-response"]');
+      var answered = Element.prototype.querySelectorAll.call(c, '[name$="-response"]');
       var done = false;
       for (var k = 0; k < answered.length; k++) { if (answered[k].value) done = true; }
-      if (!done) return { kind: kind, sitekey: c.getAttribute('data-sitekey') || '' };
+      if (!done) return { kind: kind, sitekey: get(c, 'data-sitekey') || '' };
     }
     return null;
   }
@@ -114,7 +118,11 @@ impl Site for CdpPage {
     type Error = PageError;
 
     fn probe(&mut self) -> Result<Option<Found>, PageError> {
-        let read = self.evaluate_json(PROBE)?;
+        let read = match self.read_json(PROBE) {
+            // A page that goes on replacing itself holds nobody up.
+            Err(error) if left_behind(&error) => return Ok(None),
+            read => read?,
+        };
         if read.is_null() {
             return Ok(None);
         }
@@ -173,7 +181,7 @@ impl Site for CdpPage {
             _ => ("g-recaptcha-response", ".g-recaptcha"),
         };
         let fields = self
-            .evaluate_json(&delivery(response, container, &solution.token))?
+            .page_json(&delivery(response, container, &solution.token))?
             .get("fields")
             .and_then(Json::as_u64)
             .unwrap_or(0);
@@ -197,6 +205,7 @@ impl Site for CdpPage {
         self.frames.clear();
         self.inspector_sheet = None;
         crate::page::await_load(
+            self.driver.transport(),
             &loads,
             LoadState::Load,
             crate::session::CALL_TIMEOUT,

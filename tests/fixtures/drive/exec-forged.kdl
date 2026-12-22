@@ -1,0 +1,43 @@
+// What a page puts in place of the built-in functions answers no read.
+probe "forged" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        title as=title
+        expect "${title}" eq "real"
+        text "css=h1" as=seen
+        expect "${seen}" eq "real"
+        attr "css=h1" "title" as=told
+        expect "${told}" eq "real"
+        count "css=li" as=items
+        expect "${items}" eq 2
+        count "text=one" as=named
+        expect "${named}" eq 1
+        text "role=heading" as=heading
+        expect "${heading}" eq "real"
+        list "css=li" as=rows {
+            field "word" text
+        }
+        expect "${rows[1].word}" eq "two"
+        value "css=#word" as=word
+        expect "${word}" eq "typed"
+        fill "css=#word" "anew"
+        value "css=#word" as=anew
+        expect "${anew}" eq "anew"
+        check "css=#box"
+        uncheck "css=#box"
+        click "role=button[name=Go]"
+        count "css=#hidden:not([hidden])" as=there
+        expect "${there}" eq 1
+        wait "css=#hidden" "hidden" timeout-ms=1000
+        check "css=#agree"
+        count "css=#agree:checked" as=agreed
+        expect "${agreed}" eq 1
+        text "css=#form" as=form
+        expect "${form}" eq "deep kept false"
+        attr "css=#form" "id" as=id
+        expect "${id}" eq "form"
+        wait "css=#deep" "hidden" timeout-ms=1000
+    }
+}

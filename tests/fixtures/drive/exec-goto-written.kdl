@@ -1,0 +1,10 @@
+// A page that writes itself anew once loaded has loaded.
+probe "goto-written" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/written" timeout-ms=5000
+        text "css=h1" as=seen
+        expect "${seen}" eq "written"
+    }
+}

@@ -1,0 +1,13 @@
+change reasons-name-the-way {
+    summary "A `select` and a light session's `context` say which form works"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" \
+            "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+    detail """
+        An option asked for by value that only its label names, or the other way \
+        round, and a named `context` in a light session, are refused with the form \
+        that works.
+        """
+}

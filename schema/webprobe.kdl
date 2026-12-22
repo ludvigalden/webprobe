@@ -36,6 +36,12 @@ schema webprobe version="2" {
             min-length 1
         }
 
+        // What a field or an attribute is set to: a Template that may be
+        // empty, which clears it.
+        string Content {
+            min-length 0
+        }
+
         // A secret reference as `secret` takes it: never empty, never
         // interpolated. The source grammar (`op://…`, `env:NAME`,
         // `<source>:<path>`) is the plan's rule, refused by name.

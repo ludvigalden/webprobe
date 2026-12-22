@@ -1,0 +1,17 @@
+// Under an identity, a frame gone before it took it closes nothing.
+probe "frames-swap" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    context {
+        identity user-agent="Fixture/1.0"
+        page {
+            repeat 2 {
+                goto "/frames-swap.html"
+                wait-text "css=#said" eq "done" timeout-ms=20000
+            }
+            title as=t
+            expect "${t}" eq "Frames that move"
+        }
+    }
+}

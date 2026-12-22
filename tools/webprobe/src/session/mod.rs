@@ -574,6 +574,7 @@ fn run_session(
         if let Err(error) = page.open_named_context(None) {
             let failure = Failure::infra(format!("session: the default context: {error}"));
             let _ = page.into_driver().close();
+            clear_staged(shared);
             let _ = sampler.and_then(Sampler::stop);
             return infra(shared, &failure);
         }
@@ -872,6 +873,7 @@ fn finish(
     queued_ms: u64,
     started: Instant,
 ) -> Exit {
+    runner.late_guards();
     let shared = runner.shared;
     let class_word = runner.class_word;
     let vault = interrupt::lock(shared).secrets.clone();
@@ -906,8 +908,9 @@ fn finish(
     // The browser tears down whole, while the grant is still held.
     // The teardown's report rides the run tree, like a run's does.
     let net_final = runner.page.as_ref().and_then(CdpPage::net_counts);
-    let teardown = runner.page.take().map(|page| page.into_driver().close());
-    let _ = teardown;
+    if let Some(page) = runner.page.take() {
+        let _ = page.into_driver().close();
+    }
     // The session's closing reading: the browser is reaped, the grant
     // not yet released. Its summary and its `run.json` both read it.
     {
@@ -921,11 +924,21 @@ fn finish(
             });
         }
     }
+    clear_staged(shared);
     // The serves stop after the browser tears down and before the
     // release; a stop failure when the session otherwise passed is the
     // failure that names it, as a run's is.
     let serve_stop = crate::launch::stop_placed(serves);
     let stopped = sampler.and_then(Sampler::stop);
+    // A browser killed for its memory shows first as a lost connection:
+    // the last round names what ended it.
+    if runner
+        .records
+        .iter()
+        .any(|record| record.reason.contains("backend-crashed"))
+    {
+        crate::lease::sample(&mut interrupt::lock(shared));
+    }
     // The session's exit over every command and the end condition.
     let (exit, reason, code) = session_exit(
         &runner.records,
@@ -1121,19 +1134,22 @@ fn launch(
         automation_reported: webprobe_solver::automation_reported(step),
     };
     let outcome = launch_within(resolved, &cfg, shared);
-    // The staged tree goes on every way out.
-    let removed = remove_tree(&root);
-    interrupt::lock(shared).staged.retain(|dir| *dir != root);
-    let failed =
-        |error: std::io::Error| Failure::infra(format!("launch: {}: {error}", root.display()));
-    match outcome {
-        Ok(launched) => {
-            removed.map_err(failed)?;
-            Ok(launched)
-        }
-        Err(failure) => {
-            let _ = removed.map_err(failed);
-            Err(failure)
+    // A browser that started writes to the tree until it ends, and
+    // [`clear_staged`] removes it then.
+    if outcome.is_err() {
+        clear_staged(shared);
+    }
+    outcome
+}
+
+/// Remove the session's own browser tree, once its browser is gone; an
+/// attached session has none. What cannot be removed is said, and never
+/// changes what the session answered.
+fn clear_staged(shared: &Shared) {
+    let staged = std::mem::take(&mut interrupt::lock(shared).staged);
+    for dir in staged {
+        if let Err(error) = crate::launch::remove_tree(&dir) {
+            eprintln!("webprobe: {}: {error}", dir.display());
         }
     }
 }
@@ -1150,12 +1166,6 @@ fn attach(
     let mut page = CdpPage::new(driver);
     page.enable_shared_profile();
     Ok((page, sampler))
-}
-
-/// The run's own browser tree removal, retried while a straggler
-/// helper keeps a file open inside it.
-fn remove_tree(dir: &std::path::Path) -> Result<(), std::io::Error> {
-    crate::launch::remove_tree(dir)
 }
 
 /// The spawn, proof and connect, mirroring the run's launch without

@@ -7,7 +7,9 @@ probe "b" {
             field name text
         }
         expect "${rows}" count-eq 2
-        expect "${rows}" contains-any "first"
+        html "css=li.item" all=#true as=items
+        expect "${items}" contains-any "first"
+        expect-ordered "${rows}" asc key=name
         expect "${rows.count}" ge 1
         expect "${rows[0].name}" ne ""
     }

@@ -8,7 +8,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, Overflow, PageError};
+use crate::page::{CdpPage, OWN, Overflow, PageError};
 
 /// One screenshot request: exactly one scope, as the plan's one-of
 /// refusal already guarantees. A rect is page coordinates.
@@ -64,7 +64,7 @@ impl CdpPage {
         all: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
         self.gate(Capability::Layout)?;
-        let body = "const r=e.getBoundingClientRect();return [r.x,r.y,r.width,r.height];";
+        let body = "const r=M(e,'getBoundingClientRect');return [r.x,r.y,r.width,r.height];";
         self.over_matches(target, body, all)
     }
 
@@ -76,7 +76,7 @@ impl CdpPage {
             Some(within) => self
                 .over_matches(
                     within,
-                    "return [e.scrollWidth,e.clientWidth,e.scrollHeight,e.clientHeight];",
+                    "return ['scrollWidth','clientWidth','scrollHeight','clientHeight'].map(k=>P(e,k));",
                     false,
                 )?
                 .pop()
@@ -106,11 +106,11 @@ impl CdpPage {
     pub(crate) fn hit_test(&mut self, x: f64, y: f64) -> Result<Vec<(String, String)>, PageError> {
         self.gate(Capability::Layout)?;
         let script = format!(
-            "(function(){{const e=document.elementFromPoint({x},{y});\
+            "(function(){{{OWN}const e=document.elementFromPoint({x},{y});\
              if(!e)return JSON.stringify({{z:1}});\
-             const t=(e.textContent||\"\").replace(/\\s+/g,\" \").trim();\
-             return JSON.stringify({{tag:e.tagName.toLowerCase(),\
-             id:e.id||\"\",testid:e.getAttribute(\"data-testid\")||\"\",text:t}});}})()"
+             const t=(P(e,'textContent')||\"\").replace(/\\s+/g,\" \").trim();\
+             return JSON.stringify({{tag:P(e,'tagName').toLowerCase(),\
+             id:P(e,'id')||\"\",testid:M(e,'getAttribute','data-testid')||\"\",text:t}});}})()"
         );
         let read = self.evaluate_json(&script)?;
         if read.get("z").is_some() {
@@ -137,15 +137,15 @@ impl CdpPage {
     pub(crate) fn read_cls(&mut self, elide: &[String]) -> Result<f64, PageError> {
         self.gate(Capability::Layout)?;
         let (selectors, matched) = self.elide_sets(elide)?;
-        let sum = "const skip={};\
-             for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip[e]=1;}}\
-             for(const e of matched){skip[e]=1;}\
+        let sum = "const skip=new Set();\
+             for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip.add(e);}}\
+             for(const e of matched){skip.add(e);}\
              let sum=0;const shifts=window.__webprobeShifts||[];\
              for(const entry of shifts){\
              if(entry.h)continue;\
              let elided=false;\
              for(const node of (entry.s||[])){\
-             if(node&&(skip[node]===1)){elided=true;break;}}\
+             if(skip.has(node)){elided=true;break;}}\
              if(!elided)sum+=entry.v;}\
              return JSON.stringify({cls:sum});"
             .replace("{selectors}", &selectors);
@@ -218,12 +218,12 @@ impl CdpPage {
         let (selectors, matched) = self.elide_sets(elide)?;
         let drain = "const S=window.__webprobeStability;\
              if(!S)return JSON.stringify({missing:1});\
-             const skip={};\
-             for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip[e]=1;}}\
-             for(const e of matched){skip[e]=1;}\
+             const skip=new Set();\
+             for(const s of {selectors}){for(const e of document.querySelectorAll(s)){skip.add(e);}}\
+             for(const e of matched){skip.add(e);}\
              const out=[];\
              for(const ev of S.events){\
-             if(ev.e&&(skip[ev.e]===1))continue;\
+             if(skip.has(ev.e))continue;\
              out.push([ev.n,ev.d,ev.f[0],ev.f[1]]);}\
              const truncated=S.truncated?1:0;\
              S.events.length=0;S.truncated=false;\
@@ -347,7 +347,7 @@ impl CdpPage {
         all: bool,
     ) -> Result<Vec<(f64, f64, f64, f64)>, PageError> {
         self.gate(Capability::Layout)?;
-        let body = "const r=e.getBoundingClientRect();const s=window.scrollX||0,t=window.scrollY||0;\
+        let body = "const r=M(e,'getBoundingClientRect');const s=window.scrollX||0,t=window.scrollY||0;\
                     return [r.x+s,r.y+t,r.width,r.height];";
         self.over_matches(target, body, all)
     }
@@ -363,6 +363,9 @@ impl CdpPage {
         timeout: Duration,
     ) -> Result<String, PageError> {
         self.gate(Capability::Js)?;
+        if let Some(owned) = self.driver.owned() {
+            owned.refuse_cookies(script)?;
+        }
         let quoted = serde_json::to_string(script).map_err(|error| {
             PageError::Backend(Error::Protocol(format!("the eval script: {error}")))
         })?;
@@ -426,22 +429,20 @@ impl CdpPage {
     /// on, and on the current page now, should one be open.
     pub(crate) fn add_init_script(&mut self, script: &str) -> Result<(), PageError> {
         self.gate(Capability::Js)?;
+        if let Some(owned) = self.driver.owned() {
+            owned.refuse_cookies(script)?;
+        }
         if let Some(context) = self.context_mut() {
             context.init_scripts.push(script.to_owned());
         }
-        if self.session.is_some() {
-            self.apply_init_scripts()?;
+        for page in self.session.clone().into_iter().chain(self.beside()) {
+            page.call_all(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": script }),
+            )
+            .map_err(PageError::Backend)?;
         }
         Ok(())
-    }
-
-    /// Install every context init script on the current page.
-    pub(crate) fn apply_init_scripts(&mut self) -> Result<(), PageError> {
-        let scripts = match self.context() {
-            Some(context) if !context.init_scripts.is_empty() => context.init_scripts.clone(),
-            _ => return Ok(()),
-        };
-        install_init_scripts(self.session()?, &scripts)
     }
 
     /// Run `body` over one locator's matches, returning each match's
@@ -492,7 +493,7 @@ impl CdpPage {
              if(N===0)return JSON.stringify({{z:1,n:N}});\
              if(!{all}&&N>1)return JSON.stringify({{a:1,n:N}});\
              if(!{all}&&N<{at})return JSON.stringify({{z:1,n:N}});\
-             const out=[];const howMany={all}?N:1;\
+             {OWN}const out=[];const howMany={all}?N:1;\
              for(let i=0;i<howMany;i++){{const e=l[i];const n=N;\
              out.push((function(){{{body}}})(e));}}\
              return JSON.stringify({{v:out,n:N}});}})()",
@@ -524,7 +525,7 @@ fn deadline(error: Error, what: &str, timeout: Duration) -> PageError {
 const ASYNC_ON_LIGHT: &str = "__webprobeAsyncOnLight__";
 
 const LAYOUT_SHIFT_OBSERVER: &str = "(function(){\
-             if(window.__webprobeShifts)return;\
+             if(Object.hasOwn(window,'__webprobeShifts'))return;\
              const shifts=[];\
              try{new PerformanceObserver(function(list){\
              for(const e of list.getEntries()){\
@@ -532,7 +533,7 @@ const LAYOUT_SHIFT_OBSERVER: &str = "(function(){\
              s:(e.sources||[]).map(function(x){return x.node;})});}\
              }).observe({type:'layout-shift',buffered:true});\
              }catch(_e){}\
-             window.__webprobeShifts=shifts;})();";
+             Object.defineProperty(window,'__webprobeShifts',{value:shifts});})();";
 
 /// The jump instrument a `stability` read drains: one event per element
 /// that moved a whole CSS pixel between frames, capped so a full buffer
@@ -541,22 +542,23 @@ fn stability_observer() -> String {
     const CAP: usize = crate::page::STABILITY_CAP;
     format!(
         "(function(){{\
-             if(window.__webprobeStability)return;\
+             if(Object.hasOwn(window,'__webprobeStability'))return;{OWN}\
              const events=[];\
-             const S=window.__webprobeStability={{\
+             const S={{\
              arm:function(){{events.length=0;S.truncated=false;}},\
              events:events,truncated:false}};\
+             Object.defineProperty(window,'__webprobeStability',{{value:S}});\
              let frame=0;let seen=new WeakMap();\
              function name(el){{\
-             if(el.id)return'#'+el.id;\
-             const t=el.getAttribute('data-testid');if(t)return'testid='+t;\
-             return el.tagName.toLowerCase();}}\
+             const i=P(el,'id');if(i)return'#'+i;\
+             const t=M(el,'getAttribute','data-testid');if(t)return'testid='+t;\
+             return P(el,'tagName').toLowerCase();}}\
              function tick(){{\
              frame+=1;const sx=window.scrollX||0,sy=window.scrollY||0;\
              const all=document.body?document.body.querySelectorAll('*'):[];\
              const next=new WeakMap();\
              for(const el of all){{\
-             const r=el.getBoundingClientRect();if(!r.width&&!r.height)continue;\
+             const r=M(el,'getBoundingClientRect');if(!r.width&&!r.height)continue;\
              const x=r.x+sx,y=r.y+sy;next.set(el,[x,y]);\
              const p=seen.get(el);if(!p)continue;\
              const d=Math.max(Math.abs(x-p[0]),Math.abs(y-p[1]));\
@@ -573,14 +575,14 @@ fn stability_observer() -> String {
 /// it holds now and on every document it navigates to.
 pub(crate) fn install_layout_observers(page: &crate::session::Session) -> Result<(), PageError> {
     for source in layout_observer_sources() {
-        page.call(
-            "Runtime.evaluate",
+        page.evaluate_in_world(
             json!({ "expression": source, "returnByValue": true }),
+            crate::session::CALL_TIMEOUT,
         )
         .map_err(backend)?;
         page.call(
             "Page.addScriptToEvaluateOnNewDocument",
-            json!({ "source": source }),
+            json!({ "source": source, "worldName": crate::session::WORLD }),
         )
         .map_err(backend)?;
     }

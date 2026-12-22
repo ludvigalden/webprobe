@@ -1,0 +1,14 @@
+// A server that answers with an error status sends no file: the step says
+// so at once.
+probe "download-status" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        set-cookie "turn" "error" url="{{BASE}}/"
+        download timeout-ms=20000 as=saved show=path {
+            click "css=#gone"
+        }
+        expect "${saved}" contains "cut"
+    }
+}

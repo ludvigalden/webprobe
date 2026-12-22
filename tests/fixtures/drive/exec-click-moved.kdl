@@ -1,0 +1,13 @@
+// Two buttons change places without end: where the other one got the
+// click, the step says so.
+probe "click-moved" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        repeat 40 {
+            click "css=#target"
+        }
+        expect "1" eq 1
+    }
+}

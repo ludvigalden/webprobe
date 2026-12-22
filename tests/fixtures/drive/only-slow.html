@@ -1,0 +1,7 @@
+<!doctype html>
+<title>slow</title>
+<h1 id="state">working</h1>
+<script>
+  for (const until = performance.now() + 5000; performance.now() < until; ) {}
+  document.querySelector("#state").textContent = "finished";
+</script>

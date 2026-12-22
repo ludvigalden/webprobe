@@ -114,9 +114,6 @@ fn refusal(step: &Step) -> Option<&'static str> {
             "is sent by webprobe with the browser's cookies, so the site would see one sign-in \
              from two clients",
         ),
-        Step::Download { .. } => {
-            Some("would change where the browser saves every download of its profile")
-        }
         // A tab opened this way names no opener, so nothing tells it from
         // one the person opened.
         Step::Click {
@@ -154,9 +151,6 @@ fn refusal(step: &Step) -> Option<&'static str> {
     }
 }
 
-/// A script that names the page's cookies. Not a sandbox: a script that
-/// spells them another way is not caught.
 fn reads_cookies(script: &str) -> Option<&'static str> {
-    (script.contains("document.cookie") || script.contains("cookieStore"))
-        .then_some("names the page's cookies, whose values stay out of the run's records")
+    webprobe_driver::names_cookies(script).then_some(webprobe_driver::NAMES_COOKIES)
 }

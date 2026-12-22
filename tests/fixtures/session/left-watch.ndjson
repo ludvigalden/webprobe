@@ -1,0 +1,7 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"left-watch"}
+{"v":1,"id":"g1","type":"run","kdl":"page {\n  goto \"{{BASE}}/\"\n  title as=t1\n  expect \"${t1}\" ne \"\"\n}"}
+{"v":1,"id":"g2","type":"run","kdl":"page {\n  expect-no-request \"**/hop-host\" within-ms=500 {\n    click \"css=#none\" timeout-ms=300\n  }\n}"}
+{"v":1,"id":"g3","type":"run","kdl":"page {\n  expect-no-request \"**/hop-host\" within-ms=9000 {\n    click \"css=#sent\"\n  }\n}"}
+{"v":1,"id":"g4","type":"run","kdl":"page {\n  download {\n    click \"css=#none\" timeout-ms=300\n  }\n}"}
+{"v":1,"id":"g5","type":"run","kdl":"page {\n  goto \"{{BASE}}/empty\"\n  title as=t5\n  expect \"${t5}\" ne \"\"\n}"}
+{"v":1,"id":"c9","type":"close"}

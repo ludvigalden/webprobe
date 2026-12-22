@@ -1,0 +1,12 @@
+change downloads-kept-apart {
+    summary "Files of one name that arrive together are each kept"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver"
+    commit "bec4792bd7e0e8ecd003128c1c5cd9c2d8db296e"
+    commit "40bbebaa56bed39c30f404fd0082a9b27a7b0599"
+    detail """
+        On chromium each file is received apart and named once whole, so no download \
+        writes over another one or over a file that was there.
+        """
+}

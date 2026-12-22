@@ -1,0 +1,13 @@
+change download-ways {
+    summary "A `download` follows files from tabs, frames and scripts"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "e3a893d16c38e991547b7f172993e9e2d1c78d15"
+    detail """
+        A file by way of a tab was never found, and one from a frame or a script's \
+        `fetch` was given up after 30 seconds. A `timeout-ms` on a `goto` inside the \
+        block holds, and an attached browser's named pages keep their files with the \
+        run.
+        """
+}

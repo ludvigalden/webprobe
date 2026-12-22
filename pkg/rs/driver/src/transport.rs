@@ -3,7 +3,10 @@
 //! close or error every waiter and subscriber learns, none hangs.
 
 use std::collections::{BTreeSet, HashMap};
+use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
+use std::os::fd::AsRawFd as _;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -20,8 +23,8 @@ use crate::Error;
 
 /// How long the websocket handshake may take once the endpoint answers.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the reader may block on one socket read before it services
-/// pending writes and checks the close bound.
+/// How long the reader waits for something to read or to write before it
+/// checks the close bound.
 const READ_SLICE: Duration = Duration::from_millis(20);
 /// How long the reader waits for the close echo before it drops the
 /// socket; also the bound [`Transport::close`] waits for the reader.
@@ -88,6 +91,9 @@ enum Ended {
 }
 
 /// State the reader and every handle share.
+/// Takes secrets out of a text, in place.
+pub type Redact = Arc<dyn Fn(&mut String) + Send + Sync>;
+
 struct Shared {
     slots: Mutex<HashMap<u64, Sender<Reply>>>,
     subscribers: Mutex<Vec<Subscriber>>,
@@ -95,12 +101,31 @@ struct Shared {
     /// Why the transport ended, once it has.
     dead: Mutex<Option<String>>,
     write_tx: Sender<Write>,
+    /// Rouses the reader once something waits to be written.
+    rouse: UnixStream,
     /// The network counter every event passes before it fans out.
     net: crate::netcount::NetCounter,
     /// The sessions whose dialogs are answered, once one's are.
     kept: Mutex<Option<BTreeSet<String>>>,
+    /// What each session's page asked for and was refused, as a clause of
+    /// the next step's words.
+    refused: Mutex<HashMap<String, String>>,
+    /// What takes the run's secrets out of a text.
+    redact: Mutex<Option<Redact>>,
     /// The sessions whose page lost its renderer.
     crashed: Mutex<BTreeSet<String>>,
+    /// What ends a wait for a page's answer before its deadline.
+    cancel: Mutex<Option<crate::cancel::Cancel>>,
+}
+
+impl Shared {
+    /// Hand the reader something to write, and rouse it.
+    fn write(&self, write: Write) -> Result<(), ()> {
+        self.write_tx.send(write).map_err(|_| ())?;
+        // A bell too full to ring is ringing already.
+        let _ = (&self.rouse).write(&[1]);
+        Ok(())
+    }
 }
 
 /// A handle to the one websocket client. Cheap to clone; every clone
@@ -115,14 +140,47 @@ pub struct Transport {
 pub struct Sent {
     id: u64,
     method: String,
+    /// Whether a page is to answer, and not the browser itself.
+    page: bool,
     wait: Receiver<Reply>,
     shared: Arc<Shared>,
 }
 
+/// How long a page has to answer once the run is cancelled: ample for one
+/// that runs, and no wait for one that hangs.
+const CANCELLED_GRACE: Duration = Duration::from_millis(500);
+
 impl Sent {
+    /// The reply, awaited to the deadline, or to shortly after the run is
+    /// cancelled where a page is to give it.
+    fn answer(&self, deadline: Duration) -> Result<Reply, RecvTimeoutError> {
+        let cancel = self.shared.cancel.lock().unwrap().clone();
+        let Some(cancel) = cancel.filter(|_| self.page) else {
+            return self.wait.recv_timeout(deadline);
+        };
+        let slice = Duration::from_millis(50);
+        let mut left = deadline;
+        let mut seen = false;
+        loop {
+            if !seen && cancel.tripped() {
+                seen = true;
+                left = left.min(CANCELLED_GRACE);
+            }
+            let started = Instant::now();
+            match self.wait.recv_timeout(slice.min(left)) {
+                Err(RecvTimeoutError::Timeout) => {}
+                answer => return answer,
+            }
+            left = left.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(RecvTimeoutError::Timeout);
+            }
+        }
+    }
+
     /// The command's reply, within `deadline` from now.
     pub fn wait(self, deadline: Duration) -> Result<Value, Error> {
-        let answer = self.wait.recv_timeout(deadline);
+        let answer = self.answer(deadline);
         self.shared.slots.lock().unwrap().remove(&self.id);
         let method = self.method;
         match answer {
@@ -158,15 +216,26 @@ impl Transport {
             .map_err(|error| Error::BackendCrashed(format!("the socket: {error}")))?;
         let socket = handshake(url, stream, Instant::now() + HANDSHAKE_TIMEOUT)?;
         let (write_tx, write_rx) = channel();
+        let (rouse, roused) = UnixStream::pair()
+            .and_then(|(rouse, roused)| {
+                rouse.set_nonblocking(true)?;
+                roused.set_nonblocking(true)?;
+                Ok((rouse, roused))
+            })
+            .map_err(|error| Error::BackendCrashed(format!("the reader's bell: {error}")))?;
         let shared = Arc::new(Shared {
             slots: Mutex::new(HashMap::new()),
             subscribers: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(0),
             dead: Mutex::new(None),
             write_tx,
+            rouse,
             net: crate::netcount::NetCounter::default(),
             kept: Mutex::new(None),
+            refused: Mutex::new(HashMap::new()),
+            redact: Mutex::new(None),
             crashed: Mutex::new(BTreeSet::new()),
+            cancel: Mutex::new(None),
         });
         let watched = Arc::clone(&shared);
         // Joined on every normal close before the grant can be
@@ -174,12 +243,36 @@ impl Transport {
         // teardown closes the socket.
         let reader = Builder::new()
             .name("webprobe-cdp".to_owned())
-            .spawn(move || read_loop(socket, write_rx, watched))
+            .spawn(move || read_loop(socket, write_rx, roused, watched))
             .map_err(|error| Error::BackendCrashed(format!("the reader thread: {error}")))?;
         Ok(Self {
             shared,
             reader: Arc::new(Mutex::new(Some(reader))),
         })
+    }
+
+    /// The next event, within `deadline`, or none once the run is
+    /// cancelled.
+    pub(crate) fn next(
+        &self,
+        events: &Receiver<Event>,
+        deadline: Duration,
+    ) -> Result<Event, RecvTimeoutError> {
+        let cancel = self.shared.cancel.lock().unwrap().clone();
+        let started = Instant::now();
+        loop {
+            let left = deadline.saturating_sub(started.elapsed());
+            match events.recv_timeout(left.min(Duration::from_millis(50))) {
+                Err(RecvTimeoutError::Timeout)
+                    if !left.is_zero() && !cancel.as_ref().is_some_and(|it| it.tripped()) => {}
+                answer => return answer,
+            }
+        }
+    }
+
+    /// Have `cancel` end the wait for a page that does not answer.
+    pub(crate) fn cancel_with(&self, cancel: crate::cancel::Cancel) {
+        *self.shared.cancel.lock().unwrap() = Some(cancel);
     }
 
     /// One command, correlated by id, with its own deadline. A
@@ -243,8 +336,7 @@ impl Transport {
         self.shared.slots.lock().unwrap().insert(id, reply);
         if self
             .shared
-            .write_tx
-            .send(Write::Request(request.to_string()))
+            .write(Write::Request(request.to_string()))
             .is_err()
         {
             self.shared.slots.lock().unwrap().remove(&id);
@@ -255,6 +347,7 @@ impl Transport {
         Ok(Sent {
             id,
             method: method.to_owned(),
+            page: session_id.is_some() || page_proxy.is_some(),
             wait,
             shared: Arc::clone(&self.shared),
         })
@@ -288,12 +381,59 @@ impl Transport {
         kept.as_ref().is_some_and(|kept| kept.contains(session))
     }
 
+    /// Take the run's secrets out of what a page says with `redact`.
+    pub(crate) fn redact_with(&self, redact: Redact) {
+        *self.shared.redact.lock().unwrap() = Some(redact);
+    }
+
+    /// The start of what a page says, for a step to repeat: its secrets
+    /// are out before it is cut, since a part of one is not known again.
+    pub(crate) fn brief(&self, said: &str) -> String {
+        const SHOWN: usize = 80;
+        let mut said = said.to_owned();
+        let redact = self.shared.redact.lock().unwrap().clone();
+        if let Some(redact) = redact {
+            redact(&mut said);
+        }
+        let mut words: String = said.chars().take(SHOWN).collect();
+        if words.len() < said.len() {
+            words.push('…');
+        }
+        words
+    }
+
+    /// Keep what a page of `session` asked for and was refused.
+    pub(crate) fn refuse(&self, session: &str, clause: String) {
+        let mut refused = self.shared.refused.lock().unwrap();
+        refused.insert(session.to_owned(), clause);
+    }
+
+    /// Take the clause [`Self::refuse`] kept last for `session`.
+    pub(crate) fn take_refused(&self, session: &str) -> Option<String> {
+        self.shared.refused.lock().unwrap().remove(session)
+    }
+
     /// Every event whose method is `method` and whose string parameter
     /// `key` is `value`, from this call on: the filter runs before the
     /// event is queued, so an inbox that is rarely read holds only what
     /// it asked for.
     pub fn subscribe_matching(&self, method: &str, key: &str, value: &str) -> Receiver<Event> {
         self.subscribe_with(method, Some((key.to_owned(), value.to_owned())))
+    }
+
+    /// Subscribe to several methods over one channel, which keeps the
+    /// order their events came in.
+    pub(crate) fn subscribe_all(&self, methods: &[&str]) -> Receiver<Event> {
+        let (events, inbox) = channel();
+        let mut subscribers = self.shared.subscribers.lock().unwrap();
+        for method in methods {
+            subscribers.push(Subscriber {
+                method: (*method).to_owned(),
+                param: None,
+                events: events.clone(),
+            });
+        }
+        inbox
     }
 
     fn subscribe_with(&self, method: &str, param: Option<(String, String)>) -> Receiver<Event> {
@@ -311,7 +451,7 @@ impl Transport {
     /// the report says how the close ended.
     pub fn close(&self, bound: Duration) -> CloseReport {
         let (report_back, reported) = channel();
-        let _ = self.shared.write_tx.send(Write::Close(report_back));
+        let _ = self.shared.write(Write::Close(report_back));
         let report = reported
             .recv_timeout(bound + READ_SLICE * 2)
             .ok()
@@ -399,11 +539,38 @@ fn handshake(
 /// How long the handshake resumer waits between attempts.
 const POLL_SLICE: Duration = Duration::from_millis(20);
 
-/// The reader: owns the socket, services writes between read polls, and
-/// ends once on the close echo, an error, or the close bound.
-fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: Arc<Shared>) {
-    let _ = socket.get_ref().set_read_timeout(Some(READ_SLICE));
-    let _ = socket.get_ref().set_write_timeout(Some(HANDSHAKE_TIMEOUT));
+/// Wait until the socket can be read, a write is handed over or, while
+/// part of one is still unsent (`unsent`), the socket takes more; at most
+/// [`READ_SLICE`].
+fn wait_for_work(socket: &TcpStream, roused: &UnixStream, unsent: bool) {
+    let watch = |fd, events| libc::pollfd {
+        fd,
+        events,
+        revents: 0,
+    };
+    let wanted = libc::POLLIN | if unsent { libc::POLLOUT } else { 0 };
+    let mut watched = [
+        watch(socket.as_raw_fd(), wanted),
+        watch(roused.as_raw_fd(), libc::POLLIN),
+    ];
+    let slice = i32::try_from(READ_SLICE.as_millis()).unwrap_or(i32::MAX);
+    // SAFETY: both descriptors are borrowed from open sockets for the
+    // call, and the count is the array's own.
+    unsafe {
+        libc::poll(watched.as_mut_ptr(), watched.len() as libc::nfds_t, slice);
+    }
+}
+
+/// The reader: owns the socket, services writes between reads, and ends
+/// once on the close echo, an error, or the close bound. The socket never
+/// blocks it: it waits only when there is nothing to read or to write, so
+/// a request goes out as soon as it is made.
+fn read_loop(
+    mut socket: WebSocket<TcpStream>,
+    writes: Receiver<Write>,
+    mut roused: UnixStream,
+    shared: Arc<Shared>,
+) {
     let mut closing: Option<(Instant, Option<Sender<CloseReport>>)> = None;
     let report_of = |closing: &mut Option<(Instant, Option<Sender<CloseReport>>)>,
                      graceful: bool| {
@@ -422,7 +589,14 @@ fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: 
             let _ = wait.send(Err(Ended::Ended(why.clone())));
         }
     };
+    if let Err(error) = socket.get_ref().set_nonblocking(true) {
+        end(&shared, WsError::Io(error));
+    }
     loop {
+        // The bell is emptied before the queue is looked at, so one that
+        // rings after the look is still heard by the wait below.
+        while matches!(roused.read(&mut [0; 64]), Ok(1..)) {}
+        let mut idle = false;
         match writes.try_recv() {
             Ok(Write::Request(text)) => {
                 if let Err(error) = socket.send(Message::text(text))
@@ -443,14 +617,16 @@ fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: 
                     break;
                 }
             }
-            Err(_) => {}
+            Err(_) => idle = true,
         }
-        if let Err(error) = socket.flush()
-            && !is_poll(&error)
-        {
-            end(&shared, error);
-            break;
-        }
+        let unsent = match socket.flush() {
+            Ok(()) => false,
+            Err(error) if is_poll(&error) => true,
+            Err(error) => {
+                end(&shared, error);
+                break;
+            }
+        };
         match socket.read() {
             Ok(Message::Text(text)) => dispatch(&shared, text.as_str()),
             Ok(Message::Close(_)) => {
@@ -458,7 +634,11 @@ fn read_loop(mut socket: WebSocket<TcpStream>, writes: Receiver<Write>, shared: 
                 break;
             }
             Ok(_) => {}
-            Err(error) if is_poll(&error) => {}
+            Err(error) if is_poll(&error) => {
+                if idle {
+                    wait_for_work(socket.get_ref(), &roused, unsent);
+                }
+            }
             Err(error) => {
                 end(&shared, error);
                 report_of(&mut closing, false);
@@ -514,10 +694,49 @@ fn rejection(reply: &Value, error: &Value) -> String {
     }
 }
 
+/// Read a browser's JSON. A page's text may hold half of a surrogate
+/// pair, an emoji cut in two; the browser spells it `\ud83d`, which no
+/// Rust string holds, so it reads as U+FFFD, as it is drawn.
+pub(crate) fn parse_json(text: &str) -> Result<Value, serde_json::Error> {
+    serde_json::from_str(text).or_else(|error| match without_halves(text) {
+        Some(whole) => serde_json::from_str(&whole),
+        None => Err(error),
+    })
+}
+
+/// `text` with each unpaired surrogate escape replaced; `None` when it
+/// holds none.
+fn without_halves(text: &str) -> Option<String> {
+    let unit = |at: usize| {
+        let digits = text.get(at..at + 6)?.strip_prefix("\\u")?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let (mut from, mut at) = (0, 0);
+    while at < bytes.len() {
+        if bytes[at] != b'\\' {
+            at += 1;
+            continue;
+        }
+        at += match unit(at) {
+            Some(0xD800..=0xDBFF) if matches!(unit(at + 6), Some(0xDC00..=0xDFFF)) => 12,
+            Some(0xD800..=0xDFFF) => {
+                out.push_str(&text[from..at]);
+                out.push_str("\\ufffd");
+                from = at + 6;
+                6
+            }
+            _ => 2,
+        };
+    }
+    (from > 0).then(|| out + &text[from..])
+}
+
 /// Route one text frame: a reply to its slot, or an event to its
 /// subscribers.
 fn dispatch(shared: &Shared, text: &str) {
-    let value: Value = match serde_json::from_str(text) {
+    let value: Value = match parse_json(text) {
         Ok(value) => value,
         Err(_) => return,
     };

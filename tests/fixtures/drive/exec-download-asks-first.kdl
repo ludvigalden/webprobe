@@ -1,0 +1,13 @@
+// The page asks in a frame of its own before it takes the file, and is
+// told no: the file still comes.
+probe "download-asks-first" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        download timeout-ms=15000 as=saved show=path {
+            click "css=#ask"
+        }
+        expect "${saved}" contains "paused"
+    }
+}

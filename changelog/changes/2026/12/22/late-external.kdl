@@ -1,0 +1,12 @@
+change late-external {
+    summary "A session fails on a forbidden request made between commands"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+    detail """
+        With `external: "block"`, a request to another origin after the last command \
+        and before a `reset` or the end was dropped; `allow-hosts` refusals then were \
+        charged to the next command.
+        """
+}

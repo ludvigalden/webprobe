@@ -1,0 +1,8 @@
+// The items of a `list` without a `field` hold nothing to compare.
+probe "b" {
+    page {
+        goto "https://a.test/"
+        list "css=li" as=a
+        expect "${a}" contains-any "Ghost"
+    }
+}

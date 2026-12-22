@@ -15,7 +15,7 @@ use crate::engine::bidi::Bidi;
 use crate::engine::wk::Wk;
 use crate::launch::Teardown;
 use crate::page::{
-    AxeViolation, BrowserDriver, ContextPolicy, ListField, Overflow, PageError, Scroll,
+    AxeViolation, BrowserDriver, ContextPolicy, ListField, OWN, Overflow, PageError, Scroll,
     StabilityJump, TEXT_NORM, locator_parts,
 };
 
@@ -109,7 +109,7 @@ impl EnginePage {
     /// One adapter evaluate whose body answers a JSON string; decoded.
     fn evaluate_json(&mut self, script: &str) -> Result<Json, PageError> {
         let text = self.evaluate_text(script)?;
-        serde_json::from_str(&text)
+        crate::transport::parse_json(&text)
             .map_err(|error| PageError::Backend(Error::Protocol(format!("the page read: {error}"))))
     }
 
@@ -134,7 +134,7 @@ impl EnginePage {
              if(n===0)return JSON.stringify({{z:1,n:n}});\
              if({ambiguous}&&n>1)return JSON.stringify({{a:1,n:n}});\
              if(n<{at})return JSON.stringify({{z:1,n:n}});\
-             const e=l[{index}];{body}}})()",
+             const e=l[{index}];{OWN}{body}}})()",
             doc = self.doc_expr(),
             ambiguous = ordinal.is_none(),
             index = at - 1,
@@ -286,6 +286,7 @@ fn raw_key(spelling: &str) -> Result<String, PageError> {
 
 impl BrowserDriver for EnginePage {
     fn arm_cancel(&mut self, cancel: crate::cancel::Cancel) {
+        self.driver.transport.cancel_with(cancel.clone());
         self.cancel = cancel;
     }
 
@@ -387,14 +388,17 @@ impl BrowserDriver for EnginePage {
     }
 
     fn open_named_page(&mut self, name: Option<&str>) -> Result<bool, PageError> {
+        // A named page stays current past its block, until another opens.
+        if name.is_some() && self.current.is_some() && self.current_name.as_deref() == name {
+            return Ok(true);
+        }
+        if let (Some(page), Some(held)) = (self.current.take(), self.current_name.take()) {
+            self.parked.push((held, page));
+        }
         if let Some(name) = name
             && let Some(found) = self.parked.iter().position(|(held, _)| held == name)
         {
-            let reentered = self.current.take();
             let (_, page) = self.parked.remove(found);
-            if let (Some(current), Some(current_name)) = (reentered, self.current_name.take()) {
-                self.parked.push((current_name, current));
-            }
             self.current = Some(page);
             self.current_name = Some(name.to_owned());
             self.frames.clear();
@@ -937,7 +941,7 @@ impl BrowserDriver for EnginePage {
             "{}for(const o of e.options){{if({matcher}){{e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{o:0}});",
+             return JSON.stringify({{v:o.value,p:off(o)}});}}}}return JSON.stringify({{o:0}});",
             crate::page::NO_SELECT
         );
         let read = self.act_checked(target, &body)?;
@@ -947,11 +951,7 @@ impl BrowserDriver for EnginePage {
                 "an option {option:?} of {target}"
             )));
         }
-        Ok(read
-            .get("v")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_owned())
+        Ok(crate::page::selected(&read, option).0)
     }
 
     fn upload(
@@ -1356,7 +1356,11 @@ impl BrowserDriver for EnginePage {
         ))
     }
 
-    fn take_download(&mut self, _timeout: Duration) -> Result<std::path::PathBuf, PageError> {
+    fn take_download(
+        &mut self,
+        _timeout: Duration,
+        _firm: bool,
+    ) -> Result<std::path::PathBuf, PageError> {
         Err(PageError::CapabilityRefused(
             Capability::Downloads.spelling(),
         ))

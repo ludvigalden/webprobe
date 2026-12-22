@@ -1,0 +1,15 @@
+change label-finds-every-control {
+    summary "`label=` finds date, colour and file inputs and wrapped selects"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tests/tools/webprobe-drive" \
+            "tools/webprobe"
+    commit "0cfed9e8ce1a9e8ba32a5745eb8bac1ce11dcbdf"
+    commit "934e1e50960788c79ff9e718faafbb1a58586be6"
+    detail """
+        It missed some on each class. A `wait-text` that runs out names what it saw \
+        last, `fill` says when a text is shorter than `minlength`, a `console` read \
+        names the address that failed to load, and a page whose script never ends no \
+        longer holds up a session's next command.
+        """
+}

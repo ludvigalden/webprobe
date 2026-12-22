@@ -1,0 +1,25 @@
+// What a custom element calls its value, its state and its focus is the
+// page's to say.
+probe "custom" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        value "css=#field" as=first
+        expect "${first}" eq "first"
+        list "css=x-field" as=fields {
+            field "held" value
+        }
+        expect "${fields[0].held}" eq "first"
+        wait "css=#field" "enabled" timeout-ms=1000
+        wait "css=#shut" "disabled" timeout-ms=1000
+        value "css=#built" as=built
+        expect "${built}" eq "its own"
+        focus "css=#field"
+        text "css=#log" as=log
+        expect "${log}" eq "own focus"
+        check "css=#tick"
+        text "css=#tick" as=tick
+        expect "${tick}" eq "on"
+    }
+}

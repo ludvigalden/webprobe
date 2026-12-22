@@ -1,0 +1,3 @@
+# Two pictures under one name that differ are a change.
+step ok - path=page:main/1 node=screenshot as=shot type=screenshot value="shot.png" bytes=5000 media="image/png" saved=screenshots/shot.png:aaaa01
+step ok expect path=page:main/2 node=expect

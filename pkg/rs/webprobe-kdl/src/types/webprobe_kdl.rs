@@ -23,6 +23,10 @@ string_type! {
 }
 
 string_type! {
+    pub struct Content;
+}
+
+string_type! {
     pub struct SecretReference;
 }
 
@@ -111,6 +115,7 @@ pub(crate) const TYPES: &[::kdlith_engine::TypeShape] = &[
     <VarName as ::kdlith_engine::Shaped>::SHAPE,
     <Label as ::kdlith_engine::Shaped>::SHAPE,
     <Template as ::kdlith_engine::Shaped>::SHAPE,
+    <Content as ::kdlith_engine::Shaped>::SHAPE,
     <SecretReference as ::kdlith_engine::Shaped>::SHAPE,
     <Locator as ::kdlith_engine::Shaped>::SHAPE,
     <HtmlTarget as ::kdlith_engine::Shaped>::SHAPE,

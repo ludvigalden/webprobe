@@ -1,0 +1,11 @@
+// A page is asked for once: a link that works one time still opens.
+probe "goto-once" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/once"
+        text "css=option~1" as=first
+        expect "${first}" eq "Free"
+        goto "/once" optional=#true
+    }
+}

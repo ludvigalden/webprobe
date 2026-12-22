@@ -1,0 +1,15 @@
+// The load event of the page a `goto` leaves, late because a click only
+// just opened it, does not end the wait for the page it goes to.
+probe "goto-landing" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        repeat 12 index=ms {
+            goto "/first?${ms}"
+            click "css=#next"
+            goto "/last?${ms}"
+            text "css=h1" as=seen
+            expect "${seen}" eq "loaded"
+        }
+    }
+}

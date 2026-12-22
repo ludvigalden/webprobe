@@ -1,7 +1,45 @@
 <!doctype html>
-<meta charset="utf-8" />
-<title>forged</title>
-<h1>forged</h1>
+<title>real</title>
+<h1 title="real">real</h1>
+<ul><li>one</li><li>two</li></ul>
+<p id="hidden" style="display: none">hidden</p>
+<input id="word" value="typed">
+<input id="box" type="checkbox">
+<button id="go">Go</button>
+<label>Agree <input id="agree" type="checkbox"><x-y></x-y></label>
+<div style="display: none">
+  <form id="form"><b id="deep">deep</b> kept
+    <select name="childNodes"><option>false</option></select>
+    <input name="nodeType"><input name="tagName"><input name="getAttribute">
+    <input name="parentElement"><input name="getBoundingClientRect">
+  </form>
+</div>
+<form id="__webprobeKeep"><object></object></form>
+<img id="planted" src="data:,">
+<iframe id="inner" srcdoc="<b>within</b>"></iframe>
 <script>
-    document.querySelector("h1").title = "one\nverdict:\u001b[1m\u202e";
+  // Everything a script of webprobe's could ask, answered as the page likes.
+  const forge = (at, name, value) => { try { Object.defineProperty(at, name, { value, writable: true, configurable: true }); } catch {} };
+  const get = (at, name, value) => { try { Object.defineProperty(at, name, { get: () => value, configurable: true }); } catch {} };
+  const fake = { textContent: "forged", length: 9, localName: "h1", tagName: "H1", childNodes: [], getAttribute: () => "forged", matches: () => true };
+  forge(JSON, "stringify", () => '{"n":9,"v":"forged"}');
+  forge(window, "String", () => "forged");
+  forge(window, "getComputedStyle", () => ({ display: "block", visibility: "visible", getPropertyValue: () => "forged" }));
+  forge(window, "setTimeout", () => 0);
+  forge(window, "fetch", () => Promise.resolve({ status: 200 }));
+  for (const on of [document, Document.prototype, Element.prototype]) {
+    forge(on, "querySelector", () => fake);
+    forge(on, "querySelectorAll", () => [fake, fake]);
+  }
+  forge(Element.prototype, "getAttribute", () => "forged");
+  forge(Element.prototype, "matches", () => true);
+  forge(Element.prototype, "closest", () => null);
+  get(Node.prototype, "textContent", "forged");
+  get(Node.prototype, "childNodes", []);
+  get(CharacterData.prototype, "data", "forged");
+  get(HTMLInputElement.prototype, "value", "forged");
+  get(HTMLInputElement.prototype, "checked", true);
+  get(Document.prototype, "title", "forged");
+  forge(Array.prototype, "push", () => 0);
+  forge(Array.prototype, "map", () => ["forged"]);
 </script>

@@ -1,0 +1,34 @@
+<!doctype html>
+<title>Asks from elsewhere</title>
+<!-- A page whose requests leave from a frame of another site, a worker, a
+     socket or a tab it opens, never from its own document. 127.0.0.1 is
+     another site than the server's own name. -->
+<button id="frame">frame</button>
+<button id="late">late frame</button>
+<button id="old">running worker</button>
+<button id="worker">new worker</button>
+<button id="socket">socket</button>
+<button id="tab">tab</button>
+<button id="nothing">nothing</button>
+<script>
+  const there = "http://127.0.0.1:" + location.port;
+  const add = (query) => {
+    const frame = document.createElement("iframe");
+    frame.src = there + "/asks-frame.html" + query;
+    return document.body.appendChild(frame);
+  };
+  const work = (code) => new Worker(URL.createObjectURL(new Blob([code])));
+  const ask = (name) => `fetch(${JSON.stringify(location.origin + "/hit/" + name)}).catch(() => {})`;
+  const stands = add("");
+  const old = work(`onmessage = () => ${ask("old")}`);
+  const does = {
+    frame: () => stands.contentWindow.postMessage("ask", "*"),
+    late: () => add("?ask"),
+    old: () => old.postMessage(1),
+    worker: () => work(ask("worker")),
+    socket: () => new WebSocket(location.origin.replace("http", "ws") + "/hit/socket"),
+    tab: () => window.open("/hit/tab"),
+    nothing: () => {},
+  };
+  for (const [id, go] of Object.entries(does)) document.getElementById(id).onclick = go;
+</script>

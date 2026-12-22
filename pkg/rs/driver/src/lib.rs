@@ -13,6 +13,7 @@ mod declare;
 mod dom;
 pub mod engine;
 mod error;
+mod files;
 mod geometry;
 mod har;
 pub mod hostguard;
@@ -22,6 +23,7 @@ pub mod launch;
 pub mod netcount;
 pub mod page;
 mod popup;
+mod requests;
 mod source;
 // Public as at the vendoring: the generated types are the protocol
 // surface tools construct commands from, and a private module would
@@ -33,10 +35,12 @@ pub mod transport;
 mod tripwire;
 mod waits;
 
+pub use attach::{NAMES_COOKIES, names_cookies};
 pub use ax::{AxMatch, matches_over};
 pub use cancel::{Cancel, CancelState};
 pub use context::{CookieRecord, CookieWrite, RequestRecord, ResponseRecord, RouteRule};
 pub use declare::Identity;
+pub use files::SavedFile;
 // The declarations are the plan crate's data; the driver re-exports
 // them so its callers name one source.
 pub use engine::{Engine, EngineDriver, EnginePage};
@@ -46,8 +50,8 @@ pub use hostmap::HostRule;
 pub use launch::{Driver, LaunchConfig, ProxyLaunch, Teardown, VersionProbe};
 pub use netcount::{NetCounts, OriginCounts};
 pub use page::{
-    AXE_ROWS_CAP, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo, HtmlOptions,
-    ListField, PageError, ProxyCredentials, Scroll, SourceBody,
+    AXE_ROWS_CAP, Armed, AxeViolation, BrowserDriver, CdpPage, ContextPolicy, DownloadInfo,
+    HtmlOptions, ListField, PageError, ProxyCredentials, Scroll, SourceBody,
 };
 pub use source::SOURCE_CALL_FAILED;
 pub use tlsfront::TlsFront;

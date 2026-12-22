@@ -1,0 +1,10 @@
+// A page that keeps asking never goes idle, and the reason says for what.
+probe "idle-never" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait-network-idle quiet-ms=900 timeout-ms=1200
+        expect "1" eq 1
+    }
+}

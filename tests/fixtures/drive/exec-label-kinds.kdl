@@ -1,0 +1,34 @@
+// A label names its control whatever the control's kind, and a choice by
+// the label's own words, not by its options.
+probe "label-kinds" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        attr "label=\"Country\"" "id" as=country
+        expect "${country}" eq "country"
+        attr "label=\"Plan\"" "id" as=plan
+        expect "${plan}" eq "plan"
+        attr "label=\"Report\"" "id" as=report
+        expect "${report}" eq "report"
+        attr "label=\"Day of birth\"" "id" as=day
+        expect "${day}" eq "day"
+        attr "label=\"Card month\"" "id" as=month
+        expect "${month}" eq "month"
+        attr "label=\"Rota week\"" "id" as=week
+        expect "${week}" eq "week"
+        attr "label=\"Start time\"" "id" as=hour
+        expect "${hour}" eq "hour"
+        attr "label=\"Meeting\"" "id" as=moment
+        expect "${moment}" eq "moment"
+        attr "label=\"Tint\"" "id" as=tint
+        expect "${tint}" eq "tint"
+        attr "label=\"Zoom\"" "id" as=zoom
+        expect "${zoom}" eq "zoom"
+        attr "label=\"Fruit of the day\"" "id" as=fruit
+        expect "${fruit}" eq "fruit"
+        select "label=Country" "Sweden"
+        value "label=Country" as=chosen
+        expect "${chosen}" eq "Sweden"
+    }
+}

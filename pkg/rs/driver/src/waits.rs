@@ -3,7 +3,7 @@
 //! readiness — every one a deterministic condition polled to its
 //! deadline, never a sleep.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
@@ -12,7 +12,7 @@ use webprobe_kdl::types::ElementState;
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, PageError};
+use crate::page::{CdpPage, OWN, PageError};
 use crate::transport::Event;
 
 /// How long the state poll sleeps between probes.
@@ -70,10 +70,15 @@ pub(crate) fn watches_deferred(page: &crate::session::Session) -> Watches {
         page.subscribe("Log.entryAdded"),
     ];
     let net = Some(NetWatch {
-        sent: page.subscribe("Network.requestWillBeSent"),
-        done: page.subscribe("Network.loadingFinished"),
-        failed: page.subscribe("Network.loadingFailed"),
-        inflight: BTreeSet::new(),
+        events: page.transport().subscribe_all(&[
+            "Network.requestWillBeSent",
+            "Network.loadingFinished",
+            "Network.loadingFailed",
+            "Page.frameDetached",
+        ]),
+        inflight: BTreeMap::new(),
+        ended: BTreeSet::new(),
+        last: String::new(),
     });
     // The external guard's own channel: draining it never steals from
     // the idle accounting's subscription.
@@ -99,12 +104,15 @@ impl Watches {
 }
 
 /// The page's network accounting, armed at attach: the request
-/// lifecycle channels and the request ids currently in flight.
+/// lifecycle in the order it happened, and the requests in flight.
 pub(crate) struct NetWatch {
-    sent: Receiver<Event>,
-    done: Receiver<Event>,
-    failed: Receiver<Event>,
-    inflight: BTreeSet<String>,
+    events: Receiver<Event>,
+    /// Each request's address by its id.
+    inflight: BTreeMap<String, InFlight>,
+    /// Requests whose end came before their start.
+    ended: BTreeSet<String>,
+    /// The address asked for last.
+    last: String,
 }
 
 impl GuardEvent {
@@ -143,41 +151,38 @@ impl CdpPage {
     /// Fold every network event since the last drain into the in-flight
     /// set: a request already in flight when a wait begins is never
     /// invisible. Other pages' events share the broadcast and are not
-    /// this page's accounting.
-    fn track_network(&mut self) {
+    /// this page's accounting. The answer is the most that were in flight
+    /// at once since then: a request that came and went between two looks
+    /// counts too.
+    fn track_network(&mut self) -> usize {
         let Some(net) = self.net.as_mut() else {
-            return;
+            return 0;
         };
         let mine = self
             .session
             .as_ref()
             .map(|session| session.session_id.clone());
-        for inbox in [&net.sent, &net.done, &net.failed] {
-            while let Ok(event) = inbox.try_recv() {
-                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                    && theirs != mine
-                {
-                    continue;
-                }
-                track(&mut net.inflight, &event);
+        let mut most = net.inflight.len();
+        while let Ok(event) = net.events.try_recv() {
+            if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
+                && theirs != mine
+            {
+                continue;
             }
+            most = most.max(net.track(&event));
         }
+        most
     }
 
     /// Every guard observation since the last drain. The channels end
     /// with the transport; the next protocol call names a browser that
     /// is gone, so a drained channel here is never an error of its own.
     pub(crate) fn drain_guards(&mut self) -> Vec<GuardEvent> {
-        let mine = self
-            .session
-            .as_ref()
-            .map(|session| session.session_id.clone());
+        let mine = self.session.clone();
         let mut events = Vec::new();
         for inbox in &self.watch {
             while let Ok(event) = inbox.try_recv() {
-                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                    && theirs != mine
-                {
+                if mine.as_ref().is_some_and(|page| !page.hears(&event)) {
                     continue;
                 }
                 if let Some(observed) = guard_event(&event) {
@@ -185,8 +190,21 @@ impl CdpPage {
                 }
             }
         }
+        // A page the run has left, and may come back to, still raises.
+        for page in self.parked() {
+            for event in page.watch.iter().flat_map(Receiver::try_iter) {
+                if event.session_id.is_some() && page.session.hears(&event) {
+                    events.extend(guard_event(&event));
+                }
+            }
+        }
         events.extend(self.drain_stray_popups());
         events
+    }
+
+    /// Every page the run holds open but does not stand on.
+    fn parked(&self) -> impl Iterator<Item = &crate::context::Parked> {
+        self.contexts.iter().flat_map(|context| &context.parked)
     }
 
     /// Every request URL the page started since the last drain, for the
@@ -200,10 +218,7 @@ impl CdpPage {
                 "Network.enable at attach: {why}"
             ))));
         }
-        let mine = self
-            .session
-            .as_ref()
-            .map(|session| session.session_id.clone());
+        let mine = self.session.clone();
         let Some(inbox) = self.requests.as_ref() else {
             // No target attached, no request: a run that never opened a
             // page cannot have leaked from one.
@@ -211,9 +226,9 @@ impl CdpPage {
         };
         let mut urls = Vec::new();
         while let Ok(event) = inbox.try_recv() {
-            if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                && theirs != mine
-            {
+            let ours = mine.as_ref().is_none_or(|page| page.hears(&event))
+                || self.parked().any(|page| page.session.hears(&event));
+            if !ours {
                 continue;
             }
             if event.params.get("redirectResponse").is_some() {
@@ -230,16 +245,11 @@ impl CdpPage {
     /// console line buffer. Like the guards, the channels end with the
     /// transport; a drained channel is never an error of its own.
     pub(crate) fn drain_console(&mut self) {
-        let mine = self
-            .session
-            .as_ref()
-            .map(|session| session.session_id.clone());
+        let mine = self.session.clone();
         let mut lines = Vec::new();
         for inbox in &self.console {
             while let Ok(event) = inbox.try_recv() {
-                if let (Some(mine), Some(theirs)) = (&mine, event.session_id.as_deref())
-                    && theirs != mine
-                {
+                if mine.as_ref().is_some_and(|page| !page.hears(&event)) {
                     continue;
                 }
                 if let Some(line) = console_line(&event) {
@@ -270,7 +280,18 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let read = self.state_probe(target)?;
+            let mut read = self.state_probe(target)?;
+            // A custom element's `disabled` is its page's.
+            if read.get("cu").and_then(Json::as_u64) == Some(1)
+                && matches!(state, ElementState::Enabled | ElementState::Disabled)
+            {
+                let own = "return JSON.stringify({en:e.disabled===true?0:1});";
+                match self.reread(|page| page.act_in_page(target, own)) {
+                    Ok(told) => read["en"] = told["en"].clone(),
+                    Err(PageError::LocatorZero(_)) => read = json!({ "z": 1 }),
+                    Err(other) => return Err(other),
+                }
+            }
             // Ambiguity errors at once: a locator that matches several
             // never waits its bound out, and never silently picks one.
             // `amb`, not `a` — the state body's own `a` is attached.
@@ -297,7 +318,7 @@ impl CdpPage {
     /// `wait <target> stable`: the bounding box unchanged across two
     /// samples a frame window apart. Real geometry, so full only.
     fn wait_stable(&mut self, target: &str, timeout: Duration) -> Result<u64, PageError> {
-        let body = "const r=e.getBoundingClientRect();\
+        let body = "const r=M(e,'getBoundingClientRect');\
              return JSON.stringify({x:r.x,y:r.y,w:r.width,h:r.height,n:n});";
         let started = Instant::now();
         let mut last = None;
@@ -305,7 +326,7 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let sample = self.act_eval(target, body)?;
+            let sample = self.reread(|page| page.act_eval(target, body))?;
             self.resolved(target, &sample)?;
             if let Some(before) = last.clone()
                 && sample == before
@@ -328,15 +349,16 @@ impl CdpPage {
     /// The cascade and input and focus facts of one element: the body
     /// every state probe runs, over the bound `e` — document-free, so
     /// the css floor's script and the AX read share it verbatim.
-    const STATE_BODY: &'static str = "const cs=e.ownerDocument.defaultView.getComputedStyle(e);\
-             let v=e.isConnected&&cs.display!=='none'\
+    const STATE_BODY: &'static str = "const w=P(e,'ownerDocument').defaultView,on=P(e,'isConnected'),cs=w.getComputedStyle(e);\
+             let v=on&&cs.display!=='none'\
              &&cs.visibility!=='hidden'&&cs.visibility!=='collapse';\
-             for(let p=e.parentElement;v&&p;p=p.parentElement){\
-             const s=e.ownerDocument.defaultView.getComputedStyle(p);\
+             for(let p=P(e,'parentElement');v&&p;p=P(p,'parentElement')){\
+             const s=w.getComputedStyle(p);\
              if(s.display==='none'||s.visibility==='hidden'||s.visibility==='collapse'){v=false;break;}}\
-             return JSON.stringify({a:e.isConnected?1:0,v:v?1:0,\
-             en:e.disabled===false||e.disabled===undefined?1:0,\
-             f:e.ownerDocument.activeElement===e?1:0});";
+             return JSON.stringify({a:on?1:0,v:v?1:0,\
+             en:M(e,'matches',':disabled')||e.disabled===true?0:1,\
+             cu:C(e)&&!M(e,'matches',':disabled')?1:0,\
+             f:P(e,'ownerDocument').activeElement===e?1:0});";
 
     /// The one-shot state probe of an element: its match, then the
     /// cascade and the input and focus facts. Zero and fewer-than-ordinal
@@ -379,7 +401,7 @@ impl CdpPage {
             };
         }
         let script = self.state_script(target)?;
-        self.evaluate_json(&script)
+        self.read_json(&script)
     }
 
     /// The floor's one-shot state probe script, over the current
@@ -391,7 +413,7 @@ impl CdpPage {
             "(function(){{const D={doc};const l=D.querySelectorAll({selector});\
              if(!{plain}&&l.length>1)return JSON.stringify({{amb:1,n:l.length}});\
              if(l.length<{at})return JSON.stringify({{z:1}});\
-             const e=l[{index}];{body}}})()",
+             const e=l[{index}];{OWN}{body}}})()",
             doc = self.doc_expr(),
             plain = ordinal.is_some(),
             index = at - 1,
@@ -423,13 +445,16 @@ impl CdpPage {
         let quiet = Duration::from_millis(quiet_ms);
         let started = Instant::now();
         let mut quiet_since = Instant::now();
+        // What was asked for before the wait does not keep it.
+        self.track_network();
+        if let Some(net) = self.net.as_mut() {
+            net.last.clear();
+        }
         loop {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            self.track_network();
-            let inflight = self.net.as_ref().map(|net| net.inflight.len()).unwrap_or(0);
-            if inflight <= max_inflight as usize {
+            if self.track_network() <= max_inflight as usize {
                 if quiet_since.elapsed() >= quiet {
                     return Ok(elapsed_ms(started));
                 }
@@ -437,8 +462,14 @@ impl CdpPage {
                 quiet_since = Instant::now();
             }
             if started.elapsed() >= timeout {
+                let mut why = self.net.as_ref().map_or_else(String::new, |net| {
+                    net.busy(|url| self.driver.transport().brief(url))
+                });
+                if why.is_empty() && quiet >= timeout {
+                    why = " (its time is up before the quiet window can end)".to_owned();
+                }
                 return Err(PageError::TimedOut(
-                    "network idle".to_owned(),
+                    format!("network idle{why}"),
                     timeout.as_millis() as u64,
                 ));
             }
@@ -487,7 +518,7 @@ impl CdpPage {
                 1,
                 "if(!document.getAnimations)return JSON.stringify({s:1,n:0});\
                  let a=document.getAnimations()\
-                 .filter(function(x){return x.effect&&x.effect.target&&e.contains(x.effect.target);});\
+                 .filter(function(x){return x.effect&&x.effect.target&&M(e,'contains',x.effect.target);});\
                  const s=a.every(function(x){const p=x.playState;return p==='finished'||p==='idle';});\
                  return JSON.stringify({s:s?1:0,n:a.length});",
             );
@@ -502,13 +533,13 @@ impl CdpPage {
             None => "const W=null;".to_owned(),
         };
         let script = format!(
-            "(function(){{{scope}if(!document.getAnimations)return JSON.stringify({{s:1,n:0}});\
+            "(function(){{{OWN}{scope}if(!document.getAnimations)return JSON.stringify({{s:1,n:0}});\
              let a=document.getAnimations();\
-             if(W)a=a.filter(function(x){{return x.effect&&x.effect.target&&W.contains(x.effect.target);}});\
+             if(W)a=a.filter(function(x){{return x.effect&&x.effect.target&&M(W,'contains',x.effect.target);}});\
              const s=a.every(function(x){{const p=x.playState;return p==='finished'||p==='idle';}});\
              return JSON.stringify({{s:s?1:0,n:a.length}});}})()"
         );
-        self.evaluate_json(&script)
+        self.read_json(&script)
     }
 
     /// `wait-fonts`: the document's FontFaceSet reports `loaded`. A
@@ -521,7 +552,7 @@ impl CdpPage {
             if self.cancel.tripped() {
                 return Err(PageError::Cancelled);
             }
-            let read = self.evaluate_json(
+            let read = self.read_json(
                 "(function(){if(!document.fonts)return JSON.stringify({s:1});\
                  return JSON.stringify({s:document.fonts.status==='loaded'?1:0});})()",
             )?;
@@ -570,21 +601,68 @@ fn state_spelling(state: ElementState) -> &'static str {
     }
 }
 
-/// One network event's effect on the in-flight set.
-fn track(inflight: &mut BTreeSet<String>, event: &Event) {
-    let id = event
-        .params
-        .get("requestId")
-        .and_then(Json::as_str)
-        .map(str::to_owned);
-    match (event.method.as_str(), id) {
-        ("Network.requestWillBeSent", Some(id)) => {
-            inflight.insert(id);
+/// A request that is not answered yet.
+struct InFlight {
+    url: String,
+    /// The frame it is the document of.
+    document_of: Option<String>,
+}
+
+impl NetWatch {
+    /// One event's effect, answered as how many requests were in flight
+    /// with it.
+    fn track(&mut self, event: &Event) -> usize {
+        let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+        // A frame that turned out to be of another site loads on in a
+        // process of its own, where the page's session hears no end.
+        if event.method == "Page.frameDetached" {
+            let frame = said("/frameId");
+            self.inflight.retain(|_, asked| {
+                asked.document_of.is_none() || asked.document_of.as_deref() != frame
+            });
+            return self.inflight.len();
         }
-        ("Network.loadingFinished", Some(id)) | ("Network.loadingFailed", Some(id)) => {
-            inflight.remove(&id);
+        let Some(id) = event.params.get("requestId").and_then(Json::as_str) else {
+            return self.inflight.len();
+        };
+        if event.method != "Network.requestWillBeSent" {
+            if self.inflight.remove(id).is_none() {
+                self.ended.insert(id.to_owned());
+            }
+            return self.inflight.len();
         }
-        _ => {}
+        let url = said("/request/url").unwrap_or_default();
+        // The page holds what a `data:` address names: nothing is asked
+        // for. A worker's script, which belongs to no document, ends in the
+        // worker's session alone.
+        let worker = said("/type") == Some("Script") && said("/loaderId") == Some("");
+        if url.starts_with("data:") || worker {
+            self.ended.remove(id);
+            return self.inflight.len();
+        }
+        self.last = url.to_owned();
+        if self.ended.remove(id) {
+            return self.inflight.len() + 1;
+        }
+        let document = said("/type") == Some("Document");
+        let asked = InFlight {
+            url: self.last.clone(),
+            document_of: said("/frameId").filter(|_| document).map(str::to_owned),
+        };
+        self.inflight.insert(id.to_owned(), asked);
+        self.inflight.len()
+    }
+
+    /// What kept the page from going idle, as a clause.
+    fn busy(&self, brief: impl Fn(&str) -> String) -> String {
+        match self.inflight.values().next() {
+            Some(InFlight { url, .. }) => {
+                let open = self.inflight.len();
+                format!(" ({open} still open, {} among them)", brief(url))
+            }
+            None if self.last.is_empty() => String::new(),
+            None => format!(" (the page kept asking, last for {})", brief(&self.last)),
+        }
     }
 }
 
@@ -629,7 +707,21 @@ fn console_line(event: &Event) -> Option<(String, String)> {
                 _ => "log",
             }
             .to_owned();
-            Some((level, text_of(entry.get("text").unwrap_or(&Json::Null))))
+            let mut text = text_of(entry.get("text").unwrap_or(&Json::Null));
+            // A worker says the same itself, but for what it throws.
+            if entry.get("source").and_then(Json::as_str) == Some("worker")
+                && !text.starts_with("Uncaught")
+            {
+                return None;
+            }
+            // "Failed to load resource" does not say which.
+            if entry.get("source").and_then(Json::as_str) == Some("network")
+                && let Some(url) = entry.get("url").and_then(Json::as_str)
+                && !text.contains(url)
+            {
+                text = format!("{text}: {url}");
+            }
+            Some((level, text))
         }
         _ => None,
     }

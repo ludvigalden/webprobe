@@ -44,7 +44,8 @@ works with any level. Both come from the command line only.
 
   A FAIL or error line carries its code, the actual and expected
   operands and any artifact paths inline, so one read of stdout
-  replaces a diagnosis round. The summary object carries the exit code,
+  replaces a diagnosis round. The summary object carries the exit code
+  (`code`; a named cause, `run-timeout` say, is `reason_code`),
   the check counts, one entry per failing step (with its expected and
   actual operands and artifacts), the run and queue durations, and the
   artifact paths. Queue, lease and other note lines go to stderr, so
@@ -57,8 +58,8 @@ works with any level. Both come from the command line only.
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `quiet`           | the verdict and every FAIL and error                                                                                                                            |
 | `steps` (default) | quiet, plus every reporting step (checks, captures, `print`, screenshots, warnings), branch and loop boundaries, the resolved class, and queue and lease events |
-| `trace`           | steps, plus every step record (successful actions, waits with durations), locator match counts and network events                                               |
-| `debug`           | trace, plus the page console, browser protocol traffic and driver internals                                                                                     |
+| `trace`           | steps, plus every step record (successful actions, waits with durations)                                                                                        |
+| `debug`           | the same as `trace` today; read the page's console with a `console` step and its requests with `har`                                                            |
 
 The run directory always receives the `trace` event set and the final
 `result.json`, whatever the level, so a `quiet` run still leaves full
@@ -151,7 +152,8 @@ carries `kind`, `path`, `rel`, `sha256`, `bytes` and, where known,
 `media_type`; a `download` artifact adds `url` and `suggested_name`
 (null on the light class, which gets no download events). `webprobe
 diff` compares saved captures by sha256 and prints
-`capture sha256 A -> B` for a changed one.
+`capture sha256 A -> B` for a changed one, and `file sha256 A -> B` for a
+screenshot, a download or a cookie jar whose bytes changed.
 
 ## `show=`
 
@@ -246,7 +248,12 @@ Secret values are captures marked `secret=#true`, secret params and
 `let` bindings, `env` reads, provider results marked secret, and every
 value derived from one. All output passes through one funnel that
 redacts secrets before encoding, so redaction holds in every encoding,
-at every level, and in every text artifact. Redacted values print as
+at every level, and in every text artifact. It knows a value as it is
+written, in base64 of its own, percent-encoded or sent by a form as an
+address holds it, and with the usual escapes of HTML, of JSON or of a
+quoted string. What changes a value in another way (reverses, hashes or
+cuts it, encodes it twice or together with other text, as `Basic`
+credentials are) shows what no redaction can know. Redacted values print as
 `«secret:<name>»`; comparisons on secrets run on the real values and
 print redacted operands. There is no flag that reveals them. A secret
 shorter than 4 bytes is refused rather than redacted (see

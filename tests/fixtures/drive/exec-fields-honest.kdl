@@ -1,0 +1,18 @@
+// A disabled fieldset disables what is in it, a field is cleared by an
+// empty text, and half an emoji on the page reads as the sign it is
+// drawn as.
+probe "fields-honest" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait "css=#within" disabled
+        fill "css=#name" ""
+        value "css=#name" as=name
+        expect "${name}" eq ""
+        text "css=#cut" as=cut
+        expect "${cut}" eq "Great \u{fffd}!"
+        expect "1000" eq 0x3e8
+        expect "1000" eq 1_000
+    }
+}

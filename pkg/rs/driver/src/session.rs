@@ -2,9 +2,11 @@
 //! domains enabled by name, its commands wrapped in the session id
 //! (flat demux over one websocket).
 
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::hash::{BuildHasher as _, RandomState};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use webprobe_lease::Class;
@@ -20,6 +22,9 @@ use crate::transport::Transport;
 /// The per-call deadline every session command carries unless its
 /// caller names another.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the accessibility inventory may take: it names every node of
+/// the document, some seconds for a table of ten thousand rows.
+const INVENTORY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One attached target's session.
 #[derive(Clone)]
@@ -31,6 +36,44 @@ pub struct Session {
     pub target_id: TargetId,
     /// Whether a router already answers the session's paused requests.
     routed: Arc<AtomicBool>,
+    /// The world of webprobe's own scripts in the document that stands.
+    world: Arc<World>,
+    /// The sessions of the page's frames of other sites and of its
+    /// workers, which the browser runs apart from it.
+    pub(crate) kin: Arc<Mutex<BTreeSet<String>>>,
+    /// Those of them that are frames, and what each is given.
+    pub(crate) frames: Arc<Mutex<Frames>>,
+}
+
+/// The name of the world webprobe's own scripts run in: it shares the
+/// page's document and none of its globals, so a page that replaces
+/// `JSON.stringify` or `querySelector` decides nothing a script here
+/// answers.
+pub(crate) const WORLD: &str = "webprobe";
+
+/// How often a script is sent again whose world went with its document
+/// before it ran.
+const WORLD_TRIES: usize = 5;
+/// The pause before it is, longer each time.
+const WORLD_PAUSE: Duration = Duration::from_millis(10);
+
+/// The frames of other sites a page holds, and the commands of the page
+/// that reach a frame only on a session of its own, in the order sent.
+#[derive(Default)]
+pub(crate) struct Frames {
+    pub(crate) setup: Vec<(&'static str, Value)>,
+    pub(crate) sessions: BTreeSet<String>,
+}
+
+struct World {
+    /// The execution context, until its document goes.
+    context: Mutex<Option<i64>>,
+    /// The mark the world carries, and what it says. A browser may give a
+    /// later document's context the number of one that is gone: a script
+    /// that does not find the mark is in another world and runs nothing. A
+    /// page could answer any name, but does not know what to say.
+    mark: String,
+    says: String,
 }
 
 impl Session {
@@ -40,6 +83,16 @@ impl Session {
             session_id,
             target_id,
             routed: Arc::new(AtomicBool::new(false)),
+            kin: Arc::default(),
+            frames: Arc::default(),
+            world: Arc::new(World {
+                context: Mutex::new(None),
+                mark: format!("webprobe-{}", crate::netcount::own_token()),
+                says: format!(
+                    "{:x}",
+                    RandomState::new().hash_one(crate::netcount::own_token())
+                ),
+            }),
         }
     }
 
@@ -47,6 +100,53 @@ impl Session {
     /// `false` for every later one, whichever clone it asks through.
     pub(crate) fn take_router_seat(&self) -> bool {
         !self.routed.swap(true, Ordering::AcqRel)
+    }
+
+    /// Give a command of the page to its frames of other sites too: those
+    /// that stand, and each that comes. A frame a command fails on is gone,
+    /// or shares its process with one that has it.
+    pub(crate) fn give(&self, method: &'static str, params: &Value) {
+        let mut frames = self.frames.lock().unwrap();
+        if frames.setup.is_empty() {
+            // Scripts of a document run where its page domain is on.
+            frames.setup.push(("Page.enable", json!({})));
+        }
+        // A script adds to those before it, any other command replaces.
+        if method != "Page.addScriptToEvaluateOnNewDocument" {
+            frames.setup.retain(|(given, _)| *given != method);
+        }
+        frames.setup.push((method, params.clone()));
+        for frame in &frames.sessions {
+            let _ = self.transport.send(method, params.clone(), Some(frame));
+        }
+    }
+
+    /// [`Session::call`], for the page's frames of other sites too.
+    pub(crate) fn call_all(&self, method: &'static str, params: Value) -> Result<Value, Error> {
+        self.give(method, &params);
+        self.call(method, params)
+    }
+
+    /// Answer a request that the page, or a frame of another site, waits
+    /// with, where it does.
+    pub(crate) fn answer(
+        &self,
+        event: &crate::transport::Event,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, Error> {
+        let from = event.session_id.as_deref().unwrap_or(&self.session_id);
+        self.transport
+            .call(method, params, Some(from), CALL_TIMEOUT)
+    }
+
+    /// Whether the page told of this event, itself or by a frame of another
+    /// site or a worker of its own.
+    pub(crate) fn hears(&self, event: &crate::transport::Event) -> bool {
+        event
+            .session_id
+            .as_deref()
+            .is_none_or(|from| from == self.session_id || self.kin.lock().unwrap().contains(from))
     }
 
     /// The transport the session's commands ride.
@@ -71,20 +171,149 @@ impl Session {
             .call(method, params, Some(&self.session_id), deadline)
     }
 
-    /// Evaluate an expression in the session, its value returned
+    /// The execution context of webprobe's own scripts in the document that
+    /// stands, made on first use.
+    pub(crate) fn world(&self, deadline: Duration) -> Result<i64, Error> {
+        let mut context = self.world.context.lock().unwrap();
+        if let Some(id) = *context {
+            return Ok(id);
+        }
+        let id = self.world_of(&self.target_id, deadline)?;
+        *context = Some(id);
+        Ok(id)
+    }
+
+    /// webprobe's own world in the document a frame holds now, marked.
+    fn world_of(&self, frame: &str, deadline: Duration) -> Result<i64, Error> {
+        let make = || {
+            let made = self.call_within(
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame, "worldName": WORLD }),
+                deadline,
+            )?;
+            made.get("executionContextId")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| Error::Protocol("the isolated world has no context".to_owned()))
+        };
+        let mut id = make()?;
+        for _ in 0..WORLD_TRIES {
+            let mark = format!(
+                "Object.defineProperty(this,{},{{value:{}}})&&1",
+                Value::from(self.world.mark.as_str()),
+                Value::from(self.world.says.as_str())
+            );
+            self.call_within(
+                "Runtime.evaluate",
+                json!({ "expression": mark, "contextId": id }),
+                deadline,
+            )?;
+            // A document has one world of the name: the same number again
+            // says the mark went to it, and to no page that came between.
+            let again = make()?;
+            if again == id {
+                break;
+            }
+            id = again;
+        }
+        Ok(id)
+    }
+
+    /// Whether a remote object lives in webprobe's own world.
+    pub(crate) fn is_ours(&self, object: &Value) -> Result<bool, Error> {
+        let asked = format!(
+            "function(){{return globalThis[{}]==={};}}",
+            Value::from(self.world.mark.as_str()),
+            Value::from(self.world.says.as_str())
+        );
+        let answer = self.call(
+            "Runtime.callFunctionOn",
+            json!({ "functionDeclaration": asked, "objectId": object, "returnByValue": true }),
+        )?;
+        Ok(answer.pointer("/result/value") == Some(&Value::Bool(true)))
+    }
+
+    /// Forget the world a document took with it.
+    pub(crate) fn leave_world(&self) {
+        *self.world.context.lock().unwrap() = None;
+    }
+
+    /// `Runtime.evaluate` in webprobe's own world. A script whose world was
+    /// gone before it ran is sent to the next document's; one that began
+    /// is never sent again.
+    pub(crate) fn evaluate_in_world(
+        &self,
+        params: Value,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
+        self.evaluate_in(None, params, deadline)
+    }
+
+    /// The same in the world of a frame inside the page, or of the page.
+    pub(crate) fn evaluate_in(
+        &self,
+        frame: Option<&str>,
+        mut params: Value,
+        deadline: Duration,
+    ) -> Result<Value, Error> {
+        let until = Instant::now() + deadline;
+        let mark = Value::from(self.world.mark.as_str());
+        let says = Value::from(self.world.says.as_str());
+        let script = params["expression"].as_str().unwrap_or_default();
+        let script = script.trim_end().trim_end_matches(';');
+        params["expression"] = json!(format!("this[{mark}]==={says}?({script}\n):{mark}"));
+        let mut tried = 0;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            tried += 1;
+            let world = match frame {
+                Some(frame) => self.world_of(frame, left),
+                None => self.world(left),
+            };
+            let answer = world.and_then(|id| {
+                params["contextId"] = json!(id);
+                self.call_within("Runtime.evaluate", params.clone(), left)
+            });
+            let elsewhere = match &answer {
+                Ok(answer) => answer.pointer("/result/value") == Some(&mark),
+                Err(Error::Protocol(why)) => {
+                    why.contains("Cannot find context") || why.contains("No frame")
+                }
+                Err(_) => false,
+            };
+            if !elsewhere {
+                return answer;
+            }
+            self.leave_world();
+            if tried >= WORLD_TRIES {
+                return answer.and(Err(Error::Protocol(
+                    "Cannot find context with specified id".to_owned(),
+                )));
+            }
+            std::thread::sleep(WORLD_PAUSE * tried as u32);
+        }
+    }
+
+    /// Evaluate an expression in webprobe's own world, its value returned
     /// by-value when there is one.
+    pub(crate) fn read(&self, expression: &str) -> Result<Value, Error> {
+        Ok(self.outcome(expression)?.unwrap_or(Value::Null))
+    }
+
+    /// The same, with what the expression threw where it threw.
+    pub(crate) fn outcome(&self, expression: &str) -> Result<Result<Value, String>, Error> {
+        let params = json!({ "expression": expression, "returnByValue": true });
+        value_of(&self.evaluate_in_world(params, CALL_TIMEOUT)?)
+    }
+
+    /// Evaluate an expression in the page's own world, which the page
+    /// governs: for what only the page's scripts know.
     pub fn evaluate(&self, expression: &str) -> Result<Value, Error> {
         let params = EvaluateParams {
             expression: expression.to_owned(),
             return_by_value: Some(true),
             ..EvaluateParams::default()
         };
-        let returned = self.command(&params)?;
-        Ok(returned
-            .get("result")
-            .and_then(|result| result.get("value"))
-            .cloned()
-            .unwrap_or(Value::Null))
+        Ok(value_of(&self.command(&params)?)?.unwrap_or(Value::Null))
     }
 
     /// Send a typed command and return its decoded result object.
@@ -119,7 +348,11 @@ impl Session {
             .pointer("/root/nodeId")
             .cloned()
             .ok_or_else(|| Error::Protocol("DOM.getDocument named no root node".to_owned()))?;
-        let answered = self.call("Accessibility.queryAXTree", json!({ "nodeId": root }))?;
+        let answered = self.call_within(
+            "Accessibility.queryAXTree",
+            json!({ "nodeId": root }),
+            INVENTORY_TIMEOUT,
+        )?;
         let nodes = answered
             .get("nodes")
             .cloned()
@@ -132,6 +365,46 @@ impl Session {
     pub fn subscribe(&self, method: &str) -> std::sync::mpsc::Receiver<crate::transport::Event> {
         self.transport.subscribe(method)
     }
+}
+
+/// An evaluation's value, or what it threw; a selector the browser refused
+/// is an error of its own.
+fn value_of(returned: &Value) -> Result<Result<Value, String>, Error> {
+    // The page's own scripts throw a SyntaxError too, from a getter a
+    // read calls: only the browser's words for a selector count.
+    let thrown = returned
+        .pointer("/exceptionDetails/exception")
+        .filter(|thrown| thrown.get("className").and_then(Value::as_str) == Some("DOMException"))
+        .and_then(|thrown| thrown.get("description").and_then(Value::as_str))
+        .and_then(|thrown| thrown.strip_prefix("SyntaxError: "))
+        .filter(|thrown| {
+            thrown.contains("is not a valid selector")
+                || thrown.starts_with("The string did not match the expected pattern")
+        });
+    if let Some(thrown) = thrown {
+        let first = thrown.lines().next().unwrap_or_default();
+        return Err(Error::Selector(first.to_owned()));
+    }
+    if let Some(threw) = threw(returned) {
+        return Ok(Err(threw));
+    }
+    Ok(Ok(returned
+        .get("result")
+        .and_then(|result| result.get("value"))
+        .cloned()
+        .unwrap_or(Value::Null)))
+}
+
+/// What a script threw, in the engine's words, from an evaluation's answer.
+pub(crate) fn threw(answer: &Value) -> Option<String> {
+    let details = answer.get("exceptionDetails")?;
+    let said = details
+        .pointer("/exception/description")
+        .or_else(|| details.pointer("/exception/value"))
+        .or_else(|| details.get("text"))
+        .and_then(Value::as_str)
+        .unwrap_or("an unnamed exception");
+    Some(said.lines().next().unwrap_or_default().to_owned())
 }
 
 /// Create a target at `url` inside `context` (a browser context id) and
@@ -188,9 +461,7 @@ pub(crate) fn attach_existing(
         Class::Light => &["Runtime.enable", "Page.enable"],
         _ => &["Runtime.enable", "Page.enable", "Log.enable"],
     };
-    if class != Class::Light {
-        answer_dialogs(&session);
-    }
+    answer_dialogs(&session, class != Class::Light);
     for method in enables {
         session.call(method, json!({}))?;
     }
@@ -199,9 +470,10 @@ pub(crate) fn attach_existing(
 
 /// Answer the page's dialogs, which hold it still until someone does:
 /// an `alert` and the question before leaving a page are accepted, a
-/// `confirm` and a `prompt` cancelled, as the light class does. One
-/// thread answers for every page of the connection and ends with it.
-pub(crate) fn answer_dialogs(session: &Session) {
+/// `confirm` and a `prompt` cancelled, as the light class does by itself
+/// (`answer` false: its dialogs are only heard). One thread answers for
+/// every page of the connection and ends with it.
+pub(crate) fn answer_dialogs(session: &Session, answer: bool) {
     let transport = session.transport().clone();
     if !transport.keep(&session.session_id) {
         return;
@@ -214,6 +486,16 @@ pub(crate) fn answer_dialogs(session: &Session) {
             };
             let kind = event.params.get("type").and_then(Value::as_str);
             let accept = matches!(kind, Some("alert" | "beforeunload"));
+            if !accept {
+                let asked = event.params.get("message").and_then(Value::as_str);
+                let asked = transport.brief(asked.unwrap_or_default());
+                let kind = kind.unwrap_or_default();
+                let clause = format!("; the page asked {kind} {asked:?} and was told no");
+                transport.refuse(page, clause);
+            }
+            if !answer {
+                continue;
+            }
             let _ = transport.call(
                 "Page.handleJavaScriptDialog",
                 json!({ "accept": accept }),

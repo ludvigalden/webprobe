@@ -1,0 +1,11 @@
+// What a script of the page throws as it is read is the page's fault, not
+// the locator's, and not the browser's.
+probe "page-threw" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        value "css=#sour" as=sour
+        expect "${sour}" eq "sweet"
+    }
+}

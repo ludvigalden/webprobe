@@ -1,0 +1,10 @@
+// A silent page is not said to have asked for anything.
+probe "idle-short" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        wait-network-idle quiet-ms=900 timeout-ms=500
+        expect "1" eq 1
+    }
+}

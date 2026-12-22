@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>reach</title>
+<style>
+  html { scroll-behavior: smooth; }
+  #sheet { position: fixed; top: 40px; left: 300px; width: 200px; }
+  #sheet div { height: 3000px; }
+  #strip { width: 200px; overflow: auto; scroll-behavior: smooth; }
+  #strip div { width: 4000px; text-align: right; }
+</style>
+<pre id="log"></pre>
+<script>
+  const log = document.getElementById("log");
+</script>
+<button id="ask" onclick="log.textContent += confirm('Delete it?') + ';'">Delete</button>
+<button id="space" onclick="log.textContent += 'cart;'">Add&nbsp;to&nbsp;cart</button>
+<label>Date <input id="day" type="date" /></label>
+<label>Sort <select><option>Name</option><option>Date</option></select></label>
+<input id="file" type="file" />
+<a id="save" href="data:text/plain,hello" download="résumé.txt">Save</a>
+<iframe id="other" sandbox src="/panel.html" width="100" height="40"></iframe>
+<div id="sheet"><div>long</div><button id="far" onclick="log.textContent += 'far;'">Save it</button></div>
+<div id="strip"><div><button id="last" onclick="log.textContent += 'last;'">Last</button></div></div>
+<div style="height: 6000px"></div>
+<button id="low" onclick="log.textContent += 'low;'">Low</button>
+<div style="height: 2000px"></div>

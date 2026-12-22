@@ -1,0 +1,10 @@
+// A wait for a url that never comes says which one it met.
+probe "wait-url-late" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/here"
+        wait-url contains "/there" timeout-ms=300
+        expect "1" eq 1
+    }
+}

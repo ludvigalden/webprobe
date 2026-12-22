@@ -1,0 +1,12 @@
+change guard-last-step {
+    summary "A guard judges what the last step of a page raised"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "89c99254b4c932da9f6b6ade190df6b785d1b97e"
+    detail """
+        An error, a console error or an outside request that a page's last click or \
+        `goto` brought about was dropped with the page, and the run passed. Such a run \
+        now ends 1.
+        """
+}

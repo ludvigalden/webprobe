@@ -1,0 +1,29 @@
+// A page that scrolls smoothly, and names beyond ASCII: an action still
+// meets its element, and a file keeps its name.
+probe "reach" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#low"
+        click "css=#last"
+        click "role=button[name=\"Add to cart\"]"
+        text "css=#log" as=log
+        expect "${log}" eq "low;last;cart;"
+        scroll to=bottom
+        eval "String(scrollY>7000)" reason="where the page stands" as=down
+        expect "${down}" eq "true"
+        scroll to=top
+        eval "String(scrollY)" reason="where the page stands" as=up
+        expect "${up}" eq "0"
+        attr "label=Date" "id" as=day
+        expect "${day}" eq "day"
+        upload "css=#file" "tests/fixtures/drive/é.txt"
+        value "css=#file" as=file
+        expect "${file}" contains "é.txt"
+        download as=saved show=path {
+            click "css=#save"
+        }
+        expect "${saved}" contains "résumé.txt"
+    }
+}

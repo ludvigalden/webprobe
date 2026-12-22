@@ -1,0 +1,12 @@
+change page-throw-is-the-pages {
+    summary "What the page throws as it is read ends as `eval-failed`"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "0642206aeab64d8185e97b61721ee9c9ddff339c"
+    detail """
+        It ended the run as an infrastructure failure. A click also aims at the parts \
+        of an element without a box of its own, and says when another element around \
+        it got the click.
+        """
+}

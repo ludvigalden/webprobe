@@ -1,0 +1,11 @@
+change file-names-in-utf8 {
+    summary "An `upload` or `download` keeps a file name that is not ASCII"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "e9419ac1c30afd6666f3edab78994cbd30d613be"
+    detail """
+        The browser ran without a character set: such a file was not attached on \
+        chromium, and a download was saved as `download`.
+        """
+}

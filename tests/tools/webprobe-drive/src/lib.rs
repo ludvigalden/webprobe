@@ -855,6 +855,10 @@ fn drive(
                 // A chromium the case starts itself, played as a
                 // person's (attach.rs).
                 "attach-run" => attach::run(binary, &browser, &dir),
+                "attach-file-slow" => attach::file_slow(binary, &browser, &dir),
+                "attach-files-late" => attach::files_late(binary, &browser, &dir),
+                "attach-files" => attach::files(binary, &browser, &dir),
+                "attach-cookie-names" => attach::cookie_names(binary, &browser, &dir),
                 "attach-signal" => attach::interrupted(binary, &browser, &dir),
                 "attach-session" => attach::session(binary, &browser, &dir),
                 "attach-left" => attach::left(binary, &browser, &dir),
@@ -1194,6 +1198,7 @@ impl Page {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = thread::spawn(move || {
+            let mut spent = false;
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
@@ -1228,8 +1233,39 @@ impl Page {
                             }
                             continue;
                         }
+                        // A page the server never sends whole.
+                        if target == "/cut" {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                                  Content-Length: 9000\r\nConnection: close\r\n\r\n\
+                                  <title>cut</title>",
+                            );
+                            continue;
+                        }
+                        // A part of a page that takes its time, while the
+                        // rest is served.
+                        if let Some(ms) = target.strip_prefix("/pause/") {
+                            let pause = Duration::from_millis(ms.parse().unwrap_or(0));
+                            thread::spawn(move || {
+                                thread::sleep(pause);
+                                let _ = stream.write_all(
+                                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\
+                                      Connection: close\r\n\r\n",
+                                );
+                            });
+                            continue;
+                        }
+                        // A page a click opens, slower than the next step.
+                        if target.starts_with("/late") {
+                            thread::sleep(Duration::from_millis(400));
+                        }
                         let status = if turned("error") {
                             "500 Internal Server Error"
+                        } else if target == "/once" && std::mem::replace(&mut spent, true) {
+                            // A link that works once, as one to sign in.
+                            "410 Gone"
+                        } else if target == "/empty" {
+                            "204 No Content"
                         } else {
                             "200 OK"
                         };
@@ -1853,7 +1889,9 @@ fn journey(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(), String>
     let driven = (|| -> Result<(), String> {
         let mut driver = connect(&grant, browser, &home).map_err(|e| e.to_string())?;
         let endpoint = driver.url.clone();
-        let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
+        let session = driver
+            .attach("about:blank", None)
+            .map_err(|e| e.to_string())?;
         load(&session, &page.url)?;
         let marker = session
             .evaluate("window.__webprobeMarker")
@@ -5161,6 +5199,11 @@ fn diff_case(
             ));
         }
     }
+    if stdout.contains("kept.txt") {
+        return Err(format!(
+            "the same file kept in each run's own directory reads as a difference: {stdout:?}"
+        ));
+    }
     if !stdout.contains("change page/") || !stdout.contains("→ FAIL") {
         return Err(format!(
             "the changed diff lacks its verdict-change line: {stdout:?}"
@@ -5395,7 +5438,9 @@ fn ax_cost(fixtures: &Path, dir: &Path, name: &str) -> Result<(), String> {
         )
         .and_then(|spawned| spawned.connect(who))
         .map_err(|e| e.to_string())?;
-        let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
+        let session = driver
+            .attach("about:blank", None)
+            .map_err(|e| e.to_string())?;
         load(&session, &page.url)?;
         // A cgroup v1 memory controller spells the same two reads
         // `memory.usage_in_bytes` and `memory.max_usage_in_bytes`.

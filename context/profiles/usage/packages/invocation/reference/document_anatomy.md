@@ -36,6 +36,27 @@ fragment accept-terms {
 }
 ```
 
+A fragment that needs a value takes it as an input, and what it captures
+is read under the name of the `include`:
+
+```kdl
+include auth.sign-in as=signed {
+    input user "${user}"
+}
+expect "${signed.greeting}" contains "${user}"
+```
+
+An `else` stands inside its `if`, after the steps of the other branch:
+
+```kdl
+if "${status}" eq "open" {
+    click "css=#order"
+    else {
+        print "closed"
+    }
+}
+```
+
 ## Header items
 
 | Item                                                  | Meaning                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -45,7 +66,7 @@ fragment accept-terms {
 | `root "<dir>"`                                        | the document root, when `--root` is not given                                                                                                                                                                                                                                                                                                                                                                |
 | `param <name> [<default>] [secret=#true]`             | a parameter the caller binds with `--set` or `--set-env`                                                                                                                                                                                                                                                                                                                                                                  |
 | `import "<path>" as=<alias>`                          | a fragment file, relative to the document root                                                                                                                                                                                                                                                                                                                                                               |
-| `timeout step-ms= run-ms=`                            | per-step and whole-run time limits; `step-ms` replaces the 30 s default of every browser, `http` and `fetch` step that sets no `timeout-ms` of its own (audit and provider steps keep their own bounds, and `eval` stays capped at 5 s); `run-ms` is armed when the run's lease is granted — the queue wait never consumes it — and its expiry ends the run `run-timeout` (exit 4)                           |
+| `timeout step-ms= run-ms=`                            | per-step and whole-run time limits; `step-ms` replaces the 30 s default of every browser, `http` and `fetch` step that sets no `timeout-ms` of its own (a `download` gives a file on its way longer; audit and provider steps keep their own bounds, and `eval` stays capped at 5 s); `run-ms` is armed when the run's lease is granted — the queue wait never consumes it — and its expiry ends the run `run-timeout` (exit 4)                           |
 | `wait-cap <ms> reason="…"`                            | raises the duration-wait cap from 1000 ms, to at most 5000 ms                                                                                                                                                                                                                                                                                                                                                |
 | `purpose extract reason="…"`                          | a document of captures, with a mandatory `reason=`: it needs at least one required capture site (a content read with `as=`, a `download`, a `screenshot as=`, an `http save-body=#true`, none `optional`; `console`, `stability`, `cookies` and `storage` never count) instead of a check, or vet refuses it `extract-no-capture`; `check` is the explicit default and needs no reason (see `exit_codes.md`) |
 | `forbid eval\|duration-waits\|optional`               | turns those constructs into refusals for this document                                                                                                                                                                                                                                                                                                                                                       |
@@ -56,6 +77,15 @@ fragment accept-terms {
 | `reserve memory-mib= cores=`                          | raises the lease reservation above the class default (never lowers it)                                                                                                                                                                                                                                                                                                                                       |
 | `serve "<dir>" as=<var>`                              | serves a static directory for the run on a port webprobe chooses                                                                                                                                                                                                                                                                                                                                             |
 | `serve command="<exe>" [health="<path>"] as=<var>`    | spawns an executable under the document root instead: env-cleared behind the provider allowlist, the derived port injected as `WEBPROBE_SERVE_PORT`, killed when the run ends; `health=` polls a path until it answers 2xx (bounded, the first-healthy duration recorded) — a command that dies or never turns healthy ends the run as infrastructure exit 4                                                 |
+
+`console=fail` trips on what the page writes with `console.error`. A
+script or picture that fails to load is the browser's own line and not
+the page's: the guard passes it over, and a `console` read holds it with
+its address on the full class. The light engine writes no such line. On
+the full class the guards and a `console` read hear the page's frames, of
+another site too, and its workers; on light, firefox and webkit only the
+page itself. No guard hears a shared or a service worker. A named page
+the run has left is heard until its context closes.
 
 `allow-hosts` names the only hosts a page of the run may send a
 request to: a host (`en.wikipedia.org`), a host with one more label
@@ -147,7 +177,15 @@ client-certificate and browser-profile forms: `client-cert`,
 `ignore-https-errors`; the pass-through opt-ins `identity` and `proxy`
 (below) are context options too. Teardown runs whatever the outcome.
 
+An anonymous `page` closes at its block's end. A `page "name"` stays open:
+a later `page "name"` in the same context comes back to it as it was left,
+whatever page was open between, until `close-page "name"` or the context's
+end.
+
 A jar can be carried between runs as a file under the document root.
+Inside a page `cookies` returns those the page's own address sends, or
+with `url=` that address's; once the page has closed, in its context
+block, it returns the context's whole jar.
 `cookies save="jar.json"` writes every cookie the read returns, with
 its domain, path, flags and expiry, to that file (mode 0600; its
 directory is created), and `load-cookies "jar.json"` writes each cookie
@@ -427,14 +465,20 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 
 `goto` returns when the page's `load` event fires and fails on an error
 status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
-so no later read ever answers an error page's content. That holds for
+so no later read ever answers an error page's content. `reload`, `back`
+and `forward` judge the document they land on the same way. A page that a
+`click`, a `press` or a sent form opens is not judged: check what it
+shows. The status rule holds for
 an error page with a body of its own, such as a site's styled 404 or a
 proxy's block page, as much as for an empty answer: the status of the
 document the navigation landed on is read after the load, and an
 http(s) document whose status cannot be observed fails the same way.
 
 `wait-network-idle quiet-ms=<ms>` holds once no request has been in
-flight for the quiet window. A live site often keeps one connection
+flight for the quiet window, however short; a page that asks again
+sooner than that, or whose script leaves an answer's body unread on
+full, never goes idle, and the reason names an address. What a frame of another site or a
+worker loads is not waited for. A live site often keeps one connection
 open for good — a long poll, an event stream, a presence socket — and
 then never goes idle; `max-inflight=<n>` lets that many requests stay
 open through the window (`wait-network-idle quiet-ms=800
@@ -444,7 +488,9 @@ where there is one.
 `scroll` moves its target, or the window when it names none. With
 `to=top` or `to=bottom` it moves the target's own content to that end;
 with `x=` and `y=` it scrolls the target by that many pixels (full
-only). A `scroll` that names a target and neither brings the target
+only). Light has no layout to scroll: the page hears no `scroll` event
+and a list that loads more loads nothing, which the run declares as
+`scroll-lazy-load-on-light`. A `scroll` that names a target and neither brings the target
 into view, centred where the page can scroll that far:
 
 ```kdl
@@ -505,7 +551,14 @@ requests whose whole URL the glob matches. `fulfill` answers with
 at most one of the two; `method=` limits the rule to one method. The
 latest rule that matches a request wins, so a later `route` for the
 same pattern replaces an earlier answer, and one page can step an
-endpoint through several mocked outcomes.
+endpoint through several mocked outcomes. A frame of another site is
+routed as the page is, and has its identity, its init scripts, its
+`emulate` and its service-worker stance too; only the context's
+`extra-headers`, which may carry a token, go no further than the frame's
+own document. What a context is given (`route`, `extra-headers`,
+`viewport`, `emulate text-zoom=`) holds for every page of it, those
+already open beside the current one too; the rest of `emulate` is the
+current page's own.
 
 `fetch <url> as=<var>` is for a caller that wants the file and not a
 reading: a GET whose body is streamed to the run tree as
@@ -548,13 +601,60 @@ address names it. A step down is another origin for the same reason and
 the further one that it would put what follows in the open.
 
 On the full class `click`, `check`, `uncheck`, `hover` and `tap` act at
-the middle of the element, scrolled into view first. An element that is
+the middle of the element, scrolled into view first; one without a box of
+its own (`display: contents`) at the first part inside it that has one. An
+element that is
 not laid out (`display: none`) has no such point, and the step ends as
-`hit-test-empty`. What lies there receives the pointer: where another
+`hit-test-empty`; so does one that lies outside the window and does not
+scroll into it, as the button of a fixed dialog taller than the window,
+which a larger `viewport` reaches. What lies there receives the pointer: where another
 element covers the target, the cover does, and a `click` that ends `ok`
 all the same names it (`div#banner lies over css=#save there and got the
 click`). On the light class the element itself gets the click. A disabled
-control ignores it: the step ends `ok` and says so.
+control ignores it: the step ends `ok` and says so. Where the page asks a
+`confirm` or a `prompt`, which is answered no, the step says that too.
+
+A `click`, `tap`, `check`, `uncheck`, `select` or `press` that opens
+another page in place of this one ends once that page's document is
+there, on the light class and chromium, so the next step reads the new
+page. It waits for what the action itself starts: a link, a sent form, a
+script that sets `location`. Where the server has not answered within the
+step's bound the action still ends `ok`, says so, and the next step meets
+the wait. Where the page first does something of its
+own, as a `fetch` before it moves on, wait for what the next page shows
+(`wait-url`, `wait-text`). On firefox and webkit always do.
+
+`wait-text <locator> <op> <expected>` and `wait-url <op> <expected>` take
+the operators of `expect`; a wait that runs out names what it saw last:
+
+```kdl
+wait-text "css=#status" contains "Saved" timeout-ms=5000
+wait-url contains "/orders/"
+```
+
+A `download` block holds the step that starts the file:
+
+```kdl
+download as=report show=path {
+    click "css=#export"
+}
+```
+
+The 30 second default is for a click that brings nothing: a file on its
+way is given all the time it takes, before the server answers and after. A
+`timeout-ms` on the `download`, or the header's `timeout step-ms`, is held
+to; so is one on a `goto` inside it, while one on a `click` bounds the
+click alone. On its way is a file that a link, a frame of the page or a
+tab it opened asked for, or that a script of the page began to fetch
+within a second of the step (a stream of events is none). A file a script
+fetches later needs a `timeout-ms`. Where a server never answers, or a tab it opened stays
+empty, only `timeout-ms`, `run-ms` or an interrupt ends the wait.
+
+Each file is kept under its own name in the run's `downloads` folder, a
+second `report.pdf` as `report (1).pdf`. On the light class a link whose
+server answers with an attachment leaves an empty page behind: `goto`
+again before reading on. Light also keeps only the last of several files
+of one name that no `download` awaited since the last one.
 
 `check` and `uncheck` read the box before and after: a checkbox or radio
 button, its label, an element that keeps its state in `aria-checked`,
@@ -562,11 +662,20 @@ button, its label, an element that keeps its state in `aria-checked`,
 with one box inside. The box is given five seconds to show the click, and
 one the page replaces, or leaves, took it. A box that does not change, a disabled
 one say, and an element with no box end as `action-no-effect` (exit 3).
-So does a `fill` of an element that holds no text, a button say, or of
+So does a `fill` of an element that holds no text, a button say, of an
+editable element (`contenteditable`) on light and chromium, where `press`
+types into it key by key, or of
 text its type refuses (`abc` in a number field), and a `select` of an
 element that offers no options. A read-only or disabled field is
 `action-no-effect` on the light class, firefox and webkit; chromium sets
-its value by script and the step says that a person could not.
+its value by script and the step says that a person could not. So it is
+with a text longer than the field's `maxlength` or shorter than its
+`minlength` (the browser holds a form back only after a person's typing,
+so a form a person could not send is sent), and with a `select` of a
+disabled option. `fill "css=#q" ""` clears a field.
+
+`select "css=#country" "SE"` chooses by the option's value; `by=label`
+by the text a reader sees.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
@@ -683,6 +792,14 @@ optional step would have done meets the page as it is and fails on its
 own terms. Use `optional` for what is genuinely sometimes absent, and
 `forbid optional` for suites that must contain none.
 
+A selector the page's CSS parser refuses (`css=li:(`) is a mistake of the
+document, not a miss: the step ends as `operand-invalid` (exit 3), under
+`optional` too.
+
+A read a navigation interrupts is asked again of the page that comes; an
+action never is, since it may have acted. What a script of the page throws
+as it is read (a getter, say) ends the step as `eval-failed` (exit 3).
+
 ## Checks and comparisons
 
 One comparison form serves `expect`, `if`, `until` and `retry-until`:
@@ -703,7 +820,10 @@ captured or file-sourced list — compares only under the list modes:
 `count-eq` holds when the list's length equals its expected operand,
 one nonnegative integer, and `contains-any` holds when at least one
 list item equals at least one expected item (the candidate may be a
-scalar or a list; equality follows `eq`'s scalar semantics). Anything
+scalar or a list; equality follows `eq`'s scalar semantics). A record
+equals no value, so a list of them (`list` with fields) is refused there
+too: judge one field in an `each`, or read the values alone with `html …
+all=#true`. Anything
 else over a list-typed operand, including `in`, is refused — at `vet`
 when the document shows it statically, otherwise at run time — by the
 code `list-compare-mode`. The same holds for a record: a scalar operator
@@ -714,7 +834,9 @@ sees the type of a reference to a read that always binds a list —
 `cookies` without a name, and `html`, `style` and `box` with
 `all=#true` — or always binds one record — `cls`, `box`, `style`,
 `overflow-x`, `hit-test`, `natural`, `http` and `response` — and its
-refusal names the fields or the list's `${name.count}`; a list mode whose actual is not a list and a
+refusal names the fields or the list's `${name.count}` (`overflow-x`
+binds `scroll-width`, `client-width`, `scroll-height` and
+`client-height`); a list mode whose actual is not a list and a
 `count-eq` whose expected is not a nonnegative integer are refused as
 `list-operand-required` and `count-expected-invalid`. Every document
 needs at least one check, or a declared `purpose extract` with a required
@@ -722,7 +844,15 @@ capture; reads alone never make a run pass (see `exit_codes.md`).
 A `list` reads what its `field` children name, `list "css=li" as=rows {
 field "label" text; }`, and each item is a record of them
 (`${rows[0].label}`). Without one it only counts the matches: its items
-hold nothing, so use it with `count-eq` or `${rows.count}`.
+hold nothing, so use it with `count-eq` or `${rows.count}`; a check that
+compares the items (`contains-any`, `expect-same-set`, `expect-ordered`)
+refuses it.
+A field reads the item itself, or with `of="css=.price"` the first match
+inside it (`css=` or `testid=`); `field "to" attr "href"` and `field "ink"
+style "color"` name what they read (`field "color" style` reads the
+property of the field's own name), and the other kinds take nothing more
+(`field-argument`). Where the item has no such element, attribute or
+value the field is the empty string, so check a field that must be there.
 `list` and `count` take `min=<n>`: a result below `n` is the step error
 `capture-below-min` (exit 3), and `min=0` is the same as unset. Put it on
 the `list` or `count` of every extraction (an empty list is otherwise a
@@ -737,10 +867,20 @@ that holds where no request whose URL matches the glob (and whose
 method and type match, when written) was sent. A match fails it, and
 its record observes the request (`POST https://…/api/contact`). `type`
 is the request's kind as the browser reports it: `document`, `xhr`,
-`fetch`, `script`, `stylesheet`, `image` or `font`; `type=document`
+`fetch`, `script`, `stylesheet`, `image`, `font` or `websocket`; `type=document`
 around a link's click is a check that the click loaded no document
 (client-side navigation). Its steps are those of a `response` block.
-It needs network events, so it runs where `response` does.
+It needs network events, so it runs where `response` does. It hears the
+page's own requests, those of its frames (of another site too) and of
+its workers, its WebSockets, and the address a tab it opens goes to,
+with each it is sent on to (`type=document`; not what that tab asks for
+next). In an attached browser, whose tabs are left alone, only the
+address the tab comes to stand at is heard, never one that was sent on,
+had no content or was a file (the record says how many tabs came to none). The browser
+tells of no request a page sends while it is left (a beacon on
+`pagehide`), the block takes none from a shared or a service worker, and
+the light engine tells of no WebSocket and loads no frame (the record
+says so where the page has one): check those on full or at the server.
 
 `navigation "<pattern>" as=<name> [timeout-ms=<ms>] { <steps> }` binds
 the URL of the first main-document request its steps make that matches
@@ -872,7 +1012,7 @@ one in a label or an address, or bind it with `secret=#true` first.
 | `css=<selector>`                       | a CSS selector                                             |
 | `testid=<id>`                          | `[data-testid="<id>"]`                                     |
 | `role=<role>`, `role=<role>[name="…"]` | an accessibility role, optionally with its accessible name |
-| `label="…"`                            | a form control by its accessible label                     |
+| `label="…"`                            | a form control of any kind by its accessible label         |
 | `text="…"`                             | an element by its whitespace-normalised text               |
 | `focused`, `focused within <locator>`  | the active element                                         |
 
@@ -910,6 +1050,14 @@ emitted verbatim by the light engine and remapped to `generic` by the
 full one). Porting Playwright-style lookups, whose name matching
 defaults to substring, is covered in the testing profile's
 `migrating_from_playwright.md`.
+
+`css=`, `testid=` and `text=` do not look inside a shadow root; `role=`
+and `label=` do. Inside `in-frame` only `css=`, `testid=` and `text=`
+resolve. The two classes compute an accessible name each in its own way:
+where hidden parts, pictures or line breaks make up a name, `~=` or
+`testid=` holds on both.
+A frame whose document is of another origin (a payment form, say) is not
+entered: `goto` its own address where that is enough.
 
 ## Variables
 

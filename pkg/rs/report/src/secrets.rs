@@ -59,8 +59,8 @@ pub const SECRET_FLOOR: usize = 4;
 /// string.
 const SCRUBBED: &str = "«redacted»";
 
-/// One byte form of one secret: its literal, URL-encoded or base64
-/// spelling, or the same of a value tainted through interpolation.
+/// One byte form of one secret: its literal, URL-encoded, form-encoded,
+/// HTML-escaped or base64 spelling, or the same of a value tainted through interpolation.
 #[derive(Clone)]
 struct Form {
     /// The bound secret this form derives from.
@@ -75,6 +75,8 @@ pub struct Secrets {
     /// Every form, longest first, so a scrub never leaves part of a
     /// longer form behind a shorter one.
     forms: Vec<Form>,
+    /// The markers redaction writes, each once.
+    markers: Vec<String>,
     bound: usize,
     /// Bumped whenever a form is added (a bind or a taint), so a caller
     /// can tell the vault learned something without counting secrets.
@@ -152,7 +154,7 @@ impl SecretVault {
 
     /// Whether any form occurs in `text`.
     pub fn found_in_text(&self, text: &str) -> bool {
-        self.lock().found_in(text.as_bytes())
+        self.lock().found_in_text(text)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -269,7 +271,7 @@ impl SecretVault {
         for event in events {
             let mut event = event.clone();
             redact_event(&mut event, &secrets)?;
-            if secrets.json_leaks(&crate::json::ndjson_line(&event)) {
+            if secrets.event_leaks(&crate::json::ndjson_line(&event)) {
                 hits += 1;
             }
         }
@@ -341,7 +343,14 @@ impl Secrets {
         // A message that quotes a value escapes it.
         let quoted = format!("{value:?}");
         let escaped = quoted[1..quoted.len() - 1].to_owned();
-        for text in [value.to_owned(), url_encode(value), base64(value), escaped] {
+        let mut texts = vec![value.to_owned(), url_encode(value), escaped];
+        // With its padding and without, in both alphabets.
+        let encoded = base64(value);
+        let bare = encoded.trim_end_matches('=').to_owned();
+        let safe = |text: &str| text.replace('+', "-").replace('/', "_");
+        texts.extend([safe(&encoded), safe(&bare), encoded, bare]);
+        texts.extend(page_forms(value));
+        for text in texts {
             if !text.is_empty() && !self.forms.iter().any(|form| form.text == text) {
                 self.forms.push(Form {
                     name: name.to_owned(),
@@ -352,6 +361,19 @@ impl Secrets {
         }
         self.forms
             .sort_by(|a, b| b.text.len().cmp(&a.text.len()).then(a.text.cmp(&b.text)));
+        // A marker whose name holds a form is never written (the redaction
+        // refuses it), so it is no marker to skip.
+        let mut names: Vec<&str> = self.forms.iter().map(|form| form.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        self.markers = std::iter::once(SCRUBBED.to_owned())
+            .chain(
+                names
+                    .into_iter()
+                    .map(|name| format!("«secret:{name}»"))
+                    .filter(|marker| !self.forms.iter().any(|form| marker.contains(&form.text))),
+            )
+            .collect();
     }
 
     /// The byte length of the longest bound form; 0 with none bound.
@@ -365,6 +387,10 @@ impl Secrets {
         self.forms
             .iter()
             .any(|form| contains(bytes, form.text.as_bytes()))
+    }
+
+    fn found_in_text(&self, text: &str) -> bool {
+        self.forms.iter().any(|form| text.contains(&form.text))
     }
 
     /// Whether `text` contains a bound secret's form, or is contained
@@ -395,7 +421,7 @@ impl Secrets {
                 }
             }
         }
-        if self.found_in(text.as_bytes()) {
+        if self.found_in_text(text) {
             return Err(RedactionFailed);
         }
         Ok(())
@@ -427,21 +453,11 @@ impl Secrets {
     /// `«secret:<name>»` for a bound secret's own name. Any other text in
     /// guillemets is ordinary text, so a secret between them is found.
     fn split_markers<'a>(&self, text: &'a str) -> Vec<(bool, &'a str)> {
-        let mut markers: Vec<String> = vec![SCRUBBED.to_owned()];
-        for form in &self.forms {
-            let marker = format!("«secret:{}»", form.name);
-            // A marker whose name holds a form is never written (the
-            // redaction refuses it), so it is no marker to skip.
-            if !markers.contains(&marker)
-                && !self.forms.iter().any(|other| marker.contains(&other.text))
-            {
-                markers.push(marker);
-            }
-        }
         let mut parts = Vec::new();
         let (mut from, mut at) = (0, 0);
         while let Some(open) = text[at..].find('«').map(|open| at + open) {
-            match markers
+            match self
+                .markers
                 .iter()
                 .find(|marker| text[open..].starts_with(marker.as_str()))
             {
@@ -466,14 +482,15 @@ impl Secrets {
     fn leaks_in_text(&self, text: &str) -> bool {
         self.split_markers(text)
             .into_iter()
-            .any(|(marker, part)| !marker && self.found_in(part.as_bytes()))
+            .any(|(marker, part)| !marker && self.found_in_text(part))
     }
 
     /// The marker a number's literal is written as, when the whole
     /// literal is a secret's form. `Err` when the marker would itself
     /// hold a form (a secret named like its value).
-    fn number_marker(&self, literal: &str) -> Result<Option<String>, RedactionFailed> {
-        if !self.forms.iter().any(|form| form.text == literal) {
+    fn number_marker(&self, literal: &str, page: bool) -> Result<Option<String>, RedactionFailed> {
+        let short = page && self.forms.iter().any(|form| form.text == literal);
+        if !short && !self.numbers(literal) {
             return Ok(None);
         }
         let mut text = literal.to_owned();
@@ -485,7 +502,7 @@ impl Secrets {
         use serde_json::Value;
         match value {
             Value::String(text) => self.redact_marked(text),
-            Value::Number(number) => match self.number_marker(&number.to_string())? {
+            Value::Number(number) => match self.number_marker(&number.to_string(), false)? {
                 Some(marker) => {
                     *value = Value::String(marker);
                     Ok(true)
@@ -518,10 +535,7 @@ impl Secrets {
         use serde_json::Value;
         match value {
             Value::String(leaf) => self.leaks_in_text(leaf),
-            Value::Number(number) => self
-                .forms
-                .iter()
-                .any(|form| form.text == number.to_string()),
+            Value::Number(number) => self.numbers(&number.to_string()),
             Value::Array(items) => items.iter().any(|item| self.leaks_in_json(item)),
             Value::Object(map) => map
                 .iter()
@@ -541,7 +555,7 @@ impl Secrets {
             let replaced = match kind {
                 Token::Number => match std::str::from_utf8(token)
                     .ok()
-                    .map(|literal| self.number_marker(literal))
+                    .map(|literal| self.number_marker(literal, false))
                     .transpose()?
                     .flatten()
                 {
@@ -568,11 +582,29 @@ impl Secrets {
         Ok(out)
     }
 
+    /// Whether a number's whole literal is a secret's form. A piece of a
+    /// secret may be shorter than any secret, a status or a count, and
+    /// such a number is met by chance.
+    fn numbers(&self, literal: &str) -> bool {
+        literal.len() >= SECRET_FLOOR && self.forms.iter().any(|form| form.text == literal)
+    }
+
+    /// Whether a text of a redacted event still holds a form. Its numbers
+    /// are no page's: what is left of them webprobe measured or counted.
+    fn event_leaks(&self, json: &[u8]) -> bool {
+        json_tokens(json).into_iter().any(|(kind, start, end)| {
+            let text = serde_json::from_slice::<String>(&json[start..end]);
+            matches!(kind, Token::Str)
+                && (self.leaks_in_text(&String::from_utf8_lossy(&json[start..end]))
+                    || text.is_ok_and(|text| self.leaks_in_text(&text)))
+        })
+    }
+
     fn json_leaks(&self, json: &[u8]) -> bool {
         json_tokens(json).into_iter().any(|(kind, start, end)| {
             let token = &json[start..end];
             match kind {
-                Token::Number => self.forms.iter().any(|form| form.text.as_bytes() == token),
+                Token::Number => std::str::from_utf8(token).is_ok_and(|text| self.numbers(text)),
                 Token::Str => {
                     let raw = String::from_utf8_lossy(token);
                     self.leaks_in_text(&raw)
@@ -660,6 +692,104 @@ pub fn url_encode(value: &str) -> String {
     out
 }
 
+/// `value` as a page itself spells it, in an address or in markup.
+fn page_forms(value: &str) -> Vec<String> {
+    let percent = |kept: &dyn Fn(u8) -> bool| {
+        let mut out = String::with_capacity(value.len());
+        for byte in value.bytes() {
+            if kept(byte) {
+                out.push(byte as char);
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        out
+    };
+    let word = |byte: u8| byte.is_ascii_alphanumeric();
+    // `encodeURIComponent`, a sent form, and what the URL parser leaves of
+    // a query and of a path.
+    let component = percent(&|byte| word(byte) || b"-_.!~*'()".contains(&byte));
+    let form = percent(&|byte| word(byte) || b"*-._ ".contains(&byte)).replace(' ', "+");
+    let query = percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>'".contains(&byte));
+    let path = percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>?^`{}".contains(&byte));
+    // The browser's own markup, in a text and in an attribute, and what
+    // servers write.
+    let text = value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\u{a0}', "&nbsp;");
+    let attribute = value
+        .replace('&', "&amp;")
+        .replace('\u{a0}', "&nbsp;")
+        .replace('"', "&quot;");
+    let quoted = text.replace('"', "&quot;");
+    let decimal = quoted.replace('\'', "&#39;");
+    let hex = quoted.replace('\'', "&#x27;");
+    let named = quoted.replace('\'', "&apos;");
+    let number = |text: &str| text.replace('"', "&#34;").replace('\'', "&#39;");
+    // JSON as it is written into markup, and with its slashes escaped.
+    let json = serde_json::to_string(value).unwrap_or_default();
+    let json = json
+        .get(1..json.len().saturating_sub(1))
+        .unwrap_or_default();
+    let slashed = json.replace('/', "\\/");
+    let unicode = json
+        .replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e");
+    // `encodeURI`, and what an address holds as a name or a password.
+    let whole = percent(&|byte| word(byte) || b"-_.!~*'();/?:@&=+$,#".contains(&byte));
+    let userinfo =
+        percent(&|byte| byte.is_ascii_graphic() && !b"\"#<>?^`{}/:;=@[\\]|".contains(&byte));
+    let mut forms = vec![
+        component,
+        form,
+        query,
+        path,
+        whole,
+        userinfo,
+        url_encode(value),
+    ];
+    // The digits after a percent sign are written in either case.
+    forms.extend(forms.clone().iter().map(|form| lower_hex(form)));
+    forms.extend([
+        number(&text),
+        unicode.replace('\'', "\\u0027"),
+        unicode
+            .replace("\\u003c", "\\u003C")
+            .replace("\\u003e", "\\u003E"),
+        unicode,
+        json.to_owned(),
+        slashed,
+        text,
+        attribute,
+        quoted,
+        decimal,
+        hex,
+        named,
+    ]);
+    forms
+}
+
+/// A percent-encoded text with its hex digits in lower case.
+fn lower_hex(text: &str) -> String {
+    let mut digits = 0;
+    text.chars()
+        .map(|letter| {
+            if letter == '%' {
+                digits = 2;
+                return letter;
+            }
+            if digits > 0 {
+                digits -= 1;
+                return letter.to_ascii_lowercase();
+            }
+            letter
+        })
+        .collect()
+}
+
 /// One URL path segment of `value`, as the `${…|path}` filter renders
 /// it: [`url_encode`]'s bytes (so `/`, `\\`, `@`, `?`, `#` and `%` are
 /// encoded and cannot move the address, and an encoded secret is the
@@ -740,7 +870,7 @@ fn redact_step(step: &mut Step, secrets: &Secrets) -> Result<(), RedactionFailed
         secrets.redact_text(&mut capture.kind)?;
         secrets.redact_opt(&mut capture.media_type)?;
         if let Some(inline) = &mut capture.inline {
-            redact_value(inline, secrets)?;
+            redact_value(inline, secrets, true)?;
         }
     }
     for artifact in &mut detail.artifacts {
@@ -770,7 +900,7 @@ fn redact_verdict(record: &mut VerdictRecord, secrets: &Secrets) -> Result<(), R
     secrets.redact_text(record.reason_mut())?;
     for (name, value) in record.fields_mut() {
         secrets.redact_text(name)?;
-        redact_value(value, secrets)?;
+        redact_value(value, secrets, false)?;
     }
     for line in record.lines_mut() {
         secrets.redact_text(line)?;
@@ -781,27 +911,29 @@ fn redact_verdict(record: &mut VerdictRecord, secrets: &Secrets) -> Result<(), R
     Ok(())
 }
 
-fn redact_value(value: &mut Value, secrets: &Secrets) -> Result<(), RedactionFailed> {
+/// `page` says that the value is the page's word, whose numbers may be a
+/// piece of a secret however short; webprobe's own only by chance.
+fn redact_value(value: &mut Value, secrets: &Secrets, page: bool) -> Result<(), RedactionFailed> {
     match value {
         Value::Str(text) => secrets.redact_text(text),
         Value::List(items) => items
             .iter_mut()
-            .try_for_each(|item| redact_value(item, secrets)),
+            .try_for_each(|item| redact_value(item, secrets, page)),
         Value::Map(pairs) => pairs.iter_mut().try_for_each(|(name, value)| {
             secrets.redact_text(name)?;
-            redact_value(value, secrets)
+            redact_value(value, secrets, page)
         }),
         // A number whose whole literal is a secret's form is not a
         // number any more: it becomes the redacted text. One that only
         // contains the digits is left alone, as on the wire.
         Value::Int(number) => {
-            if let Some(marker) = secrets.number_marker(&number.to_string())? {
+            if let Some(marker) = secrets.number_marker(&number.to_string(), page)? {
                 *value = Value::Str(marker);
             }
             Ok(())
         }
         Value::Number(literal) => {
-            if let Some(marker) = secrets.number_marker(literal)? {
+            if let Some(marker) = secrets.number_marker(literal, page)? {
                 *value = Value::Str(marker);
             }
             Ok(())
@@ -846,7 +978,7 @@ fn redact_capture_entry(
     secrets.redact_opt(&mut entry.rel)?;
     secrets.redact_opt(&mut entry.media_type)?;
     if let Some(inline) = &mut entry.inline {
-        redact_value(inline, secrets)?;
+        redact_value(inline, secrets, true)?;
     }
     Ok(())
 }

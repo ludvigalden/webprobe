@@ -74,6 +74,10 @@ check on light would pass or fail on made-up numbers. So:
 - a popup no block wraps cannot be seen on light, so it can be neither
   closed nor reported: every light run declares the
   `popups-unobservable-on-light` limitation;
+- a `<meta http-equiv="refresh">` with a delay and a `Refresh` header are
+  not followed on light,
+  and a disabled `<select>` no option of which is marked `selected` reads
+  as the empty string, where chromium answers its first option;
 - downloads run on light with a declared limitation: the light engine
   delivers byte-exact files but emits no download events, so webprobe
   waits for the landed file to stand still and its transfer to end (one
@@ -81,15 +85,26 @@ check on light would pass or fail on made-up numbers. So:
   server sends a `Content-Disposition` filename it wins over the
   link's `download` attribute (full lets the attribute win); with no
   Content-Disposition the attribute names the file on both classes.
+- light loads no frame and runs no worker, so nothing they would show, ask
+  for or raise is there to be checked;
+- a script that names an element by its bare `id` can work on light and
+  not in a browser people use, where the window's own property of that name
+  wins (`status`, `name`, `top`): check a page people use on full;
 - a dialog holds its page still until someone answers it, so light and
   chromium answer each at once: an `alert` and the question before leaving
   a page are accepted, a `confirm` and a `prompt` cancelled. A page that
   must hear yes gets it from an `init-script` that replaces `confirm`;
-- a read is as honest as the page it reads: webprobe's reads run in the
-  page's own JavaScript, on both classes, so a page that replaces what
-  they use (`JSON.stringify`, `getComputedStyle`, on light `fetch`)
-  decides what they answer. A check says what a page shows of itself; it
-  proves nothing about a page written to deceive;
+- webprobe's own reads and actions run beside the page's JavaScript, on
+  light and chromium: they share its document and none of its globals, so
+  a page that replaces `JSON.stringify`, `getComputedStyle` or
+  `querySelector` decides nothing they answer. Three things stay the
+  page's to say: what an `eval` or an `init-script` gets, a custom
+  element's own `value`, `checked` and `disabled`, and what the document
+  itself shows. A property a page's script sets on an element that is no
+  custom one, `value` on a `div` say, is not read: use `eval` for it. An `axe`
+  audit runs there too, by axe-core's own reading: a form whose controls
+  are named after DOM properties (`getAttribute`) can still end it. On firefox and webkit every read runs in the page's own
+  JavaScript, so there a page can decide the answer;
 - a page whose script never ends ends the step it holds: on full as
   `step-timeout` (exit 3), since the browser still answers for itself; on
   light the whole engine is held, which is the browser's failure (exit

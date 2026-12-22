@@ -1,0 +1,9 @@
+// An address that answers with a file is no page, now or next time.
+probe "goto-file" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/cut.bin"
+        expect "never" eq "reached"
+    }
+}

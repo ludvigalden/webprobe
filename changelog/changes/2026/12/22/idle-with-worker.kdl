@@ -1,0 +1,12 @@
+change idle-with-worker {
+    summary "`wait-network-idle` settles beside a worker or a foreign frame"
+    category fixed
+    impact public
+    touches "pkg/rs/driver"
+    commit "993eb2e1842754aa3a4a325e6a0e281af9082290"
+    detail """
+        On full it never held on a page with a worker or a frame of another site (an \
+        embedded video, an advertisement, a captcha), since the browser tells the end \
+        of those loads elsewhere.
+        """
+}

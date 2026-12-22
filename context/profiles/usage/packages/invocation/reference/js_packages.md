@@ -147,7 +147,10 @@ error. A guard event fails the command that observed it (exit 1); a
 on a request to an origin the session has neither navigated to nor
 holds as a segment's base (the page persists, so an origin an earlier
 segment reached stays internal), and a watch webprobe cannot arm is an infrastructure
-failure (exit 4), never a pass. An unknown key or mode is a protocol
+failure (exit 4), never a pass. What a page raises between two commands
+fails the next one that runs on; where a `reset` or the session's end
+closes the page first, it fails the session (`between commands: guard/…`
+in the summary's reason), never the command that follows. An unknown key or mode is a protocol
 violation (exit 6), and `csp_violation: "fail"` on the light class is
 refused at init (exit 2), because light cannot observe CSP.
 

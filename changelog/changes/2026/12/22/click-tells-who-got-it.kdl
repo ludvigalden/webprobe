@@ -1,0 +1,13 @@
+change click-tells-who-got-it {
+    summary "A click that lands on another element than its target says so"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" \
+            "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+    detail """
+        On chromium an element that moved as it was clicked left the click to its \
+        neighbour, with no word. `--format agent` also shows what an action's own \
+        words warn of, as it already stood in the other formats.
+        """
+}

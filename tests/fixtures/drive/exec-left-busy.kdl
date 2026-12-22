@@ -1,0 +1,25 @@
+// A page left while it still loads: its own late events end no wait for
+// the next page, and a file it hands out opens none.
+probe "left-busy" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        repeat 4 {
+            goto "/"
+            click "css=#again"
+            click "css=#late"
+            text "css=h1" as=seen
+            expect "${seen}" eq "?late"
+        }
+    }
+    page {
+        goto "/"
+        click "css=#busy"
+        download timeout-ms=5000 as=file {
+            click "css=#sent" timeout-ms=5000
+        }
+        expect "${file}" matches "/paused[.]bin$"
+        eval "Math.round(performance.now())" as=took reason="the time since the page opened"
+        expect "${took}" lt 4500
+    }
+}

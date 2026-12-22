@@ -1,0 +1,25 @@
+// A download no `download` awaited is kept beside those one did, and
+// writes over none of them.
+probe "download-kept" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        download as=one show=path {
+            click "css=#file"
+        }
+        click "css=#other"
+        wait-at-least 500 reason="nothing awaits this download"
+        click "css=#same"
+        wait-at-least 500 reason="nothing awaits this download"
+        download as=three show=path {
+            click "css=#other"
+        }
+        download as=four show=path {
+            click "css=#file"
+        }
+        expect "${one}" matches "/one[.]bin$"
+        expect "${four}" matches "/one [(]2[)][.]bin$"
+        expect "${three}" matches "/other [(]1[)][.]bin$"
+    }
+}

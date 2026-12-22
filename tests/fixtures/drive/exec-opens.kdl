@@ -1,0 +1,42 @@
+// The step after one that opens another page meets that page, however
+// late its server answers.
+probe "opens" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#link"
+        text "css=h1" as=seen1
+        expect "${seen1}" eq "?link"
+    }
+    page {
+        goto "/"
+        click "css=#send"
+        text "css=h1" as=seen2
+        expect "${seen2}" eq "?word="
+    }
+    page {
+        goto "/"
+        click "css=#script"
+        text "css=h1" as=seen3
+        expect "${seen3}" eq "?script"
+    }
+    page {
+        goto "/"
+        select "css=#pick" "picked"
+        text "css=h1" as=seen4
+        expect "${seen4}" eq "?picked"
+    }
+    page {
+        goto "/"
+        press "a" "Enter" on="css=#word"
+        text "css=h1" as=seen5
+        expect "${seen5}" eq "?word=a"
+    }
+    page {
+        goto "/"
+        click "css=#stay"
+        text "css=h1" as=seen6
+        expect "${seen6}" eq "first"
+    }
+}

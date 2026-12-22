@@ -1,0 +1,10 @@
+// A page that loads itself again and again is there all the same: what
+// it does after it landed is not the step's to fail on.
+probe "replaces-itself" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect "1" eq "1"
+    }
+}

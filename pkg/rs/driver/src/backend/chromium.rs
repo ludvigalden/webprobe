@@ -11,7 +11,7 @@ use crate::hostmap::HostRule;
 
 /// How long the port file may take to appear.
 const READY_CAP: Duration = Duration::from_secs(30);
-const POLL: Duration = Duration::from_millis(200);
+const POLL: Duration = Duration::from_millis(20);
 
 /// The chromium arguments: headless, an ephemeral debug port named in
 /// the port file, the caller's profile directory, the resolver rules,

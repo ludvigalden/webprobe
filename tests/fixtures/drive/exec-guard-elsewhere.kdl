@@ -1,0 +1,22 @@
+// A guard hears what a frame of another site and a worker raise, a
+// `console` read holds it, and a `response` block takes a worker's answer.
+probe "guard-elsewhere" {
+    class {{CLASS}}
+    serve "tests/fixtures/drive/site" as=site
+    base "${site}"
+    guard console=warn page-error=warn
+    page {
+        goto "fails-elsewhere.html"
+        click "css=#frame"
+        wait-network-idle
+        response "**/data.json" as=data {
+            click "css=#worker"
+        }
+        expect "${data.body}" contains "worked out"
+        wait-text "css=#said" eq "worked out"
+        console as=framed pattern="said by the frame"
+        expect "${framed.count}" eq 1
+        console as=worked pattern="said by the worker"
+        expect "${worked.count}" eq 1
+    }
+}

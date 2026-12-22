@@ -86,6 +86,56 @@ fn refusal_line(refusal: &Refusal) -> String {
     line
 }
 
+/// A list of records as aligned columns, a line per record under one of
+/// field names; `None` for any other value.
+fn table(value: &crate::event::Value) -> Option<String> {
+    use crate::event::Value;
+    let Value::List(items) = value else {
+        return None;
+    };
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for item in items {
+        let Value::Map(fields) = item else {
+            return None;
+        };
+        if rows.is_empty() {
+            rows.push(fields.iter().map(|(name, _)| name.clone()).collect());
+        }
+        rows.push(
+            fields
+                .iter()
+                .map(|(_, cell)| match cell {
+                    Value::Str(text) => text.split_whitespace().collect::<Vec<_>>().join(" "),
+                    other => crate::json::encode_value(other),
+                })
+                .collect(),
+        );
+    }
+    let mut widths: Vec<usize> = Vec::new();
+    for row in &rows {
+        for (at, cell) in row.iter().enumerate() {
+            let wide = cell.chars().count();
+            match widths.get_mut(at) {
+                Some(width) => *width = wide.max(*width),
+                None => widths.push(wide),
+            }
+        }
+    }
+    rows.first()?;
+    Some(
+        rows.iter()
+            .map(|row| {
+                let line: String = row
+                    .iter()
+                    .zip(&widths)
+                    .map(|(cell, width)| format!("  {cell:width$}"))
+                    .collect();
+                format!("\n       {}", line.trim_end())
+            })
+            .collect(),
+    )
+}
+
 /// One step at text width. The column is six wide; the closing
 /// `::`-separated segments tell what the step saw.
 fn step_line(step: &crate::outcome::Step) -> String {
@@ -102,10 +152,17 @@ fn step_line(step: &crate::outcome::Step) -> String {
     if let (Status::Ok, Some(capture)) = (status, &detail.capture) {
         let value = match detail.show.unwrap_or(Show::Value) {
             Show::None => String::new(),
-            show => format!(
-                " = {}",
-                shown_value(show, detail.observed.as_deref().unwrap_or(""))
-            ),
+            show => match (show, &capture.inline) {
+                // The value itself, where the preview is a line of it.
+                (Show::Json, Some(value)) => format!(" = {}", crate::json::encode_value(value)),
+                (Show::Table, Some(value)) if table(value).is_some() => {
+                    format!(" ={}", table(value).unwrap_or_default())
+                }
+                _ => format!(
+                    " = {}",
+                    shown_value(show, detail.observed.as_deref().unwrap_or(""))
+                ),
+            },
         };
         let cut = match (detail.observed_truncated, detail.artifacts.first()) {
             (true, Some(file)) => format!(" … [{} {} bytes]", file.rel, file.bytes),

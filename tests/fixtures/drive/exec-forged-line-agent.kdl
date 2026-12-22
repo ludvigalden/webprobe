@@ -4,7 +4,7 @@ probe "exec-forged-line-agent" {
     class light
     base "{{BASE}}"
     page {
-        goto "forged.html"
+        goto "forged-line.html"
         attr "css=h1" "title" as=seen
         expect "${seen}" eq "one"
     }

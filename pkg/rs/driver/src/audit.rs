@@ -24,13 +24,18 @@ impl CdpPage {
         timeout: Duration,
     ) -> Result<Vec<AxeViolation>, PageError> {
         self.gate(Capability::Layout)?;
-        let context = match scope {
-            Some(target) => {
-                self.single(target)?;
-                self.element_expr(target)?
-            }
-            None => "document".to_owned(),
-        };
+        if let Some(target) = scope {
+            self.single(target)?;
+        }
+        // Inside `in-frame` the audit runs in the frame, on its document:
+        // axe-core knows no element of another one.
+        let frame = self.frame_id()?;
+        let frames = std::mem::take(&mut self.frames);
+        let context = scope.map_or(Ok("document".to_owned()), |target| {
+            self.element_expr(target)
+        });
+        self.frames = frames;
+        let context = context?;
         let tags = serde_json::to_string(tags).map_err(|error| {
             PageError::Backend(Error::Protocol(format!("the audit tags: {error}")))
         })?;
@@ -63,7 +68,7 @@ impl CdpPage {
         });
         let page = self.page_mut()?.clone();
         let answer = page
-            .call_within("Runtime.evaluate", params, timeout)
+            .evaluate_in(frame.as_deref(), params, timeout)
             .map_err(|error| deadline(error, "the audit", timeout))?;
         if let Some(details) = answer.get("exceptionDetails") {
             let text = details
@@ -72,6 +77,8 @@ impl CdpPage {
                 .or_else(|| details.get("text"))
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("an unnamed exception");
+            // The stack below names lines of the bundle, no reader's.
+            let text = text.split("\n    at ").next().unwrap_or(text);
             return Err(PageError::EvalFailed(text.to_owned()));
         }
         let text = answer

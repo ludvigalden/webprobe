@@ -1,0 +1,11 @@
+change named-page {
+    summary "A named page is come back to as it was left"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+    detail """
+        A second `page "a"` in a context opened an empty page in place of the first, \
+        on every engine, unless a popup had been open between.
+        """
+}

@@ -660,10 +660,55 @@ impl Walker<'_, '_, '_> {
         self.bind(at, &bound, held);
     }
 
+    /// A check that compares a list's items over a `list` read whose items
+    /// it cannot: without a `field` they hold nothing, and with one they are
+    /// records, which equal no value of `contains-any`.
+    fn item_operands(&mut self, at: At) {
+        let node = self.lowering.forest.node(at);
+        let (check, operands) = match node.name.as_str() {
+            "expect" | "if" | "until"
+                if node.arg(1).and_then(Scalar::text) == Some("contains-any") =>
+            {
+                ("contains-any", [node.arg(0), node.arg(2)])
+            }
+            "expect-same-set" => ("expect-same-set", [node.arg(0), node.arg(1)]),
+            "expect-ordered" => ("expect-ordered", [node.arg(0), None]),
+            _ => return,
+        };
+        let names: Vec<String> = operands
+            .into_iter()
+            .flatten()
+            .filter_map(Scalar::text)
+            .filter_map(|text| text.strip_prefix("${")?.strip_suffix('}'))
+            .map(str::to_owned)
+            .collect();
+        for name in names {
+            let message = match self.lookup(&name).map(|binding| binding.held) {
+                Some(Held::Handles) => format!(
+                    "`${{{name}}}` is a `list` with no `field`, whose items hold nothing for \
+                     `{check}` to compare; name what to read of each (`field \"label\" text`)"
+                ),
+                Some(Held::List(read) | Held::Appended(read, _))
+                    if check == "contains-any"
+                        && self.lowering.forest.node(read).name == "list" =>
+                {
+                    format!(
+                        "`${{{name}}}` is a list of records, which `contains-any` cannot compare; \
+                         judge one of their fields in an `each`, or read the values alone \
+                         (`html … all=#true`)"
+                    )
+                }
+                _ => continue,
+            };
+            self.lowering.refuse(Code::ListCompareMode, at, message);
+        }
+    }
+
     /// A scalar operator over a bare record or list reference: the
     /// comparison can never hold or fail, only err, so it is refused
     /// here, before the lease.
     fn record_operands(&mut self, at: At) {
+        self.item_operands(at);
         let node = self.lowering.forest.node(at);
         if !matches!(node.name.as_str(), "expect" | "if" | "until") {
             return;

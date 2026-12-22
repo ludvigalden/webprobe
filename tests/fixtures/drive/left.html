@@ -1,0 +1,26 @@
+<!doctype html>
+<title>left</title>
+<h1></h1>
+<p id="log"></p>
+<a id="again" href="#">again</a>
+<a id="late" href="/late?late">late</a>
+<a id="busy" href="/busy">busy</a>
+<a id="file" href="data:application/octet-stream,x" download="one.bin">file</a>
+<a id="other" href="data:application/octet-stream,y" download="other.bin">other</a>
+<a id="same" href="data:application/octet-stream,yy" download="one.bin">same</a>
+<a id="sent" href="/paused.bin">sent</a>
+<button id="tick">tick</button>
+<input id="word">
+<input id="ink" type="color">
+<x-sour id="sour">sour</x-sour>
+<iframe srcdoc="<p>inner</p>"></iframe>
+<script>
+  document.querySelector("h1").textContent = location.search || location.pathname;
+  document.querySelector("#again").onclick = () => { location.reload(); return false; };
+  customElements.define("x-sour", class extends HTMLElement {
+    get value() { return JSON.parse(""); }
+  });
+  if (location.pathname === "/busy") document.write('<img src="/pause/9000">');
+  if (location.pathname === "/written") onload = () => { document.open(); document.write("<h1>written</h1>"); };
+  if (location.pathname === "/fake") window.setTimeout = () => 0;
+</script>

@@ -1,0 +1,12 @@
+change late-guard {
+    summary "An error raised by a page the run has left is heard"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+    detail """
+        A guard now hears every open page, not only the current one. In a session, \
+        what a page raises before a `reset` or the end closes it fails the session, \
+        not the command that comes next.
+        """
+}

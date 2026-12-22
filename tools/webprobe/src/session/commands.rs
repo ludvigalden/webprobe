@@ -414,10 +414,78 @@ impl Runner<'_> {
         }
     }
 
+    /// What the pages raised since the last command ended, before they are
+    /// closed: no command observed it, so it is the session's own failure,
+    /// never that of the command that comes next.
+    pub(super) fn late_guards(&mut self) {
+        use webprobe_driver::GuardEvent;
+        use webprobe_kdl::types::{ExternalMode, GuardMode};
+        use webprobe_report::Status as Judged;
+        let vault = self.vault();
+        let Some(page) = self.page.as_mut() else {
+            return;
+        };
+        let mut late = Vec::new();
+        for (kind, status, said) in crate::exec::host_refusals(page) {
+            late.push((kind, status, said));
+        }
+        for raised in page.drain_guard_events() {
+            let mode = match &raised {
+                GuardEvent::ConsoleError { .. } => self.guards.console,
+                GuardEvent::PageError { .. } => self.guards.page_error,
+                GuardEvent::CspViolation { .. } => self.guards.csp_violation,
+                GuardEvent::Popup { .. } => GuardMode::Warn,
+                _ => continue,
+            };
+            let status = match mode {
+                GuardMode::Fail => Judged::Fail,
+                GuardMode::Warn => Judged::Warn,
+                GuardMode::Off => continue,
+            };
+            let kind = raised.kind();
+            late.push((kind, status, format!("{kind}: {}", raised.message())));
+        }
+        let asked = page.take_request_urls();
+        if matches!(self.guards.external, ExternalMode::Block) {
+            match asked {
+                Ok(urls) => late.extend(
+                    urls.into_iter()
+                        .filter(|url| !self.scope.holds(url))
+                        .map(|url| ("external", Judged::Fail, format!("external: {url}"))),
+                ),
+                // Every command already failed on a watch that cannot be.
+                Err(error) => late.push(("external", Judged::Fail, format!("external: {error}"))),
+            }
+        }
+        for (kind, status, mut said) in late {
+            // A page can say what a secret holds.
+            if vault.redact(&mut said).is_err() {
+                said = format!("{kind}: the message is withheld");
+            }
+            if status == Judged::Fail {
+                self.records.push(CommandRecord {
+                    id: String::new(),
+                    status: Status::Fail,
+                    reason: format!("between commands: guard/{said}"),
+                });
+            }
+            let mut detail = webprobe_report::Detail::default();
+            detail.path = format!("guard/{kind}");
+            detail.node = "guard".to_owned();
+            detail.label = Some(kind.to_owned());
+            detail.observed = Some(said);
+            detail.class = Some(self.class_word.to_owned());
+            let record =
+                webprobe_report::Step::new(status, Some(webprobe_report::Check::FailGuard));
+            self.report.push(record.with_detail(detail));
+        }
+    }
+
     /// Close every page and context the browser holds, and open the
     /// default context again where the init's certificate stance asks
     /// for it.
     fn reset_browser(&mut self) -> Result<(), String> {
+        self.late_guards();
         let page = self
             .page
             .as_mut()
@@ -801,7 +869,15 @@ impl Runner<'_> {
             Err(failure) => return self.infra(id, failure, started),
         };
         if reading.failed() {
-            return self.invalid(id, &refusals_of(&reading));
+            return self.invalid(
+                id,
+                &refusals_of(
+                    &reading,
+                    &shown,
+                    self.wrap_lines,
+                    text.lines().count() as u32,
+                ),
+            );
         }
         let lowered = webprobe_plan::lower_segment(
             &reading,
@@ -816,9 +892,15 @@ impl Runner<'_> {
                 let said: Vec<String> = refusals
                     .iter()
                     .map(|refusal| {
+                        // By the segment's own line, not the wrapper's.
+                        let wrapped = if refusal.site.path == shown {
+                            self.wrap_lines
+                        } else {
+                            0
+                        };
                         format!(
                             "{}:{}: {}: {}",
-                            refusal.site.line,
+                            refusal.site.line.saturating_sub(wrapped),
                             refusal.site.column,
                             refusal.code.spelling(),
                             refusal.message
@@ -896,9 +978,15 @@ impl Runner<'_> {
                 let said: Vec<String> = refusals
                     .iter()
                     .map(|refusal| {
+                        // By the segment's own line, not the wrapper's.
+                        let wrapped = if refusal.site.path == shown {
+                            self.wrap_lines
+                        } else {
+                            0
+                        };
                         format!(
                             "{}:{}: {}: {}",
-                            refusal.site.line,
+                            refusal.site.line.saturating_sub(wrapped),
                             refusal.site.column,
                             refusal.code.spelling(),
                             refusal.message
@@ -1181,6 +1269,7 @@ impl Runner<'_> {
                 status
             }
             Err(failure) => {
+                let failure = self.memory_kill(failure);
                 // A read-back that withheld files before the failure still
                 // applies to the session's own records.
                 let _ = self.withhold_files();
@@ -1467,6 +1556,10 @@ impl Runner<'_> {
                 target.insert(name.clone(), value.clone());
             }
         }
+        // A leak, not the walk, is why such a command failed.
+        if leaked > 0 && body.get("failed_step").is_none() && status == Status::Fail {
+            body["precedence_reason"] = json!(reason);
+        }
         // Only a result that is still interrupted says it was cancelled:
         // one the transcript turned into a failure says what it is.
         if status != Status::Interrupted {
@@ -1602,6 +1695,26 @@ impl Runner<'_> {
 
     /// A command the infrastructure failed: session-fatal, so the
     /// caller ends the session after this result.
+    /// A browser killed for its memory shows first as a lost connection:
+    /// one more look at the lease names what ended it.
+    fn memory_kill(&self, failure: Failure) -> Failure {
+        if failure.code != Some(Code::BackendCrashed) {
+            return failure;
+        }
+        let mut run = interrupt::lock(self.shared);
+        if run.fault.is_none() {
+            crate::lease::sample(&mut run);
+        }
+        match &run.fault {
+            Some(fault) => Failure {
+                exit: fault.exit,
+                message: fault.message.clone(),
+                code: fault.code,
+            },
+            None => failure,
+        }
+    }
+
     fn infra(&mut self, id: &str, failure: Failure, started: Instant) -> Status {
         let message = failure.message.clone();
         let duration = elapsed_ms(started);
@@ -1862,7 +1975,13 @@ pub(super) fn session_exit(
     }
     for record in records {
         if let Some(exit) = record.status.weighs() {
-            raised.push((exit, format!("cmd {}: {}", record.id, record.reason)));
+            raised.push((
+                exit,
+                match record.id.as_str() {
+                    "" => record.reason.clone(),
+                    id => format!("cmd {id}: {}", record.reason),
+                },
+            ));
         }
     }
     // Under `purpose extract` the required captures judge the session
@@ -1957,14 +2076,23 @@ fn persist(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 }
 
 /// A refused read's diagnostics, one line each.
-fn refusals_of(reading: &Reading<Item>) -> Vec<String> {
+fn refusals_of(reading: &Reading<Item>, segment: &str, wrap_lines: u32, lines: u32) -> Vec<String> {
     reading
         .diagnostics()
         .iter()
         .map(|diagnostic| {
             format!(
                 "{}:{}: {}: {}{}",
-                diagnostic.line.unwrap_or(0),
+                match diagnostic.source_path.as_deref() {
+                    Some(path) if path != segment => diagnostic.line.unwrap_or(0),
+                    // A block the segment leaves open, or closes once too
+                    // often, is told at the wrapper's own line.
+                    _ => diagnostic
+                        .line
+                        .unwrap_or(0)
+                        .saturating_sub(wrap_lines)
+                        .clamp(1, lines.max(1)),
+                },
                 diagnostic.col.unwrap_or(0),
                 diagnostic.code.as_str(),
                 diagnostic.message.as_deref().unwrap_or(""),

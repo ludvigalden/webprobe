@@ -1,0 +1,11 @@
+// A wait for a text says which it waited for and what it saw last.
+probe "wait-text-told" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        click "css=#wrapped"
+        wait-text "css=h1" contains "zzz" timeout-ms=300
+        expect "never" eq "reached"
+    }
+}

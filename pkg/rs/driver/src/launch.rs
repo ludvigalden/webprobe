@@ -26,7 +26,7 @@ use crate::transport::{CLOSE_BOUND, CloseReport, Transport};
 
 /// How long the endpoint may take to become connectable.
 const READY_CAP: Duration = Duration::from_secs(30);
-const POLL: Duration = Duration::from_millis(200);
+const POLL: Duration = Duration::from_millis(20);
 /// How long the `--version` form may run.
 const VERSION_CAP: Duration = Duration::from_secs(30);
 /// How much of a `--version` line is read.
@@ -465,7 +465,11 @@ impl Driver {
             None => create(false)?,
         };
         self.own(&target);
-        crate::session::attach_existing(&self.transport, &target, self.class)
+        let session = crate::session::attach_existing(&self.transport, &target, self.class)?;
+        if self.owned.is_some() {
+            crate::files::Files::listen(&session)?;
+        }
+        Ok(session)
     }
 
     /// Count a target the browser opened on its own (a popup webprobe
@@ -524,11 +528,17 @@ impl Driver {
                 Error::Protocol("Target.createBrowserContext named no browser context".to_owned())
             })?;
         self.contexts.push(context.clone());
+        if let Some(owned) = &self.owned {
+            owned.add_context(&context)?;
+        }
         Ok(context)
     }
 
     /// Dispose a browser context; its targets end with it.
     pub fn dispose_context(&mut self, context: &str) -> Result<(), Error> {
+        if let Some(owned) = &self.owned {
+            owned.remove_context(context);
+        }
         let params = serde_json::to_value(&crate::protocol::target::DisposeBrowserContextParams {
             browser_context_id: context.to_owned(),
         })

@@ -25,9 +25,10 @@ pub(crate) const TIMEZONE_FLAG: &str = "--cdp-allow-timezone-override";
 /// answers the proxy's challenge over the debug connection. The proxy
 /// is process-wide, which is the light class's whole scope: one browser
 /// context at a time, one browser per run. `timezone` passes the flag
-/// that lets `Emulation.setTimezoneOverride` apply; only a build whose
-/// named identity declares the time zone gets it, since a build that
-/// predates the flag refuses to start on it.
+/// that lets `Emulation.setTimezoneOverride` apply, and the one that
+/// leaves a transfer its time; only a build whose
+/// named identity declares the time zone gets them, since a build that
+/// predates a flag refuses to start on it.
 pub(crate) fn argv(
     port: u16,
     proxy: Option<ProxyLaunch<'_>>,
@@ -45,6 +46,9 @@ pub(crate) fn argv(
         // sets is process-wide, so the driver moves it to the current
         // page's own whenever a page becomes current.
         argv.push(TIMEZONE_FLAG.to_owned());
+        // The engine ends every transfer after 15 seconds of its own
+        // accord. A step's limit is the document's to set.
+        argv.extend(["--http-timeout".to_owned(), "0".to_owned()]);
     }
     if let Some(proxy) = proxy {
         // Vet refuses these under `class light`; a launch reached

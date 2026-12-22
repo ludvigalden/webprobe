@@ -1,0 +1,12 @@
+<!doctype html>
+<title>trickle</title>
+<ul id="rows"></ul>
+<script>
+  (async () => {
+    for (let at = 1; at <= 10; at += 1) {
+      await (await fetch("/?row=" + at)).text();
+      document.querySelector("#rows").insertAdjacentHTML("beforeend", "<li>" + at + "</li>");
+      await new Promise((done) => setTimeout(done, 150));
+    }
+  })();
+</script>

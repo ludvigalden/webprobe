@@ -300,8 +300,11 @@ impl std::fmt::Display for Error {
                 limit_bytes,
             } => write!(
                 f,
-                "{}: {} peaked at {peak_bytes} B of memory against a {reservation_bytes} B reservation (limit {limit_bytes} B) and was killed",
+                "{}: the browser used {} MiB of memory and was killed: its reservation of {} MiB allows {} MiB. A heavy page needs more: `reserve memory-mib=<MiB>` in the document ({})",
                 self.code(),
+                peak_bytes >> 20,
+                reservation_bytes >> 20,
+                limit_bytes >> 20,
                 path.display()
             ),
             Error::Launch { program, why } => {

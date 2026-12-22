@@ -1,0 +1,11 @@
+change frames-swap {
+    summary "Frames that change site under an `identity` never close the page"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+    detail """
+        A frame gone before it took the identity was closed, and its whole page with \
+        it, so the run ended with exit 4.
+        """
+}

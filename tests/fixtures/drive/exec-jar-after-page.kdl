@@ -1,0 +1,13 @@
+// The jar is the context's: it is read whole once the page has closed.
+probe "jar-after-page" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context "me" {
+        page {
+            goto "/login.html"
+            eval "document.cookie = 'kept=after-the-page; path=/'; 1" reason="sign in"
+        }
+        cookies as=all
+        expect "${all[0].value}" contains "after-the-page"
+    }
+}

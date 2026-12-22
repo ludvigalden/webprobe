@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 use webprobe_kdl::Item;
+use webprobe_kdl::types::{FieldKind, ListField};
 
 use super::{Header, Lowering};
 use crate::capability::{Capabilities, Capability};
@@ -93,6 +94,28 @@ fn saveable(item: &Item) -> Option<(Option<bool>, bool, bool, &'static str)> {
         Item::Eval(read) => facts(read.save, read.r#as.is_some(), read.secret, "eval"),
         _ => None,
     }
+}
+
+/// Only `attr` and `style` read a name after the kind. A locator there
+/// would be passed over, and the field hold the whole item's text.
+fn field_argument(lowering: &mut Lowering<'_, '_>, at: At, field: &ListField) {
+    let name = field.name.as_str();
+    let message = match (field.kind, field.attr_name.as_deref()) {
+        (FieldKind::Attr, None) => {
+            format!("the field {name:?} names no attribute, as in `field {name:?} attr \"href\"`")
+        }
+        (FieldKind::Attr | FieldKind::Style, _) | (_, None) => return,
+        (kind, Some(given)) => format!(
+            "the field {name:?} reads {given:?} nowhere: `{kind}` takes nothing after it, and an \
+             element inside the item is named by `of={given:?}`",
+            kind = match kind {
+                FieldKind::Html => "html",
+                FieldKind::Value => "value",
+                _ => "text",
+            }
+        ),
+    };
+    lowering.refuse(Code::FieldArgument, at, message);
 }
 
 /// `save=#true` is a file with a digest: a secret is never one, and a
@@ -227,6 +250,9 @@ fn typed(lowering: &mut Lowering<'_, '_>, header: &Header, at: At, item: &Item) 
     }
     if let Item::ListRead(read) = item {
         append_form(lowering, at, read);
+        for field in read.fields.iter().flatten() {
+            field_argument(lowering, at, field);
+        }
     }
     match item {
         Item::WaitAtLeast(wait) if wait.ms > header.wait_cap_ms => lowering.refuse(

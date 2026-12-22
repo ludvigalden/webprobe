@@ -49,6 +49,9 @@ pub struct CapturedStep {
     /// The digest of the step's saved capture file, when it saved one:
     /// two equal previews with different digests are a change.
     pub capture_sha256: Option<String>,
+    /// The digest of a file the step made that is no capture: a
+    /// screenshot, a download, a cookie jar.
+    pub file_sha256: Option<String>,
     pub expected: Option<Expected>,
     /// The declared elisions, as printed.
     pub elisions: Vec<String>,
@@ -269,6 +272,16 @@ fn steps(result: &Json) -> Result<Vec<CapturedStep>, LoadError> {
             status,
             code: opt(event, "code"),
             observed: opt(event, "observed"),
+            file_sha256: event
+                .get("artifacts")
+                .and_then(Json::as_array)
+                .and_then(|list| {
+                    list.iter()
+                        .find(|artifact| {
+                            artifact.get("kind").and_then(Json::as_str) != Some("capture")
+                        })
+                        .and_then(|artifact| opt(artifact, "sha256"))
+                }),
             capture_sha256: event
                 .get("artifacts")
                 .and_then(Json::as_array)

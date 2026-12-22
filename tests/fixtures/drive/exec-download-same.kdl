@@ -1,0 +1,20 @@
+// Two files of one name that arrive in one watch are both kept.
+probe "download-same" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "/"
+        download as=one show=path {
+            click "css=#file"
+        }
+        click "css=#same"
+        wait-at-least 500 reason="nothing awaits this download"
+        click "css=#same"
+        wait-at-least 500 reason="nothing awaits this download"
+        download as=four show=path {
+            click "css=#file"
+        }
+        expect "${one}" matches "/one[.]bin$"
+        expect "${four}" matches "/one [(]3[)][.]bin$"
+    }
+}

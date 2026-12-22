@@ -1,0 +1,13 @@
+change beside {
+    summary "What a context is given reaches its pages open beside"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+    detail """
+        A `route`, `extra-headers`, `viewport` or `text-zoom` set while another page \
+        was current was not in force on a named page come back to: a request an \
+        `abort` rule should have stopped went out. A page left while it hung is still \
+        ended by the next `goto` to it.
+        """
+}

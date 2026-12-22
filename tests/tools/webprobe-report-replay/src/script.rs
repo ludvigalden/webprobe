@@ -359,7 +359,10 @@ impl CaptureFacts {
             if let Some((rel, sha)) = &self.saved {
                 detail.artifacts.push(
                     Artifact::new(
-                        ArtifactKind::Capture,
+                        match self.kind.as_deref() {
+                            Some("screenshot") => ArtifactKind::Screenshot,
+                            _ => ArtifactKind::Capture,
+                        },
                         std::path::PathBuf::from(rel),
                         rel.clone(),
                         sha.clone(),

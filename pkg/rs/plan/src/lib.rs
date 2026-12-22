@@ -44,3 +44,4 @@ pub use segment::{
     wrap,
 };
 pub use template::{FILTERS, Interpolation, next_interpolation, quoted_field, split_filter};
+pub use tree::plain_number;

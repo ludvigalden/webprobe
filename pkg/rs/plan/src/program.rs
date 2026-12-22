@@ -2942,7 +2942,7 @@ fn capture(capture: Option<&webprobe_kdl::types::VarName>) -> Option<String> {
 fn value_expr(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
-        Value::Number(spelled) => spelled.clone(),
+        Value::Number(spelled) => crate::tree::plain_number(spelled),
         Value::Bool(flag) => flag.to_string(),
         Value::Null => "null".to_owned(),
         _ => String::new(),

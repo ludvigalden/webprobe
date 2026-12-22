@@ -15,6 +15,7 @@ axe-light-refused.ndjson           valid
 axe-toolchain.ndjson               valid
 axe.ndjson                         valid
 cancel-deadline.ndjson             valid
+cancel-goto.ndjson                 valid
 cancel-provider.ndjson             valid
 cancel-wait.ndjson                 valid
 capture-artifacts.ndjson           valid
@@ -28,6 +29,8 @@ context-journey-full.ndjson        valid
 # a segment refused at vet is an invalid result: the wire line is valid
 context-light-refused.ndjson       valid
 deadline.ndjson                    valid
+# an empty line is no end of input
+empty-line.ndjson                  invalid=3 refused=violation
 # no close: end of input ends the session as end-of-input, exit 130
 eof-release.ndjson                 valid
 extract-below-min.ndjson           valid
@@ -67,15 +70,20 @@ interact-steps.ndjson              valid
 interact-trace.ndjson              valid
 journey-full.ndjson                valid
 journey-light.ndjson               valid
+late-error.ndjson                   valid
+late-external.ndjson                valid
 late-secret-accepted.ndjson        valid
 late-secret-at-level.ndjson        valid
 late-secret-below-level.ndjson     valid
 # the oversized line is the drive harness's own, inserted before the close; the file's lines are valid
+left-watch.ndjson                   valid
 line-overflow.ndjson               valid
 load-cookies-inline.ndjson         valid
 load-cookies-inline-marker.ndjson  valid
 meters-partition.ndjson            valid
 meters-per-command.ndjson          valid
+page-hangs.ndjson                  valid
+page-only-slow.ndjson              valid
 # line 3 is not JSON: the reader ends the session protocol-error (exit 6)
 protocol-error.ndjson              invalid=3 refused=violation
 provider-callback-timeout.ndjson   valid
@@ -90,6 +98,8 @@ purpose-unknown.ndjson             invalid=1 refused=violation
 rapid-goto.ndjson                  valid
 redirect-persist.ndjson            valid
 redirect-wait.ndjson               valid
+# a segment refused at vet is an invalid result: the wire line is valid
+refusal-line.ndjson                valid
 reset-isolation.ndjson             valid
 run-headers.ndjson                 valid
 run-headers-context.ndjson         valid

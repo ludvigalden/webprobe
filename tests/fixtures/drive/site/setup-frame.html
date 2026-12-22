@@ -1,0 +1,14 @@
+<!doctype html>
+<title>Setup of a frame</title>
+<!-- A frame of another site says what it was given. -->
+<button id="again">again</button>
+<p id="said"></p>
+<script>
+  addEventListener("message", (told) => {
+    document.getElementById("said").textContent += told.data;
+  });
+  const frame = document.createElement("iframe");
+  frame.src = "http://127.0.0.1:" + location.port + "/setup-inner.html";
+  document.body.appendChild(frame);
+  document.getElementById("again").onclick = () => frame.contentWindow.postMessage("", "*");
+</script>

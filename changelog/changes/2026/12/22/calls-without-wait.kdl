@@ -1,0 +1,12 @@
+change calls-without-wait {
+    summary "A step no longer waits for the reader's next turn"
+    category changed
+    impact public
+    touches "pkg/rs/driver" "tools/webprobe"
+    commit "91704204b2464f82d8b931e8f54b9cc51f230a9c"
+    detail """
+        Every call to the browser could wait up to 25 ms for nothing. A read now takes \
+        1 to 2 ms, and thirty light pages take 4.5 s where they took 12.3 s. A session \
+        also removes its browser profile when it ends.
+        """
+}

@@ -1,0 +1,19 @@
+// What the context is given while another of its pages is open holds for
+// that page too, from then on.
+probe "context-beside" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    context {
+        page "a" {
+            goto "/"
+        }
+        page "b" {
+            goto "/"
+            route "**/asked" fulfill body="mocked"
+        }
+        page "a" {
+            eval "(() => { const it = new XMLHttpRequest(); it.open('GET', '/asked', false); it.send(); return it.responseText; })()" as=said reason="what the route answers"
+            expect "${said}" eq "mocked"
+        }
+    }
+}

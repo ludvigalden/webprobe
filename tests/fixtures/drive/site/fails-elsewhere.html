@@ -1,0 +1,26 @@
+<!doctype html>
+<title>Fails elsewhere</title>
+<!-- A page whose errors are raised, and whose data is fetched, by a frame of
+     another site and by a worker, never by its own document. -->
+<button id="frame">frame</button>
+<button id="worker">worker</button>
+<p id="said"></p>
+<script>
+  const there = "http://127.0.0.1:" + location.port;
+  document.getElementById("frame").onclick = () => {
+    const frame = document.createElement("iframe");
+    frame.src = there + "/fails-frame.html";
+    document.body.appendChild(frame);
+  };
+  document.getElementById("worker").onclick = () => {
+    const code = `fetch("${location.origin}/data.json").then((r) => r.json()).then((data) => {
+      postMessage(data.name);
+      console.error("said by the worker");
+      throw new Error("raised-by-worker");
+    });`;
+    const worker = new Worker(URL.createObjectURL(new Blob([code])));
+    worker.onmessage = (told) => {
+      document.getElementById("said").textContent = told.data;
+    };
+  };
+</script>

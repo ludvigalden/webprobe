@@ -1,0 +1,32 @@
+// A click meets the element it names: in a frame with a border, padding
+// and a scale, on the lines of a wrapped link, on a button larger than
+// the window, on the parts of an element that has no box of its own. One
+// that takes no click is said to take none.
+probe "aims" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        in-frame "css=#framed" {
+            click "css=#keep"
+        }
+        text "css=h1" as=framed
+        expect "${framed}" eq "keep"
+        click "css=#wrapped"
+        text "css=h1" as=wrapped
+        expect "${wrapped}" eq "wrapped"
+        click "css=#tall"
+        text "css=h1" as=tall
+        expect "${tall}" eq "tall"
+        click "css=#group"
+        text "css=h1" as=group
+        expect "${group}" eq "group"
+        click "css=#contents"
+        text "css=h1" as=contents
+        expect "${contents}" eq "contents"
+        click "css=#card"
+        text "css=h1" as=card
+        expect "${card}" ne "inner"
+        click "css=#mute"
+    }
+}

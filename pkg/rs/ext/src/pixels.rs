@@ -178,13 +178,25 @@ pub fn region_luminance(image: &Image, at: Option<&str>) -> Result<String, Pixel
 /// One `x,y` point, or an `x,y,width,height` region, as `at=` spells it;
 /// a point is a region of one pixel.
 fn region(at: &str) -> Option<(u64, u64, u64, u64)> {
-    let numbers: Vec<u64> = at
+    let numbers: Vec<f64> = at
         .split(',')
         .map(|number| number.trim().parse().ok())
         .collect::<Option<_>>()?;
+    let sound = |number: &f64| *number >= 0.0 && *number < f64::from(u32::MAX);
+    if !numbers.iter().all(sound) {
+        return None;
+    }
     match numbers.as_slice() {
-        [x, y] => Some((*x, *y, 1, 1)),
-        [x, y, width, height] => Some((*x, *y, *width, *height)),
+        [x, y] => Some((*x as u64, *y as u64, 1, 1)),
+        [x, y, width, height] => {
+            // An edge between two pixels is drawn at the nearer.
+            let across = |start: f64, length: f64| {
+                let first = start.round() as u64;
+                (first, (start + length).round() as u64 - first)
+            };
+            let ((x, width), (y, height)) = (across(*x, *width), across(*y, *height));
+            Some((x, y, width, height))
+        }
         _ => None,
     }
 }
@@ -243,9 +255,14 @@ pub fn encode(image: &Image) -> Result<Vec<u8>, PixelsError> {
 }
 
 /// One `x,y` point as a pixels `at=` spells it.
+/// The pixel an `x,y` point lies in: a `box` gives fractions of one.
 fn point(at: &str) -> Option<(u64, u64)> {
     let (x, y) = at.split_once(',')?;
-    Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    let within = |side: &str| {
+        let side: f64 = side.trim().parse().ok()?;
+        (side >= 0.0 && side < f64::from(u32::MAX)).then_some(side as u64)
+    };
+    Some((within(x)?, within(y)?))
 }
 
 /// One colour the document names: #rgb, #rrggbb or rgb(r,g,b).

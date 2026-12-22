@@ -1,0 +1,9 @@
+<!doctype html>
+<title>opens</title>
+<h1></h1>
+<a id="link" href="/late?link">link</a>
+<form action="/late"><input id="word" name="word"><button id="send">Send</button></form>
+<button id="script" onclick="location='/late?script'">script</button>
+<select id="pick" onchange="setTimeout(()=>location='/late?'+this.value,0)"><option>none</option><option>picked</option></select>
+<button id="stay" onclick="history.pushState(0,'','#stay')">stay</button>
+<script>document.querySelector("h1").textContent = location.search || "first";</script>

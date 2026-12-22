@@ -26,7 +26,65 @@ const LABELLABLE: &[&str] = &[
     "option",
     "progressbar",
     "meter",
+    // What the engines call the inputs ARIA has no role for.
+    "Date",
+    "DateTime",
+    "InputTime",
+    "ColorWell",
+    "date",
+    "month",
+    "color",
+    "file",
 ];
+
+/// A choice's name without its options: the light engine names one inside
+/// its own label with every option's text, which no reader hears there.
+fn unlisted(
+    nodes: &[crate::protocol::accessibility::AxNode],
+    at: usize,
+) -> Option<crate::protocol::accessibility::AxNode> {
+    let node = &nodes[at];
+    if !matches!(value_text(&node.role).as_str(), "combobox" | "listbox") {
+        return None;
+    }
+    let one_line = |text: String| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let options = nodes[at + 1..]
+        .iter()
+        .take_while(|node| {
+            matches!(
+                value_text(&node.role).as_str(),
+                "option" | "group" | "StaticText" | "InlineTextBox"
+            )
+        })
+        .filter(|node| value_text(&node.role) == "option")
+        .map(|node| one_line(value_text(&node.name)))
+        // An empty choice, as "pick one" is often written, adds no words.
+        .filter(|name| !name.is_empty())
+        .map(|name| format!(" {name}"))
+        .collect::<String>();
+    let name = one_line(value_text(&node.name));
+    if options.is_empty() || !name.contains(&options) {
+        return None;
+    }
+    let mut node = node.clone();
+    node.name.as_mut()?.value = Some(Json::String(name.replacen(&options, "", 1)));
+    Some(node)
+}
+
+/// One node against the target, by its name or the one without options.
+fn ax_match_at(
+    nodes: &[crate::protocol::accessibility::AxNode],
+    at: usize,
+    target: &AxTarget,
+) -> Result<Option<AxMatch>, PageError> {
+    match ax_match(&nodes[at], target)? {
+        Some(found) => Ok(Some(found)),
+        None => match unlisted(nodes, at) {
+            Some(node) => ax_match(&node, target),
+            None => Ok(None),
+        },
+    }
+}
 
 /// A parsed `role=` or `label=` locator, as the matcher reads it.
 #[derive(Clone, Debug)]
@@ -68,7 +126,11 @@ fn folded(text: &str) -> String {
 /// and text — the `text=` locator matches through this same function.
 pub(crate) fn name_matches(want: &Match, name: &str) -> Result<bool, PageError> {
     let held = match want {
-        Match::Exact(text) => name.trim() == *text,
+        // A no-break space reads as a space to anybody who writes one.
+        Match::Exact(text) => {
+            name.trim() == *text
+                || name.replace('\u{a0}', " ").trim() == text.replace('\u{a0}', " ")
+        }
         Match::Contains(text) => folded(name).contains(&folded(text)),
         Match::Pattern(pattern) => Regex::new(pattern)
             .map_err(|error| {
@@ -88,11 +150,27 @@ fn backends(
     nodes: &[crate::protocol::accessibility::AxNode],
     target: &AxTarget,
 ) -> Result<Vec<i64>, PageError> {
+    let found = found_over(nodes, target)?;
+    Ok(found.into_iter().map(|found| found.backend).collect())
+}
+
+/// The matches in document order. A choice's option of the same words as
+/// a field's label is no second field: it answers `label=` only where
+/// nothing else does.
+fn found_over(
+    nodes: &[crate::protocol::accessibility::AxNode],
+    target: &AxTarget,
+) -> Result<Vec<AxMatch>, PageError> {
     let mut matched = Vec::new();
-    for node in nodes {
-        if let Some(found) = ax_match(node, target)? {
-            matched.push(found.backend);
+    for at in 0..nodes.len() {
+        if let Some(found) = ax_match_at(nodes, at, target)? {
+            matched.push(found);
         }
+    }
+    if matches!(target.locator, AxLocator::Label { .. })
+        && matched.iter().any(|found| found.role != "option")
+    {
+        matched.retain(|found| found.role != "option");
     }
     Ok(matched)
 }
@@ -120,13 +198,7 @@ pub fn matches_over(
     nodes: &[crate::protocol::accessibility::AxNode],
 ) -> Result<Vec<AxMatch>, PageError> {
     let parsed = parse_ax_target(target)?;
-    let mut matched = Vec::new();
-    for node in nodes {
-        if let Some(found) = ax_match(node, &parsed)? {
-            matched.push(found);
-        }
-    }
-    Ok(matched)
+    found_over(nodes, &parsed)
 }
 
 /// The parsed `role=`/`label=` locator, refusing the other kinds.
@@ -267,8 +339,28 @@ impl CdpPage {
     /// The remote object of one matched backend node.
     pub(crate) fn ax_object(&mut self, backend: i64) -> Result<String, PageError> {
         let page = self.session()?;
-        let resolved = page
-            .call("DOM.resolveNode", json!({ "backendNodeId": backend }))
+        // The world's number may be another's by now, the page's own even:
+        // the object says whose it is, and stays so.
+        let resolve = || {
+            let world = page.world(crate::session::CALL_TIMEOUT)?;
+            let resolved = page.call(
+                "DOM.resolveNode",
+                json!({ "backendNodeId": backend, "executionContextId": world }),
+            )?;
+            if page.is_ours(&resolved["object"]["objectId"])? {
+                Ok(resolved)
+            } else {
+                Err(Error::Protocol(
+                    "Cannot find context with specified id".to_owned(),
+                ))
+            }
+        };
+        // The world kept may have gone with the last document.
+        let resolved = resolve()
+            .or_else(|_| {
+                page.leave_world();
+                resolve()
+            })
             .map_err(PageError::Backend)?;
         resolved
             .pointer("/object/objectId")
@@ -316,7 +408,7 @@ impl CdpPage {
         self.object_body(&object, count, body)
     }
 
-    /// Run one function in the page's main world with the matched
+    /// Run one function in webprobe's own world with the matched
     /// elements as its spread arguments: the elision membership a
     /// layout-shift read needs, without leaving a handle behind.
     pub(crate) fn ax_call_over(
@@ -352,7 +444,7 @@ impl CdpPage {
             ))));
         }
         match out.pointer("/result/value") {
-            Some(Json::String(text)) => serde_json::from_str(text)
+            Some(Json::String(text)) => crate::transport::parse_json(text)
                 .map_err(|error| PageError::Backend(Error::Protocol(format!("the read: {error}")))),
             Some(other) => Ok(other.clone()),
             None => Err(PageError::Backend(Error::Protocol(

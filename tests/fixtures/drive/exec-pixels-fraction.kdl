@@ -1,0 +1,16 @@
+// A `box` gives fractions of a pixel, and `pixels` takes them.
+probe "pixels-fraction" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        viewport 320 400
+        goto "/"
+        screenshot as=shot scope=viewport
+        pixels "${shot}" sample at="8.5,20.875" as=point
+        pixels "${shot}" sample at="8,20" as=whole
+        expect "${point}" eq "${whole}"
+        pixels "${shot}" luminance at="8.4,20.6,30.2,10.5" as=part
+        pixels "${shot}" luminance at="8,21,31,10" as=same
+        expect "${part}" eq "${same}"
+    }
+}

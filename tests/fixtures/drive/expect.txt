@@ -29,6 +29,10 @@ solver-webdriver-marker          class=full mode=solver-webdriver
 # browser stays up, and no file a run writes holds the cookie.
 attach-run                       class=full mode=attach-run
 attach-signal                    class=full mode=attach-signal
+attach-files                     class=full mode=attach-files
+attach-files-late                class=full mode=attach-files-late
+attach-file-slow                 class=full mode=attach-file-slow
+attach-cookie-names              class=full mode=attach-cookie-names
 attach-session                   class=full mode=attach-session
 attach-left                      class=full mode=attach-left
 attach-refused                   class=full mode=attach-refused
@@ -479,6 +483,14 @@ exec-animations-full             mode=exec doc=animations class=full exit=0 page
 exec-guard-console-light         mode=exec doc=guard-console exit=1 page=console-error.html stdout=guard/console
 exec-guard-page-error-full       mode=exec doc=guard-page-error class=full exit=1 page=page-error.html stdout=guard/page-error
 exec-guard-page-error-light      mode=exec doc=guard-page-error class=light exit=1 page=page-error.html stdout=guard/page-error
+exec-guard-last-step-full          mode=exec doc=guard-last-step class=full exit=1 page=last-step.html stdout=raised
+exec-guard-last-step-light         mode=exec doc=guard-last-step class=light exit=1 page=last-step.html stdout=raised
+exec-guard-elsewhere-frame-full  mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-frame
+exec-guard-elsewhere-worker-full mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-worker
+exec-frame-setup-full            mode=exec doc=frame-setup class=full exit=0 serves=1
+exec-frames-swap-full mode=exec doc=frames-swap class=full exit=0 serves=1
+exec-guard-left-page-light       mode=exec doc=guard-left-page exit=1 serves=1 stdout=raised-late
+exec-guard-left-page-full        mode=exec doc=guard-left-page class=full exit=1 serves=1 stdout=raised-late
 exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
 exec-guard-csp-light             mode=exec doc=guard-csp exit=0 page=csp.html limits=csp-unobservable-on-light
 exec-guard-external              mode=exec doc=guard-external exit=0 page=exec.html
@@ -499,6 +511,14 @@ exec-context-jar-full             mode=exec doc=context-jar class=full exit=0 se
 # 1.0.7 grant concurrent targets with per-target event routing), the same
 # shared-jar journey as the full row.
 exec-context-jar-light            mode=exec doc=context-jar exit=0 serves=1
+# A named page is one page, whatever page was open between: its document
+# and its console lines are as it was left.
+exec-named-page-light            mode=exec doc=named-page page=named-page.html exit=0
+exec-named-page-full             mode=exec doc=named-page page=named-page.html class=full exit=0
+exec-context-beside-light mode=exec doc=context-beside page=named-page.html exit=0
+exec-context-beside-full mode=exec doc=context-beside page=named-page.html class=full exit=0
+exec-context-beside-look-full mode=exec doc=context-beside-look page=named-page.html class=full exit=0
+exec-hangs-beside-full mode=exec doc=hangs-beside page=endless.html class=full exit=0
 # The jar's write side on both classes: set-cookie before a navigation,
 # the by-name and whole-jar reads after it, and clear-cookies by name.
 exec-cookie-jar-light            mode=exec doc=cookie-jar exit=0 serves=1
@@ -538,6 +558,9 @@ exec-no-request-light             mode=exec doc=no-request exit=0 serves=1 recor
 exec-no-request-full              mode=exec doc=no-request class=full exit=0 serves=1 records=expect-no-request:14|ok,expect-no-request:19|ok
 exec-no-request-fail-light        mode=exec doc=no-request-fail exit=1 serves=1 records=expect-no-request:11|FAIL
 exec-no-request-fail-full         mode=exec doc=no-request-fail class=full exit=1 serves=1 records=expect-no-request:11|FAIL
+exec-no-request-elsewhere-full    mode=exec doc=no-request-elsewhere class=full exit=1 serves=1 records=expect-no-request:12|FAIL,expect-no-request:15|FAIL,expect-no-request:18|FAIL,expect-no-request:21|FAIL,expect-no-request:24|FAIL,expect-no-request:27|FAIL,expect-no-request:30|ok
+exec-no-request-tab-full         mode=exec doc=no-request-tab page=tab-asks.html class=full exit=1 hops=1 records=expect-no-request:8|FAIL,expect-no-request:11|FAIL,expect-no-request:14|FAIL,expect-no-request:17|FAIL,expect-no-request:20|ok,expect-no-request:26|FAIL
+exec-no-request-identity-full     mode=exec doc=no-request-identity class=full exit=1 serves=1 records=expect-no-request:14|FAIL,expect-no-request:17|FAIL,expect-no-request:20|FAIL,expect-no-request:23|FAIL,expect-no-request:26|FAIL,expect-no-request:29|FAIL,expect-no-request:32|ok
 # The http capture widening over the run's own served origin: a 404 is
 # a captured record, never the http-failed error, and the response
 # headers ride the capture namespace.
@@ -667,6 +690,10 @@ exec-scroll-height-light          mode=exec doc=scroll-height class=light exit=2
 # statically, so the run names the code.
 exec-list-modes-light             mode=exec doc=list-modes class=light exit=0 page=list-modes.html stdout=counted;
 exec-list-modes-full              mode=exec doc=list-modes class=full exit=0 page=list-modes.html stdout=counted;
+exec-list-items-record-light mode=exec doc=list-items-record page=named-page.html exit=3 codes=list-compare-mode
+exec-list-items-nothing-light mode=exec doc=list-items-nothing page=named-page.html exit=3 codes=operand-invalid
+exec-pixels-fraction-full mode=exec doc=pixels-fraction page=named-page.html class=full exit=0
+exec-http-fields-light mode=exec doc=http-fields page=named-page.html exit=0
 exec-list-mode-misuse-light       mode=exec doc=list-mode-misuse exit=3 codes=list-compare-mode page=list-modes.html
 exec-count-expected-invalid-light mode=exec doc=count-expected-invalid exit=3 codes=count-expected-invalid page=list-modes.html
 exec-list-operand-required-light  mode=exec doc=list-operand-required exit=3 codes=list-operand-required page=list-modes.html
@@ -821,7 +848,7 @@ exec-crash-light                 mode=exec-crash doc=crash exit=4 codes=backend-
 exec-launch-failed-full          mode=exec doc=pass class=full exit=4 codes=backend-launch-failed broken-stub=1
 exec-lease-timeout-light         mode=exec-lease-timeout doc=pass exit=4 codes=lease-timeout args=--lease-timeout,3s
 exec-sigint-mid-run              mode=exec-signal doc=signal signal=INT exit=130 witness=130 stdout=heading
-exec-sigterm-late-secret         mode=exec-signal doc=signal-late-secret page=late-secret.html signal=TERM exit=143 witness=143 stdout=verdict: secret=late-tok
+exec-sigterm-late-secret         mode=exec-signal doc=signal-late-secret page=late-secret.html signal=TERM exit=143 stdout=verdict: secret=late-tok
 exec-sigterm-mid-run             mode=exec-signal doc=signal signal=TERM exit=143 witness=143 stdout=verdict:
 # The precedence pairs: documents that hold both conditions of a pair
 # in one real run and end at the winner's exit. The error pairs mix a
@@ -900,6 +927,11 @@ session-redirect-wait-light      mode=session doc=redirect-wait exit=0 events=he
 session-redirect-wait-full       mode=session doc=redirect-wait class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass redirect=1
 session-rapid-goto-light         mode=session doc=rapid-goto exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
 session-rapid-goto-full          mode=session doc=rapid-goto class=full exit=0 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,pass,pass,pass redirect=1
+session-left-watch-full         mode=session doc=left-watch page=tab-asks.html class=full exit=3 hops=1 events=hello,queue,lease,ready,accepted,step,result,summary statuses=pass,error,fail,error,error
+session-late-error-light        mode=session doc=late-error page=late-error.html hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=raised-late
+session-late-error-full         mode=session doc=late-error page=late-error.html class=full hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=raised-late
+session-late-external-light mode=session doc=late-external page=late-external.html hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=/away
+session-late-external-full mode=session doc=late-external page=late-external.html class=full hold=1 exit=1 events=hello,ready,accepted,step,result,summary statuses=pass stdout=/away
 # Interaction steps on the wire: at `level: trace` every action
 # (goto, fill, select, check, click) streams its own step record before
 # the read and check; at the default `steps` level a passing action is
@@ -992,6 +1024,8 @@ session-deadline           mode=session doc=deadline exit=3 codes=session-timeou
 # session keeps serving commands, on both classes.
 session-cancel-wait-light  mode=session doc=cancel-wait cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass
 session-cancel-wait-full   mode=session doc=cancel-wait class=full cancel=w1 prompt_ms=2000 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=interrupted,pass
+session-cancel-goto-light  mode=session doc=cancel-goto cancel=w1 prompt_ms=2000 hops=1 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,interrupted,pass
+session-cancel-goto-full   mode=session doc=cancel-goto class=full cancel=w1 prompt_ms=2000 hops=1 exit=0 events=hello,queue,lease,ready,accepted,result,summary statuses=pass,interrupted,pass
 # Named browser contexts in session segments: a named context and its
 # page persist by name across commands (the re-entered page still sits
 # at the url the first command navigated it to), and two live contexts
@@ -1185,13 +1219,13 @@ exec-allow-hosts-routes-light    mode=exec doc=allow-hosts-routes exit=1 hops=1 
 exec-allow-hosts-routes-full     mode=exec doc=allow-hosts-routes class=full exit=1 hops=1 format=ndjson stdout="fail":1,
 # `reload` and `back` fail where nothing loaded, as `goto` does: a dropped
 # connection, a refused host, a request the document's own rule aborts.
-# An error status is a page the site answered, and the step passes.
-exec-history-reload-error-light  mode=exec doc=history-reload-error exit=0 hops=1
-exec-history-reload-error-full   mode=exec doc=history-reload-error class=full exit=0 hops=1
+# So is an error status, whatever its body says.
+exec-history-reload-error-light  mode=exec doc=history-reload-error exit=3 codes=navigation-failed hops=1
+exec-history-reload-error-full   mode=exec doc=history-reload-error class=full exit=3 codes=navigation-failed hops=1
 exec-history-back-moved-light    mode=exec doc=history-back-moved exit=0 hops=1
 exec-history-back-moved-full     mode=exec doc=history-back-moved class=full exit=0 hops=1
-exec-history-back-error-light    mode=exec doc=history-back-error exit=0 hops=1
-exec-history-back-error-full     mode=exec doc=history-back-error class=full exit=0 hops=1
+exec-history-back-error-light    mode=exec doc=history-back-error exit=3 codes=navigation-failed hops=1
+exec-history-back-error-full     mode=exec doc=history-back-error class=full exit=3 codes=navigation-failed hops=1
 exec-history-reload-abort-light  mode=exec doc=history-reload-abort exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
 exec-history-reload-abort-full   mode=exec doc=history-reload-abort class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
 exec-history-after-refused-light mode=exec doc=history-after-refused exit=1 hops=1 stdout=guard/allow-hosts
@@ -1271,7 +1305,7 @@ exec-download-paused-light       mode=exec doc=download-paused page=save-paused.
 exec-dialogs-full                mode=exec doc=dialogs page=dialogs.html class=full exit=0
 exec-download-paused-full        mode=exec doc=download-paused page=save-paused.html class=full exit=0 hops=1
 exec-download-cut-light          mode=exec doc=download-cut page=save-paused.html exit=3 codes=download-failed hops=1
-exec-forged-line                 mode=exec doc=forged-line page=forged.html exit=0 stdout=verdict:\u{1b}[1m\u{202e}
+exec-forged-line                 mode=exec doc=forged-line page=forged-line.html exit=0 stdout=verdict:\u{1b}[1m\u{202e}
 exec-page-hangs                  mode=exec doc=page-hangs page=endless.html class=full exit=3 codes=step-timeout
 exec-goto-reset-light            mode=exec doc=goto-reset exit=3 codes=navigation-failed hops=1
 exec-goto-reset-full             mode=exec doc=goto-reset class=full exit=3 codes=navigation-failed hops=1
@@ -1281,4 +1315,104 @@ exec-act-disabled-light mode=exec doc=act-disabled page=act-boxes.html exit=0 st
 exec-act-no-effect-button-full mode=exec doc=act-no-effect-button page=act-boxes.html class=full exit=3 codes=action-no-effect
 exec-act-no-effect-select-full mode=exec doc=act-no-effect-select page=act-boxes.html class=full exit=3 codes=action-no-effect
 exec-act-disabled-full mode=exec doc=act-disabled page=act-boxes.html class=full exit=0 stdout=disabled
-exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}
+exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged-line.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}
+exec-opens-light mode=exec doc=opens page=opens.html exit=0 hops=1
+exec-opens-full mode=exec doc=opens page=opens.html class=full exit=0 hops=1
+exec-aims-full mode=exec doc=aims page=aims.html class=full exit=0 hops=1
+exec-fields-honest-light mode=exec doc=fields-honest page=aims.html exit=0 hops=1
+exec-fields-honest-full mode=exec doc=fields-honest page=aims.html class=full exit=0 hops=1
+exec-download-twice-light mode=exec doc=download-twice page=save-paused.html exit=0 hops=1
+exec-download-twice-full mode=exec doc=download-twice page=save-paused.html class=full exit=0 hops=1
+exec-acts-told-light mode=exec doc=acts-told page=aims.html exit=0 stdout=maxlength elisions=optional_misses:1
+exec-acts-told-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=maxlength elisions=optional_misses:1
+exec-selector-broken-light mode=exec doc=selector-broken page=aims.html exit=3 codes=operand-invalid hops=1
+exec-selector-broken-full mode=exec doc=selector-broken page=aims.html class=full exit=3 codes=operand-invalid hops=1
+exec-selector-broken-optional-light mode=exec doc=selector-broken-optional page=aims.html exit=3 codes=operand-invalid hops=1
+exec-selector-broken-optional-full mode=exec doc=selector-broken-optional page=aims.html class=full exit=3 codes=operand-invalid hops=1
+exec-list-shown-light mode=exec doc=list-shown page=aims.html exit=0 stdout=[{"plan":"Free","id":"free"}, hops=1
+exec-list-shown-full mode=exec doc=list-shown page=aims.html class=full exit=0 stdout=[{"plan":"Free","id":"free"}, hops=1
+exec-wait-url-late-light mode=exec doc=wait-url-late page=aims.html exit=3 codes=step-timeout stdout=/here) hops=1
+exec-wait-url-late-full mode=exec doc=wait-url-late page=aims.html class=full exit=3 codes=step-timeout stdout=/here) hops=1
+exec-goto-once-light mode=exec doc=goto-once page=aims.html exit=0 elisions=optional_misses:1 hops=1
+exec-goto-once-full mode=exec doc=goto-once page=aims.html class=full exit=0 elisions=optional_misses:1 hops=1
+exec-goto-empty-light mode=exec doc=goto-empty page=aims.html exit=3 codes=navigation-failed hops=1
+exec-goto-empty-full mode=exec doc=goto-empty page=aims.html class=full exit=3 codes=navigation-failed hops=1
+exec-goto-landing-light mode=exec doc=goto-landing page=landing.html exit=0 hops=1
+exec-goto-landing-full mode=exec doc=goto-landing page=landing.html class=full exit=0 hops=1
+exec-left-busy-full mode=exec doc=left-busy page=left.html class=full exit=0 hops=1
+exec-left-clock-light mode=exec doc=left-clock page=left.html exit=0 hops=1
+exec-left-clock-full mode=exec doc=left-clock page=left.html class=full exit=0 hops=1
+exec-page-threw-light mode=exec doc=page-threw page=left.html exit=3 codes=eval-failed hops=1
+exec-page-threw-full mode=exec doc=page-threw page=left.html class=full exit=3 codes=eval-failed hops=1
+exec-download-kept-light mode=exec doc=download-kept page=left.html exit=0 hops=1
+exec-download-kept-full mode=exec doc=download-kept page=left.html class=full exit=0 hops=1
+exec-read-moves-light mode=exec doc=read-moves page=moves.html exit=0 hops=1
+exec-read-moves-full mode=exec doc=read-moves page=moves.html class=full exit=0 hops=1
+exec-goto-written-light mode=exec doc=goto-written page=left.html exit=0 hops=1
+exec-goto-written-full mode=exec doc=goto-written page=left.html class=full exit=0 hops=1
+exec-forged-light mode=exec doc=forged page=forged.html exit=0 hops=1
+exec-forged-full mode=exec doc=forged page=forged.html class=full exit=0 hops=1
+exec-custom-light mode=exec doc=custom page=custom.html exit=0 hops=1
+exec-custom-full mode=exec doc=custom page=custom.html class=full exit=0 hops=1
+exec-forged-parts-full mode=exec doc=forged-full page=forged.html class=full exit=0 env=PATH:/usr/local/bin:/usr/bin:/bin
+exec-download-same-full mode=exec doc=download-same page=left.html class=full exit=0 hops=1
+exec-renumber-full mode=exec doc=renumber page=renumber.html class=full exit=0 hops=1
+# What a page makes of a secret: a sent form's `+` and percent-encoding in
+# the address, and the escapes of its own markup.
+exec-secret-spelled-light mode=exec doc=secret-spelled page=secret-spelled.html exit=0 hops=1 secret=lantern%26co,lantern&co,lantern&amp;co,lantern\u0026co,%3clantern,&apos;x args=--set,pw=<lantern&co!'x' stdout=«redacted»
+exec-secret-spelled-full mode=exec doc=secret-spelled page=secret-spelled.html class=full exit=0 hops=1 secret=lantern%26co,lantern&co,lantern&amp;co,lantern\u0026co,%3clantern,&apos;x args=--set,pw=<lantern&co!'x' stdout=«redacted»
+exec-label-kinds-light mode=exec doc=label-kinds page=label-kinds.html exit=0
+exec-label-kinds-full mode=exec doc=label-kinds page=label-kinds.html class=full exit=0
+exec-acts-told-short-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=minlength elisions=optional_misses:1
+exec-wait-text-told-light mode=exec doc=wait-text-told page=aims.html exit=3 codes=step-timeout stdout=zzz hops=1
+exec-wait-text-told-full mode=exec doc=wait-text-told page=aims.html class=full exit=3 codes=step-timeout stdout=wrapped hops=1
+exec-download-status-light mode=exec doc=download-status page=save-paused.html exit=3 codes=download-failed stdout=500 hops=1
+exec-download-status-full mode=exec doc=download-status page=save-paused.html class=full exit=3 codes=download-failed stdout=500 hops=1
+exec-goto-cut-light mode=exec doc=goto-cut exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":true
+exec-goto-cut-full mode=exec doc=goto-cut class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":true
+exec-goto-file-full mode=exec doc=goto-file class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
+exec-run-deadline-agent mode=exec doc=run-deadline-wait class=light exit=4 codes=run-timeout format=agent stdout="code":4 stdout-lacks="code":"run-timeout"
+# A session outlives a page whose script never ends, a line that is empty
+# is no end of input, and a refusal counts the segment's own lines.
+session-page-hangs mode=session doc=page-hangs page=endless.html class=full exit=3 statuses=error,pass
+session-empty-line mode=session doc=empty-line exit=6 statuses=pass events=hello,ready,accepted,result,protocol-error,summary codes=line
+session-refusal-line mode=session doc=refusal-line exit=3 statuses=invalid stdout="2:1:
+# A round of modern pages: smooth scrolling, what stands outside the
+# window, names beyond ASCII, a question answered no, a frame of another
+# origin, a page that never stands still.
+exec-reach-full mode=exec doc=reach page=reach.html class=full exit=0
+exec-outside-full mode=exec doc=outside page=reach.html class=full exit=3 codes=hit-test-empty
+exec-frame-elsewhere-full mode=exec doc=frame-elsewhere page=reach.html class=full exit=3 codes=locator-zero format=ndjson stdout=origin
+exec-asked-light mode=exec doc=asked page=reach.html exit=0 format=ndjson stdout=told
+exec-asked-full mode=exec doc=asked page=reach.html class=full exit=0 format=ndjson stdout=told
+exec-replaces-itself-light mode=exec doc=replaces-itself page=replaces-itself.html exit=0
+exec-replaces-itself-full mode=exec doc=replaces-itself page=replaces-itself.html class=full exit=0
+# A frame that asks whether the file is ready, and hears that it is not, is
+# no answer to the download.
+exec-download-asks-first-full mode=exec doc=download-asks-first page=save-paused.html class=full exit=0
+# A page that is only slow keeps its script when a goto runs out: the next
+# command finds it finished.
+session-page-only-slow mode=session doc=page-only-slow page=only-slow.html class=full exit=3 statuses=error,pass
+# An idle page asks for nothing: a request that came and went between two
+# looks counts too.
+exec-idle-trickle-light mode=exec doc=idle-trickle page=trickle.html exit=0
+exec-idle-never-light mode=exec doc=idle-never page=trickle.html exit=3 codes=step-timeout stdout=row=
+exec-jar-after-page-light mode=exec doc=jar-after-page page=select-other-by.html exit=0
+exec-secret-unnamed-light mode=exec doc=secret-unnamed page=secret-unnamed.html exit=0 secret=title-lanternglow,long-lanternglow,row-lanternglow,q7Z
+exec-secret-number-light     mode=exec doc=secret-number class=light exit=0
+exec-secret-number-full      mode=exec doc=secret-number class=full exit=0
+exec-select-other-by-light mode=exec doc=select-other-by page=select-other-by.html exit=3 codes=locator-zero stdout=by=label
+exec-idle-trickle-full mode=exec doc=idle-trickle page=trickle.html class=full exit=0
+exec-idle-never-full mode=exec doc=idle-never page=trickle.html class=full exit=3 codes=step-timeout stdout=row=
+exec-jar-after-page-full mode=exec doc=jar-after-page page=select-other-by.html class=full exit=0
+exec-secret-unnamed-full mode=exec doc=secret-unnamed page=secret-unnamed.html class=full exit=0 secret=title-lanternglow,long-lanternglow,row-lanternglow,q7Z
+exec-select-other-by-full mode=exec doc=select-other-by page=select-other-by.html class=full exit=3 codes=locator-zero stdout=by=label
+exec-click-moved-full mode=exec doc=click-moved page=swapping.html class=full exit=0 stdout=got
+exec-click-moved-agent mode=exec doc=click-moved page=swapping.html class=full exit=0 format=agent stdout=got
+exec-idle-secret-light mode=exec doc=idle-secret page=asks-secret.html exit=3 codes=step-timeout args=--set,tok=lanternglow-part-by-part-of-a-long-one-0123456789 stdout=redacted secret=lanternglow-part
+exec-idle-short-light mode=exec doc=idle-short page=click-heard.html exit=3 codes=step-timeout stdout=quiet stdout-lacks=kept
+exec-idle-secret-full mode=exec doc=idle-secret page=asks-secret.html class=full exit=3 codes=step-timeout args=--set,tok=lanternglow-part-by-part-of-a-long-one-0123456789 stdout=redacted secret=lanternglow-part
+exec-idle-short-full mode=exec doc=idle-short page=click-heard.html class=full exit=3 codes=step-timeout stdout=quiet stdout-lacks=kept
+exec-click-heard-full mode=exec doc=click-heard page=click-heard.html class=full exit=0 stdout-lacks=got
+exec-response-secret-light mode=exec doc=response-secret page=response-secret.html exit=0 secret=lanternglow-answer
+exec-response-secret-full mode=exec doc=response-secret page=response-secret.html class=full exit=0 secret=lanternglow-answer

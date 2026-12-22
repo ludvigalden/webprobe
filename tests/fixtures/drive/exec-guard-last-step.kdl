@@ -1,0 +1,19 @@
+// What the last step of a page brings about is judged like any other's: an
+// error its click raises fails the run, though no step follows, and so
+// does one in a page with another after it.
+probe "exec-guard-last-step" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    guard page-error=fail console=fail
+    page {
+        goto "/"
+        eval "document.activeElement.blur()||1" as=blurred reason="the page focuses a field"
+        expect "${blurred}" eq "1"
+        expect-focused none=#true
+        expect-focused "css=button"
+        click "css=button"
+    }
+    page {
+        goto "about:blank"
+    }
+}

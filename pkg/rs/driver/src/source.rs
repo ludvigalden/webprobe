@@ -9,7 +9,7 @@ use serde_json::{Value as Json, json};
 use webprobe_plan::Capability;
 
 use crate::Error;
-use crate::page::{CdpPage, HtmlOptions, PageError, SourceBody};
+use crate::page::{CdpPage, HtmlOptions, OWN, PageError, SourceBody};
 use crate::transport::Event;
 
 /// The prefix of a source failure the browser connection caused: the
@@ -136,14 +136,14 @@ impl SourceWatch {
 /// its doctype first.
 const MARKUP: &str = "\
 const walk=(root)=>{const out=[];const visit=(node)=>{\
-if(node.shadowRoot){out.push(node.shadowRoot);visit(node.shadowRoot);}\
-for(const child of node.children||[])visit(child);};visit(root);return out;};\
+const under=P(node,'shadowRoot');if(under){out.push(under);visit(under);}\
+for(const child of P(node,'children')||[])visit(child);};visit(root);return out;};\
 const serialize=(e,inner,shadow)=>{\
-if(!shadow)return inner?e.innerHTML:e.outerHTML;\
+if(!shadow)return P(e,inner?'innerHTML':'outerHTML');\
 const roots=walk(e);const opts={serializableShadowRoots:true,shadowRoots:roots};\
-const body=e.getHTML(opts);\
+const body=M(e,'getHTML',opts);\
 if(inner)return body;\
-const shallow=e.cloneNode(false).outerHTML;const close='</'+e.localName+'>';\
+const shallow=P(M(e,'cloneNode',false),'outerHTML');const close='</'+P(e,'localName')+'>';\
 return shallow.endsWith(close)?shallow.slice(0,shallow.length-close.length)+body+close:shallow;};\
 const documentOf=(D,shadow)=>{\
 const dt=D.doctype?new XMLSerializer().serializeToString(D.doctype):'';\
@@ -167,7 +167,7 @@ impl CdpPage {
         let inner = options.inner;
         let Some(locator) = locator else {
             let script = format!(
-                "(function(){{{MARKUP}const D={doc};\
+                "(function(){{{OWN}{MARKUP}const D={doc};\
                  return JSON.stringify({{v:documentOf(D,{shadow})}});}})()",
                 doc = self.doc_expr(),
             );
@@ -205,7 +205,7 @@ impl CdpPage {
             None => "const list=Array.from(l);".to_owned(),
         };
         let script = format!(
-            "(function(){{{MARKUP}const D={doc};const l=D.querySelectorAll({selector});{pick}\
+            "(function(){{{OWN}{MARKUP}const D={doc};const l=D.querySelectorAll({selector});{pick}\
              return JSON.stringify({{v:list.map((e)=>serialize(e,{inner},{shadow}))}});}})()",
             doc = self.doc_expr(),
         );
@@ -349,7 +349,7 @@ fn light_fidelity(
         )));
     }
     let read = session
-        .evaluate(
+        .read(
             "Object.getOwnPropertyDescriptor(Document.prototype,'characterSet').get.call(document)",
         )
         .map_err(|error| PageError::SourceUnavailable(format!("{SOURCE_CALL_FAILED}: {error}")))?;

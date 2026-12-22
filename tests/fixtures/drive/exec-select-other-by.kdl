@@ -1,0 +1,11 @@
+// An option named by what it shows where its value is asked for: the
+// reason names the way to choose it.
+probe "select-other-by" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        select "css=#plan" "Pro"
+        expect "1" eq 1
+    }
+}

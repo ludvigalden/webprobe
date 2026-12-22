@@ -1,0 +1,17 @@
+<!doctype html>
+<title>swapping</title>
+<style>
+  button { position: absolute; left: 20px; width: 90px; height: 30px; }
+</style>
+<button id="target">target</button>
+<button id="other">other</button>
+<script>
+  let swapped = false;
+  const swap = () => {
+    swapped = !swapped;
+    document.querySelector("#target").style.top = swapped ? "80px" : "20px";
+    document.querySelector("#other").style.top = swapped ? "20px" : "80px";
+  };
+  swap();
+  setInterval(swap, 3);
+</script>

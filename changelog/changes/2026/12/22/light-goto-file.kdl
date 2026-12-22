@@ -1,0 +1,12 @@
+change light-goto-file {
+    summary "`goto` on light fails on a file or a 304, as on full"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "58f8d6607e3512b926a423bd51f2047f9c916705"
+    detail """
+        It passed on an empty page. A `scroll` on light declares `scroll-lazy-load-on- \
+        light`: the page hears no scroll event there.
+        """
+}
