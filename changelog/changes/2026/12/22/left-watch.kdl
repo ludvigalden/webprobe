@@ -1,0 +1,12 @@
+change left-watch {
+    summary "A failed block no longer changes how later steps are judged"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+    detail """
+        In a session a `download`, `response` or `expect-no-request` block that failed \
+        left its watch behind: the next `expect-no-request` could pass over a request \
+        it should have heard, and a `goto` that loaded nothing could pass.
+        """
+}

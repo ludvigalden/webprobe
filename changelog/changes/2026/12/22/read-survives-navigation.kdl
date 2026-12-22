@@ -1,0 +1,11 @@
+change read-survives-navigation {
+    summary "A read that a navigation interrupts is asked of the next page"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "0642206aeab64d8185e97b61721ee9c9ddff339c"
+    detail """
+        A document that polled while the page went on could end as an infrastructure \
+        failure (exit 4). Actions are never repeated.
+        """
+}

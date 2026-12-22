@@ -1,0 +1,14 @@
+change no-request-elsewhere {
+    summary "`expect-no-request` hears frames, workers, sockets and tabs"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "58f8d6607e3512b926a423bd51f2047f9c916705"
+    detail """
+        It passed though a frame of another site, a worker, a WebSocket or a tab the \
+        page opened had sent the request. `type=websocket` names a socket. A beacon \
+        sent on `pagehide` stays unheard, and a WebSocket on light: the browser tells \
+        of neither.
+        """
+}

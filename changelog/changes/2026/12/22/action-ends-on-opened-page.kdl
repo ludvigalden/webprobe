@@ -1,0 +1,11 @@
+change action-ends-on-opened-page {
+    summary "A click that opens a page ends once that page is there"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "c4b8f757c25fd4546b3dacf35b2b32ac2c2ec63f"
+    detail """
+        The next step could read the page the click left. It holds for `click`, `tap`, \
+        `check`, `uncheck`, `select` and `press` on the light class and chromium.
+        """
+}

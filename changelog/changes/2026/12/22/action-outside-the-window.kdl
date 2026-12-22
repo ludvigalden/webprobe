@@ -1,0 +1,12 @@
+change action-outside-the-window {
+    summary "An action on an element outside the window fails as `hit-test-empty`"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "e9419ac1c30afd6666f3edab78994cbd30d613be"
+    detail """
+        On the full class a click or hover on an element that does not scroll into the \
+        window, as a button of a fixed dialog taller than it, reached nobody and said \
+        ok. A larger `viewport` reaches it.
+        """
+}

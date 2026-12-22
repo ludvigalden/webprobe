@@ -1,0 +1,8 @@
+change diff-tells-pictures-apart {
+    summary "`webprobe diff` reports a screenshot or download whose bytes changed"
+    category fixed
+    impact public
+    touches "tests/tools/webprobe-report-replay" "tools/webprobe"
+    commit "a4203c06741739f08be041a136dcb307d7433fae"
+    commit "55bb1fb1deeee40e542a9f0c4dca8bbc5ee5b938"
+}

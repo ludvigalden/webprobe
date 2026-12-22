@@ -1,0 +1,13 @@
+change guard-elsewhere {
+    summary "Guards hear a page's frames of other sites and its workers"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "beaa75a58c9726f8e3d6b7ed45b6359cdd06a4d1"
+    detail """
+        On the full class an error, a console error or an outside request of a frame \
+        of another site or of a worker passed every guard. `console` reads, \
+        `response`, the request meters and the HAR file take them too. A run with such \
+        an error can now end 1.
+        """
+}

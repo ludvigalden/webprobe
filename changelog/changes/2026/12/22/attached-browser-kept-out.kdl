@@ -1,0 +1,14 @@
+change attached-browser-kept-out {
+    summary "An attached browser's downloads reach the run, its cookies do not"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "28961350580e0286647103f0982a1334bb751ca5"
+    commit "3845f8d3beb97d30ab2604c4b74b27069cc399aa"
+    detail """
+        `download` works with `--attach`, and a file no step awaited is recorded as \
+        `page/saved-file`. The browser saves in the person's own folder, and the run \
+        moves its own files out; the person's downloads are left alone. A script file \
+        or a variable that brings `document.cookie` now fails as `host-refused`.
+        """
+}

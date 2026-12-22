@@ -1,0 +1,13 @@
+change frame-setup {
+    summary "A frame of another site is set up as its page is"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tools/webprobe"
+    commit "ebae64e17fcbdc8bbe138f9fbcda9a205ffca43d"
+    detail """
+        On the full class the context's `route`, `init-script`, `identity`, `emulate` \
+        and service-worker stance did not reach such a frame: a request a `route` was \
+        to abort went to the real server. `extra-headers` still go no further than the \
+        frame's document.
+        """
+}

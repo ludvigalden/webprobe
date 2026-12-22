@@ -1,0 +1,8 @@
+change http-fields {
+    summary "`expect-fields` judges a whole `http` answer"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/ext" "pkg/rs/plan" "tools/webprobe"
+    commit "0a1a72406b25a87f6fda39b5e35e9d9781834074"
+    detail "Its nested `headers` made the step end `operand-invalid`."
+}

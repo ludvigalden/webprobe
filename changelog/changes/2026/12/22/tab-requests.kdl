@@ -1,0 +1,11 @@
+change tab-requests {
+    summary "`expect-no-request` hears a tab that is sent on or stays empty"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "e3a893d16c38e991547b7f172993e9e2d1c78d15"
+    detail """
+        It knew only the address a tab came to stand at, so a redirect, an answer \
+        without content and a file passed.
+        """
+}

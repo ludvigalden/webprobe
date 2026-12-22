@@ -1,0 +1,17 @@
+change reads-out-of-the-pages-reach {
+    summary "A page can no longer forge what webprobe reads from it"
+    category security
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-fixtures"
+    commit "89cd25a86d37e4a73faba38edecf09faf30efd05"
+    commit "733e0d7e57e8f17dd240abf06f36f15b1e069126"
+    commit "a294dbaa43343deb6f3bbc257deb03fc4105fd16"
+    detail """
+        On the light class and chromium every read, wait and action runs in a \
+        JavaScript world of its own: a page that replaces `JSON.stringify` or \
+        `getComputedStyle` decides nothing. `value` and `wait … disabled` no longer \
+        see a property a script set on an ordinary element; a custom element's own \
+        still count. `axe` inside `in-frame` audits the frame. Reads on firefox and \
+        webkit still run among the page's scripts.
+        """
+}

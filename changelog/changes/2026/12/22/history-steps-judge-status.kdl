@@ -1,0 +1,14 @@
+change history-steps-judge-status {
+    summary "`reload`, `back` and `forward` fail on an error page, as `goto` does"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/report" "tests/tools/webprobe-drive" \
+            "tools/webprobe"
+    commit "0cfed9e8ce1a9e8ba32a5745eb8bac1ce11dcbdf"
+    commit "934e1e50960788c79ff9e718faafbb1a58586be6"
+    detail """
+        A document answered with HTTP 4xx or 5xx is `navigation-failed` (exit 3); the \
+        step passed. A document that breaks off, and a download the server refuses, \
+        fail at once with the reason instead of waiting out the step's time.
+        """
+}

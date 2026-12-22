@@ -1,0 +1,16 @@
+change files-have-their-time {
+    summary "A download on its way has all the time it takes"
+    category changed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive" \
+            "tests/tools/webprobe-fixtures" "tools/webprobe"
+    commit "58f8d6607e3512b926a423bd51f2047f9c916705"
+    detail """
+        `download` gave up after 30 seconds, and the light engine ended every transfer \
+        after 15. A file on its way is now waited for until it is whole; `timeout-ms`, \
+        `step-ms` and `run-ms` still hold where they are written, and a click that \
+        brings no file still ends at 30 seconds. On light a page whose script never \
+        answers now meets the step's bound, where the engine went on without it after \
+        15 seconds.
+        """
+}

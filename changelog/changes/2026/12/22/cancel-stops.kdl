@@ -1,0 +1,11 @@
+change cancel-stops {
+    summary "A cancelled `goto` no longer lands under the next command"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tools/webprobe"
+    commit "ca5dbb44545bac4402e31e13687bb8fc1a0ba67b"
+    detail """
+        The navigation is stopped, so the page stays where it was. A page whose \
+        endless script a cancel left running is freed by the next `goto`.
+        """
+}

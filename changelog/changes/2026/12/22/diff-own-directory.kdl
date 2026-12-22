@@ -1,0 +1,9 @@
+change diff-own-directory {
+    summary "`webprobe diff` finds two runs that kept the same files equal"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "pkg/rs/plan" "pkg/rs/report" \
+            "tests/tools/webprobe-drive" "tools/webprobe"
+    commit "4ece6dbae1dbe3bf274c49a32fbc601c1cfc9966"
+    detail "Each run's own directory in a download's path read as a difference."
+}

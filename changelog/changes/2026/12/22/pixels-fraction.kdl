@@ -1,0 +1,12 @@
+change pixels-fraction {
+    summary "`pixels at=` takes the fractions of a pixel a `box` gives"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/ext" "pkg/rs/plan" "tools/webprobe"
+    commit "0a1a72406b25a87f6fda39b5e35e9d9781834074"
+    detail """
+        A point with a fraction ended `pixels-out-of-range` though it lay inside the \
+        image. A point is the pixel it lies in, and a region's edges go to the nearest \
+        pixel.
+        """
+}

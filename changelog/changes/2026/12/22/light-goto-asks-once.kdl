@@ -1,0 +1,12 @@
+change light-goto-asks-once {
+    summary "A `goto` on the light class asks for its page once"
+    category fixed
+    impact public
+    touches "context" "pkg/rs/driver" "tests/tools/webprobe-drive"
+    commit "8e0c23e9dad02675d58f57e01956dd5357037b81"
+    detail """
+        It fetched every page a second time to learn its status, so a link that works \
+        once, as one to sign in, failed. An answer without a page (HTTP 204) fails, as \
+        on the full class.
+        """
+}

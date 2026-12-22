@@ -1,0 +1,11 @@
+change memory-kill-named {
+    summary "A browser killed for its memory is always named as such"
+    category fixed
+    impact public
+    touches "pkg/rs/driver" "pkg/rs/lease" "tools/webprobe"
+    commit "bcd6880aa9671aa9d1f4becc1bed7478c8916ddc"
+    detail """
+        `over-reservation-kill` says how much it used and names `reserve memory-mib=`, \
+        where some such runs ended as `backend-crashed`.
+        """
+}
