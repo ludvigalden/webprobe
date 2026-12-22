@@ -3253,7 +3253,17 @@ impl Interp<'_, '_> {
                     );
                     return self.error_flow(detail, &info, Code::CaptureTooLargeInline, message);
                 }
-                detail.observed = Some(rendered);
+                detail.observed = Some(match (step, &value) {
+                    // Its items hold nothing, so it says what it did: a
+                    // row of nulls reads as the page's own content.
+                    (Step::ListRead { fields, .. }, Val::List(rows)) if fields.is_empty() => {
+                        format!(
+                            "{} counted; no `field` names what to read of each",
+                            rows.len()
+                        )
+                    }
+                    _ => rendered,
+                });
                 if let Some(into) = info.capture.as_deref() {
                     detail.capture = Some(Capture::new(into, info.name.clone(), info.secret));
                     let source = info.secret.then_some(SecretSource::Capture);

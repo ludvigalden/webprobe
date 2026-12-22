@@ -700,6 +700,10 @@ refusal names the fields or the list's `${name.count}`; a list mode whose actual
 `list-operand-required` and `count-expected-invalid`. Every document
 needs at least one check, or a declared `purpose extract` with a required
 capture; reads alone never make a run pass (see `exit_codes.md`).
+A `list` reads what its `field` children name, `list "css=li" as=rows {
+field "label" text; }`, and each item is a record of them
+(`${rows[0].label}`). Without one it only counts the matches: its items
+hold nothing, so use it with `count-eq` or `${rows.count}`.
 `list` and `count` take `min=<n>`: a result below `n` is the step error
 `capture-below-min` (exit 3), and `min=0` is the same as unset. Put it on
 the `list` or `count` of every extraction (an empty list is otherwise a
