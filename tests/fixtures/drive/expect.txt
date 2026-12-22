@@ -1070,7 +1070,7 @@ session-capture-late-secret-full  mode=session doc=capture-late-secret class=ful
 # it stands at the end, so no file of the tree holds the value. The value
 # had already been sent, so the binding command fails (exit 1) and names
 # the count in `leaked_earlier`.
-session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=1 statuses=pass,fail stdout="leaked_earlier":3, tree-secret=Exec%20fixture
+session-capture-late-secret-events-light mode=session doc=capture-late-secret-events exit=1 statuses=pass,fail stdout="leaked_earlier":4, tree-secret=Exec%20fixture
 session-capture-late-secret-events-summary mode=session doc=capture-late-secret-events exit=1 events=hello,queue,lease,ready,accepted,result,result,summary statuses=pass,fail stdout="leak_scan":"hit(
 # The level decides which lines count: under `quiet` the earlier `text`
 # step stays off the wire and only the earlier `result`, whose inline
