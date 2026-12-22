@@ -30,6 +30,7 @@ use crate::{Failure, Vetted};
 
 mod append;
 mod capture;
+pub(crate) use capture::read_back;
 pub(crate) mod external;
 pub(crate) mod jar;
 
@@ -831,6 +832,9 @@ pub(crate) fn execute(
         capture_storage,
         solver,
     } = execution;
+    // A deadline or a lease fault ends the wait it falls in, not the
+    // step after it.
+    driver.arm_cancel(crate::interrupt::lock(shared).cancel.clone());
     let mut interp = Interp {
         shared,
         driver,
@@ -6944,15 +6948,26 @@ impl Interp<'_, '_> {
             crate::interrupt::lock(self.shared).executed = true;
         }
         if let Some(last) = self.report.steps().last() {
-            self.events.push(Event::step(last.clone()));
+            let step = Event::step(last.clone());
+            self.keep(step);
         }
     }
 
     /// A branch, loop-iteration or matrix-cell boundary on the event
     /// stream: no record, nothing judged, only where the walk went.
     fn flow_note(&mut self, text: String) {
-        self.events
-            .push(Event::note(webprobe_report::NoteKind::Flow, text));
+        self.keep(Event::note(webprobe_report::NoteKind::Flow, text));
+    }
+
+    /// Keep one event for the verdict, and where a signal's watcher
+    /// finds it. A session streams its steps instead.
+    fn keep(&mut self, event: Event) {
+        if self.session.is_none() {
+            crate::interrupt::lock(self.shared)
+                .walked
+                .push(event.clone());
+        }
+        self.events.push(event);
     }
 
     fn interrupted(&self) -> Result<(), Failure> {

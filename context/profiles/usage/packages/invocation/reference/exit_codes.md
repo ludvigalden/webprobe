@@ -19,6 +19,13 @@ input placed in the document root, and the run directory records the
 interrupted exit beside any condition observed before the signal. A
 refusal or usage error decided before the signal keeps its code.
 
+A `run` that ends without judging the document, interrupted, out of
+`run-ms` or stopped by a failure of the browser, still reports the steps
+it finished: they are on stdout before the verdict and in the run
+directory. An interrupted run gives a caller that does not read stdout
+half a second, and one that reads slowly three, then exits; the run
+directory has it all either way.
+
 ## Retryable
 
 Every verdict carries `"retryable": bool`, right after `reason` (in

@@ -465,43 +465,24 @@ impl Interp<'_, '_> {
         if self.vault.is_empty() {
             return Ok(Vec::new());
         }
-        let failed = |path: &std::path::Path, error: std::io::Error| {
+        // Held from the read on: a signal's watcher finds a file and the
+        // steps that show it, or neither.
+        let mut run = crate::interrupt::lock(self.shared);
+        let withheld = read_back(&self.captures_dir(), &self.vault).map_err(|(path, error)| {
             Failure::coded(
                 Code::PersistenceFailed,
                 format!("{}: {error}", path.display()),
             )
-        };
-        let dir = self.captures_dir();
-        let entries = match std::fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Vec::new());
-            }
-            Err(error) => return Err(failed(&dir, error)),
-        };
-        let mut names = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|error| failed(&dir, error))?;
-            names.push(entry.file_name().to_string_lossy().into_owned());
-        }
-        names.sort();
-        let mut withheld = Vec::new();
-        for name in names {
-            let path = dir.join(&name);
-            let bytes = std::fs::read(&path).map_err(|error| failed(&path, error))?;
-            if !self.vault.found_in(&bytes) {
-                continue;
-            }
-            std::fs::remove_file(&path).map_err(|error| failed(&path, error))?;
-            let rel = format!("captures/{name}");
-            self.report.withhold(&rel);
-            for event in &mut self.events {
+        })?;
+        for rel in &withheld {
+            self.report.withhold(rel);
+            for event in self.events.iter_mut().chain(run.walked.iter_mut()) {
                 if let webprobe_report::Event::Step(step) = event {
-                    step.withhold(&rel);
+                    step.withhold(rel);
                 }
             }
-            withheld.push(rel);
         }
+        drop(run);
         Ok(withheld)
     }
 }
@@ -540,4 +521,35 @@ fn json_to_value(value: &serde_json::Value) -> Value {
                 .collect(),
         ),
     }
+}
+
+/// Read back every capture file in `dir` and remove each that holds a
+/// secret bound by now; returns their names in the run tree. An error
+/// names the file it was at.
+pub(crate) fn read_back(
+    dir: &std::path::Path,
+    vault: &webprobe_report::SecretVault,
+) -> Result<Vec<String>, (std::path::PathBuf, std::io::Error)> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err((dir.to_owned(), error)),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| (dir.to_owned(), error))?;
+        names.push(entry.file_name().to_string_lossy().into_owned());
+    }
+    names.sort();
+    let mut withheld = Vec::new();
+    for name in names {
+        let path = dir.join(&name);
+        let bytes = std::fs::read(&path).map_err(|error| (path.clone(), error))?;
+        if !vault.found_in(&bytes) {
+            continue;
+        }
+        std::fs::remove_file(&path).map_err(|error| (path.clone(), error))?;
+        withheld.push(format!("captures/{name}"));
+    }
+    Ok(withheld)
 }

@@ -33,6 +33,11 @@ pub(crate) struct Run {
     pub(crate) fault: Option<crate::Failure>,
     /// Lease events already recorded, still owed to the terminal.
     pub(crate) pending: Vec<Event>,
+    /// The one-shot run's steps so far, as its walk records them: a run
+    /// that ends without a verdict of its own still says what it did.
+    pub(crate) walked: Vec<Event>,
+    /// How the verb's output is encoded, once its flags are judged.
+    pub(crate) output: Option<(Format, Level)>,
     pub(crate) tree: Option<RunTree>,
     /// The run tree's liveness lock, held by a vet for its lifetime so
     /// prune never mistakes it for a finished run.
@@ -140,6 +145,8 @@ pub(crate) fn install() -> Result<Shared, String> {
         queued_ms: 0,
         fault: None,
         pending: Vec::new(),
+        walked: Vec::new(),
+        output: None,
         tree: None,
         run_lock: None,
         provenance: None,
@@ -329,11 +336,18 @@ fn interrupt(shared: &Shared, signal: Signal) {
     }
     let mut messages = release(&mut run);
     crate::lease::fold_fault(&mut run);
+    // A verdict decided already is the run thread's to print, and may be
+    // half written.
+    let undecided = run.verdict.is_none();
     let mut verdict = interrupted(&run, signal);
+    let walked = crate::take_walked(&mut run, &mut messages);
     messages.extend(crate::persist(&mut run, &mut verdict));
     messages.push(format!("interrupted by {}", signal.name()));
     for message in messages {
         say(&message);
+    }
+    if undecided {
+        print(&mut run, walked, &verdict);
     }
     // SAFETY: the run tree is synced and nothing reads this process's
     // memory afterwards; skipping exit handlers keeps a caller's full
@@ -420,6 +434,69 @@ fn interrupted(run: &Run, signal: Signal) -> VerdictRecord {
                 record = record.with_field("runid", Value::str(tree.id()));
             }
             record.with_code(signal.code())
+        }
+    }
+}
+
+/// Print what the cut-short run still owes its caller, the finished
+/// steps and the verdict, in the encoding it was asked for. The run tree
+/// is the record already, so a reader that takes nothing loses this and
+/// does not hold the exit back.
+pub(crate) fn print(run: &mut Run, walked: Vec<Event>, verdict: &VerdictRecord) {
+    let Some((format, level)) = run.output else {
+        return;
+    };
+    let mut events = std::mem::take(&mut run.pending);
+    events.extend(walked);
+    // These two write one object at the end, so it carries every event,
+    // the ones handed over before the signal too.
+    if matches!(format, Format::Json | Format::Agent)
+        && let Some(recorder) = &run.recorder
+    {
+        events = recorder.recorded().to_vec();
+    }
+    let mut bytes = Vec::new();
+    let mut emitter = Emitter::new(format, level, &mut bytes, Discard, run.secrets.clone());
+    for event in events {
+        let _ = emitter.emit(event);
+    }
+    let closed = emitter.emit(Event::verdict(verdict.clone())).is_ok() && emitter.finish().is_ok();
+    if closed {
+        offer(&bytes);
+    }
+}
+
+/// How long a caller that is not reading holds the exit back, and how
+/// long one that reads slowly does.
+const OFFER_STALL: Duration = Duration::from_millis(500);
+const OFFER_CAP: Duration = Duration::from_secs(3);
+
+/// Write to stdout without its lock, as [`say`] does, waiting out a full
+/// pipe within the two bounds.
+fn offer(bytes: &[u8]) {
+    let until = std::time::Instant::now() + OFFER_CAP;
+    let mut left = bytes;
+    while !left.is_empty() {
+        let mut ready = libc::pollfd {
+            fd: libc::STDOUT_FILENO,
+            events: libc::POLLOUT,
+            revents: 0,
+        };
+        let wait = until
+            .saturating_duration_since(std::time::Instant::now())
+            .min(OFFER_STALL);
+        // SAFETY: a one-element array and a bounded timeout.
+        let polled = unsafe { libc::poll(&mut ready, 1, wait.as_millis() as libc::c_int) };
+        if polled < 1 || ready.revents & libc::POLLOUT == 0 {
+            return;
+        }
+        // A pipe that polls writable takes this much without blocking.
+        let part = &left[..left.len().min(libc::PIPE_BUF)];
+        // SAFETY: the buffer outlives the call.
+        let wrote = unsafe { libc::write(libc::STDOUT_FILENO, part.as_ptr().cast(), part.len()) };
+        match usize::try_from(wrote) {
+            Ok(wrote) if wrote > 0 => left = &left[wrote..],
+            _ => return,
         }
     }
 }

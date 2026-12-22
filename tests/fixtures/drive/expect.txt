@@ -228,6 +228,8 @@ exec-loop-escape-full            mode=exec doc=loop-escape class=full exit=0 pag
 # the run by name, exit 4; the same walk under a generous budget
 # completes and passes.
 exec-run-deadline                mode=exec doc=run-deadline class=light exit=4 codes=run-timeout
+exec-run-deadline-wait-light     mode=exec doc=run-deadline-wait class=light exit=4 codes=run-timeout stdout=heading stdout-lacks=step-timeout
+exec-run-deadline-wait-full      mode=exec doc=run-deadline-wait class=full exit=4 codes=run-timeout stdout=heading stdout-lacks=step-timeout
 exec-run-headroom                mode=exec doc=run-headroom class=light exit=0
 exec-unset-param                 mode=exec doc=unset-param class=light exit=3 codes=unset-variable
 exec-secrets                     mode=exec doc=secrets class=light exit=0 secret=drive-secret-token-4f9a2c,drive-secret-param-77e1 args=--set,api-token=drive-secret-param-77e1 env=WEBPROBE_SECRET_TOKEN:drive-secret-token-4f9a2c
@@ -818,8 +820,9 @@ exec-cert-tools-full             mode=exec doc=cert class=full certs=1 root=scra
 exec-crash-light                 mode=exec-crash doc=crash exit=4 codes=backend-crashed
 exec-launch-failed-full          mode=exec doc=pass class=full exit=4 codes=backend-launch-failed broken-stub=1
 exec-lease-timeout-light         mode=exec-lease-timeout doc=pass exit=4 codes=lease-timeout args=--lease-timeout,3s
-exec-sigint-mid-run              mode=exec-signal doc=signal signal=INT exit=130 witness=130
-exec-sigterm-mid-run             mode=exec-signal doc=signal signal=TERM exit=143 witness=143
+exec-sigint-mid-run              mode=exec-signal doc=signal signal=INT exit=130 witness=130 stdout=heading
+exec-sigterm-late-secret         mode=exec-signal doc=signal-late-secret page=late-secret.html signal=TERM exit=143 witness=143 stdout=verdict: secret=late-tok
+exec-sigterm-mid-run             mode=exec-signal doc=signal signal=TERM exit=143 witness=143 stdout=verdict:
 # The precedence pairs: documents that hold both conditions of a pair
 # in one real run and end at the winner's exit. The error pairs mix a
 # passing or failed check — or no executed check at all, where vacuity

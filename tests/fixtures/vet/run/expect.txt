@@ -24,8 +24,8 @@
 # Only run needs the ledger: a ledger that cannot mint the run id
 # stops it with exit 4 by name before any run directory exists.
 # case                 exit  codes  options
-stop-full              4     -      doc=full.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" stderr-also="inbox"
-stop-light             4     -      doc=light.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" stderr-also="inbox"
+stop-full              4     -      doc=full.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" stderr-also="inbox" step-code=provider-unreachable
+stop-light             4     -      doc=light.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" stderr-also="inbox" step-code=provider-unreachable
 refused                2     opaque-under-light  doc=refused.kdl verb=run granted=no outcome=none
 extract-vacuous         5     -      doc=extract-vacuous.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stdout="captures: 0 executed" run-json=captures_executed run-json-also=extract
 extract-check-vacuous    5     -      doc=extract-check-vacuous.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stdout="captures: 0 executed" run-json=captures_executed run-json-also=extract
@@ -59,19 +59,19 @@ class-conflict         2     class-conflict  doc=class-conflict.kdl verb=run arg
 # it is invalid; else the managed `current`, re-hashed against its
 # record, with its version's in-use lock held for the run; else a named
 # refusal. PATH is never consulted.
-override-flag-full     4     -      doc=full.kdl verb=run full=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable"
-override-flag-light    4     -      doc=light.kdl verb=run light=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable"
-flag-beats-env         4     -      doc=full.kdl verb=run full=cdpstub via=flag env-also=WEBPROBE_BROWSER_PATH:missing granted=yes outcome=granted source=override launched=yes stderr="provider-unreachable"
-managed-full           4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable"
-managed-light          4     -      doc=light.kdl verb=run install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable"
-override-beats-managed 4     -      doc=full.kdl verb=run install=chromium full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable"
+override-flag-full     4     -      doc=full.kdl verb=run full=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" step-code=provider-unreachable
+override-flag-light    4     -      doc=light.kdl verb=run light=cdpstub via=flag granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" step-code=provider-unreachable
+flag-beats-env         4     -      doc=full.kdl verb=run full=cdpstub via=flag env-also=WEBPROBE_BROWSER_PATH:missing granted=yes outcome=granted source=override launched=yes stderr="provider-unreachable" step-code=provider-unreachable
+managed-full           4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable" step-code=provider-unreachable
+managed-light          4     -      doc=light.kdl verb=run install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable" step-code=provider-unreachable
+override-beats-managed 4     -      doc=full.kdl verb=run install=chromium full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" step-code=provider-unreachable
 launch-fails-full      4     -      doc=full.kdl verb=run full=broken granted=yes outcome=granted source=override launched=no stderr="backend-launch-failed"
 launch-fails-light     4     -      doc=light.kdl verb=run light=broken granted=yes outcome=granted source=override launched=no stderr="backend-launch-failed"
 invalid-override-no-fallback 4  -   doc=full.kdl verb=run install=chromium full=missing granted=no outcome=none source=none stderr="browser-path-missing"
 managed-inuse-held     4     -      doc=full.kdl verb=run install=chromium hold-inuse=yes granted=no outcome=none source=none min-ms=10000 stderr="browser-install-busy"
 managed-tampered       4     -      doc=full.kdl verb=run install=chromium tamper=yes granted=no outcome=none source=none stderr="browser-checksum-mismatch"
 managed-light-tampered 4     -      doc=light.kdl verb=run install=lightpanda tamper=yes granted=no outcome=none source=none stderr="browser-checksum-mismatch"
-managed-external       4     -      doc=full.kdl verb=run install=chromium install-root=default artifact=pinned-foreign granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable"
+managed-external       4     -      doc=full.kdl verb=run install=chromium install-root=default artifact=pinned-foreign granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable" step-code=provider-unreachable
 managed-local-untrusted 4    -      doc=full.kdl verb=run install=chromium install-root=default granted=no outcome=none source=none stderr="browser-checksum-mismatch"
 full-none              4     -      doc=full.kdl verb=run granted=no outcome=none source=none stderr="browser-install-missing"
 light-none             4     -      doc=light.kdl verb=run granted=no outcome=none source=none stderr="lightpanda-missing" stderr-also="webprobe browsers install --lightpanda"
@@ -95,18 +95,18 @@ light-noexec           4     -      doc=light.kdl verb=run light=noexec granted=
 # refused, never ignored. Only with no relmap found does the managed
 # install resolve (managed-full above). A served build holds no per-run
 # policy, so a client certificate is refused on it, as on an override.
-served-full            4     -      doc=full.kdl verb=run relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
+served-full            4     -      doc=full.kdl verb=run relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox" step-code=provider-unreachable
 # relmap is asked for a browser build before any grant exists, so it is
 # a tool the binary starts like the provisioning tools. The stand-in
 # records the `SigBlk` it started with, and `relmap-mask=clear` holds it
 # at the default mask; `-inherited` starts the binary with every signal
 # blocked (`blocked-mask=yes`).
-served-relmap-mask            4     -      doc=full.kdl verb=run relmap=served relmap-mask=clear granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
-served-relmap-mask-inherited  4     -      doc=full.kdl verb=run relmap=served relmap-mask=clear blocked-mask=yes granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
-served-light           4     -      doc=light.kdl verb=run relmap=served served-class=light granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox"
-served-on-path         4     -      doc=full.kdl verb=run relmap=served-path granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable"
-served-beats-managed   4     -      doc=full.kdl verb=run install=chromium relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable"
-override-beats-served  4     -      doc=full.kdl verb=run full=cdpstub relmap=served granted=yes outcome=granted source=override launched=yes inuse=none relmap-called=no stderr="provider-unreachable"
+served-relmap-mask            4     -      doc=full.kdl verb=run relmap=served relmap-mask=clear granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox" step-code=provider-unreachable
+served-relmap-mask-inherited  4     -      doc=full.kdl verb=run relmap=served relmap-mask=clear blocked-mask=yes granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox" step-code=provider-unreachable
+served-light           4     -      doc=light.kdl verb=run relmap=served served-class=light granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" stderr-also="inbox" step-code=provider-unreachable
+served-on-path         4     -      doc=full.kdl verb=run relmap=served-path granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" step-code=provider-unreachable
+served-beats-managed   4     -      doc=full.kdl verb=run install=chromium relmap=served granted=yes outcome=granted source=served launched=yes inuse=free relmap-called=yes stderr="provider-unreachable" step-code=provider-unreachable
+override-beats-served  4     -      doc=full.kdl verb=run full=cdpstub relmap=served granted=yes outcome=granted source=override launched=yes inuse=none relmap-called=no stderr="provider-unreachable" step-code=provider-unreachable
 served-refused         4     -      doc=full.kdl verb=run install=chromium relmap=refused granted=no outcome=none source=none relmap-called=yes stderr="browser-served-refused" stderr-also="no other build is used in its place"
 served-light-refused   4     -      doc=light.kdl verb=run install=lightpanda relmap=refused granted=no outcome=none source=none relmap-called=yes stderr="browser-served-refused" stderr-also="another sha256 than the one pinned"
 served-held-by-gc      4     -      doc=full.kdl verb=run relmap=served hold-served=yes granted=no outcome=none source=none relmap-called=yes min-ms=10000 stderr="browser-install-busy" stderr-also="store gc"
@@ -147,9 +147,9 @@ cache-light-xdg        4     -      doc=light.kdl verb=run light=in-xdg-cache gr
 # `cert-tool-mask-inherited` starts it with every signal blocked
 # (`blocked-mask=yes`), as a wrapper of the caller's can leave it: the
 # mask survives exec, and the tools must still start clear.
-cert-realized-run      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox"
-cert-tool-mask                4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes path=nss granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox" file-has=nss/mask.log~certutil%200000000000000000,nss/mask.log~openssl%200000000000000000,nss/mask.log~pk12util%200000000000000000
-cert-tool-mask-inherited      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes path=nss blocked-mask=yes granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox" file-has=nss/mask.log~certutil%200000000000000000,nss/mask.log~openssl%200000000000000000,nss/mask.log~pk12util%200000000000000000
+cert-realized-run      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox" step-code=provider-unreachable
+cert-tool-mask                4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes path=nss granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox" file-has=nss/mask.log~certutil%200000000000000000,nss/mask.log~openssl%200000000000000000,nss/mask.log~pk12util%200000000000000000 step-code=provider-unreachable
+cert-tool-mask-inherited      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium cdp=yes path=nss blocked-mask=yes granted=yes outcome=granted source=managed launched=yes inuse=free policy=clean stderr="provider-unreachable" stderr-also="inbox" file-has=nss/mask.log~certutil%200000000000000000,nss/mask.log~openssl%200000000000000000,nss/mask.log~pk12util%200000000000000000 step-code=provider-unreachable
 cert-mtls-busy         4     -      doc=full-cert.kdl certs=1 verb=run install=chromium hold-mtls=yes granted=no outcome=none source=managed launched=no inuse=free policy=held stderr="mtls-install-busy"
 cert-runs-file         4     -      doc=full-cert.kdl certs=1 verb=run install=chromium pre-policy=file granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused" stderr-also="never reused"
 cert-runs-symlink      4     -      doc=full-cert.kdl certs=1 verb=run install=chromium pre-policy=symlink granted=no outcome=none source=managed launched=no inuse=free policy=clean stderr="policy-write-refused" stderr-also="never reused"
@@ -196,12 +196,12 @@ tls-host-light         6     -      doc=light.kdl verb=run args="run --map-host 
 # is a managed install has a key (a hex digest over the run's inputs, the
 # webprobe version among them); one that reads env, calls a provider,
 # binds a secret, names its own binary or maps a host has `null`.
-retryable-infra         4     -      doc=full.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" run-field=retryable=true
+retryable-infra         4     -      doc=full.kdl verb=run full=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none stderr="provider-unreachable" run-field=retryable=true step-code=provider-unreachable
 retryable-vacuous       5     -      doc=extract-vacuous.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none run-field=retryable=false
 cache-key-override-null 5     -      doc=extract-vacuous.kdl verb=run light=cdpstub granted=yes outcome=granted source=override launched=yes inuse=none run-field=cache_key=null
 cache-key-managed-light 5     -      doc=extract-vacuous.kdl verb=run install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=~sha256:
 cache-key-managed-full  5     -      doc=extract-vacuous-full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=~sha256:
-cache-key-provider-null 4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable" run-field=cache_key=null
+cache-key-provider-null 4     -      doc=full.kdl verb=run install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes stderr="provider-unreachable" run-field=cache_key=null step-code=provider-unreachable
 cache-key-map-host-null 5     -      doc=extract-vacuous-full.kdl verb=run args="run --map-host app.example.test=127.0.0.1:8080" install=chromium granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=null
 cache-key-set-plain     5     -      doc=extract-vacuous-param.kdl verb=run args="run --set label=abc" install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=~sha256:
 cache-key-set-secret-null 5   -      doc=extract-vacuous-secret.kdl verb=run args="run --set token=0123456789abcdef" install=lightpanda granted=yes outcome=granted source=managed launched=yes inuse=free cdp=yes run-field=cache_key=null

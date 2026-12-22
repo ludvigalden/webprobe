@@ -538,6 +538,8 @@ fn unwound(shared: &Shared) -> Exit {
         let mut run = interrupt::lock(shared);
         let mut said = interrupt::release(&mut run);
         lease::fold_fault(&mut run);
+        let undecided = run.verdict.is_none();
+        let walked = take_walked(&mut run, &mut said);
         let mut verdict = match run.verdict.take() {
             Some(decided) => amended(&decided, "internal panic", None, location),
             None => {
@@ -545,6 +547,10 @@ fn unwound(shared: &Shared) -> Exit {
             }
         };
         said.extend(persist(&mut run, &mut verdict));
+        if undecided {
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            interrupt::print(&mut run, walked, &verdict);
+        }
         run.verdict = Some(verdict);
         said
     };
@@ -696,7 +702,10 @@ pub(crate) fn output_usage(
         None => None,
     };
     match level_flag_or_env(output.level) {
-        Ok(level) => Some((root, level)),
+        Ok(level) => {
+            interrupt::lock(shared).output = Some((output.format, level));
+            Some((root, level))
+        }
         Err(message) => {
             decide_usage(shared, &message);
             eprintln!("webprobe: {message}");
@@ -783,21 +792,27 @@ pub(crate) fn decide(
     // the exit.
     let mut said = lease::release_lease(&mut run);
     let (mut verdict, events) = match outcome {
-        Ok(vetted) => (vetted.verdict, vetted.events),
+        Ok(vetted) => {
+            run.walked.clear();
+            if let Some(recorder) = run.recorder.as_mut() {
+                for event in &vetted.events {
+                    // The recorder's terminal discards; only redaction can
+                    // fail, and vet binds no secret.
+                    let _ = recorder.emit(event.clone());
+                }
+            }
+            (vetted.verdict, vetted.events)
+        }
+        // The walk ended without a verdict of its own: what it did up
+        // to there is said and recorded all the same.
         Err(failure) => {
             said.push(failure.message.clone());
-            (failure.verdict_record(run.verb), Vec::new())
+            let verdict = failure.verdict_record(run.verb);
+            (verdict, take_walked(&mut run, &mut said))
         }
     };
     if let Some(fault) = run.fault.take() {
         verdict = amended(&verdict, "lease", fault.code, &fault.message);
-    }
-    if let Some(recorder) = run.recorder.as_mut() {
-        for event in &events {
-            // The recorder's terminal discards; only redaction can fail,
-            // and vet binds no secret.
-            let _ = recorder.emit(event.clone());
-        }
     }
     let key = run
         .provenance
@@ -817,6 +832,44 @@ pub(crate) fn decide(
     said.extend(persist(&mut run, &mut verdict));
     run.verdict = Some(verdict);
     (events, said)
+}
+
+/// The steps of a walk that ended without a verdict of its own, moved to
+/// the record. The files it saved are read back first, as at a verdict:
+/// one that holds a secret goes, and so does what a step shows of it.
+/// Where that fails the steps are not said.
+pub(crate) fn take_walked(run: &mut Run, said: &mut Vec<String>) -> Vec<Event> {
+    let mut walked = std::mem::take(&mut run.walked);
+    let vault = run.secrets.clone();
+    if !vault.is_empty()
+        && let Some(dir) = run.tree.as_ref().map(|tree| tree.path().join("captures"))
+    {
+        match exec::read_back(&dir, &vault) {
+            Ok(withheld) => {
+                for rel in &withheld {
+                    for event in &mut walked {
+                        if let Event::Step(step) = event {
+                            step.withhold(rel);
+                        }
+                    }
+                    if let Some(recorder) = run.recorder.as_mut() {
+                        recorder.withhold(rel);
+                    }
+                }
+            }
+            Err((path, error)) => {
+                said.push(format!("{}: {error}", path.display()));
+                walked.clear();
+            }
+        }
+    }
+    if let Some(recorder) = run.recorder.as_mut() {
+        for event in &walked {
+            // The recorder's terminal discards; only redaction can fail.
+            let _ = recorder.emit(event.clone());
+        }
+    }
+    walked
 }
 
 /// The run's meters, once its lease is released. A verb that never
