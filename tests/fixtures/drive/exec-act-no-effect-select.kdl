@@ -1,0 +1,10 @@
+// A field offers no options to select.
+probe "act-no-effect-select" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-boxes.html"
+        select "css=#amount" "x"
+        expect "1" eq 1
+    }
+}

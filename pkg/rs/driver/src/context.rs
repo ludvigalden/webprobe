@@ -1652,10 +1652,23 @@ impl CdpPage {
                     _ => candidate = Some((path, *len, Instant::now())),
                 }
             }
-            transfers.read()?;
+            transfers.read();
+            let others: Vec<&str> = names.iter().map(|(name, _)| name.as_str()).collect();
+            let fate = match &candidate {
+                Some((path, _, _)) => {
+                    let name = path.file_name().map(|name| name.to_string_lossy());
+                    transfers.fate(name.as_deref().unwrap_or_default(), &others)
+                }
+                None => transfers.fate("", &others),
+            };
+            if let Fate::Broken(why) = fate {
+                return Err(PageError::DownloadFailed(format!(
+                    "the transfer broke off: {why}"
+                )));
+            }
             if let Some((path, _, changed)) = &candidate
                 && changed.elapsed() >= SETTLE
-                && transfers.ended()
+                && fate == Fate::Ended
             {
                 return Ok(path.clone());
             }
@@ -1674,65 +1687,169 @@ impl CdpPage {
 /// page load, or a request the engine makes for a `download` link. A
 /// file the page itself makes has none.
 pub(crate) struct Transfers {
-    sent: std::sync::mpsc::Receiver<crate::transport::Event>,
-    answered: std::sync::mpsc::Receiver<crate::transport::Event>,
-    finished: std::sync::mpsc::Receiver<crate::transport::Event>,
-    failed: std::sync::mpsc::Receiver<crate::transport::Event>,
-    open: std::collections::BTreeSet<String>,
+    session: String,
+    sent: Receiver<Event>,
+    answered: Receiver<Event>,
+    finished: Receiver<Event>,
+    failed: Receiver<Event>,
+    seen: std::collections::BTreeMap<String, Transfer>,
+}
+
+/// One of them: the names its file may have, and how it stands.
+struct Transfer {
+    names: Vec<String>,
+    fate: Fate,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Fate {
+    Open,
+    Ended,
+    Broken(String),
 }
 
 impl Transfers {
     fn watch(session: &Session) -> Self {
         Self {
+            session: session.session_id.clone(),
             sent: session.subscribe("Network.requestWillBeSent"),
             answered: session.subscribe("Network.responseReceived"),
             finished: session.subscribe("Network.loadingFinished"),
             failed: session.subscribe("Network.loadingFailed"),
-            open: std::collections::BTreeSet::new(),
+            seen: std::collections::BTreeMap::new(),
         }
     }
 
-    /// Take in what happened since the last read; a transfer that broke
-    /// off is a failed download.
-    fn read(&mut self) -> Result<(), PageError> {
-        let id = |event: &crate::transport::Event| {
+    /// Take in what happened since the last read.
+    fn read(&mut self) {
+        let text = |event: &Event, at: &str| {
             event
                 .params
-                .get("requestId")
+                .pointer(at)
                 .and_then(Json::as_str)
                 .unwrap_or_default()
                 .to_owned()
         };
+        let ours = |event: &Event| {
+            event
+                .session_id
+                .as_deref()
+                .is_none_or(|theirs| theirs == self.session)
+        };
         // The ends are read first: one that ends between the two reads
         // is then still open, and the next read closes it.
-        let finished: Vec<String> = self.finished.try_iter().map(|event| id(&event)).collect();
-        let failed: Vec<_> = self.failed.try_iter().collect();
-        for event in self.sent.try_iter().chain(self.answered.try_iter()) {
-            if matches!(
-                event.params.get("type").and_then(Json::as_str),
-                Some("Document" | "Other")
-            ) {
-                self.open.insert(id(&event));
+        let finished: Vec<Event> = self.finished.try_iter().filter(ours).collect();
+        let failed: Vec<Event> = self.failed.try_iter().filter(ours).collect();
+        let sent: Vec<Event> = self
+            .sent
+            .try_iter()
+            .chain(self.answered.try_iter())
+            .filter(ours)
+            .collect();
+        for event in sent {
+            if !matches!(text(&event, "/type").as_str(), "Document" | "Other") {
+                continue;
             }
+            let transfer = self
+                .seen
+                .entry(text(&event, "/requestId"))
+                .or_insert(Transfer {
+                    names: Vec::new(),
+                    fate: Fate::Open,
+                });
+            transfer.names.extend(file_names(&event.params));
         }
-        for id in finished {
-            self.open.remove(&id);
+        for event in finished {
+            if let Some(transfer) = self.seen.get_mut(&text(&event, "/requestId")) {
+                transfer.fate = Fate::Ended;
+            }
         }
         for event in failed {
-            if self.open.remove(&id(&event)) {
-                let why = event.params.get("errorText").and_then(Json::as_str);
-                return Err(PageError::DownloadFailed(format!(
-                    "the transfer broke off: {}",
-                    why.unwrap_or("the engine gave no reason")
-                )));
+            if let Some(transfer) = self.seen.get_mut(&text(&event, "/requestId")) {
+                transfer.fate = Fate::Broken(match text(&event, "/errorText").as_str() {
+                    "" => "the engine gave no reason".to_owned(),
+                    why => why.to_owned(),
+                });
             }
         }
-        Ok(())
     }
 
-    fn ended(&self) -> bool {
-        self.open.is_empty()
+    /// How the transfer of the file `name` stands. The one that names it
+    /// decides. Where none does, as when a `download` attribute named
+    /// it, those decide that name no other file present: all must have
+    /// ended, and it broke off when none ended whole.
+    fn fate(&self, name: &str, present: &[&str]) -> Fate {
+        let named = |transfer: &&Transfer, name: &str| transfer.names.iter().any(|n| n == name);
+        if let Some(own) = self.seen.values().rfind(|transfer| named(transfer, name)) {
+            return own.fate.clone();
+        }
+        let left: Vec<&Transfer> = self
+            .seen
+            .values()
+            .filter(|transfer| {
+                !present
+                    .iter()
+                    .any(|other| *other != name && named(transfer, other))
+            })
+            .collect();
+        if left.iter().any(|transfer| transfer.fate == Fate::Open) {
+            return Fate::Open;
+        }
+        if left.iter().any(|transfer| transfer.fate == Fate::Ended) {
+            return Fate::Ended;
+        }
+        left.last()
+            .map_or(Fate::Ended, |transfer| transfer.fate.clone())
     }
+}
+
+/// The names the file of a request or an answer may have: the last part
+/// of its address, and the one its Content-Disposition gives.
+fn file_names(params: &Json) -> Vec<String> {
+    let url = params
+        .pointer("/request/url")
+        .or_else(|| params.pointer("/response/url"))
+        .and_then(Json::as_str)
+        .unwrap_or_default();
+    let path = url.split(['?', '#']).next().unwrap_or_default();
+    let mut names = vec![decoded(path.rsplit('/').next().unwrap_or_default())];
+    let headers = params
+        .pointer("/response/headers")
+        .and_then(Json::as_object);
+    let given = headers.into_iter().flatten().find_map(|(key, value)| {
+        key.eq_ignore_ascii_case("content-disposition")
+            .then(|| value.as_str())
+            .flatten()
+    });
+    for part in given.unwrap_or_default().split(';') {
+        let Some((key, value)) = part.split_once('=') else {
+            continue;
+        };
+        let value = value.trim().trim_matches('"');
+        match key.trim().to_ascii_lowercase().as_str() {
+            "filename" => names.push(value.to_owned()),
+            "filename*" => names.push(decoded(value.rsplit('\'').next().unwrap_or_default())),
+            _ => {}
+        }
+    }
+    names.retain(|name| !name.is_empty());
+    names
+}
+
+/// `text` with its percent escapes resolved.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let pair = text
+            .get(at + 1..at + 3)
+            .filter(|_| bytes[at] == b'%')
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        out.push(pair.unwrap_or(bytes[at]));
+        at += if pair.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The rule that answers a request. The latest that matches wins, so a
@@ -2178,7 +2295,7 @@ pub(crate) fn prepare_paused(
     session: &Session,
     setup: &PageSetup,
 ) -> Result<crate::waits::Watches, PageError> {
-    crate::session::answer_dialogs(session.clone());
+    crate::session::answer_dialogs(session);
     let mut commands: Vec<(&str, Json)> = vec![
         ("Runtime.enable", json!({})),
         ("Page.enable", json!({})),

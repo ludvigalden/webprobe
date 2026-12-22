@@ -189,7 +189,7 @@ pub(crate) fn attach_existing(
         _ => &["Runtime.enable", "Page.enable", "Log.enable"],
     };
     if class != Class::Light {
-        answer_dialogs(session.clone());
+        answer_dialogs(&session);
     }
     for method in enables {
         session.call(method, json!({}))?;
@@ -199,22 +199,27 @@ pub(crate) fn attach_existing(
 
 /// Answer the page's dialogs, which hold it still until someone does:
 /// an `alert` and the question before leaving a page are accepted, a
-/// `confirm` and a `prompt` cancelled, as the light class does. It ends
-/// with the transport, like every subscriber.
-pub(crate) fn answer_dialogs(session: Session) {
-    let opened = session.subscribe("Page.javascriptDialogOpening");
+/// `confirm` and a `prompt` cancelled, as the light class does. One
+/// thread answers for every page of the connection and ends with it.
+pub(crate) fn answer_dialogs(session: &Session) {
+    let transport = session.transport().clone();
+    if !transport.keep(&session.session_id) {
+        return;
+    }
+    let opened = transport.subscribe("Page.javascriptDialogOpening");
     std::thread::spawn(move || {
         while let Ok(event) = opened.recv() {
-            if event
-                .session_id
-                .as_deref()
-                .is_some_and(|theirs| theirs != session.session_id)
-            {
+            let Some(page) = event.session_id.as_deref().filter(|id| transport.keeps(id)) else {
                 continue;
-            }
+            };
             let kind = event.params.get("type").and_then(Value::as_str);
             let accept = matches!(kind, Some("alert" | "beforeunload"));
-            let _ = session.call("Page.handleJavaScriptDialog", json!({ "accept": accept }));
+            let _ = transport.call(
+                "Page.handleJavaScriptDialog",
+                json!({ "accept": accept }),
+                Some(page),
+                CALL_TIMEOUT,
+            );
         }
     });
 }

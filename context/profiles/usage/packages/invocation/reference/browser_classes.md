@@ -81,8 +81,8 @@ check on light would pass or fail on made-up numbers. So:
   server sends a `Content-Disposition` filename it wins over the
   link's `download` attribute (full lets the attribute win); with no
   Content-Disposition the attribute names the file on both classes.
-- a dialog holds its page still until someone answers it, so both
-  classes answer each at once: an `alert` and the question before leaving
+- a dialog holds its page still until someone answers it, so light and
+  chromium answer each at once: an `alert` and the question before leaving
   a page are accepted, a `confirm` and a `prompt` cancelled. A page that
   must hear yes gets it from an `init-script` that replaces `confirm`;
 - a read is as honest as the page it reads: webprobe's reads run in the
@@ -90,6 +90,10 @@ check on light would pass or fail on made-up numbers. So:
   they use (`JSON.stringify`, `getComputedStyle`, on light `fetch`)
   decides what they answer. A check says what a page shows of itself; it
   proves nothing about a page written to deceive;
+- a page whose script never ends ends the step it holds: on full as
+  `step-timeout` (exit 3), since the browser still answers for itself; on
+  light the whole engine is held, which is the browser's failure (exit
+  4);
 - `html source=#true` reads the main document as received on light
   as on full, for a document the light engine decoded as UTF-8. The
   light engine answers a document of any other encoding with its raw

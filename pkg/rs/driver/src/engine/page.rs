@@ -934,12 +934,14 @@ impl BrowserDriver for EnginePage {
             SelectBy::Label => format!("o.label==={quoted}"),
         };
         let body = format!(
-            "for(const o of e.options){{if({matcher}){{e.value=o.value;\
+            "{}for(const o of e.options){{if({matcher}){{e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
-             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{o:0}});"
+             return JSON.stringify({{v:o.value}});}}}}return JSON.stringify({{o:0}});",
+            crate::page::NO_SELECT
         );
         let read = self.act_checked(target, &body)?;
+        crate::page::selectable(target, &read)?;
         if read.get("o").is_some() {
             return Err(PageError::LocatorZero(format!(
                 "an option {option:?} of {target}"

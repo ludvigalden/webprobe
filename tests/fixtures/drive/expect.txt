@@ -1275,3 +1275,10 @@ exec-forged-line                 mode=exec doc=forged-line page=forged.html exit
 exec-page-hangs                  mode=exec doc=page-hangs page=endless.html class=full exit=3 codes=step-timeout
 exec-goto-reset-light            mode=exec doc=goto-reset exit=3 codes=navigation-failed hops=1
 exec-goto-reset-full             mode=exec doc=goto-reset class=full exit=3 codes=navigation-failed hops=1
+exec-act-no-effect-button-light mode=exec doc=act-no-effect-button page=act-boxes.html exit=3 codes=action-no-effect
+exec-act-no-effect-select-light mode=exec doc=act-no-effect-select page=act-boxes.html exit=3 codes=action-no-effect
+exec-act-disabled-light mode=exec doc=act-disabled page=act-boxes.html exit=0 stdout=disabled
+exec-act-no-effect-button-full mode=exec doc=act-no-effect-button page=act-boxes.html class=full exit=3 codes=action-no-effect
+exec-act-no-effect-select-full mode=exec doc=act-no-effect-select page=act-boxes.html class=full exit=3 codes=action-no-effect
+exec-act-disabled-full mode=exec doc=act-disabled page=act-boxes.html class=full exit=0 stdout=disabled
+exec-forged-line-agent           mode=exec doc=forged-line-agent page=forged.html exit=1 format=agent stdout=\u{1b}[1m\u{202e}

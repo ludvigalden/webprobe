@@ -3,6 +3,7 @@
 //! selectors, role=/label= through the AX tree, text=/focused through
 //! the document's inventory.
 
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
@@ -17,6 +18,7 @@ use crate::Error;
 use crate::launch::Driver;
 use crate::protocol::runtime::EvaluateParams;
 use crate::session::{CALL_TIMEOUT, Session};
+use crate::transport::Event;
 
 /// How long the history-settle poll sleeps between probes.
 const HISTORY_POLL: Duration = Duration::from_millis(30);
@@ -952,7 +954,7 @@ impl CdpPage {
     /// unobservable status is the failure, never a pass. The re-fetch
     /// is the driver's, not the page's: it carries a token the network
     /// counter leaves out, so the `net` meter counts what full counts.
-    fn fail_on_error_status(&mut self) -> Result<(), PageError> {
+    fn fail_on_error_status(&mut self, answers: &Receiver<Event>) -> Result<(), PageError> {
         let page = self.page_mut()?.clone();
         let token = crate::netcount::own_token();
         let header = crate::netcount::OWN_REQUEST_HEADER;
@@ -976,8 +978,40 @@ impl CdpPage {
             .unwrap_or_default();
         let refused = match observed.parse::<u64>() {
             // The light engine answers a connection the server reset with
-            // an empty page and the status 0.
-            Ok(status) if status > 0 => status >= 400,
+            // the status 0, here and, with an empty page, at the
+            // navigation. Which of them it was the navigation's own
+            // answer tells: one the engine heard has a status.
+            Ok(0) => {
+                let heard = answers
+                    .try_iter()
+                    .filter(|event| {
+                        event
+                            .session_id
+                            .as_deref()
+                            .is_none_or(|id| id == page.session_id)
+                            && event.params.get("type").and_then(Json::as_str) == Some("Document")
+                    })
+                    .filter_map(|event| {
+                        event
+                            .params
+                            .pointer("/response/status")
+                            .and_then(Json::as_u64)
+                    })
+                    .last()
+                    .filter(|status| *status > 0);
+                match heard {
+                    Some(status) if status >= 400 => {
+                        return Err(PageError::NavigationFailed(format!("HTTP {status}")));
+                    }
+                    Some(_) => false,
+                    None => {
+                        return Err(PageError::NavigationFailed(
+                            "the connection gave no answer".to_owned(),
+                        ));
+                    }
+                }
+            }
+            Ok(status) => status >= 400,
             _ => {
                 return Err(PageError::NavigationFailed(
                     "the document answered no observable status".to_owned(),
@@ -1460,7 +1494,9 @@ pub(crate) fn box_took(
 
 /// What a `fill` asks of its element first.
 pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
-     v:'value' in e,h:!!e.isContentEditable,r:e.readOnly===true,\
+     v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM)$/.test(e.tagName)\
+     &&!(e.tagName==='INPUT'&&\
+     /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!e.isContentEditable,r:e.readOnly===true,\
      d:e.matches(':disabled')});";
 
 /// Whether the field's type refuses the text, asked of a copy so that
@@ -1470,6 +1506,21 @@ pub(crate) const FIELD_REFUSES: &str = "\
      const c=e.cloneNode(true);c.value=VALUE;\
      if(c.value==='')return JSON.stringify({t:e.type||''});}\
      return JSON.stringify({v:1});}";
+
+/// What a `select` says of an element that offers no options, before the
+/// loop over them.
+pub(crate) const NO_SELECT: &str = "\
+     if(!e.options||!e.options[Symbol.iterator])return JSON.stringify({n:1});";
+
+/// Refuse the element [`NO_SELECT`] answered for.
+pub(crate) fn selectable(target: &str, read: &Json) -> Result<(), PageError> {
+    match read.get("n") {
+        Some(_) => Err(PageError::NoEffect(format!(
+            "{target} is no select: it offers no options"
+        ))),
+        None => Ok(()),
+    }
+}
 
 /// Turn a [`FIELD_REFUSES`] answer into its error.
 pub(crate) fn not_refused(target: &str, asked: &Json) -> Result<(), PageError> {
@@ -1894,9 +1945,18 @@ impl BrowserDriver for CdpPage {
             None,
             Duration::from_secs(2),
         );
-        match asked {
-            Ok(_) => PageError::Silent(said),
-            Err(_) => PageError::Backend(Error::CallDeadline(said)),
+        let Some(session) = self.session.clone().filter(|_| asked.is_ok()) else {
+            return PageError::Backend(Error::CallDeadline(said));
+        };
+        if session.transport().crashed(&session.session_id) {
+            return PageError::Backend(Error::BackendCrashed(format!(
+                "the page's own process ended ({said})"
+            )));
+        }
+        // A page that answers after all was slow, as on a loaded host.
+        match session.evaluate("1") {
+            Ok(_) => PageError::Backend(Error::CallDeadline(said)),
+            Err(_) => PageError::Silent(said),
         }
     }
 
@@ -1912,6 +1972,7 @@ impl BrowserDriver for CdpPage {
         self.pump_source();
         let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");
+        let answers = page.subscribe("Network.responseReceived");
         if let Some(guard) = &self.host_guard {
             guard.begin_navigation();
         }
@@ -1967,7 +2028,7 @@ impl BrowserDriver for CdpPage {
             // address asked for, never the one landed on: a navigation
             // that failed may leave a blank page too.
             if url != "about:blank" {
-                self.fail_on_error_status()?;
+                self.fail_on_error_status(&answers)?;
             }
         } else {
             self.fail_on_document_status()?;
@@ -2323,16 +2384,28 @@ impl BrowserDriver for CdpPage {
             // The coordinate forms hit-test at real geometry.
             self.gate(Capability::PointerCoordinate)?;
         }
+        // A disabled control ignores a person's click, so the words say so.
+        // A read that fails says nothing: the click finds what is wrong.
+        let off = self
+            .act_checked(target, "return JSON.stringify({d:e.matches(':disabled')});")
+            .is_ok_and(|read| read.get("d").and_then(Json::as_bool) == Some(true));
+        let off = if off {
+            "; it is disabled and ignores a click"
+        } else {
+            ""
+        };
         if self.light() && !coordinate {
-            self.click_node(target)
+            let said = self.click_node(target)?;
+            self.doubtful = !off.is_empty();
+            Ok(format!("{said}{off}"))
         } else {
             self.scroll_into_view(target)?;
             let (x, y) = self.center(target)?;
             let over = self.over(target)?;
             self.dispatch_click(x, y, button, count, modifiers)?;
-            self.doubtful = !over.is_empty();
+            self.doubtful = !over.is_empty() || !off.is_empty();
             Ok(format!(
-                "{} click x{} at {x:.0},{y:.0}{over}",
+                "{} click x{} at {x:.0},{y:.0}{over}{off}",
                 match button {
                     Button::Left => "left",
                     Button::Middle => "middle",
@@ -2354,7 +2427,12 @@ impl BrowserDriver for CdpPage {
             let node = self.node_id(target)?;
             self.session()?
                 .call("LP.fillNode", json!({ "nodeId": node, "text": value }))
-                .map_err(backend)?;
+                .map_err(|error| match error {
+                    Error::Protocol(why) if why.contains("InvalidParam") => PageError::NoEffect(
+                        format!("{target} is nothing the light class can fill; class full may"),
+                    ),
+                    other => backend(other),
+                })?;
             Ok(format!("fillNode {target}"))
         } else {
             // The prototype's native setter, not a plain assignment:
@@ -2561,13 +2639,14 @@ impl BrowserDriver for CdpPage {
             SelectBy::Label => r#"o.textContent.replace(/\s+/g," ").trim()===WANT"#.to_owned(),
         };
         let body = format!(
-            "for(const o of e.options){{if({matcher}){{e.value=o.value;\
+            "{NO_SELECT}for(const o of e.options){{if({matcher}){{e.value=o.value;\
              e.dispatchEvent(new Event('input',{{bubbles:true}}));\
              e.dispatchEvent(new Event('change',{{bubbles:true}}));\
              return JSON.stringify({{v:o.value}});}}}}\
              return JSON.stringify({{o:0}});"
         );
         let read = self.act_checked(target, &body.replace("WANT", &quote(option)?))?;
+        selectable(target, &read)?;
         if read.get("o").is_some() {
             return Err(PageError::LocatorZero(format!(
                 "an option {option:?} of {target}"

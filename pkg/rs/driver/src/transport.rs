@@ -2,7 +2,7 @@
 //! socket, callers wait on reply slots, events fan out by method. On
 //! close or error every waiter and subscriber learns, none hangs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -97,6 +97,10 @@ struct Shared {
     write_tx: Sender<Write>,
     /// The network counter every event passes before it fans out.
     net: crate::netcount::NetCounter,
+    /// The sessions whose dialogs are answered, once one's are.
+    kept: Mutex<Option<BTreeSet<String>>>,
+    /// The sessions whose page lost its renderer.
+    crashed: Mutex<BTreeSet<String>>,
 }
 
 /// A handle to the one websocket client. Cheap to clone; every clone
@@ -161,6 +165,8 @@ impl Transport {
             dead: Mutex::new(None),
             write_tx,
             net: crate::netcount::NetCounter::default(),
+            kept: Mutex::new(None),
+            crashed: Mutex::new(BTreeSet::new()),
         });
         let watched = Arc::clone(&shared);
         // Joined on every normal close before the grant can be
@@ -258,6 +264,28 @@ impl Transport {
     /// receiver ends when the transport does.
     pub fn subscribe(&self, method: &str) -> Receiver<Event> {
         self.subscribe_with(method, None)
+    }
+
+    /// Whether the page of `session` lost its renderer.
+    pub(crate) fn crashed(&self, session: &str) -> bool {
+        self.shared.crashed.lock().unwrap().contains(session)
+    }
+
+    /// Keep `session` among those whose dialogs are answered; whether it
+    /// is the first, for which the caller starts the one answering
+    /// thread.
+    pub(crate) fn keep(&self, session: &str) -> bool {
+        let mut kept = self.shared.kept.lock().unwrap();
+        let first = kept.is_none();
+        kept.get_or_insert_default().insert(session.to_owned());
+        first
+    }
+
+    /// Whether `session` is one whose dialogs are answered: another
+    /// program's page in an attached browser is not.
+    pub(crate) fn keeps(&self, session: &str) -> bool {
+        let kept = self.shared.kept.lock().unwrap();
+        kept.as_ref().is_some_and(|kept| kept.contains(session))
     }
 
     /// Every event whose method is `method` and whose string parameter
@@ -522,15 +550,19 @@ fn dispatch(shared: &Shared, text: &str) {
     shared
         .net
         .observe(&event.method, event.session_id.as_deref(), &event.params);
-    for subscriber in shared.subscribers.lock().unwrap().iter() {
+    if event.method == "Inspector.targetCrashed"
+        && let Some(session) = &event.session_id
+    {
+        shared.crashed.lock().unwrap().insert(session.clone());
+    }
+    // One whose receiver is gone goes too.
+    shared.subscribers.lock().unwrap().retain(|subscriber| {
         let wanted = subscriber.method == event.method
             && subscriber.param.as_ref().is_none_or(|(key, value)| {
                 event.params.get(key).and_then(Value::as_str) == Some(value.as_str())
             });
-        if wanted {
-            let _ = subscriber.events.send(event.clone());
-        }
-    }
+        !wanted || subscriber.events.send(event.clone()).is_ok()
+    });
 }
 
 /// A `ws://host:port/...` url's address, for endpoints this crate
