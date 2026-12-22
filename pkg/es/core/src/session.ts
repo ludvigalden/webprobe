@@ -191,7 +191,8 @@ export interface Session {
 			timeoutMs?: number;
 			/**
 			 * Cancels the command when it aborts: its result comes back
-			 * interrupted, and the session goes on.
+			 * interrupted, and the session goes on. One that is aborted
+			 * already sends nothing, and the call rejects with its reason.
 			 */
 			signal?: AbortSignal;
 		},
@@ -681,14 +682,24 @@ class LiveSession implements Session {
 			if (this.cancels.has(`t${id}`)) return;
 			this.cancels.add(`t${id}`);
 			this.wire.send({ v: 1, id: `t${id}`, type: "cancel", target: id });
-			setTimeout(() => {
+			// Commands are answered in order, so the grace runs only while
+			// no earlier one is still at work.
+			const next = () => this.pending.keys().next().value === id;
+			let waited = next();
+			const check = () => {
 				const entry = this.pending.get(id);
-				if (entry) {
-					this.pending.delete(id);
-					void this.wire.teardown();
-					entry.reject(unanswered());
+				if (!entry) return;
+				if (!waited) {
+					waited = next();
+					setTimeout(check, KILL_GRACE_MS).unref();
+					return;
 				}
-			}, KILL_GRACE_MS).unref();
+				clearTimeout(entry.timer);
+				this.pending.delete(id);
+				void this.wire.teardown();
+				entry.reject(unanswered());
+			};
+			setTimeout(check, KILL_GRACE_MS).unref();
 		};
 		const onAbort = () =>
 			cancel(() => new WebprobeError("the aborted command answered no cancel"));
