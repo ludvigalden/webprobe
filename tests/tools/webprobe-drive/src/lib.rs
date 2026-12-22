@@ -2188,30 +2188,7 @@ fn unknown_light(
 /// The one run.json under a run root, walked; more than one is a
 /// failure, none is a failure.
 fn run_record(root: &Path) -> Result<Value, String> {
-    let mut found = Vec::new();
-    fn walk(dir: &Path, found: &mut Vec<PathBuf>) {
-        let Ok(entries) = fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, found);
-            } else if path.file_name().is_some_and(|n| n == "run.json") {
-                found.push(path);
-            }
-        }
-    }
-    walk(root, &mut found);
-    let [one] = &found[..] else {
-        return Err(format!(
-            "{} holds {} run.json files, want 1",
-            root.display(),
-            found.len()
-        ));
-    };
-    let text = fs::read_to_string(one).map_err(|e| e.to_string())?;
-    serde_json::from_str(&text).map_err(|e| format!("run.json: {e}"))
+    run_file(root, "run.json")
 }
 
 /// Unmounts a case's tmpfs on every way out of the exec case.
@@ -4972,7 +4949,22 @@ fn exec_signal(
     {
         return Err(format!("neither stream names the signal: {stderr:?}"));
     }
+    // What the run did before the signal is said and recorded.
+    stdout_tokens(case, &stdout)?;
     let record = run_record(&state.join("webprobe").join("runs"))?;
+    let kept = run_text(&state.join("webprobe").join("runs"), "events.ndjson")?;
+    let result = run_text(&state.join("webprobe").join("runs"), "result.json")?;
+    for secret in &case.secret {
+        if [&stdout, &stderr, &kept, &result]
+            .iter()
+            .any(|text| text.contains(secret.as_str()))
+        {
+            return Err(format!("the interrupted run shows {secret:?}: {stdout}"));
+        }
+    }
+    if !kept.contains("\"type\":\"step\"") {
+        return Err(format!("events.ndjson holds no finished step: {kept}"));
+    }
     if record.get("exit_code") != Some(&json!(which.1)) {
         return Err(format!(
             "run.json exit_code {:?} is not {}",

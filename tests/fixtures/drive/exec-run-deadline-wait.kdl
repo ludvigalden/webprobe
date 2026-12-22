@@ -1,0 +1,13 @@
+// The whole-run bound ends the wait it falls in, and the run still says
+// what it did before.
+probe "run-deadline-wait" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    timeout run-ms=4000
+    page {
+        goto "/"
+        text "css=h1" as=heading
+        wait "css=#never" visible timeout-ms=20000
+        expect "${heading}" contains "fixture"
+    }
+}

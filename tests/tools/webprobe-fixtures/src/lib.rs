@@ -644,7 +644,13 @@ fn compare(
             case.exit
         ));
     }
+    let text = !extra.iter().any(|flag| flag == "ndjson" || flag == "json");
     let mut expected = case.codes.clone();
+    // `step-code=CODE`: the code of the step a run ended on, which only
+    // the structured encodings spell.
+    if !text && let Some(code) = case.option("step-code") {
+        expected.push(code.to_owned());
+    }
     expected.sort();
     if observed.codes != expected {
         problems.push(format!(
@@ -654,7 +660,6 @@ fn compare(
         ));
     }
     // Text expectations hold only where the encoding is text.
-    let text = !extra.iter().any(|flag| flag == "ndjson" || flag == "json");
     for (key, stream) in [("stdout", &observed.stdout), ("stderr", &observed.stderr)] {
         if text
             && let Some(needle) = case.option(key)

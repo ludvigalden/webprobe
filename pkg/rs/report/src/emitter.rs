@@ -88,6 +88,11 @@ impl<O: Write, E: Write> Emitter<O, E> {
         self.manifest = Some(entries);
     }
 
+    /// The events recorded so far, at trace level.
+    pub fn recorded(&self) -> &[Event] {
+        self.record.as_ref().map_or(&[], |record| &record.events)
+    }
+
     /// Withhold the capture file `rel` from every recorded step that
     /// names it: a read-back that found a secret in a file an earlier
     /// command saved. Lines already streamed elsewhere cannot be recalled.
