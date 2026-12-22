@@ -1,0 +1,16 @@
+change host-refused {
+    summary "End a navigation `allow-hosts` refuses as `host-refused`, final"
+    category fixed
+    impact public
+    touches "context" "context.internal" "pkg/rs/driver" "pkg/rs/report" \
+            "tools/webprobe"
+    commit "a0cbe4c12bdcb9402179a8fd72dd86116d5e216e"
+    detail """
+        A `goto` whose own request, or a redirect of it, went to a host `allow-hosts` \
+        does not list failed as `navigation-failed` with `retryable: true`, which \
+        invited an agent to try again what is refused every time. It now fails as \
+        `host-refused`, names the host and is not retryable. A `goto` the document's \
+        own `route … abort` blocked is not retryable either. A host that reads codes \
+        meets `host-refused` where `navigation-failed` stood; the exit is still 3.
+        """
+}
