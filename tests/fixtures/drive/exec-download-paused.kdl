@@ -1,0 +1,12 @@
+// A download is done when its transfer is, not when the server pauses.
+probe "download-paused" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        download timeout-ms=8000 as=saved show=path {
+            click "css=#paused"
+        }
+        expect "${saved}" contains "paused"
+    }
+}

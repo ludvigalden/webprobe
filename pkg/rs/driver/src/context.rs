@@ -187,6 +187,8 @@ pub(crate) enum DownloadWatch {
     Poll {
         dir: std::path::PathBuf,
         present: Vec<String>,
+        /// Whether the transfer that writes it has ended.
+        transfers: Transfers,
     },
 }
 
@@ -1477,7 +1479,11 @@ impl CdpPage {
                 })
                 .unwrap_or_default();
             present.sort();
-            DownloadWatch::Poll { dir, present }
+            DownloadWatch::Poll {
+                dir,
+                present,
+                transfers: Transfers::watch(&session),
+            }
         } else {
             DownloadWatch::Events {
                 dir,
@@ -1505,7 +1511,11 @@ impl CdpPage {
                 progress,
                 session,
             } => self.take_download_events(dir, begin, progress, session, timeout),
-            DownloadWatch::Poll { dir, present } => self.take_download_poll(dir, present, timeout),
+            DownloadWatch::Poll {
+                dir,
+                present,
+                transfers,
+            } => self.take_download_poll(dir, present, transfers, timeout),
         }
     }
 
@@ -1591,11 +1601,14 @@ impl CdpPage {
 
     /// The polling channel: the light engine emits no download events,
     /// so completion is the first file the arm's baseline did not hold
-    /// whose size has stood still for longer than the settle window.
+    /// whose size has stood still for longer than the settle window,
+    /// once the transfer that writes it has ended: a server that pauses
+    /// leaves the file as still as a whole one.
     fn take_download_poll(
         &mut self,
         dir: std::path::PathBuf,
         present: Vec<String>,
+        mut transfers: Transfers,
         timeout: Duration,
     ) -> Result<std::path::PathBuf, PageError> {
         const SETTLE: Duration = Duration::from_millis(300);
@@ -1635,8 +1648,10 @@ impl CdpPage {
                     _ => candidate = Some((path, *len, Instant::now())),
                 }
             }
+            transfers.read()?;
             if let Some((path, _, changed)) = &candidate
                 && changed.elapsed() >= SETTLE
+                && transfers.ended()
             {
                 return Ok(path.clone());
             }
@@ -1648,6 +1663,71 @@ impl CdpPage {
             }
             std::thread::sleep(Duration::from_millis(30));
         }
+    }
+}
+
+/// The transfers a light download may be, followed from the arm on: a
+/// page load, or a request the engine makes for a `download` link. A
+/// file the page itself makes has none.
+pub(crate) struct Transfers {
+    sent: std::sync::mpsc::Receiver<crate::transport::Event>,
+    answered: std::sync::mpsc::Receiver<crate::transport::Event>,
+    finished: std::sync::mpsc::Receiver<crate::transport::Event>,
+    failed: std::sync::mpsc::Receiver<crate::transport::Event>,
+    open: std::collections::BTreeSet<String>,
+}
+
+impl Transfers {
+    fn watch(session: &Session) -> Self {
+        Self {
+            sent: session.subscribe("Network.requestWillBeSent"),
+            answered: session.subscribe("Network.responseReceived"),
+            finished: session.subscribe("Network.loadingFinished"),
+            failed: session.subscribe("Network.loadingFailed"),
+            open: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// Take in what happened since the last read; a transfer that broke
+    /// off is a failed download.
+    fn read(&mut self) -> Result<(), PageError> {
+        let id = |event: &crate::transport::Event| {
+            event
+                .params
+                .get("requestId")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        // The ends are read first: one that ends between the two reads
+        // is then still open, and the next read closes it.
+        let finished: Vec<String> = self.finished.try_iter().map(|event| id(&event)).collect();
+        let failed: Vec<_> = self.failed.try_iter().collect();
+        for event in self.sent.try_iter().chain(self.answered.try_iter()) {
+            if matches!(
+                event.params.get("type").and_then(Json::as_str),
+                Some("Document" | "Other")
+            ) {
+                self.open.insert(id(&event));
+            }
+        }
+        for id in finished {
+            self.open.remove(&id);
+        }
+        for event in failed {
+            if self.open.remove(&id(&event)) {
+                let why = event.params.get("errorText").and_then(Json::as_str);
+                return Err(PageError::DownloadFailed(format!(
+                    "the transfer broke off: {}",
+                    why.unwrap_or("the engine gave no reason")
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn ended(&self) -> bool {
+        self.open.is_empty()
     }
 }
 

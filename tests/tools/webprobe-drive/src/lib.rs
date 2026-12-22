@@ -1208,6 +1208,20 @@ impl Page {
                         if turned("drop") {
                             continue;
                         }
+                        // A file whose server pauses, and one it never
+                        // sends whole.
+                        if let "/paused.bin" | "/cut.bin" = target {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                                  Content-Length: 8\r\nConnection: close\r\n\r\nabc",
+                            );
+                            let _ = stream.flush();
+                            thread::sleep(Duration::from_millis(1200));
+                            if target == "/paused.bin" {
+                                let _ = stream.write_all(b"defgh");
+                            }
+                            continue;
+                        }
                         let status = if turned("error") {
                             "500 Internal Server Error"
                         } else {
