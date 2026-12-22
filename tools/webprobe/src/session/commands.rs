@@ -173,6 +173,8 @@ pub(super) struct Runner<'a> {
     /// class, engine, version, variant; `None` where unknown.
     pub(super) cache_browser: Option<(String, String, String, Option<String>)>,
     pub(super) browser_overridden: bool,
+    /// The session works in a browser it attached to.
+    pub(super) attached: bool,
     /// The session serves directories.
     pub(super) served: bool,
     /// The digest of the session's result-affecting `init` fields.
@@ -271,6 +273,10 @@ const PROVIDER_WAIT_SLICE: Duration = Duration::from_millis(200);
 /// where they came from.
 const INLINE_JAR: &str = "(inline jar)";
 
+/// Why an attached session takes no `reset`.
+const NO_CLEAN_STATE: &str = "reset is refused under --attach: the browser's sign-ins and storage \
+     are its own, so no command there starts from clean state";
+
 /// The op that loads a `webprobe-cookie-jar/1` object given inline.
 pub(super) const LOAD_COOKIES_JSON: &str = "load_cookies_json";
 
@@ -343,6 +349,7 @@ impl Runner<'_> {
                 )
             })
             .chain(headers.iter().filter_map(header_refusal))
+            .chain((*reset && self.attached).then(|| NO_CLEAN_STATE.to_owned()))
             .collect();
         if !short.is_empty() {
             return self.invalid(id, &short);
@@ -650,6 +657,9 @@ impl Runner<'_> {
         self.is_run = false;
         self.command_key = None;
         let started = Instant::now();
+        if self.attached {
+            return self.invalid(id, &[NO_CLEAN_STATE.to_owned()]);
+        }
         if keep_jar {
             return self.invalid(
                 id,
@@ -821,6 +831,12 @@ impl Runner<'_> {
                 return self.infra(id, Failure::infra(format!("vet: {other:?}")), started);
             }
         };
+        if self.attached {
+            let refused = crate::attach::refusals(&program);
+            if !refused.is_empty() {
+                return self.invalid(id, &refused);
+            }
+        }
         // A segment holds no `guard` header; it runs under the session's.
         program.guards = self.guards;
         // Its `allow-hosts` are the session's: fixed by the first command

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use webprobe_lease::{Class, Grant, Stream};
 
 use crate::Error;
+use crate::attach::Owned;
 use crate::backend::Readiness;
 use crate::backend::{Spawned, chromium, lightpanda, program};
 use crate::declare::Identity;
@@ -280,7 +281,7 @@ impl Spawned {
         match outcome {
             Ok((transport, proof)) => Ok(Driver {
                 transport,
-                child: self.child,
+                child: Some(self.child),
                 argv: self.argv,
                 pid: self.pid,
                 cgroup: self.cgroup,
@@ -289,6 +290,8 @@ impl Spawned {
                 identity,
                 class: self.class,
                 targets: Vec::new(),
+                contexts: Vec::new(),
+                owned: None,
                 proof,
                 finished: false,
             }),
@@ -337,7 +340,9 @@ impl Spawned {
 /// records about both. Closing it is the whole teardown.
 pub struct Driver {
     transport: Transport,
-    child: Child,
+    /// The browser process webprobe started; `None` for one it attached
+    /// to, which nothing here may stop.
+    child: Option<Child>,
     /// The argv as launched.
     pub argv: Vec<String>,
     pub pid: u32,
@@ -349,12 +354,67 @@ pub struct Driver {
     identity: Identity,
     class: Class,
     targets: Vec<String>,
+    /// The browser contexts created and not disposed yet.
+    contexts: Vec<String>,
+    /// For an attached browser, every target of its own that is open.
+    owned: Option<Owned>,
     /// What `Browser.getVersion` answered.
     pub proof: Value,
     finished: bool,
 }
 
 impl Driver {
+    /// A driver over a browser webprobe did not start.
+    pub(crate) fn attached(
+        transport: Transport,
+        url: String,
+        identity: Identity,
+        proof: Value,
+    ) -> Self {
+        Self {
+            owned: Some(Owned::new(transport.clone())),
+            transport,
+            child: None,
+            argv: Vec::new(),
+            pid: 0,
+            cgroup: String::new(),
+            url,
+            sandbox: None,
+            identity,
+            class: Class::Full,
+            targets: Vec::new(),
+            contexts: Vec::new(),
+            proof,
+            finished: false,
+        }
+    }
+
+    /// Whether the browser is one webprobe attached to.
+    pub fn is_attached(&self) -> bool {
+        self.owned.is_some()
+    }
+
+    /// The targets of an attached browser that are this run's to close,
+    /// for a run that ends out of turn; `None` for a launched browser,
+    /// which ends with its scope.
+    pub fn owned(&self) -> Option<Owned> {
+        self.owned.clone()
+    }
+
+    fn own(&mut self, target: &str) {
+        self.targets.push(target.to_owned());
+        if let Some(owned) = &self.owned {
+            owned.add(target);
+        }
+    }
+
+    fn disown(&mut self, target: &str) {
+        self.targets.retain(|known| known != target);
+        if let Some(owned) = &self.owned {
+            owned.remove(target);
+        }
+    }
+
     /// What the identity allows this binary to declare.
     pub fn identity(&self) -> &Identity {
         &self.identity
@@ -395,21 +455,24 @@ impl Driver {
     /// Attach a new target inside `context` (a browser context id) and
     /// enable its domains.
     pub fn attach(&mut self, url: &str, context: Option<&str>) -> Result<Session, Error> {
-        let session = crate::session::attach(&self.transport, url, self.class, context)?;
-        self.targets.push(session.target_id.clone());
-        Ok(session)
+        // In a browser somebody is using, a new tab opens behind the one
+        // they look at. The target is owned before it is set up, so a
+        // set-up that fails still leaves nothing open.
+        let target = crate::session::create(&self.transport, url, context, self.owned.is_some())?;
+        self.own(&target);
+        crate::session::attach_existing(&self.transport, &target, self.class)
     }
 
     /// Count a target the browser opened on its own (a popup webprobe
     /// set up) among the ones the teardown closes.
     pub(crate) fn adopt_target(&mut self, target: &str) {
-        self.targets.push(target.to_owned());
+        self.own(target);
     }
 
     /// Close one target by id, whether or not a session is attached.
     pub fn close_target_id(&mut self, target: &str) -> Result<(), Error> {
         close_target(&self.transport, target)?;
-        self.targets.retain(|known| known != target);
+        self.disown(target);
         Ok(())
     }
 
@@ -436,6 +499,9 @@ impl Driver {
         let params = serde_json::to_value(&crate::protocol::target::CreateBrowserContextParams {
             proxy_server,
             proxy_bypass_list,
+            // Left behind by a run that was killed, a context of its own
+            // would stay in an attached browser until that one ends.
+            dispose_on_detach: self.owned.is_some().then_some(true),
             ..Default::default()
         })
         .map_err(|error| Error::Protocol(format!("Target.createBrowserContext: {error}")))?;
@@ -445,13 +511,15 @@ impl Driver {
             None,
             CALL_TIMEOUT,
         )?;
-        created
+        let context = created
             .get("browserContextId")
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| {
                 Error::Protocol("Target.createBrowserContext named no browser context".to_owned())
-            })
+            })?;
+        self.contexts.push(context.clone());
+        Ok(context)
     }
 
     /// Dispose a browser context; its targets end with it.
@@ -466,13 +534,14 @@ impl Driver {
             None,
             CALL_TIMEOUT,
         )?;
+        self.contexts.retain(|known| known != context);
         Ok(())
     }
 
     /// Close one target; the session ends with it.
     pub fn close_target(&mut self, session: &Session) -> Result<(), Error> {
         close_target(&self.transport, &session.target_id)?;
-        self.targets.retain(|target| target != &session.target_id);
+        self.disown(&session.target_id);
         Ok(())
     }
 
@@ -495,6 +564,18 @@ impl Driver {
         while let Some(target) = self.targets.pop() {
             let _ = close_target(&self.transport, &target);
         }
+        let Some(mut child) = self.child.take() else {
+            // Not ours to end: the contexts and tabs opened here go, the
+            // connection closes, and the browser is left as it was.
+            for context in std::mem::take(&mut self.contexts) {
+                let _ = self.dispose_context(&context);
+            }
+            if let Some(owned) = &self.owned {
+                owned.release();
+            }
+            let close = self.transport.close(CLOSE_BOUND);
+            return Teardown { close, exit: None };
+        };
         if self.class != Class::Light {
             let _ = self.transport.call(
                 "Browser.close",
@@ -507,39 +588,48 @@ impl Driver {
             // browser that ignored the request.
             let started = Instant::now();
             while started.elapsed() < STOP_GRACE {
-                match self.child.try_wait() {
+                match child.try_wait() {
                     Ok(Some(_)) => break,
                     _ => std::thread::sleep(Duration::from_millis(20)),
                 }
             }
         }
         let close = self.transport.close(CLOSE_BOUND);
-        let exit = stop(&mut self.child);
+        let exit = stop(&mut child);
         Teardown { close, exit }
     }
 }
 
 impl Drop for Driver {
     fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
+        if self.finished {
+            return;
+        }
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(owned) = &self.owned {
+            owned.release();
         }
     }
 }
 
 fn close_target(transport: &Transport, target: &str) -> Result<(), Error> {
+    close_target_within(transport, target, Duration::from_secs(5))
+}
+
+pub(crate) fn close_target_within(
+    transport: &Transport,
+    target: &str,
+    within: Duration,
+) -> Result<(), Error> {
     let params = CloseTargetParams {
         target_id: target.to_owned(),
     };
     let params = serde_json::to_value(&params)
         .map_err(|error| Error::Protocol(format!("{}: {error}", CloseTargetParams::METHOD)))?;
-    transport.call(
-        CloseTargetParams::METHOD,
-        params,
-        None,
-        Duration::from_secs(5),
-    )?;
+    transport.call(CloseTargetParams::METHOD, params, None, within)?;
     Ok(())
 }
 

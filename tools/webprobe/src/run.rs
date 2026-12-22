@@ -86,6 +86,13 @@ pub(crate) struct RunArgs {
     /// repeatable, each hostname once
     #[arg(long = "tls-host", value_name = "HOST")]
     tls_hosts: Vec<String>,
+    /// Work in the chromium already running at this loopback debugging
+    /// address, for example `127.0.0.1:9222`, instead of starting one:
+    /// in tabs of its own, with that browser's sign-ins, closing only
+    /// what it opened. Never a hostname, never a default, and only with
+    /// `WEBPROBE_ALLOW_ATTACH=1` in the environment
+    #[arg(long, value_name = "ADDRESS:PORT", value_parser = crate::attach::endpoint_of)]
+    attach: Option<webprobe_driver::attach::Endpoint>,
     #[command(flatten)]
     solver: crate::solver::SolverArgs,
 }
@@ -202,6 +209,8 @@ pub(crate) struct RunPolicy {
     /// The solving step the launched browser is given: `None` when
     /// automation is declared.
     pub(crate) solver: Option<webprobe_driver::SolverLaunch>,
+    /// The running browser the run works in, when the caller named one.
+    pub(crate) attach: Option<webprobe_driver::attach::Endpoint>,
 }
 
 /// The `--map-host` rules as a set: each hostname once, and only
@@ -280,6 +289,21 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
         eprintln!("webprobe: {message}");
         return Exit::Usage;
     }
+    if args.attach.is_some()
+        && let Err(message) = crate::attach::beside(&[
+            ("--browser-path", args.browser_path.is_some()),
+            ("--light-binary", args.light_binary.is_some()),
+            ("--variant", args.variant.is_some()),
+            ("--engine", engine != crate::browsers::Engine::Chromium),
+            ("--map-host", !args.host_map.is_empty()),
+            ("--tls-host", !args.tls_hosts.is_empty()),
+        ])
+        .and_then(|()| crate::attach::permitted())
+    {
+        crate::decide_usage(shared, &message);
+        eprintln!("webprobe: {message}");
+        return Exit::Usage;
+    }
     let overrides = Overrides {
         browser_path: args.browser_path,
         light_binary: args.light_binary,
@@ -313,7 +337,8 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
             return Exit::Usage;
         }
     };
-    let solver = args.solver.step(key);
+    // Nothing solves a challenge in a person's own browser.
+    let solver = args.solver.step(key).filter(|_| args.attach.is_none());
     // The terminal is built once the key is bound, so its redaction
     // knows every secret of the run.
     let mut emitter = crate::terminal(
@@ -346,6 +371,7 @@ pub(crate) fn run(args: RunArgs, shared: &Shared) -> Exit {
                     host_map: args.host_map.clone(),
                     tls_hosts: args.tls_hosts.clone(),
                     solver: solver.clone(),
+                    attach: args.attach,
                 };
                 launched(
                     &accepted,
@@ -475,6 +501,24 @@ fn launched(
             )));
         }
     }
+    // An attached browser is somebody's: what the document would do
+    // beyond its own tabs there is refused before the queue.
+    if policy.attach.is_some() {
+        if accepted.class == Class::Light {
+            return Err(Failure::usage(
+                "--attach works in a running chromium, but the document runs on class light; \
+                 declare `class full` or pass --class full"
+                    .to_owned(),
+            ));
+        }
+        let refused = crate::attach::refusals(&accepted.program);
+        if !refused.is_empty() {
+            return Err(Failure::usage(format!(
+                "--attach refuses the document, and nothing is attached: {}",
+                refused.join("; ")
+            )));
+        }
+    }
     // Hostname rules reach chromium's resolver and the `http` step's
     // alone: the light backend takes none, and a `lighthouse` step's
     // own browser is outside the launch they configure, so a run that
@@ -534,12 +578,13 @@ fn launched(
             }
         })?;
     }
-    let resolved = match crate::browsers::resolve_installing(accepted.class, overrides, shared) {
-        Ok((resolved, lock)) => {
-            *inuse = lock;
-            resolved
-        }
-        Err(failure) => return Err(failure),
+    let resolved = if policy.attach.is_some() {
+        resolve::Resolved::attached()
+    } else {
+        let (resolved, lock) =
+            crate::browsers::resolve_installing(accepted.class, overrides, shared)?;
+        *inuse = lock;
+        resolved
     };
     let key = crate::cache_key::for_run(accepted, policy, &resolved);
     record(shared, |provenance| {

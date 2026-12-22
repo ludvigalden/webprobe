@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use webprobe_driver::{CdpPage, EnginePage, Error as DriverError, Identity, LaunchConfig};
+use webprobe_driver::{
+    BrowserDriver as _, CdpPage, EnginePage, Error as DriverError, Identity, LaunchConfig,
+};
 use webprobe_lease::Class;
 use webprobe_report::{Code, Limitation};
 
@@ -332,33 +334,34 @@ pub(crate) fn stop_placed(placed: Vec<webprobe_ext::serve::Handle>) -> Option<Fa
 /// How long a serve may take to accept its first connection.
 pub(crate) const SERVE_READINESS: Duration = Duration::from_secs(5);
 
-/// The browser's launch, proof, the executed program and its teardown.
-fn browser(
-    resolved: &Resolved,
-    accepted: &Accepted,
-    policy: &crate::run::RunPolicy,
+/// Attach to the browser at `endpoint`. The grant is held already, so
+/// the run counts against the queue like any other, but the browser
+/// runs outside it: nothing measures, bounds or ends it.
+pub(crate) fn attached(
+    endpoint: webprobe_driver::attach::Endpoint,
     shared: &Shared,
-    emitter: &mut Terminal,
-    cfg: &LaunchConfig<'_>,
-    origins: Vec<(String, String)>,
-) -> Result<Vetted, Failure> {
-    let _ = emitter;
-    if let Some(engine) = resolved.engine() {
-        let engine = match engine {
-            crate::browsers::Engine::Firefox => webprobe_driver::Engine::Firefox,
-            crate::browsers::Engine::Webkit => webprobe_driver::Engine::Webkit,
-            crate::browsers::Engine::Chromium => {
-                return Err(Failure::infra(
-                    "launch: the chromium engine is a class backend, never an engine launch"
-                        .to_owned(),
-                ));
-            }
-        };
-        return engine_browser(resolved, accepted, policy, shared, cfg, origins, engine);
+) -> Result<(webprobe_driver::Driver, Result<Sampler, Failure>), Failure> {
+    let sampler = Sampler::start(shared);
+    match webprobe_driver::attach::attach(endpoint) {
+        Ok(driver) => {
+            interrupt::lock(shared).attached = driver.owned();
+            Ok((driver, sampler))
+        }
+        Err(error) => {
+            stop_sampler(sampler, shared)?;
+            Err(driver_failure(error))
+        }
     }
-    // The spawns run under the run lock, so a signal finds them inside
-    // it; nothing slow holds it — the readiness wait, the connect, the
-    // steps and the teardown all run outside.
+}
+
+/// Start the class's browser under the grant and prove it. The spawns
+/// run under the run lock, so a signal finds them inside it; nothing
+/// slow holds it: the readiness wait and the connect run outside.
+pub(crate) fn started(
+    resolved: &Resolved,
+    shared: &Shared,
+    cfg: &LaunchConfig<'_>,
+) -> Result<(webprobe_driver::Driver, Result<Sampler, Failure>), Failure> {
     let (spawned, probe) = {
         let run = interrupt::lock(shared);
         let Slot::Granted(holding) = &run.lease else {
@@ -388,13 +391,42 @@ fn browser(
         }
     };
     let sampler = Sampler::start(shared);
-    let connected = spawned.connect(identity);
-    let driver = match connected {
-        Ok(driver) => driver,
+    match spawned.connect(identity) {
+        Ok(driver) => Ok((driver, sampler)),
         Err(error) => {
             stop_sampler(sampler, shared)?;
-            return Err(driver_failure(error));
+            Err(driver_failure(error))
         }
+    }
+}
+
+/// The browser's launch, proof, the executed program and its teardown.
+fn browser(
+    resolved: &Resolved,
+    accepted: &Accepted,
+    policy: &crate::run::RunPolicy,
+    shared: &Shared,
+    emitter: &mut Terminal,
+    cfg: &LaunchConfig<'_>,
+    origins: Vec<(String, String)>,
+) -> Result<Vetted, Failure> {
+    let _ = emitter;
+    if let Some(engine) = resolved.engine() {
+        let engine = match engine {
+            crate::browsers::Engine::Firefox => webprobe_driver::Engine::Firefox,
+            crate::browsers::Engine::Webkit => webprobe_driver::Engine::Webkit,
+            crate::browsers::Engine::Chromium => {
+                return Err(Failure::infra(
+                    "launch: the chromium engine is a class backend, never an engine launch"
+                        .to_owned(),
+                ));
+            }
+        };
+        return engine_browser(resolved, accepted, policy, shared, cfg, origins, engine);
+    }
+    let (driver, sampler) = match policy.attach {
+        Some(endpoint) => attached(endpoint, shared)?,
+        None => started(resolved, shared, cfg)?,
     };
     // What the proof observed, recorded before the first step runs.
     let observed = launch_observed(&driver, resolved.class);
@@ -408,6 +440,10 @@ fn browser(
         if !driver.identity().verified {
             run.limits.push(Limitation::UnverifiedBrowserIdentity);
             limits.push(Limitation::UnverifiedBrowserIdentity);
+        }
+        if policy.attach.is_some() {
+            run.limits.push(Limitation::AttachedBrowser);
+            limits.push(Limitation::AttachedBrowser);
         }
         if legacy_cgroups() {
             run.limits.push(Limitation::CgroupV1Enforcement);
@@ -472,6 +508,9 @@ fn browser(
         solver: policy.solver.as_ref(),
     };
     let mut page = CdpPage::new(driver);
+    if policy.attach.is_some() {
+        page.enable_shared_profile();
+    }
     let executed = exec::execute(&mut execution, &mut page);
     if let Some(host) = providers.as_mut() {
         host.finish();
@@ -636,11 +675,14 @@ fn legacy_cgroups() -> bool {
 
 pub(crate) fn launch_observed(driver: &webprobe_driver::Driver, class: Class) -> Value {
     let identity = driver.identity();
+    // An attached browser's argv, process and placement are not ours to
+    // state.
+    let ours = !driver.is_attached();
     json!({
-        "argv": driver.argv,
-        "pid": driver.pid,
-        "cgroup": driver.cgroup,
-        "witnessed": true,
+        "argv": ours.then_some(&driver.argv),
+        "pid": ours.then_some(driver.pid),
+        "cgroup": ours.then_some(&driver.cgroup),
+        "witnessed": ours,
         "endpoint": driver.url,
         "sandbox": driver.sandbox,
         "identity": {

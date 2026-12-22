@@ -2,6 +2,7 @@
 //! state is a declared capability set; the engines are their own
 //! adapters over the same transport.
 
+pub mod attach;
 mod audit;
 mod ax;
 mod backend;

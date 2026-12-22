@@ -24,6 +24,13 @@ solver-challenge-passed          class=full mode=solver-passed
 solver-challenge-keeps-asking    class=full mode=solver-asking
 solver-no-key                    class=full mode=solver-no-key
 solver-webdriver-marker          class=full mode=solver-webdriver
+# `--attach`: a chromium the case starts itself, played as a signed-in
+# person's. Its tabs, popups and cookies stand after every run, the
+# browser stays up, and no file a run writes holds the cookie.
+attach-run                       class=full mode=attach-run
+attach-signal                    class=full mode=attach-signal
+attach-session                   class=full mode=attach-session
+attach-refused                   class=full mode=attach-refused
 exec-pass-full                   mode=exec doc=pass class=full exit=0 witness=0 browser-log=1 browser-log-has=DevTools%20listening
 exec-pass-light                  mode=exec doc=pass class=light exit=0 browser-log=1 browser-log-has=server%20running
 exec-serve-pass-full             mode=exec doc=serve-pass class=full exit=0 serves=1

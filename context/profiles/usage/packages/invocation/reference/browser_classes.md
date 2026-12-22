@@ -213,7 +213,10 @@ If the host cannot provide the resolved class, the run fails with an
 infrastructure exit (4) that names the missing backend — for example
 `browser-install-missing` when no managed full-class build is installed
 and no override is configured. webprobe never downgrades full to
-light, never upgrades light to full, and never falls back silently.
+light, never upgrades light to full, and never falls back silently. It
+never attaches to a running browser instead either: that is
+[`--attach`](cli_invocation.md#working-in-a-running-browser), asked for
+by name.
 
 A `client-cert` on `class full` realizes a per-run browser policy as
 root: the browser enters a private mount namespace and reads the

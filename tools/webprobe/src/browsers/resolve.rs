@@ -48,6 +48,8 @@ pub(crate) enum Source {
     Override,
     Served,
     Managed,
+    /// A browser somebody else started; there is no binary to resolve.
+    Attached,
 }
 
 impl Source {
@@ -56,6 +58,7 @@ impl Source {
             Source::Override => "override",
             Source::Served => "served",
             Source::Managed => "managed",
+            Source::Attached => "attached",
         }
     }
 }
@@ -86,6 +89,24 @@ pub(crate) struct Resolved {
 }
 
 impl Resolved {
+    /// The browser listening at a debugging endpoint: nothing here to
+    /// verify, lock or start.
+    pub(crate) fn attached() -> Self {
+        Self {
+            class: Class::Full,
+            source: Source::Attached,
+            path: PathBuf::new(),
+            given: None,
+            sha256: String::new(),
+            installed: None,
+            variant: None,
+            inuse_path: None,
+            version_dir: None,
+            policy_path: None,
+            served: None,
+        }
+    }
+
     /// The managed or served build's version; an override's is unknown.
     pub(crate) fn version(&self) -> Option<&str> {
         self.installed.as_ref().map(|(_, version)| version.as_str())
@@ -128,12 +149,13 @@ impl Resolved {
     /// The run record's `browser` object; `launch` stays null until the
     /// leased launch proof fills it.
     pub(crate) fn record(&self) -> Value {
+        let binary = self.source != Source::Attached;
         json!({
             "class": self.class.spelling(),
             "source": self.source.spelling(),
-            "path": self.path,
+            "path": binary.then_some(&self.path),
             "given": self.given,
-            "sha256": self.sha256,
+            "sha256": binary.then_some(&self.sha256),
             "kind": self.installed.as_ref().map(|(kind, _)| kind.spelling()),
             "version": self.installed.as_ref().map(|(_, version)| version.as_str()),
             "engine": self.pin().map(|(engine, _, _)| engine),

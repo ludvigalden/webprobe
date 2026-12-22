@@ -134,33 +134,41 @@ impl Session {
     }
 }
 
-/// Create a target at `url` inside `context` (a browser context id),
-/// attach to it with `flatten`, and enable the domains the driver runs
-/// on: `Runtime` and `Page` on both classes, `Log` where layout exists.
-/// Explicit attach, not auto-attach.
-pub fn attach(
+/// Create a target at `url` inside `context` (a browser context id) and
+/// return its id. Explicit attach, not auto-attach. `apart` gives
+/// it a window of its own that opens behind the person's: a tab among
+/// theirs is hidden by the next one they open, and chromium neither
+/// paints nor photographs a hidden tab.
+pub(crate) fn create(
     transport: &Transport,
     url: &str,
-    class: Class,
     context: Option<&str>,
-) -> Result<Session, Error> {
+    apart: bool,
+) -> Result<String, Error> {
     let created = transport.call(
         <CreateTargetParams as Command>::METHOD,
         command_value(&CreateTargetParams {
             url: url.to_owned(),
             browser_context_id: context.map(str::to_owned),
+            background: apart.then_some(true),
+            new_window: apart.then_some(true),
             ..CreateTargetParams::default()
         })?,
         None,
         CALL_TIMEOUT,
     )?;
     let created: CreateTargetReturns = decode(created, "Target.createTarget")?;
-    attach_existing(transport, &created.target_id, class)
+    Ok(created.target_id)
 }
 
 /// Attach to a target the browser already holds with `flatten`, and
-/// enable the same domains as [`attach`].
-fn attach_existing(transport: &Transport, target: &str, class: Class) -> Result<Session, Error> {
+/// enable the domains the driver runs on: `Runtime` and `Page` on both
+/// classes, `Log` where layout exists.
+pub(crate) fn attach_existing(
+    transport: &Transport,
+    target: &str,
+    class: Class,
+) -> Result<Session, Error> {
     let attached = transport.call(
         <AttachToTargetParams as Command>::METHOD,
         command_value(&AttachToTargetParams {

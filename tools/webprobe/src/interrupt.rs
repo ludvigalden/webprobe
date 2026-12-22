@@ -92,6 +92,9 @@ pub(crate) struct Run {
     /// slice of a trip instead of at the wait's own deadline. Reset
     /// before every command so a stale trip poisons nothing.
     pub(crate) cancel: webprobe_driver::Cancel,
+    /// The tabs the run holds in a browser it attached to: whoever ends
+    /// the run closes them, since that browser outlives it.
+    pub(crate) attached: Option<webprobe_driver::attach::Owned>,
     /// The run returned its exit; a later signal changes nothing.
     pub(crate) finished: bool,
     /// What the lease and the teardown measured, for the meters.
@@ -156,6 +159,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         run_deadline_at: None,
         partials: Vec::new(),
         cancel: webprobe_driver::Cancel::new(),
+        attached: None,
         finished: false,
         meters: crate::meters::State::default(),
     }));
@@ -321,6 +325,9 @@ fn interrupt(shared: &Shared, signal: Signal) {
 /// Release the lease, then remove what the run staged outside its run
 /// tree: the staged directories. Returns what to tell the caller.
 pub(crate) fn release(run: &mut Run) -> Vec<String> {
+    if let Some(owned) = &run.attached {
+        owned.release();
+    }
     let messages = crate::lease::release_lease(run);
     for dir in std::mem::take(&mut run.staged) {
         // Staged directories hold copies only (the public schema text,

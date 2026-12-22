@@ -159,7 +159,7 @@ fn on_page<T>(
         // named to the stub alone and used by nothing.
         launch.proxy = Some("http:127.0.0.1:9".to_owned());
         page.set_challenge_solver(launch);
-        page.open_context().map_err(|e| e.to_string())?;
+        page.open_context(None).map_err(|e| e.to_string())?;
         page.open_page().map_err(|e| e.to_string())?;
         let answered = run(&mut page);
         let log = page.take_solver_log();
@@ -355,7 +355,7 @@ pub(super) fn webdriver_marker(browser: &Browser, dir: &Path) -> Result<(), Stri
             .and_then(|spawned| spawned.connect(who))
             .map_err(|e| e.to_string())?;
         let mut page = CdpPage::new(driver);
-        page.open_context().map_err(|e| e.to_string())?;
+        page.open_context(None).map_err(|e| e.to_string())?;
         page.open_page().map_err(|e| e.to_string())?;
         let marker = marker(&mut page, &url);
         let teardown = page.into_driver().close();

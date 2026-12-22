@@ -380,6 +380,7 @@ impl CdpPage {
     /// the armed block's opener created before the bind is the block's
     /// candidate, never a stray.
     pub(crate) fn drain_stray_popups(&mut self) -> Vec<GuardEvent> {
+        let owned = self.driver.owned();
         let Some(log) = self.popup_log.as_mut() else {
             return Vec::new();
         };
@@ -399,6 +400,11 @@ impl CdpPage {
             ) else {
                 continue;
             };
+            // In a browser webprobe attached to, a page some other page
+            // opened is not the run's to judge, let alone to close.
+            if owned.as_ref().is_some_and(|owned| !owned.opened(opener)) {
+                continue;
+            }
             log.pending.push((target.to_owned(), opener.to_owned()));
         }
         let candidate = self
@@ -421,6 +427,9 @@ impl CdpPage {
         let mut events = Vec::new();
         for target in strays {
             let url = self.target_url(&target);
+            if let Some(owned) = &owned {
+                owned.add(&target);
+            }
             let closed = self.driver.close_target_id(&target).is_ok();
             let at = url.map_or_else(String::new, |url| format!(" at {url}"));
             let end = if closed { "closed" } else { "already gone" };
