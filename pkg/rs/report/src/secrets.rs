@@ -271,7 +271,7 @@ impl SecretVault {
         for event in events {
             let mut event = event.clone();
             redact_event(&mut event, &secrets)?;
-            if secrets.json_leaks(&crate::json::ndjson_line(&event)) {
+            if secrets.event_leaks(&crate::json::ndjson_line(&event)) {
                 hits += 1;
             }
         }
@@ -489,7 +489,7 @@ impl Secrets {
     /// literal is a secret's form. `Err` when the marker would itself
     /// hold a form (a secret named like its value).
     fn number_marker(&self, literal: &str) -> Result<Option<String>, RedactionFailed> {
-        if !self.forms.iter().any(|form| form.text == literal) {
+        if !self.numbers(literal) {
             return Ok(None);
         }
         let mut text = literal.to_owned();
@@ -534,10 +534,7 @@ impl Secrets {
         use serde_json::Value;
         match value {
             Value::String(leaf) => self.leaks_in_text(leaf),
-            Value::Number(number) => self
-                .forms
-                .iter()
-                .any(|form| form.text == number.to_string()),
+            Value::Number(number) => self.numbers(&number.to_string()),
             Value::Array(items) => items.iter().any(|item| self.leaks_in_json(item)),
             Value::Object(map) => map
                 .iter()
@@ -584,11 +581,29 @@ impl Secrets {
         Ok(out)
     }
 
+    /// Whether a number's whole literal is a secret's form. A piece of a
+    /// secret may be shorter than any secret, a status or a count, and
+    /// such a number is met by chance.
+    fn numbers(&self, literal: &str) -> bool {
+        literal.len() >= SECRET_FLOOR && self.forms.iter().any(|form| form.text == literal)
+    }
+
+    /// Whether a text of a redacted event still holds a form. Its numbers
+    /// are no page's: what is left of them webprobe measured or counted.
+    fn event_leaks(&self, json: &[u8]) -> bool {
+        json_tokens(json).into_iter().any(|(kind, start, end)| {
+            let text = serde_json::from_slice::<String>(&json[start..end]);
+            matches!(kind, Token::Str)
+                && (self.leaks_in_text(&String::from_utf8_lossy(&json[start..end]))
+                    || text.is_ok_and(|text| self.leaks_in_text(&text)))
+        })
+    }
+
     fn json_leaks(&self, json: &[u8]) -> bool {
         json_tokens(json).into_iter().any(|(kind, start, end)| {
             let token = &json[start..end];
             match kind {
-                Token::Number => self.forms.iter().any(|form| form.text.as_bytes() == token),
+                Token::Number => std::str::from_utf8(token).is_ok_and(|text| self.numbers(text)),
                 Token::Str => {
                     let raw = String::from_utf8_lossy(token);
                     self.leaks_in_text(&raw)

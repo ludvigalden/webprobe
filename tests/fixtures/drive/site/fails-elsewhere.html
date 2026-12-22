@@ -16,7 +16,7 @@
     const code = `fetch("${location.origin}/data.json").then((r) => r.json()).then((data) => {
       postMessage(data.name);
       console.error("said by the worker");
-      throw new Error("raised by the worker");
+      throw new Error("raised-by-worker");
     });`;
     const worker = new Worker(URL.createObjectURL(new Blob([code])));
     worker.onmessage = (told) => {

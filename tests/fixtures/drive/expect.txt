@@ -485,7 +485,8 @@ exec-guard-page-error-full       mode=exec doc=guard-page-error class=full exit=
 exec-guard-page-error-light      mode=exec doc=guard-page-error class=light exit=1 page=page-error.html stdout=guard/page-error
 exec-guard-last-step-full          mode=exec doc=guard-last-step class=full exit=1 page=last-step.html stdout=raised
 exec-guard-last-step-light         mode=exec doc=guard-last-step class=light exit=1 page=last-step.html stdout=raised
-exec-guard-elsewhere-full        mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised,frame
+exec-guard-elsewhere-frame-full  mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-frame
+exec-guard-elsewhere-worker-full mode=exec doc=guard-elsewhere class=full exit=0 serves=1 stdout=raised-by-worker
 exec-guard-csp-full              mode=exec doc=guard-csp class=full exit=0 page=csp.html stdout=guard/csp-violation
 exec-guard-csp-light             mode=exec doc=guard-csp exit=0 page=csp.html limits=csp-unobservable-on-light
 exec-guard-external              mode=exec doc=guard-external exit=0 page=exec.html
@@ -1375,6 +1376,8 @@ exec-idle-trickle-light mode=exec doc=idle-trickle page=trickle.html exit=0
 exec-idle-never-light mode=exec doc=idle-never page=trickle.html exit=3 codes=step-timeout stdout=row=
 exec-jar-after-page-light mode=exec doc=jar-after-page page=select-other-by.html exit=0
 exec-secret-unnamed-light mode=exec doc=secret-unnamed page=secret-unnamed.html exit=0 secret=title-lanternglow,long-lanternglow,row-lanternglow,q7Z
+exec-secret-number-light     mode=exec doc=secret-number class=light exit=0
+exec-secret-number-full      mode=exec doc=secret-number class=full exit=0
 exec-select-other-by-light mode=exec doc=select-other-by page=select-other-by.html exit=3 codes=locator-zero stdout=by=label
 exec-idle-trickle-full mode=exec doc=idle-trickle page=trickle.html class=full exit=0
 exec-idle-never-full mode=exec doc=idle-never page=trickle.html class=full exit=3 codes=step-timeout stdout=row=
