@@ -1078,8 +1078,8 @@ session-reset-isolation-light mode=session doc=reset-isolation exit=3 events=hel
 session-reset-isolation-full  mode=session doc=reset-isolation class=full exit=3 events=hello,ready,accepted,result,result,accepted,result,result,summary statuses=pass,pass,pass,invalid
 # A `run`'s `headers` reach every page the command uses and end with it; its
 # `reset` starts it from clean state, and a refused one resets nothing.
-session-run-headers-light     mode=session doc=run-headers exit=0 statuses=pass,pass,pass,pass,pass stdout-lacks=run-headers-token-value
-session-run-headers-full      mode=session doc=run-headers class=full exit=0 statuses=pass,pass,pass,pass,pass stdout-lacks=run-headers-token-value
+session-run-headers-light     mode=session doc=run-headers exit=0 statuses=pass,pass,pass,pass,pass,pass stdout-lacks=run-headers-token-value
+session-run-headers-full      mode=session doc=run-headers class=full exit=0 statuses=pass,pass,pass,pass,pass,pass stdout-lacks=run-headers-token-value
 session-run-headers-context-full mode=session doc=run-headers-context class=full exit=0 statuses=pass
 session-run-reset-light       mode=session doc=run-reset exit=3 statuses=pass,invalid,pass,pass
 session-run-reset-full        mode=session doc=run-reset class=full exit=3 statuses=pass,invalid,pass,pass

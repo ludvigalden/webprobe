@@ -177,9 +177,10 @@ export interface Session {
 			 */
 			output?: string;
 			/**
-			 * Request headers every page this command uses sends with every
-			 * request, to any origin, until the command ends (capability
-			 * `run.headers`). The segment's own `extra-headers` win.
+			 * Request headers every page this command uses sends with its
+			 * requests, to any origin, until the command ends (capability
+			 * `run.headers`). The segment's own `extra-headers` win. Requests
+			 * of workers and of frames from another site do not carry them.
 			 */
 			headers?: Record<string, string | number | boolean | Secret>;
 			/**
@@ -263,7 +264,13 @@ export async function openSession(options: SessionOptions): Promise<Session> {
 		init["guard"] = guard;
 	}
 	if (options.serve !== undefined) init["serve"] = options.serve;
-	const session = new LiveSession(wire, options);
+	const session = new LiveSession(
+		wire,
+		options,
+		new Set(
+			Array.isArray(hello["capabilities"]) ? hello["capabilities"] : [],
+		),
+	);
 	wire.send(init);
 	// A refused init answers with a `result` for the init id, not a
 	// `ready`; surface its refusals instead of waiting out the timeout.
@@ -514,6 +521,7 @@ class LiveSession implements Session {
 	constructor(
 		private readonly wire: WireClient,
 		private readonly options: SessionOptions,
+		private readonly capabilities: ReadonlySet<unknown>,
 	) {
 		wire.listen((type, id, fields) => this.onEvent(type, id, fields));
 	}
@@ -701,6 +709,21 @@ class LiveSession implements Session {
 			kdl,
 			set: enveloped(options?.set ?? {}),
 		};
+		// An older binary skips a key it does not know, so the command would
+		// run without its headers, or in the state the last one left.
+		for (const field of ["output", "headers", "reset"] as const) {
+			if (
+				options?.[field] !== undefined &&
+				options[field] !== false &&
+				!this.capabilities.has(`run.${field}`)
+			) {
+				return Promise.reject(
+					new WebprobeError(
+						`this webprobe binary does not offer run.${field}; update it`,
+					),
+				);
+			}
+		}
 		if (options?.output !== undefined) message["output"] = options.output;
 		if (options?.headers !== undefined) {
 			message["headers"] = enveloped(options.headers);

@@ -239,6 +239,20 @@ fn header_refusal((name, value, secret): &(String, String, bool)) -> Option<Stri
             "headers {name:?} holds a control character, which no header value may"
         ));
     }
+    // What the browser owns on every request: it refuses these, or sends
+    // a request no server can place.
+    const OWNED: [&str; 4] = ["host", "content-length", "connection", "transfer-encoding"];
+    if OWNED.iter().any(|owned| name.eq_ignore_ascii_case(owned)) {
+        return Some(format!("headers {name:?} is the browser's own to set"));
+    }
+    // A site receives another text than the one given here, trimmed or
+    // re-encoded, so a secret it echoes would not be recognised.
+    if !value.is_ascii() || value.trim_matches([' ', '\t']) != value {
+        return Some(format!(
+            "headers {name:?} holds a value that arrives changed: only ASCII, with no space \
+             or tab at either end"
+        ));
+    }
     (*secret && value.len() < webprobe_report::SECRET_FLOOR).then(|| {
         format!(
             "headers {name:?} binds a secret of {} bytes; a secret needs at least {}",
@@ -1112,11 +1126,11 @@ impl Runner<'_> {
             page.park_current();
             cleared = page.set_command_headers(&[]);
         }
-        let walked = match (walked, cleared) {
-            (Ok(_), Err(error)) => Err(Failure::infra(format!(
+        let walked = match cleared {
+            Err(error) => Err(Failure::infra(format!(
                 "run headers: a page kept them past the command: {error}"
             ))),
-            (walked, _) => walked,
+            Ok(()) => walked,
         };
         let elapsed = elapsed_ms(started);
         match walked {

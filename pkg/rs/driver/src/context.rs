@@ -119,6 +119,9 @@ pub(crate) struct ContextState {
     pub(crate) routes: Arc<Mutex<Vec<RouteRule>>>,
     /// The context's extra request headers.
     pub(crate) extra_headers: Vec<(String, String)>,
+    /// Whether the session command now running set them, rather than
+    /// one before it.
+    pub(crate) extra_headers_fresh: bool,
     /// The context's init scripts, installed on every page it opens.
     pub(crate) init_scripts: Vec<String>,
     /// The context's viewport, applied at every page open.
@@ -147,6 +150,7 @@ impl ContextState {
             parked: Vec::new(),
             routes: Arc::new(Mutex::new(Vec::new())),
             extra_headers: Vec::new(),
+            extra_headers_fresh: false,
             init_scripts: Vec::new(),
             viewport: None,
             policy,
@@ -895,6 +899,7 @@ impl CdpPage {
         self.gate(Capability::NetworkEvents)?;
         if let Some(context) = self.context_mut() {
             context.extra_headers = headers.to_vec();
+            context.extra_headers_fresh = true;
         }
         if self.session.is_some() {
             self.apply_extra_headers()?;
@@ -945,18 +950,19 @@ impl CdpPage {
     }
 
     /// The extra headers a page of `context` sends: the session
-    /// command's own, then the context's `extra-headers`, which win a
-    /// name both give, in any case.
+    /// command's own and the context's `extra-headers`. Of a name both
+    /// give, in any case, the later one wins: `extra-headers` of the
+    /// command itself, but never those an earlier command left.
     fn sent_headers(&self, context: &ContextState) -> Vec<(String, String)> {
-        self.command_headers
+        let (under, over) = if context.extra_headers_fresh {
+            (&self.command_headers, &context.extra_headers)
+        } else {
+            (&context.extra_headers, &self.command_headers)
+        };
+        under
             .iter()
-            .filter(|(name, _)| {
-                !context
-                    .extra_headers
-                    .iter()
-                    .any(|(own, _)| own.eq_ignore_ascii_case(name))
-            })
-            .chain(&context.extra_headers)
+            .filter(|(name, _)| !over.iter().any(|(own, _)| own.eq_ignore_ascii_case(name)))
+            .chain(over)
             .cloned()
             .collect()
     }
@@ -966,6 +972,9 @@ impl CdpPage {
     /// the pages open now, and on each page opened from here on. Every
     /// page is tried; the first failure answers.
     pub fn set_command_headers(&mut self, headers: &[(String, String)]) -> Result<(), PageError> {
+        for context in &mut self.contexts {
+            context.extra_headers_fresh = false;
+        }
         if self.command_headers == headers {
             return Ok(());
         }

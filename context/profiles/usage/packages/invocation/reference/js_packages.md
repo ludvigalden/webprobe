@@ -341,14 +341,19 @@ cancel or infrastructure carries none: read its `reason`.
 true}}` on a `run` (capability `run.headers`) gives every page the
 command uses these request headers, in every context it opens or
 re-enters, whatever the segment's shape, and takes them off again when
-the command ends. They go where `extra-headers` go: with every request
-of the page, its subresources and any other origin it calls or is
-redirected to included, so guard a token with `allow-hosts`. They do not
-reach `http` steps, which name their own. The segment's own
-`extra-headers` win a name both give, in any case. Values bind as `set`
-values do: a `secret` one is redacted everywhere and needs at least 4
-bytes. A name or value HTTP does not allow is refused as `invalid`; two
-spellings of one name are a protocol violation. `op` takes no `headers`.
+the command ends. They go where `extra-headers` go: with the page's own
+requests, its subresources and any other origin it calls or is
+redirected to included, so guard a token with `allow-hosts`. Requests
+made inside a worker or inside a frame from another site do not carry
+them, nor do `http` steps, which name their own. Of a name both give, in
+any case, the segment's own `extra-headers` win, and an earlier
+command's do not. Values bind as `set` values do: a `secret` one is
+redacted everywhere and needs at least 4 bytes. Refused as `invalid`: a
+name or value HTTP does not allow, a value that is not ASCII or has a
+space or tab at either end (the site would receive another text), and
+`Host`, `Content-Length`, `Connection` and `Transfer-Encoding`, which are
+the browser's to set. Two spellings of one name are a protocol
+violation. `op` takes no `headers`.
 
 `"reset": true` on a `run` (capability `run.reset`) starts the command
 from clean state, as a `reset` sent before it would, in one round trip:
@@ -362,7 +367,7 @@ browser fails ends the session, as the `reset` command's does.
 One session is one browser, so these are chosen once, at `init`, and no
 command changes them: `class`, `purpose` (the session's own exit is judged
 by it), `capture_storage`, `guard`, `ignore_https_errors`, `serve`,
-`reserve`, `level`, `root` and the claimed `providers`. That is by
+`reserve`, `level`, `root`, `label`, `timeout_ms`, `idle_timeout_ms` and the claimed `providers`. That is by
 design, not a gap: a host that runs unrelated work through shared
 sessions keys them by the `init` fields it sends, `class`, `purpose` and
 `capture_storage` first, and never by the document. Everything else is a
@@ -448,7 +453,10 @@ fails the command.
 - Requests are metered as their own typed counts, beside bytes and time:
   `meters.net.requests` and `failed` for the browser's (`by_origin`
   splits them), `meters.http_step.requests` for the `http` steps'. A
-  budget on requests charges the sum of the two. webprobe meters no
+  budget on requests charges the sum of the two, and knows that it is a
+  floor: requests made inside a worker or a frame from another site are
+  not counted, and where `meters.net_counted` is `unavailable`,
+  `meters.net` is `null`, which is unknown and not 0. webprobe meters no
   money: no price reaches it. What it can spend on an account is a paid
   challenge solve, and only where a solver key is given.
 - `cache_key` is a string only on a `run` command from clean state
