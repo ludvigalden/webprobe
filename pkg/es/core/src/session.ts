@@ -520,6 +520,8 @@ class LiveSession implements Session {
 			timer: NodeJS.Timeout;
 		}
 	>();
+	/** Cancels sent, whose own `result` lines answer no command. */
+	private readonly cancels = new Set<string>();
 	private summary: SessionSummary | null = null;
 
 	constructor(
@@ -567,6 +569,7 @@ class LiveSession implements Session {
 		}
 		if (type === "result" && id !== null) {
 			const entry = this.pending.get(id);
+			if (!entry && this.cancels.has(id)) return;
 			if (!entry) {
 				void this.wire.teardown();
 				return;
@@ -674,12 +677,10 @@ class LiveSession implements Session {
 		// Cancel at the next step boundary, then escalate: a session that
 		// answers no cancel is torn down.
 		const cancel = (unanswered: () => Error) => {
-			this.wire.send({
-				v: 1,
-				id: `t${this.ordinal}`,
-				type: "cancel",
-				target: id,
-			});
+			// The signal and the timeout may both come: one cancel is enough.
+			if (this.cancels.has(`t${id}`)) return;
+			this.cancels.add(`t${id}`);
+			this.wire.send({ v: 1, id: `t${id}`, type: "cancel", target: id });
 			setTimeout(() => {
 				const entry = this.pending.get(id);
 				if (entry) {
