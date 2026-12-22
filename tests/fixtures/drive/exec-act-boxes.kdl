@@ -1,0 +1,32 @@
+// `check` follows the box it clicked: one a label, a custom element or a
+// toggle stands for, one locked while it saves, one that moves, and one
+// whose page leaves.
+probe "act-boxes" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-boxes.html"
+        check "css=label[for=terms]"
+        attr "css=#terms" "aria-checked" as=terms
+        expect "${terms}" eq "true"
+        check "css=#custom"
+        check "css=#custom"
+        eval "String(document.querySelector('#custom').checked)" as=custom reason="a property"
+        expect "${custom}" eq "true"
+        check "css=#bold"
+        attr "css=#bold" "aria-pressed" as=bold
+        expect "${bold}" eq "true"
+        check "css=#saving"
+        check "css=#slow"
+        check "css=#todo li:first-child input"
+        eval "String(document.querySelector('.first').checked)" as=first reason="the box itself"
+        expect "${first}" eq "true"
+        fill "css=#country" "se"
+        value "css=#country" as=country
+        expect "${country}" eq "se"
+        fill "css=#amount" "12"
+        value "css=#amount" as=amount
+        expect "${amount}" eq "12"
+        check "css=#leaves"
+    }
+}

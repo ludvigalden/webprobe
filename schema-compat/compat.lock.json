@@ -211,7 +211,8 @@
       "fetch-incomplete 3 retry",
       "secret-malformed 3 final",
       "pattern-invalid 3 final",
-      "host-refused 3 final"
+      "host-refused 3 final",
+      "action-no-effect 3 final"
     ]
   },
   "contracts": {
@@ -335,7 +336,8 @@
           "enum": [
             "served",
             "managed",
-            "override"
+            "override",
+            "attached"
           ]
         },
         "cancel": {
@@ -1918,7 +1920,7 @@
                   }
                 ]
               },
-              "description": "Request headers every page this command uses sends with every request, to any origin, in every context, until the command ends (capability `run.headers`): the segment's own `extra-headers` win a name both give. They do not reach `http` steps. A value binds as in `set`, the envelope as a secret. Two spellings of one name are a violation; a name or value HTTP does not allow, or a secret value shorter than 4 bytes, is refused with a `result` of status `invalid`.",
+              "description": "Request headers every page this command uses sends with its requests, to any origin, in every context, until the command ends (capability `run.headers`): the segment's own `extra-headers` win a name both give, an earlier command's do not. They do not reach `http` steps, workers or frames from another site. A value binds as in `set`, the envelope as a secret. Two spellings of one name are a violation; a name or value HTTP does not allow, a value that is not ASCII or has a space or tab at either end, a header the browser sets itself (`Host`, `Content-Length`, `Connection`, `Transfer-Encoding`), or a secret value shorter than 4 bytes, is refused with a `result` of status `invalid`.",
               "type": "object"
             },
             "id": {

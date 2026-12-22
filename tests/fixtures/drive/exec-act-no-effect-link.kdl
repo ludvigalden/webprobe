@@ -1,0 +1,10 @@
+// A label whose middle is a link: the click would leave the page.
+probe "act-no-effect-link" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "act-boxes.html"
+        check "css=#agree"
+        expect "1" eq 1
+    }
+}

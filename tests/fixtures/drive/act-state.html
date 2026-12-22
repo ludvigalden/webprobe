@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>act state</title>
+<style>
+    .tall {
+        width: 200px;
+        height: 30px;
+    }
+    #cover {
+        position: absolute;
+        inset: 0 auto auto 0;
+        width: 300px;
+        height: 60px;
+        background: teal;
+    }
+</style>
+<button id="under" class="tall">under</button>
+<div id="cover" style="display: none"></div>
+<br /><br /><br />
+<input type="checkbox" id="off" disabled />
+<label id="label" for="terms">Terms</label><input type="checkbox" id="terms" />
+<span id="own" role="checkbox" aria-checked="true" onclick="flip(this)">own</span>
+<input id="name" />
+<input id="fixed" readonly value="kept" />
+<input id="amount" type="number" />
+<p id="prose">prose</p>
+<script>
+    function flip(own) {
+        const now = own.getAttribute("aria-checked") !== "true";
+        setTimeout(() => own.setAttribute("aria-checked", String(now)), 200);
+    }
+</script>

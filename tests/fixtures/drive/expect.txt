@@ -1229,3 +1229,31 @@ exec-allow-hosts-subresource-full mode=exec doc=allow-hosts-subresource class=fu
 exec-allow-hosts-worker-full     mode=exec doc=allow-hosts-worker class=full exit=0 hops=1 page=allow-hosts-worker.html
 session-allow-hosts-light        mode=session doc=allow-hosts exit=3 hops=1 statuses=pass,pass,pass,invalid,invalid,error,pass,pass stdout=guard/allow-hosts
 session-allow-hosts-full         mode=session doc=allow-hosts class=full exit=3 hops=1 statuses=pass,pass,pass,invalid,invalid,error,pass,pass stdout=guard/allow-hosts
+exec-act-no-effect-disabled-light mode=exec doc=act-no-effect-disabled page=act-state.html exit=3 codes=action-no-effect
+exec-act-no-effect-disabled-full mode=exec doc=act-no-effect-disabled page=act-state.html class=full exit=3 codes=action-no-effect
+exec-act-no-effect-disabled-firefox mode=exec doc=act-no-effect-disabled page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,firefox
+exec-act-no-effect-disabled-webkit mode=exec doc=act-no-effect-disabled page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,webkit
+exec-act-no-effect-nothing-light mode=exec doc=act-no-effect-nothing page=act-state.html exit=3 codes=action-no-effect
+exec-act-no-effect-nothing-full  mode=exec doc=act-no-effect-nothing page=act-state.html class=full exit=3 codes=action-no-effect
+exec-act-no-effect-nothing-firefox mode=exec doc=act-no-effect-nothing page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,firefox
+exec-act-no-effect-nothing-webkit mode=exec doc=act-no-effect-nothing page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,webkit
+exec-act-no-effect-prose-light   mode=exec doc=act-no-effect-prose page=act-state.html exit=3 codes=action-no-effect
+exec-act-no-effect-prose-full    mode=exec doc=act-no-effect-prose page=act-state.html class=full exit=3 codes=action-no-effect
+exec-act-no-effect-prose-firefox mode=exec doc=act-no-effect-prose page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,firefox
+exec-act-no-effect-prose-webkit  mode=exec doc=act-no-effect-prose page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,webkit
+exec-act-no-effect-readonly-light mode=exec doc=act-no-effect-readonly page=act-state.html exit=3 codes=action-no-effect
+exec-act-no-effect-readonly-firefox mode=exec doc=act-no-effect-readonly page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,firefox
+exec-act-no-effect-readonly-webkit mode=exec doc=act-no-effect-readonly page=act-state.html class=full exit=3 codes=action-no-effect args=--engine,webkit
+exec-act-no-effect-number-full   mode=exec doc=act-no-effect-number page=act-state.html class=full exit=3 codes=action-no-effect
+exec-act-no-effect-row-light     mode=exec doc=act-no-effect-row page=act-boxes.html exit=3 codes=action-no-effect
+exec-act-no-effect-row-full      mode=exec doc=act-no-effect-row page=act-boxes.html class=full exit=3 codes=action-no-effect
+exec-act-no-effect-link-full     mode=exec doc=act-no-effect-link page=act-boxes.html class=full exit=3 codes=action-no-effect
+exec-act-boxes-light             mode=exec doc=act-boxes page=act-boxes.html exit=0
+exec-act-no-effect-amount-light mode=exec doc=act-no-effect-amount page=act-boxes.html exit=3 codes=action-no-effect
+exec-act-no-effect-country-light mode=exec doc=act-no-effect-country page=act-boxes.html exit=3 codes=action-no-effect
+exec-act-boxes-full              mode=exec doc=act-boxes page=act-boxes.html class=full exit=0
+exec-act-no-effect-amount-full  mode=exec doc=act-no-effect-amount page=act-boxes.html class=full exit=3 codes=action-no-effect
+exec-act-no-effect-country-full  mode=exec doc=act-no-effect-country page=act-boxes.html class=full exit=3 codes=action-no-effect
+exec-act-state-light             mode=exec doc=act-state page=act-state.html exit=0
+exec-act-state-full              mode=exec doc=act-state page=act-state.html class=full exit=0
+exec-act-covered-full            mode=exec doc=act-covered page=act-state.html class=full exit=0 stdout=lies

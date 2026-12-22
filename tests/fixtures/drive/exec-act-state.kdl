@@ -1,0 +1,23 @@
+// `check` reads the box it names: through its label, and an element
+// with a state of its own, which it leaves alone when it holds already
+// and waits for when the page's script sets it late.
+probe "act-state" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-state.html"
+        check "css=#label"
+        check "css=#label"
+        eval "String(document.querySelector('#terms').checked)" as=terms reason="the box itself"
+        expect "${terms}" eq "true"
+        check "css=#own"
+        attr "css=#own" "aria-checked" as=held
+        expect "${held}" eq "true"
+        uncheck "css=#own"
+        attr "css=#own" "aria-checked" as=now
+        expect "${now}" eq "false"
+        fill "css=#name" "Ada"
+        value "css=#name" as=name
+        expect "${name}" eq "Ada"
+    }
+}

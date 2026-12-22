@@ -1,0 +1,10 @@
+// A step the element does not take is an error, never `ok`.
+probe "act-no-effect-number" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "act-state.html"
+        fill "css=#amount" "abc"
+        expect "1" eq 1
+    }
+}

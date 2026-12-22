@@ -3465,7 +3465,13 @@ impl Interp<'_, '_> {
                 let mut detail = detail;
                 detail.observed = Some(observed);
                 detail.duration_ms = Some(elapsed_ms(started));
-                self.record(Record::new(Status::Ok, None).with_detail(detail));
+                let mut record = Record::new(Status::Ok, None).with_detail(detail);
+                // An action no person could have done is shown at the
+                // ordinary level: what follows it may be judging that.
+                if self.driver.take_doubt() {
+                    record = record.reporting();
+                }
+                self.record(record);
                 Ok(Flow::Next)
             }
             Err(error) => self.failed(error, &info, detail, started),
@@ -8161,6 +8167,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
         }
         PageError::NavigationFailed(_) => Code::NavigationFailed,
         PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
+        PageError::NoEffect(_) => Code::ActionNoEffect,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,

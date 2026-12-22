@@ -1,0 +1,12 @@
+// What a person could not have done is done on class full, and said.
+probe "act-covered" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "act-state.html"
+        eval "document.querySelector('#cover').style.display='block'" as=cover reason="lay it over the button"
+        click "css=#under"
+        fill "css=#fixed" "x"
+        expect "1" eq 1
+    }
+}
