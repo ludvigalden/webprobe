@@ -842,6 +842,7 @@ pub(crate) fn execute(
         events: Vec::new(),
         scopes: vec![BTreeMap::new()],
         secret_names: BTreeSet::new(),
+        pieces: BTreeSet::new(),
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1025,6 +1026,7 @@ pub(crate) fn execute_segment(
         events: Vec::new(),
         scopes: vec![seeded],
         secret_names,
+        pieces: BTreeSet::new(),
         appends: BTreeMap::new(),
         vault: secrets.clone(),
         groups: Vec::new(),
@@ -1149,6 +1151,11 @@ struct Interp<'a, 'p> {
     scopes: Vec<BTreeMap<String, Val>>,
     /// The names bound secret, whatever marked them so.
     secret_names: BTreeSet<String>,
+    /// The names bound from a secret, a field or an item of it or a copy
+    /// under another name; a fragment's export by its `export.name`. What
+    /// a step shows of one is withheld. A piece is no form of its own:
+    /// `admin` out of a secret record is an ordinary word elsewhere.
+    pieces: BTreeSet<String>,
     /// The accumulations `list … append-to=` builds, by name.
     appends: BTreeMap<String, Appending>,
     vault: SecretVault,
@@ -5646,7 +5653,11 @@ impl Interp<'_, '_> {
                 ..
             } => match self.operand_or_default(value, default.as_ref()) {
                 Ok(read) => {
-                    self.inherit(name, value);
+                    let piece = self.names_secret(value)
+                        || default
+                            .as_ref()
+                            .is_some_and(|value| self.names_secret(value));
+                    self.mark_piece(name, piece);
                     let value = read;
                     if *persist {
                         // A `set` binds at the walk's top level, past any
@@ -5665,7 +5676,7 @@ impl Interp<'_, '_> {
                             frame.insert(name.clone(), value);
                         }
                         self.persisted.insert(name.clone());
-                        detail.observed = Some(rendered);
+                        detail.observed = Some(self.shown_bound(name, rendered));
                         detail.capture =
                             Some(Capture::new(name.clone(), info.name.clone(), *secret));
                         detail.duration_ms = Some(elapsed_ms(started));
@@ -5761,7 +5772,7 @@ impl Interp<'_, '_> {
                     return self.short_secret(detail, &info, started, why);
                 }
                 let rendered = value.render();
-                detail.observed = Some(rendered.clone());
+                detail.observed = Some(self.shown_bound(&name, rendered));
                 detail.capture = Some(Capture::new(
                     name.clone(),
                     info.name.clone(),
@@ -5940,7 +5951,7 @@ impl Interp<'_, '_> {
         let appending = self.open_appends(children);
         self.scopes.push(BTreeMap::new());
         // An item of a secret list is as secret as the list.
-        let marked = self.names_secret(list) && self.secret_names.insert(item.clone());
+        let marked = self.names_secret(list) && self.pieces.insert(item.clone());
         for (at, row) in rows.into_iter().take(taken).enumerate() {
             self.bind_loop(item, index, at, Val::Row(row));
             self.flow_note(format!(
@@ -5959,7 +5970,7 @@ impl Interp<'_, '_> {
                 Err(failure) => {
                     self.scopes.pop();
                     if marked {
-                        self.secret_names.remove(item);
+                        self.pieces.remove(item);
                     }
                     self.drop_appends(&appending);
                     return Err(failure);
@@ -5968,7 +5979,7 @@ impl Interp<'_, '_> {
         }
         self.scopes.pop();
         if marked {
-            self.secret_names.remove(item);
+            self.pieces.remove(item);
         }
         self.settle_appends(&appending, &flow)?;
         Ok(flow)
@@ -6194,11 +6205,14 @@ impl Interp<'_, '_> {
         // A fragment is a scope of its own: the accumulations of the
         // caller are not its, and a name it accumulates is its own.
         let caller_appends = std::mem::take(&mut self.appends);
+        let caller_secrets = self.secret_names.clone();
+        let caller_pieces = self.pieces.clone();
         let mut seeded = true;
         for (name, value) in inputs {
             match self.operand(value) {
                 Ok(read) => {
-                    self.inherit(name, value);
+                    let piece = self.names_secret(value);
+                    self.mark_piece(name, piece);
                     self.bind(name, read, None);
                 }
                 Err(why) => {
@@ -6221,11 +6235,26 @@ impl Interp<'_, '_> {
         };
         let frame = self.scopes.pop().unwrap_or_default();
         self.appends = caller_appends;
+        // The fragment's names end with it, but one a `set` bound.
+        let exported: Vec<String> = frame
+            .keys()
+            .filter(|name| self.secret_names.contains(*name))
+            .chain(self.pieces.iter().filter(|piece| {
+                // A piece may be an export of a fragment included there.
+                let name = piece
+                    .split_once('.')
+                    .map_or(piece.as_str(), |(name, _)| name);
+                frame.contains_key(name)
+            }))
+            .cloned()
+            .collect();
+        self.secret_names
+            .retain(|name| caller_secrets.contains(name) || self.persisted.contains(name));
+        self.pieces.retain(|name| self.persisted.contains(name));
+        self.pieces.extend(caller_pieces);
         if let Some(export) = export {
-            // An export that carries one secret name is secret whole.
-            if frame.keys().any(|name| self.secret_names.contains(name)) {
-                self.secret_names.insert(export.to_string());
-            }
+            self.pieces
+                .extend(exported.iter().map(|name| format!("{export}.{name}")));
             self.bind(export, Val::Namespace(frame), None);
         }
         self.flow_note(format!("include exit: {fragment} (line {})", site.line));
@@ -6249,7 +6278,8 @@ impl Interp<'_, '_> {
                     .operands(actual, expected)
                     .map_err(|why| (Code::UnsetVariable, why))
                     .and_then(|(left, right)| {
-                        let held = compare_vals(&left, *op, &right, tol.as_deref())?;
+                        let held = compare_vals(&left, *op, &right, tol.as_deref())
+                            .map_err(|error| self.told(expected, error))?;
                         if !held {
                             // `count-eq` judges the length, so that is
                             // what it saw.
@@ -6533,16 +6563,16 @@ impl Interp<'_, '_> {
             Err(why) => Err((Code::UnsetVariable, why)),
         };
         let text = scalar(text, "text")?.render();
+        let (pattern_operand, expected_operand) = (pattern, expected);
         let pattern = scalar(pattern, "pattern")?.render();
         let expected = scalar(expected, "expected operand")?;
         let regex = regex::Regex::new(&pattern)
-            .map_err(|error| (Code::PatternInvalid, pattern_failure(&pattern, &error)))?;
+            .map_err(|error| (Code::PatternInvalid, pattern_failure(&pattern, &error)))
+            .map_err(|error| self.told(pattern_operand, error))?;
         let group = group.unwrap_or(0) as usize;
         if group >= regex.captures_len() {
-            return Err((
-                Code::PatternInvalid,
-                format!("the pattern {pattern:?} has no capture group {group}"),
-            ));
+            let why = format!("the pattern {pattern:?} has no capture group {group}");
+            return Err(self.told(pattern_operand, (Code::PatternInvalid, why)));
         }
         let mut total = 0;
         let mut violating = None;
@@ -6550,7 +6580,7 @@ impl Interp<'_, '_> {
             let value = captures.get(group).map(|found| found.as_str());
             let held = match value {
                 Some(value) => compare(&Scalar::Str(value.to_owned()), op, &expected, tol)
-                    .map_err(|why| (comparison_code(&why), why))?,
+                    .map_err(|why| self.told(expected_operand, (comparison_code(&why), why)))?,
                 None => false,
             };
             if !held && violating.is_none() {
@@ -6616,11 +6646,49 @@ impl Interp<'_, '_> {
         text
     }
 
-    /// Mark `name` secret where `value`, what it is bound from, reads
-    /// one: a piece of a secret is as secret under a new name.
-    fn inherit(&mut self, name: &str, value: &KdlValue) {
-        if self.names_secret(value) {
-            self.secret_names.insert(name.to_owned());
+    /// What a check that could not judge says: its message can quote the
+    /// `expected` operand, which is withheld where that is a secret's.
+    fn told(&self, expected: &KdlValue, (code, why): (Code, String)) -> (Code, String) {
+        let withheld = match code {
+            _ if !self.names_secret(expected) => return (code, why),
+            Code::PatternInvalid => {
+                "the pattern (part of a secret) does not compile, or lacks the capture group"
+            }
+            Code::CountExpectedInvalid => {
+                "`count-eq` counts against one nonnegative integer, not (part of a secret)"
+            }
+            _ => return (code, why),
+        };
+        (code, withheld.to_owned())
+    }
+
+    /// Whether `name.path` reads an export of a fragment that holds a
+    /// piece of a secret, or all of its exports with one among them.
+    fn exports_piece(&self, name: &str, path: &str) -> bool {
+        let path = named_segments(path);
+        self.pieces.iter().any(|piece| {
+            piece
+                .strip_prefix(name)
+                .and_then(|rest| rest.strip_prefix('.'))
+                .is_some_and(|export| export.split('.').zip(&path).all(|(a, b)| a == *b))
+        })
+    }
+
+    /// What the step that binds `name` shows of its value.
+    fn shown_bound(&self, name: &str, text: String) -> String {
+        if self.pieces.contains(name) && !self.vault.is_form(&text) {
+            return "(part of a secret)".to_owned();
+        }
+        text
+    }
+
+    /// Mark or unmark `name` as bound from a secret: it is what it was
+    /// last bound from.
+    fn mark_piece(&mut self, name: &str, piece: bool) {
+        if piece {
+            self.pieces.insert(name.to_owned());
+        } else {
+            self.pieces.remove(name);
         }
     }
 
@@ -6631,7 +6699,10 @@ impl Interp<'_, '_> {
         };
         let mut at = 0;
         while let Some(reference) = next_reference(text, at) {
-            if self.secret_names.contains(reference.name) {
+            if self.secret_names.contains(reference.name)
+                || self.pieces.contains(reference.name)
+                || self.exports_piece(reference.name, reference.path)
+            {
                 return true;
             }
             at = reference.close;
@@ -6643,7 +6714,8 @@ impl Interp<'_, '_> {
     /// operator semantics a check uses.
     fn judge(&self, cond: &Cond) -> Result<bool, (Code, String)> {
         match (self.operand(&cond.actual), self.operand(&cond.expected)) {
-            (Ok(left), Ok(right)) => compare_vals(&left, cond.op, &right, cond.tol.as_deref()),
+            (Ok(left), Ok(right)) => compare_vals(&left, cond.op, &right, cond.tol.as_deref())
+                .map_err(|error| self.told(&cond.expected, error)),
             (Err(why), _) | (_, Err(why)) => Err((Code::UnsetVariable, why)),
         }
     }
@@ -6927,7 +6999,8 @@ impl Interp<'_, '_> {
         // `set` bound outlives it.
         for name in &self.persisted {
             if let Some(value) = frame.get(name) {
-                let secret = self.secret_names.contains(name);
+                // A piece is as secret to the commands that follow.
+                let secret = self.secret_names.contains(name) || self.pieces.contains(name);
                 scope.bindings.insert(name.clone(), (value.clone(), secret));
             }
         }
@@ -8130,6 +8203,28 @@ fn whole_reference(text: &str) -> Option<&str> {
     valid(body).then_some(body)
 }
 
+/// The field names a path spells, `.name` and `["name"]` alike, up to
+/// the first index or the first name only the run knows.
+fn named_segments(path: &str) -> Vec<&str> {
+    let mut names = Vec::new();
+    let mut rest = path;
+    while !rest.is_empty() {
+        let (name, next) = if let Some(after) = rest.strip_prefix('.') {
+            after.split_at(after.find(['.', '[']).unwrap_or(after.len()))
+        } else if let Some(quoted) = rest.strip_prefix('[').and_then(webprobe_plan::quoted_field) {
+            quoted
+        } else {
+            break;
+        };
+        if name.contains("${") {
+            break;
+        }
+        names.push(name);
+        rest = next;
+    }
+    names
+}
+
 /// The path after a reference's head name: empty for a whole one.
 fn reference_path(text: &str) -> &str {
     let body = text
@@ -8295,6 +8390,10 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
     }
     let numeric = |spelling: &str| -> Result<(f64, f64), String> {
         match (actual.numeric(), expected.numeric()) {
+            // Past what a float holds two exponents are one infinity.
+            (Some(left), Some(right)) if left.is_infinite() && left == right => Err(format!(
+                "`{spelling}` cannot tell two numbers this large apart"
+            )),
             (Some(left), Some(right)) => Ok((left, right)),
             _ => Err(format!("`{spelling}` compares two numbers")),
         }
@@ -8347,13 +8446,12 @@ fn compare(actual: &Scalar, op: Op, expected: &Scalar, tol: Option<&str>) -> Res
     })
 }
 
-/// The number `text` spells; `inf` and `nan` are words. A whole number
-/// past what a float holds is infinite beside a fraction, which orders
-/// it right. `1e400` is a word: two such would be one infinity.
+/// The number `text` spells; `inf` and `nan` are words. One past what a
+/// float holds is infinite, which orders it right beside any other.
 fn number_of(text: &str) -> Option<f64> {
     text.parse()
         .ok()
-        .filter(|number: &f64| number.is_finite() || whole_order(text, "0").is_some())
+        .filter(|_| text.bytes().any(|byte| byte.is_ascii_digit()))
 }
 
 /// The order of two whole numbers of any length, or `None` when either

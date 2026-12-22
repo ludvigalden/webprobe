@@ -828,8 +828,14 @@ list-typed reference is an error.
 A check that fails records what it saw and what it wanted, `observed` and
 `expected`; one past 1024 bytes shows its first 512 and its length. An
 operand read through a secret name (a `let`, a loop item, an `include`
-input or export bound from one counts) shows as `«secret:<name>»` when it
-is the whole secret and as `(part of a secret)` otherwise.
+input or export bound from one counts) shows as `«secret:<name>»`, or as
+`(part of a secret)` where only some of it is.
+
+A field read by its path (`${login.pin}`) is redacted from there on
+wherever it appears, as the secret is. A list or record read out of a
+secret, a loop item and a copy under another name are withheld where a
+check, a `let` or a `set` would show them, and not elsewhere: do not put
+one in a label or an address, or bind it with `secret=#true` first.
 
 ## Locators
 

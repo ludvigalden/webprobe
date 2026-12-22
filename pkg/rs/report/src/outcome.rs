@@ -267,8 +267,13 @@ impl Step {
     pub(crate) fn observed_shown(&self) -> Option<std::borrow::Cow<'_, str>> {
         let observed = self.detail.observed.as_deref()?;
         Some(match self.check {
-            Some(_) => crate::record::operand_head(observed),
-            None => observed.into(),
+            Some(
+                Check::Expect
+                | Check::ExpectFieldsRow
+                | Check::ExpectOrdered
+                | Check::ExpectSameSet,
+            ) => crate::record::operand_head(observed),
+            _ => observed.into(),
         })
     }
 
