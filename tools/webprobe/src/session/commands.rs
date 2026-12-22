@@ -1678,8 +1678,9 @@ impl Runner<'_> {
 #[derive(Clone, Debug)]
 pub(super) enum Abort {
     None,
-    Protocol(String),
-    InputTooLarge,
+    /// Why, and the input line it was on: 0 for none.
+    Protocol(String, u64),
+    InputTooLarge(u64),
     SignalLike,
     Deadline,
     /// A wire line could not be redacted and was withheld.
@@ -1828,8 +1829,8 @@ pub(super) fn session_exit(
     let mut raised: Vec<(Exit, String)> = Vec::new();
     match abort {
         Abort::None | Abort::Idle => {}
-        Abort::Protocol(reason) => raised.push((Exit::Usage, reason.clone())),
-        Abort::InputTooLarge => raised.push((
+        Abort::Protocol(reason, _) => raised.push((Exit::Usage, reason.clone())),
+        Abort::InputTooLarge(_) => raised.push((
             Exit::Infra,
             "input-too-large: a line exceeded the cap".to_owned(),
         )),
