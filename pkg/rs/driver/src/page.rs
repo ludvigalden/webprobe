@@ -11,7 +11,7 @@ use webprobe_lease::Class;
 use webprobe_plan::Capability;
 use webprobe_plan::{ElementKind, History, Locator, parse_locator};
 
-use crate::interact::{key_of, modifier_bits, quote, set_key_fields};
+use crate::interact::{SHIFT_BIT, key_of, modifier_bits, quote, set_key_fields};
 
 use crate::Error;
 use crate::launch::Driver;
@@ -2127,7 +2127,9 @@ impl BrowserDriver for CdpPage {
                 "modifiers": bits,
             });
             set_key_fields(&mut down, &key);
-            if let Some(text) = &key.text {
+            // Control, Alt and Meta make a shortcut of a key: it types
+            // nothing, as Shift alone still does.
+            if let Some(text) = key.text.as_ref().filter(|_| bits & !SHIFT_BIT == 0) {
                 down["text"] = json!(text);
             }
             page.call("Input.dispatchKeyEvent", down).map_err(backend)?;

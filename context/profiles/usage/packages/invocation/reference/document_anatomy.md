@@ -549,7 +549,11 @@ the further one that it would put what follows in the open.
 
 `press <key>…` types its keys one after another, never as a chord; a
 modifier rides one key as `Shift+c` or `Control+a`. `on=<locator>`
-focuses the target once, before the first key. A multi-key `press`
+focuses the target once, before the first key. `Enter` breaks a line in
+a textarea and submits a form from its field, as a keyboard's does. A key
+under `Control`, `Alt` or `Meta` types nothing: the page hears the
+shortcut, and the full class also performs the editing ones it knows
+(`Control+a`), which light does not. A multi-key `press`
 reports one record per key, addressed `…/key[i]` under the step and
 observing `pressed <key> (i/n)`, so a failure names the exact
 keystroke: the keys before it stay `ok` and the keys after it record

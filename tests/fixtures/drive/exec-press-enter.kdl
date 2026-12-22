@@ -1,0 +1,20 @@
+// Enter does what a keyboard's does: it breaks a line in a textarea and
+// submits a form from its field. A key under Control, Alt or Meta is a
+// shortcut the page hears, and types nothing.
+probe "exec-press-enter" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "press-enter.html"
+        press "a" "Enter" "Shift+b" on="css=#note"
+        value "css=#note" as=note
+        expect "${note}" eq "a\nB" label="Enter breaks the line"
+        press "Alt+x" "Meta+y" "Control+u" on="css=#q"
+        value "css=#q" as=empty
+        expect "${empty}" eq "" label="a shortcut types nothing"
+        text "css=#log" as=heard
+        expect "${heard}" eq "xyu" label="the page hears each shortcut"
+        press "h" "i" "Enter" on="css=#q"
+        wait-url ends-with "/press-enter.html?q=hi"
+    }
+}
