@@ -1,0 +1,9 @@
+<!doctype html>
+<title>landing</title>
+<h1>loading</h1>
+<script>
+  const step = Number(location.search.slice(1));
+  const ms = step * 4;
+  document.write(`<a id="next" href="/next?${step}">next</a><img src="/pause/${location.pathname === "/last" ? 150 : ms}">`);
+  addEventListener("load", () => { document.querySelector("h1").textContent = "loaded"; });
+</script>

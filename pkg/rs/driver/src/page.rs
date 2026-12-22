@@ -1722,6 +1722,51 @@ impl CdpPage {
             .to_owned())
     }
 
+    /// Wait until the document a navigation brings has loaded. The page
+    /// it left may still have been loading, as one a click just opened,
+    /// and its late `load` event says nothing of the new one: on chromium
+    /// the event counts once the new document stands and is complete.
+    fn await_landing(
+        &mut self,
+        commits: &Receiver<Event>,
+        loads: &Receiver<Event>,
+        until: LoadState,
+        timeout: Duration,
+        what: &str,
+    ) -> Result<(), PageError> {
+        if self.light() || until != LoadState::Load {
+            return await_load(loads, until, timeout, what);
+        }
+        let page = self.page_mut()?.clone();
+        let started = Instant::now();
+        let late = || PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64);
+        loop {
+            let event = commits
+                .recv_timeout(timeout.saturating_sub(started.elapsed()))
+                .map_err(|_| late())?;
+            if event.session_id.as_deref() == Some(&page.session_id)
+                && event.params.pointer("/frame/parentId").is_none()
+            {
+                break;
+            }
+        }
+        loop {
+            let left = timeout.saturating_sub(started.elapsed());
+            await_load(loads, until, left, what).map_err(|_| late())?;
+            let left = timeout.saturating_sub(started.elapsed());
+            let ready = page
+                .call_within(
+                    "Runtime.evaluate",
+                    json!({ "expression": "document.readyState", "returnByValue": true }),
+                    left,
+                )
+                .map_err(|error| deadline(error, what, timeout))?;
+            if ready.pointer("/result/value").and_then(Json::as_str) == Some("complete") {
+                return Ok(());
+            }
+        }
+    }
+
     /// A back/forward settle proof: Chromium restores a history entry
     /// without a single Page event, so completion is proven from the
     /// history index, the document's readiness and the target's url.
@@ -2058,6 +2103,7 @@ impl BrowserDriver for CdpPage {
         }
         self.pump_source();
         let page = self.page_mut()?.clone();
+        let commits = page.subscribe("Page.frameNavigated");
         let loads = page.subscribe("Page.loadEventFired");
         let answers = page.subscribe("Network.responseReceived");
         if let Some(guard) = &self.host_guard {
@@ -2102,7 +2148,8 @@ impl BrowserDriver for CdpPage {
         // the context's zoom across, as the target-level emulations
         // carry themselves.
         self.inspector_sheet = None;
-        await_load(&loads, until, timeout, url)?;
+        let left = timeout.saturating_sub(started.elapsed());
+        self.await_landing(&commits, &loads, until, left, url)?;
         // A challenge the document landed on is passed before its
         // status is judged, within what the step's own deadline left.
         self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
@@ -2135,11 +2182,12 @@ impl BrowserDriver for CdpPage {
         }
         match which {
             History::Reload => {
+                let commits = page.subscribe("Page.frameNavigated");
                 let loads = page.subscribe("Page.loadEventFired");
                 let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
                 self.frames.clear();
                 self.inspector_sheet = None;
-                await_load(&loads, until, timeout, "the history navigation")?;
+                self.await_landing(&commits, &loads, until, timeout, "the history navigation")?;
                 self.refused_landing(&answer, timeout)?;
             }
             History::Back | History::Forward => {
@@ -2202,21 +2250,17 @@ impl BrowserDriver for CdpPage {
     }
 
     fn wait_load(&mut self, state: LoadState, timeout: Duration) -> Result<(), PageError> {
-        let ready = self.text("document.readyState")?;
-        let done = match state {
-            LoadState::Load => ready == "complete",
-            LoadState::Domcontentloaded => ready != "loading",
-            _ => return Err(PageError::WaitUnsupported("wait-until=commit".to_owned())),
-        };
-        if done {
-            return Ok(());
-        }
+        // Listen before asking: the event may come between the two.
         let page = self.page_mut()?.clone();
         let loads = match state {
             LoadState::Load => page.subscribe("Page.loadEventFired"),
             LoadState::Domcontentloaded => page.subscribe("Page.domContentEventFired"),
             _ => return Err(PageError::WaitUnsupported("wait-until=commit".to_owned())),
         };
+        let ready = self.text("document.readyState")?;
+        if ready == "complete" || (state == LoadState::Domcontentloaded && ready != "loading") {
+            return Ok(());
+        }
         await_load(&loads, state, timeout, "the load")
     }
 

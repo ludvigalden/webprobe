@@ -1230,6 +1230,9 @@ impl Page {
                             continue;
                         }
                         // A page a click opens, slower than the next step.
+                        if let Some(ms) = target.strip_prefix("/pause/") {
+                            thread::sleep(Duration::from_millis(ms.parse().unwrap_or(0)));
+                        }
                         if target.starts_with("/late") {
                             thread::sleep(Duration::from_millis(400));
                         }
@@ -1863,7 +1866,9 @@ fn journey(browser: &Browser, fixtures: &Path, dir: &Path) -> Result<(), String>
     let driven = (|| -> Result<(), String> {
         let mut driver = connect(&grant, browser, &home).map_err(|e| e.to_string())?;
         let endpoint = driver.url.clone();
-        let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
+        let session = driver
+            .attach("about:blank", None)
+            .map_err(|e| e.to_string())?;
         load(&session, &page.url)?;
         let marker = session
             .evaluate("window.__webprobeMarker")
@@ -5405,7 +5410,9 @@ fn ax_cost(fixtures: &Path, dir: &Path, name: &str) -> Result<(), String> {
         )
         .and_then(|spawned| spawned.connect(who))
         .map_err(|e| e.to_string())?;
-        let session = driver.attach(&page.url, None).map_err(|e| e.to_string())?;
+        let session = driver
+            .attach("about:blank", None)
+            .map_err(|e| e.to_string())?;
         load(&session, &page.url)?;
         // A cgroup v1 memory controller spells the same two reads
         // `memory.usage_in_bytes` and `memory.max_usage_in_bytes`.

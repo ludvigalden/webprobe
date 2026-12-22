@@ -1303,3 +1303,5 @@ exec-goto-once-light mode=exec doc=goto-once page=aims.html exit=0 elisions=opti
 exec-goto-once-full mode=exec doc=goto-once page=aims.html class=full exit=0 elisions=optional_misses:1 hops=1
 exec-goto-empty-light mode=exec doc=goto-empty page=aims.html exit=3 codes=navigation-failed hops=1
 exec-goto-empty-full mode=exec doc=goto-empty page=aims.html class=full exit=3 codes=navigation-failed hops=1
+exec-goto-landing-light mode=exec doc=goto-landing page=landing.html exit=0 hops=1
+exec-goto-landing-full mode=exec doc=goto-landing page=landing.html class=full exit=0 hops=1
