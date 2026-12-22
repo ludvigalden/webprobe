@@ -1,0 +1,15 @@
+// `back` onto a document that no longer answers as the `goto` found
+// it: the page now redirects to a host `allow-hosts` refuses, so the step fails as a
+// `goto` there would and never passes.
+probe "exec-history-back-hop" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        goto "/"
+        goto "/second"
+        set-cookie "turn" "hop" url="{{BASE}}/"
+        back timeout-ms=20000
+        expect "1" eq 1
+    }
+}

@@ -1,0 +1,25 @@
+// History moves back to back, with no read between them: each settles
+// while chromium is still putting the entry's document in place.
+probe "exec-history-quick" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/first"
+        goto "/second"
+        back
+        forward
+        back
+        forward
+        back
+        forward
+        back
+        forward
+        back
+        forward
+        back
+        forward
+        back
+        url as=here
+        expect "${here}" contains "/first"
+    }
+}

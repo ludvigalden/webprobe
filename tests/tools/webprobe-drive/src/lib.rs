@@ -1161,8 +1161,12 @@ impl Page {
     /// The page on every path but two hops, which the `allow-hosts`
     /// rows follow: `/hop-host` answers a 302 to the other loopback
     /// spelling (another host on the same port) and `/hop-private` a 302
-    /// to a private address. Each connection's request line is read, so
-    /// this server is the hop rows' alone.
+    /// to a private address. A request that carries the cookie `turn`
+    /// turns the page: `error` answers a 500 with a body, `drop` closes
+    /// the connection unanswered and `hop` is the first hop, so a
+    /// history step finds another answer than the `goto` before it. Each
+    /// connection's request head is read, so this server is the hop
+    /// rows' alone.
     fn serve_hops(path: &Path) -> Result<Self, String> {
         let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let listener =
@@ -1187,7 +1191,16 @@ impl Page {
                         let read = stream.read(&mut chunk).unwrap_or(0);
                         let line = String::from_utf8_lossy(&chunk[..read]);
                         let target = line.split_whitespace().nth(1).unwrap_or_default();
-                        let hop = if target.starts_with("/hop-host") {
+                        let turned = |to: &str| line.contains(&format!("turn={to}"));
+                        if turned("drop") {
+                            continue;
+                        }
+                        let status = if turned("error") {
+                            "500 Internal Server Error"
+                        } else {
+                            "200 OK"
+                        };
+                        let hop = if target.starts_with("/hop-host") || turned("hop") {
                             Some(format!("http://localhost:{port}/landed"))
                         } else if target.starts_with("/hop-private") {
                             Some("http://10.255.255.1/landed".to_owned())
@@ -1200,8 +1213,9 @@ impl Page {
                                  Connection: close\r\n\r\n"
                             ),
                             None => format!(
-                                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \
-                                 {}\r\nConnection: close\r\n\r\n",
+                                "HTTP/1.1 {status}\r\nContent-Type: text/html\r\n\
+                                 Cache-Control: no-store\r\nContent-Length: {}\r\n\
+                                 Connection: close\r\n\r\n",
                                 bytes.len()
                             ),
                         };

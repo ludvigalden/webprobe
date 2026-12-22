@@ -82,9 +82,12 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
                     .collect();
                 return digits.parse::<u64>().ok().map(status_retryable);
             }
+            // A request blocked in the browser was the document's own
+            // `route … abort`, which blocks it again next time.
             Some(
                 !(message.contains("no observable status")
-                    || message.contains("history has no entry")),
+                    || message.contains("history has no entry")
+                    || message.contains("ERR_BLOCKED_BY_CLIENT")),
             )
         }
         // Only a failed body request is transient; every other cause
@@ -7942,6 +7945,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
             ));
         }
         PageError::NavigationFailed(_) => Code::NavigationFailed,
+        PageError::HostRefused(_) => Code::HostRefused,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,

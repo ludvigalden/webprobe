@@ -129,6 +129,13 @@ pub enum PageError {
     AxeTruncated(usize),
     #[error("the navigation failed: {0}")]
     NavigationFailed(String),
+    /// The `allow-hosts` guard failed the navigation's own request, or a
+    /// redirect of it: the origin it named.
+    #[error(
+        "allow-hosts refused the navigation: a document request to {0}, a host the document \
+         does not allow"
+    )]
+    HostRefused(String),
     /// A challenge holds the page and the automatic solver stopped at
     /// it: the document asked for was never reached.
     #[error("{0}")]
@@ -1343,16 +1350,27 @@ impl CdpPage {
     /// history index, the document's readiness and the target's url.
     fn settle_history(
         &mut self,
+        answer: &Json,
         to: usize,
-        url: Option<&str>,
         until: LoadState,
         timeout: Duration,
     ) -> Result<(), PageError> {
         let started = Instant::now();
         loop {
             let page = self.page_mut()?.clone();
-            let history = page.call("Page.getNavigationHistory", json!({}))?;
+            let left = timeout.saturating_sub(started.elapsed());
+            let history = call_settled(&page, "Page.getNavigationHistory", json!({}), left)?;
             let committed = history.get("currentIndex").and_then(Json::as_u64) == Some(to as u64);
+            // The entry's address as it stands: a document that answers
+            // with a redirect now moves it.
+            let url = history
+                .pointer(&format!("/entries/{to}/url"))
+                .and_then(Json::as_str);
+            // A document the browser could not load never reaches the
+            // entry's address: its own error page stands there instead.
+            if committed && until == LoadState::Load {
+                self.refused_landing(answer, left)?;
+            }
             // `commit` is the browser's own move to the entry: the
             // history's index names it, before the document has loaded.
             let reached = committed
@@ -1375,6 +1393,54 @@ impl CdpPage {
             }
             std::thread::sleep(HISTORY_POLL);
         }
+    }
+
+    /// The history navigation landed on nothing the site answered: the
+    /// host guard refused the page's document, or the browser shows its
+    /// own error page, which the light engine says in its `answer` to
+    /// the move and chromium shows under a scheme of its own. An HTTP
+    /// error status with a body is a document the site answered, and
+    /// passes: a history step may land on a page no new request of its
+    /// address would answer with. For one without a body chromium shows
+    /// its error page, so there is no document, and the step fails.
+    fn refused_landing(&mut self, answer: &Json, within: Duration) -> Result<(), PageError> {
+        let page = self.page_mut()?.clone();
+        let tree = call_settled(&page, "Page.getFrameTree", json!({}), within)?;
+        let frame = |field: &str| {
+            tree.pointer(&format!("/frameTree/frame/{field}"))
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+        };
+        if let Some(guard) = self.host_guard.clone()
+            && let Some(origin) = guard.refused_navigation(frame("id"))
+        {
+            return Err(PageError::HostRefused(origin));
+        }
+        let said = answer
+            .get("errorText")
+            .and_then(Json::as_str)
+            .filter(|text| !text.is_empty());
+        let unloaded = match said {
+            Some(_) => self.text("location.href")?,
+            None if matches!(
+                self.text("location.protocol").as_deref(),
+                Ok("chrome-error:")
+            ) =>
+            {
+                frame("unreachableUrl").to_owned()
+            }
+            None => return Ok(()),
+        };
+        // A route of the document's own that aborts the address does so
+        // again next time.
+        let blocked = self.contexts.get(self.current).is_some_and(|context| {
+            crate::context::aborts(&context.routes.lock().unwrap(), &unloaded)
+        });
+        Err(PageError::NavigationFailed(match said {
+            _ if blocked => "net::ERR_BLOCKED_BY_CLIENT: a route aborted the document".to_owned(),
+            Some(text) => text.to_owned(),
+            None => "the browser shows its own error page: the document did not load".to_owned(),
+        }))
     }
 
     /// The focus fact `body` answers over one locator's match: zero and
@@ -1409,6 +1475,29 @@ impl CdpPage {
                 let read = self.ax_body(backend, matched.len() as u64, body)?;
                 Ok(read.get("v").and_then(Json::as_bool).unwrap_or(false))
             }
+        }
+    }
+}
+
+/// One call, asked again while it meets the page as chromium puts
+/// another document in its place, a history entry's or the error page of
+/// a `goto` that just failed: the same call answers a moment later.
+fn call_settled(
+    page: &Session,
+    method: &str,
+    params: Json,
+    within: Duration,
+) -> Result<Json, PageError> {
+    let started = Instant::now();
+    loop {
+        match page.call(method, params.clone()) {
+            Err(error)
+                if error.to_string().contains("Not attached to an active page")
+                    && started.elapsed() < within =>
+            {
+                std::thread::sleep(HISTORY_POLL);
+            }
+            answer => return answer.map_err(backend),
         }
     }
 }
@@ -1560,6 +1649,9 @@ impl BrowserDriver for CdpPage {
         self.pump_source();
         let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");
+        if let Some(guard) = &self.host_guard {
+            guard.begin_navigation();
+        }
         // The step's own deadline governs the navigation: a browser
         // that answers nothing past it is a timed-out step, not a
         // crashed backend.
@@ -1573,6 +1665,17 @@ impl BrowserDriver for CdpPage {
                 // closed on its own timeout when nothing downloads.
                 if reason == "net::ERR_ABORTED" && self.download.is_some() {
                     return Ok(());
+                }
+                // A refusal of the guard's own is no transport failure:
+                // the same navigation is refused every time.
+                let frame = answered.get("frameId").and_then(Json::as_str);
+                if let Some(origin) = self
+                    .host_guard
+                    .as_ref()
+                    .zip(frame)
+                    .and_then(|(guard, frame)| guard.refused_navigation(frame))
+                {
+                    return Err(PageError::HostRefused(origin));
                 }
                 return Err(PageError::NavigationFailed(reason.to_owned()));
             }
@@ -1611,13 +1714,17 @@ impl BrowserDriver for CdpPage {
         timeout: Duration,
     ) -> Result<(), PageError> {
         let page = self.page_mut()?.clone();
+        if let Some(guard) = &self.host_guard {
+            guard.begin_navigation();
+        }
         match which {
             History::Reload => {
                 let loads = page.subscribe("Page.loadEventFired");
-                page.call("Page.reload", json!({}))?;
+                let answer = call_settled(&page, "Page.reload", json!({}), timeout)?;
                 self.frames.clear();
                 self.inspector_sheet = None;
                 await_load(&loads, until, timeout, "the history navigation")?;
+                self.refused_landing(&answer, timeout)?;
             }
             History::Back | History::Forward => {
                 if until == LoadState::Domcontentloaded {
@@ -1625,7 +1732,7 @@ impl BrowserDriver for CdpPage {
                         "wait-until=domcontentloaded".to_owned(),
                     ));
                 }
-                let history = page.call("Page.getNavigationHistory", json!({}))?;
+                let history = call_settled(&page, "Page.getNavigationHistory", json!({}), timeout)?;
                 let entries = history
                     .get("entries")
                     .and_then(Json::as_array)
@@ -1658,14 +1765,20 @@ impl BrowserDriver for CdpPage {
                 let id = entries[to].get("id").cloned().ok_or_else(|| {
                     PageError::Backend(Error::Protocol("a history entry named no id".into()))
                 })?;
-                let url = entries[to]
-                    .get("url")
-                    .and_then(Json::as_str)
-                    .map(str::to_owned);
-                page.call("Page.navigateToHistoryEntry", json!({ "entryId": id }))?;
+                let answer = call_settled(
+                    &page,
+                    "Page.navigateToHistoryEntry",
+                    json!({ "entryId": id }),
+                    timeout,
+                )?;
                 self.frames.clear();
                 self.inspector_sheet = None;
-                self.settle_history(to, url.as_deref(), until, timeout)?;
+                self.settle_history(&answer, to, until, timeout)?;
+                // At `commit` the document has not loaded: there is
+                // nothing to judge yet.
+                if until == LoadState::Load {
+                    self.refused_landing(&answer, timeout)?;
+                }
             }
         }
         self.apply_text_zoom()

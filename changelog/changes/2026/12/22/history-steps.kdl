@@ -1,0 +1,21 @@
+change history-steps {
+    summary """
+        Settle `back` and `forward`, and fail a history step that loaded nothing
+        """
+    category fixed
+    impact public
+    touches "pkg/rs/driver" "tests/tools/webprobe-drive"
+    commit "3151fe80d65655201cddc96916c356df6ab4be7b"
+    commit "7074f1a7f3fff2582b7f5eca8d431266a08ba5fb"
+    detail """
+        On the full class a plain `back` could end as an infrastructure failure, `Not \
+        attached to an active page`, while chromium was still putting the page in \
+        place, and so did `back` or `reload` right after a `goto` that failed; the \
+        step now waits it out. `reload`, `back` and `forward` onto a page that did not \
+        load passed and showed the browser's error page to the steps after; they now \
+        fail, `host-refused` where `allow-hosts` refused the page and \
+        `navigation-failed` otherwise. A page the site answered with an error status \
+        still passes, save on the full class one without a body, where there is no \
+        document. A page with several `route` steps answers each request once.
+        """
+}

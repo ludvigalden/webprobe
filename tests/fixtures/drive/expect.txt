@@ -1147,14 +1147,43 @@ exec-append-next-page-light        mode=exec doc=append-next-page class=light ex
 exec-append-next-page-full         mode=exec doc=append-next-page class=full exit=0 serves=1
 # `allow-hosts`: the base's own origin passes and `|path` keeps a slot
 # to one segment; a 302 to another host or to a private address is
-# failed before it is sent (the navigation fails, exit 3, and the guard
-# names the refused URL); `|path` refuses `..`.
+# failed before it is sent (the navigation fails `host-refused`, exit 3,
+# never retryable, and the guard names the refused host); `|path`
+# refuses `..`.
 exec-allow-hosts-pass-light      mode=exec doc=allow-hosts-pass exit=0 hops=1
 exec-allow-hosts-pass-full       mode=exec doc=allow-hosts-pass class=full exit=0 hops=1
-exec-allow-hosts-hop-host-light  mode=exec doc=allow-hosts-hop-host exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
-exec-allow-hosts-hop-host-full   mode=exec doc=allow-hosts-hop-host class=full exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
-exec-allow-hosts-hop-private-light mode=exec doc=allow-hosts-hop-private exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
-exec-allow-hosts-hop-private-full mode=exec doc=allow-hosts-hop-private class=full exit=3 codes=navigation-failed hops=1 stdout=guard/allow-hosts
+exec-allow-hosts-hop-host-light  mode=exec doc=allow-hosts-hop-host exit=3 codes=host-refused hops=1 stdout=guard/allow-hosts
+exec-allow-hosts-hop-host-full   mode=exec doc=allow-hosts-hop-host class=full exit=3 codes=host-refused hops=1 stdout=guard/allow-hosts
+exec-allow-hosts-hop-private-light mode=exec doc=allow-hosts-hop-private exit=3 codes=host-refused hops=1 format=ndjson stdout="retryable":false
+exec-allow-hosts-hop-private-full mode=exec doc=allow-hosts-hop-private class=full exit=3 codes=host-refused hops=1 format=ndjson stdout="retryable":false
+# A goto the document's own `route ... abort` blocks is blocked again next
+# time: `navigation-failed`, and not retryable either.
+exec-route-abort-goto-light      mode=exec doc=route-abort-goto exit=3 codes=navigation-failed format=ndjson stdout="retryable":false
+exec-route-abort-goto-full       mode=exec doc=route-abort-goto class=full exit=3 codes=navigation-failed format=ndjson stdout="retryable":false
+# One refused hop is one FAIL, however many `route` rules the page holds.
+exec-allow-hosts-routes-light    mode=exec doc=allow-hosts-routes exit=1 hops=1 format=ndjson stdout="fail":1,
+exec-allow-hosts-routes-full     mode=exec doc=allow-hosts-routes class=full exit=1 hops=1 format=ndjson stdout="fail":1,
+# `reload` and `back` fail where nothing loaded, as `goto` does: a dropped
+# connection, a refused host, a request the document's own rule aborts.
+# An error status is a page the site answered, and the step passes.
+exec-history-reload-error-light  mode=exec doc=history-reload-error exit=0 hops=1
+exec-history-reload-error-full   mode=exec doc=history-reload-error class=full exit=0 hops=1
+exec-history-back-error-light    mode=exec doc=history-back-error exit=0 hops=1
+exec-history-back-error-full     mode=exec doc=history-back-error class=full exit=0 hops=1
+exec-history-reload-abort-light  mode=exec doc=history-reload-abort exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
+exec-history-reload-abort-full   mode=exec doc=history-reload-abort class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
+exec-history-after-refused-light mode=exec doc=history-after-refused exit=1 hops=1 stdout=guard/allow-hosts
+exec-history-after-refused-full  mode=exec doc=history-after-refused class=full exit=1 hops=1 stdout=guard/allow-hosts
+exec-history-quick-light         mode=exec doc=history-quick exit=0 hops=1
+exec-history-quick-full          mode=exec doc=history-quick class=full exit=0 hops=1
+exec-history-reload-drop-light   mode=exec doc=history-reload-drop exit=3 codes=navigation-failed hops=1
+exec-history-reload-drop-full    mode=exec doc=history-reload-drop class=full exit=3 codes=navigation-failed hops=1
+exec-history-reload-hop-light    mode=exec doc=history-reload-hop exit=3 codes=host-refused hops=1
+exec-history-reload-hop-full     mode=exec doc=history-reload-hop class=full exit=3 codes=host-refused hops=1
+exec-history-back-drop-light     mode=exec doc=history-back-drop exit=3 codes=navigation-failed hops=1
+exec-history-back-drop-full      mode=exec doc=history-back-drop class=full exit=3 codes=navigation-failed hops=1
+exec-history-back-hop-light      mode=exec doc=history-back-hop exit=3 codes=host-refused hops=1
+exec-history-back-hop-full       mode=exec doc=history-back-hop class=full exit=3 codes=host-refused hops=1
 exec-path-dot-segment-light      mode=exec doc=path-dot-segment exit=3 codes=unset-variable
 exec-path-dot-segment-full       mode=exec doc=path-dot-segment class=full exit=3 codes=unset-variable
 exec-allow-hosts-subresource-light mode=exec doc=allow-hosts-subresource exit=0 page=external-leak.html stdout=guard/allow-hosts

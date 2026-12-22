@@ -103,3 +103,4 @@ fetch-too-large 3 final
 fetch-incomplete 3 retry
 secret-malformed 3 final
 pattern-invalid 3 final
+host-refused 3 final

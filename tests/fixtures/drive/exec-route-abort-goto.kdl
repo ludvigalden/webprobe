@@ -1,0 +1,11 @@
+// The document's own rule aborts the goto's request, so the navigation
+// fails (exit 3) and a re-run, which the same rule blocks, is not offered.
+probe "exec-route-abort-goto" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        route "**" abort
+        goto "/"
+        expect "1" eq 1
+    }
+}

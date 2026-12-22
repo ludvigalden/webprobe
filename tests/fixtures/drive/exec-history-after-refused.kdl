@@ -1,0 +1,20 @@
+// `back` and `reload` right after an optional `goto` that failed: each
+// meets the page while chromium is still putting its error page in
+// place, and waits it out. The run ends on the guard's own FAIL alone.
+probe "exec-history-after-refused" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        goto "/first"
+        goto "/hop-host" optional=#true
+        back
+        url as=here
+        expect "${here}" contains "/first" label="back past the refused page"
+        goto "/hop-host" optional=#true
+        reload optional=#true
+        back
+        url as=again
+        expect "${again}" contains "/first" label="back past the refused reload"
+    }
+}

@@ -1,0 +1,14 @@
+// Several `route` steps beside `allow-hosts`: a page has one router
+// however many rules it holds, so one refused hop is one failed check.
+probe "exec-allow-hosts-routes" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    allow-hosts "{{BASE}}"
+    page {
+        route "**/a.js" abort
+        route "**/b.js" abort
+        route "**/c.js" continue
+        goto "/hop-host" optional=#true
+        expect "1" eq 1
+    }
+}

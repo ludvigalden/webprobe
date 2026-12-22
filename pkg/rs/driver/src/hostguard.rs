@@ -10,6 +10,7 @@
 //! (and not loopback) as its bypass list. What the router does not see
 //! then fails at the network instead of leaving.
 
+use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::sync::Arc;
@@ -39,6 +40,9 @@ pub struct HostRefusal {
 pub struct HostGuard {
     patterns: Vec<HostPattern>,
     refused: Mutex<(Vec<HostRefusal>, usize)>,
+    /// The document requests refused since the last navigation began,
+    /// each frame with the origin its request named, the newest last.
+    navigations: Mutex<VecDeque<(String, String)>>,
     sink: Option<Sink>,
 }
 
@@ -88,6 +92,7 @@ impl HostGuard {
         Self {
             patterns,
             refused: Mutex::new((Vec::new(), 0)),
+            navigations: Mutex::new(VecDeque::new()),
             sink: Sink::start(),
         }
     }
@@ -120,22 +125,50 @@ impl HostGuard {
         &self.patterns
     }
 
-    /// Whether a request to `url` of CDP resource type `kind` may go;
-    /// one that may not is recorded.
-    pub(crate) fn judge(&self, url: &str, kind: &str) -> bool {
+    /// Whether a request to `url` of CDP resource type `kind`, made by
+    /// the frame `frame`, may go; one that may not is recorded.
+    pub(crate) fn judge(&self, url: &str, kind: &str, frame: &str) -> bool {
         if allowed(&self.patterns, url) {
             return true;
         }
+        let origin = webprobe_plan::hosts::origin_of(url);
+        let document = kind.eq_ignore_ascii_case("Document");
+        if document {
+            let mut navigations = self.navigations.lock().unwrap_or_else(|e| e.into_inner());
+            if navigations.len() == MAX_KEPT {
+                navigations.pop_front();
+            }
+            navigations.push_back((frame.to_owned(), origin.clone()));
+        }
         let mut refused = self.refused.lock().unwrap_or_else(|e| e.into_inner());
         if refused.0.len() < MAX_KEPT {
-            refused.0.push(HostRefusal {
-                origin: webprobe_plan::hosts::origin_of(url),
-                document: kind.eq_ignore_ascii_case("Document"),
-            });
+            refused.0.push(HostRefusal { origin, document });
         } else {
             refused.1 += 1;
         }
         false
+    }
+
+    /// Forget the refused document requests seen so far: what
+    /// [`HostGuard::refused_navigation`] answers next is about a
+    /// navigation that begins now.
+    pub(crate) fn begin_navigation(&self) {
+        self.navigations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// The origin of the last document request of `frame` refused since
+    /// the navigation began, when one was.
+    pub(crate) fn refused_navigation(&self, frame: &str) -> Option<String> {
+        self.navigations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .rev()
+            .find(|(theirs, _)| theirs == frame)
+            .map(|(_, origin)| origin.clone())
     }
 
     /// The refusals since the last take, and how many more were not kept.
