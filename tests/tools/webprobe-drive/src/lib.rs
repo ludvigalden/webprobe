@@ -4734,6 +4734,22 @@ fn session_case(
         return Err(format!("step events {step_nodes:?}, want {want:?}"));
     }
     stdout_tokens(case, &stdout)?;
+    // What the launch could not vouch for is in the session's summary as
+    // in a run's: root starts the full class without its sandbox.
+    // SAFETY: geteuid only reads.
+    if case.class && grant_id.is_some() && unsafe { libc::geteuid() } == 0 {
+        let declared = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line.get("type").and_then(Value::as_str) == Some("summary"))
+            .all(|line| {
+                line.get("limits")
+                    .is_some_and(|limits| limits.to_string().contains("sandbox-disabled-at-root"))
+            });
+        if !declared {
+            return Err("the summary's limits leave out the disabled sandbox".to_owned());
+        }
+    }
     if let Some(mode @ ("partition" | "reset")) = case.meters.as_deref() {
         // The session's own `run.json` carries the whole, not null.
         let runs = state.join("webprobe").join("runs");

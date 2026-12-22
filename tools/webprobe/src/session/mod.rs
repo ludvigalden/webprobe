@@ -1146,9 +1146,7 @@ fn attach(
     let (driver, sampler) = crate::launch::attached(endpoint, shared)?;
     let observed = crate::launch::launch_observed(&driver, Class::Full);
     crate::run::record_launch(shared, observed)?;
-    interrupt::lock(shared)
-        .limits
-        .push(webprobe_report::Limitation::AttachedBrowser);
+    crate::launch::declare_limits(shared, &driver);
     let mut page = CdpPage::new(driver);
     page.enable_shared_profile();
     Ok((page, sampler))
@@ -1170,6 +1168,7 @@ fn launch_within(
     let (driver, sampler) = crate::launch::started(resolved, shared, cfg)?;
     let observed = crate::launch::launch_observed(&driver, resolved.class);
     crate::run::record_launch(shared, observed)?;
+    crate::launch::declare_limits(shared, &driver);
     Ok((CdpPage::new(driver), sampler))
 }
 

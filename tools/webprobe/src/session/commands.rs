@@ -1176,6 +1176,7 @@ impl Runner<'_> {
                     self.checks_executed += summary.counts.checks.executed();
                     self.captures_executed += summary.captures_executed;
                     self.report.captures_executed_add(summary.captures_executed);
+                    self.declare(&summary.limits);
                 }
                 status
             }
@@ -1613,6 +1614,16 @@ impl Runner<'_> {
         )
     }
 
+    /// Declare for the session what a command or the launch declared,
+    /// each once.
+    fn declare(&mut self, limits: &[webprobe_report::Limitation]) {
+        for limit in limits {
+            if !self.report.limitations().contains(limit) {
+                self.report.declare(*limit);
+            }
+        }
+    }
+
     /// The end-of-session summary event's body: the whole session's
     /// records through the summary encoder, the exit the session
     /// actually takes, and the command counts beside them.
@@ -1639,6 +1650,8 @@ impl Runner<'_> {
         } else {
             webprobe_report::LeakScan::Clean
         };
+        let launched = interrupt::lock(self.shared).limits.clone();
+        self.declare(&launched);
         let mut meta = meta;
         meta.leak_scan = Some(leak);
         meta.secrets_bound = Some(bound);
