@@ -20,6 +20,17 @@ use crate::protocol::runtime::EvaluateParams;
 use crate::session::{CALL_TIMEOUT, Session};
 use crate::transport::Event;
 
+/// Whether an answer of this status brings a page to stand on.
+fn holds_page(status: u64) -> Result<(), PageError> {
+    match status {
+        204 | 205 => Err(PageError::NavigationFailed(format!(
+            "HTTP {status}, an answer without a page"
+        ))),
+        400.. => Err(PageError::NavigationFailed(format!("HTTP {status}"))),
+        _ => Ok(()),
+    }
+}
+
 /// How long the round behind an action may take: a page that is busy
 /// longer has told nothing, and the next step waits for it.
 const OPENING_ROUND: Duration = Duration::from_secs(1);
@@ -998,13 +1009,39 @@ impl CdpPage {
     }
 
     /// Light's half of the one goto contract: an error status fails
-    /// the navigation, as chromium's errorText does. The page's own
-    /// same-origin re-fetch of its settled URL observes it; an
-    /// unobservable status is the failure, never a pass. The re-fetch
-    /// is the driver's, not the page's: it carries a token the network
-    /// counter leaves out, so the `net` meter counts what full counts.
+    /// the navigation, as chromium's errorText does, and so does an answer
+    /// that carries no page. The navigation's own answer names the
+    /// status. Where the engine told of none, the page's own same-origin
+    /// re-fetch of its settled URL observes it; an unobservable status is
+    /// the failure, never a pass. That re-fetch is the driver's, not the
+    /// page's: it carries a token the network counter leaves out, so the
+    /// `net` meter counts what full counts.
     fn fail_on_error_status(&mut self, answers: &Receiver<Event>) -> Result<(), PageError> {
         let page = self.page_mut()?.clone();
+        // The engine answers a connection the server reset with the status
+        // 0 and an empty page.
+        let heard = answers
+            .try_iter()
+            .filter(|event| {
+                let named = |key: &str| event.params.get(key).and_then(Json::as_str);
+                event
+                    .session_id
+                    .as_deref()
+                    .is_none_or(|id| id == page.session_id)
+                    && named("type") == Some("Document")
+                    && named("frameId").is_none_or(|frame| frame == page.target_id)
+            })
+            .filter_map(|event| {
+                event
+                    .params
+                    .pointer("/response/status")
+                    .and_then(Json::as_u64)
+            })
+            .last()
+            .filter(|status| *status > 0);
+        if let Some(status) = heard {
+            return holds_page(status);
+        }
         let token = crate::netcount::own_token();
         let header = crate::netcount::OWN_REQUEST_HEADER;
         let params = EvaluateParams {
@@ -1025,52 +1062,15 @@ impl CdpPage {
             .pointer("/result/value")
             .and_then(Json::as_str)
             .unwrap_or_default();
-        let refused = match observed.parse::<u64>() {
-            // The light engine answers a connection the server reset with
-            // the status 0, here and, with an empty page, at the
-            // navigation. Which of them it was the navigation's own
-            // answer tells: one the engine heard has a status.
-            Ok(0) => {
-                let heard = answers
-                    .try_iter()
-                    .filter(|event| {
-                        event
-                            .session_id
-                            .as_deref()
-                            .is_none_or(|id| id == page.session_id)
-                            && event.params.get("type").and_then(Json::as_str) == Some("Document")
-                    })
-                    .filter_map(|event| {
-                        event
-                            .params
-                            .pointer("/response/status")
-                            .and_then(Json::as_u64)
-                    })
-                    .last()
-                    .filter(|status| *status > 0);
-                match heard {
-                    Some(status) if status >= 400 => {
-                        return Err(PageError::NavigationFailed(format!("HTTP {status}")));
-                    }
-                    Some(_) => false,
-                    None => {
-                        return Err(PageError::NavigationFailed(
-                            "the connection gave no answer".to_owned(),
-                        ));
-                    }
-                }
-            }
-            Ok(status) => status >= 400,
-            _ => {
-                return Err(PageError::NavigationFailed(
-                    "the document answered no observable status".to_owned(),
-                ));
-            }
-        };
-        if refused {
-            return Err(PageError::NavigationFailed(format!("HTTP {observed}")));
+        match observed.parse::<u64>() {
+            Ok(0) => Err(PageError::NavigationFailed(
+                "the connection gave no answer".to_owned(),
+            )),
+            Ok(status) => holds_page(status),
+            _ => Err(PageError::NavigationFailed(
+                "the document answered no observable status".to_owned(),
+            )),
         }
-        Ok(())
     }
 
     /// Full's half of the one goto contract: the landed document's

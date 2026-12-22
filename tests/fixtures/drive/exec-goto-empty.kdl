@@ -1,0 +1,9 @@
+// An answer without a page is no page to stand on.
+probe "goto-empty" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/empty"
+        expect "1" eq 1
+    }
+}

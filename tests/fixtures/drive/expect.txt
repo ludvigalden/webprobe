@@ -1299,3 +1299,7 @@ exec-list-shown-light mode=exec doc=list-shown page=aims.html exit=0 stdout=[{"p
 exec-list-shown-full mode=exec doc=list-shown page=aims.html class=full exit=0 stdout=[{"plan":"Free","id":"free"}, hops=1
 exec-wait-url-late-light mode=exec doc=wait-url-late page=aims.html exit=3 codes=step-timeout stdout=/here) hops=1
 exec-wait-url-late-full mode=exec doc=wait-url-late page=aims.html class=full exit=3 codes=step-timeout stdout=/here) hops=1
+exec-goto-once-light mode=exec doc=goto-once page=aims.html exit=0 elisions=optional_misses:1 hops=1
+exec-goto-once-full mode=exec doc=goto-once page=aims.html class=full exit=0 elisions=optional_misses:1 hops=1
+exec-goto-empty-light mode=exec doc=goto-empty page=aims.html exit=3 codes=navigation-failed hops=1
+exec-goto-empty-full mode=exec doc=goto-empty page=aims.html class=full exit=3 codes=navigation-failed hops=1

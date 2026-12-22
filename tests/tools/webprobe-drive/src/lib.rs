@@ -1194,6 +1194,7 @@ impl Page {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let thread = thread::spawn(move || {
+            let mut spent = false;
             while !flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
@@ -1234,6 +1235,11 @@ impl Page {
                         }
                         let status = if turned("error") {
                             "500 Internal Server Error"
+                        } else if target == "/once" && std::mem::replace(&mut spent, true) {
+                            // A link that works once, as one to sign in.
+                            "410 Gone"
+                        } else if target == "/empty" {
+                            "204 No Content"
                         } else {
                             "200 OK"
                         };
