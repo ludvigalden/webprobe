@@ -854,6 +854,7 @@ fn drive(
                 "attach-run" => attach::run(binary, &browser, &dir),
                 "attach-signal" => attach::interrupted(binary, &browser, &dir),
                 "attach-session" => attach::session(binary, &browser, &dir),
+                "attach-left" => attach::left(binary, &browser, &dir),
                 "attach-refused" => attach::refused(binary, &browser, &dir),
                 other => Err(format!("unknown mode {other:?}")),
             }
@@ -4336,6 +4337,12 @@ fn spawn_live(mut command: Command, doc: &str) -> Result<LiveRun, String> {
     thread::spawn(move || {
         let _ = stdin.write_all(text.as_bytes());
     });
+    live_of(child)
+}
+
+/// A started child's output, read as it comes; its stdin is the
+/// caller's.
+fn live_of(mut child: std::process::Child) -> Result<LiveRun, String> {
     let (out_send, out_recv) = std::sync::mpsc::channel::<String>();
     let (err_send, err_recv) = std::sync::mpsc::channel::<String>();
     let stdout = child

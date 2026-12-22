@@ -6,7 +6,8 @@
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -15,7 +16,7 @@ use webprobe_lease::Class;
 use crate::Error;
 use crate::declare::Identity;
 use crate::launch::{Driver, close_target_within};
-use crate::transport::Transport;
+use crate::transport::{Event, Transport};
 
 /// How long the endpoint may take to name its browser.
 const DISCOVER_CAP: Duration = Duration::from_secs(5);
@@ -23,6 +24,8 @@ const DISCOVER_CAP: Duration = Duration::from_secs(5);
 const DISCOVER_MAX: u64 = 64 * 1024;
 /// How long one owned target may take to close as the run ends.
 const RELEASE_CAP: Duration = Duration::from_secs(2);
+/// How often the end looks for pages opened since it last looked.
+const RELEASE_ROUNDS: usize = 4;
 
 /// A browser's debugging endpoint on this machine: a loopback address,
 /// written as one, and a port.
@@ -68,11 +71,19 @@ impl std::fmt::Display for Endpoint {
 #[derive(Clone)]
 pub struct Owned {
     transport: Transport,
+    endpoint: Endpoint,
+    url: Arc<str>,
     targets: Arc<Mutex<Targets>>,
+    /// Held while a target is being created, and set once none may be:
+    /// a run that ends meanwhile then knows of the target, or it is
+    /// never made.
+    ended: Arc<Mutex<bool>>,
 }
 
-#[derive(Default)]
 struct Targets {
+    /// The browser's word of each new target, which names its opener
+    /// even when that is gone by the time it is read.
+    created: Receiver<Event>,
     /// Open now, oldest first.
     open: Vec<String>,
     /// Every one there has been: a popup outlives its opener.
@@ -80,11 +91,82 @@ struct Targets {
 }
 
 impl Owned {
-    pub(crate) fn new(transport: Transport) -> Self {
-        Self {
+    pub(crate) fn new(transport: Transport, endpoint: Endpoint, url: &str) -> Result<Self, Error> {
+        let created = transport.subscribe("Target.targetCreated");
+        // For this connection alone: nothing in the browser changes.
+        transport.call(
+            "Target.setDiscoverTargets",
+            json!({ "discover": true }),
+            None,
+            RELEASE_CAP,
+        )?;
+        Ok(Self {
             transport,
-            targets: Arc::default(),
+            endpoint,
+            url: url.into(),
+            targets: Arc::new(Mutex::new(Targets {
+                created,
+                open: Vec::new(),
+                ever: BTreeSet::new(),
+            })),
+            ended: Arc::default(),
+        })
+    }
+
+    /// Create a target with `make` and own it, unless the run has ended.
+    pub(crate) fn open(
+        &self,
+        make: impl FnOnce() -> Result<String, Error>,
+    ) -> Result<String, Error> {
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        if *ended {
+            return Err(Error::BackendCrashed(
+                "the run has ended, so no page opens in the attached browser".to_owned(),
+            ));
         }
+        let target = make()?;
+        self.add(&target);
+        Ok(target)
+    }
+
+    /// Why a page of the run may not be sent to `url`, if it may not:
+    /// only the web is, and never the browser's own debugging port,
+    /// where an address alone closes a tab or lists them all. The port
+    /// is refused on every host, since many spellings name this machine.
+    pub(crate) fn refuses(&self, url: &str) -> Option<String> {
+        // As a browser reads an address: these three are dropped.
+        let url: String = url
+            .trim()
+            .chars()
+            .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
+            .collect();
+        let (scheme, rest) = url.split_once(':')?;
+        let default = match scheme.to_ascii_lowercase().as_str() {
+            "http" => 80,
+            "https" => 443,
+            "data" => return None,
+            "about" if rest == "blank" || rest.starts_with("blank#") => return None,
+            _ => {
+                return Some(format!(
+                    "a page in an attached browser goes to http, https, data and about:blank \
+                     addresses alone, not to {scheme}:"
+                ));
+            }
+        };
+        let rest = rest.trim_start_matches(['/', '\\']);
+        let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+        let host = host.rsplit('@').next().unwrap_or_default();
+        let port = match host.rsplit_once(':') {
+            Some((_, port)) if !port.contains(']') && !port.is_empty() => port.parse().ok(),
+            _ => Some(default),
+        };
+        (port == Some(self.endpoint.0.port())).then(|| {
+            format!(
+                "port {} is the attached browser's debugging port, which closes and lists its \
+                 tabs; no page of the run goes there",
+                self.endpoint.0.port()
+            )
+        })
     }
 
     fn list(&self) -> std::sync::MutexGuard<'_, Targets> {
@@ -94,7 +176,9 @@ impl Owned {
     pub(crate) fn add(&self, target: &str) {
         let mut list = self.list();
         list.ever.insert(target.to_owned());
-        list.open.push(target.to_owned());
+        if !list.open.iter().any(|known| known == target) {
+            list.open.push(target.to_owned());
+        }
     }
 
     pub(crate) fn remove(&self, target: &str) {
@@ -107,22 +191,85 @@ impl Owned {
     }
 
     /// Close every target still open, newest first, the popups its
-    /// pages opened among them. Each close is bounded, and one that
-    /// fails does not stop the next.
+    /// pages opened among them, and open no more. Each close is bounded,
+    /// and one that fails does not stop the next. A connection the page
+    /// itself ended, with a message past what webprobe reads, is made
+    /// once more for it.
     pub fn release(&self) {
-        self.adopt_popups();
-        let targets = std::mem::take(&mut self.list().open);
-        for target in targets.iter().rev() {
-            let _ = close_target_within(&self.transport, target, RELEASE_CAP);
+        self.end();
+        let again;
+        let transport = if self.transport.dead().is_some() {
+            match Transport::connect(&self.url, self.endpoint.0) {
+                Ok(fresh) => {
+                    again = fresh;
+                    &again
+                }
+                Err(_) => return,
+            }
+        } else {
+            &self.transport
+        };
+        // A page may open one more while the others close.
+        for _ in 0..RELEASE_ROUNDS {
+            self.adopt_created();
+            self.adopt_listed(transport);
+            let targets = std::mem::take(&mut self.list().open);
+            if targets.is_empty() {
+                break;
+            }
+            for target in targets.iter().rev() {
+                let _ = close_target_within(transport, target, RELEASE_CAP);
+            }
         }
     }
 
-    /// Own every page a page of the run opened, and what those opened.
-    fn adopt_popups(&self) {
-        let Ok(answer) = self
-            .transport
-            .call("Target.getTargets", json!({}), None, RELEASE_CAP)
-        else {
+    /// Let no further target be created, waiting for one that is.
+    fn end(&self) {
+        let until = Instant::now() + RELEASE_CAP;
+        loop {
+            match self.ended.try_lock() {
+                Ok(mut ended) => *ended = true,
+                Err(TryLockError::Poisoned(poisoned)) => *poisoned.into_inner() = true,
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                Err(TryLockError::WouldBlock) => {}
+            }
+            return;
+        }
+    }
+
+    /// Own every page a page of the run has opened, by the browser's
+    /// word of each as it was made: the order they come in puts an
+    /// opener before what it opened.
+    pub(crate) fn adopt_created(&self) {
+        let mut list = self.list();
+        while let Ok(event) = list.created.try_recv() {
+            if event.session_id.is_some() {
+                continue;
+            }
+            let info = |key: &str| {
+                event
+                    .params
+                    .pointer(&format!("/targetInfo/{key}"))
+                    .and_then(Value::as_str)
+            };
+            let (Some("page"), Some(target), Some(opener)) =
+                (info("type"), info("targetId"), info("openerId"))
+            else {
+                continue;
+            };
+            if list.ever.contains(opener) && list.ever.insert(target.to_owned()) {
+                list.open.push(target.to_owned());
+            }
+        }
+    }
+
+    /// The same from the browser's list of what is open now, for what
+    /// was made while no connection stood.
+    fn adopt_listed(&self, transport: &Transport) {
+        let Ok(answer) = transport.call("Target.getTargets", json!({}), None, RELEASE_CAP) else {
             return;
         };
         let pairs: Vec<(&str, &str)> = answer
@@ -168,7 +315,8 @@ pub fn attach(endpoint: Endpoint) -> Result<Driver, Error> {
     // `Chrome/148.0.7778.96`, or `HeadlessChrome/…`: the version is the
     // word a `--version` line carries.
     let identity = Identity::from_line(Class::Full, &product.replace('/', " "));
-    Ok(Driver::attached(transport, url, identity, proof))
+    let owned = Owned::new(transport.clone(), endpoint, &url)?;
+    Ok(Driver::attached(transport, url, owned, identity, proof))
 }
 
 /// The browser websocket's path, as `/json/version` names it.

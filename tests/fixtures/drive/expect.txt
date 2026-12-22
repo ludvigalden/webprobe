@@ -30,6 +30,7 @@ solver-webdriver-marker          class=full mode=solver-webdriver
 attach-run                       class=full mode=attach-run
 attach-signal                    class=full mode=attach-signal
 attach-session                   class=full mode=attach-session
+attach-left                      class=full mode=attach-left
 attach-refused                   class=full mode=attach-refused
 exec-pass-full                   mode=exec doc=pass class=full exit=0 witness=0 browser-log=1 browser-log-has=DevTools%20listening
 exec-pass-light                  mode=exec doc=pass class=light exit=0 browser-log=1 browser-log-has=server%20running

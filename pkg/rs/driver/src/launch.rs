@@ -368,11 +368,12 @@ impl Driver {
     pub(crate) fn attached(
         transport: Transport,
         url: String,
+        owned: Owned,
         identity: Identity,
         proof: Value,
     ) -> Self {
         Self {
-            owned: Some(Owned::new(transport.clone())),
+            owned: Some(owned),
             transport,
             child: None,
             argv: Vec::new(),
@@ -458,7 +459,11 @@ impl Driver {
         // In a browser somebody is using, a new tab opens behind the one
         // they look at. The target is owned before it is set up, so a
         // set-up that fails still leaves nothing open.
-        let target = crate::session::create(&self.transport, url, context, self.owned.is_some())?;
+        let create = |apart| crate::session::create(&self.transport, url, context, apart);
+        let target = match &self.owned {
+            Some(owned) => owned.open(|| create(true))?,
+            None => create(false)?,
+        };
         self.own(&target);
         crate::session::attach_existing(&self.transport, &target, self.class)
     }
@@ -561,17 +566,19 @@ impl Driver {
     /// this teardown done. Release happens after this returns.
     pub fn close(mut self) -> Teardown {
         self.finished = true;
-        while let Some(target) = self.targets.pop() {
-            let _ = close_target(&self.transport, &target);
+        if self.owned.is_none() {
+            while let Some(target) = self.targets.pop() {
+                let _ = close_target(&self.transport, &target);
+            }
         }
         let Some(mut child) = self.child.take() else {
             // Not ours to end: the contexts and tabs opened here go, the
             // connection closes, and the browser is left as it was.
-            for context in std::mem::take(&mut self.contexts) {
-                let _ = self.dispose_context(&context);
-            }
             if let Some(owned) = &self.owned {
                 owned.release();
+            }
+            for context in std::mem::take(&mut self.contexts) {
+                let _ = self.dispose_context(&context);
             }
             let close = self.transport.close(CLOSE_BOUND);
             return Teardown { close, exit: None };

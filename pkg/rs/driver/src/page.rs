@@ -136,6 +136,10 @@ pub enum PageError {
          does not allow"
     )]
     HostRefused(String),
+    /// An address no page of a run may go to in a browser webprobe
+    /// attached to, and why.
+    #[error("--attach refused the navigation: {0}")]
+    AttachRefused(String),
     /// A challenge holds the page and the automatic solver stopped at
     /// it: the document asked for was never reached.
     #[error("{0}")]
@@ -1653,6 +1657,9 @@ impl BrowserDriver for CdpPage {
 
     fn goto(&mut self, url: &str, until: LoadState, timeout: Duration) -> Result<(), PageError> {
         let started = Instant::now();
+        if let Some(why) = self.driver.owned().and_then(|owned| owned.refuses(url)) {
+            return Err(PageError::AttachRefused(why));
+        }
         self.pump_source();
         let page = self.page_mut()?.clone();
         let loads = page.subscribe("Page.loadEventFired");

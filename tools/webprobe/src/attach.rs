@@ -4,6 +4,7 @@
 //! starts, each by name and place.
 
 use webprobe_driver::attach::Endpoint;
+use webprobe_kdl::types::Button;
 use webprobe_plan::{Program, Step};
 
 /// The variable that permits `--attach`. A tool host that hands a tool
@@ -115,6 +116,24 @@ fn refusal(step: &Step) -> Option<&'static str> {
         ),
         Step::Download { .. } => {
             Some("would change where the browser saves every download of its profile")
+        }
+        // A tab opened this way names no opener, so nothing tells it from
+        // one the person opened.
+        Step::Click {
+            button, modifiers, ..
+        } if !modifiers.is_empty() || matches!(button, Button::Middle) => Some(
+            "with a modifier or the middle button can open a tab that webprobe cannot tell from \
+             the person's own, and so could not close",
+        ),
+        Step::Press { keys, .. }
+            if keys
+                .iter()
+                .any(|key| key.ends_with("+Enter") && key != "Alt+Enter") =>
+        {
+            Some(
+                "with a modifier on Enter can open a tab that webprobe cannot tell from the \
+                 person's own, and so could not close",
+            )
         }
         Step::Popup { .. } => Some("would hold every new tab of the browser as it opens"),
         Step::Lighthouse { .. } => {

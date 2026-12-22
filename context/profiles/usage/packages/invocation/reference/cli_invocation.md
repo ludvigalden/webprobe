@@ -371,8 +371,15 @@ What webprobe does there:
   outside a named `context` is signed in as the browser is; a `context`
   with a name is separate, starts empty and is deleted at the end.
 - It closes the pages it opened and the pages those opened, also when
-  it is interrupted. It never closes the browser or any other page. A
-  webprobe killed with `SIGKILL` cannot, and leaves its window open.
+  it is interrupted or its terminal closes. It never closes the browser
+  or any other page. A webprobe killed with `SIGKILL` or `SIGQUIT`
+  cannot, and leaves its window open. So does a page's own script that
+  opens a tab with no opener, as a made-up Ctrl-click does: nothing tells
+  that tab from yours.
+- A page goes to `http`, `https`, `data:` and `about:blank` addresses
+  alone, and never to the debugging port, where an address by itself
+  closes or lists tabs: such a `goto` fails `host-refused` (exit 3),
+  whatever variable it came through.
 - The lease is taken as for any run, so attached runs queue with the
   others, but the browser runs outside it: nothing measures, limits or
   ends it. The record says so as the `attached-browser` limitation and
@@ -388,6 +395,7 @@ and place (exit 6; in a session, the command ends `invalid`):
 | `set-cookie`, `load-cookies`, `clear-cookies`, a session's `reset`, `run.reset` and `load_cookies_json` | they would change or end the browser's own sign-ins |
 | `http`, `fetch` | they send the browser's cookies from a second client |
 | `allow-hosts` | a worker or a socket of the browser's profile would go past the guard |
+| `click` with `modifiers` or the middle button, `press` of a modified `Enter` | they can open a tab with no opener, which nothing tells from yours |
 | `download`, `popup`, `lighthouse`, `identity` | they set something for the whole browser, or need another one |
 | `persistent-profile`, `extension`, `client-cert`, `proxy`, `ignore-https-errors`; `--browser-path`, `--light-binary`, `--variant`, `--engine`, `--map-host`, `--tls-host` | they belong to a browser webprobe starts |
 
@@ -395,7 +403,9 @@ The refusals keep a document from doing this by accident; they are no
 sandbox. A signed-in page shows what the person sees, and `text`, `html`,
 `eval` and a screenshot record it. A script that spells `document.cookie`
 another way is not caught. Anything the document clicks is done as the
-person.
+person. Any page open in that browser, the run's or yours, can reach the
+debugging port as any program on the machine can; close the browser, or
+start it without the port, when you are done.
 
 ## The document root
 

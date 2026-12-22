@@ -381,6 +381,9 @@ impl CdpPage {
     /// candidate, never a stray.
     pub(crate) fn drain_stray_popups(&mut self) -> Vec<GuardEvent> {
         let owned = self.driver.owned();
+        if let Some(owned) = &owned {
+            owned.adopt_created();
+        }
         let Some(log) = self.popup_log.as_mut() else {
             return Vec::new();
         };

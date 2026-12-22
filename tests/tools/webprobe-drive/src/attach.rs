@@ -17,7 +17,7 @@ use std::{fs, thread};
 use serde_json::{Value, json};
 use webprobe_driver::Transport;
 
-use crate::{Browser, browsers_home, run_record, spawn_live};
+use crate::{Browser, browsers_home, live_of, run_record, spawn_live};
 
 /// The person's session cookie: no byte a run writes may hold it.
 const COOKIE: &str = "PERSON-SESSION-COOKIE-0001";
@@ -456,7 +456,12 @@ pub(super) fn interrupted(binary: &str, browser: &Browser, dir: &Path) -> Result
         ),
     );
     let endpoint = person.endpoint.clone();
-    for (signal, want) in [(libc::SIGINT, 130), (libc::SIGTERM, 143)] {
+    for (signal, want) in [
+        (libc::SIGINT, 130),
+        (libc::SIGTERM, 143),
+        // The terminal closed.
+        (libc::SIGHUP, 143),
+    ] {
         let before = person.state()?;
         let live = spawn_live(tool.command("run", &["--attach", &endpoint])?, &doc)?;
         person.until(|person| {
@@ -557,6 +562,84 @@ pub(super) fn session(binary: &str, browser: &Browser, dir: &Path) -> Result<(),
     Ok(())
 }
 
+/// Whatever a page of the run does, it is gone after the run, and no
+/// address sends a page where a tab of the person's could be closed.
+pub(super) fn left(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
+    let site = Site::serve()?;
+    let mut person = Person::start(browser, dir, &site)?;
+    let tool = Tool {
+        binary,
+        state: dir.join("state"),
+    };
+    let endpoint = person.endpoint.clone();
+    let before = person.state()?;
+    let run = |body: String| {
+        let (exit, said) = tool.end(tool.command("run", &["--attach", &endpoint])?, &body)?;
+        Ok::<_, String>((exit, said))
+    };
+    // A message longer than the socket's own default would end the
+    // connection, and the page would be left.
+    let long = "eval \"console.log('x'.repeat(20000000)), 1\" as=said reason=\"long\"";
+    let (exit, said) = run(document("", &page(&site, &format!("{long}\n {SIGNED_IN}"))))?;
+    if exit != Some(0) {
+        return Err(format!("a long console line: exit {exit:?}: {said}"));
+    }
+    person.stands(&before, "a long console line")?;
+    // Through a variable, as an address read from a page would come.
+    let port = endpoint.rsplit(':').next().unwrap_or_default();
+    let close = format!("json/close/{}", person.tab);
+    for address in [
+        format!("http://{endpoint}/{close}"),
+        format!("http://localhost:{port}/{close}"),
+        format!("http://user@2130706433:{port}/{close}"),
+    ] {
+        let steps = format!(
+            "page {{\n let where \"{address}\"\n goto \"${{where}}\"\n expect \"1\" eq 1\n }}"
+        );
+        let (exit, said) = run(document("", &steps))?;
+        person.stands(&before, &address)?;
+        let refused = said.contains("host-refused") && said.contains("debugging port");
+        if exit != Some(3) || !refused {
+            return Err(format!("{address}: exit {exit:?}: {said}"));
+        }
+    }
+    let settings = "page {\n goto \"clearBrowserData\"\n expect \"1\" eq 1\n }";
+    let (exit, said) = run(document("base \"chrome://settings\"", settings))?;
+    if exit != Some(3) || !said.contains("not to chrome:") {
+        return Err(format!("chrome://settings: exit {exit:?}: {said}"));
+    }
+    person.stands(&before, "chrome://settings")?;
+    // A popup that opens after the last command of a session: its opener
+    // is closed first, and it goes too.
+    let mut child = tool
+        .command("session", &["--attach", &endpoint])?
+        .spawn()
+        .map_err(|e| format!("the session: {e}"))?;
+    let mut stdin = child.stdin.take().ok_or("the session has no stdin")?;
+    let live = live_of(child)?;
+    let go = format!(
+        "goto \"{}/run\"\nclick \"css=#open\"\n{SIGNED_IN}",
+        site.url
+    );
+    for line in [
+        json!({ "v": 1, "id": "c1", "type": "init", "version": 1, "class": "full" }),
+        json!({ "v": 1, "id": "c2", "type": "run", "kdl": go }),
+    ] {
+        writeln!(stdin, "{line}").map_err(|e| e.to_string())?;
+    }
+    person.until(|person| {
+        let pages = person.pages()?;
+        Ok(pages.iter().any(|(_, url)| url.ends_with("/opened")))
+    })?;
+    writeln!(stdin, "{}", json!({ "v": 1, "id": "c3", "type": "close" }))
+        .map_err(|e| e.to_string())?;
+    let (exit, stdout, stderr) = live.finish()?;
+    if exit != Some(0) {
+        return Err(format!("the session: exit {exit:?}: {stdout}{stderr}"));
+    }
+    person.stands(&before, "the session's last popup")
+}
+
 /// What is refused before anything reaches the browser, each by name.
 pub(super) fn refused(binary: &str, browser: &Browser, dir: &Path) -> Result<(), String> {
     let site = Site::serve()?;
@@ -632,6 +715,18 @@ pub(super) fn refused(binary: &str, browser: &Browser, dir: &Path) -> Result<(),
         on(inside("proxy \"http://127.0.0.1:9\""), "`proxy` belongs"),
         on(with("", "cookies as=jar"), "`cookies` would copy"),
         on(with("", "clear-cookies"), "`clear-cookies` would sign"),
+        on(
+            with("", "click \"css=#open\" { modifiers \"Control\"; }"),
+            "`click` with a modifier or the middle button",
+        ),
+        on(
+            with("", "click \"css=#open\" button=middle"),
+            "`click` with a modifier or the middle button",
+        ),
+        on(
+            with("", "press \"Control+Enter\" on=\"css=#open\""),
+            "`press` with a modifier on Enter",
+        ),
         on(
             with("", &format!("set-cookie \"a\" \"b\" url=\"{site_url}/\"")),
             "`set-cookie` would write",

@@ -7945,7 +7945,7 @@ fn step_error(error: &PageError) -> Option<(Code, String)> {
             ));
         }
         PageError::NavigationFailed(_) => Code::NavigationFailed,
-        PageError::HostRefused(_) => Code::HostRefused,
+        PageError::HostRefused(_) | PageError::AttachRefused(_) => Code::HostRefused,
         PageError::TimedOut(_, _) => Code::StepTimeout,
         PageError::StabilityTruncated(_) => Code::StabilityTruncated,
         PageError::AxeTruncated(_) => Code::AxeTruncated,

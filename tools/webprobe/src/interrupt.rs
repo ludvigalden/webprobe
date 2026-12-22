@@ -1,4 +1,4 @@
-//! SIGINT and SIGTERM: blocked in every thread, taken by one watcher
+//! SIGINT, SIGTERM and SIGHUP: blocked in every thread, taken by one watcher
 //! that cleans up, records the interrupt and exits 130 or 143. The run
 //! changes shared state only under the run lock.
 
@@ -130,7 +130,7 @@ fn watcher_lock(shared: &Shared) -> MutexGuard<'_, Run> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Block SIGINT and SIGTERM and start the watcher. Runs before any
+/// Block SIGINT, SIGTERM and SIGHUP and start the watcher. Runs before any
 /// other thread exists, so every later thread inherits the mask.
 pub(crate) fn install() -> Result<Shared, String> {
     let shared: Shared = Arc::new(Mutex::new(Run {
@@ -220,7 +220,8 @@ impl Signal {
     fn of(raw: libc::c_int) -> Option<Self> {
         match raw {
             libc::SIGINT => Some(Self::Sigint),
-            libc::SIGTERM => Some(Self::Sigterm),
+            // A terminal that closes ends the run as a request to end does.
+            libc::SIGTERM | libc::SIGHUP => Some(Self::Sigterm),
             _ => None,
         }
     }
@@ -248,11 +249,25 @@ fn handled() -> Result<libc::sigset_t, String> {
         libc::sigemptyset(&mut mask) == 0
             && libc::sigaddset(&mut mask, libc::SIGINT) == 0
             && libc::sigaddset(&mut mask, libc::SIGTERM) == 0
+            // `nohup` ignores the hangup for its command: a blocked one
+            // would arrive all the same.
+            && (ignored(libc::SIGHUP) || libc::sigaddset(&mut mask, libc::SIGHUP) == 0)
     };
     if ok {
         Ok(mask)
     } else {
         Err("signals: the signal set could not be built".to_owned())
+    }
+}
+
+/// Whether the process was started with `signal` ignored.
+fn ignored(signal: libc::c_int) -> bool {
+    // SAFETY: an all-zero sigaction is a valid value to fill, and a null
+    // new action only reads the one in place.
+    unsafe {
+        let mut current: libc::sigaction = std::mem::zeroed();
+        libc::sigaction(signal, std::ptr::null(), &mut current) == 0
+            && current.sa_sigaction == libc::SIG_IGN
     }
 }
 
@@ -271,7 +286,8 @@ pub(crate) fn arrived() -> bool {
     unsafe {
         libc::sigpending(&mut pending) == 0
             && (libc::sigismember(&pending, libc::SIGINT) == 1
-                || libc::sigismember(&pending, libc::SIGTERM) == 1)
+                || libc::sigismember(&pending, libc::SIGTERM) == 1
+                || libc::sigismember(&pending, libc::SIGHUP) == 1)
     }
 }
 
