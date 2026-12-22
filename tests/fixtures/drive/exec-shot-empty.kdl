@@ -1,0 +1,11 @@
+// A hidden element has no area to show: the step fails, the browser did
+// not.
+probe "exec-shot-empty" {
+    class full
+    base "{{BASE}}"
+    page {
+        goto "act-place.html"
+        screenshot target="css=#hidden" as=shot
+        expect "1" eq 1
+    }
+}
