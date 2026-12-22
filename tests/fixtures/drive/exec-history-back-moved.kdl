@@ -1,0 +1,14 @@
+// `back` to an entry the server now answers with a redirect, as one
+// does whose session ran out: the step lands where the browser does.
+probe "exec-history-back-moved" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/first"
+        goto "/second"
+        set-cookie "turn" "sign-in" url="{{BASE}}/"
+        back timeout-ms=8000
+        url as=here
+        expect "${here}" contains "/sign-in"
+    }
+}

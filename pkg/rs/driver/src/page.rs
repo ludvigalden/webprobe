@@ -1558,6 +1558,17 @@ impl CdpPage {
         Ok(cells)
     }
 
+    /// What names the page's document: another one has another.
+    fn loader(&mut self, within: Duration) -> Result<String, PageError> {
+        let page = self.page_mut()?.clone();
+        let tree = call_settled(&page, "Page.getFrameTree", json!({}), within)?;
+        Ok(tree
+            .pointer("/frameTree/frame/loaderId")
+            .and_then(Json::as_str)
+            .unwrap_or_default()
+            .to_owned())
+    }
+
     /// A back/forward settle proof: Chromium restores a history entry
     /// without a single Page event, so completion is proven from the
     /// history index, the document's readiness and the target's url.
@@ -1565,6 +1576,7 @@ impl CdpPage {
         &mut self,
         answer: &Json,
         to: usize,
+        left_loader: &str,
         until: LoadState,
         timeout: Duration,
     ) -> Result<(), PageError> {
@@ -1592,6 +1604,10 @@ impl CdpPage {
                 && match url {
                     Some(url) => {
                         matches!(self.text("location.href").as_deref(), Ok(href) if href == url)
+                            // The light engine keeps the entry's old
+                            // address when its document now redirects:
+                            // there a new document is the landing.
+                            || (self.light() && self.loader(left)? != left_loader)
                     }
                     None => true,
                 };
@@ -1986,6 +2002,7 @@ impl BrowserDriver for CdpPage {
                 let id = entries[to].get("id").cloned().ok_or_else(|| {
                     PageError::Backend(Error::Protocol("a history entry named no id".into()))
                 })?;
+                let left = self.loader(timeout)?;
                 let answer = call_settled(
                     &page,
                     "Page.navigateToHistoryEntry",
@@ -1994,7 +2011,7 @@ impl BrowserDriver for CdpPage {
                 )?;
                 self.frames.clear();
                 self.inspector_sheet = None;
-                self.settle_history(&answer, to, until, timeout)?;
+                self.settle_history(&answer, to, &left, until, timeout)?;
                 // At `commit` the document has not loaded: there is
                 // nothing to judge yet.
                 if until == LoadState::Load {

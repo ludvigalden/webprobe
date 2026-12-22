@@ -1176,8 +1176,8 @@ impl Page {
     /// spelling (another host on the same port) and `/hop-private` a 302
     /// to a private address. A request that carries the cookie `turn`
     /// turns the page: `error` answers a 500 with a body, `drop` closes
-    /// the connection unanswered and `hop` is the first hop, so a
-    /// history step finds another answer than the `goto` before it. Each
+    /// the connection unanswered, `sign-in` a 302 to `/sign-in` on the
+    /// same host and `hop` is the first hop, so a history step finds another answer than the `goto` before it. Each
     /// connection's request head is read, so this server is the hop
     /// rows' alone.
     fn serve_hops(path: &Path) -> Result<Self, String> {
@@ -1217,6 +1217,8 @@ impl Page {
                             Some(format!("http://localhost:{port}/landed"))
                         } else if target.starts_with("/hop-private") {
                             Some("http://10.255.255.1/landed".to_owned())
+                        } else if turned("sign-in") && target != "/sign-in" {
+                            Some("/sign-in".to_owned())
                         } else {
                             None
                         };

@@ -1188,6 +1188,8 @@ exec-allow-hosts-routes-full     mode=exec doc=allow-hosts-routes class=full exi
 # An error status is a page the site answered, and the step passes.
 exec-history-reload-error-light  mode=exec doc=history-reload-error exit=0 hops=1
 exec-history-reload-error-full   mode=exec doc=history-reload-error class=full exit=0 hops=1
+exec-history-back-moved-light    mode=exec doc=history-back-moved exit=0 hops=1
+exec-history-back-moved-full     mode=exec doc=history-back-moved class=full exit=0 hops=1
 exec-history-back-error-light    mode=exec doc=history-back-error exit=0 hops=1
 exec-history-back-error-full     mode=exec doc=history-back-error class=full exit=0 hops=1
 exec-history-reload-abort-light  mode=exec doc=history-reload-abort exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
