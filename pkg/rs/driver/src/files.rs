@@ -46,8 +46,16 @@ pub(crate) const LISTEN: &str = "globalThis.wpHears||(globalThis.wpHears=1,addEv
      const p=v.composedPath(),i=p.findIndex(n=>n instanceof HTMLAnchorElement||n instanceof HTMLAreaElement),a=p[i];\
      if(!a||!a.hasAttribute('download')||a.origin!==location.origin||!/^https?:$/.test(a.protocol))return;\
      if(p.slice(0,i).some(n=>n instanceof Element&&n.matches('input:is([type=checkbox],[type=radio],[type=file],[type=color]),summary,:disabled')||n instanceof HTMLLabelElement&&n.control))return;\
+     if(!v.bubbles&&i)return;\
      const u=a.href;wpSaves(JSON.stringify({u}));\
      setTimeout(()=>{if(v.defaultPrevented)wpSaves(JSON.stringify({u,no:1}));});},true))";
+
+/// Whether a log entry says that Chrome let no download come of a click in
+/// a sandboxed page: nothing else ever tells of it.
+pub(crate) fn forbidden(entry: &Value) -> bool {
+    let text = entry.pointer("/entry/text").and_then(Value::as_str);
+    text.is_some_and(|text| text.starts_with("Download is disallowed."))
+}
 
 /// One file a page of the run saved, or why the run does not have it.
 #[derive(Clone, Debug)]
@@ -279,6 +287,7 @@ impl Files {
             "Page.frameStartedNavigating",
             "Page.frameNavigated",
             "Page.frameStoppedLoading",
+            "Log.entryAdded",
             "Inspector.targetCrashed",
             "Target.detachedFromTarget",
             "Page.downloadWillBegin",
@@ -334,6 +343,15 @@ impl Files {
                 }
             }
             "Browser.downloadProgress" => self.hear_end(owned, &event.params),
+            "Log.entryAdded" => {
+                let mut inner = self.lock();
+                let of = |asked: &Asked| Some(asked.page.as_str()) == page && asked.url.is_some();
+                if forbidden(&event.params)
+                    && let Some(at) = inner.asked.iter().rposition(of)
+                {
+                    inner.asked.remove(at);
+                }
+            }
             "Inspector.targetCrashed" => {
                 if let Some(page) = page {
                     self.hear_gone(page);

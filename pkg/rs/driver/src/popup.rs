@@ -20,7 +20,7 @@ use crate::waits::{GuardEvent, Watches};
 
 /// Browser-level auto-attach over page targets, each paused at its
 /// start until released.
-fn auto_attach(on: bool) -> Json {
+pub(crate) fn auto_attach(on: bool) -> Json {
     if on {
         json!({
             "autoAttach": true,
@@ -179,6 +179,9 @@ impl CdpPage {
         let opener = self.page_mut()?.target_id.clone();
         let setup = self.page_setup();
         let transport = self.driver.transport().clone();
+        if let Some(watch) = &self.request_watch {
+            watch.leave_tabs();
+        }
         let attached = transport.subscribe("Target.attachedToTarget");
         transport
             .call(

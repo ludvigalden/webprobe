@@ -342,6 +342,15 @@ impl CdpPage {
     /// session never does — its named contexts persist to session end.
     pub(crate) fn close_context_impl(&mut self) -> Result<(), PageError> {
         let mut first = None;
+        let parked = self
+            .context()
+            .into_iter()
+            .flat_map(|context| &context.parked);
+        let pages = self.session.iter().chain(parked.map(|page| &page.session));
+        let pages: Vec<String> = pages.map(|page| page.session_id.clone()).collect();
+        for page in &pages {
+            self.await_files(page);
+        }
         if let Some(session) = self.session.take() {
             self.current_name = None;
             self.frames.clear();
@@ -622,6 +631,18 @@ impl CdpPage {
     }
 
     /// Close one named page of the current context.
+    /// Wait for the files a page asked for before it closes: an attached
+    /// browser tells no more of one its page asked for once the page is
+    /// gone, and the last page of a context the run made takes the
+    /// context's downloads with it.
+    pub(crate) fn await_files(&self, page: &str) {
+        if let Some(owned) = self.driver.owned() {
+            let apart = self.context().is_some_and(|context| context.id.is_some());
+            let files = owned.files();
+            files.wait(&owned, Some(page), apart, || !self.cancel.tripped());
+        }
+    }
+
     pub(crate) fn close_named_page_impl(&mut self, name: &str) -> Result<(), PageError> {
         if self.current_name.as_deref() == Some(name) {
             self.current_name = None;
@@ -631,6 +652,7 @@ impl CdpPage {
             self.net = None;
             self.net_error = None;
             if let Some(session) = self.session.take() {
+                self.await_files(&session.session_id);
                 return self.driver.close_target(&session).map_err(backend);
             }
             return Ok(());
@@ -646,6 +668,7 @@ impl CdpPage {
             .position(|page| page.name.as_deref() == Some(name))
             .ok_or_else(|| PageError::LocatorZero(format!("a page {name:?} to close")))?;
         let page = self.contexts[self.current].parked.remove(at);
+        self.await_files(&page.session.session_id);
         self.driver.close_target(&page.session).map_err(backend)
     }
 
@@ -1273,6 +1296,9 @@ impl CdpPage {
             &session,
             self.light(),
             workers,
+            // A person's tabs are never held at their start, and a `popup`
+            // block holds its own.
+            self.driver.owned().is_none() && self.popup.is_none(),
         )?);
         Ok(())
     }
@@ -1470,6 +1496,8 @@ impl CdpPage {
     /// Begin watching for a download into `dir` on the current page.
     pub(crate) fn arm_download_impl(&mut self, into: std::path::PathBuf) -> Result<(), PageError> {
         self.gate(Capability::Downloads)?;
+        // A file may come by way of a tab the page opens.
+        self.watch_popups()?;
         // The browser writes over a file of the same name, so each watch
         // has a folder of its own to receive in: what comes late, or was
         // not awaited, meets no file already kept.
@@ -1485,13 +1513,17 @@ impl CdpPage {
             return Ok(());
         }
         let arrivals = self.arrivals.get_or_insert_with(|| {
-            let begun = (!light).then(|| session.subscribe("Page.downloadWillBegin"));
+            let told = ["Page.downloadWillBegin", "Browser.downloadWillBegin"];
+            let begun = (!light).then(|| session.transport().subscribe_all(&told));
             Arrivals::new(&into, begun)
         });
         let dir = arrivals
             .next()
             .map_err(|error| PageError::DownloadFailed(format!("{}: {error}", into.display())))?;
+        // Asked by the page, chromium tells nothing of a tab's download.
+        let asks = light.then_some(session.session_id.as_str());
         session
+            .transport()
             .call(
                 "Browser.setDownloadBehavior",
                 json!({
@@ -1500,6 +1532,8 @@ impl CdpPage {
                     "eventsEnabled": !light,
                     "browserContextId": self.context().and_then(|context| context.id.clone()),
                 }),
+                asks,
+                Duration::from_secs(5),
             )
             .map_err(backend)?;
         self.download = Some(if light {
@@ -1535,7 +1569,9 @@ impl CdpPage {
             DownloadWatch::Events {
                 dir,
                 coming: Coming::watch(&session),
-                begin: session.subscribe("Page.downloadWillBegin"),
+                begin: session
+                    .transport()
+                    .subscribe_all(&["Page.downloadWillBegin", "Browser.downloadWillBegin"]),
                 progress: session.subscribe("Browser.downloadProgress"),
                 answered: session.subscribe("Network.responseReceived"),
             }
@@ -1696,9 +1732,7 @@ impl CdpPage {
                 return Err(PageError::Cancelled);
             }
             while let Ok(event) = watch_begin.try_recv() {
-                if let Some(theirs) = event.session_id.as_deref()
-                    && theirs != coming.session.as_str()
-                {
+                if !coming.owns(&event) {
                     continue;
                 }
                 if let Some(suggested) =
@@ -2037,77 +2071,181 @@ impl Bound {
     }
 }
 
-/// What is on its way and may be the file a `download` step awaits: the
-/// document a link or a `goto` asked for, and a click on a `download` link,
-/// of which the browser tells nothing until the server answers.
+/// What is on its way and may be the file a `download` step awaits: a
+/// document one of the page's frames or a tab it opened goes to, a click on
+/// a `download` link, of which the browser tells nothing until the server
+/// answers, and what the page's script fetches to make a file of.
 pub(crate) struct Coming {
     events: Receiver<Event>,
     session: String,
     frame: String,
-    document: Option<String>,
+    /// The document each frame goes to.
+    documents: std::collections::HashMap<String, String>,
+    /// Something in the page asked for the main frame's next one.
+    requested: bool,
     clicks: usize,
+    /// The tabs the page opened, and those not at an address yet.
+    opened: std::collections::BTreeSet<String>,
+    tabs: std::collections::BTreeSet<String>,
+    fetched: std::collections::BTreeSet<String>,
+    /// When the wait began: what a page fetches later is its own business.
+    since: Option<Instant>,
 }
 
 impl Coming {
+    /// How long into the wait a request may start that the step's own
+    /// trigger brought about.
+    const TRIGGERED: Duration = Duration::from_secs(1);
+
     fn watch(session: &Session) -> Self {
         Self {
             events: session.transport().subscribe_all(&[
                 "Runtime.bindingCalled",
+                "Log.entryAdded",
+                "Page.frameRequestedNavigation",
                 "Page.frameStartedNavigating",
                 "Page.frameNavigated",
+                "Page.frameStoppedLoading",
+                "Page.frameDetached",
+                "Network.requestWillBeSent",
                 "Network.loadingFinished",
                 "Network.loadingFailed",
                 "Inspector.targetCrashed",
+                "Target.detachedFromTarget",
+                "Target.targetCreated",
+                "Target.targetInfoChanged",
+                "Target.targetDestroyed",
             ]),
             session: session.session_id.clone(),
             frame: session.target_id.clone(),
-            document: None,
+            documents: Default::default(),
+            requested: false,
             clicks: 0,
+            opened: Default::default(),
+            tabs: Default::default(),
+            fetched: Default::default(),
+            since: None,
         }
+    }
+
+    /// The page is gone, and what it asked for with it.
+    fn gone(&mut self) {
+        self.documents.clear();
+        self.fetched.clear();
+        self.clicks = 0;
     }
 
     /// Whether something is on its way now.
     fn read(&mut self) -> bool {
-        for event in self.events.try_iter() {
+        let since = *self.since.get_or_insert_with(Instant::now);
+        let events: Vec<Event> = self.events.try_iter().collect();
+        for event in &events {
+            let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+            if event.method.starts_with("Target.") {
+                self.tab(event);
+                continue;
+            }
             if event.session_id.as_deref() != Some(&self.session) {
                 continue;
             }
-            let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
-            let own = said("/frameId").or_else(|| said("/frame/id")) == Some(&self.frame);
+            let Some(frame) = said("/frameId").or_else(|| said("/frame/id")) else {
+                self.other(event);
+                continue;
+            };
+            let own = frame == self.frame;
             match event.method.as_str() {
-                "Runtime.bindingCalled" if said("/name") == Some(crate::files::TELL) => {
-                    let no = said("/payload").is_some_and(|told| told.ends_with("\"no\":1}"));
-                    self.clicks = if no {
-                        self.clicks.saturating_sub(1)
-                    } else {
-                        self.clicks + 1
-                    };
-                }
+                "Page.frameRequestedNavigation" if own => self.requested = true,
                 "Page.frameStartedNavigating"
-                    if own
-                        && !said("/navigationType")
-                            .is_some_and(|how| how.ends_with("ameDocument")) =>
+                    if !said("/navigationType").is_some_and(|how| how.ends_with("ameDocument")) =>
                 {
-                    self.document = said("/loaderId").map(str::to_owned);
+                    // Nothing asked for it: a click that was sent on to
+                    // another site, whose end is this document's.
+                    if own && !std::mem::take(&mut self.requested) {
+                        self.clicks = self.clicks.saturating_sub(1);
+                    }
+                    let loader = said("/loaderId").unwrap_or_default().to_owned();
+                    self.documents.insert(frame.to_owned(), loader);
                 }
                 // A page came, which a click may have been sent on to.
-                "Page.frameNavigated" if own => {
-                    self.document = None;
-                    self.clicks = 0;
+                "Page.frameNavigated" if own => self.gone(),
+                "Page.frameNavigated" | "Page.frameStoppedLoading" | "Page.frameDetached" => {
+                    self.documents.remove(frame);
                 }
-                "Network.loadingFinished" | "Network.loadingFailed"
-                    if said("/requestId") == self.document.as_deref() =>
+                "Network.requestWillBeSent"
+                    if matches!(said("/type"), Some("Fetch" | "XHR"))
+                        && since.elapsed() < Self::TRIGGERED =>
                 {
-                    self.document = None;
-                }
-                "Inspector.targetCrashed" => {
-                    self.document = None;
-                    self.clicks = 0;
+                    self.fetched.extend(said("/requestId").map(str::to_owned));
                 }
                 _ => {}
             }
         }
-        self.document.is_some() || self.clicks > 0
+        !self.documents.is_empty()
+            || !self.fetched.is_empty()
+            || !self.tabs.is_empty()
+            || self.clicks > 0
+    }
+
+    fn other(&mut self, event: &Event) {
+        let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+        match event.method.as_str() {
+            "Runtime.bindingCalled" if said("/name") == Some(crate::files::TELL) => {
+                let no = said("/payload").is_some_and(|told| told.ends_with("\"no\":1}"));
+                self.clicks = if no {
+                    self.clicks.saturating_sub(1)
+                } else {
+                    self.clicks + 1
+                };
+            }
+            "Log.entryAdded" if crate::files::forbidden(&event.params) => {
+                self.clicks = self.clicks.saturating_sub(1);
+            }
+            "Network.loadingFinished" | "Network.loadingFailed" => {
+                let ended = said("/requestId").unwrap_or_default();
+                self.documents.retain(|_, loader| loader != ended);
+                self.fetched.remove(ended);
+            }
+            "Inspector.targetCrashed" => self.gone(),
+            _ => {}
+        }
+    }
+
+    fn tab(&mut self, event: &Event) {
+        let said = |at: &str| event.params.pointer(at).and_then(Json::as_str);
+        let info = said("/targetInfo/targetId").unwrap_or_default();
+        match event.method.as_str() {
+            "Target.detachedFromTarget" if said("/sessionId") == Some(&self.session) => self.gone(),
+            "Target.targetCreated"
+                if said("/targetInfo/openerId") == Some(&self.frame)
+                    && said("/targetInfo/type") == Some("page") =>
+            {
+                self.opened.insert(info.to_owned());
+                if !said("/targetInfo/url").is_some_and(|url| url.contains(':')) {
+                    self.tabs.insert(info.to_owned());
+                }
+            }
+            "Target.targetInfoChanged"
+                if said("/targetInfo/url").is_some_and(|url| url.contains(':')) =>
+            {
+                self.tabs.remove(info);
+            }
+            "Target.targetDestroyed" => {
+                self.tabs.remove(said("/targetId").unwrap_or_default());
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a download that began is the page's: its own session tells
+    /// of it, or the browser does of a tab the page opened.
+    fn owns(&mut self, begun: &Event) -> bool {
+        if begun.method == "Page.downloadWillBegin" {
+            let from = begun.session_id.as_deref();
+            return from.is_none_or(|id| id == self.session);
+        }
+        self.read();
+        let frame = begun.params.get("frameId").and_then(Json::as_str);
+        frame.is_some_and(|frame| self.opened.contains(frame))
     }
 }
 

@@ -545,6 +545,7 @@ exec-no-request-full              mode=exec doc=no-request class=full exit=0 ser
 exec-no-request-fail-light        mode=exec doc=no-request-fail exit=1 serves=1 records=expect-no-request:11|FAIL
 exec-no-request-fail-full         mode=exec doc=no-request-fail class=full exit=1 serves=1 records=expect-no-request:11|FAIL
 exec-no-request-elsewhere-full    mode=exec doc=no-request-elsewhere class=full exit=1 serves=1 records=expect-no-request:12|FAIL,expect-no-request:15|FAIL,expect-no-request:18|FAIL,expect-no-request:21|FAIL,expect-no-request:24|FAIL,expect-no-request:27|FAIL,expect-no-request:30|ok
+exec-no-request-tab-full         mode=exec doc=no-request-tab page=tab-asks.html class=full exit=1 hops=1 records=expect-no-request:8|FAIL,expect-no-request:11|FAIL,expect-no-request:14|FAIL,expect-no-request:17|FAIL
 exec-no-request-identity-full     mode=exec doc=no-request-identity class=full exit=1 serves=1 records=expect-no-request:14|FAIL,expect-no-request:17|FAIL,expect-no-request:20|FAIL,expect-no-request:23|FAIL,expect-no-request:26|FAIL,expect-no-request:29|FAIL,expect-no-request:32|ok
 # The http capture widening over the run's own served origin: a 404 is
 # a captured record, never the http-failed error, and the response

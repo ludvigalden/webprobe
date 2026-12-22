@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::context::worker_auto_attach;
 use crate::page::PageError;
-use crate::session::Session;
+use crate::session::{CALL_TIMEOUT, Session};
 use crate::transport::{Event, Sent};
 
 /// How long a frame or a worker that runs already may take to say that it
@@ -35,13 +35,21 @@ pub(crate) struct RequestWatch {
     family: BTreeSet<String>,
     /// The tabs the page opened since.
     tabs: BTreeSet<String>,
+    /// Their sessions, where they have one.
+    heard: BTreeSet<String>,
     follow: Option<Follow>,
 }
 
 impl RequestWatch {
     /// `identity` says that a watch of its own attaches the page's workers
-    /// and releases them.
-    pub(crate) fn arm(session: &Session, light: bool, identity: bool) -> Result<Self, PageError> {
+    /// and releases them, `tabs` that a tab may be held at its start until
+    /// it is heard.
+    pub(crate) fn arm(
+        session: &Session,
+        light: bool,
+        identity: bool,
+        tabs: bool,
+    ) -> Result<Self, PageError> {
         let events = session.transport().subscribe_all(&[
             "Network.requestWillBeSent",
             "Network.webSocketCreated",
@@ -51,15 +59,23 @@ impl RequestWatch {
         ]);
         // The light engine has neither workers nor frames of their own.
         let follow = (!light)
-            .then(|| Follow::start(session, identity))
+            .then(|| Follow::start(session, identity, tabs))
             .transpose()?;
         Ok(Self {
             events,
             session: session.clone(),
             family: BTreeSet::from([session.session_id.clone()]),
             tabs: BTreeSet::new(),
+            heard: BTreeSet::new(),
             follow,
         })
+    }
+
+    /// A `popup` block holds and releases the tabs from here on.
+    pub(crate) fn leave_tabs(&self) {
+        if let Some(follow) = &self.follow {
+            follow.tabs.store(false, Ordering::Release);
+        }
     }
 
     /// The next request of the page that came since the arm.
@@ -69,6 +85,24 @@ impl RequestWatch {
                 let said = event.params.pointer(at).and_then(Value::as_str);
                 said.unwrap_or_default().to_owned()
             };
+            if event.method == "Target.attachedToTarget" && event.session_id.is_none() {
+                if said("/targetInfo/openerId") == self.session.target_id.as_str() {
+                    self.heard.insert(said("/sessionId"));
+                }
+                continue;
+            }
+            // Of a tab, the address it goes to and each it is sent on to.
+            let tab = event.session_id.as_ref();
+            if tab.is_some_and(|id| self.heard.contains(id)) {
+                if event.method == "Network.requestWillBeSent" && said("/type") == "Document" {
+                    return Some(Asked {
+                        url: said("/request/url"),
+                        method: said("/request/method"),
+                        kind: "document".to_owned(),
+                    });
+                }
+                continue;
+            }
             if event.method.starts_with("Target.target") {
                 let tab = said("/targetInfo/targetId");
                 if event.method == "Target.targetCreated"
@@ -131,22 +165,29 @@ impl Drop for RequestWatch {
 struct Follow {
     session: Session,
     identity: bool,
+    /// Tabs are held at their start; a `popup` block takes that over.
+    tabs: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<Vec<String>>,
 }
 
 impl Follow {
-    fn start(session: &Session, identity: bool) -> Result<Self, PageError> {
+    fn start(session: &Session, identity: bool, tabs: bool) -> Result<Self, PageError> {
+        let holds = Arc::new(AtomicBool::new(tabs));
         let mut page = Attached {
             events: session.subscribe("Target.attachedToTarget"),
             session: session.clone(),
             identity,
+            tabs: Arc::clone(&holds),
             family: BTreeSet::from([session.session_id.clone()]),
             frames: Vec::new(),
         };
         session
             .call("Target.setAutoAttach", page.auto_attach())
             .map_err(PageError::Backend)?;
+        if tabs {
+            hold_tabs(session, true).map_err(PageError::Backend)?;
+        }
         // Those that run already are heard before the steps begin.
         let until = Instant::now() + HEARD;
         while let Ok(event) = page.events.try_recv() {
@@ -169,6 +210,7 @@ impl Follow {
         Ok(Self {
             session: session.clone(),
             identity,
+            tabs: holds,
             stop,
             thread,
         })
@@ -177,6 +219,9 @@ impl Follow {
     fn end(self) {
         self.stop.store(true, Ordering::Release);
         let frames = self.thread.join().unwrap_or_default();
+        if self.tabs.load(Ordering::Acquire) {
+            let _ = hold_tabs(&self.session, false);
+        }
         let back = if self.identity {
             worker_auto_attach()
         } else {
@@ -192,10 +237,17 @@ impl Follow {
     }
 }
 
+fn hold_tabs(session: &Session, on: bool) -> Result<Value, crate::Error> {
+    let attach = crate::popup::auto_attach(on);
+    let transport = session.transport();
+    transport.call("Target.setAutoAttach", attach, None, CALL_TIMEOUT)
+}
+
 struct Attached {
     events: Receiver<Event>,
     session: Session,
     identity: bool,
+    tabs: Arc<AtomicBool>,
     family: BTreeSet<String>,
     /// The sessions of the page's own frames.
     frames: Vec<String>,
@@ -217,8 +269,21 @@ impl Attached {
     /// what it starts, and let it run.
     fn hear(&mut self, event: &Event) -> Vec<Sent> {
         let said = |at: &str| event.params.pointer(at).and_then(Value::as_str);
-        let (Some(parent), Some(child)) = (event.session_id.as_deref(), said("/sessionId")) else {
+        let Some(child) = said("/sessionId") else {
             return Vec::new();
+        };
+        let send = |method, params| {
+            let transport = self.session.transport();
+            transport.send(method, params, Some(child)).ok()
+        };
+        let Some(parent) = event.session_id.as_deref() else {
+            // Each tab is held at its start, whoever opened it.
+            let page = self.session.target_id.as_str();
+            let ours = said("/targetInfo/openerId") == Some(page);
+            let hears = ours.then(|| send("Network.enable", json!({}))).flatten();
+            let holds = self.tabs.load(Ordering::Acquire);
+            let runs = holds.then(|| send("Runtime.runIfWaitingForDebugger", json!({})));
+            return hears.into_iter().chain(runs.flatten()).collect();
         };
         let frame = said("/targetInfo/type") == Some("iframe");
         // The identity watch has the page's workers, and theirs.
@@ -233,10 +298,6 @@ impl Attached {
         if frame && parent == self.session.session_id {
             self.frames.push(child.to_owned());
         }
-        let send = |method, params| {
-            let transport = self.session.transport();
-            transport.send(method, params, Some(child)).ok()
-        };
         let mut attach = self.auto_attach();
         attach["filter"] = json!([{ "type": "iframe" }, { "type": "worker" }]);
         [

@@ -626,7 +626,13 @@ download as=report show=path {
 
 The 30 second default is for a click that brings nothing: a file on its
 way is given all the time it takes, before the server answers and after. A
-`timeout-ms` on the step, or the header's `timeout step-ms`, is held to.
+`timeout-ms` on the `download`, or the header's `timeout step-ms`, is held
+to; so is one on a `goto` inside it, while one on a `click` bounds the
+click alone. On its way is a file that a link, a frame of the page or a
+tab it opened asked for, or that a script of the page began to fetch
+within a second of the step. A file a script fetches later needs a
+`timeout-ms`. Where a server never answers, or a tab it opened stays
+empty, only `timeout-ms`, `run-ms` or an interrupt ends the wait.
 
 Each file is kept under its own name in the run's `downloads` folder, a
 second `report.pdf` as `report (1).pdf`. On the light class a link whose
@@ -845,8 +851,11 @@ around a link's click is a check that the click loaded no document
 (client-side navigation). Its steps are those of a `response` block.
 It needs network events, so it runs where `response` does. It hears the
 page's own requests, those of its frames (of another site too) and of
-its workers, its WebSockets, and the address of a tab it opens (as a
-`GET` of `type=document`; not what that tab asks for next). The browser
+its workers, its WebSockets, and the address a tab it opens goes to,
+with each it is sent on to (`type=document`; not what that tab asks for
+next). In an attached browser, whose tabs are left alone, only the
+address the tab comes to stand at is heard, never one that was sent on,
+had no content or was a file. The browser
 tells of no request a page sends while it is left (a beacon on
 `pagehide`), the block takes none from a shared or a service worker, and
 the light engine tells of no WebSocket and loads no frame (the record

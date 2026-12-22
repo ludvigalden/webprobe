@@ -737,6 +737,8 @@ pub trait BrowserDriver {
     fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {
         (Vec::new(), None)
     }
+    /// Whether the document sets the next step's limit itself.
+    fn limit_written(&mut self, _written: bool) {}
     /// The download that began after the arm: its file, once it is whole. `timeout` is how long nothing may be
     /// coming; a file on its way is given all its time, unless `firm`.
     fn take_download(
@@ -909,6 +911,8 @@ pub struct CdpPage {
     pub(crate) responses: Option<crate::context::ResponseWatch>,
     /// The request watch an `expect-no-request` container armed.
     pub(crate) request_watch: Option<crate::requests::RequestWatch>,
+    /// The document sets the running step's limit itself.
+    pub(crate) limited: bool,
     /// The download watch a `download` container armed.
     pub(crate) download: Option<crate::context::DownloadWatch>,
     /// Where downloads arrive, from the first watch on.
@@ -1057,6 +1061,7 @@ impl CdpPage {
             process_stance: None,
             responses: None,
             request_watch: None,
+            limited: false,
             download: None,
             arrivals: None,
             popup_log: None,
@@ -1202,6 +1207,12 @@ impl CdpPage {
         if matches!(asked, Err(Error::CallDeadline(_))) {
             let _ = page.call_within("Runtime.terminateExecution", json!({}), brief);
         }
+    }
+
+    /// Whether a step that ran out of its built-in time leaves the wait to
+    /// the `download` around it, which has its own word on a file's time.
+    fn awaits_file(&self) -> bool {
+        self.download.is_some() && !self.limited
     }
 
     /// The status of the document the page now stands on, by its class.
@@ -2567,16 +2578,8 @@ impl BrowserDriver for CdpPage {
         self.net = None;
         self.net_error = None;
         self.responses = None;
-        // An attached browser tells no more of a file its page asked for
-        // once the page is gone, and the last page of a context the run
-        // made takes the context's downloads with it.
-        if let Some(owned) = self.driver.owned()
-            && let Some(page) = self.session.as_ref()
-        {
-            let apart = self.context().is_some_and(|context| context.id.is_some());
-            let cancel = self.cancel.clone();
-            let files = owned.files();
-            files.wait(&owned, Some(&page.session_id), apart, || !cancel.tripped());
+        if let Some(page) = self.session.as_ref() {
+            self.await_files(&page.session_id);
         }
         // The HAR recorder is run-wide: a page closing never drops it.
         if let Some(session) = self.session.take() {
@@ -2645,7 +2648,7 @@ impl BrowserDriver for CdpPage {
         };
         let answered = match answered.map_err(|error| deadline(error, "the navigation", timeout)) {
             // The watch has its own word on how long a file may take.
-            Err(PageError::TimedOut(..)) if self.download.is_some() => return Ok(()),
+            Err(PageError::TimedOut(..)) if self.awaits_file() => return Ok(()),
             answered => answered?,
         };
         if let Some(reason) = answered.get("errorText").and_then(Json::as_str) {
@@ -3173,7 +3176,7 @@ impl BrowserDriver for CdpPage {
             match events.recv_timeout(left) {
                 Ok(event) => opening.note(&event, &page),
                 // The watch waits for what may be a file.
-                Err(_) => return Ok(self.download.is_some()),
+                Err(_) => return Ok(self.awaits_file()),
             }
         }
     }
@@ -3814,6 +3817,10 @@ impl BrowserDriver for CdpPage {
 
     fn keep_files(&mut self, dir: std::path::PathBuf) {
         self.keep_files_impl(dir);
+    }
+
+    fn limit_written(&mut self, written: bool) {
+        self.limited = written;
     }
 
     fn settle_files(&mut self) -> (Vec<crate::files::SavedFile>, Option<PageError>) {

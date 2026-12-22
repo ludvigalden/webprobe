@@ -144,6 +144,9 @@ fn answer(mut stream: TcpStream) {
          <button id=\"open\" onclick=\"later('/opened')\">open</button>\
          <button id=\"bare\" onclick=\"later('/bare','noopener')\">bare</button>\
          <a id=\"file\" href=\"/file\">file</a>\
+         <a id=\"tab\" target=\"_blank\" href=\"/file/tab.bin/0/1\">tab</a>\
+         <a id=\"framed\" target=\"in\" href=\"/file/framed.bin/32/1\">framed</a><iframe name=\"in\"></iframe>\
+         <a id=\"forged\" download href=\"/file\"><i id=\"forge\">forge</i></a>\
          <a id=\"late\" download href=\"/file/late.bin/3/1\">late</a>\
          <a id=\"mid\" download href=\"/file/mid.bin/0/2\">mid</a>\
          <a id=\"own\" download href=\"/file/own.bin/1/3\">own</a>\
@@ -742,6 +745,22 @@ pub(super) fn files_late(binary: &str, browser: &Browser, dir: &Path) -> Result<
             return Err(format!("{files:?}: the person's folder holds {left:?}"));
         }
     }
+    // A page with a name, which its context closes, and a click that a
+    // script made up, which saves nothing.
+    let forge =
+        "document.querySelector('#forge').dispatchEvent(new MouseEvent('click',{bubbles:false}))";
+    let steps = format!("click \"css=#late\"\n eval \"{forge}\" as=x reason=\"r\"\n {SIGNED_IN}");
+    let named = page(&site, &steps).replacen("page {", "page \"a\" {", 1);
+    let named = document("", &format!("context {{\n {named}\n }}"));
+    let args = ["--attach", &endpoint, "--format", "text"];
+    let _ = fs::remove_dir_all(tool.state.join("webprobe").join("runs"));
+    let (exit, said) = tool.end(tool.command("run", &args)?, &named)?;
+    let kept = names(&run_folder(&tool.state)?.join("downloads"));
+    if exit != Some(0) || kept != ["late.bin"] || !names(&folder).is_empty() {
+        return Err(format!(
+            "a named page: exit {exit:?}, kept {kept:?}: {said}"
+        ));
+    }
     Ok(())
 }
 
@@ -757,10 +776,17 @@ pub(super) fn file_slow(binary: &str, browser: &Browser, dir: &Path) -> Result<(
     );
     let doc = document("", &steps);
     let light = doc.replacen("class full", "class light", 1);
+    // Files that come by way of a tab, and of a frame.
+    let elsewhere = "download as=tab {\n click \"css=#tab\"\n }\n \
+                     download as=framed {\n click \"css=#framed\"\n }\n \
+                     expect \"${tab}\" contains \"downloads/tab.bin\"\n \
+                     expect \"${framed}\" contains \"downloads/framed.bin\"";
+    let elsewhere = document("", &page(&site, elsewhere));
     let attached = ["--attach", person.endpoint.as_str()];
     for (name, args, doc) in [
         ("attached", &attached[..], &doc),
         ("full", &[], &doc),
+        ("elsewhere", &[], &elsewhere),
         ("light", &[], &light),
     ] {
         let tool = Tool {

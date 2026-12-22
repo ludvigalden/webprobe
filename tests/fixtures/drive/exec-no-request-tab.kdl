@@ -1,0 +1,21 @@
+// The request a tab sends is heard though the tab never stands at its
+// address: it was sent on, or the server had no content for it.
+probe "no-request-tab" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/"
+        expect-no-request "**/hop-host" within-ms=9000 {
+            click "css=#sent"
+        }
+        expect-no-request "**/landed" within-ms=9000 {
+            click "css=#sent"
+        }
+        expect-no-request "**/empty" within-ms=9000 {
+            click "css=#empty"
+        }
+        expect-no-request "**/empty" within-ms=9000 {
+            click "css=#apart"
+        }
+    }
+}

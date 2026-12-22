@@ -2207,6 +2207,8 @@ impl Interp<'_, '_> {
     /// something, and a run that only declared `purpose extract` is
     /// judged by that count.
     fn one(&mut self, step: &Step) -> Result<Flow, Failure> {
+        let written = info(step).timeout_ms.or(self.step_timeout_ms).is_some();
+        self.driver.limit_written(written);
         let flow = self
             .one_counted(step)
             .map_err(|failure| self.placed(failure, step))?;
