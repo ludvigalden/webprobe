@@ -1129,13 +1129,12 @@ pub(crate) fn vet_document(
         // The record exists from the moment the tree does, so a failure
         // persisting the input still leaves a run.json naming it.
         run.tree = Some(tree.clone());
-        // A vet holds its run tree's liveness lock for its lifetime, so
-        // prune can prove a finished vet dead; `run` leases instead, and
-        // its grant lock is its liveness proof.
-        if verb == "vet" {
-            let held = input::hold_run_lock(&tree).map_err(|f| observed(&mut run, f))?;
-            run.run_lock = Some(held);
-        }
+        // A run holds its run tree's liveness lock for its lifetime, so
+        // prune can prove a finished one dead: a vet has no other proof,
+        // and a leased run's grant lock is gone with the ledger's
+        // directory, which a restart of the host clears.
+        let held = input::hold_run_lock(&tree).map_err(|f| observed(&mut run, f))?;
+        run.run_lock = Some(held);
         run.provenance = Some(input::Provenance::open(&tree, verb, &run.secrets));
         let vault = run.secrets.clone();
         run.recorder = Some(interrupt::recorder(&vault));

@@ -64,7 +64,7 @@ pub(crate) fn ulid_name(name: &str) -> Option<Ulid> {
         .filter(|id| id.to_string() == name)
 }
 
-/// What a run tree's own liveness lock (`run.lock`, held by a vet for
+/// What a run tree's own liveness lock (`run.lock`, held by the run for
 /// its lifetime) proved about a run the ledger could not answer for.
 /// Only a free lock plus a final record proves death, judged by the
 /// caller; everything else stays unknown, never dead.

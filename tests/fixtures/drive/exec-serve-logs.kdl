@@ -1,0 +1,13 @@
+// A served command that logs every request goes on answering: what it
+// writes is read as it comes, never left to fill a pipe.
+probe "serve-logs" {
+    class light
+    serve command="tests/fixtures/serve/server.py" as=app health="/healthz"
+    page {
+        repeat 30 {
+            http GET "${app}/logged" as=answer
+        }
+        http GET "${app}/logged" as=last
+        expect "${last.status}" eq 200
+    }
+}

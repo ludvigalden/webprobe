@@ -42,6 +42,8 @@ pub(crate) struct Run {
     /// The run tree's liveness lock, held by a vet for its lifetime so
     /// prune never mistakes it for a finished run.
     pub(crate) run_lock: Option<fs::File>,
+    /// The lock on the run's browser tree, held while the run lives.
+    pub(crate) profile_lock: Option<fs::File>,
     pub(crate) provenance: Option<input::Provenance>,
     pub(crate) limits: Vec<Limitation>,
     /// Temporary directories the run staged, removed by their owner or
@@ -149,6 +151,7 @@ pub(crate) fn install() -> Result<Shared, String> {
         output: None,
         tree: None,
         run_lock: None,
+        profile_lock: None,
         provenance: None,
         limits: Vec::new(),
         staged: Vec::new(),

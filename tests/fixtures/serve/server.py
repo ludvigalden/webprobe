@@ -29,6 +29,17 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self):
+        if self.path == "/stream":
+            self.close_connection = True
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            try:
+                while True:
+                    self.wfile.write(b": ping\n\n")
+                    time.sleep(0.05)
+            except OSError:
+                return
         if self.path == "/healthz":
             body = b'{"ok":true}'
             self.send_response(200)
@@ -40,6 +51,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+        # A server that logs its requests, at length.
+        if self.path == "/logged":
+            sys.stderr.write("request " + "x" * 9000 + "\n")
 
     def log_message(self, *_args):
         pass

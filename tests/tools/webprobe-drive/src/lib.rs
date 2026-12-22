@@ -252,6 +252,7 @@ pub fn run() -> ExitCode {
                 .to_owned(),
             redirect: row.options.iter().any(|o| o == "redirect=1"),
             hops: row.options.iter().any(|o| o == "hops=1"),
+            left: row.options.iter().any(|o| o == "left=1"),
             elisions: row
                 .options
                 .iter()
@@ -626,6 +627,9 @@ struct Case {
     redirect: bool,
     /// Serve the page with the two `allow-hosts` hops beside it.
     hops: bool,
+    /// Browser trees of earlier runs stand beside the run's own: what a
+    /// killed one left goes, a living one's and one without a lock stay.
+    left: bool,
     /// Elision counts the summary must record, `key:count` pairs.
     elisions: Vec<(String, i64)>,
     /// Limitation spellings the summary must declare.
@@ -2544,6 +2548,7 @@ fn exec_case(
         std::os::unix::fs::symlink(&off, state.join("webprobe").join("profiles"))
             .map_err(|e| format!("{}: {e}", state.join("webprobe").join("profiles").display()))?;
     }
+    let left = case.left.then(|| LeftTrees::beside(&state)).transpose()?;
     let home = std::env::var_os("HOME").ok_or("HOME is not set")?;
     // The canonical fixtures dir, three levels up the repo root the
     // serve documents name their fixture sites under.
@@ -2952,6 +2957,9 @@ fn exec_case(
     }
     if let Some(count) = case.serves {
         check_serves(&record, count)?;
+    }
+    if let Some(left) = &left {
+        left.check()?;
     }
     if let Some(spec) = &case.meters {
         check_meters(&record, &result, spec)?;
@@ -4125,6 +4133,42 @@ fn check_meters(record: &Value, result: &Value, spec: &str) -> Result<(), String
         _ => return Err(format!("meters={spec} is not net, http or light")),
     }
     Ok(())
+}
+
+/// The browser trees earlier runs left under a state directory.
+struct LeftTrees {
+    all: PathBuf,
+    _held: fs::File,
+}
+
+impl LeftTrees {
+    fn beside(state: &Path) -> Result<Self, String> {
+        let all = state.join("webprobe").join("profiles");
+        let tree = |name: &str| -> Result<PathBuf, String> {
+            let home = all.join(name).join("home");
+            fs::create_dir_all(&home).map_err(|e| format!("{}: {e}", home.display()))?;
+            Ok(all.join(name).join("run.lock"))
+        };
+        let lock =
+            |path: PathBuf| fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()));
+        drop(lock(tree("killed")?)?);
+        tree("unlocked")?;
+        let held = lock(tree("living")?)?;
+        held.lock().map_err(|e| format!("living: {e}"))?;
+        Ok(Self { all, _held: held })
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let mut names: Vec<String> = fs::read_dir(&self.all)
+            .map_err(|e| format!("{}: {e}", self.all.display()))?
+            .filter_map(|entry| Some(entry.ok()?.file_name().to_str()?.to_owned()))
+            .collect();
+        names.sort();
+        if names != ["living", "unlocked"] {
+            return Err(format!("the browser trees left are {names:?}"));
+        }
+        Ok(())
+    }
 }
 
 fn check_serves(record: &Value, count: usize) -> Result<(), String> {

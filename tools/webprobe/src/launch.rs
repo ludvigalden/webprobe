@@ -170,10 +170,69 @@ pub(crate) fn profile_root(runid: &str, shared: &Shared) -> Result<PathBuf, Fail
         .join("webprobe")
         .join("profiles")
         .join(runid);
+    if let Some(all) = root.parent() {
+        sweep(all);
+    }
     interrupt::lock(shared).staged.push(root.clone());
     make_private(&root)?;
+    let held = hold(&root).map_err(|error| {
+        Failure::infra(format!("launch: {}: {error}", root.join(HELD).display()))
+    })?;
+    interrupt::lock(shared).profile_lock = Some(held);
     make_private(&root.join("home"))?;
     Ok(root)
+}
+
+/// The lock a run holds on its browser tree while it lives.
+const HELD: &str = "run.lock";
+
+/// Lock the tree. The lock takes its name once it is held, so a sweep
+/// never finds it free while its run is starting.
+fn hold(root: &std::path::Path) -> std::io::Result<fs::File> {
+    let staged = root.join(".run.lock");
+    let file = fs::File::create(&staged)?;
+    if !take(&file) {
+        return Err(std::io::Error::last_os_error());
+    }
+    fs::rename(&staged, root.join(HELD))?;
+    Ok(file)
+}
+
+/// Take the file's lock if it is free.
+fn take(file: &fs::File) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the descriptor is open for the duration of the call.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 }
+}
+
+/// Remove the browser trees of runs that were killed: those whose lock
+/// is there and free. One without a lock is left alone, and a failure
+/// is left for the next run.
+fn sweep(all: &std::path::Path) {
+    for entry in fs::read_dir(all).into_iter().flatten().flatten() {
+        let tree = entry.path();
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        let Ok(lock) = fs::File::open(tree.join(HELD)) else {
+            continue;
+        };
+        if !take(&lock) {
+            continue;
+        }
+        // The lock goes last: without it the next sweep would pass by what
+        // this one could not remove.
+        let rest = fs::read_dir(&tree).into_iter().flatten().flatten();
+        let all_gone =
+            rest.filter(|entry| entry.file_name() != HELD)
+                .all(|entry| match entry.file_type() {
+                    Ok(kind) if kind.is_dir() => fs::remove_dir_all(entry.path()).is_ok(),
+                    _ => fs::remove_file(entry.path()).is_ok(),
+                });
+        if all_gone {
+            let _ = fs::remove_dir_all(&tree);
+        }
+    }
 }
 
 /// The run's own home/profile tree, retried while a straggler helper

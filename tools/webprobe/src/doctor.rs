@@ -1082,6 +1082,13 @@ fn runs_root_check() -> Check {
         Ok(trees) => trees,
         Err(failure) => return Check::failed(NAME, &failure),
     };
+    if let Err(why) = writable(&trees.runs) {
+        return Check::fail(
+            NAME,
+            Some(Code::PersistenceFailed.spelling()),
+            format!("no run can be kept: {why}"),
+        );
+    }
     let real = match contain::real_dir(&trees.runs) {
         Ok(Some(real)) => real,
         Ok(None) => {
@@ -1141,6 +1148,23 @@ fn runs_root_check() -> Check {
     Check::ok(NAME, reason)
 }
 
+/// Whether a run could make its directory in `dir`, or make `dir`: asked
+/// of the nearest directory there is, and nothing is written.
+fn writable(dir: &Path) -> Result<(), String> {
+    use std::os::unix::ffi::OsStrExt;
+    let Some(there) = dir.ancestors().find(|dir| dir.exists()) else {
+        return Err(format!("{}: no such directory", dir.display()));
+    };
+    let name = std::ffi::CString::new(there.as_os_str().as_bytes())
+        .map_err(|_| format!("{}: not a path", there.display()))?;
+    // SAFETY: the name is a terminated string that outlives the call.
+    if unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) } == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    Err(format!("{}: {error}", there.display()))
+}
+
 /// The lease reconciliation section: browsers outside any live grant
 /// or scope, per-user slice splits, and ignored learn files. Findings
 /// are report-only; only an unreadable dependency fails.
@@ -1166,6 +1190,7 @@ fn surveyed() -> Result<Option<webprobe_lease::Survey>, webprobe_lease::Error> {
 /// an unreadable `/proc/<pid>/exe` is counted, never covered.
 fn reconcile_browsers() -> Check {
     const NAME: &str = "reconcile:browsers";
+    let mut dead = Vec::new();
     let live: Vec<String> = match surveyed() {
         Err(e) => {
             return Check::fail(
@@ -1183,6 +1208,14 @@ fn reconcile_browsers() -> Check {
                     format!("the ledger does not read back: {e}"),
                 );
             }
+            let of_dead = survey
+                .grants
+                .iter()
+                .filter(|g| g.liveness == webprobe_lease::Probed::Dead);
+            dead.extend(of_dead.filter_map(|g| {
+                let scope = g.record.cgroup_path.as_deref()?;
+                Some((scope.trim_start_matches('/').to_owned(), g.record.id))
+            }));
             survey
                 .grants
                 .iter()
@@ -1194,11 +1227,30 @@ fn reconcile_browsers() -> Check {
     let root_real = root::install_root()
         .ok()
         .and_then(|root| contain::real_dir(&root).ok().flatten());
+    // A killed run's browser is still where its lease put it, whichever
+    // build it is.
+    let mut left = Vec::new();
+    for (scope, id) in &dead {
+        let pids: Vec<String> = processes_in(scope);
+        if !pids.is_empty() {
+            left.push(format!("run {id}: pid {}", pids.join(", ")));
+        }
+    }
+    let killed = match left.len() {
+        0 => String::new(),
+        runs => format!(
+            "{runs} run(s) that ended without closing their browser still have processes: {}; \
+             the next run that asks for a lease ends them, nothing is stopped here; ",
+            left.join("; ")
+        ),
+    };
     let Some(root_real) = root_real else {
         return Check::ok(
             NAME,
-            "the install root does not exist or is unusable, so no managed browser can be \
-             attributed; the install-root check reports why",
+            format!(
+                "{killed}the install root does not exist or is unusable, so no managed browser \
+                 can be attributed; the install-root check reports why"
+            ),
         );
     };
     let mut outside = Vec::new();
@@ -1256,9 +1308,11 @@ fn reconcile_browsers() -> Check {
                 continue;
             }
         };
-        if !live
-            .iter()
-            .any(|scope| scope.trim_start_matches('/') == rel)
+        let named = dead.iter().any(|(scope, _)| *scope == rel);
+        if !named
+            && !live
+                .iter()
+                .any(|scope| scope.trim_start_matches('/') == rel)
         {
             outside.push(format!("pid {pid} ({}) in /{rel}", resolved.display()));
         }
@@ -1274,18 +1328,36 @@ fn reconcile_browsers() -> Check {
     if outside.is_empty() {
         return Check::ok(
             NAME,
-            format!("no managed-install browser process runs outside a live grant scope{coverage}"),
+            format!(
+                "{killed}no managed-install browser process runs outside a live grant scope{coverage}"
+            ),
         );
     }
     Check::ok(
         NAME,
         format!(
-            "{} managed-install browser process(es) run outside every live grant or scope: {}; \
+            "{killed}{} managed-install browser process(es) run outside every live grant or scope: {}; \
              nothing is stopped — report only{coverage}",
             outside.len(),
             outside.join(", ")
         ),
     )
+}
+
+/// The processes in a lease's scope, by pid.
+fn processes_in(scope: &str) -> Vec<String> {
+    let mut pids: Vec<u32> = fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .filter(|pid| {
+            webprobe_lease::pid_cgroup(&webprobe_lease::ProcRoots::host(), *pid)
+                .is_ok_and(|rel| rel.trim_start_matches('/') == scope)
+        })
+        .collect();
+    pids.sort_unstable();
+    pids.iter().map(u32::to_string).collect()
 }
 
 /// Every `webprobe.slice` under the cgroup hierarchy. More than one is

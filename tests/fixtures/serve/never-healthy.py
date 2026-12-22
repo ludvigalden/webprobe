@@ -41,6 +41,7 @@ except OSError as error:
     # A host without an IPv6 loopback is served on IPv4 alone.
     if error.errno not in (errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL):
         raise
+sys.stderr.write("no database yet\n")
 for server in servers[:-1]:
     threading.Thread(target=server.serve_forever, daemon=True).start()
 servers[-1].serve_forever()

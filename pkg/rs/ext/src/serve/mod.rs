@@ -6,6 +6,8 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use webprobe_lease::{Grant, Program, Stream};
@@ -21,8 +23,10 @@ const FLOOR: u16 = 1024;
 const STOP_GRACE: Duration = Duration::from_secs(2);
 /// One readiness probe's connect bound.
 const CONNECT: Duration = Duration::from_millis(250);
-/// How much of a dead child's stderr an error carries.
-const STDERR_MAX: u64 = 1024;
+/// How much of a health answer is read.
+const ANSWER_MAX: usize = 64 * 1024;
+/// How much of a child's stderr an error carries: its end.
+const STDERR_MAX: usize = 1024;
 
 /// Why a serve never started, or how its teardown failed. The named
 /// variants map onto the exit table's serve codes.
@@ -31,16 +35,21 @@ const STDERR_MAX: u64 = 1024;
 pub enum Error {
     #[error("the derived serve port {port} was already held, so no serve started")]
     PortOccupied { port: u16 },
-    #[error("the serve on port {port} accepted no connection within {ms} ms")]
-    ReadinessExpired { port: u16, ms: u64 },
+    #[error("the serve on port {port} accepted no connection within {ms} ms{why}")]
+    ReadinessExpired { port: u16, ms: u64, why: String },
     #[error("the serve process exited before it was ready: {status}{why}")]
     Exited { status: String, why: String },
     #[error("the serve process exited during the run: {status}{why}")]
     Crashed { status: String, why: String },
     #[error(
-        "the serve's health path {path} on port {port} answered no healthy response within {ms} ms"
+        "the serve's health path {path} on port {port} answered no healthy response within {ms} ms{why}"
     )]
-    Unhealthy { port: u16, path: String, ms: u64 },
+    Unhealthy {
+        port: u16,
+        path: String,
+        ms: u64,
+        why: String,
+    },
     #[error("the serve port {port} was still held after the serve stopped")]
     PortLingering { port: u16 },
     #[error("the serve launch failed: {0}")]
@@ -78,6 +87,7 @@ pub struct Spec {
 #[derive(Debug)]
 pub struct Handle {
     child: Child,
+    said: Said,
     /// The header's `as` name.
     pub name: String,
     /// The served root, canonical; the command form's executable.
@@ -212,7 +222,7 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
         if let Some(status) = webprobe_lease::Scope::ended(&mut child) {
             return Err(Error::Exited {
                 status: status.to_string(),
-                why: stderr_of(&mut child),
+                why: Said::by(&mut child).at_end(),
             });
         }
         let _ = child.kill();
@@ -224,8 +234,10 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
         });
     }
     let origin = format!("http://{}:{port}", origin_host(&spec.name));
+    let said = Said::by(&mut child);
     Ok(Pending {
         child,
+        said,
         name: spec.name.clone(),
         dir,
         command: spec.command.clone(),
@@ -241,6 +253,7 @@ pub fn place(grant: &Grant<'_>, binary: &Path, spec: &Spec) -> Result<Pending, E
 #[derive(Debug)]
 pub struct Pending {
     child: Child,
+    said: Said,
     name: String,
     dir: PathBuf,
     command: Option<PathBuf>,
@@ -258,12 +271,12 @@ impl Pending {
     /// Every failure stops the child.
     pub fn ready(self, readiness: Duration) -> Result<Handle, Error> {
         let mut child = self.child;
+        let said = self.said;
         let port = self.port;
         let gate = match &self.health {
-            Some(path) => {
-                health_gate(&mut child, port, path, readiness).map(|ms| Some((path.clone(), ms)))
-            }
-            None => gate(&mut child, port, readiness).map(|()| None),
+            Some(path) => health_gate(&mut child, &said, port, path, readiness)
+                .map(|ms| Some((path.clone(), ms))),
+            None => gate(&mut child, &said, port, readiness).map(|()| None),
         };
         if let Err(error) = gate {
             let _ = child.kill();
@@ -272,6 +285,7 @@ impl Pending {
         }
         Ok(Handle {
             child,
+            said,
             name: self.name,
             dir: self.dir,
             command: self.command,
@@ -294,7 +308,7 @@ impl Handle {
         self.finished = true;
         let port = self.port;
         if let Ok(Some(status)) = self.child.try_wait() {
-            let why = stderr_of(&mut self.child);
+            let why = self.said.at_end();
             return Err(Error::Crashed {
                 status: status.to_string(),
                 why,
@@ -328,15 +342,19 @@ impl Drop for Handle {
 /// The bounded TCP-before-HTTP readiness gate: the serve is ready once
 /// its port accepts a connection. A serve that exits first is named
 /// with the stderr that says why; a zero bound admits no wait.
-fn gate(child: &mut Child, port: u16, cap: Duration) -> Result<(), Error> {
+fn gate(child: &mut Child, said: &Said, port: u16, cap: Duration) -> Result<(), Error> {
     if cap.is_zero() {
-        return Err(Error::ReadinessExpired { port, ms: 0 });
+        return Err(Error::ReadinessExpired {
+            port,
+            ms: 0,
+            why: String::new(),
+        });
     }
     let started = Instant::now();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     loop {
         if let Ok(Some(status)) = child.try_wait() {
-            let why = stderr_of(child);
+            let why = said.at_end();
             let _ = child.wait();
             return Err(Error::Exited {
                 status: status.to_string(),
@@ -350,6 +368,7 @@ fn gate(child: &mut Child, port: u16, cap: Duration) -> Result<(), Error> {
             return Err(Error::ReadinessExpired {
                 port,
                 ms: u64::try_from(cap.as_millis()).unwrap_or(u64::MAX),
+                why: said.so_far(),
             });
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -361,19 +380,26 @@ fn gate(child: &mut Child, port: u16, cap: Duration) -> Result<(), Error> {
 /// exits first is named with the stderr that says why; a zero bound
 /// admits no wait. The answer is how many ms passed before the first
 /// healthy response.
-fn health_gate(child: &mut Child, port: u16, path: &str, cap: Duration) -> Result<u64, Error> {
+fn health_gate(
+    child: &mut Child,
+    said: &Said,
+    port: u16,
+    path: &str,
+    cap: Duration,
+) -> Result<u64, Error> {
     if cap.is_zero() {
         return Err(Error::Unhealthy {
             port,
             path: path.to_owned(),
             ms: 0,
+            why: String::new(),
         });
     }
     let started = Instant::now();
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     loop {
         if let Ok(Some(status)) = child.try_wait() {
-            let why = stderr_of(child);
+            let why = said.at_end();
             let _ = child.wait();
             return Err(Error::Exited {
                 status: status.to_string(),
@@ -388,6 +414,7 @@ fn health_gate(child: &mut Child, port: u16, path: &str, cap: Duration) -> Resul
                 port,
                 path: path.to_owned(),
                 ms: u64::try_from(cap.as_millis()).unwrap_or(u64::MAX),
+                why: said.so_far(),
             });
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -412,6 +439,17 @@ fn healthy(address: &SocketAddr, path: &str) -> bool {
     let Ok(read) = stream.read(&mut head) else {
         return false;
     };
+    // Hanging up on a server that is still answering is an error in its
+    // log, once a probe, where the reason it is unhealthy should stand.
+    // An answer that goes on for good is left after a moment.
+    let started = Instant::now();
+    let (mut rest, mut left) = ([0_u8; 4096], ANSWER_MAX);
+    while started.elapsed() < CONNECT && left > 0 {
+        match stream.read(&mut rest) {
+            Ok(read @ 1..) => left = left.saturating_sub(read),
+            _ => break,
+        }
+    }
     let line = String::from_utf8_lossy(&head[..read]);
     let Some(status) = line.split_whitespace().nth(1) else {
         return false;
@@ -447,17 +485,66 @@ fn term_stop(child: &mut Child) {
     let _ = child.wait();
 }
 
-/// The dead child's stderr, bounded; the empty string when silent.
-fn stderr_of(child: &mut Child) -> String {
-    let mut why = Vec::new();
-    if let Some(stderr) = child.stderr.take() {
-        let _ = stderr.take(STDERR_MAX + 1).read_to_end(&mut why);
+/// What a child writes to stderr, read as it comes: a server that logs
+/// each request would fill the pipe otherwise, and stand still. Its end
+/// is kept, where a failure says why.
+#[derive(Debug)]
+struct Said {
+    tail: Arc<Mutex<Vec<u8>>>,
+    reader: Option<JoinHandle<()>>,
+}
+
+impl Said {
+    fn by(child: &mut Child) -> Self {
+        let tail = Arc::new(Mutex::new(Vec::new()));
+        let kept = Arc::clone(&tail);
+        let reader = child.stderr.take().map(|mut stderr| {
+            std::thread::spawn(move || {
+                let mut part = [0_u8; 4096];
+                while let Ok(read @ 1..) = stderr.read(&mut part) {
+                    let mut tail = kept.lock().unwrap_or_else(PoisonError::into_inner);
+                    tail.extend_from_slice(&part[..read]);
+                    let over = tail.len().saturating_sub(STDERR_MAX);
+                    tail.drain(..over);
+                }
+            })
+        });
+        Self { tail, reader }
     }
-    let text = String::from_utf8_lossy(&why).trim().to_owned();
-    if text.is_empty() {
-        text
-    } else {
-        format!(": {text}")
+
+    /// The end of what was written so far; the empty string when silent.
+    fn so_far(&self) -> String {
+        let tail = self.tail.lock().unwrap_or_else(PoisonError::into_inner);
+        let text = String::from_utf8_lossy(&tail);
+        // A tail that was cut starts inside a line, maybe inside a secret:
+        // it is said from the next line on, or from the next word of a last
+        // line that is longer than the tail.
+        let after = |at: fn(char) -> bool| {
+            let (_, rest) = text.trim_end().split_once(at)?;
+            (!rest.trim().is_empty()).then_some(rest)
+        };
+        let text = if tail.len() < STDERR_MAX {
+            text.as_ref()
+        } else {
+            after(|c| c == '\n')
+                .or_else(|| after(|c| c.is_whitespace() || ",;\"".contains(c)))
+                .unwrap_or_default()
+        };
+        match text.trim() {
+            "" => String::new(),
+            text => format!(": {text}"),
+        }
+    }
+
+    /// The same, once the child is gone. A process it left behind may
+    /// hold the pipe open, so the wait for the last of it is bounded.
+    fn at_end(&self) -> String {
+        const LAST: Duration = Duration::from_millis(500);
+        let started = Instant::now();
+        while self.reader.as_ref().is_some_and(|it| !it.is_finished()) && started.elapsed() < LAST {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.so_far()
     }
 }
 

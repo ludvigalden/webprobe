@@ -93,6 +93,8 @@ pin-finished            0  seed=a/dead/48h args="runs pin @a" pinned=a pins=1 st
 pin-fresh-run           0  seed=a/dead/5m args="runs pin @a" pinned=a pins=1
 pin-live                4  seed=a/live args="runs pin @a" stderr="run-live:" not-pinned=a
 pin-unknown             4  seed=a/unknown args="runs pin @a" stderr="run-live:" not-pinned=a
+pin-ledger-gone         0  seed=a/vet/48h args="runs pin @a" pinned=a pins=1
+pin-ledger-gone-live    4  seed=a/vetlive args="runs pin @a" stderr="run-live:" not-pinned=a
 pin-malformed           6  args="runs pin 01m61jtvwtyr6avefFPN8GC2BN" stderr="not a run id"
 pin-missing             4  args="runs pin 01ARZ3NDEKTSV4RRFFQ69G5FAV" stderr="no run 01ARZ3NDEKTSV4RRFFQ69G5FAV"
 pin-escaping-dir        4  seed=esc/escape/10d args="runs pin @esc" stderr="outside" not-pinned=esc
@@ -121,6 +123,7 @@ rm-finished             0  seed=a/dead/48h seed=b/dead/48h args="runs rm @a" gon
 rm-runs-dir-flag        0  runs-at=alt seed=a/dead/48h seed=b/dead/48h args="--runs-dir @runs runs rm @a" gone=a stdout="removed"
 rm-runs-dir-env         0  runs-at=alt seed=a/dead/48h env=WEBPROBE_RUNS_DIR=@runs args="runs rm @a" gone=a
 rm-vet-finished         0  seed=a/vet/48h args="runs rm @a" gone=a
+rm-vet-killed           0  seed=a/vetinterim/48h args="runs rm @a" gone=a
 rm-live                 4  seed=a/live args="runs rm @a" stderr="run-live:"
 rm-vet-live             4  seed=a/vetlive args="runs rm @a" stderr="run-live:"
 rm-unknown-id           4  seed=a/dead/48h args="runs rm 01ARZ3NDEKTSV4RRFFQ69G5FAV" stderr="no run 01ARZ3NDEKTSV4RRFFQ69G5FAV"

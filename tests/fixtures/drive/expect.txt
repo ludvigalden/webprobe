@@ -52,7 +52,10 @@ exec-serve-occupied              mode=exec doc=serve-occupied exit=4 codes=serve
 # mid-run, where the steps pass and the teardown names the crash.
 exec-serve-command-full          mode=exec doc=serve-command class=full exit=0 serves=1 serve-healthy=1
 exec-serve-command-light         mode=exec doc=serve-command class=light exit=0 serves=1 serve-healthy=1
-exec-serve-unhealthy             mode=exec doc=serve-unhealthy exit=4 codes=serve-unhealthy
+exec-serve-logs                  mode=exec doc=serve-logs exit=0 serves=1 serve-healthy=1
+# What a killed run left of its browser goes with the next run.
+exec-left-trees                  mode=exec doc=serve-pass class=light exit=0 serves=1 left=1
+exec-serve-unhealthy             mode=exec doc=serve-unhealthy exit=4 codes=serve-unhealthy stdout=database
 exec-serve-crash                 mode=exec doc=serve-crash exit=4 codes=serve-exited
 exec-serve-crash-mid-run         mode=exec doc=serve-crash-mid-run exit=4 codes=serve-crashed
 # Hostname mapping: a hostname no resolver knows (app.example.test)
