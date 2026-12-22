@@ -78,6 +78,7 @@ load-cookies-inline.ndjson         valid
 load-cookies-inline-marker.ndjson  valid
 meters-partition.ndjson            valid
 meters-per-command.ndjson          valid
+page-hangs.ndjson                  valid
 # line 3 is not JSON: the reader ends the session protocol-error (exit 6)
 protocol-error.ndjson              invalid=3 refused=violation
 provider-callback-timeout.ndjson   valid

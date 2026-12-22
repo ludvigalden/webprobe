@@ -1229,6 +1229,15 @@ impl Page {
                             }
                             continue;
                         }
+                        // A page the server never sends whole.
+                        if target == "/cut" {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\
+                                  Content-Length: 9000\r\nConnection: close\r\n\r\n\
+                                  <title>cut</title>",
+                            );
+                            continue;
+                        }
                         // A part of a page that takes its time, while the
                         // rest is served.
                         if let Some(ms) = target.strip_prefix("/pause/") {

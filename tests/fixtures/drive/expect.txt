@@ -1185,13 +1185,13 @@ exec-allow-hosts-routes-light    mode=exec doc=allow-hosts-routes exit=1 hops=1 
 exec-allow-hosts-routes-full     mode=exec doc=allow-hosts-routes class=full exit=1 hops=1 format=ndjson stdout="fail":1,
 # `reload` and `back` fail where nothing loaded, as `goto` does: a dropped
 # connection, a refused host, a request the document's own rule aborts.
-# An error status is a page the site answered, and the step passes.
-exec-history-reload-error-light  mode=exec doc=history-reload-error exit=0 hops=1
-exec-history-reload-error-full   mode=exec doc=history-reload-error class=full exit=0 hops=1
+# So is an error status, whatever its body says.
+exec-history-reload-error-light  mode=exec doc=history-reload-error exit=3 codes=navigation-failed hops=1
+exec-history-reload-error-full   mode=exec doc=history-reload-error class=full exit=3 codes=navigation-failed hops=1
 exec-history-back-moved-light    mode=exec doc=history-back-moved exit=0 hops=1
 exec-history-back-moved-full     mode=exec doc=history-back-moved class=full exit=0 hops=1
-exec-history-back-error-light    mode=exec doc=history-back-error exit=0 hops=1
-exec-history-back-error-full     mode=exec doc=history-back-error class=full exit=0 hops=1
+exec-history-back-error-light    mode=exec doc=history-back-error exit=3 codes=navigation-failed hops=1
+exec-history-back-error-full     mode=exec doc=history-back-error class=full exit=3 codes=navigation-failed hops=1
 exec-history-reload-abort-light  mode=exec doc=history-reload-abort exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
 exec-history-reload-abort-full   mode=exec doc=history-reload-abort class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
 exec-history-after-refused-light mode=exec doc=history-after-refused exit=1 hops=1 stdout=guard/allow-hosts
@@ -1327,6 +1327,19 @@ exec-renumber-full mode=exec doc=renumber page=renumber.html class=full exit=0 h
 # the address, and the escapes of its own markup.
 exec-secret-spelled-light mode=exec doc=secret-spelled page=secret-spelled.html exit=0 hops=1 secret=ember+lantern,lantern%26co,lantern&co,lantern&amp;co args=--set,pw=<lantern&co!'x' stdout=«redacted»
 exec-secret-spelled-full mode=exec doc=secret-spelled page=secret-spelled.html class=full exit=0 hops=1 secret=ember+lantern,lantern%26co,lantern&co,lantern&amp;co args=--set,pw=<lantern&co!'x' stdout=«redacted»
+exec-label-kinds-light mode=exec doc=label-kinds page=label-kinds.html exit=0
+exec-label-kinds-full mode=exec doc=label-kinds page=label-kinds.html class=full exit=0
+exec-acts-told-short-full mode=exec doc=acts-told page=aims.html class=full exit=0 stdout=minlength elisions=optional_misses:1
+exec-wait-text-told-light mode=exec doc=wait-text-told page=aims.html exit=3 codes=step-timeout stdout=zzz hops=1
+exec-wait-text-told-full mode=exec doc=wait-text-told page=aims.html class=full exit=3 codes=step-timeout stdout=wrapped hops=1
+exec-download-status-light mode=exec doc=download-status page=save-paused.html exit=3 codes=download-failed stdout=500 hops=1
+exec-download-status-full mode=exec doc=download-status page=save-paused.html class=full exit=3 codes=download-failed stdout=500 hops=1
+exec-goto-cut-light mode=exec doc=goto-cut exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":true
+exec-goto-cut-full mode=exec doc=goto-cut class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":true
+exec-goto-file-full mode=exec doc=goto-file class=full exit=3 codes=navigation-failed hops=1 format=ndjson stdout="retryable":false
 exec-run-deadline-agent mode=exec doc=run-deadline-wait class=light exit=4 codes=run-timeout format=agent stdout="code":4 stdout-lacks="code":"run-timeout"
+# A session outlives a page whose script never ends, a line that is empty
+# is no end of input, and a refusal counts the segment's own lines.
+session-page-hangs mode=session doc=page-hangs page=endless.html class=full exit=3 statuses=error,pass
 session-empty-line mode=session doc=empty-line exit=6 statuses=pass events=hello,ready,accepted,result,protocol-error,summary codes=line
 session-refusal-line mode=session doc=refusal-line exit=3 statuses=invalid stdout="2:1:

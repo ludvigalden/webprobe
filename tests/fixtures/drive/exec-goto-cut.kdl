@@ -1,0 +1,10 @@
+// A document that breaks off is a failed navigation, not one that takes
+// the whole of its time.
+probe "goto-cut" {
+    class {{CLASS}}
+    base "{{BASE}}"
+    page {
+        goto "/cut" timeout-ms=20000
+        expect "never" eq "reached"
+    }
+}

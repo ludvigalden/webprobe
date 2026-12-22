@@ -80,7 +80,8 @@ if "${status}" eq "open" {
 
 `console=fail` trips on what the page writes with `console.error`. A
 script or picture that fails to load is the browser's own line and not
-the page's: the guard passes it over, and a `console` read holds it.
+the page's: the guard passes it over, and a `console` read holds it with
+its address on the full class. The light engine writes no such line.
 
 `allow-hosts` names the only hosts a page of the run may send a
 request to: a host (`en.wikipedia.org`), a host with one more label
@@ -452,7 +453,10 @@ by a condition except `wait-at-least`, which needs a reason, is capped
 
 `goto` returns when the page's `load` event fires and fails on an error
 status (HTTP 4xx/5xx) under both classes — `navigation-failed`, exit 3 —
-so no later read ever answers an error page's content. That holds for
+so no later read ever answers an error page's content. `reload`, `back`
+and `forward` judge the document they land on the same way. A page that a
+`click`, a `press` or a sent form opens is not judged: check what it
+shows. The status rule holds for
 an error page with a body of its own, such as a site's styled 404 or a
 proxy's block page, as much as for an empty answer: the status of the
 document the navigation landed on is read after the load, and an
@@ -593,6 +597,14 @@ the wait. Where the page first does something of its
 own, as a `fetch` before it moves on, wait for what the next page shows
 (`wait-url`, `wait-text`). On firefox and webkit always do.
 
+`wait-text <locator> <op> <expected>` and `wait-url <op> <expected>` take
+the operators of `expect`; a wait that runs out names what it saw last:
+
+```kdl
+wait-text "css=#status" contains "Saved" timeout-ms=5000
+wait-url contains "/orders/"
+```
+
 A `download` block holds the step that starts the file:
 
 ```kdl
@@ -618,7 +630,9 @@ text its type refuses (`abc` in a number field), and a `select` of an
 element that offers no options. A read-only or disabled field is
 `action-no-effect` on the light class, firefox and webkit; chromium sets
 its value by script and the step says that a person could not. So it is
-with a text longer than the field's `maxlength`, and with a `select` of a
+with a text longer than the field's `maxlength` or shorter than its
+`minlength` (the browser holds a form back only after a person's typing,
+so a form a person could not send is sent), and with a `select` of a
 disabled option. `fill "css=#q" ""` clears a field.
 
 `select "css=#country" "SE"` chooses by the option's value; `by=label`
@@ -942,7 +956,7 @@ one in a label or an address, or bind it with `secret=#true` first.
 | `css=<selector>`                       | a CSS selector                                             |
 | `testid=<id>`                          | `[data-testid="<id>"]`                                     |
 | `role=<role>`, `role=<role>[name="…"]` | an accessibility role, optionally with its accessible name |
-| `label="…"`                            | a form control by its accessible label                     |
+| `label="…"`                            | a form control of any kind by its accessible label         |
 | `text="…"`                             | an element by its whitespace-normalised text               |
 | `focused`, `focused within <locator>`  | the active element                                         |
 

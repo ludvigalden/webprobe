@@ -88,9 +88,23 @@ fn cause_retry(code: Code, message: &str) -> Option<bool> {
             Some(
                 !(message.contains("no observable status")
                     || message.contains("history has no entry")
-                    || message.contains("ERR_BLOCKED_BY_CLIENT")),
+                    || message.contains("ERR_BLOCKED_BY_CLIENT")
+                    // What the address itself answers, every time.
+                    || message.contains("ERR_ABORTED")
+                    || message.contains("ERR_TOO_MANY_REDIRECTS")
+                    || message.contains("TooManyRedirects")
+                    || message.contains("ERR_UNSAFE_PORT")
+                    || message.contains("ERR_UNKNOWN_URL_SCHEME")),
             )
         }
+        Code::DownloadFailed => match message.split_once("HTTP ") {
+            Some((_, status)) => status
+                .get(..3)
+                .and_then(|status| status.parse().ok())
+                .map(status_retryable),
+            // As a `fetch` whose body breaks off.
+            None => message.contains("broke off").then_some(true),
+        },
         // Only a failed body request is transient; every other cause
         // keeps the code's final default, so a new message cannot turn
         // retryable by omission.
@@ -2580,9 +2594,24 @@ impl Interp<'_, '_> {
                         Err(error) => break Err(error),
                     }
                     if started.elapsed() >= timeout {
+                        let saw = match &last {
+                            Some(text) => format!(
+                                "the last was {:?}",
+                                webprobe_report::operand_head(&self.shown(&[], text.clone()))
+                            ),
+                            None => "nothing matched it".to_owned(),
+                        };
+                        detail.expected = Some(Expected::new(
+                            op_spelling(*op),
+                            self.shown(&[], expected.clone()),
+                            None,
+                        ));
                         detail.observed = last;
                         break Err(PageError::TimedOut(
-                            "the text comparison".to_owned(),
+                            format!(
+                                "a text of {target} that `{} {expected}` ({saw})",
+                                op_spelling(*op)
+                            ),
                             timeout.as_millis() as u64,
                         ));
                     }
@@ -6340,7 +6369,12 @@ impl Interp<'_, '_> {
             }
         }
         let flow = if seeded {
-            self.sequence(children)
+            // A line inside a fragment counts in the fragment's document:
+            // the path names it.
+            self.groups.push(fragment.to_owned());
+            let flow = self.sequence(children);
+            self.groups.pop();
+            flow
         } else {
             Ok(Flow::Abort(Abort::Error))
         };
@@ -6851,9 +6885,10 @@ impl Interp<'_, '_> {
         &mut self,
         error: PageError,
         info: &Info,
-        detail: Detail,
+        mut detail: Detail,
         started: Instant,
     ) -> Result<Flow, Failure> {
+        detail.duration_ms = Some(elapsed_ms(started));
         if matches!(error, PageError::Cancelled) {
             // A cancelled wait folds into exactly the failure the step
             // boundary produces: no step record, the remaining steps

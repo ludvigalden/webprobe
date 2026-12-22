@@ -7,6 +7,7 @@ probe "acts-told" {
         goto "/"
         select "css=#plan" "pro"
         fill "css=#code" "123456"
+        fill "css=#long" "short"
         fill "css=#tint" "no colour" optional=#true
         value "css=#tint" as=tint
         expect "${tint}" eq "#112233"

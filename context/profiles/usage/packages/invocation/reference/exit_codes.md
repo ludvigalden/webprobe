@@ -47,8 +47,12 @@ any other status (404, 403, ...); a navigation the document's own
 `route … abort` blocked is false, and so is `host-refused` (exit 3), a
 navigation `allow-hosts` refused; `source-unavailable` is true when the
 browser's transport failed and false when no response was observed.
+A navigation the address itself settles is false too: one answered with
+a file or with nothing (`net::ERR_ABORTED`), and redirects without end.
 `fetch-incomplete` (exit 3) is true: the next connection may bring
-the whole body; `fetch-too-large` (exit 3) is false. These infra codes are false, since the cause persists until someone
+the whole body, and so is a `download-failed` whose transfer broke off or
+that a server answered with 408, 429 or 5xx. `session-timeout` (exit 130
+on the command it cut, exit 3 on the session) is false; `fetch-too-large` (exit 3) is false. These infra codes are false, since the cause persists until someone
 changes the host or the document: `node-toolchain-unavailable`,
 `lightpanda-missing`, `browser-install-missing`,
 `browser-install-unverifiable`, `browser-checksum-mismatch`,

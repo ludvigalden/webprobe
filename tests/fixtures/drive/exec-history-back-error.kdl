@@ -1,6 +1,5 @@
 // `back` onto a document the server now answers with a 500 that has a
-// body: the site answered, so the step passes and the document reads
-// the page. Only `goto` judges the status.
+// body fails as a `goto` does: no later read answers an error page.
 probe "exec-history-back-error" {
     class {{CLASS}}
     base "{{BASE}}"

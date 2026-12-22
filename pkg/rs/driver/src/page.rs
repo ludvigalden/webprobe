@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 use webprobe_kdl::types::{Button, FieldKind, LoadState, ScrollTo, SelectBy};
-use webprobe_lease::Class;
+
 use webprobe_plan::Capability;
 use webprobe_plan::{ElementKind, History, Locator, parse_locator};
 
@@ -774,7 +774,11 @@ const OPENING_EVENTS: &[&str] = &[
 
 /// What tells that the page a `goto` or `reload` brings has loaded, in
 /// the order it happened.
-const LANDING_EVENTS: &[&str] = &["Page.frameNavigated", "Page.loadEventFired"];
+const LANDING_EVENTS: &[&str] = &[
+    "Page.frameNavigated",
+    "Page.loadEventFired",
+    "Network.loadingFailed",
+];
 
 /// How far the page an action opens has come.
 #[derive(Default)]
@@ -1146,6 +1150,36 @@ impl CdpPage {
         })
     }
 
+    /// End the script a page that answers nothing is held by, so that the
+    /// next navigation, a session's next command, finds a page that can
+    /// leave. A page that answers keeps its scripts.
+    fn end_hung_script(&mut self) {
+        let brief = Duration::from_secs(1);
+        let Some(page) = self.session.clone().filter(|_| !self.light()) else {
+            return;
+        };
+        let asked = page.call_within("Runtime.evaluate", json!({ "expression": "1" }), brief);
+        if matches!(asked, Err(Error::CallDeadline(_))) {
+            let _ = page.call_within("Runtime.terminateExecution", json!({}), brief);
+        }
+    }
+
+    /// The status of the document the page now stands on, by its class.
+    /// `ask` lets light ask the address again where the engine told of no
+    /// answer: a history entry's own document, a sent form's say, is not
+    /// what its address answers now.
+    fn fail_on_landed_status(
+        &mut self,
+        answers: &Receiver<Event>,
+        ask: bool,
+    ) -> Result<(), PageError> {
+        if self.light() {
+            self.fail_on_error_status(answers, ask)
+        } else {
+            self.fail_on_document_status()
+        }
+    }
+
     /// Light's half of the one goto contract: an error status fails
     /// the navigation, as chromium's errorText does, and so does an answer
     /// that carries no page. The navigation's own answer names the
@@ -1154,7 +1188,11 @@ impl CdpPage {
     /// the failure, never a pass. That re-fetch is the driver's, not the
     /// page's: it carries a token the network counter leaves out, so the
     /// `net` meter counts what full counts.
-    fn fail_on_error_status(&mut self, answers: &Receiver<Event>) -> Result<(), PageError> {
+    fn fail_on_error_status(
+        &mut self,
+        answers: &Receiver<Event>,
+        ask: bool,
+    ) -> Result<(), PageError> {
         let page = self.page_mut()?.clone();
         // The engine answers a connection the server reset with the status
         // 0 and an empty page.
@@ -1179,6 +1217,9 @@ impl CdpPage {
             .filter(|status| *status > 0);
         if let Some(status) = heard {
             return holds_page(status);
+        }
+        if !ask {
+            return Ok(());
         }
         let token = crate::netcount::own_token();
         let header = crate::netcount::OWN_REQUEST_HEADER;
@@ -1865,7 +1906,8 @@ pub(crate) const FIELD_STATE: &str = "return JSON.stringify({\
      v:'value' in e&&!/^(BUTTON|OPTION|LI|PROGRESS|METER|DATA|PARAM|([a-z]+:)?FORM)$/i.test(P(e,'tagName'))\
      &&!(/^input$/i.test(e.tagName)&&\
      /^(button|submit|reset|image|checkbox|radio)$/.test(e.type)),h:!!P(e,'isContentEditable'),c:C(e),r:e.readOnly===true,\
-     d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined});";
+     d:M(e,'matches',':disabled'),x:e.maxLength>=0?e.maxLength:undefined,\
+     m:e.minLength>0?e.minLength:undefined});";
 
 /// What a color field holds after a `fill`, and its type: it keeps a
 /// default in place of what it does not take.
@@ -1873,12 +1915,20 @@ const FIELD_HOLDS: &str = "\
      return JSON.stringify(e.type==='color'?{t:e.type,v:e.value}:{v:1});";
 
 /// The words for a text longer than the field's `maxlength`, which stops
-/// a person's typing and no script's.
+/// a person's typing and no script's, or shorter than its `minlength`,
+/// which holds a form back only after a person's typing.
 pub(crate) fn longer(read: &Json, value: &str) -> Option<String> {
-    let most = read.get("x").and_then(Json::as_u64)?;
-    (value.encode_utf16().count() as u64 > most).then(|| {
-        format!("; it takes {most} characters (maxlength): a person could not type them all")
-    })
+    let bound = |key: &str| read.get(key).and_then(Json::as_u64);
+    let held = value.encode_utf16().count() as u64;
+    if let Some(most) = bound("x").filter(|most| held > *most) {
+        return Some(format!(
+            "; it takes {most} characters (maxlength): a person could not type them all"
+        ));
+    }
+    let least = bound("m").filter(|least| held > 0 && held < *least)?;
+    Some(format!(
+        "; it asks for {least} characters (minlength): a form a person filled in would not be sent"
+    ))
 }
 
 /// Whether the field's type refuses the text, asked of a copy so that
@@ -2054,10 +2104,17 @@ impl CdpPage {
         let page = self.page_mut()?.clone();
         let started = Instant::now();
         let mut stands = false;
+        // The document whose body the page reads: its request goes by the
+        // same id.
+        let mut reading = loader.map(str::to_owned);
         loop {
-            let event = landing
-                .recv_timeout(timeout.saturating_sub(started.elapsed()))
-                .map_err(|_| PageError::TimedOut(what.to_owned(), timeout.as_millis() as u64))?;
+            let Ok(event) = landing.recv_timeout(timeout.saturating_sub(started.elapsed())) else {
+                self.end_hung_script();
+                return Err(PageError::TimedOut(
+                    what.to_owned(),
+                    timeout.as_millis() as u64,
+                ));
+            };
             if event.session_id.as_deref() != Some(&page.session_id) {
                 continue;
             }
@@ -2065,9 +2122,27 @@ impl CdpPage {
                 if stands {
                     return Ok(());
                 }
+            } else if event.method == "Network.loadingFailed" {
+                // A document that breaks off never loads. One canceled gave
+                // way to another, which may.
+                let said = |key: &str| event.params.get(key).and_then(Json::as_str);
+                let canceled = event.params.get("canceled").and_then(Json::as_bool) == Some(true);
+                if let Some(why) = said("errorText")
+                    && reading.is_some()
+                    && said("requestId") == reading.as_deref()
+                    && !canceled
+                    && why != "net::ERR_ABORTED"
+                {
+                    return Err(PageError::NavigationFailed(format!(
+                        "{why}: the document broke off"
+                    )));
+                }
             } else if event.params.pointer("/frame/parentId").is_none() {
                 let named = event.params.pointer("/frame/loaderId");
                 stands |= loader.is_none() || named.and_then(Json::as_str) == loader;
+                if loader.is_none() {
+                    reading = named.and_then(Json::as_str).map(str::to_owned);
+                }
             }
         }
     }
@@ -2131,10 +2206,8 @@ impl CdpPage {
     /// host guard refused the page's document, or the browser shows its
     /// own error page, which the light engine says in its `answer` to
     /// the move and chromium shows under a scheme of its own. An HTTP
-    /// error status with a body is a document the site answered, and
-    /// passes: a history step may land on a page no new request of its
-    /// address would answer with. For one without a body chromium shows
-    /// its error page, so there is no document, and the step fails.
+    /// error status with a body is judged once the page stands, by the
+    /// document's own answer.
     fn refused_landing(&mut self, answer: &Json, within: Duration) -> Result<(), PageError> {
         let page = self.page_mut()?.clone();
         let tree = call_settled(&page, "Page.getFrameTree", json!({}), within)?;
@@ -2393,7 +2466,10 @@ impl BrowserDriver for CdpPage {
         // A page that answers after all was only slow.
         match session.read("1") {
             Ok(_) => PageError::Busy(said),
-            Err(_) => PageError::Silent(said),
+            Err(_) => {
+                self.end_hung_script();
+                PageError::Silent(said)
+            }
         }
     }
 
@@ -2439,6 +2515,13 @@ impl BrowserDriver for CdpPage {
                 {
                     return Err(refused_by(guard, origin));
                 }
+                let reason = match reason {
+                    "net::ERR_ABORTED" => {
+                        "net::ERR_ABORTED: the address answers with a file or with nothing, not a \
+                         page (a `download` takes a file)"
+                    }
+                    other => other,
+                };
                 return Err(PageError::NavigationFailed(reason.to_owned()));
             }
         }
@@ -2463,15 +2546,11 @@ impl BrowserDriver for CdpPage {
         // only when the answer has no body; an error page with a body
         // renders as content, as lightpanda renders every one. Each
         // class therefore observes the landed document's status itself.
-        if self.driver.class() == Class::Light {
-            // The blank page is no response and has no status. By the
-            // address asked for, never the one landed on: a navigation
-            // that failed may leave a blank page too.
-            if url != "about:blank" {
-                self.fail_on_error_status(&answers)?;
-            }
-        } else {
-            self.fail_on_document_status()?;
+        // The blank page is no response and has no status. By the
+        // address asked for, never the one landed on: a navigation
+        // that failed may leave a blank page too.
+        if !(self.light() && url == "about:blank") {
+            self.fail_on_landed_status(&answers, true)?;
         }
         self.apply_text_zoom()
     }
@@ -2482,7 +2561,10 @@ impl BrowserDriver for CdpPage {
         until: LoadState,
         timeout: Duration,
     ) -> Result<(), PageError> {
+        let started = Instant::now();
         let page = self.page_mut()?.clone();
+        let answers = page.subscribe("Network.responseReceived");
+        let before = self.loader(timeout)?;
         if let Some(guard) = &self.host_guard {
             guard.begin_navigation();
         }
@@ -2558,6 +2640,12 @@ impl BrowserDriver for CdpPage {
                     self.refused_landing(&answer, timeout)?;
                 }
             }
+        }
+        // The same contract as a `goto`: an error page is no landing. A
+        // step within one document asked the server for nothing.
+        if until != LoadState::Commit && self.loader(timeout)? != before {
+            self.pass_challenge(timeout.saturating_sub(started.elapsed()))?;
+            self.fail_on_landed_status(&answers, false)?;
         }
         self.apply_text_zoom()
     }

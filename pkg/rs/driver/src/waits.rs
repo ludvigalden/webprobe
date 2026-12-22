@@ -641,7 +641,15 @@ fn console_line(event: &Event) -> Option<(String, String)> {
                 _ => "log",
             }
             .to_owned();
-            Some((level, text_of(entry.get("text").unwrap_or(&Json::Null))))
+            let mut text = text_of(entry.get("text").unwrap_or(&Json::Null));
+            // "Failed to load resource" does not say which.
+            if entry.get("source").and_then(Json::as_str) == Some("network")
+                && let Some(url) = entry.get("url").and_then(Json::as_str)
+                && !text.contains(url)
+            {
+                text = format!("{text}: {url}");
+            }
+            Some((level, text))
         }
         _ => None,
     }

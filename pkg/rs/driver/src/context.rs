@@ -182,6 +182,8 @@ pub(crate) enum DownloadWatch {
         dir: std::path::PathBuf,
         begin: Receiver<Event>,
         progress: Receiver<Event>,
+        /// What the server answers, to tell a refusal from a slow file.
+        answered: Receiver<Event>,
         session: String,
     },
     Poll {
@@ -1505,6 +1507,7 @@ impl CdpPage {
                 dir,
                 begin: session.subscribe("Page.downloadWillBegin"),
                 progress: session.subscribe("Browser.downloadProgress"),
+                answered: session.subscribe("Network.responseReceived"),
                 session: session.session_id.clone(),
             }
         });
@@ -1525,8 +1528,9 @@ impl CdpPage {
                 dir,
                 begin,
                 progress,
+                answered,
                 session,
-            } => self.take_download_events(dir, begin, progress, session, timeout),
+            } => self.take_download_events(dir, begin, progress, answered, session, timeout),
             DownloadWatch::Poll {
                 dir,
                 present,
@@ -1547,6 +1551,7 @@ impl CdpPage {
         watch_dir: std::path::PathBuf,
         watch_begin: Receiver<Event>,
         watch_progress: Receiver<Event>,
+        watch_answered: Receiver<Event>,
         watch_session: String,
         timeout: Duration,
     ) -> Result<std::path::PathBuf, PageError> {
@@ -1603,12 +1608,32 @@ impl CdpPage {
                         }
                     }
                     Some("canceled") => {
-                        return Err(PageError::DownloadFailed(format!(
-                            "the download of {name:?} was canceled"
-                        )));
+                        let refusal = watch_answered.try_iter().find_map(|event| refused(&event));
+                        return Err(refusal.map_or_else(
+                            || {
+                                PageError::DownloadFailed(format!(
+                                    "the download of {name:?} broke off"
+                                ))
+                            },
+                            unanswered,
+                        ));
                     }
                     _ => {}
                 }
+            }
+            // A page's own answer of an error status is no file.
+            if name.is_none()
+                && let Some(status) = watch_answered
+                    .try_iter()
+                    .filter(|event| {
+                        event
+                            .session_id
+                            .as_deref()
+                            .is_none_or(|id| id == watch_session)
+                    })
+                    .find_map(|event| refused(&event))
+            {
+                return Err(unanswered(status));
             }
             if started.elapsed() >= timeout {
                 return Err(PageError::TimedOut(
@@ -1688,6 +1713,11 @@ impl CdpPage {
                 && fate == Fate::Ended
             {
                 return Ok(path.clone());
+            }
+            if let Some(status) = transfers.refused
+                && candidate.is_none()
+            {
+                return Err(unanswered(status));
             }
             if started.elapsed() >= timeout {
                 return Err(PageError::TimedOut(
@@ -1813,6 +1843,17 @@ impl Drop for Arrivals {
     }
 }
 
+/// The error status a document's or a file's own answer carries.
+fn refused(event: &Event) -> Option<u64> {
+    let kind = event.params.get("type").and_then(Json::as_str);
+    let status = event.params.pointer("/response/status")?.as_u64()?;
+    (matches!(kind, Some("Document" | "Other")) && status >= 400).then_some(status)
+}
+
+fn unanswered(status: u64) -> PageError {
+    PageError::DownloadFailed(format!("the server answered HTTP {status}, not a file"))
+}
+
 /// The transfers a light download may be, followed from the arm on: a
 /// page load, or a request the engine makes for a `download` link. A
 /// file the page itself makes has none.
@@ -1823,6 +1864,8 @@ pub(crate) struct Transfers {
     finished: Receiver<Event>,
     failed: Receiver<Event>,
     seen: std::collections::BTreeMap<String, Transfer>,
+    /// The error status one of them was answered with.
+    refused: Option<u64>,
 }
 
 /// One of them: the names its file may have, and how it stands.
@@ -1847,6 +1890,7 @@ impl Transfers {
             finished: session.subscribe("Network.loadingFinished"),
             failed: session.subscribe("Network.loadingFailed"),
             seen: std::collections::BTreeMap::new(),
+            refused: None,
         }
     }
 
@@ -1880,6 +1924,7 @@ impl Transfers {
             if !matches!(text(&event, "/type").as_str(), "Document" | "Other") {
                 continue;
             }
+            self.refused = self.refused.or_else(|| refused(&event));
             let transfer = self
                 .seen
                 .entry(text(&event, "/requestId"))

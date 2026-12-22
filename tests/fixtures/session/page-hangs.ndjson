@@ -1,0 +1,4 @@
+{"v":1,"id":"c1","type":"init","version":1,"class":"{{CLASS}}","label":"page-hangs"}
+{"v":1,"id":"r0","type":"run","kdl":"goto \"{{BASE}}/\"\nclick \"css=#hang\" timeout-ms=2000\nexpect 1 eq 1"}
+{"v":1,"id":"r1","type":"run","kdl":"goto \"{{BASE}}/\" timeout-ms=8000\ntitle as=t\nexpect \"${t}\" eq \"endless\""}
+{"v":1,"id":"c9","type":"close"}

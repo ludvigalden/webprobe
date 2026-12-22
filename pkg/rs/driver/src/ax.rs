@@ -26,7 +26,61 @@ const LABELLABLE: &[&str] = &[
     "option",
     "progressbar",
     "meter",
+    // What the engines call the inputs ARIA has no role for.
+    "Date",
+    "DateTime",
+    "InputTime",
+    "ColorWell",
+    "date",
+    "month",
+    "color",
+    "file",
 ];
+
+/// A choice's name without its options: the light engine names one inside
+/// its own label with every option's text, which no reader hears there.
+fn unlisted(
+    nodes: &[crate::protocol::accessibility::AxNode],
+    at: usize,
+) -> Option<crate::protocol::accessibility::AxNode> {
+    let node = &nodes[at];
+    if !matches!(value_text(&node.role).as_str(), "combobox" | "listbox") {
+        return None;
+    }
+    let options: String = nodes[at + 1..]
+        .iter()
+        .take_while(|node| {
+            matches!(
+                value_text(&node.role).as_str(),
+                "option" | "StaticText" | "InlineTextBox"
+            )
+        })
+        .filter(|node| value_text(&node.role) == "option")
+        .map(|node| format!(" {}", value_text(&node.name)))
+        .collect();
+    let name = value_text(&node.name);
+    if options.is_empty() || !name.contains(&options) {
+        return None;
+    }
+    let mut node = node.clone();
+    node.name.as_mut()?.value = Some(Json::String(name.replacen(&options, "", 1)));
+    Some(node)
+}
+
+/// One node against the target, by its name or the one without options.
+fn ax_match_at(
+    nodes: &[crate::protocol::accessibility::AxNode],
+    at: usize,
+    target: &AxTarget,
+) -> Result<Option<AxMatch>, PageError> {
+    match ax_match(&nodes[at], target)? {
+        Some(found) => Ok(Some(found)),
+        None => match unlisted(nodes, at) {
+            Some(node) => ax_match(&node, target),
+            None => Ok(None),
+        },
+    }
+}
 
 /// A parsed `role=` or `label=` locator, as the matcher reads it.
 #[derive(Clone, Debug)]
@@ -89,8 +143,8 @@ fn backends(
     target: &AxTarget,
 ) -> Result<Vec<i64>, PageError> {
     let mut matched = Vec::new();
-    for node in nodes {
-        if let Some(found) = ax_match(node, target)? {
+    for at in 0..nodes.len() {
+        if let Some(found) = ax_match_at(nodes, at, target)? {
             matched.push(found.backend);
         }
     }
@@ -121,8 +175,8 @@ pub fn matches_over(
 ) -> Result<Vec<AxMatch>, PageError> {
     let parsed = parse_ax_target(target)?;
     let mut matched = Vec::new();
-    for node in nodes {
-        if let Some(found) = ax_match(node, &parsed)? {
+    for at in 0..nodes.len() {
+        if let Some(found) = ax_match_at(nodes, at, &parsed)? {
             matched.push(found);
         }
     }
