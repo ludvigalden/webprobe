@@ -7,17 +7,23 @@ use std::io::{self, Write};
 use crate::event::{Event, Refusal, VerdictRecord};
 use crate::outcome::Status;
 use crate::record::Expected;
+use crate::text::contained;
 
 /// Write one event at agent width. Step records and refusals — the
 /// failure context — go to stdout; notes and progress go to stderr, so
 /// stdout is only verdict lines and the final summary object.
 pub(crate) fn encode(event: &Event, out: &mut impl Write, err: &mut impl Write) -> io::Result<()> {
     match event {
-        Event::Step(step) => writeln!(out, "{}", step_line(step)),
+        Event::Step(step) => writeln!(out, "{}", contained(&step_line(step))),
         Event::Refusal(refusal) => writeln!(out, "{}", refusal_line(refusal)),
-        Event::Note(note) => writeln!(err, "{} {}", note.kind.spelling(), note.text),
+        Event::Note(note) => writeln!(err, "{} {}", note.kind.spelling(), contained(&note.text)),
         Event::Progress(progress) => {
-            writeln!(err, "{} {}", progress.kind().spelling(), progress.text())
+            writeln!(
+                err,
+                "{} {}",
+                progress.kind().spelling(),
+                contained(&progress.text())
+            )
         }
         // The verdict never streams as a line: `summary_line` renders it
         // once, when the stream closes.

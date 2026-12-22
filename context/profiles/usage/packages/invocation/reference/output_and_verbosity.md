@@ -18,7 +18,9 @@ works with any level. Both come from the command line only.
   ```
 
   Matrix runs suffix each line with the cell, for example
-  `[width=320 scheme=dark]`. Queue progress goes to stderr.
+  `[width=320 scheme=dark]`. Queue progress goes to stderr. The last
+  line, `run: <folder>`, names the run's folder; `diff` and `runs pin`
+  take its last part, the run id.
 
 - **`ndjson`**: one JSON object per event on stdout, including queue
   and lease events.
@@ -36,9 +38,9 @@ works with any level. Both come from the command line only.
   ```
 
   What a page writes never passes for a line of webprobe's: in the text
-  encoding its lines past the first are indented and its control
-  characters spelled out (`\u{1b}`). The structured encodings carry the
-  text as it was.
+  encoding and in the step lines of this one, its lines past the first
+  are indented, and its control and invisible characters are spelled out
+  (`\u{1b}`). The JSON carries the text as it was.
 
   A FAIL or error line carries its code, the actual and expected
   operands and any artifact paths inline, so one read of stdout
